@@ -1042,6 +1042,117 @@ describe("Commissioner portal routes", () => {
     ).toBe(canEdit);
   });
 
+  function catchUpDashboardFetch(...responses: Response[]) {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        verifiedUserResponse(["season_settings.write", "schedule.write", "season_lifecycle.write"])
+      )
+      .mockResolvedValueOnce(
+        commissionerDashboardResponse({
+          focus: "current",
+          season: seasonDetail({
+            active_participant_count: 2,
+            catch_up: true,
+            catch_up_finished_at: null,
+            in_catch_up: true,
+            lifecycle_phase: "regular_season",
+            name: "Current Season",
+            status: "active"
+          }),
+          current_week_label: "Week 3",
+          members: []
+        })
+      )
+      // Every round has started: the season was published after its start date.
+      .mockResolvedValueOnce(scheduleEnvelope({}, "2020-07-11", "2020-07-18"))
+      .mockResolvedValueOnce(standingsResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
+      );
+    for (const response of responses) {
+      fetchMock.mockResolvedValueOnce(response);
+    }
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    return fetchMock;
+  }
+
+  const catchUpBanner =
+    "This season is in catch-up. Enter past rounds, results and Weekly Adds, then finish catch-up.";
+
+  it("edits a past round's match in catch-up and finishes catch-up after listing what is missing", async () => {
+    const fetchMock = catchUpDashboardFetch(
+      jsonResponse({
+        missing_results: [
+          { match_id: "match-1", round_number: 2, player_one_name: "Commissioner", player_two_name: "Ember Mage" }
+        ],
+        missing_weekly_adds: [{ user_id: "user-2", display_name: "Ember Mage", week_numbers: [1, 3] }]
+      }),
+      jsonResponse({
+        season: seasonDetail({
+          active_participant_count: 2,
+          catch_up: true,
+          catch_up_finished_at: "2026-12-02T15:00:00Z",
+          in_catch_up: false,
+          lifecycle_phase: "regular_season",
+          name: "Current Season",
+          status: "active"
+        })
+      })
+    );
+
+    renderAt("/commissioner");
+
+    expect(await screen.findByText(catchUpBanner)).toBeTruthy();
+    const schedule = await screen.findByLabelText("Current season schedule");
+    await within(schedule).findByText("Week 1 of 3");
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    fireEvent.click(within(schedule).getByRole("button", { name: "Edit match commish vs embermage" }));
+    const weekOptions = within(within(schedule).getByLabelText("Match week")).getAllByRole("option");
+    expect(weekOptions.map((option) => option.textContent)).toEqual(["Week 1", "Week 2", "Week 3"]);
+    fireEvent.click(within(schedule).getByRole("button", { name: "Cancel edit" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(5);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Finish catch-up" }));
+    const dialog = await screen.findByRole("dialog", { name: "Finish catch-up" });
+    expect(fetchMock).toHaveBeenNthCalledWith(6, "/api/v1/seasons/season-1/catch-up", expect.anything());
+    expect(await within(dialog).findByText("Week 2: Commissioner vs Ember Mage")).toBeTruthy();
+    expect(within(dialog).getByText("Ember Mage: weeks 1, 3")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Finish catch-up" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        7,
+        "/api/v1/seasons/season-1/catch-up/finish",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+    expect(await screen.findByText("Catch-up finished.")).toBeTruthy();
+    expect(screen.queryByText(catchUpBanner)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Finish catch-up" })).toBeNull();
+    // Finished: the past round is locked again.
+    expect(within(schedule).queryByRole("button", { name: "Edit match commish vs embermage" })).toBeNull();
+  });
+
+  it("says nothing is missing when every past match and Weekly Add is in", async () => {
+    catchUpDashboardFetch(jsonResponse({ missing_results: [], missing_weekly_adds: [] }));
+
+    renderAt("/commissioner");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Finish catch-up" }));
+    const dialog = await screen.findByRole("dialog", { name: "Finish catch-up" });
+    expect(
+      await within(dialog).findByText(
+        "Every past match has a result and every player has a Weekly Add for each past week."
+      )
+    ).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Keep catch-up" }));
+    expect(screen.queryByRole("dialog", { name: "Finish catch-up" })).toBeNull();
+    expect(screen.getByText(catchUpBanner)).toBeTruthy();
+  });
+
   it("keeps a scheduled player the member list hides available in the match editor", async () => {
     const fetchMock = vi
       .fn()
@@ -3186,6 +3297,32 @@ describe("Commissioner portal routes", () => {
     fireEvent.change(playoffStartDate, { target: { value: "2026-12-12" } });
     fireEvent.change(regularSeasonEndDate, { target: { value: "2026-12-19" } });
     expect(playoffStartDate.value).toBe("2026-12-12");
+  });
+
+  it("explains catch-up when the season start date is in the past", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
+      .mockResolvedValueOnce(draftListResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const catchUpHelp =
+      "This date is in the past. The season opens in catch-up: you can build past rounds, and players can enter past results and Weekly Adds, until you finish catch-up.";
+
+    renderAt("/commissioner/create-season");
+
+    const seasonStartDate = (await screen.findByLabelText("Season start date")) as HTMLInputElement;
+    await waitFor(() => {
+      expect(seasonStartDate.value).toBe("2026-09-26");
+    });
+    fireEvent.change(seasonStartDate, { target: { value: "2020-01-04" } });
+
+    const help = screen.getByText(catchUpHelp);
+    expect(seasonStartDate.getAttribute("aria-describedby")).toBe(help.id);
+
+    fireEvent.change(seasonStartDate, { target: { value: "2099-01-03" } });
+    expect(screen.queryByText(catchUpHelp)).toBeNull();
+    expect(seasonStartDate.getAttribute("aria-describedby")).toBeNull();
   });
 });
 

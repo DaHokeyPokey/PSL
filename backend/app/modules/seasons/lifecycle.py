@@ -25,6 +25,7 @@ from app.modules.seasons.models import (
     SeasonInvite,
     SeasonMatch,
     SeasonMatchResult,
+    SeasonMatchStatus,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
@@ -34,8 +35,10 @@ from app.modules.seasons.models import (
     SeasonResultSubmission,
     SeasonRulesVersion,
     SeasonSchedule,
+    SeasonScheduleKind,
     SeasonScheduleParticipant,
     SeasonScheduleRound,
+    SeasonScheduleStatus,
     SeasonStatus,
     SeasonWeeklySnapshot,
     WeekDay,
@@ -61,13 +64,18 @@ from .shared import (
     CreatedSeasonResult,
     PlayoffEndBeforeBracketError,
     SeasonCapacityError,
+    SeasonCatchUpMissingResult,
+    SeasonCatchUpMissingWeeklyAdd,
+    SeasonCatchUpResult,
     SeasonConflictError,
     SeasonCreateDefaultsResult,
     SeasonDbSession,
     SeasonDetailResult,
     SeasonDraftPage,
+    SeasonInCatchUpError,
     SeasonListPage,
     SeasonNotFoundError,
+    SeasonNotInCatchUpError,
     SeasonRulesCopySourceResult,
     SeasonRulesState,
     SeasonRulesVersionResult,
@@ -76,6 +84,7 @@ from .shared import (
     SelectedSetNotFoundError,
     _build_detail_result,
     _business_today,
+    _catch_up_current_week,
     _count_active_members,
     _date_on_or_after_week_day,
     _has_published_regular_schedule,
@@ -93,6 +102,7 @@ from .shared import (
     _load_season_additional_sets,
     _load_season_for_update,
     _notify_user,
+    _participant_counts_as_member,
     _publish_blockers,
     _require_commissioner_or_admin,
     _rules_state,
@@ -101,7 +111,6 @@ from .shared import (
     _user_name,
     _validate_settings,
     _validate_settings_mutability,
-    _validate_start_date_not_past,
     _validate_unique_season_name,
     _windows_overlap,
     derive_playoff_end_date,
@@ -154,7 +163,6 @@ async def create_season(
             max_copies_per_card=max_copies_per_card,
             business_timezone=business_timezone,
         )
-        _validate_start_date_not_past(season_start_date)
         await _validate_unique_season_name(db, name=name)
         conflict_probe = Season(
             id=uuid.uuid4(),
@@ -330,7 +338,8 @@ def _choose_commissioner_focus(
 
     for season in seasons:
         lifecycle = _lifecycle_state(season, now=now)
-        if lifecycle.status is SeasonStatus.ACTIVE:
+        # A season in catch-up stays current until it is finished, even once every date has passed.
+        if lifecycle.status is SeasonStatus.ACTIVE or season.in_catch_up:
             current.append(season)
         elif lifecycle.status is SeasonStatus.SCHEDULED:
             upcoming.append(season)
@@ -707,6 +716,15 @@ async def _load_playoff_bracket_end_date(
     last_round_date = cast(date | None, result.scalars().first())
     return last_round_date + timedelta(days=1) if last_round_date is not None else None
 
+async def _weekly_add_saved(db: SeasonDbSession, *, season_id: uuid.UUID) -> bool:
+    result = await db.execute(
+        select(SeasonCardPoolWeeklyIntakeEntry.id)
+        .where(SeasonCardPoolWeeklyIntakeEntry.season_id == season_id)
+        .limit(1)
+    )
+    return result.scalars().first() is not None
+
+
 async def update_season_settings(
     db: SeasonDbSession,
     *,
@@ -757,14 +775,20 @@ async def update_season_settings(
         season = await _load_season_for_update(db, season_id=season_id)
         if season is None:
             raise SeasonNotFoundError()
-        if season.status is SeasonStatus.DRAFT or season_start_date != season.season_start_date:
-            _validate_start_date_not_past(season_start_date)
         actor_participant = await _require_commissioner_or_admin(
             db,
             season_id=season.id,
             actor_user_id=actor_user_id,
             actor_is_admin=actor_is_admin,
         )
+        if season.in_catch_up and (
+            season_start_date is None or season_start_date >= _business_today()
+        ):
+            # A season in catch-up has started, so its start never moves ahead or goes blank.
+            raise SeasonValidationError(
+                code="catch_up_start_date_not_past",
+                message="A season in catch-up must start before today.",
+            )
         selected_set = (
             await _load_allowed_set(db, set_id=selected_set_id)
             if selected_set_id is not None
@@ -812,6 +836,8 @@ async def update_season_settings(
             playoff_start_date=playoff_start_date,
             playoff_end_date=playoff_end_date,
             playoff_slots=playoff_slots,
+            weekly_add_saved=season.in_catch_up
+            and await _weekly_add_saved(db, season_id=season.id),
         )
         regular_rounds_to_redate, playoff_rounds_to_redate = await _schedule_rounds_to_redate(
             db,
@@ -1064,7 +1090,6 @@ async def publish_season(
     actor_user_id: uuid.UUID,
     actor_is_admin: bool,
     request_id: str | None = None,
-    allow_historical_start: bool = False,
     commit: bool = True,
 ) -> SeasonDetailResult:
     try:
@@ -1123,8 +1148,6 @@ async def publish_season(
             max_copies_per_card=season.max_copies_per_card,
             business_timezone=season.business_timezone,
         )
-        if not allow_historical_start:
-            _validate_start_date_not_past(season.season_start_date)
 
         lifecycle_window = _season_lifecycle_window(season)
         if lifecycle_window is None:
@@ -1147,6 +1170,11 @@ async def publish_season(
             season.status = SeasonStatus.SCHEDULED
         else:
             season.status = SeasonStatus.ACTIVE
+        # A season that started before today opens in catch-up, so its past rounds can be entered.
+        season.catch_up = (
+            season.season_start_date is not None
+            and season.season_start_date < _business_today(timestamp)
+        )
         season.published_at = timestamp
         season.published_by_user_id = actor_user_id
         await db.flush()
@@ -1204,6 +1232,8 @@ async def archive_season(
             actor_user_id=actor_user_id,
             actor_is_admin=actor_is_admin,
         )
+        if season.in_catch_up:
+            raise SeasonInCatchUpError()
         lifecycle = _lifecycle_state(season, now=timestamp)
         if not lifecycle.can_archive:
             raise SeasonValidationError(
@@ -1256,6 +1286,174 @@ async def archive_season(
     except Exception:
         await db.rollback()
         raise
+
+
+async def finish_catch_up(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_is_admin: bool,
+    request_id: str | None = None,
+) -> SeasonDetailResult:
+    """End catch-up for good: from now on dates lock settings, rounds and Weekly Adds again."""
+    try:
+        season = await _load_season_for_update(db, season_id=season_id)
+        if season is None:
+            raise SeasonNotFoundError()
+        await _require_commissioner_or_admin(
+            db,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            actor_is_admin=actor_is_admin,
+        )
+        if not season.in_catch_up:
+            raise SeasonNotInCatchUpError()
+        selected_set = (
+            await _load_allowed_set(db, set_id=season.selected_set_id)
+            if season.selected_set_id is not None
+            else None
+        )
+
+        season.catch_up_finished_at = utc_now()
+        await db.flush()
+        await write_audit_event(
+            db,
+            action="season.catch_up_finish",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            resource_type="season",
+            resource_id=season.id,
+            season_id=season.id,
+            request_id=request_id,
+        )
+        await db.commit()
+        return await _build_detail_result(
+            db,
+            season=season,
+            selected_set=selected_set,
+            actor_user_id=actor_user_id,
+        )
+    except Exception:
+        await db.rollback()
+        raise
+
+
+async def get_catch_up_status(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_is_admin: bool,
+) -> SeasonCatchUpResult:
+    """List what is still unentered for the weeks that have ended, for the finish dialog."""
+    season = await _load_season(db, season_id=season_id)
+    if season is None:
+        raise SeasonNotFoundError()
+    await _require_commissioner_or_admin(
+        db,
+        season_id=season.id,
+        actor_user_id=actor_user_id,
+        actor_is_admin=actor_is_admin,
+    )
+    if not season.in_catch_up:
+        raise SeasonNotInCatchUpError()
+
+    today = _business_today()
+    start = season.season_start_date
+    # A past week has ended, the day its Weekly Add would close outside catch-up.
+    past_weeks = (
+        tuple(
+            week
+            for week in range(1, _catch_up_current_week(season, today) + 1)
+            if start + timedelta(weeks=week) <= today
+        )
+        if start is not None
+        else ()
+    )
+
+    player_one, player_two = aliased(User), aliased(User)
+    match_rows = (
+        await db.execute(
+            select(
+                SeasonMatch.id,
+                SeasonScheduleRound.round_number,
+                player_one.username,
+                player_one.display_name,
+                player_two.username,
+                player_two.display_name,
+            )
+            .join(SeasonScheduleRound, SeasonMatch.round_id == SeasonScheduleRound.id)
+            .join(SeasonSchedule, SeasonMatch.schedule_id == SeasonSchedule.id)
+            .join(player_one, SeasonMatch.player_one_user_id == player_one.id)
+            .join(player_two, SeasonMatch.player_two_user_id == player_two.id)
+            .where(
+                SeasonSchedule.season_id == season.id,
+                SeasonSchedule.kind == SeasonScheduleKind.REGULAR_SEASON,
+                SeasonSchedule.status == SeasonScheduleStatus.PUBLISHED,
+                SeasonScheduleRound.round_number <= len(past_weeks),
+                SeasonMatch.is_bye.is_(False),
+                # A confirmed or forfeit result completes the match; a cancelled one needs none.
+                SeasonMatch.status == SeasonMatchStatus.SCHEDULED,
+            )
+            .order_by(SeasonScheduleRound.round_number, player_one.username, player_two.username)
+        )
+    ).all()
+    participant_rows = (
+        await db.execute(
+            select(SeasonParticipant, User)
+            .join(User, User.id == SeasonParticipant.user_id)
+            .where(
+                SeasonParticipant.season_id == season.id,
+                SeasonParticipant.status == SeasonParticipantStatus.ACTIVE,
+            )
+            .order_by(User.username)
+        )
+    ).all()
+    saved_weeks = {
+        (user_id, week_number)
+        for user_id, week_number in (
+            await db.execute(
+                select(
+                    SeasonCardPoolWeeklyIntakeEntry.user_id,
+                    SeasonCardPoolWeeklyIntakeEntry.week_number,
+                )
+                .where(SeasonCardPoolWeeklyIntakeEntry.season_id == season.id)
+                .distinct()
+            )
+        ).all()
+    }
+
+    missing_weekly_adds: list[SeasonCatchUpMissingWeeklyAdd] = []
+    for participant, user in participant_rows:
+        missing_weeks = tuple(week for week in past_weeks if (user.id, week) not in saved_weeks)
+        if missing_weeks and _participant_counts_as_member(season, participant):
+            missing_weekly_adds.append(
+                SeasonCatchUpMissingWeeklyAdd(
+                    user_id=user.id,
+                    display_name=_user_name(user.display_name, user.username),
+                    week_numbers=missing_weeks,
+                )
+            )
+    return SeasonCatchUpResult(
+        missing_results=tuple(
+            SeasonCatchUpMissingResult(
+                match_id=match_id,
+                round_number=round_number,
+                player_one_name=_user_name(one_display_name, one_username),
+                player_two_name=_user_name(two_display_name, two_username),
+            )
+            for (
+                match_id,
+                round_number,
+                one_username,
+                one_display_name,
+                two_username,
+                two_display_name,
+            ) in match_rows
+        ),
+        missing_weekly_adds=tuple(missing_weekly_adds),
+    )
 
 async def _add_rules_version(
     db: SeasonDbSession,
@@ -1474,6 +1672,8 @@ __all__ = [
     "cancel_upcoming_season",
     "create_season",
     "delete_draft_season",
+    "finish_catch_up",
+    "get_catch_up_status",
     "get_create_season_defaults",
     "get_season_detail",
     "get_season_rules_version",

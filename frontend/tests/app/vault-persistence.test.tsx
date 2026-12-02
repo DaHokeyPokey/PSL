@@ -594,6 +594,8 @@ describe("Vault and season persistence", () => {
     });
     await user.click(await screen.findByRole("button", { name: "Weekly Add" }));
     const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    // Only a season in catch-up can pick another week.
+    expect(within(dialog).queryByLabelText("Week")).toBeNull();
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
 
@@ -634,6 +636,174 @@ describe("Vault and season persistence", () => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/seasons/season-1/card-pool/weekly-submission?week_number=2",
         expect.anything()
+      );
+    });
+  });
+
+  it("lets a season in catch-up pick any week up to the current one for its Weekly Add", async () => {
+    // The season starts 2026-06-02, so Jun 20 is in week 3.
+    vi.useFakeTimers({ now: new Date("2026-06-20T16:00:00Z"), toFake: ["Date"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const selectedCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    // Week 2's allowance waits on the round 1 result, so the allowance follows the chosen week.
+    const allowedCards: Record<string, number> = { "1": 2, "2": 0, "3": 2 };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-1")) {
+        return weekTwoSeasonResponse({ inCatchUp: true });
+      }
+      if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+        const week = init?.method === "PUT"
+          ? String((JSON.parse(String(init.body)) as { week_number: number }).week_number)
+          : (url.searchParams.get("week_number") ?? "1");
+        const allowed = allowedCards[week] ?? 0;
+        return jsonResponse({
+          submission: {
+            week_number: Number(week),
+            items: [],
+            allowance: {
+              week_number: Number(week),
+              allowance_cards: allowed,
+              submitted_cards: 0,
+              remaining_cards: allowed,
+              season_card_cap: 84,
+              season_submitted_cards: 0,
+              season_remaining_cards: 84,
+              eligible: true,
+              bye_cards: 0
+            }
+          }
+        });
+      }
+      return vaultRouteFetch()(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+
+    await screen.findByText("Week Two Season");
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/card-pool/weekly-submission?week_number=3",
+        expect.anything()
+      );
+    });
+    const weeklyAddButton = await screen.findByRole("button", { name: "Weekly Add" });
+    await waitFor(() => {
+      expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false");
+    });
+    await user.click(weeklyAddButton);
+    const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    const weekSelect = within(dialog).getByLabelText("Week") as HTMLSelectElement;
+    expect(within(weekSelect).getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Week 1",
+      "Week 2",
+      "Week 3"
+    ]);
+    expect(weekSelect.value).toBe("3");
+    expect(within(dialog).getByText(/^Week 3: 2 allowed/)).toBeTruthy();
+
+    await user.selectOptions(weekSelect, "2");
+    expect(await within(dialog).findByText(/^Week 2: 0 allowed/)).toBeTruthy();
+    await user.selectOptions(within(dialog).getByLabelText("Week"), "1");
+    expect(await within(dialog).findByText(/^Week 1: 2 allowed/)).toBeTruthy();
+    // Week 1's own window has closed; catch-up keeps it open.
+    expect(within(dialog).getByText("Open until catch-up is finished")).toBeTruthy();
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/card-pool/weekly-submission",
+        expect.objectContaining({
+          body: JSON.stringify({
+            week_number: 1,
+            items: [{ card_printing_id: selectedCard.id, finish: "nonfoil", quantity: 1 }]
+          }),
+          method: "PUT"
+        })
+      );
+    });
+  });
+
+  it("opens Weekly Add in catch-up when only a past week has cards to add", async () => {
+    // The season starts 2026-06-02, so Jun 20 is in week 3.
+    vi.useFakeTimers({ now: new Date("2026-06-20T16:00:00Z"), toFake: ["Date"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const selectedCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    // Week 3 waits on results that are not in yet; week 1 still has its pack.
+    const allowedCards: Record<string, number> = { "1": 2 };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-1")) {
+        return weekTwoSeasonResponse({ inCatchUp: true });
+      }
+      if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+        const week = init?.method === "PUT"
+          ? String((JSON.parse(String(init.body)) as { week_number: number }).week_number)
+          : (url.searchParams.get("week_number") ?? "1");
+        const allowed = allowedCards[week] ?? 0;
+        return jsonResponse({
+          submission: {
+            week_number: Number(week),
+            items: [],
+            allowance: {
+              week_number: Number(week),
+              allowance_cards: allowed,
+              submitted_cards: 0,
+              remaining_cards: allowed,
+              season_card_cap: 84,
+              season_submitted_cards: 0,
+              season_remaining_cards: 84,
+              eligible: allowed > 0,
+              bye_cards: 0
+            }
+          }
+        });
+      }
+      return vaultRouteFetch()(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+
+    await screen.findByText("Week Two Season");
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/card-pool/weekly-submission?week_number=3",
+        expect.anything()
+      );
+    });
+    const weeklyAddButton = await screen.findByRole("button", { name: "Weekly Add" });
+    await waitFor(() => {
+      expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false");
+    });
+    await user.click(weeklyAddButton);
+    const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    expect(within(dialog).getByText(/^Week 3: 0 allowed/)).toBeTruthy();
+    expect((within(dialog).getByRole("button", { name: "Save Weekly Add" }) as HTMLButtonElement).disabled).toBe(true);
+
+    await user.selectOptions(within(dialog).getByLabelText("Week"), "1");
+    expect(await within(dialog).findByText(/^Week 1: 2 allowed/)).toBeTruthy();
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/card-pool/weekly-submission",
+        expect.objectContaining({
+          body: JSON.stringify({
+            week_number: 1,
+            items: [{ card_printing_id: selectedCard.id, finish: "nonfoil", quantity: 1 }]
+          }),
+          method: "PUT"
+        })
       );
     });
   });
@@ -3317,14 +3487,23 @@ function numberedPicks(count: number) {
 
 function weekTwoSeasonResponse({
   additionalSets,
+  inCatchUp = false,
   seasonStartDate = "2026-06-02",
   selectedSet = { id: "set-1", code: "m10", name: "Magic 2010" }
-}: { additionalSets?: SeasonSetFixture[]; seasonStartDate?: string | null; selectedSet?: SeasonSetFixture } = {}): Response {
+}: {
+  additionalSets?: SeasonSetFixture[];
+  inCatchUp?: boolean;
+  seasonStartDate?: string | null;
+  selectedSet?: SeasonSetFixture;
+} = {}): Response {
   return jsonResponse({
     season: {
       id: "season-1",
       name: "Week Two Season",
       status: "active",
+      catch_up: inCatchUp,
+      catch_up_finished_at: null,
+      in_catch_up: inCatchUp,
       selected_set: selectedSet,
       selected_set_id: selectedSet.id,
       secondary_selected_set: null,

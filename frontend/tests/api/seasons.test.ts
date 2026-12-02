@@ -13,9 +13,11 @@ import {
   deleteSeasonDraft,
   editPublishedMatch,
   finalizePlayoffBracket,
+  finishCatchUp,
   generateDraftSchedule,
   generatePlayoffBracket,
   listNotifications,
+  loadCatchUpStatus,
   loadCreateSeasonDefaults,
   loadCommissionerSeasonFocus,
   listCommissionerUpcomingSeasons,
@@ -896,6 +898,51 @@ describe("season API", () => {
       "/api/v1/seasons/season-1/archive",
       expect.objectContaining({ method: "POST" })
     );
+  });
+
+  it("reads catch-up, finishes it, and lists what it is missing", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(seasonEnvelope({ catch_up: true, catch_up_finished_at: null, in_catch_up: true }))
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(
+          seasonEnvelope({
+            catch_up: true,
+            catch_up_finished_at: "2026-12-02T15:00:00Z",
+            in_catch_up: false
+          })
+        )
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          missing_results: [
+            { match_id: "match-2", round_number: 2, player_one_name: "Ana", player_two_name: "bo" }
+          ],
+          missing_weekly_adds: [{ user_id: "user-2", display_name: "bo", week_numbers: [1, 3] }]
+        })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const season = await loadSeason("season-1");
+    expect([season.catchUp, season.catchUpFinishedAt, season.inCatchUp]).toEqual([true, null, true]);
+    const finished = await finishCatchUp("season-1");
+    expect([finished.catchUp, finished.catchUpFinishedAt, finished.inCatchUp]).toEqual([
+      true,
+      "2026-12-02T15:00:00Z",
+      false
+    ]);
+    expect(await loadCatchUpStatus("season-1")).toEqual({
+      missingResults: [{ matchId: "match-2", roundNumber: 2, playerOneName: "Ana", playerTwoName: "bo" }],
+      missingWeeklyAdds: [{ userId: "user-2", displayName: "bo", weekNumbers: [1, 3] }]
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/season-1/catch-up/finish",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(3, "/api/v1/seasons/season-1/catch-up", expect.anything());
   });
 
   it("cancels an upcoming season through the scoped lifecycle endpoint", async () => {

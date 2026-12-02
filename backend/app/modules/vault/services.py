@@ -32,7 +32,11 @@ from app.modules.seasons.models import (
     SeasonScheduleStatus,
     SeasonStatus,
 )
-from app.modules.seasons.shared import ENDED_SEASON_STATUSES, _business_today
+from app.modules.seasons.shared import (
+    ENDED_SEASON_STATUSES,
+    _business_today,
+    _catch_up_current_week,
+)
 from app.modules.users.models import User
 from app.modules.vault.models import (
     ProfileVaultEntry,
@@ -415,7 +419,11 @@ def _ensure_player_weekly_intake_window_open(
     week_number: int,
     timestamp: datetime,
 ) -> None:
-    if _business_today(timestamp) >= _week_end_date(season=season, week_number=week_number):
+    today = _business_today(timestamp)
+    # Catch-up keeps every week from 1 to the current one open, so past weeks can be entered.
+    if season.in_catch_up and week_number <= _catch_up_current_week(season, today):
+        return
+    if today >= _week_end_date(season=season, week_number=week_number):
         raise CardPoolValidationError(
             code="weekly_intake_window_closed",
             message="Weekly intake edits are closed for this week.",
@@ -656,8 +664,13 @@ async def _load_open_weekly_add_picks(
     if season.season_start_date is None:
         # No Weekly Add opens without a start date (see _week_end_date).
         return 0
-    # Week N stays open until its end date, as _ensure_player_weekly_intake_window_open checks.
-    first_open_week = (_business_today(timestamp) - season.season_start_date).days // 7 + 1
+    # Week N stays open until its end date, as _ensure_player_weekly_intake_window_open checks;
+    # catch-up keeps every week from 1 open.
+    first_open_week = (
+        1
+        if season.in_catch_up
+        else (_business_today(timestamp) - season.season_start_date).days // 7 + 1
+    )
     # Net each week on its own, as its saved picks are: one week's removal frees none of another's picks.
     quantity_sum = func.sum(SeasonCardPoolWeeklyIntakeEntry.quantity_delta)
     result = await db.execute(

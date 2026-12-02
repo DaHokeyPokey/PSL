@@ -263,6 +263,164 @@ def test_commissioner_can_cancel_own_upcoming_season(
         }
     ]
 
+
+def _catch_up_detail(commissioner_id: uuid.UUID, *, finished: bool) -> SeasonDetailResult:
+    set_record = _set_record()
+    season = _season(set_record.id, commissioner_id, status=SeasonStatus.ACTIVE, catch_up=True)
+    season.catch_up_finished_at = datetime(2026, 12, 2, 15, 0, tzinfo=UTC) if finished else None
+    return SeasonDetailResult(
+        season=season,
+        selected_set=set_record,
+        active_participant_count=1,
+        pending_invite_count=0,
+        current_user_role=SeasonParticipantRole.COMMISSIONER,
+        user_is_participant=True,
+        user_has_pending_invite=False,
+        lifecycle=SeasonLifecycleState(
+            status=SeasonStatus.ACTIVE,
+            phase="regular_season",
+            can_publish=False,
+            publish_blockers=("season_already_published",),
+            can_archive=False,
+            auto_archive_due_at=None,
+        ),
+    )
+
+
+def test_commissioner_finishes_catch_up_and_gets_the_season_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    commissioner = _user(username="commish")
+    season_id = uuid.uuid4()
+    calls: list[dict[str, object]] = []
+
+    async def fake_finish_catch_up(*args: object, **kwargs: object) -> SeasonDetailResult:
+        calls.append({"args": args, **kwargs})
+        return _catch_up_detail(commissioner.id, finished=True)
+
+    monkeypatch.setattr(season_services, "finish_catch_up", fake_finish_catch_up, raising=False)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_lifecycle.write",),
+        user=commissioner,
+    )
+
+    response = TestClient(app).post(f"/api/v1/seasons/{season_id}/catch-up/finish")
+
+    assert response.status_code == 200
+    body = response.json()["season"]
+    assert (body["catch_up"], body["in_catch_up"]) == (True, False)
+    assert body["catch_up_finished_at"] == "2026-12-02T15:00:00Z"
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "actor_is_admin": False,
+            "actor_user_id": commissioner.id,
+            "request_id": None,
+            "season_id": season_id,
+        }
+    ]
+
+
+def test_commissioner_reads_what_catch_up_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    commissioner = _user(username="commish")
+    season_id = uuid.uuid4()
+    match_id = uuid.uuid4()
+    player_id = uuid.uuid4()
+
+    async def fake_get_catch_up_status(*args: object, **kwargs: object) -> object:
+        assert kwargs == {
+            "season_id": season_id,
+            "actor_user_id": commissioner.id,
+            "actor_is_admin": False,
+        }
+        return season_shared.SeasonCatchUpResult(
+            missing_results=(
+                season_shared.SeasonCatchUpMissingResult(
+                    match_id=match_id, round_number=2, player_one_name="Ana", player_two_name="bo"
+                ),
+            ),
+            missing_weekly_adds=(
+                season_shared.SeasonCatchUpMissingWeeklyAdd(
+                    user_id=player_id, display_name="bo", week_numbers=(1, 3)
+                ),
+            ),
+        )
+
+    monkeypatch.setattr(
+        season_services, "get_catch_up_status", fake_get_catch_up_status, raising=False
+    )
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_lifecycle.write",),
+        user=commissioner,
+    )
+
+    response = TestClient(app).get(f"/api/v1/seasons/{season_id}/catch-up")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "missing_results": [
+            {
+                "match_id": str(match_id),
+                "round_number": 2,
+                "player_one_name": "Ana",
+                "player_two_name": "bo",
+            }
+        ],
+        "missing_weekly_adds": [
+            {"user_id": str(player_id), "display_name": "bo", "week_numbers": [1, 3]}
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [("post", "catch-up/finish"), ("get", "catch-up")],
+)
+def test_a_player_cannot_reach_the_catch_up_endpoints(
+    monkeypatch: pytest.MonkeyPatch, method: str, path: str
+) -> None:
+    calls: list[object] = []
+
+    async def fake_service(*args: object, **kwargs: object) -> None:
+        calls.append(kwargs)
+
+    monkeypatch.setattr(season_services, "finish_catch_up", fake_service, raising=False)
+    monkeypatch.setattr(season_services, "get_catch_up_status", fake_service, raising=False)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_overview.read", "season_vault.write"),
+    )
+
+    response = getattr(TestClient(app), method)(f"/api/v1/seasons/{uuid.uuid4()}/{path}")
+
+    assert response.status_code == 403
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "service_name"),
+    [("post", "catch-up/finish", "finish_catch_up"), ("get", "catch-up", "get_catch_up_status")],
+)
+def test_catch_up_endpoints_refuse_a_season_not_in_catch_up(
+    monkeypatch: pytest.MonkeyPatch, method: str, path: str, service_name: str
+) -> None:
+    async def fake_service(*args: object, **kwargs: object) -> None:
+        raise season_services.SeasonNotInCatchUpError()
+
+    monkeypatch.setattr(season_services, service_name, fake_service, raising=False)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_lifecycle.write",),
+    )
+
+    response = getattr(TestClient(app), method)(f"/api/v1/seasons/{uuid.uuid4()}/{path}")
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "season_not_in_catch_up"
+
 def test_commissioner_focus_returns_season_for_current_commissioner(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -609,6 +767,58 @@ def test_commissioner_focus_selects_completed_buffer_before_upcoming(
     assert result.focus == "latest_completed"
     assert result.detail is not None
     assert result.detail.season is completed_season
+
+
+@pytest.mark.parametrize(
+    "playoff_end_date",
+    [date(2026, 6, 3), date(2026, 5, 7)],
+    ids=["inside_completed_buffer", "outside_completed_buffer"],
+)
+def test_commissioner_focus_keeps_a_fully_past_season_in_catch_up_current(
+    monkeypatch: pytest.MonkeyPatch,
+    playoff_end_date: date,
+) -> None:
+    actor = _user(username="commish")
+    set_record = _set_record()
+    # Every date has passed, so the season reads as completed, but catch-up is still open.
+    season = _season(
+        set_record.id,
+        actor.id,
+        name="Catch-up Season",
+        status=SeasonStatus.ACTIVE,
+        catch_up=True,
+        season_start_date=date(2026, 2, 1),
+        season_end_date=date(2026, 4, 25),
+        playoff_start_date=date(2026, 4, 30),
+        playoff_end_date=playoff_end_date,
+    )
+    participant = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
+        joined_at=datetime(2026, 1, 25, 12, 0, tzinfo=UTC),
+    )
+    db = FakeSeasonSession(execute_results=[[season], [set_record], [participant], [], []])
+    monkeypatch.setattr(
+        season_shared,
+        "utc_now",
+        lambda: datetime(2026, 6, 6, 12, 0, tzinfo=UTC),
+    )
+    assert season_shared._lifecycle_state(season).status is SeasonStatus.COMPLETED
+
+    result = asyncio.run(
+        season_services.get_commissioner_season_focus(
+            db,
+            actor_user_id=actor.id,
+        )
+    )
+
+    assert result.focus == "current"
+    assert result.detail is not None
+    assert result.detail.season is season
 
 def test_commissioner_dashboard_current_includes_week_standings_and_pool_counts(
     monkeypatch: pytest.MonkeyPatch,

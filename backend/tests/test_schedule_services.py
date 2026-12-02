@@ -1019,6 +1019,7 @@ class PublishedSchedule:
         round_number: int | None = None,
         player_one_user_id: uuid.UUID | None = None,
         player_two_user_id: uuid.UUID | None = None,
+        now: datetime = datetime(2099, 5, 1, tzinfo=UTC),
     ) -> schedule_services.ScheduleMatchResult:
         """Edits the match like the form does: fields left out keep their current values."""
         current_round = next(row for row in self.rounds if row.id == match.round_id)
@@ -1037,7 +1038,7 @@ class PublishedSchedule:
                     uuid.UUID, player_two_user_id or match.player_two_user_id
                 ),
                 request_id="request-edit",
-                now=datetime(2099, 5, 1, tzinfo=UTC),
+                now=now,
             )
         )
 
@@ -1189,6 +1190,38 @@ def test_edit_published_match_refuses_a_player_not_active_on_the_schedule(reason
     assert schedule.db.commit_count == 0
 
 
+@pytest.mark.parametrize("finished", [False, True])
+def test_catch_up_lets_a_past_round_match_be_edited_until_it_is_finished(finished: bool) -> None:
+    schedule = _published_schedule()
+    schedule.season.catch_up = True
+    after_week_one = datetime(2099, 6, 20, tzinfo=UTC)
+    schedule.season.catch_up_finished_at = after_week_one if finished else None
+    match = schedule.week(1)[0]
+
+    if finished:
+        with pytest.raises(ScheduleValidationError) as refusal:
+            schedule.edit(match, round_number=2, now=after_week_one)
+        assert refusal.value.blockers == ("match_round_not_future",)
+        assert match.round_id == schedule.rounds[0].id
+    else:
+        result = schedule.edit(match, round_number=2, now=after_week_one)
+        assert result.round.round_number == 2
+        assert schedule.db.commit_count == 1
+
+
+def test_catch_up_still_refuses_a_past_round_match_with_result_activity() -> None:
+    schedule = _published_schedule()
+    schedule.season.catch_up = True
+    match = schedule.week(1)[0]
+    match.result_activity_started_at = datetime(2099, 6, 8, tzinfo=UTC)
+
+    with pytest.raises(ScheduleValidationError) as refusal:
+        schedule.edit(match, round_number=2, now=datetime(2099, 6, 20, tzinfo=UTC))
+
+    assert refusal.value.blockers == ("result_activity_exists",)
+    assert schedule.db.commit_count == 0
+
+
 def test_edit_published_match_refuses_a_match_that_has_started() -> None:
     schedule = _published_schedule()
     match = schedule.week(1)[0]
@@ -1266,12 +1299,13 @@ def test_get_schedule_lists_the_saved_roster_including_a_player_with_no_fixtures
     assert [player.id for player in ScheduleResponse.from_result(result).participants] == roster
 
 
-def test_set_agreed_match_time_notifies_opponent_managers_and_audits() -> None:
+@pytest.mark.parametrize("in_catch_up", [False, True])
+def test_set_agreed_match_time_notifies_opponent_managers_and_audits(in_catch_up: bool) -> None:
     actor = _user(username="player-one")
     opponent = _user(username="player-two", display_name="Player Two")
     commissioner = _user(username="commish", display_name="Commissioner")
     admin = _user(username="admin", display_name="Admin")
-    season = _season(actor.id, status=SeasonStatus.SCHEDULED)
+    season = _season(actor.id, status=SeasonStatus.SCHEDULED, catch_up=in_catch_up)
     actor_participant = _participant(season.id, actor.id, 1)
     opponent_participant = _participant(season.id, opponent.id, 2)
     commissioner_participant = _participant(season.id, commissioner.id, 0)
@@ -1301,14 +1335,19 @@ def test_set_agreed_match_time_notifies_opponent_managers_and_audits() -> None:
         player_two_user_id=opponent.id,
     )
     agreed_time = datetime(2099, 6, 2, 23, 0, tzinfo=UTC)
+    # Catch-up sends no notifications, so it never looks up the managers to notify.
+    managers: list[list[object]] = (
+        []
+        if in_catch_up
+        else [[actor_participant, opponent_participant, commissioner_participant], [admin]]
+    )
     db = FakeScheduleQuerySession(
         execute_results=[
             [season],
             [actor_participant],
             [schedule],
             [match],
-            [actor_participant, opponent_participant, commissioner_participant],
-            [admin],
+            *managers,
             [round_record],
             [opponent, actor],
         ]
@@ -1329,11 +1368,9 @@ def test_set_agreed_match_time_notifies_opponent_managers_and_audits() -> None:
     assert result.match.agreed_match_time_at == agreed_time
     assert result.match.agreed_match_time_set_by_user_id == actor.id
     notifications = [item for item in db.added if isinstance(item, Notification)]
-    assert {notification.user_id for notification in notifications} == {
-        opponent.id,
-        commissioner.id,
-        admin.id,
-    }
+    assert {notification.user_id for notification in notifications} == (
+        set() if in_catch_up else {opponent.id, commissioner.id, admin.id}
+    )
     assert all(notification.resource_id == match.id for notification in notifications)
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert audit_logs[0].action == "schedule.agreed_time_change"

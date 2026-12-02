@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  Flag,
   LayoutDashboard,
   Pencil,
   Save,
@@ -18,8 +19,10 @@ import { ApiClientError } from "../../api/client";
 import {
   cancelSeason,
   editPublishedMatch,
+  finishCatchUp,
   generateDraftSchedule,
   generatePlayoffBracket,
+  loadCatchUpStatus,
   loadCommissionerDashboard,
   loadPlayoffBracket,
   loadSeasonParticipants,
@@ -31,6 +34,7 @@ import {
   type PlayoffBracket,
   type ScheduleMatch,
   type SchedulePlayer,
+  type SeasonCatchUpStatus,
   type SeasonDetail,
   type SeasonSchedule,
   type StandingRow
@@ -39,11 +43,15 @@ import { formatDate } from "../../app/formatTime";
 import { todayDateString } from "../../app/sandboxClock";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
+import { CatchUpBanner } from "../seasons/CatchUpBanner";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { CreateSeasonForm } from "./CreateSeasonForm";
 import { SeasonInvitePanel, useSeasonInvites } from "./SeasonInvitePanel";
 import { SeasonRulesSection } from "./SeasonRulesSection";
 import { UpcomingSeasonsPage } from "./UpcomingSeasonsPage";
+
+const CATCH_UP_NOTHING_MISSING =
+  "Every past match has a result and every player has a Weekly Add for each past week.";
 
 type CancelSeasonDialogStep = "first" | "final";
 type CommissionerMessageQueue = "ask" | "disputes";
@@ -177,6 +185,10 @@ function CommissionerDashboard() {
   const [isGeneratingPlayoffBracket, setIsGeneratingPlayoffBracket] = useState(false);
   const [cancelSeasonDialogStep, setCancelSeasonDialogStep] = useState<CancelSeasonDialogStep | null>(null);
   const [isCancelingSeason, setIsCancelingSeason] = useState(false);
+  const [isCatchUpDialogOpen, setIsCatchUpDialogOpen] = useState(false);
+  const [catchUpStatus, setCatchUpStatus] = useState<SeasonCatchUpStatus | null>(null);
+  const [catchUpStatusError, setCatchUpStatusError] = useState<string | null>(null);
+  const [isFinishingCatchUp, setIsFinishingCatchUp] = useState(false);
   const [activeMessageQueue, setActiveMessageQueue] = useState<CommissionerMessageQueue>("disputes");
   const [canInviteUsers, setCanInviteUsers] = useState(false);
 
@@ -392,6 +404,33 @@ function CommissionerDashboard() {
     }
   }
 
+  async function requestFinishCatchUp(seasonId: string) {
+    setIsCatchUpDialogOpen(true);
+    setCatchUpStatus(null);
+    setCatchUpStatusError(null);
+    setActionError(null);
+    setNotice(null);
+    try {
+      setCatchUpStatus(await loadCatchUpStatus(seasonId));
+    } catch (caught) {
+      setCatchUpStatusError(safeSeasonError(caught, "What catch-up is missing could not be loaded."));
+    }
+  }
+
+  async function confirmFinishCatchUp(seasonId: string) {
+    setIsFinishingCatchUp(true);
+    try {
+      const finishedSeason = await finishCatchUp(seasonId);
+      setDashboard((current) => (current ? { ...current, season: finishedSeason } : current));
+      setNotice("Catch-up finished.");
+    } catch (caught) {
+      setActionError(safeSeasonError(caught, "Catch-up could not be finished."));
+    } finally {
+      setIsCatchUpDialogOpen(false);
+      setIsFinishingCatchUp(false);
+    }
+  }
+
   function startEditingMatch(match: ScheduleMatch) {
     setEditingMatchId(match.id);
     setEditForm(matchEditFormFromMatch(match));
@@ -570,6 +609,7 @@ function CommissionerDashboard() {
           {actionError}
         </p>
       ) : null}
+      {activeSeason.inCatchUp ? <CatchUpBanner /> : null}
       <div className="psl-commissioner-panel psl-current-season-control-panel">
         <div className="psl-current-season-brief-head">
           <div>
@@ -667,6 +707,16 @@ function CommissionerDashboard() {
             <ScrollText aria-hidden="true" size={15} />
             <span>Edit rules</span>
           </button>
+          {activeSeason.inCatchUp ? (
+            <button
+              className="button psl-vault-action-button psl-commissioner-dashboard-open-button"
+              onClick={() => void requestFinishCatchUp(activeSeason.id)}
+              type="button"
+            >
+              <Flag aria-hidden="true" size={15} />
+              <span>Finish catch-up</span>
+            </button>
+          ) : null}
           {cancelableSeasonId ? (
             <button
               className="button psl-commissioner-dashboard-cancel-button psl-commissioner-action-danger"
@@ -714,6 +764,7 @@ function CommissionerDashboard() {
           editForm={editForm}
           editingMatchId={editingMatchId}
           error={scheduleError}
+          inCatchUp={activeSeason.inCatchUp}
           isGenerating={isGeneratingSchedule}
           isLoading={isScheduleLoading}
           isSaving={isSavingMatch}
@@ -746,6 +797,14 @@ function CommissionerDashboard() {
         seasonLabel={cancelSeasonLabel}
         seasonName={activeSeason.name}
         step={cancelSeasonDialogStep}
+      />
+      <DashboardFinishCatchUpDialog
+        error={catchUpStatusError}
+        isFinishing={isFinishingCatchUp}
+        isOpen={isCatchUpDialogOpen}
+        onCancel={() => setIsCatchUpDialogOpen(false)}
+        onConfirm={() => void confirmFinishCatchUp(activeSeason.id)}
+        status={catchUpStatus}
       />
     </section>
   );
@@ -842,6 +901,7 @@ function DashboardScheduleSection({
   editForm,
   editingMatchId,
   error,
+  inCatchUp,
   isGenerating,
   isLoading,
   isSaving,
@@ -864,6 +924,8 @@ function DashboardScheduleSection({
   editForm: DashboardMatchEditForm;
   editingMatchId: string | null;
   error: string | null;
+  // Catch-up opens every round to editing, including the ones already played.
+  inCatchUp: boolean;
   isGenerating: boolean;
   isLoading: boolean;
   isSaving: boolean;
@@ -888,7 +950,7 @@ function DashboardScheduleSection({
   const today = todayDateString();
   const editableRounds = schedule
     ? schedule.rounds
-        .filter((round) => !round.roundStartDate || round.roundStartDate > today)
+        .filter((round) => inCatchUp || !round.roundStartDate || round.roundStartDate > today)
         .sort((first, second) => first.roundNumber - second.roundNumber)
     : [];
   const safePageIndex = weeks.length === 0 ? 0 : Math.min(Math.max(pageIndex, 0), weeks.length - 1);
@@ -1010,7 +1072,7 @@ function DashboardScheduleSection({
               {visibleWeek.matches.map((match) => {
             const matchLabel = formatScheduleMatchLabel(match);
             const isEditing = editingMatchId === match.id;
-            const canEdit = isEditableDashboardMatch(match, today);
+            const canEdit = isEditableDashboardMatch(match, today, inCatchUp);
             const closeout = dashboardMatchCloseout(match);
 
             return (
@@ -1333,6 +1395,81 @@ function scheduleWeekWarnings(
   };
 }
 
+function DashboardFinishCatchUpDialog({
+  error,
+  isFinishing,
+  isOpen,
+  onCancel,
+  onConfirm,
+  status
+}: {
+  error: string | null;
+  isFinishing: boolean;
+  isOpen: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+  status: SeasonCatchUpStatus | null;
+}) {
+  const nothingMissing =
+    status !== null && status.missingResults.length === 0 && status.missingWeeklyAdds.length === 0;
+  return (
+    <ConfirmationDialog
+      actions={
+        <>
+          <button className="button" disabled={isFinishing} onClick={onCancel} type="button">
+            Keep catch-up
+          </button>
+          <button
+            className="button psl-vault-action-button"
+            disabled={isFinishing || (status === null && error === null)}
+            onClick={onConfirm}
+            type="button"
+          >
+            {isFinishing ? "Finishing" : "Finish catch-up"}
+          </button>
+        </>
+      }
+      headingId="finish-catch-up-dialog-heading"
+      isOpen={isOpen}
+      isPending={isFinishing}
+      onClose={onCancel}
+      title="Finish catch-up"
+    >
+      <p>
+        This can't be undone. Afterwards, dates lock settings, started rounds can't be edited and past weeks close
+        again.
+      </p>
+      {error ? <p role="alert">{error}</p> : null}
+      {status === null && error === null ? <p role="status">Checking what is missing…</p> : null}
+      {nothingMissing ? <p>{CATCH_UP_NOTHING_MISSING}</p> : null}
+      {status && status.missingResults.length > 0 ? (
+        <>
+          <p>Past matches with no result:</p>
+          <ul>
+            {status.missingResults.map((item) => (
+              <li key={item.matchId}>
+                Week {item.roundNumber}: {item.playerOneName} vs {item.playerTwoName}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {status && status.missingWeeklyAdds.length > 0 ? (
+        <>
+          <p>Players missing a past week's Weekly Add:</p>
+          <ul>
+            {status.missingWeeklyAdds.map((item) => (
+              <li key={item.userId}>
+                {item.displayName}: {item.weekNumbers.length === 1 ? "week" : "weeks"} {item.weekNumbers.join(", ")}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+    </ConfirmationDialog>
+  );
+}
+
 function DashboardCancelSeasonDialog({
   isCanceling,
   onBack,
@@ -1442,13 +1579,13 @@ function matchEditFormFromMatch(match: ScheduleMatch): DashboardMatchEditForm {
   };
 }
 
-function isEditableDashboardMatch(match: ScheduleMatch, today: string): boolean {
+function isEditableDashboardMatch(match: ScheduleMatch, today: string, inCatchUp: boolean): boolean {
   return (
     !match.isBye &&
     match.status === "scheduled" &&
     match.playerOne !== null &&
     match.playerTwo !== null &&
-    (!match.roundStartDate || match.roundStartDate > today)
+    (inCatchUp || !match.roundStartDate || match.roundStartDate > today)
   );
 }
 

@@ -24,6 +24,7 @@ import { useAuthSession } from "../../app/AuthSessionContext";
 import { addDays, formatDate, formatLocalDate, formatMatchTime, formatShortDate } from "../../app/formatTime";
 import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
 import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
+import { CatchUpBanner } from "./CatchUpBanner";
 import { safeSeasonError } from "./seasonErrors";
 import { SeasonPlayerPoolModal } from "./SeasonPlayerPoolModal";
 import { hasSavedRules, SeasonRulesMarkdown } from "./SeasonRulesMarkdown";
@@ -470,6 +471,7 @@ export function SeasonPage() {
 
   return (
     <section className="section psl-page-section">
+      {data.season.inCatchUp ? <CatchUpBanner /> : null}
       <div className="psl-season-playoff-page psl-season-active-page">
         <aside className="box psl-playoff-leader-sidebar">
           <div

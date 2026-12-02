@@ -5,8 +5,11 @@ import uuid
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
+import pytest
+
 from app.modules.audit.models import AuditLog
 from app.modules.decks.models import SeasonDeck
+from app.modules.seasons import playoffs as playoff_services
 from app.modules.seasons.models import (
     Notification,
     NotificationType,
@@ -21,12 +24,14 @@ from app.modules.seasons.models import (
     SeasonResultSubmission,
     SeasonResultSubmissionDeckCard,
     SeasonSchedule,
+    SeasonScheduleKind,
     SeasonScheduleStatus,
     SeasonStatus,
     WeekDay,
 )
 from app.modules.seasons.results import (
     MatchResultScore,
+    resolve_match_result,
     submit_match_result,
 )
 from app.modules.seasons.standings import build_regular_season_standings
@@ -111,10 +116,13 @@ def _participant(
     )
 
 
-def _published_schedule(season_id: uuid.UUID) -> SeasonSchedule:
+def _published_schedule(
+    season_id: uuid.UUID, kind: SeasonScheduleKind = SeasonScheduleKind.REGULAR_SEASON
+) -> SeasonSchedule:
     return SeasonSchedule(
         id=uuid.uuid4(),
         season_id=season_id,
+        kind=kind,
         status=SeasonScheduleStatus.PUBLISHED,
         version=1,
     )
@@ -226,10 +234,12 @@ def test_first_result_submission_stays_private_and_does_not_complete_match() -> 
     assert db.commit_count == 1
 
 
-def test_result_submission_snapshots_selected_season_deck_cards() -> None:
+@pytest.mark.parametrize("in_catch_up", [False, True])
+def test_result_submission_snapshots_selected_season_deck_cards(in_catch_up: bool) -> None:
     actor = _user(username="player-one")
     opponent = _user(username="player-two")
-    season = _season(actor.id)
+    # A catch-up season takes a past week's result the same way.
+    season = _season(actor.id, catch_up=in_catch_up)
     schedule = _published_schedule(season.id)
     actor_participant = _participant(season_id=season.id, user_id=actor.id)
     opponent_participant = _participant(season_id=season.id, user_id=opponent.id)
@@ -299,13 +309,45 @@ def test_result_submission_snapshots_selected_season_deck_cards() -> None:
     assert result.submitted_deck_cards[submission.id] == (snapshot,)
 
 
-def test_matching_second_submission_auto_confirms_and_notifies() -> None:
+# Catch-up silences only regular-season results; playoff results notify as always.
+CATCH_UP_CASES = [
+    ("never", SeasonScheduleKind.REGULAR_SEASON),
+    ("in_catch_up", SeasonScheduleKind.REGULAR_SEASON),
+    ("finished", SeasonScheduleKind.REGULAR_SEASON),
+    ("in_catch_up", SeasonScheduleKind.PLAYOFF),
+]
+
+
+def _skip_playoff_advance(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Advancing the bracket is tested with the playoffs; here only the notifications matter.
+    async def advance(*args: object, **kwargs: object) -> None:
+        del args, kwargs
+
+    monkeypatch.setattr(playoff_services, "advance_playoff_match_result", advance)
+
+
+def _season_in_state(actor_user_id: uuid.UUID, catch_up_state: str) -> Season:
+    return _season(
+        actor_user_id,
+        catch_up=catch_up_state != "never",
+        catch_up_finished_at=(
+            datetime(2099, 6, 1, tzinfo=UTC) if catch_up_state == "finished" else None
+        ),
+    )
+
+
+@pytest.mark.parametrize(("catch_up_state", "kind"), CATCH_UP_CASES)
+def test_matching_second_submission_auto_confirms_and_notifies(
+    catch_up_state: str, kind: SeasonScheduleKind, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _skip_playoff_advance(monkeypatch)
     actor = _user(username="player-two")
     opponent = _user(username="player-one")
     commissioner = _user(username="commish")
     admin = _user(username="admin")
-    season = _season(actor.id)
-    schedule = _published_schedule(season.id)
+    season = _season_in_state(actor.id, catch_up_state)
+    silent = catch_up_state == "in_catch_up" and kind is SeasonScheduleKind.REGULAR_SEASON
+    schedule = _published_schedule(season.id, kind)
     actor_participant = _participant(season_id=season.id, user_id=actor.id)
     opponent_participant = _participant(season_id=season.id, user_id=opponent.id)
     commissioner_participant = _participant(
@@ -336,6 +378,10 @@ def test_matching_second_submission_auto_confirms_and_notifies() -> None:
         player_one_game_wins=2,
         player_two_game_wins=1,
     )
+    # Catch-up sends no notifications, so it never looks up the managers to notify.
+    manager_lookups: list[list[object]] = (
+        [] if silent else [[actor_participant, opponent_participant, commissioner_participant], [admin]]
+    )
     db = FakeResultsSession(
         execute_results=[
             [season],
@@ -345,8 +391,7 @@ def test_matching_second_submission_auto_confirms_and_notifies() -> None:
             [existing_result],
             [],
             [first_submission],
-            [actor_participant, opponent_participant, commissioner_participant],
-            [admin],
+            *manager_lookups,
             [],
         ]
     )
@@ -380,12 +425,12 @@ def test_matching_second_submission_auto_confirms_and_notifies() -> None:
         opponent.id,
     }
     notifications = [item for item in db.added if isinstance(item, Notification)]
-    assert {notification.user_id for notification in notifications} == {
-        opponent.id,
-        commissioner.id,
-        admin.id,
-    }
-    assert {notification.type for notification in notifications} == {NotificationType.SYSTEM}
+    assert {notification.user_id for notification in notifications} == (
+        set() if silent else {opponent.id, commissioner.id, admin.id}
+    )
+    assert {notification.type for notification in notifications} == (
+        set() if silent else {NotificationType.SYSTEM}
+    )
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [audit.action for audit in audit_logs] == [
         "match.result_submit",
@@ -394,12 +439,16 @@ def test_matching_second_submission_auto_confirms_and_notifies() -> None:
     assert db.commit_count == 1
 
 
-def test_mismatched_second_submission_creates_visible_dispute() -> None:
+@pytest.mark.parametrize(("catch_up_state", "kind"), CATCH_UP_CASES)
+def test_mismatched_second_submission_creates_visible_dispute(
+    catch_up_state: str, kind: SeasonScheduleKind
+) -> None:
     actor = _user(username="player-two")
     opponent = _user(username="player-one")
     commissioner = _user(username="commish")
-    season = _season(actor.id)
-    schedule = _published_schedule(season.id)
+    season = _season_in_state(actor.id, catch_up_state)
+    silent = catch_up_state == "in_catch_up" and kind is SeasonScheduleKind.REGULAR_SEASON
+    schedule = _published_schedule(season.id, kind)
     actor_participant = _participant(season_id=season.id, user_id=actor.id)
     opponent_participant = _participant(season_id=season.id, user_id=opponent.id)
     commissioner_participant = _participant(
@@ -431,6 +480,9 @@ def test_mismatched_second_submission_creates_visible_dispute() -> None:
         player_two_game_wins=0,
         note="I won.",
     )
+    manager_lookups: list[list[object]] = (
+        [] if silent else [[actor_participant, opponent_participant, commissioner_participant]]
+    )
     db = FakeResultsSession(
         execute_results=[
             [season],
@@ -440,7 +492,7 @@ def test_mismatched_second_submission_creates_visible_dispute() -> None:
             [existing_result],
             [],
             [first_submission],
-            [actor_participant, opponent_participant, commissioner_participant],
+            *manager_lookups,
             [],
         ]
     )
@@ -471,11 +523,12 @@ def test_mismatched_second_submission_creates_visible_dispute() -> None:
         opponent.id,
     }
     notifications = [item for item in db.added if isinstance(item, Notification)]
-    assert {notification.user_id for notification in notifications} == {
-        opponent.id,
-        commissioner.id,
-    }
-    assert {notification.type for notification in notifications} == {NotificationType.MATCH_DISPUTE}
+    assert {notification.user_id for notification in notifications} == (
+        set() if silent else {opponent.id, commissioner.id}
+    )
+    assert {notification.type for notification in notifications} == (
+        set() if silent else {NotificationType.MATCH_DISPUTE}
+    )
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [audit.action for audit in audit_logs] == ["match.result_submit", "dispute.create"]
 
@@ -589,3 +642,72 @@ def test_standings_keep_only_commissioners_who_are_on_the_schedule() -> None:
     rows = build_regular_season_standings(participants=participants, matches=matches, results=())
 
     assert {row.user.username for row in rows} == {"played", "onbye", "member"}
+
+
+@pytest.mark.parametrize(("catch_up_state", "kind"), CATCH_UP_CASES)
+def test_commissioner_resolution_notifies_unless_a_regular_catch_up_match(
+    catch_up_state: str, kind: SeasonScheduleKind, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _skip_playoff_advance(monkeypatch)
+    one = _user(username="player-one")
+    two = _user(username="player-two")
+    commissioner = _user(username="commish")
+    season = _season_in_state(commissioner.id, catch_up_state)
+    silent = catch_up_state == "in_catch_up" and kind is SeasonScheduleKind.REGULAR_SEASON
+    schedule = _published_schedule(season.id, kind)
+    one_participant = _participant(season_id=season.id, user_id=one.id)
+    two_participant = _participant(season_id=season.id, user_id=two.id)
+    commissioner_participant = _participant(
+        season_id=season.id,
+        user_id=commissioner.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    match = _match(
+        season=season, schedule=schedule, player_one=one_participant, player_two=two_participant
+    )
+    disputed_result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        match_id=match.id,
+        status=SeasonMatchResultStatus.DISPUTED,
+        attempt_number=1,
+    )
+    manager_lookups: list[list[object]] = (
+        [] if silent else [[one_participant, two_participant, commissioner_participant], []]
+    )
+    db = FakeResultsSession(
+        execute_results=[
+            [season],
+            [match],
+            [schedule],
+            [commissioner_participant],
+            [disputed_result],
+            [],
+            *manager_lookups,
+        ]
+    )
+
+    asyncio.run(
+        resolve_match_result(
+            db,
+            season_id=season.id,
+            match_id=match.id,
+            actor_user_id=commissioner.id,
+            actor_global_roles=(),
+            score=MatchResultScore(
+                winner_user_id=one.id, player_one_game_wins=2, player_two_game_wins=1
+            ),
+            request_id="request-resolve",
+            now=datetime(2099, 6, 2, 15, 0, tzinfo=UTC),
+        )
+    )
+
+    assert disputed_result.status is SeasonMatchResultStatus.CONFIRMED
+    notifications = [item for item in db.added if isinstance(item, Notification)]
+    assert {notification.user_id for notification in notifications} == (
+        set() if silent else {one.id, two.id}
+    )
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert [audit.action for audit in audit_logs] == ["match.result_correct"]
+    assert db.commit_count == 1
