@@ -35,6 +35,7 @@ import {
   DashboardMetricSectionHeader,
   DashboardRecentMatchesPanel,
   DashboardSeasonHistoryPanel,
+  DashboardSeasonProgress,
   DashboardStreakPanel,
   DashboardVaultSummaryPanel,
   DashboardWinRateTrend,
@@ -530,6 +531,12 @@ export function ProfilePage() {
             <>
               <section className="psl-profile-section-page" aria-labelledby="profile-section-heading">
                 <DashboardSeasonPanel summary={profile.currentSeason} />
+                {profile.currentSeason.seasonProgress && profile.currentSeason.seasonId ? (
+                  <DashboardSeasonProgress
+                    progress={profile.currentSeason.seasonProgress}
+                    seasonId={profile.currentSeason.seasonId}
+                  />
+                ) : null}
               </section>
               <section className="psl-profile-section-page" aria-labelledby="dashboard-league-stats-heading">
                 <DashboardLeagueStatsPanel
@@ -883,6 +890,7 @@ function DashboardSeasonPanel({ summary }: { summary: ProfileCurrentSeason }) {
   }
 
   const winRate = summary.currentWinRate ?? "0%";
+  const progress = summary.seasonProgress;
 
   return (
     <article className="psl-profile-dashboard-metric-layout psl-profile-current-season-panel">
@@ -907,6 +915,12 @@ function DashboardSeasonPanel({ summary }: { summary: ProfileCurrentSeason }) {
         </div>
         <dl className="psl-profile-league-stat-list psl-profile-current-season-stat-list">
           <LeagueStat label="Record" value={summary.currentRecord ?? "0-0"} />
+          {progress ? (
+            <LeagueStat
+              label="Game Record"
+              value={`${progress.record.gameWins}-${progress.record.gameLosses}`}
+            />
+          ) : null}
           <LeagueStat label="Standing" value={summary.currentStanding ?? "Not available"} />
           <LeagueStat
             label="Next Opponent"
@@ -918,6 +932,12 @@ function DashboardSeasonPanel({ summary }: { summary: ProfileCurrentSeason }) {
           <LeagueStat label="Player Limit" value={formatInteger(summary.participantLimit)} />
           <LeagueStat label="Packs Remaining" value={summary.packsRemaining ?? "Not available"} />
         </dl>
+        {progress?.trend.some((point) => point.isPlayoff) ? (
+          <p className="psl-profile-dashboard-note">
+            Record, standing and win rate count the regular season; game record, streak and trend include
+            playoffs.
+          </p>
+        ) : null}
       </div>
     </article>
   );

@@ -5,19 +5,23 @@ import threading
 import time
 import uuid
 import zlib
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from struct import pack
-from typing import cast
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from PIL import Image
+from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.decks import services as deck_services
+from app.modules.decks.models import SeasonDeck
 from app.modules.decks.services import SeasonDeckMatch
 from app.modules.profile import avatars
 from app.modules.profile import dashboard as profile_dashboard
@@ -25,14 +29,19 @@ from app.modules.profile import services as profile_services
 from app.modules.profile.models import Title
 from app.modules.seasons.models import (
     Season,
+    SeasonAdditionalSet,
     SeasonMatch,
     SeasonMatchResult,
     SeasonMatchResultStatus,
+    SeasonMatchStatus,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonResultSubmission,
     SeasonSchedule,
+    SeasonScheduleKind,
     SeasonScheduleRound,
+    SeasonScheduleStatus,
     SeasonStatus,
     WeekDay,
 )
@@ -40,6 +49,15 @@ from app.modules.users.models import User, UserStatus
 from app.modules.vault import models as vault_models
 from app.modules.vault import profile_vault as vault_profile_vault
 from tests.support.db_fakes import FakeExecuteResult
+from tests.support.season_api_fixtures import (
+    SQLiteSeasonSession,
+    _cancel_cleanup_engine,
+    _create_cancel_cleanup_sqlite_tables,
+    _season,
+    _season_deck,
+    _set_record,
+    _user,
+)
 
 
 class FakeSession:
@@ -563,6 +581,8 @@ def test_admin_profile_current_season_links_active_season_without_participation(
     assert result.current_record is None
     assert result.opponent is None
     assert result.message == "Admin access."
+    # The in-season progress is the player's own, so an admin who doesn't play sees none.
+    assert result.season_progress is None
 
 
 def test_profile_current_season_keeps_non_admin_nonparticipant_blocked() -> None:
@@ -580,6 +600,7 @@ def test_profile_current_season_keeps_non_admin_nonparticipant_blocked() -> None
     assert result.state == "not_participating"
     assert result.season_id is None
     assert result.message == "Not participating."
+    assert result.season_progress is None
 
 
 def test_profile_current_season_marks_this_rounds_bye_and_keeps_the_opponent() -> None:
@@ -681,6 +702,7 @@ def test_admin_profile_current_season_links_upcoming_without_participation() -> 
     assert result.allowed_set is set_record
     assert result.start_date == date(2026, 6, 6)
     assert result.participant_limit == 8
+    assert result.season_progress is None
 
 
 def test_update_profile_changes_username_and_selected_title(
@@ -1874,3 +1896,524 @@ def test_profile_dashboard_is_empty_for_a_new_player() -> None:
     )
 
     assert dashboard == profile_dashboard.ProfileDashboard()
+
+
+def test_current_season_progress_is_empty_before_the_schedule_is_published() -> None:
+    me = make_user()
+    season = make_season()
+    seat = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=me.id,
+        role=SeasonParticipantRole.MEMBER,
+        status=SeasonParticipantStatus.ACTIVE,
+    )
+    db = FakeSession(execute_results=[[season], [seat]])
+
+    result = asyncio.run(
+        profile_services._build_current_season(
+            cast(profile_services.ProfileDbSession, db),
+            user_id=me.id,
+        )
+    )
+
+    assert result.current_record == "0-0"
+    # No set to count from, so no pool progress either.
+    assert result.season_progress == profile_dashboard.ProfileSeasonProgress()
+
+
+# The in-season panel (#261) reads its matches, deck and pool with real SQL, so these run on SQLite.
+_SEASON_PROGRESS_MODELS: tuple[Any, ...] = (
+    User,
+    ScryfallSet,
+    CardPrinting,
+    Season,
+    SeasonAdditionalSet,
+    SeasonParticipant,
+    SeasonSchedule,
+    SeasonScheduleRound,
+    SeasonMatch,
+    SeasonMatchResult,
+    SeasonResultSubmission,
+    SeasonDeck,
+    vault_models.SeasonCardPoolEntry,
+)
+
+
+class _CountingSQLiteSession(SQLiteSeasonSession):
+    """Counts the statements a build runs, to show it never runs one per match or week."""
+
+    def __init__(self, session: Session) -> None:
+        super().__init__(session)
+        self.statement_count = 0
+
+    async def execute(self, statement: Any) -> Any:
+        self.statement_count += 1
+        return await super().execute(statement)
+
+
+def _pool_card(set_record: ScryfallSet, name: str, collector_number: str) -> CardPrinting:
+    return CardPrinting(
+        id=uuid.uuid4(),
+        scryfall_id=uuid.uuid4(),
+        set_id=set_record.id,
+        name=name,
+        search_name=name.casefold(),
+        collector_number=collector_number,
+        is_allowed_for_beta=True,
+    )
+
+
+def _season_progress_world() -> SimpleNamespace:
+    """An active season on a main and a secondary set, with published regular-season and playoff
+    schedules, a replaced old schedule, and season pools."""
+    me = _user(username="me", display_name="Me")
+    ash, bree, cole, dana = (
+        _user(username=name.casefold(), email=f"{name.casefold()}@example.com", display_name=name)
+        for name in ("Ash", "Bree", "Cole", "Dana")
+    )
+    # Shown by username.
+    bree.display_name = None
+    main_set = _set_record(code="mst", name="Main Set")
+    secondary_set = _set_record(code="sst", name="Secondary Set")
+    outside_set = _set_record(code="ost", name="Outside Set")
+    season = _season(
+        main_set.id,
+        me.id,
+        status=SeasonStatus.ACTIVE,
+        secondary_selected_set_id=secondary_set.id,
+        season_start_date=date(2026, 6, 6),
+    )
+    bolt = _pool_card(main_set, "Lightning Bolt", "1")
+    bolt_variant = _pool_card(main_set, "Lightning Bolt", "301")
+    growth = _pool_card(main_set, "Giant Growth", "2")
+    opt = _pool_card(main_set, "Opt", "3")
+    shock = _pool_card(secondary_set, "Shock", "1")
+    elves = _pool_card(outside_set, "Llanowar Elves", "1")
+    seats = {
+        user.id: SeasonParticipant(
+            id=uuid.uuid4(),
+            season_id=season.id,
+            user_id=user.id,
+            role=SeasonParticipantRole.MEMBER,
+            status=SeasonParticipantStatus.ACTIVE,
+        )
+        for user in (me, ash, bree, cole, dana)
+    }
+    regular, playoff, replaced = (
+        SeasonSchedule(id=uuid.uuid4(), season_id=season.id, kind=kind, status=status)
+        for kind, status in (
+            (SeasonScheduleKind.REGULAR_SEASON, SeasonScheduleStatus.PUBLISHED),
+            (SeasonScheduleKind.PLAYOFF, SeasonScheduleStatus.PUBLISHED),
+            (SeasonScheduleKind.REGULAR_SEASON, SeasonScheduleStatus.REPLACED),
+        )
+    )
+    weeks = [
+        SeasonScheduleRound(
+            id=uuid.uuid4(),
+            schedule_id=regular.id,
+            round_number=number,
+            label=f"Week {number}",
+            round_start_date=date(2026, 6, 6) + timedelta(weeks=number - 1),
+        )
+        for number in range(1, 6)
+    ]
+    semifinal, final = (
+        SeasonScheduleRound(
+            id=uuid.uuid4(),
+            schedule_id=playoff.id,
+            round_number=number,
+            label=label,
+            round_start_date=date(2026, 7, 11) + timedelta(weeks=number - 1),
+        )
+        for number, label in ((1, "Semifinal"), (2, "Final"))
+    )
+    old_week = SeasonScheduleRound(
+        id=uuid.uuid4(),
+        schedule_id=replaced.id,
+        round_number=1,
+        label="Week 1",
+        round_start_date=date(2026, 6, 6),
+    )
+
+    def pool_entry(
+        owner: User, card: CardPrinting, quantity: int
+    ) -> vault_models.SeasonCardPoolEntry:
+        return vault_models.SeasonCardPoolEntry(
+            id=uuid.uuid4(),
+            season_id=season.id,
+            user_id=owner.id,
+            card_printing_id=card.id,
+            quantity=quantity,
+        )
+
+    pool = [
+        pool_entry(me, bolt, 1),
+        # A variant printing of a name the player owns counts once.
+        pool_entry(me, bolt_variant, 2),
+        pool_entry(me, shock, 1),
+        # No copies left.
+        pool_entry(me, growth, 0),
+        # Outside the season's sets.
+        pool_entry(me, elves, 3),
+        # Another player's pool.
+        pool_entry(ash, opt, 1),
+    ]
+    session = Session(_cancel_cleanup_engine())
+    _create_cancel_cleanup_sqlite_tables(session, models=_SEASON_PROGRESS_MODELS)
+    layers: list[list[object]] = [
+        [me, ash, bree, cole, dana, main_set, secondary_set, outside_set],
+        [season, bolt, bolt_variant, growth, opt, shock, elves],
+        [
+            *seats.values(),
+            SeasonAdditionalSet(
+                id=uuid.uuid4(), season_id=season.id, set_id=secondary_set.id, position=0
+            ),
+            regular,
+            playoff,
+            replaced,
+            *pool,
+        ],
+        [*weeks, semifinal, final, old_week],
+    ]
+    for layer in layers:
+        session.add_all(layer)
+        session.flush()
+    session.commit()
+    return SimpleNamespace(
+        db=_CountingSQLiteSession(session),
+        season=season,
+        me=me,
+        ash=ash,
+        bree=bree,
+        cole=cole,
+        dana=dana,
+        seats=seats,
+        weeks=weeks,
+        semifinal=semifinal,
+        old_week=old_week,
+    )
+
+
+def _store_rows(world: SimpleNamespace, *rows: object) -> None:
+    world.db.session.add_all(rows)
+    world.db.session.commit()
+
+
+def _world_match(
+    world: SimpleNamespace,
+    round_record: SeasonScheduleRound,
+    opponent: User,
+    *,
+    opponent_first: bool = False,
+) -> SeasonMatch:
+    first, second = (opponent, world.me) if opponent_first else (world.me, opponent)
+    return SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=world.season.id,
+        schedule_id=round_record.schedule_id,
+        round_id=round_record.id,
+        is_bye=False,
+        player_one_participant_id=world.seats[first.id].id,
+        player_two_participant_id=world.seats[second.id].id,
+        player_one_user_id=first.id,
+        player_two_user_id=second.id,
+    )
+
+
+def _world_bye(world: SimpleNamespace, round_record: SeasonScheduleRound) -> SeasonMatch:
+    return SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=world.season.id,
+        schedule_id=round_record.schedule_id,
+        round_id=round_record.id,
+        is_bye=True,
+        bye_participant_id=world.seats[world.me.id].id,
+        bye_user_id=world.me.id,
+    )
+
+
+def _world_result(
+    world: SimpleNamespace,
+    match: SeasonMatch,
+    *,
+    winner: User,
+    games: tuple[int, int],
+    status: SeasonMatchResultStatus = SeasonMatchResultStatus.CONFIRMED,
+) -> SeasonMatchResult:
+    """games is the player's score first."""
+    mine, theirs = games
+    me_first = match.player_one_user_id == world.me.id
+    return SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=world.season.id,
+        schedule_id=match.schedule_id,
+        match_id=match.id,
+        status=status,
+        winner_user_id=winner.id,
+        player_one_game_wins=mine if me_first else theirs,
+        player_two_game_wins=theirs if me_first else mine,
+    )
+
+
+def _world_submission(
+    world: SimpleNamespace,
+    result: SeasonMatchResult,
+    deck: SeasonDeck | None,
+    submitted_at: datetime,
+) -> SeasonResultSubmission:
+    return SeasonResultSubmission(
+        id=uuid.uuid4(),
+        season_id=world.season.id,
+        schedule_id=result.schedule_id,
+        match_id=result.match_id,
+        user_id=world.me.id,
+        winner_user_id=result.winner_user_id,
+        player_one_game_wins=result.player_one_game_wins,
+        player_two_game_wins=result.player_two_game_wins,
+        season_deck_id=deck.id if deck is not None else None,
+        season_deck_name=deck.name if deck is not None else None,
+        submitted_at=submitted_at,
+    )
+
+
+def _build_world_current_season(
+    world: SimpleNamespace, *, now: datetime
+) -> profile_services.CurrentSeasonSummary:
+    world.db.statement_count = 0
+    return asyncio.run(
+        profile_services._build_current_season(
+            cast(profile_services.ProfileDbSession, world.db),
+            user_id=world.me.id,
+            now=now,
+        )
+    )
+
+
+def test_current_season_progress_reads_the_weeks_streak_trend_deck_and_pool() -> None:
+    world = _season_progress_world()
+    me, weeks = world.me, world.weeks
+    izzet = _season_deck(season_id=world.season.id, user_id=me.id, name="Izzet Tempo")
+    golgari = _season_deck(
+        season_id=world.season.id, user_id=me.id, name="Golgari Grind", sort_order=1
+    )
+    week_one = _world_match(world, weeks[0], world.ash)
+    week_two = _world_match(world, weeks[1], world.bree)
+    week_three = _world_bye(world, weeks[2])
+    week_four = _world_match(world, weeks[3], world.cole, opponent_first=True)
+    cancelled = _world_match(world, weeks[4], world.ash)
+    cancelled.status = SeasonMatchStatus.CANCELLED
+    semifinal = _world_match(world, world.semifinal, world.dana)
+    replaced = _world_match(world, world.old_week, world.ash)
+    _store_rows(world, izzet, golgari, week_one, week_two, week_three, week_four)
+    _store_rows(world, cancelled, semifinal, replaced)
+    week_one_result = _world_result(world, week_one, winner=world.ash, games=(1, 2))
+    # A forfeit counts in the record and the streak, but plays no games and names no deck.
+    week_two_result = _world_result(
+        world, week_two, winner=me, games=(2, 0), status=SeasonMatchResultStatus.FORFEIT
+    )
+    week_four_result = _world_result(world, week_four, winner=me, games=(2, 1))
+    # A playoff match counts too.
+    semifinal_result = _world_result(world, semifinal, winner=me, games=(2, 0))
+    _store_rows(
+        world,
+        week_one_result,
+        week_two_result,
+        week_four_result,
+        semifinal_result,
+        SeasonMatchResult(
+            id=uuid.uuid4(),
+            season_id=world.season.id,
+            schedule_id=cancelled.schedule_id,
+            match_id=cancelled.id,
+            status=SeasonMatchResultStatus.CANCELLED,
+        ),
+        _world_result(world, replaced, winner=me, games=(2, 0)),
+        _world_submission(world, week_one_result, izzet, datetime(2026, 6, 6, 20, tzinfo=UTC)),
+        _world_submission(world, week_four_result, golgari, datetime(2026, 6, 27, 20, tzinfo=UTC)),
+        # The latest submission names the current deck.
+        _world_submission(world, semifinal_result, izzet, datetime(2026, 7, 11, 20, tzinfo=UTC)),
+    )
+
+    summary = _build_world_current_season(world, now=datetime(2026, 7, 13, 12, 0, tzinfo=UTC))
+
+    progress = summary.season_progress
+    assert progress is not None
+    # Regular weeks then playoff rounds, oldest first. The cancelled match, the Final with no
+    # opponent yet and the replaced schedule's match are left out.
+    assert [
+        (
+            row.match_id,
+            row.round_label,
+            row.is_playoff,
+            row.is_bye,
+            row.opponent_display_name,
+            None
+            if row.record is None
+            else (row.record.won, row.record.is_forfeit, row.record.game_wins, row.record.game_losses),
+            row.deck_name,
+        )
+        for row in progress.matches
+    ] == [
+        (week_one.id, "Week 1", False, False, "Ash", (False, False, 1, 2), "Izzet Tempo"),
+        (week_two.id, "Week 2", False, False, "bree", (True, True, 2, 0), None),
+        (week_three.id, "Week 3", False, True, None, None, None),
+        (week_four.id, "Week 4", False, False, "Cole", (True, False, 2, 1), "Golgari Grind"),
+        (semifinal.id, "Semifinal", True, False, "Dana", (True, False, 2, 0), "Izzet Tempo"),
+    ]
+    assert (progress.streak.current_streak_result, progress.streak.current_streak) == ("W", 3)
+    assert [
+        (
+            point.round_label,
+            point.is_playoff,
+            point.match_wins,
+            point.match_losses,
+            point.match_win_rate,
+            point.game_wins,
+            point.game_losses,
+            point.is_forfeit,
+        )
+        for point in progress.trend
+    ] == [
+        ("Week 1", False, 0, 1, "0%", 1, 2, False),
+        ("Week 2", False, 1, 1, "50%", 0, 0, True),
+        ("Week 4", False, 2, 1, "67%", 2, 1, False),
+        ("Semifinal", True, 3, 1, "75%", 2, 0, False),
+    ]
+    # Forfeit games don't count: 1-2, 2-1 and 2-0.
+    assert (
+        progress.record.match_wins,
+        progress.record.match_losses,
+        progress.record.game_wins,
+        progress.record.game_losses,
+    ) == (3, 1, 5, 3)
+    # The deck on the latest submission, with the record #253's deck stats give it.
+    deck_matches = asyncio.run(
+        deck_services._load_season_deck_matches(world.db, user_id=me.id, deck_ids=[izzet.id])
+    )
+    assert progress.current_deck == profile_dashboard.ProfileCurrentDeck(
+        deck_id=izzet.id,
+        name="Izzet Tempo",
+        stats=deck_services._season_deck_stats(deck_matches[izzet.id]),
+    )
+    assert (
+        progress.current_deck.stats.match_wins,
+        progress.current_deck.stats.match_losses,
+        progress.current_deck.stats.game_wins,
+        progress.current_deck.stats.game_losses,
+    ) == (1, 1, 3, 2)
+    # Lightning Bolt (two printings) and Shock, of Lightning Bolt, Giant Growth, Opt and Shock.
+    assert progress.pool_progress == profile_dashboard.ProfilePoolProgress(
+        owned_card_names=2, total_card_names=4
+    )
+    # The existing record keeps the regular-season standings.
+    assert summary.current_record == "2-1"
+
+
+def test_current_season_progress_in_week_one_lists_the_upcoming_weeks_with_no_results() -> None:
+    world = _season_progress_world()
+    weeks = world.weeks
+    week_one = _world_match(world, weeks[0], world.ash)
+    week_two = _world_bye(world, weeks[1])
+    _store_rows(world, week_one, week_two)
+
+    summary = _build_world_current_season(world, now=datetime(2026, 6, 8, 12, 0, tzinfo=UTC))
+
+    progress = summary.season_progress
+    assert progress is not None
+    assert [
+        (row.match_id, row.round_label, row.is_bye, row.opponent_display_name, row.record, row.deck_name)
+        for row in progress.matches
+    ] == [
+        (week_one.id, "Week 1", False, "Ash", None, None),
+        (week_two.id, "Week 2", True, None, None, None),
+    ]
+    assert progress.streak == profile_dashboard.ProfileStreakSummary()
+    assert progress.trend == ()
+    assert progress.record == deck_services.SeasonDeckStats()
+    assert progress.current_deck is None
+    assert progress.pool_progress == profile_dashboard.ProfilePoolProgress(
+        owned_card_names=2, total_card_names=4
+    )
+
+
+def _season_progress_statement_count(world: SimpleNamespace) -> int:
+    world.db.statement_count = 0
+    asyncio.run(
+        profile_dashboard.build_season_progress(
+            cast(profile_services.ProfileDbSession, world.db),
+            user_id=world.me.id,
+            season=world.season,
+        )
+    )
+    return cast(int, world.db.statement_count)
+
+
+def test_current_season_progress_runs_the_same_statements_for_one_match_or_a_season() -> None:
+    one_match = _season_progress_world()
+    _store_rows(one_match, _world_match(one_match, one_match.weeks[0], one_match.ash))
+
+    season = _season_progress_world()
+    me = season.me
+    deck = _season_deck(season_id=season.season.id, user_id=me.id, name="Izzet Tempo")
+    opponents = (season.ash, season.bree, None, season.cole, season.dana)
+    matches = [
+        _world_bye(season, week) if opponent is None else _world_match(season, week, opponent)
+        for week, opponent in zip(season.weeks, opponents, strict=True)
+    ]
+    semifinal = _world_match(season, season.semifinal, season.ash)
+    played = [match for match in matches if not match.is_bye] + [semifinal]
+    _store_rows(season, deck, *matches, semifinal)
+    results = [_world_result(season, match, winner=me, games=(2, 1)) for match in played]
+    _store_rows(season, *results)
+    _store_rows(
+        season,
+        *(
+            _world_submission(
+                season, result, deck, datetime(2026, 6, 6, 20, tzinfo=UTC) + timedelta(weeks=number)
+            )
+            for number, result in enumerate(results)
+        ),
+    )
+
+    one_match_statements = _season_progress_statement_count(one_match)
+    season_statements = _season_progress_statement_count(season)
+
+    # Never one statement per match or week: match records, counted matches, season matches,
+    # current deck, season set ids, owned names and total names.
+    assert one_match_statements == season_statements == 7
+    progress = asyncio.run(
+        profile_dashboard.build_season_progress(
+            cast(profile_services.ProfileDbSession, season.db), user_id=me.id, season=season.season
+        )
+    )
+    assert len(progress.matches) == 6
+    assert len(progress.trend) == 5
+
+
+def test_current_deck_is_empty_when_the_latest_submission_names_no_deck() -> None:
+    world = _season_progress_world()
+    me, weeks = world.me, world.weeks
+    izzet = _season_deck(season_id=world.season.id, user_id=me.id, name="Izzet Tempo")
+    week_one = _world_match(world, weeks[0], world.ash)
+    week_two = _world_match(world, weeks[1], world.bree)
+    _store_rows(world, izzet, week_one, week_two)
+    week_one_result = _world_result(world, week_one, winner=me, games=(2, 0))
+    week_two_result = _world_result(world, week_two, winner=me, games=(2, 1))
+    _store_rows(
+        world,
+        week_one_result,
+        week_two_result,
+        _world_submission(world, week_one_result, izzet, datetime(2026, 6, 6, 20, tzinfo=UTC)),
+        # A deck is optional, and the newer result names none.
+        _world_submission(world, week_two_result, None, datetime(2026, 6, 13, 20, tzinfo=UTC)),
+    )
+
+    summary = _build_world_current_season(world, now=datetime(2026, 6, 15, 12, 0, tzinfo=UTC))
+
+    progress = summary.season_progress
+    assert progress is not None
+    # Not the older submission's deck.
+    assert progress.current_deck is None
+    # Each week keeps the deck its own result named.
+    assert [row.deck_name for row in progress.matches] == ["Izzet Tempo", None]

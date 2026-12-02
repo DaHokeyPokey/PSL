@@ -38,6 +38,52 @@ export interface ProfileCurrentSeason {
   opponent: ProfileOpponentSummary | null;
   hasBye: boolean;
   message: string | null;
+  // Only for a player in the current season.
+  seasonProgress: ProfileSeasonProgress | null;
+}
+
+export interface ProfileSeasonMatch {
+  matchId: string;
+  roundLabel: string;
+  isPlayoff: boolean;
+  isBye: boolean;
+  // None for a bye.
+  opponentDisplayName: string | null;
+  // None until the result counts.
+  result: ProfileMatchOutcome | null;
+  isForfeit: boolean;
+  gameWins: number | null;
+  gameLosses: number | null;
+  // None for a forfeit.
+  deckName: string | null;
+}
+
+export interface ProfileSeasonTrendPoint {
+  roundLabel: string;
+  isPlayoff: boolean;
+  // The season's match record after this week.
+  matchWins: number;
+  matchLosses: number;
+  matchWinRate: string;
+  // This week's games; a forfeit plays none.
+  gameWins: number;
+  gameLosses: number;
+  isForfeit: boolean;
+}
+
+// The player's current season so far; playoffs and forfeits count, forfeit games do not.
+export interface ProfileSeasonProgress {
+  // Regular-season weeks then playoff rounds, oldest first.
+  matches: ProfileSeasonMatch[];
+  currentStreakResult: ProfileMatchOutcome | null;
+  currentStreak: number;
+  // One point per played week, oldest first.
+  trend: ProfileSeasonTrendPoint[];
+  record: SeasonDeckStats;
+  // The deck on the latest submission this season.
+  currentDeck: { deckId: string; name: string; stats: SeasonDeckStats } | null;
+  // Distinct card names; none when the season has no sets.
+  poolProgress: { ownedCardNames: number; totalCardNames: number } | null;
 }
 
 export interface ProfileLeagueStats {
@@ -303,10 +349,7 @@ function normalizeProfile(value: unknown): ProfileDetail {
 function normalizeStreak(streak: Record<string, unknown>): ProfileStreak {
   return {
     recentResults: readArray(streak, "recent_results").map(readMatchOutcome),
-    currentStreakResult:
-      streak.current_streak_result === null || streak.current_streak_result === undefined
-        ? null
-        : readMatchOutcome(streak.current_streak_result),
+    currentStreakResult: readNullableMatchOutcome(streak.current_streak_result),
     currentStreak: readNullableNumber(streak, "current_streak") ?? 0,
     bestWinStreak: readNullableNumber(streak, "best_win_streak") ?? 0,
     worstLosingStreak: readNullableNumber(streak, "worst_losing_streak") ?? 0
@@ -318,6 +361,10 @@ function readMatchOutcome(value: unknown): ProfileMatchOutcome {
     return value;
   }
   throw new Error(INVALID_PROFILE_RESPONSE);
+}
+
+function readNullableMatchOutcome(value: unknown): ProfileMatchOutcome | null {
+  return value === null || value === undefined ? null : readMatchOutcome(value);
 }
 
 function normalizeRecentMatch(value: unknown): ProfileRecentMatch {
@@ -501,7 +548,65 @@ function normalizeCurrentSeason(value: unknown): ProfileCurrentSeason {
     packsRemaining: readNullableString(season, "packs_remaining"),
     opponent: isRecord(season.opponent) ? normalizeOpponent(season.opponent) : null,
     hasBye: season.has_bye === true,
-    message: readNullableString(season, "message")
+    message: readNullableString(season, "message"),
+    seasonProgress: isRecord(season.season_progress)
+      ? normalizeSeasonProgress(season.season_progress)
+      : null
+  };
+}
+
+function normalizeSeasonProgress(progress: Record<string, unknown>): ProfileSeasonProgress {
+  const deck = progress.current_deck;
+  const pool = progress.pool_progress;
+  return {
+    matches: readArray(progress, "matches").map(normalizeSeasonMatch),
+    currentStreakResult: readNullableMatchOutcome(progress.current_streak_result),
+    currentStreak: readNullableNumber(progress, "current_streak") ?? 0,
+    trend: readArray(progress, "trend").map(normalizeSeasonTrendPoint),
+    record: normalizeSeasonDeckStats(readRecord(progress, "record")),
+    currentDeck: isRecord(deck)
+      ? {
+          deckId: readString(deck, "deck_id", INVALID_PROFILE_RESPONSE),
+          name: readString(deck, "name", INVALID_PROFILE_RESPONSE),
+          stats: normalizeSeasonDeckStats(readRecord(deck, "stats"))
+        }
+      : null,
+    poolProgress: isRecord(pool)
+      ? {
+          ownedCardNames: readNumber(pool, "owned_card_names", INVALID_PROFILE_RESPONSE),
+          totalCardNames: readNumber(pool, "total_card_names", INVALID_PROFILE_RESPONSE)
+        }
+      : null
+  };
+}
+
+function normalizeSeasonMatch(value: unknown): ProfileSeasonMatch {
+  const match = requireRecord(value, INVALID_PROFILE_RESPONSE);
+  return {
+    matchId: readString(match, "match_id", INVALID_PROFILE_RESPONSE),
+    roundLabel: readString(match, "round_label", INVALID_PROFILE_RESPONSE),
+    isPlayoff: match.is_playoff === true,
+    isBye: match.is_bye === true,
+    opponentDisplayName: readNullableString(match, "opponent_display_name"),
+    result: readNullableMatchOutcome(match.result),
+    isForfeit: match.is_forfeit === true,
+    gameWins: readNullableNumber(match, "game_wins"),
+    gameLosses: readNullableNumber(match, "game_losses"),
+    deckName: readNullableString(match, "deck_name")
+  };
+}
+
+function normalizeSeasonTrendPoint(value: unknown): ProfileSeasonTrendPoint {
+  const point = requireRecord(value, INVALID_PROFILE_RESPONSE);
+  return {
+    roundLabel: readString(point, "round_label", INVALID_PROFILE_RESPONSE),
+    isPlayoff: point.is_playoff === true,
+    matchWins: readNumber(point, "match_wins", INVALID_PROFILE_RESPONSE),
+    matchLosses: readNumber(point, "match_losses", INVALID_PROFILE_RESPONSE),
+    matchWinRate: readString(point, "match_win_rate", INVALID_PROFILE_RESPONSE),
+    gameWins: readNumber(point, "game_wins", INVALID_PROFILE_RESPONSE),
+    gameLosses: readNumber(point, "game_losses", INVALID_PROFILE_RESPONSE),
+    isForfeit: point.is_forfeit === true
   };
 }
 

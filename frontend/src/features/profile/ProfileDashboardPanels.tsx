@@ -1,10 +1,14 @@
 import { Link } from "react-router-dom";
 
+import type { SeasonDeckStats } from "../../api/decks";
 import type {
   ProfileDeckSpotlight,
   ProfileLeagueInsights,
   ProfileRecentMatch,
   ProfileSeasonHistoryRow,
+  ProfileSeasonMatch,
+  ProfileSeasonProgress,
+  ProfileSeasonTrendPoint,
   ProfileStreak,
   ProfileVaultSummary
 } from "../../api/profile";
@@ -197,6 +201,17 @@ export function DashboardLeagueInsights({
   );
 }
 
+// A season deck's record (#253): match win rate first, game win rate next to it.
+function DeckRecordStats({ stats }: { stats: SeasonDeckStats }) {
+  return (
+    <dl className="psl-profile-league-stat-list psl-profile-dashboard-tile-list">
+      <LeagueStat label="Record" value={`${stats.matchWins}W - ${stats.matchLosses}L`} />
+      <LeagueStat label="Match Win Rate" value={stats.matchWinRate ?? NO_VALUE} />
+      <LeagueStat label="Game Win Rate" value={stats.gameWinRate ?? NO_VALUE} />
+    </dl>
+  );
+}
+
 export function DashboardDeckSpotlightPanel({ spotlight }: { spotlight: ProfileDeckSpotlight | null }) {
   const imageUrl = spotlight?.representativeCard
     ? vaultCardImageUri(spotlight.representativeCard.imageUris)
@@ -222,14 +237,7 @@ export function DashboardDeckSpotlightPanel({ spotlight }: { spotlight: ProfileD
               <h3>{spotlight.name ?? "Unnamed deck"}</h3>
               {spotlight.seasonName ? <span>{spotlight.seasonName}</span> : null}
             </div>
-            <dl className="psl-profile-league-stat-list psl-profile-dashboard-tile-list">
-              <LeagueStat
-                label="Record"
-                value={`${spotlight.stats.matchWins}W - ${spotlight.stats.matchLosses}L`}
-              />
-              <LeagueStat label="Match Win Rate" value={spotlight.stats.matchWinRate ?? NO_VALUE} />
-              <LeagueStat label="Game Win Rate" value={spotlight.stats.gameWinRate ?? NO_VALUE} />
-            </dl>
+            <DeckRecordStats stats={spotlight.stats} />
           </div>
         </div>
       ) : (
@@ -247,67 +255,206 @@ const CHART_TOP = 12;
 const CHART_BOTTOM = 12;
 const CHART_TICKS = [100, 50, 0];
 
-// Hand-rolled SVG (AID-169); the season history table below is its data table.
-export function DashboardWinRateTrend({ history }: { history: ProfileSeasonHistoryRow[] }) {
-  const seasons = history.filter((row) => row.matchWins + row.matchLosses > 0);
+interface WinRatePoint {
+  key: string;
+  matchWins: number;
+  matchLosses: number;
+  // The point's hover tooltip.
+  title: string;
+}
+
+// Hand-rolled SVG (AID-169): match win rate on a 0 to 100% axis, oldest point first.
+function WinRateChart({ label, points }: { label: string; points: WinRatePoint[] }) {
   const plotWidth = CHART_WIDTH - CHART_LEFT - CHART_RIGHT;
   const plotHeight = CHART_HEIGHT - CHART_TOP - CHART_BOTTOM;
   const y = (percent: number) => CHART_TOP + ((100 - percent) / 100) * plotHeight;
-  const points = seasons.map((row, index) => ({
-    row,
+  const placed = points.map((point, index) => ({
+    point,
     x:
-      seasons.length === 1
+      points.length === 1
         ? CHART_LEFT + plotWidth / 2
-        : CHART_LEFT + (index / (seasons.length - 1)) * plotWidth,
-    y: y((row.matchWins / (row.matchWins + row.matchLosses)) * 100)
+        : CHART_LEFT + (index / (points.length - 1)) * plotWidth,
+    y: y((point.matchWins / (point.matchWins + point.matchLosses)) * 100)
   }));
+
+  return (
+    <svg
+      aria-label={label}
+      className="psl-profile-trend-chart"
+      role="img"
+      viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+    >
+      {CHART_TICKS.map((tick) => (
+        <g key={tick}>
+          <line
+            className="psl-profile-trend-grid"
+            x1={CHART_LEFT}
+            x2={CHART_WIDTH - CHART_RIGHT}
+            y1={y(tick)}
+            y2={y(tick)}
+          />
+          <text className="psl-profile-trend-tick" x={CHART_LEFT - 6} y={y(tick)}>
+            {tick}%
+          </text>
+        </g>
+      ))}
+      {placed.length > 1 ? (
+        <polyline
+          className="psl-profile-trend-line"
+          points={placed.map((place) => `${place.x},${place.y}`).join(" ")}
+        />
+      ) : null}
+      {placed.map((place) => (
+        <g key={place.point.key}>
+          <circle className="psl-profile-trend-point" cx={place.x} cy={place.y} r={4} />
+          {/* A larger invisible target carries the hover tooltip. */}
+          <circle className="psl-profile-trend-hit" cx={place.x} cy={place.y} r={12}>
+            <title>{place.point.title}</title>
+          </circle>
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+// The season history table below is its data table.
+export function DashboardWinRateTrend({ history }: { history: ProfileSeasonHistoryRow[] }) {
+  const seasons = history.filter((row) => row.matchWins + row.matchLosses > 0);
 
   return (
     <div className="psl-profile-panel-section">
       <DashboardMetricSectionHeader id="dashboard-win-rate-trend-heading" title="Win Rate By Season" />
-      {points.length === 0 ? (
+      {seasons.length === 0 ? (
         <DashboardEmpty>No finished seasons yet.</DashboardEmpty>
       ) : (
-        <svg
-          aria-label={`Match win rate by season, oldest first: ${points
-            .map(({ row }) => `${row.seasonName} ${row.matchWinRate ?? NO_VALUE}`)
+        <WinRateChart
+          label={`Match win rate by season, oldest first: ${seasons
+            .map((row) => `${row.seasonName} ${row.matchWinRate ?? NO_VALUE}`)
             .join(", ")}`}
-          className="psl-profile-trend-chart"
-          role="img"
-          viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-        >
-          {CHART_TICKS.map((tick) => (
-            <g key={tick}>
-              <line
-                className="psl-profile-trend-grid"
-                x1={CHART_LEFT}
-                x2={CHART_WIDTH - CHART_RIGHT}
-                y1={y(tick)}
-                y2={y(tick)}
-              />
-              <text className="psl-profile-trend-tick" x={CHART_LEFT - 6} y={y(tick)}>
-                {tick}%
-              </text>
-            </g>
-          ))}
-          {points.length > 1 ? (
-            <polyline
-              className="psl-profile-trend-line"
-              points={points.map((point) => `${point.x},${point.y}`).join(" ")}
-            />
-          ) : null}
-          {points.map((point) => (
-            <g key={point.row.seasonId}>
-              <circle className="psl-profile-trend-point" cx={point.x} cy={point.y} r={4} />
-              {/* A larger invisible target carries the hover tooltip. */}
-              <circle className="psl-profile-trend-hit" cx={point.x} cy={point.y} r={12}>
-                <title>{`${point.row.seasonName}: ${point.row.matchWinRate ?? NO_VALUE}`}</title>
-              </circle>
-            </g>
-          ))}
-        </svg>
+          points={seasons.map((row) => ({
+            key: row.seasonId,
+            matchWins: row.matchWins,
+            matchLosses: row.matchLosses,
+            title: `${row.seasonName}: ${row.matchWinRate ?? NO_VALUE}`
+          }))}
+        />
       )}
     </div>
+  );
+}
+
+function seasonMatchResult(match: ProfileSeasonMatch): string {
+  if (match.result === null) {
+    return match.isBye ? "" : "No result yet";
+  }
+  // A forfeit plays no games.
+  return `${match.result} ${match.isForfeit ? "Forfeit" : `${match.gameWins}-${match.gameLosses}`}`;
+}
+
+function weekScore(point: ProfileSeasonTrendPoint): string {
+  return point.isForfeit ? "Forfeit" : `${point.gameWins}-${point.gameLosses}`;
+}
+
+// The player's current season so far, shown under the current season panel (#261).
+export function DashboardSeasonProgress({
+  progress,
+  seasonId
+}: {
+  progress: ProfileSeasonProgress;
+  seasonId: string;
+}) {
+  const deck = progress.currentDeck;
+  const pool = progress.poolProgress;
+
+  return (
+    <>
+      <div className="psl-profile-panel-section">
+        <DashboardMetricSectionHeader
+          id="dashboard-season-matches-heading"
+          title="This Season's Matches"
+        />
+        {progress.matches.length === 0 ? (
+          <DashboardEmpty>No matches scheduled yet.</DashboardEmpty>
+        ) : (
+          <ol aria-labelledby="dashboard-season-matches-heading" className="psl-profile-recent-matches">
+            {progress.matches.map((match) => {
+              const row = (
+                <>
+                  <span className="psl-profile-recent-match-round">{match.roundLabel}</span>
+                  <span className="psl-profile-recent-match-opponent">
+                    {match.isBye ? "Bye" : `vs ${match.opponentDisplayName}`}
+                  </span>
+                  <span className="psl-profile-recent-match-result">{seasonMatchResult(match)}</span>
+                  <span className="psl-profile-recent-match-deck">
+                    {match.result ? (match.deckName ?? "No deck") : null}
+                  </span>
+                </>
+              );
+              return (
+                <li key={match.matchId}>
+                  {/* A bye has no match page. */}
+                  {match.isBye ? (
+                    <div className="psl-profile-recent-match">{row}</div>
+                  ) : (
+                    <Link
+                      className="psl-profile-recent-match"
+                      to={`/seasons/${seasonId}/matches/${match.matchId}`}
+                    >
+                      {row}
+                    </Link>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </div>
+      <div className="psl-profile-panel-section">
+        <DashboardMetricSectionHeader id="dashboard-season-form-heading" title="Season Form" />
+        <dl className="psl-profile-league-stat-list psl-profile-dashboard-tile-list">
+          <LeagueStat
+            label="Season Streak"
+            value={
+              progress.currentStreakResult
+                ? `${progress.currentStreakResult}${progress.currentStreak}`
+                : NO_VALUE
+            }
+          />
+          <LeagueStat
+            label="Pool Progress"
+            value={pool ? `${pool.ownedCardNames} of ${pool.totalCardNames} cards` : NO_VALUE}
+          />
+        </dl>
+        {progress.trend.length === 0 ? (
+          <DashboardEmpty>No played weeks yet.</DashboardEmpty>
+        ) : (
+          <WinRateChart
+            label={`Match win rate by week, oldest first: ${progress.trend
+              .map((point) => `${point.roundLabel} ${point.matchWinRate} (${weekScore(point)})`)
+              .join(", ")}`}
+            points={progress.trend.map((point) => ({
+              key: `${point.isPlayoff ? "playoff" : "regular"}-${point.roundLabel}`,
+              matchWins: point.matchWins,
+              matchLosses: point.matchLosses,
+              title: `${point.roundLabel}: ${point.matchWinRate} · ${weekScore(point)}`
+            }))}
+          />
+        )}
+      </div>
+      <div className="psl-profile-panel-section">
+        <DashboardMetricSectionHeader id="dashboard-current-deck-heading" title="Current Deck" />
+        {deck ? (
+          <div className="psl-profile-current-season-details">
+            <div className="psl-profile-current-season-heading">
+              <h3>{deck.name}</h3>
+            </div>
+            <DeckRecordStats stats={deck.stats} />
+          </div>
+        ) : (
+          <DashboardEmpty>Shown when your latest submitted result names a deck.</DashboardEmpty>
+        )}
+      </div>
+    </>
   );
 }
 

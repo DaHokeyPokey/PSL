@@ -11,6 +11,8 @@ import type {
   ProfileLeagueInsights,
   ProfileRecentMatch,
   ProfileSeasonHistoryRow,
+  ProfileSeasonMatch,
+  ProfileSeasonProgress,
   ProfileStreak
 } from "../../../src/api/profile";
 import {
@@ -18,6 +20,7 @@ import {
   DashboardLeagueInsights,
   DashboardRecentMatchesPanel,
   DashboardSeasonHistoryPanel,
+  DashboardSeasonProgress,
   DashboardStreakPanel,
   DashboardVaultSummaryPanel,
   DashboardWinRateTrend
@@ -91,6 +94,44 @@ function recentMatch(overrides: Partial<ProfileRecentMatch>): ProfileRecentMatch
 function renderWithRouter(element: ReactNode) {
   return render(<MemoryRouter>{element}</MemoryRouter>);
 }
+
+function seasonMatch(overrides: Partial<ProfileSeasonMatch>): ProfileSeasonMatch {
+  return {
+    matchId: "match-1",
+    roundLabel: "Week 1",
+    isPlayoff: false,
+    isBye: false,
+    opponentDisplayName: "Ember Mage",
+    result: "W",
+    isForfeit: false,
+    gameWins: 2,
+    gameLosses: 1,
+    deckName: "Izzet Tempo",
+    ...overrides
+  };
+}
+
+const UPCOMING = { result: null, gameWins: null, gameLosses: null, deckName: null };
+
+// Week 1 before any result.
+const WEEK_ONE_PROGRESS: ProfileSeasonProgress = {
+  matches: [seasonMatch(UPCOMING)],
+  currentStreakResult: null,
+  currentStreak: 0,
+  trend: [],
+  record: {
+    matchesPlayed: 0,
+    matchWins: 0,
+    matchLosses: 0,
+    gameWins: 0,
+    gameLosses: 0,
+    matchWinRate: null,
+    gameWinRate: null,
+    lastPlayedAt: null
+  },
+  currentDeck: null,
+  poolProgress: { ownedCardNames: 0, totalCardNames: 281 }
+};
 
 describe("profile dashboard panels", () => {
   it("shows the vault summary from the profile's vault_summary and hides an unknown value", () => {
@@ -357,6 +398,181 @@ describe("profile dashboard panels", () => {
     expect(styles).toContain(
       ".psl-profile-history-table th {\n  color: var(--psl-text-strong);\n  font-family:"
     );
+  });
+
+  it("lists this season's matches week by week and links each match to its page", () => {
+    renderWithRouter(
+      <DashboardSeasonProgress
+        progress={{
+          ...WEEK_ONE_PROGRESS,
+          matches: [
+            seasonMatch({ result: "L", gameWins: 1, gameLosses: 2 }),
+            seasonMatch({
+              matchId: "match-2",
+              roundLabel: "Week 2",
+              opponentDisplayName: "Rune Smith",
+              isForfeit: true,
+              gameWins: 2,
+              gameLosses: 0,
+              deckName: null
+            }),
+            seasonMatch({
+              matchId: "match-3",
+              roundLabel: "Week 3",
+              isBye: true,
+              opponentDisplayName: null,
+              ...UPCOMING
+            }),
+            seasonMatch({
+              matchId: "match-4",
+              roundLabel: "Semifinal",
+              isPlayoff: true,
+              opponentDisplayName: "Tide Caller",
+              ...UPCOMING
+            })
+          ]
+        }}
+        seasonId="season-1"
+      />
+    );
+
+    const rows = within(
+      screen.getByRole("list", { name: "This Season's Matches" })
+    ).getAllByRole("listitem");
+    expect(rows).toHaveLength(4);
+    const [loss, forfeit, bye, upcoming] = rows;
+    for (const text of ["Week 1", "vs Ember Mage", "L 1-2", "Izzet Tempo"]) {
+      expect(loss.textContent).toContain(text);
+    }
+    for (const text of ["Week 2", "vs Rune Smith", "W Forfeit", "No deck"]) {
+      expect(forfeit.textContent).toContain(text);
+    }
+    expect(bye.textContent).toContain("Week 3");
+    expect(bye.textContent).toContain("Bye");
+    for (const text of ["Semifinal", "vs Tide Caller", "No result yet"]) {
+      expect(upcoming.textContent).toContain(text);
+    }
+    // Every match links to its match page; a bye has no match to open.
+    expect(within(bye).queryByRole("link")).toBeNull();
+    expect(
+      [loss, forfeit, upcoming].map((row) => within(row).getByRole("link").getAttribute("href"))
+    ).toEqual([
+      "/seasons/season-1/matches/match-1",
+      "/seasons/season-1/matches/match-2",
+      "/seasons/season-1/matches/match-4"
+    ]);
+  });
+
+  it("shows the season streak, the weekly win-rate trend, the current deck and pool progress", () => {
+    const { container } = renderWithRouter(
+      <DashboardSeasonProgress
+        progress={{
+          ...WEEK_ONE_PROGRESS,
+          currentStreakResult: "W",
+          currentStreak: 2,
+          trend: [
+            {
+              roundLabel: "Week 1",
+              isPlayoff: false,
+              matchWins: 0,
+              matchLosses: 1,
+              matchWinRate: "0%",
+              gameWins: 1,
+              gameLosses: 2,
+              isForfeit: false
+            },
+            {
+              roundLabel: "Week 2",
+              isPlayoff: false,
+              matchWins: 1,
+              matchLosses: 1,
+              matchWinRate: "50%",
+              gameWins: 0,
+              gameLosses: 0,
+              isForfeit: true
+            },
+            {
+              roundLabel: "Semifinal",
+              isPlayoff: true,
+              matchWins: 2,
+              matchLosses: 1,
+              matchWinRate: "67%",
+              gameWins: 2,
+              gameLosses: 0,
+              isForfeit: false
+            }
+          ],
+          currentDeck: { deckId: "deck-1", name: "Izzet Tempo", stats: SPOTLIGHT.stats },
+          poolProgress: { ownedCardNames: 120, totalCardNames: 281 }
+        }}
+        seasonId="season-1"
+      />
+    );
+
+    expect(screen.getByText("Season Streak").nextElementSibling?.textContent).toBe("W2");
+    expect(screen.getByText("Pool Progress").nextElementSibling?.textContent).toBe(
+      "120 of 281 cards"
+    );
+    // The season's match win rate after each played week, with that week's games alongside.
+    expect(
+      screen.getByRole("img", {
+        name: "Match win rate by week, oldest first: Week 1 0% (1-2), Week 2 50% (Forfeit), Semifinal 67% (2-0)"
+      })
+    ).toBeTruthy();
+    const points = container.querySelectorAll(".psl-profile-trend-point");
+    expect(points).toHaveLength(3);
+    expect(Number(points[0].getAttribute("cy"))).toBeGreaterThan(Number(points[2].getAttribute("cy")));
+    const deck = screen
+      .getByRole("heading", { name: "Current Deck" })
+      .closest(".psl-profile-panel-section") as HTMLElement;
+    expect(within(deck).getByRole("heading", { name: "Izzet Tempo" })).toBeTruthy();
+    expect(within(deck).getByText("Record").nextElementSibling?.textContent).toBe("7W - 2L");
+    expect(within(deck).getByText("Match Win Rate").nextElementSibling?.textContent).toBe("78%");
+    expect(within(deck).getByText("Game Win Rate").nextElementSibling?.textContent).toBe("71%");
+  });
+
+  it("shows the season's empty states in week one", () => {
+    const { unmount } = renderWithRouter(
+      <DashboardSeasonProgress progress={WEEK_ONE_PROGRESS} seasonId="season-1" />
+    );
+
+    expect(screen.getByRole("link").textContent).toContain("No result yet");
+    expect(screen.getByText("Season Streak").nextElementSibling?.textContent).toBe("—");
+    expect(screen.getByText("No played weeks yet.")).toBeTruthy();
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.getByText("Shown when your latest submitted result names a deck.")).toBeTruthy();
+    expect(screen.getByText("Pool Progress").nextElementSibling?.textContent).toBe("0 of 281 cards");
+    unmount();
+
+    // Before the schedule is published, and for a season with no sets.
+    renderWithRouter(
+      <DashboardSeasonProgress
+        progress={{ ...WEEK_ONE_PROGRESS, matches: [], poolProgress: null }}
+        seasonId="season-1"
+      />
+    );
+    expect(screen.getByText("No matches scheduled yet.")).toBeTruthy();
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.getByText("Pool Progress").nextElementSibling?.textContent).toBe("—");
+  });
+
+  it("shows no current deck when the latest submitted result names none", () => {
+    renderWithRouter(
+      <DashboardSeasonProgress
+        progress={{
+          ...WEEK_ONE_PROGRESS,
+          matches: [seasonMatch({ result: "W", gameWins: 2, gameLosses: 0, deckName: null })]
+        }}
+        seasonId="season-1"
+      />
+    );
+
+    const deck = screen
+      .getByRole("heading", { name: "Current Deck" })
+      .closest(".psl-profile-panel-section") as HTMLElement;
+    // A deck is optional on a result, so a played season can have no current deck.
+    expect(within(deck).getByText("Shown when your latest submitted result names a deck.")).toBeTruthy();
+    expect(within(deck).queryByText(/No deck submitted/)).toBeNull();
   });
 
   it("shows no trend or history for a new player", () => {
