@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.parse import quote
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -915,6 +915,22 @@ async def change_password(
         raise
 
 
+async def _reject_invalid_login(
+    db: AsyncSession,
+    *,
+    context: AuthRequestContext | None,
+) -> InvalidCredentialsError:
+    await _write_auth_audit(
+        db,
+        action="auth.login",
+        outcome=AuditOutcome.FAILED,
+        context=context,
+        metadata={"reason": "invalid_credentials"},
+    )
+    await db.commit()
+    return InvalidCredentialsError()
+
+
 async def login_user(
     db: AsyncSession,
     *,
@@ -924,28 +940,48 @@ async def login_user(
 ) -> LoginResult:
     try:
         user = await _load_user_by_identifier(db, identifier=identifier)
+        # Give the connection back before the password check, so a sign-in waiting for a hash
+        # slot holds none (#389). Commit, not rollback: expire_on_commit=False keeps `user`.
+        await db.commit()
         if user is None:
             await run_password_work(verify_password, MISSING_USER_PASSWORD_HASH, password)
-            await _write_auth_audit(
-                db,
-                action="auth.login",
-                outcome=AuditOutcome.FAILED,
-                context=request_context,
-                metadata={"reason": "invalid_credentials"},
-            )
-            await db.commit()
-            raise InvalidCredentialsError()
+            raise await _reject_invalid_login(db, context=request_context)
 
-        if not await run_password_work(verify_password, user.password_hash, password):
-            await _write_auth_audit(
-                db,
-                action="auth.login",
-                outcome=AuditOutcome.FAILED,
-                context=request_context,
-                metadata={"reason": "invalid_credentials"},
+        verified_hash = user.password_hash
+        if not await run_password_work(verify_password, verified_hash, password):
+            raise await _reject_invalid_login(db, context=request_context)
+
+        new_password_hash: str | None = None
+        if user.status is not UserStatus.DISABLED and password_hash_needs_rehash(verified_hash):
+            try:
+                new_password_hash = await run_password_work(
+                    hash_password,
+                    password,
+                    email=user.email,
+                    username=user.username,
+                    display_name=user.display_name,
+                )
+            except PasswordValidationError:
+                pass
+
+        # The account may have changed during the password check (AID-280): reload it, and
+        # treat a replaced password as a wrong one. The row lock (key_share=True renders FOR
+        # NO KEY UPDATE, as the last_login_at UPDATE takes) holds until the session commits,
+        # so a password change waits and then revokes it (AID-281). No hashing while held.
+        user = (
+            (
+                await db.execute(
+                    select(User)
+                    .where(User.id == user.id)
+                    .with_for_update(key_share=True)
+                    .execution_options(populate_existing=True)
+                )
             )
-            await db.commit()
-            raise InvalidCredentialsError()
+            .scalars()
+            .first()
+        )
+        if user is None or user.password_hash != verified_hash:
+            raise await _reject_invalid_login(db, context=request_context)
 
         if user.status is UserStatus.DISABLED:
             await _write_auth_audit(
@@ -960,17 +996,13 @@ async def login_user(
             await db.commit()
             raise AccountDisabledError()
 
-        if password_hash_needs_rehash(user.password_hash):
-            try:
-                user.password_hash = await run_password_work(
-                    hash_password,
-                    password,
-                    email=user.email,
-                    username=user.username,
-                    display_name=user.display_name,
-                )
-            except PasswordValidationError:
-                pass
+        if new_password_hash is not None:
+            # Never over a hash that changed after the recheck.
+            await db.execute(
+                update(User)
+                .where(User.id == user.id, User.password_hash == verified_hash)
+                .values(password_hash=new_password_hash)
+            )
 
         created_session = await create_user_session(
             db,
