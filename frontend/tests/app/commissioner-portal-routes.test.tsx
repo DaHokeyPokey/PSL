@@ -605,9 +605,10 @@ describe("Commissioner portal routes", () => {
     expect(screen.getAllByText("Week 3").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Season starts")).toBeTruthy();
     expect(screen.getByText("Season ends")).toBeTruthy();
-    expect(screen.getByText("2026-08-29")).toBeTruthy();
+    expect(screen.getByText("Sat, Aug 29, 2026")).toBeTruthy();
     expect(screen.getByText("Playoffs start")).toBeTruthy();
-    expect(screen.getByText("2026-09-05")).toBeTruthy();
+    expect(screen.getByText("Sat, Sep 5, 2026")).toBeTruthy();
+    expect(screen.queryByText(/\d{4}-\d{2}-\d{2}/)).toBeNull();
     expect(screen.getByRole("heading", { name: "Message center" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Disputes 0" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Ask a commissioner 0" })).toBeTruthy();
@@ -1881,7 +1882,7 @@ describe("Commissioner portal routes", () => {
       "false"
     );
     expect(screen.getByText("Regular season start")).toBeTruthy();
-    expect(screen.getAllByText("Jun 6, 2026").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("Sat, Jun 6, 2026").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Foundations (FDN)")).toBeTruthy();
     expect(screen.getByText("Next start")).toBeTruthy();
     expect(screen.getAllByText("1/8").length).toBeGreaterThanOrEqual(1);
@@ -1898,10 +1899,10 @@ describe("Commissioner portal routes", () => {
     expect(screen.queryByText("Edit section")).toBeNull();
     expect(screen.queryByText("Search section")).toBeNull();
     expect(screen.getByText("Regular season dates")).toBeTruthy();
-    expect(screen.getAllByText("Jun 6, 2026 - Aug 29, 2026").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("Sat, Jun 6, 2026 - Sat, Aug 29, 2026").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("Week starts on")).toBeTruthy();
     expect(screen.getByText("Playoff dates")).toBeTruthy();
-    expect(screen.getByText("Sep 5, 2026 - Sep 12, 2026")).toBeTruthy();
+    expect(screen.getByText("Sat, Sep 5, 2026 - Sat, Sep 12, 2026")).toBeTruthy();
     expect(screen.queryByText("Season start date")).toBeNull();
     expect(screen.queryByText("Regular season end date")).toBeNull();
     expect(screen.queryByText("Playoff start date")).toBeNull();
@@ -1924,7 +1925,7 @@ describe("Commissioner portal routes", () => {
     expect(screen.getByText("Foundations (FDN)")).toBeTruthy();
     expect(screen.getAllByText("Upcoming Season").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Regular season start")).toBeTruthy();
-    expect(screen.getAllByText("Jun 6, 2026").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("Sat, Jun 6, 2026").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("1/8").length).toBeGreaterThanOrEqual(1);
     fireEvent.click(screen.getByRole("button", { name: "Expand upcoming season" }));
     expect((await screen.findAllByText("Foundations (FDN)")).length).toBeGreaterThanOrEqual(2);
@@ -2290,8 +2291,8 @@ describe("Commissioner portal routes", () => {
 
     expect((await screen.findAllByText("July League")).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("August League").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText("Jul 4, 2026").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("Aug 1, 2026")).toBeTruthy();
+    expect(screen.getAllByText("Sat, Jul 4, 2026").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("Sat, Aug 1, 2026")).toBeTruthy();
     expect(screen.getAllByText("1/8").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("2/10")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Expand upcoming season" })).toHaveLength(2);
@@ -3416,13 +3417,13 @@ describe("Commissioner season rules", () => {
     const history = screen.getByRole("region", { name: "Version history" });
     const versions = await within(history).findAllByRole("listitem");
     expect(versions.map((version) => version.querySelector("span")?.textContent)).toEqual([
-      expect.stringMatching(/^Nov 30, 2026, 1:00\sPM by Commissioner$/),
-      expect.stringMatching(/^Nov 20, 2026, 10:30\sAM by Admin Helper$/)
+      expect.stringMatching(/^Nov 30, 2026, 1:00\sPM EST by Commissioner$/),
+      expect.stringMatching(/^Nov 20, 2026, 10:30\sAM EST by Admin Helper$/)
     ]);
 
     await user.click(within(versions[1]).getByRole("button", { name: "View" }));
 
-    const dialog = await screen.findByRole("dialog", { name: /^Version from Nov 20, 2026/ });
+    const dialog = await screen.findByRole("dialog", { name: /^Version from Nov 20, 2026, 10:30\sAM EST$/ });
     expect(within(dialog).getByRole("heading", { name: "First rules" })).toBeTruthy();
     expect(within(dialog).getByText("Forty").tagName).toBe("STRONG");
     expect(within(dialog).queryByRole("textbox")).toBeNull();

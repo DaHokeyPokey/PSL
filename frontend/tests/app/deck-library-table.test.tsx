@@ -108,7 +108,8 @@ const DECKS = [
     minimum: 40,
     name: "Angels",
     position: 1,
-    updatedAt: "2026-06-10T12:00:00Z"
+    // 9:00 PM on Dec 5 in New York, already Dec 6 in UTC.
+    updatedAt: "2026-12-06T02:00:00Z"
   }),
   deckSummary({
     cardCount: 12,
@@ -261,7 +262,7 @@ describe("Deck Library table view", () => {
     expect(within(angelsCells[1] as HTMLElement).getByText("White and Blue color identity")).toBeTruthy();
     expect(angelsCells[4]?.textContent).toBe("38");
     expect(angelsCells[5]?.textContent).toBe("40");
-    expect(angelsCells[6]?.textContent).toBe("Jun 10, 2026");
+    expect(angelsCells[6]?.textContent).toBe("Dec 5, 2026");
 
     // An empty deck's summary: no key cards and an all-zero curve.
     const artifactsCells = within(tableRow(library, "Artifacts")).getAllByRole("cell");

@@ -10,6 +10,7 @@ import {
   type WeeklySubmission
 } from "../../api/vault";
 import { NavbarTitleContext } from "../../app/AppShell";
+import { addDays, formatMatchTime, leagueTime } from "../../app/formatTime";
 import { todayDateString } from "../../app/sandboxClock";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
@@ -25,6 +26,7 @@ export function SeasonVaultDeckBuilderPage() {
   const routeSeasonName = routeSeasonNameFromState(location.state);
   const setNavbarTitle = useContext(NavbarTitleContext);
   const [seasonName, setSeasonName] = useState<string | null>(routeSeasonName);
+  const [seasonStartDate, setSeasonStartDate] = useState<string | null>(null);
   const [seasonSets, setSeasonSets] = useState<VaultSetSearchItem[] | null>(null);
   const [weeklySubmission, setWeeklySubmission] = useState<WeeklySubmission | null>(null);
   const [weeklySubmissionError, setWeeklySubmissionError] = useState<string | null>(null);
@@ -50,10 +52,12 @@ export function SeasonVaultDeckBuilderPage() {
     let isMounted = true;
     // The page stays mounted across seasons, so the picker must not search the previous season's sets.
     setSeasonSets(null);
+    setSeasonStartDate(null);
     void loadSeason(seasonId)
       .then((season) => {
         if (isMounted) {
           setSeasonName(season.name);
+          setSeasonStartDate(season.seasonStartDate);
           setCurrentWeekNumber(currentWeekFromStartDate(season.seasonStartDate));
           // Weekly intake accepts the primary set and every additional set.
           setSeasonSets(
@@ -284,6 +288,9 @@ export function SeasonVaultDeckBuilderPage() {
               {byeNote}, {allowance.submittedCards} used,{" "}
               {allowance.remainingCards} left.
             </p>
+            {seasonStartDate ? (
+              <p>Open until {formatMatchTime(weekClosesAt(seasonStartDate, allowance.weekNumber))}</p>
+            ) : null}
             <p>
               Season: {allowance.seasonSubmittedCards} used, {allowance.seasonRemainingCards} left.
             </p>
@@ -359,6 +366,12 @@ function draftItemsFromSubmission(submission: WeeklySubmission): WeeklyAddDraft 
       }
     ])
   );
+}
+
+// The last minute of week N, as _ensure_player_weekly_intake_window_open counts it: the server closes the
+// week on New York date start + N * 7, so it stays open through 11:59 PM the day before.
+function weekClosesAt(seasonStartDate: string, weekNumber: number): Date {
+  return leagueTime(addDays(seasonStartDate, weekNumber * 7 - 1), "23:59");
 }
 
 function currentWeekFromStartDate(seasonStartDate: string | null): number {

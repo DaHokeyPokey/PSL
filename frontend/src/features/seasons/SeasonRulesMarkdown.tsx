@@ -15,15 +15,6 @@ export function hasSavedRules(rulesText: string | null): rulesText is string {
   return rulesText !== null && rulesText.trim() !== "";
 }
 
-export function formatRulesDate(value: string): string {
-  return new Intl.DateTimeFormat("en-US", {
-    day: "numeric",
-    month: "short",
-    // The league's business timezone, as on the season page.
-    timeZone: "America/New_York",
-    year: "numeric"
-  }).format(new Date(value));
-}
 
 function parseRulesBlocks(text: string): RulesBlock[] {
   const blocks: RulesBlock[] = [];

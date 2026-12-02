@@ -268,13 +268,17 @@ class SeasonConflictError(SeasonServiceError):
             message="Season dates overlap an existing draft or season.",
         )
 
+def format_display_date(value: date) -> str:
+    # The app's full date format for messages people read, "Sat, Jun 6, 2026", not ISO.
+    return f"{value:%a}, {value:%b} {value.day}, {value.year}"
+
 class PlayoffEndBeforeBracketError(SeasonServiceError):
     def __init__(self, bracket_end_date: date) -> None:
         super().__init__(
             status_code=409,
             code="playoff_end_date_before_bracket",
             message=(
-                f"The playoff bracket runs until {bracket_end_date.isoformat()}, so the playoff end "
+                f"The playoff bracket runs until {format_display_date(bracket_end_date)}, so the playoff end "
                 "date cannot be earlier. Refresh the page to load the current dates, then save again."
             ),
         )

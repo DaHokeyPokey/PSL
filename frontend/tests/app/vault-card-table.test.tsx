@@ -392,7 +392,8 @@ describe("Vault card table sorting, columns, and unowned cards", () => {
     expect(sortedHeaders(table)).toEqual([]);
 
     const boltRow = tableRow(table, bolt);
-    const releaseDate = within(boltRow).getByText("Jul 17, 2009");
+    // A set's release date is a calendar date: the same day in every timezone.
+    const releaseDate = within(boltRow).getByText("Fri, Jul 17, 2009");
     expect(releaseDate.tagName).toBe("TIME");
     expect(releaseDate.getAttribute("datetime")).toBe("2009-07-17");
     expect(boltRow.querySelector(".tag.psl-rarity-tag.psl-rarity-tag-common")?.textContent).toBe("Common");

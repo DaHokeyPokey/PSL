@@ -29,6 +29,7 @@ import {
 } from "../../api/admin";
 import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { formatLogTime } from "../../app/formatTime";
 import { hasPermission } from "../../auth/permissions";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
@@ -814,7 +815,7 @@ function AuditSection() {
             <div className="psl-admin-audit-row" key={auditLog.id}>
               <div>
                 <strong>{auditLog.action}</strong>
-                <span>{auditLog.createdAt}</span>
+                <span>{formatLogTime(auditLog.createdAt)}</span>
               </div>
               <span className={`psl-admin-status-badge ${auditLog.outcome === "succeeded" ? "is-success" : "is-warning"}`}>
                 {auditLog.outcome}

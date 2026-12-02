@@ -40,6 +40,7 @@ from app.modules.seasons.shared import (
     ARCHIVE_GRACE_PERIOD,
     ENDED_SEASON_STATUSES,
     derive_playoff_end_date,
+    format_display_date,
 )
 from app.modules.seasons.snapshots import capture_final_snapshot
 from app.modules.seasons.standings import build_regular_season_standings
@@ -721,8 +722,9 @@ async def _require_extended_window_free(
             status_code=409,
             code="season_lifecycle_conflict",
             message=(
-                f"Playoffs for {player_count} players run until {playoff_end_date.isoformat()}, "
-                f"and with the archive week through {archive_end_date.isoformat()} that overlaps "
+                f"Playoffs for {player_count} players run until "
+                f"{format_display_date(playoff_end_date)}, and with the archive week through "
+                f"{format_display_date(archive_end_date)} that overlaps "
                 "another season's dates. Move this season's playoffs or the other season, then "
                 "generate the bracket again."
             ),

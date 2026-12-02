@@ -6,12 +6,16 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
+from zoneinfo import ZoneInfo
 
 import httpx
 
 from app.modules.auth.models import AccountActionTokenType
 
 logger = logging.getLogger("app.auth.email")
+
+# The league's business timezone (BUSINESS_TIMEZONE in seasons/shared.py).
+EMAIL_TIMEZONE = "America/New_York"
 
 
 class EmailDeliveryError(Exception):
@@ -146,17 +150,31 @@ def _redact_token_query_value(action_url: str) -> str:
     return re.sub(r"([?#&]token=)[^&#]+", r"\1[REDACTED]", action_url)
 
 
+def _format_expiry(expires_at: datetime) -> str:
+    # Emails can't know the reader's timezone, so show the league's Eastern time with its name:
+    # "Mon, Nov 30, 2026, 10:15 PM EST". Built by hand because %-d and %-I fail on Windows.
+    local = expires_at.astimezone(ZoneInfo(EMAIL_TIMEZONE))
+    hour = local.hour % 12 or 12
+    return (
+        f"{local:%a}, {local:%b} {local.day}, {local.year}, "
+        f"{hour}:{local:%M} {local:%p} {local.tzname()}"
+    )
+
+
 def _account_action_html(preview: EmailPreview) -> str:
     action_url = html.escape(preview.action_url, quote=True)
     return (
         f"<p>{html.escape(preview.subject)}</p>"
         f'<p><a href="{action_url}">Continue in PSL</a></p>'
-        f"<p>This link expires at {html.escape(preview.expires_at.isoformat())}.</p>"
+        f"<p>This link expires {html.escape(_format_expiry(preview.expires_at))}.</p>"
     )
 
 
 def _account_action_text(preview: EmailPreview) -> str:
-    return f"{preview.subject}\n\n{preview.action_url}\n\nExpires at {preview.expires_at.isoformat()}."
+    return (
+        f"{preview.subject}\n\n{preview.action_url}\n\n"
+        f"This link expires {_format_expiry(preview.expires_at)}."
+    )
 
 
 def _season_invite_html(preview: SeasonInviteEmailPreview) -> str:
@@ -165,14 +183,14 @@ def _season_invite_html(preview: SeasonInviteEmailPreview) -> str:
         f"<p>You were invited to {html.escape(preview.season_name)} by "
         f"{html.escape(preview.invited_by_username)}.</p>"
         f'<p><a href="{action_url}">View season invite</a></p>'
-        f"<p>This invite expires at {html.escape(preview.expires_at.isoformat())}.</p>"
+        f"<p>This invite expires {html.escape(_format_expiry(preview.expires_at))}.</p>"
     )
 
 
 def _season_invite_text(preview: SeasonInviteEmailPreview) -> str:
     return (
         f"You were invited to {preview.season_name} by {preview.invited_by_username}.\n\n"
-        f"{preview.action_url}\n\nExpires at {preview.expires_at.isoformat()}."
+        f"{preview.action_url}\n\nThis invite expires {_format_expiry(preview.expires_at)}."
     )
 
 

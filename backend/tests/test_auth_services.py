@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import re
 import secrets
 import threading
 import time
@@ -29,8 +31,10 @@ from app.modules.auth import rbac as auth_rbac
 from app.modules.auth import services as auth_services
 from app.modules.auth.email import (
     EmailDeliveryError,
+    EmailPreview,
     LocalEmailPreviewSender,
     ResendEmailSender,
+    SeasonInviteEmailPreview,
     build_email_verification_preview,
     build_password_reset_preview,
     build_season_invite_preview,
@@ -1366,6 +1370,71 @@ def test_resend_sender_sends_season_invite_email() -> None:
     assert "You were invited to Friday Sealed" in requests[0]
     assert "raw-invite-token" in requests[0]
     assert "commish" in requests[0]
+
+
+# Emails can't know the reader's timezone, so links expire in the league's Eastern time, named.
+@pytest.mark.parametrize(
+    ("preview", "expected_expiry"),
+    [
+        pytest.param(
+            build_email_verification_preview(
+                recipient_email="user@example.com",
+                action_url="http://localhost:5173/verify-email?token=raw-verify-token",
+                expires_at=datetime(2026, 12, 1, 3, 15, tzinfo=UTC),
+            ),
+            "This link expires Mon, Nov 30, 2026, 10:15 PM EST.",
+            id="verification-est",
+        ),
+        pytest.param(
+            build_password_reset_preview(
+                recipient_email="user@example.com",
+                action_url="http://localhost:5173/reset-password?token=raw-reset-token",
+                expires_at=datetime(2026, 5, 23, 13, 0, tzinfo=UTC),
+            ),
+            "This link expires Sat, May 23, 2026, 9:00 AM EDT.",
+            id="reset-edt",
+        ),
+        pytest.param(
+            build_season_invite_preview(
+                recipient_email="invitee@example.com",
+                action_url="http://localhost:5173/season-invites?token=raw-invite-token",
+                expires_at=datetime(2027, 1, 5, 17, 5, tzinfo=UTC),
+                season_name="Friday Sealed",
+                invited_by_username="commish",
+            ),
+            "This invite expires Tue, Jan 5, 2027, 12:05 PM EST.",
+            id="invite-est",
+        ),
+    ],
+)
+def test_resend_sender_shows_link_expiry_in_eastern_time(
+    preview: EmailPreview | SeasonInviteEmailPreview,
+    expected_expiry: str,
+) -> None:
+    payloads: list[dict[str, Any]] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        payloads.append(json.loads(request.read()))
+        return httpx.Response(200, json={"id": "email-1"})
+
+    async def send() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            sender = ResendEmailSender(
+                api_key="resend-secret",
+                from_email="PSL <noreply@example.com>",
+                http_client=client,
+            )
+            if isinstance(preview, SeasonInviteEmailPreview):
+                await sender.send_season_invite_email(preview)
+            else:
+                await sender.send_account_action_email(preview)
+
+    asyncio.run(send())
+
+    assert len(payloads) == 1
+    for body in (payloads[0]["html"], payloads[0]["text"]):
+        assert expected_expiry in body
+        assert re.search(r"\d{4}-\d{2}-\d{2}T", body) is None
 
 
 def test_resend_sender_raises_safe_delivery_error_on_failure() -> None:

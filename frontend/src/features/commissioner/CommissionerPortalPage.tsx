@@ -35,6 +35,7 @@ import {
   type SeasonSchedule,
   type StandingRow
 } from "../../api/seasons";
+import { formatDate } from "../../app/formatTime";
 import { todayDateString } from "../../app/sandboxClock";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
@@ -1406,10 +1407,7 @@ function DashboardCancelSeasonDialog({
 }
 
 function formatDateValue(value: SeasonDetail["seasonEndDate"]): string {
-  if (!value) {
-    return "Not scheduled";
-  }
-  return value;
+  return value ? formatDate(value) : "Not scheduled";
 }
 
 function TimelinePoint({ label, value }: { label: string; value: string }) {

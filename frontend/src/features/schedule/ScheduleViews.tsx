@@ -17,7 +17,8 @@ import {
 } from "../../api/seasons";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
-import { appNow } from "../../app/sandboxClock";
+import { addDays, formatDate, formatMatchTime, leagueTime, timeZoneName } from "../../app/formatTime";
+import { appDate, appNow } from "../../app/sandboxClock";
 import { ToastNotification } from "../../components/ToastNotification";
 import { MatchResultPanel } from "../results/ResultsViews";
 import { safeSeasonError } from "../seasons/seasonErrors";
@@ -215,6 +216,9 @@ export function SeasonMatchPage() {
   const backLinkTarget = backToCommissioner ? "/commissioner" : `/seasons/${encodeURIComponent(season.id)}`;
   const backLinkLabel = backToCommissioner ? "Back to Commissioner portal" : "Back to season";
   const matchHasStarted = hasMatchStarted(match.agreedMatchTimeAt);
+  // The input takes browser time, so name the zone of the time entered (EST or EDT), or of now while empty.
+  const enteredTime = new Date(agreedTimeInput);
+  const agreedTimeZoneName = timeZoneName(Number.isNaN(enteredTime.getTime()) ? appDate() : enteredTime);
   const canEditAgreedTime =
     !match.isBye &&
     Boolean(
@@ -258,11 +262,12 @@ export function SeasonMatchPage() {
           <h2 className="title is-5" id="agreed-time-heading">
             Match date and time
           </h2>
+          {match.roundStartDate ? <p>{formatMatchWindow(match.roundStartDate)}</p> : null}
           {canEditAgreedTime ? (
             <form className="psl-inline-search" onSubmit={handleSaveAgreedTime}>
               <div className="field is-flex-grow-1">
                 <label className="label" htmlFor="agreed-match-time">
-                  Agreed match time
+                  Agreed match time ({agreedTimeZoneName})
                 </label>
                 <input
                   className="input"
@@ -493,18 +498,18 @@ function matchDisplayLabel(match: ScheduleMatch): string {
 }
 
 function formatDateValue(value: string | null): string {
-  return value ?? "Not set";
+  return value ? formatDate(value) : "Not set";
 }
 
 function formatDateTime(value: string | null): string {
-  if (!value) {
-    return "Not set";
-  }
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return value;
-  }
-  return parsed.toLocaleString();
+  return value ? formatMatchTime(value) : "Not set";
+}
+
+// The round's week runs Saturday 12:00 AM to Friday 11:59 PM on the league's New York calendar.
+function formatMatchWindow(roundStartDate: string): string {
+  const start = formatMatchTime(leagueTime(roundStartDate, "00:00"));
+  const end = formatMatchTime(leagueTime(addDays(roundStartDate, 6), "23:59"));
+  return `Match window: ${start} to ${end}`;
 }
 
 function formatLifecyclePhase(value: string): string {
