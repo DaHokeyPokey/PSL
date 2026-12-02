@@ -11,6 +11,8 @@ import {
 import type { AuthSessionState } from "../types/auth";
 import { AuthSessionContext } from "./AuthSessionContext";
 import { setViewerTimeZone } from "./formatTime";
+import { useReloadOnNewBuild } from "./reloadOnNewBuild";
+import { buildKey } from "./reloadOnPreloadError";
 import { SandboxToolbar } from "./SandboxToolbar";
 import { syncSandboxClock } from "./sandboxClock";
 
@@ -40,6 +42,7 @@ export function AppShell() {
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
   const isHomePage = location.pathname === "/home";
   const isVaultPage = isVaultPath(location.pathname) || isSeasonVaultPath(location.pathname);
+  useReloadOnNewBuild(buildKey);
 
   // Every session change goes through here: times show in the user's profile zone, or the browser's
   // when there is none or no one is signed in. Set before the new session renders.
