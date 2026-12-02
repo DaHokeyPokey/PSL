@@ -33,6 +33,7 @@ import {
 } from "./vault-test-support";
 import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
 import { AppRoutes } from "../../src/routes/AppRoutes";
+import { switchTimeZone } from "../timeZone";
 
 describe("Vault and season persistence", () => {
   it("loads the saved profile vault and saves each change against the version it last saw", async () => {
@@ -667,6 +668,42 @@ describe("Vault and season persistence", () => {
         `/api/v1/seasons/season-1/card-pool/weekly-submission?week_number=${weekNumber}`
       );
     });
+  });
+
+  // Week 1 of a season starting Sat, Oct 31, 2026 closes at New York midnight after Fri, Nov 6,
+  // and daylight saving ends during it, on Sun, Nov 1.
+  it.each([
+    ["America/New_York", "Open until Fri, Nov 6, 11:59 PM EST"],
+    ["America/Los_Angeles", "Open until Fri, Nov 6, 8:59 PM PST"]
+  ])("shows when the Weekly Add closes, in the viewer's zone, in %s", async (zone, openUntil) => {
+    switchTimeZone(zone);
+    vi.useFakeTimers({ now: new Date("2026-11-02T17:00:00Z"), toFake: ["Date"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-1")) {
+        return weekTwoSeasonResponse({ seasonStartDate: "2026-10-31" });
+      }
+      if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+        return jsonResponse(weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE));
+      }
+      return vaultRouteFetch()(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+
+    await screen.findByText("Week Two Season");
+    const weeklyAddButton = await screen.findByRole("button", { name: "Weekly Add" });
+    await waitFor(() => {
+      expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false");
+    });
+    await user.click(weeklyAddButton);
+    const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    expect(within(dialog).getByText(openUntil)).toBeTruthy();
   });
 
   it("opens Weekly Add as a mini Vault of every season set and pages through the whole set", async () => {

@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, Minus, Plus, Trash2 } from "lucide-react";
 import type { DragEvent, MouseEvent, ReactNode } from "react";
 
-import { formatDeckUpdatedAt } from "./DeckLibraryTable";
+import { formatDate } from "../../app/formatTime";
 import { LibraryColumnChooser } from "./LibraryPrimitives";
 import { useStoredHiddenColumns } from "./useDeckLibraryView";
 import {
@@ -182,7 +182,7 @@ export function VaultCardTable({
         );
       case "released":
         return card.setReleasedAt ? (
-          <time dateTime={card.setReleasedAt}>{formatDeckUpdatedAt(card.setReleasedAt)}</time>
+          <time dateTime={card.setReleasedAt}>{formatDate(card.setReleasedAt)}</time>
         ) : (
           "—"
         );

@@ -30,6 +30,7 @@ import {
 } from "../../api/seasons";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { formatDate, formatLogTime } from "../../app/formatTime";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { safeSeasonError } from "../seasons/seasonErrors";
@@ -421,14 +422,18 @@ export function RegularSeasonSnapshotPage() {
                 <h1 className="title is-4" id="regular-season-page-heading">
                   Regular Season
                 </h1>
-                <p className="subtitle is-6">Frozen snapshot captured {snapshot.capturedAt}</p>
+                <p className="subtitle is-6">Frozen snapshot captured {formatLogTime(snapshot.capturedAt)}</p>
               </div>
             </div>
 
             <div className="psl-commissioner-metrics">
               <article className="psl-commissioner-metric">
                 <p>Finalized</p>
-                <p>{snapshot.season.regularSeasonFinalizedAt ?? "Not captured"}</p>
+                <p>
+                  {snapshot.season.regularSeasonFinalizedAt
+                    ? formatLogTime(snapshot.season.regularSeasonFinalizedAt)
+                    : "Not captured"}
+                </p>
               </article>
               <article className="psl-commissioner-metric">
                 <p>Window</p>
@@ -1018,7 +1023,7 @@ function placementLabel(place: number, backendLabel?: string | null): string {
 }
 
 function formatDateRange(start: string | null, end: string | null): string {
-  return `${start ?? "TBD"} to ${end ?? "TBD"}`;
+  return `${start ? formatDate(start) : "TBD"} to ${end ? formatDate(end) : "TBD"}`;
 }
 
 function formatLifecyclePhase(value: string): string {

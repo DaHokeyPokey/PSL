@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, Copy, Trash2 } from "lucide-react";
 import type { DragEvent, MouseEvent, ReactNode } from "react";
 
+import { formatLocalDate } from "../../app/formatTime";
 import { MagicSymbol } from "../../components/MagicSymbol";
 import { COLOR_LABELS, COLOR_SYMBOLS, deckBoxIdentitySymbols, type ColorIdentitySymbol } from "./DeckBoxCard";
 import { MANA_VALUE_BUCKETS } from "./deckAnalytics";
@@ -25,18 +26,6 @@ export interface DeckLibraryTableProps {
   releaseSourceCardsIntoDeck: (event: MouseEvent<HTMLElement>, deckId: string) => void;
   sortDirection: DeckLibrarySortDirection;
   sortField: DeckLibrarySortField;
-}
-
-const UPDATED_AT_FORMAT = new Intl.DateTimeFormat("en-US", {
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-  year: "numeric"
-});
-
-export function formatDeckUpdatedAt(value: string): string {
-  const timestamp = Date.parse(value);
-  return Number.isNaN(timestamp) ? "Unknown" : UPDATED_AT_FORMAT.format(timestamp);
 }
 
 // Same wording as the deck-box pips' screen-reader label, so both views announce identity identically.
@@ -109,7 +98,7 @@ function deckCell(columnId: DeckLibraryColumnId, deck: VaultDeck): ReactNode {
     case "minimum":
       return deck.deckSize;
     case "updated":
-      return <time dateTime={deck.updatedAt}>{formatDeckUpdatedAt(deck.updatedAt)}</time>;
+      return <time dateTime={deck.updatedAt}>{formatLocalDate(deck.updatedAt)}</time>;
     case "matches":
       return stats ? stats.matchesPlayed : "—";
     case "record":
@@ -126,7 +115,7 @@ function deckCell(columnId: DeckLibraryColumnId, deck: VaultDeck): ReactNode {
       );
     case "lastPlayed":
       return stats?.lastPlayedAt ? (
-        <time dateTime={stats.lastPlayedAt}>{formatDeckUpdatedAt(stats.lastPlayedAt)}</time>
+        <time dateTime={stats.lastPlayedAt}>{formatLocalDate(stats.lastPlayedAt)}</time>
       ) : (
         "—"
       );

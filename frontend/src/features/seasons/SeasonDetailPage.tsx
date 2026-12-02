@@ -27,6 +27,7 @@ import {
 import { CardPoolEntry, loadCompleteCardPool } from "../../api/vault";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { formatDate, formatLogTime } from "../../app/formatTime";
 import { ToastNotification } from "../../components/ToastNotification";
 import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
 import { MemberPlayoffPanel } from "../playoffs/PlayoffViews";
@@ -690,7 +691,7 @@ function SeasonLifecycleActions({
       </div>
 
       {season.autoArchiveDueAt ? (
-        <p className="is-size-7">Auto-archive due {season.autoArchiveDueAt}</p>
+        <p className="is-size-7">Auto-archive due {formatDate(season.autoArchiveDueAt)}</p>
       ) : null}
       {season.publishBlockers.length > 0 ? (
         <div className="tags">
@@ -1293,7 +1294,7 @@ function SeasonParticipationPanel({ pendingInvites }: { pendingInvites: SeasonIn
                   {invite.invitee.displayName ?? invite.invitee.username}
                 </h3>
                 <p className="subtitle is-6">Invited by {invite.invitedBy.displayName ?? invite.invitedBy.username}</p>
-                <p>Expires {formatDateTime(invite.expiresAt)}</p>
+                <p>Expires {formatLogTime(invite.expiresAt)}</p>
               </div>
               <span className="tag is-warning is-light">{invite.status}</span>
             </article>
@@ -1475,16 +1476,8 @@ function numberField(value: string, fallback: number, min = 1): number {
   return Number.isFinite(parsed) && parsed >= min ? parsed : fallback;
 }
 
-function formatDateTime(value: string): string {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return value;
-  }
-  return parsed.toLocaleString();
-}
-
 function formatDateValue(value: string | null): string {
-  return value ?? "Not set";
+  return value ? formatDate(value) : "Not set";
 }
 
 function formatLifecyclePhase(value: string): string {

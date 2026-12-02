@@ -21,11 +21,12 @@ import {
 import { loadCompleteCardPool, type CardPoolEntry } from "../../api/vault";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { addDays, formatDate, formatLocalDate, formatMatchTime, formatShortDate } from "../../app/formatTime";
 import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
 import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
 import { safeSeasonError } from "./seasonErrors";
 import { SeasonPlayerPoolModal } from "./SeasonPlayerPoolModal";
-import { formatRulesDate, hasSavedRules, SeasonRulesMarkdown } from "./SeasonRulesMarkdown";
+import { hasSavedRules, SeasonRulesMarkdown } from "./SeasonRulesMarkdown";
 
 const UPCOMING_SCHEDULE_REFRESH_MS = 15000;
 
@@ -975,7 +976,7 @@ function SeasonRulesModal({
                 <SeasonRulesMarkdown text={season.rulesText} />
                 {season.rulesUpdatedAt ? (
                   <p>
-                    {`Last updated ${formatRulesDate(season.rulesUpdatedAt)} by ${
+                    {`Last updated ${formatLocalDate(season.rulesUpdatedAt)} by ${
                       season.rulesUpdatedByName ?? "a commissioner"
                     }`}
                   </p>
@@ -1314,23 +1315,14 @@ function displayMatchTime(match: ScheduleMatch): string {
     return "—";
   }
   if (match.agreedMatchTimeAt) {
-    return formatDisplayDateTime(match.agreedMatchTimeAt);
+    return formatMatchTime(match.agreedMatchTimeAt);
   }
 
   return "TBD";
 }
 
 function formatDisplayWeekRange(value: string): string {
-  const start = new Date(`${value}T00:00:00Z`);
-  if (Number.isNaN(start.getTime())) {
-    return value;
-  }
-
-  const end = new Date(start);
-  end.setUTCDate(start.getUTCDate() + 6);
-  const startLabel = formatMonthDay(start);
-  const endLabel = formatMonthDay(end);
-  return `${startLabel} – ${endLabel}`;
+  return `${formatShortDate(value)} – ${formatShortDate(addDays(value, 6))}`;
 }
 
 function routeSeasonNameFromState(state: unknown): string | null {
@@ -1342,29 +1334,8 @@ function routeSeasonNameFromState(state: unknown): string | null {
   return typeof seasonName === "string" && seasonName.trim() ? seasonName : null;
 }
 
-function formatMonthDay(value: Date): string {
-  return new Intl.DateTimeFormat("en-US", {
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC"
-  }).format(value);
-}
-
-function formatDisplayDateTime(value: string): string {
-  return new Intl.DateTimeFormat("en-US", {
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    month: "short",
-    // shortcut: the server accepts only America/New_York, read season.businessTimezone if that changes.
-    timeZone: "America/New_York",
-    timeZoneName: "short",
-    weekday: "short"
-  }).format(new Date(value));
-}
-
 function formatDateValue(value: string | null): string {
-  return value ?? "Not set";
+  return value ? formatDate(value) : "Not set";
 }
 
 function formatDateRange(start: string | null, end: string | null): string {

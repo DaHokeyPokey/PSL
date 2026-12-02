@@ -7,6 +7,7 @@ import userEvent from "@testing-library/user-event";
 
 import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
 import { AppRoutes } from "../../src/routes/AppRoutes";
+import { switchTimeZone } from "../timeZone";
 
 const originalFetch = globalThis.fetch;
 
@@ -1602,7 +1603,7 @@ describe("season routes", () => {
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(buildScheduleEnvelope("published", "Planeswalker", "Member", "2026-06-06T19:00:00Z", "completed")))
+      .mockResolvedValueOnce(jsonResponse(buildScheduleEnvelope("published", "Planeswalker", "Member", "2026-06-07T20:00:00Z", "completed")))
       .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
       .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
@@ -1644,7 +1645,8 @@ describe("season routes", () => {
     expect(within(matchTableRegion).getByRole("link", { name: "Match details for Planeswalker vs Member" })).toBeTruthy();
     expect(within(matchTableRegion).getByText("Match details")).toBeTruthy();
     expect(within(matchTableRegion).getByText("Time")).toBeTruthy();
-    expect(within(matchTableRegion).getByText("Sat, Jun 6, 3:00 PM EDT")).toBeTruthy();
+    // The same text the schedule rows and the match page show for this match's agreed time.
+    expect(within(matchTableRegion).getByText("Sun, Jun 7, 4:00 PM EDT")).toBeTruthy();
     expect(within(matchTableRegion).queryByText("(EST)")).toBeNull();
     expect(within(matchTableRegion).getByText("Result")).toBeTruthy();
     expect(within(matchTableRegion).getAllByText("Planeswalker").length).toBeGreaterThan(0);
@@ -1703,6 +1705,26 @@ describe("season routes", () => {
         expect.objectContaining({ credentials: "include" })
       );
     });
+  });
+
+  it("shows match times on the season page in the viewer's timezone, not New York's", async () => {
+    switchTimeZone("America/Los_Angeles");
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(buildScheduleEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    const matchTableRegion = await screen.findByRole("region", { name: "Weekly Matches" });
+    expect(await within(matchTableRegion).findByText("Sun, Jun 7, 1:00 PM PDT")).toBeTruthy();
   });
 
   it("opens the season-scoped deck workspace with vault eligibility", async () => {
@@ -1915,7 +1937,12 @@ describe("season routes", () => {
     await waitFor(() => {
       expect(within(screen.getByRole("navigation", { name: "main navigation" })).getByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
     });
-    expect(screen.getByText("Frozen snapshot captured 2026-09-05T12:05:00Z")).toBeTruthy();
+    expect(screen.getByText("Frozen snapshot captured Sep 5, 2026, 8:05 AM EDT")).toBeTruthy();
+    expect(screen.getByText("Finalized").nextElementSibling?.textContent?.replace(/\s/g, " ")).toBe(
+      "Sep 5, 2026, 8:00 AM EDT"
+    );
+    expect(screen.getByText("Sat, Jun 6, 2026 to Sat, Aug 29, 2026")).toBeTruthy();
+    expect(screen.queryByText(/\d{4}-\d{2}-\d{2}/)).toBeNull();
     expect(screen.getByText("Seed #1")).toBeTruthy();
     expect(screen.getByText("commish defeated member 2-1.")).toBeTruthy();
     // Past weeks keep the past tense.
@@ -1941,8 +1968,8 @@ describe("season routes", () => {
     expectSeasonInfoValue(info, "Status", "Scheduled");
     expectSeasonInfoValue(info, "Selected set", "Foundations");
     expectSeasonInfoValue(info, "Additional set", "Draft Favorites");
-    expectSeasonInfoValue(info, "Regular season", "2026-06-06 to 2026-08-29");
-    expectSeasonInfoValue(info, "Playoff window", "2026-09-05 to 2026-09-12");
+    expectSeasonInfoValue(info, "Regular season", "Sat, Jun 6, 2026 to Sat, Aug 29, 2026");
+    expectSeasonInfoValue(info, "Playoff window", "Sat, Sep 5, 2026 to Sat, Sep 12, 2026");
     expectSeasonInfoValue(info, "Week start", "Saturday");
     expectSeasonInfoValue(info, "Participants", "2 of 8");
     expect(within(info).queryByText("Playoff slots")).toBeNull();
@@ -1969,6 +1996,7 @@ describe("season routes", () => {
         "Playoffs: All players make the playoffs. With 8 players: an 8-player bracket."
       )
     ).toBeTruthy();
+    expect(within(rulesDialog).getByText("Playoff window: Sat, Sep 5, 2026 to Sat, Sep 12, 2026")).toBeTruthy();
     expect(within(rulesDialog).queryByText(/^Basic lands from/)).toBeNull();
     await userEvent.click(screen.getAllByRole("button", { name: "Close season rules" })[0]);
 
@@ -2070,6 +2098,25 @@ describe("season routes", () => {
       );
     });
     expect(await screen.findByText("Participant removed.")).toBeTruthy();
+  });
+
+  it("shows invite expiry as a time with its zone and season dates as calendar dates", async () => {
+    const season = seasonEnvelope() as { season: Record<string, unknown> };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse({ season: { ...season.season, auto_archive_due_at: "2026-09-19" } }))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/details");
+
+    const invite = await screen.findByRole("region", { name: "Pending invitation" });
+    expect(within(invite).getByText("Expires Jun 2, 2026, 8:00 AM EDT")).toBeTruthy();
+    expect(screen.getByText("Auto-archive due Sat, Sep 19, 2026")).toBeTruthy();
+    // The season summary and the current season overview.
+    expect(screen.getAllByText("Sat, Jun 6, 2026 to Sat, Aug 29, 2026")).toHaveLength(2);
+    expect(screen.queryByText(/\d{4}-\d{2}-\d{2}/)).toBeNull();
   });
 
   it("lets commissioners target another participant when editing the season vault", async () => {
@@ -2195,7 +2242,8 @@ describe("season routes", () => {
     const overview = overviewHeading.closest("section");
     expect(overview).not.toBeNull();
 
-    expect(within(overview as HTMLElement).getByText("2026-06-06 to 2026-08-29")).toBeTruthy();
+    expect(within(overview as HTMLElement).getByText("Sat, Jun 6, 2026 to Sat, Aug 29, 2026")).toBeTruthy();
+    expect(within(overview as HTMLElement).getByText("Sat, Sep 5, 2026 to Sat, Sep 12, 2026")).toBeTruthy();
     expect(within(overview as HTMLElement).getByText("Weeks begin Saturday.")).toBeTruthy();
     // Once the roster is final, the line counts the active players.
     expect(
@@ -2209,7 +2257,10 @@ describe("season routes", () => {
     expect(await within(overview as HTMLElement).findByText("Week 1")).toBeTruthy();
     expect(within(overview as HTMLElement).getByText("Planeswalker vs Member")).toBeTruthy();
     expect(within(overview as HTMLElement).getByText("Your match")).toBeTruthy();
-    expect(within(overview as HTMLElement).getByText(/Agreed time:/)).toBeTruthy();
+    // The same text the season page and the match page show for this match's agreed time.
+    expect(
+      within(overview as HTMLElement).getByText("Status: Scheduled · Agreed time: Sun, Jun 7, 4:00 PM EDT")
+    ).toBeTruthy();
     expect(
       within(overview as HTMLElement).getByRole("link", {
         name: "Open match Planeswalker vs Member"
@@ -2289,7 +2340,32 @@ describe("season routes", () => {
     expect(screen.queryByRole("button", { name: "Finalize season" })).toBeNull();
   });
 
-  it("renders the match shell and lets participants update agreed match time", async () => {
+  it.each([
+    {
+      agreed: "Sun, Jun 7, 4:00 PM EDT",
+      saved: "2026-06-07T23:30:00.000Z",
+      savedAgreed: "Sun, Jun 7, 7:30 PM EDT",
+      window: "Match window: Sat, Jun 6, 12:00 AM EDT to Fri, Jun 12, 11:59 PM EDT",
+      zone: "America/New_York",
+      zoneName: "EDT"
+    },
+    {
+      agreed: "Sun, Jun 7, 1:00 PM PDT",
+      saved: "2026-06-08T02:30:00.000Z",
+      savedAgreed: "Sun, Jun 7, 7:30 PM PDT",
+      window: "Match window: Fri, Jun 5, 9:00 PM PDT to Fri, Jun 12, 8:59 PM PDT",
+      zone: "America/Los_Angeles",
+      zoneName: "PDT"
+    }
+  ])("renders the match shell and lets participants update agreed match time in $zone", async ({
+    agreed,
+    saved,
+    savedAgreed,
+    window: matchWindow,
+    zone,
+    zoneName
+  }) => {
+    switchTimeZone(zone);
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
@@ -2312,7 +2388,7 @@ describe("season routes", () => {
         )
       )
       .mockResolvedValueOnce(jsonResponse(seasonDecksEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(matchEnvelope("2026-06-08T00:30:00Z")));
+      .mockResolvedValueOnce(jsonResponse(matchEnvelope(saved.replace(".000Z", "Z"))));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
@@ -2323,23 +2399,30 @@ describe("season routes", () => {
       expect(within(screen.getByRole("navigation", { name: "main navigation" })).getByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
     });
     expect(screen.getByText("Week 1")).toBeTruthy();
+    expect(screen.getByText("Round start").nextElementSibling?.textContent).toBe("Sat, Jun 6, 2026");
+    expect(screen.getByText("Agreed time").nextElementSibling?.textContent?.replace(/\s/g, " ")).toBe(agreed);
+    expect(screen.getByText(matchWindow)).toBeTruthy();
     expect(await screen.findByText("Final result")).toBeTruthy();
     expect(screen.getAllByText("Planeswalker wins 2-1").length).toBeGreaterThan(0);
     expect(screen.getByText("Close games.")).toBeTruthy();
-    await user.clear(screen.getByLabelText("Agreed match time"));
-    await user.type(screen.getByLabelText("Agreed match time"), "2026-06-07T19:30");
+    const agreedTimeInput = screen.getByLabelText(`Agreed match time (${zoneName})`) as HTMLInputElement;
+    await user.clear(agreedTimeInput);
+    await user.type(agreedTimeInput, "2026-06-07T19:30");
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenLastCalledWith(
         "/api/v1/seasons/season-1/schedule/matches/match-1/agreed-time",
         expect.objectContaining({
-          body: JSON.stringify({ agreed_match_time_at: "2026-06-08T00:30:00.000Z" }),
+          body: JSON.stringify({ agreed_match_time_at: saved }),
           method: "PUT"
         })
       );
     });
     expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+    // The saved UTC time comes back as the same wall-clock time in the same zone.
+    expect(agreedTimeInput.value).toBe("2026-06-07T19:30");
+    expect(screen.getByText("Agreed time").nextElementSibling?.textContent?.replace(/\s/g, " ")).toBe(savedAgreed);
   });
 
   it("returns to the Commissioner portal when match entry opens from Commissioner", async () => {
@@ -3065,6 +3148,25 @@ describe("season page player card pool pop-up", () => {
     const text = dialog.textContent ?? "";
     expect(text.indexOf("Bring sleeves.")).toBeLessThan(text.indexOf("Configured season settings:"));
     expect(within(dialog).getByText("Deck minimum: 40 cards")).toBeTruthy();
+  });
+
+  it("shows the day the rules were last updated in the viewer's timezone", async () => {
+    switchTimeZone("America/Los_Angeles");
+    const user = userEvent.setup();
+    renderSeasonPage(
+      defaultPool,
+      undefined,
+      seasonWithRules({
+        rules_text: "Play fair.",
+        // 1:00 AM on Dec 1 in New York, still 10:00 PM on Nov 30 in Los Angeles.
+        rules_updated_at: "2026-12-01T06:00:00Z",
+        rules_updated_by_name: "Commander"
+      })
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Season rules" }));
+
+    expect(within(screen.getByRole("dialog")).getByText("Last updated Nov 30, 2026 by Commander")).toBeTruthy();
   });
 
   it("shows HTML in the saved rules as plain text", async () => {

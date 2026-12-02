@@ -36,6 +36,8 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    // Times show in the browser's zone, so pin it; a test that needs another zone sets process.env.TZ itself.
+    env: { TZ: "America/New_York" },
     globals: true,
     setupFiles: ["tests/setup.ts"],
     exclude: ["e2e/**", "**/node_modules/**", "**/dist/**"],

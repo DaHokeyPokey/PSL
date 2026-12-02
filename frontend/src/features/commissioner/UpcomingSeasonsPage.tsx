@@ -15,6 +15,7 @@ import { useNavigate } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { formatDate as formatCalendarDate } from "../../app/formatTime";
 import { hasPermission } from "../../auth/permissions";
 import {
   SeasonDetail,
@@ -1118,19 +1119,7 @@ function setLabel(set: SeasonDetail["selectedSet"]): string {
 }
 
 function formatDate(value: string | null): string {
-  if (!value) {
-    return "Not set";
-  }
-  const [year, month, day] = value.split("-").map(Number);
-  if (!year || !month || !day) {
-    return value;
-  }
-  return new Date(Date.UTC(year, month - 1, day)).toLocaleDateString("en-US", {
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-    year: "numeric"
-  });
+  return value ? formatCalendarDate(value) : "Not set";
 }
 
 function formatDateRange(start: string | null, end: string | null): string {

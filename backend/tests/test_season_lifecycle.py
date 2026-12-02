@@ -851,7 +851,7 @@ def test_settings_save_refuses_a_playoff_end_date_before_the_generated_bracket_e
         )
 
     assert (raised.value.status_code, raised.value.code) == (409, "playoff_end_date_before_bracket")
-    assert "2099-09-29" in raised.value.message
+    assert "runs until Tue, Sep 29, 2099, so" in raised.value.message
     assert "Refresh" in raised.value.message
     assert season.playoff_end_date == date(2099, 9, 29)
     assert season.deck_minimum_size == 40
@@ -1165,7 +1165,7 @@ def test_a_moved_draft_bracket_must_still_end_by_the_playoff_end_date() -> None:
 
     assert (raised.value.status_code, raised.value.code) == (409, "playoff_end_date_before_bracket")
     # Its last round would start 2099-10-05.
-    assert "2099-10-06" in raised.value.message
+    assert "runs until Tue, Oct 6, 2099, so" in raised.value.message
     assert [round_record.round_start_date for round_record in db.rounds] == [
         date(2099, 9, 14),
         date(2099, 9, 21),

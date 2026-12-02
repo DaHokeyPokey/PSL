@@ -814,6 +814,8 @@ describe("Admin portal routes", () => {
 
     expect(await screen.findByRole("heading", { name: "Website logs" })).toBeTruthy();
     expect(await screen.findByText("role.user_role_grant")).toBeTruthy();
+    expect(screen.getByText("Jul 4, 2026, 8:00 AM EDT")).toBeTruthy();
+    expect(screen.queryByText(/T\d{2}:\d{2}:\d{2}Z/)).toBeNull();
     expect(screen.getByText("succeeded")).toBeTruthy();
     expect(screen.getByText('"role": "scorekeeper"')).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Log search"), { target: { value: "role" } });

@@ -205,6 +205,7 @@ describe("Admin sync routes", () => {
       expect(screen.getByRole("heading", { name: "Scryfall sync" })).toBeTruthy();
     });
     expect(await screen.findAllByText("Succeeded")).toHaveLength(2);
+    expect(screen.getByText("Started May 25, 2026, 8:00 AM EDT - Finished May 25, 2026, 8:02 AM EDT")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Run sync" }) as HTMLButtonElement).disabled).toBe(
       true
     );

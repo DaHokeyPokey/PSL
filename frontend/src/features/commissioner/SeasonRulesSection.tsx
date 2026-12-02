@@ -10,9 +10,10 @@ import {
   type SeasonRulesState,
   type SeasonRulesVersion
 } from "../../api/seasons";
+import { formatLocalDate, formatLogTime } from "../../app/formatTime";
 import { ToastNotification } from "../../components/ToastNotification";
 import { safeSeasonError } from "../seasons/seasonErrors";
-import { formatRulesDate, SeasonRulesMarkdown } from "../seasons/SeasonRulesMarkdown";
+import { SeasonRulesMarkdown } from "../seasons/SeasonRulesMarkdown";
 import { SeasonRulesEditor } from "./SeasonRulesEditor";
 
 interface ViewedVersion {
@@ -114,7 +115,7 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
       <h2 className="title is-4">{season ? `${season.name} rules` : "Season rules"}</h2>
       {savedRules?.rulesUpdatedAt ? (
         <p>
-          {`Last updated ${formatRulesDate(savedRules.rulesUpdatedAt)} by ${
+          {`Last updated ${formatLocalDate(savedRules.rulesUpdatedAt)} by ${
             savedRules.rulesUpdatedByName ?? "a commissioner"
           }`}
         </p>
@@ -158,7 +159,7 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
               <ul>
                 {versions.map((version) => (
                   <li key={version.id}>
-                    <span>{`${formatVersionDate(version.createdAt)} by ${
+                    <span>{`${formatLogTime(version.createdAt)} by ${
                       version.createdByName ?? "a commissioner"
                     }`}</span>{" "}
                     <button
@@ -191,7 +192,7 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
           >
             <header className="modal-card-head psl-card-modal-head">
               <h2 className="modal-card-title" id="season-rules-version-heading">
-                {`Version from ${formatVersionDate(viewedVersion.version.createdAt)}`}
+                {`Version from ${formatLogTime(viewedVersion.version.createdAt)}`}
               </h2>
             </header>
             <section className="modal-card-body psl-playoff-rules-content">
@@ -220,10 +221,3 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
   );
 }
 
-function formatVersionDate(value: string): string {
-  return new Intl.DateTimeFormat("en-US", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "America/New_York"
-  }).format(new Date(value));
-}

@@ -9,6 +9,7 @@ import {
 } from "../../api/admin";
 import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { formatLogTime } from "../../app/formatTime";
 import { hasPermission } from "../../auth/permissions";
 
 const SYNC_STATUS_POLL_MS = 5000;
@@ -208,8 +209,8 @@ function SyncRunDetails({ run }: { run: ScryfallSyncRunSummary | null }) {
           </span>
         </div>
         <p className="subtitle is-6">
-          Started {formatSyncTime(run.startedAt)}
-          {run.finishedAt ? ` - Finished ${formatSyncTime(run.finishedAt)}` : ""}
+          Started {formatLogTime(run.startedAt)}
+          {run.finishedAt ? ` - Finished ${formatLogTime(run.finishedAt)}` : ""}
         </p>
         {run.safeErrorSummary ? (
           <div className="notification is-warning is-light">{run.safeErrorSummary}</div>
@@ -256,14 +257,6 @@ function statusBadgeClass(status: ScryfallSyncRunSummary["status"]): string {
     return "is-info";
   }
   return "is-warning";
-}
-
-function formatSyncTime(value: string): string {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return value;
-  }
-  return parsed.toLocaleString();
 }
 
 function safeAdminError(error: unknown): string {

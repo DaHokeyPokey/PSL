@@ -1941,7 +1941,9 @@ def test_generate_refuses_a_longer_playoff_that_would_overlap_the_next_reserved_
         )
 
     assert (raised.value.status_code, raised.value.code) == (409, "season_lifecycle_conflict")
-    assert "2099-09-29" in raised.value.message
+    assert "run until Tue, Sep 29, 2099, and with the archive week through Tue, Oct 6, 2099" in (
+        raised.value.message
+    )
     assert season.playoff_end_date == date(2099, 9, 22)
     # Nothing is written: no schedule, rounds, bracket, seeds, matches, notice or audit row.
     assert db.added == []

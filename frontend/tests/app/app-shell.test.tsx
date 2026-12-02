@@ -892,6 +892,7 @@ describe("AppShell", () => {
     expect(screen.getByText("Upcoming Season")).toBeTruthy();
     expect(screen.getByText("League Season Beta")).toBeTruthy();
     expect(screen.getByText("Pioneer Masters (PIO)")).toBeTruthy();
+    expect(screen.getByText("Start Date").nextElementSibling?.textContent).toBe("Fri, Jul 10, 2026");
     expect(screen.queryByText("Pack Limit")).toBeNull();
     expect(screen.queryByText("15")).toBeNull();
     expect(document.querySelector(".psl-profile-season-panel .psl-profile-league-stat-list")).toBeTruthy();

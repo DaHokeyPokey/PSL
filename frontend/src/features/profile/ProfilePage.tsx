@@ -27,6 +27,7 @@ import {
   updateProfile
 } from "../../api/profile";
 import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionContext";
+import { formatDate as formatCalendarDate } from "../../app/formatTime";
 import { MagicSymbol } from "../../components/MagicSymbol";
 import {
   DashboardDeckSpotlightPanel,
@@ -1086,20 +1087,7 @@ function resolveInviteActionStatus(status: SeasonInviteStatus): ResolvedInviteAc
 }
 
 function formatDate(value: string | null): string {
-  if (!value) {
-    return "Not available";
-  }
-
-  const parsed = new Date(`${value}T00:00:00`);
-  if (Number.isNaN(parsed.getTime())) {
-    return value;
-  }
-
-  return parsed.toLocaleDateString(undefined, {
-    day: "numeric",
-    month: "short",
-    year: "numeric"
-  });
+  return value ? formatCalendarDate(value) : "Not available";
 }
 
 function formatInteger(value: number | null): string {
