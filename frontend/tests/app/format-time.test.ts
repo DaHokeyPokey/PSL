@@ -187,3 +187,44 @@ describe("the profile timezone", () => {
     expect(Number.isNaN(viewerTime("").getTime())).toBe(true);
   });
 });
+
+describe("daylight-saving folds and gaps", () => {
+  it("shows both Berlin occurrences of the repeated 02:30, and reads an entered 02:30 as the earlier one", () => {
+    // Clocks fall back from 03:00 CEST to 02:00 CET on Sunday, Oct 31, 2027.
+    setViewerTimeZone("Europe/Berlin");
+
+    expect(viewerWallClock("2027-10-31T00:30:00Z")).toBe("2027-10-31T02:30");
+    expect(viewerWallClock("2027-10-31T01:30:00Z")).toBe("2027-10-31T02:30");
+    expect(viewerTime("2027-10-31T02:30").toISOString()).toBe("2027-10-31T00:30:00.000Z");
+  });
+
+  it("reads New York's repeated 01:30 as the earlier one, in EDT", () => {
+    // Clocks fall back from 02:00 EDT to 01:00 EST on Sunday, Nov 7, 2027.
+    const moment = viewerTime("2027-11-07T01:30");
+
+    expect(moment.toISOString()).toBe("2027-11-07T05:30:00.000Z");
+    expect(timeZoneName(moment)).toBe("EDT");
+  });
+
+  it("gives an invalid time for an hour the clocks skip", () => {
+    // Clocks spring forward from 02:00 EST to 03:00 EDT on Sunday, Mar 14, 2027.
+    expect(Number.isNaN(viewerTime("2027-03-14T02:30").getTime())).toBe(true);
+
+    setViewerTimeZone("Europe/Berlin");
+    expect(Number.isNaN(viewerTime("2027-03-28T02:30").getTime())).toBe(true);
+  });
+
+  it.each([
+    ["America/New_York", "2027-11-07T00:59", "2027-11-07T04:59:00.000Z"],
+    ["America/New_York", "2027-11-07T02:00", "2027-11-07T07:00:00.000Z"],
+    ["America/New_York", "2027-03-14T01:59", "2027-03-14T06:59:00.000Z"],
+    ["America/New_York", "2027-03-14T03:00", "2027-03-14T07:00:00.000Z"],
+    ["Europe/Berlin", "2027-10-31T03:00", "2027-10-31T02:00:00.000Z"],
+    ["Asia/Tokyo", "2027-10-31T02:30", "2027-10-30T17:30:00.000Z"]
+  ])("round-trips an ordinary %s time next to the changes, %s", (zone, wallClock, moment) => {
+    setViewerTimeZone(zone);
+
+    expect(viewerTime(wallClock).toISOString()).toBe(moment);
+    expect(viewerWallClock(moment)).toBe(wallClock);
+  });
+});

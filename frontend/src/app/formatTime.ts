@@ -117,16 +117,21 @@ export function viewerWallClock(value: string): string {
     : new Date(moment + offsetMs(moment, viewerTimeZone)).toISOString().slice(0, 16);
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 // The moment a wall-clock time ("2026-06-06T15:00") happens in a zone (undefined: the browser's).
+// In the hour the clocks repeat it is the earlier moment; in the hour they skip there is none (an invalid Date).
 function zonedTime(wallClock: string, timeZone: string | undefined): Date {
   // Check the shape first: the browser's date parser accepts odd text such as ":00Z".
   const asUtc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(wallClock) ? Date.parse(`${wallClock}:00Z`) : Number.NaN;
   if (Number.isNaN(asUtc)) {
     return new Date(Number.NaN);
   }
-  // Read the zone's offset at a first guess, then again at the answer, so a daylight-saving change between the two is caught.
-  const firstGuess = asUtc - offsetMs(asUtc, timeZone);
-  return new Date(asUtc - offsetMs(firstGuess, timeZone));
+  // The zone's offsets a day either side are the only ones the wall-clock time can have; keep each that checks out.
+  const moments = [offsetMs(asUtc - DAY_MS, timeZone), offsetMs(asUtc + DAY_MS, timeZone)]
+    .map((offset) => asUtc - offset)
+    .filter((moment) => asUtc - moment === offsetMs(moment, timeZone));
+  return new Date(moments.length ? Math.min(...moments) : Number.NaN);
 }
 
 // How far a zone's wall clock is from UTC at a moment: New York is -5 hours in winter, -4 in summer.

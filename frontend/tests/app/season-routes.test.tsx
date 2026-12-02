@@ -721,6 +721,16 @@ function matchEnvelope(agreedTime: string | null): unknown {
   };
 }
 
+// The match page for a participant whose match is still ahead, so results stay locked.
+function futureMatchFetchMock(agreedTime: string, profileZone: string | null) {
+  return vi
+    .fn()
+    .mockResolvedValueOnce(verifiedUserResponse(["user"], profileZone))
+    .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+    .mockResolvedValueOnce(jsonResponse(buildScheduleEnvelope("published", "Planeswalker", "Member", agreedTime)))
+    .mockResolvedValueOnce(resultNotFoundResponse());
+}
+
 function selectedSetCardsResponse(): unknown {
   return {
     items: [
@@ -2456,6 +2466,84 @@ describe("season routes", () => {
     // The saved UTC time comes back as the same wall-clock time in the same zone.
     expect(agreedTimeInput.value).toBe("2026-06-07T19:30");
     expect(screen.getByText("Agreed time").nextElementSibling?.textContent?.replace(/\s/g, " ")).toBe(savedAgreed);
+  });
+
+  // Berlin's clocks fall back from 03:00 to 02:00 on Sunday, Oct 31, 2027, so 02:30 happens twice.
+  it.each([
+    ["2027-10-31T00:30:00Z", "Europe/Berlin", "America/New_York", "GMT+2"],
+    ["2027-10-31T00:30:00Z", null, "Europe/Berlin", "GMT+2"],
+    ["2027-10-31T01:30:00Z", "Europe/Berlin", "America/New_York", "GMT+1"],
+    ["2027-10-31T01:30:00Z", null, "Europe/Berlin", "GMT+1"]
+  ])("keeps the stored agreed time %s when saved unedited (profile zone %s, browser zone %s)", async (stored, profileZone, browserZone, zoneName) => {
+    switchTimeZone(browserZone);
+    const fetchMock = futureMatchFetchMock(stored, profileZone).mockResolvedValueOnce(jsonResponse(matchEnvelope(stored)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const agreedTimeInput = (await screen.findByLabelText(/^Agreed match time/)) as HTMLInputElement;
+    expect(agreedTimeInput.value).toBe("2027-10-31T02:30");
+    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/v1/seasons/season-1/schedule/matches/match-1/agreed-time",
+        expect.objectContaining({
+          body: JSON.stringify({ agreed_match_time_at: new Date(stored).toISOString() }),
+          method: "PUT"
+        })
+      );
+    });
+    expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+    // The label names the stored occurrence's offset, not the first one's.
+    expect(screen.getByLabelText(`Agreed match time (${zoneName})`)).toBe(agreedTimeInput);
+  });
+
+  it("refuses an agreed time in the hour the clocks skip, without saving or clearing", async () => {
+    // New York's clocks spring forward from 02:00 EST to 03:00 EDT on Sunday, Mar 14, 2027.
+    vi.useFakeTimers({ now: new Date("2026-12-02T17:00:00Z"), toFake: ["Date"] });
+    const fetchMock = futureMatchFetchMock("2027-03-13T20:00:00Z", null);
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const agreedTimeInput = (await screen.findByLabelText(/^Agreed match time/)) as HTMLInputElement;
+    await user.clear(agreedTimeInput);
+    await user.type(agreedTimeInput, "2027-03-14T02:30");
+    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+
+    expect(
+      await screen.findByText("That time doesn't exist in EST because the clocks change. Pick another time.")
+    ).toBeTruthy();
+    expect(agreedTimeInput.getAttribute("aria-invalid")).toBe("true");
+    expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "PUT")).toBe(false);
+    expect(screen.queryByText("Agreed time saved.")).toBeNull();
+  });
+
+  it("clears the agreed time when a player empties the field", async () => {
+    const fetchMock = futureMatchFetchMock("2027-03-13T20:00:00Z", null).mockResolvedValueOnce(
+      jsonResponse(matchEnvelope(null))
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const agreedTimeInput = (await screen.findByLabelText(/^Agreed match time/)) as HTMLInputElement;
+    expect(agreedTimeInput.value).toBe("2027-03-13T15:00");
+    await user.clear(agreedTimeInput);
+    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/v1/seasons/season-1/schedule/matches/match-1/agreed-time",
+        expect.objectContaining({ body: JSON.stringify({ agreed_match_time_at: null }), method: "PUT" })
+      );
+    });
+    expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+    expect(agreedTimeInput.value).toBe("");
   });
 
   it("returns to the Commissioner portal when match entry opens from Commissioner", async () => {

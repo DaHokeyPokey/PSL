@@ -106,6 +106,7 @@ export function SeasonMatchPage() {
   const [schedule, setSchedule] = useState<SeasonSchedule | null>(null);
   const [match, setMatch] = useState<ScheduleMatch | null>(null);
   const [agreedTimeInput, setAgreedTimeInput] = useState("");
+  const [agreedTimeError, setAgreedTimeError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -168,12 +169,22 @@ export function SeasonMatchPage() {
 
     setError(null);
     setSuccess(null);
+    setAgreedTimeError(null);
+    const enteredValue = agreedTimeInput.trim();
+    const enteredMoment = agreedMoment(enteredValue, match.agreedMatchTimeAt);
+    // Only an empty input clears the agreed time; a time in the hour the clocks skip is refused.
+    if (enteredValue && Number.isNaN(enteredMoment.getTime())) {
+      setAgreedTimeError(
+        `That time doesn't exist in ${timeZoneName(appDate())} because the clocks change. Pick another time.`
+      );
+      return;
+    }
     setIsSaving(true);
     try {
       const updatedMatch = await setScheduleAgreedTime(
         seasonId,
         match.id,
-        toApiDatetime(agreedTimeInput)
+        enteredValue ? enteredMoment.toISOString() : null
       );
       setMatch(updatedMatch);
       setAgreedTimeInput(toDatetimeLocalValue(updatedMatch.agreedMatchTimeAt));
@@ -225,7 +236,7 @@ export function SeasonMatchPage() {
   const backLinkLabel = backToCommissioner ? "Back to Commissioner portal" : "Back to season";
   const matchHasStarted = hasMatchStarted(match.agreedMatchTimeAt);
   // The input takes the viewer's zone, so name the zone of the time entered (EST or EDT), or of now while empty.
-  const enteredTime = viewerTime(agreedTimeInput);
+  const enteredTime = agreedMoment(agreedTimeInput, match.agreedMatchTimeAt);
   const agreedTimeZoneName = timeZoneName(Number.isNaN(enteredTime.getTime()) ? appDate() : enteredTime);
   const canEditAgreedTime =
     !match.isBye &&
@@ -278,12 +289,19 @@ export function SeasonMatchPage() {
                   Agreed match time ({agreedTimeZoneName})
                 </label>
                 <input
+                  aria-describedby={agreedTimeError ? "agreed-match-time-error" : undefined}
+                  aria-invalid={Boolean(agreedTimeError)}
                   className="input"
                   id="agreed-match-time"
                   onChange={(event) => setAgreedTimeInput(event.target.value)}
                   type="datetime-local"
                   value={agreedTimeInput}
                 />
+                {agreedTimeError ? (
+                  <p className="help is-danger" id="agreed-match-time-error">
+                    {agreedTimeError}
+                  </p>
+                ) : null}
               </div>
               <div className="field psl-inline-search-action">
                 <button className="button is-primary" disabled={isSaving} type="submit">
@@ -532,9 +550,10 @@ function toDatetimeLocalValue(value: string | null): string {
   return value ? viewerWallClock(value) : "";
 }
 
-function toApiDatetime(value: string): string | null {
-  const moment = viewerTime(value.trim());
-  return Number.isNaN(moment.getTime()) ? null : moment.toISOString();
+// The moment the input means. While unchanged it is the stored moment, which may be the second of a
+// repeated hour; an hour the clocks skip, or an empty input, gives an invalid Date.
+function agreedMoment(input: string, storedAt: string | null): Date {
+  return storedAt && input === toDatetimeLocalValue(storedAt) ? new Date(storedAt) : viewerTime(input);
 }
 
 function hasMatchStarted(value: string | null): boolean {
