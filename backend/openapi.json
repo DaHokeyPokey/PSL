@@ -5997,6 +5997,86 @@
         "title": "SeasonCardUsageEnvelope",
         "type": "object"
       },
+      "SeasonCatchUpMissingResultResponse": {
+        "properties": {
+          "match_id": {
+            "format": "uuid",
+            "title": "Match Id",
+            "type": "string"
+          },
+          "player_one_name": {
+            "title": "Player One Name",
+            "type": "string"
+          },
+          "player_two_name": {
+            "title": "Player Two Name",
+            "type": "string"
+          },
+          "round_number": {
+            "title": "Round Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "match_id",
+          "round_number",
+          "player_one_name",
+          "player_two_name"
+        ],
+        "title": "SeasonCatchUpMissingResultResponse",
+        "type": "object"
+      },
+      "SeasonCatchUpMissingWeeklyAddResponse": {
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          },
+          "week_numbers": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Week Numbers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "user_id",
+          "display_name",
+          "week_numbers"
+        ],
+        "title": "SeasonCatchUpMissingWeeklyAddResponse",
+        "type": "object"
+      },
+      "SeasonCatchUpResponse": {
+        "properties": {
+          "missing_results": {
+            "items": {
+              "$ref": "#/components/schemas/SeasonCatchUpMissingResultResponse"
+            },
+            "title": "Missing Results",
+            "type": "array"
+          },
+          "missing_weekly_adds": {
+            "items": {
+              "$ref": "#/components/schemas/SeasonCatchUpMissingWeeklyAddResponse"
+            },
+            "title": "Missing Weekly Adds",
+            "type": "array"
+          }
+        },
+        "required": [
+          "missing_results",
+          "missing_weekly_adds"
+        ],
+        "title": "SeasonCatchUpResponse",
+        "type": "object"
+      },
       "SeasonCreateDefaultsResponse": {
         "properties": {
           "season_start_date": {
@@ -6764,6 +6844,22 @@
             "title": "Can Publish",
             "type": "boolean"
           },
+          "catch_up": {
+            "title": "Catch Up",
+            "type": "boolean"
+          },
+          "catch_up_finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catch Up Finished At"
+          },
           "current_user_role": {
             "anyOf": [
               {
@@ -6782,6 +6878,10 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "in_catch_up": {
+            "title": "In Catch Up",
+            "type": "boolean"
           },
           "include_commissioner_as_member": {
             "title": "Include Commissioner As Member",
@@ -7022,6 +7122,9 @@
           "publish_blockers",
           "can_archive",
           "auto_archive_due_at",
+          "catch_up",
+          "catch_up_finished_at",
+          "in_catch_up",
           "included_basic_land_fallback_set",
           "rules_text",
           "rules_updated_at",
@@ -19176,6 +19279,292 @@
           }
         },
         "summary": "Get Season Card Usage",
+        "tags": [
+          "seasons"
+        ]
+      }
+    },
+    "/api/v1/seasons/{season_id}/catch-up": {
+      "get": {
+        "operationId": "get_catch_up_status_api_v1_seasons__season_id__catch_up_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "season_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Season Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeasonCatchUpResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          }
+        },
+        "summary": "Get Catch Up Status",
+        "tags": [
+          "seasons"
+        ]
+      }
+    },
+    "/api/v1/seasons/{season_id}/catch-up/finish": {
+      "post": {
+        "operationId": "finish_catch_up_api_v1_seasons__season_id__catch_up_finish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "season_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Season Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeasonEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          }
+        },
+        "summary": "Finish Catch Up",
         "tags": [
           "seasons"
         ]

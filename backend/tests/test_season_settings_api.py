@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -152,6 +152,9 @@ def test_season_create_returns_participant_detail_and_safe_fields(
             "publish_blockers": [],
             "can_archive": False,
             "auto_archive_due_at": None,
+            "catch_up": False,
+            "catch_up_finished_at": None,
+            "in_catch_up": False,
             "included_basic_land_fallback_set": None,
             "rules_text": None,
             "rules_updated_at": None,
@@ -689,39 +692,79 @@ def test_create_season_rejects_initial_pack_count_above_season_pack_count() -> N
     assert error.value.code == "invalid_pack_counts"
     assert db.rollback_count == 1
 
-def test_create_season_rejects_start_date_before_business_today(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_create_season_accepts_a_start_date_before_business_today() -> None:
     actor = _user()
-    db = FakeSeasonSession(execute_results=[[]])
-    monkeypatch.setattr(season_shared, "_business_today", lambda now=None: date(2026, 6, 25))
+    db = FakeSeasonSession(execute_results=[])
+    start = season_shared._business_today() - timedelta(weeks=3)
 
-    with pytest.raises(season_services.SeasonValidationError) as error:
-        asyncio.run(
-            create_season(
-                db,
-                actor_user_id=actor.id,
-                name="Season One",
-                selected_set_id=None,
-                secondary_selected_set_id=None,
-                season_start_date=date(2026, 6, 24),
-                season_end_date=date(2026, 8, 31),
-                playoff_start_date=date(2026, 9, 7),
-                playoff_end_date=date(2026, 9, 14),
-                playoff_slots=4,
-                participant_limit=8,
-                deck_minimum_size=40,
-                initial_pack_count=6,
-                season_pack_count=15,
-                secondary_season_pack_count=0,
-                max_copies_per_card=None,
-                week_start_day=WeekDay.SATURDAY,
-                business_timezone="America/New_York",
-            )
+    result = asyncio.run(
+        create_season(
+            db,
+            actor_user_id=actor.id,
+            name="Season One",
+            selected_set_id=None,
+            secondary_selected_set_id=None,
+            season_start_date=start,
+            season_end_date=start + timedelta(weeks=8),
+            playoff_start_date=start + timedelta(weeks=9),
+            playoff_end_date=start + timedelta(weeks=10),
+            playoff_slots=4,
+            participant_limit=8,
+            deck_minimum_size=40,
+            initial_pack_count=6,
+            season_pack_count=15,
+            secondary_season_pack_count=0,
+            max_copies_per_card=None,
+            week_start_day=WeekDay.SATURDAY,
+            business_timezone="America/New_York",
         )
+    )
 
-    assert error.value.code == "season_start_date_in_past"
-    assert db.rollback_count == 1
+    assert result.detail.season.season_start_date == start
+    assert result.detail.season.status is SeasonStatus.DRAFT
+    assert db.commit_count == 1
+
+def test_draft_settings_accept_a_start_date_before_business_today() -> None:
+    actor = _user()
+    season = _season(uuid.uuid4(), actor.id, selected_set_id=None)
+    commissioner = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
+    )
+    db = FakeSeasonSession(execute_results=[[season], [commissioner]])
+    start = season_shared._business_today() - timedelta(weeks=3)
+
+    asyncio.run(
+        season_services.update_season_settings(
+            db,
+            season_id=season.id,
+            actor_user_id=actor.id,
+            actor_is_admin=False,
+            selected_set_id=None,
+            secondary_selected_set_id=None,
+            name=None,
+            season_start_date=start,
+            week_start_day=season.week_start_day,
+            business_timezone=season.business_timezone,
+            season_end_date=start + timedelta(weeks=8),
+            playoff_start_date=start + timedelta(weeks=9),
+            playoff_end_date=start + timedelta(weeks=10),
+            playoff_slots=season.playoff_slots,
+            participant_limit=season.participant_limit,
+            deck_minimum_size=season.deck_minimum_size,
+            initial_pack_count=season.initial_pack_count,
+            season_pack_count=season.season_pack_count,
+            secondary_season_pack_count=season.secondary_season_pack_count,
+            max_copies_per_card=season.max_copies_per_card,
+        )
+    )
+
+    assert season.season_start_date == start
+    assert db.commit_count == 1
 
 def test_create_season_rejects_overlapping_draft_window(
     monkeypatch: pytest.MonkeyPatch,

@@ -1,4 +1,4 @@
-import { type MouseEvent, useContext, useEffect, useRef, useState } from "react";
+import { type MouseEvent, useContext, useEffect, useId, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
@@ -31,6 +31,8 @@ export function SeasonVaultDeckBuilderPage() {
   const [weeklySubmission, setWeeklySubmission] = useState<WeeklySubmission | null>(null);
   const [weeklySubmissionError, setWeeklySubmissionError] = useState<string | null>(null);
   const [currentWeekNumber, setCurrentWeekNumber] = useState(1);
+  // In catch-up the Weekly Add can pick any week from 1 to this one; null outside catch-up.
+  const [catchUpLastWeek, setCatchUpLastWeek] = useState<number | null>(null);
   const [isWeeklyAddOpen, setIsWeeklyAddOpen] = useState(false);
   const [isWeeklyImportOpen, setIsWeeklyImportOpen] = useState(false);
   const [weeklyDraftItems, setWeeklyDraftItems] = useState<WeeklyAddDraft>({});
@@ -43,6 +45,9 @@ export function SeasonVaultDeckBuilderPage() {
   const [changedDeckIds, setChangedDeckIds] = useState<string[]>([]);
   // Bumped on every season or week change, so a save can tell when the page has moved on.
   const weeklyPeriodRef = useRef(0);
+  // Set when the Weekly Add's own Week select changes the week, so the dialog stays open for it.
+  const keepWeeklyAddOpenRef = useRef(false);
+  const weekSelectId = useId();
 
   useEffect(() => {
     if (!seasonId) {
@@ -53,12 +58,15 @@ export function SeasonVaultDeckBuilderPage() {
     // The page stays mounted across seasons, so the picker must not search the previous season's sets.
     setSeasonSets(null);
     setSeasonStartDate(null);
+    setCatchUpLastWeek(null);
     void loadSeason(seasonId)
       .then((season) => {
         if (isMounted) {
           setSeasonName(season.name);
           setSeasonStartDate(season.seasonStartDate);
-          setCurrentWeekNumber(currentWeekFromStartDate(season.seasonStartDate));
+          const lastWeek = season.inCatchUp ? catchUpCurrentWeek(season.seasonStartDate, season.seasonEndDate) : null;
+          setCatchUpLastWeek(lastWeek);
+          setCurrentWeekNumber(lastWeek ?? currentWeekFromStartDate(season.seasonStartDate));
           // Weekly intake accepts the primary set and every additional set.
           setSeasonSets(
             [season.selectedSet, ...season.additionalSelectedSets]
@@ -101,7 +109,10 @@ export function SeasonVaultDeckBuilderPage() {
     setWeeklyDraftItems({});
     setIsSavingWeeklyAdd(false);
     setWeeklySubmissionError(null);
-    setIsWeeklyAddOpen(false);
+    if (!keepWeeklyAddOpenRef.current) {
+      setIsWeeklyAddOpen(false);
+    }
+    keepWeeklyAddOpenRef.current = false;
     setIsWeeklyImportOpen(false);
     void loadWeeklySubmission({ seasonId, weekNumber: currentWeekNumber })
       .then((submission) => {
@@ -169,6 +180,14 @@ export function SeasonVaultDeckBuilderPage() {
     }
     setWeeklyAddError(null);
     setIsWeeklyAddOpen(true);
+  }
+
+  function chooseWeek(weekNumber: number) {
+    if (weekNumber === currentWeekNumber) {
+      return;
+    }
+    keepWeeklyAddOpenRef.current = true;
+    setCurrentWeekNumber(weekNumber);
   }
 
   function saveWeeklyAdd() {
@@ -281,6 +300,27 @@ export function SeasonVaultDeckBuilderPage() {
             {weeklyAddError}
           </p>
         ) : null}
+        {catchUpLastWeek !== null ? (
+          <div className="field">
+            <label className="label" htmlFor={weekSelectId}>
+              Week
+            </label>
+            <div className="select">
+              <select
+                disabled={isSavingWeeklyAdd}
+                id={weekSelectId}
+                onChange={(event) => chooseWeek(Number(event.target.value))}
+                value={currentWeekNumber}
+              >
+                {Array.from({ length: catchUpLastWeek }, (_, index) => index + 1).map((weekNumber) => (
+                  <option key={weekNumber} value={weekNumber}>
+                    Week {weekNumber}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        ) : null}
         {allowance ? (
           <div className="psl-weekly-add-allowance">
             <p>
@@ -288,7 +328,9 @@ export function SeasonVaultDeckBuilderPage() {
               {byeNote}, {allowance.submittedCards} used,{" "}
               {allowance.remainingCards} left.
             </p>
-            {seasonStartDate ? (
+            {seasonStartDate && catchUpLastWeek !== null && allowance.weekNumber < currentWeekFromStartDate(seasonStartDate) ? (
+              <p>Open until catch-up is finished</p>
+            ) : seasonStartDate ? (
               <p>Open until {formatMatchTime(weekClosesAt(seasonStartDate, allowance.weekNumber))}</p>
             ) : null}
             <p>
@@ -306,6 +348,8 @@ export function SeasonVaultDeckBuilderPage() {
             onDraftItemsChange={setWeeklyDraftItems}
             seasonSets={seasonSets}
           />
+        ) : weeklySubmission === null && weeklySubmissionError === null ? (
+          <p role="status">Loading week {currentWeekNumber}…</p>
         ) : (
           <p>Nothing to add this week.</p>
         )}
@@ -386,6 +430,18 @@ function currentWeekFromStartDate(seasonStartDate: string | null): number {
   const today = new Date(`${todayDateString()}T00:00:00Z`).getTime();
   const elapsedDays = Math.floor((today - start) / 86_400_000);
   return Math.max(1, Math.floor(elapsedDays / 7) + 1);
+}
+
+// The current week capped at the regular season's last week, as _catch_up_current_week counts it.
+function catchUpCurrentWeek(seasonStartDate: string | null, seasonEndDate: string | null): number {
+  const currentWeek = currentWeekFromStartDate(seasonStartDate);
+  if (!seasonStartDate || !seasonEndDate) {
+    return currentWeek;
+  }
+  const regularSeasonDays = Math.floor(
+    (new Date(`${seasonEndDate}T00:00:00Z`).getTime() - new Date(`${seasonStartDate}T00:00:00Z`).getTime()) / 86_400_000
+  );
+  return Number.isNaN(regularSeasonDays) ? currentWeek : Math.min(currentWeek, Math.floor(regularSeasonDays / 7) + 1);
 }
 
 function routeSeasonNameFromState(state: unknown): string | null {

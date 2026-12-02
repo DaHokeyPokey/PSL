@@ -473,6 +473,9 @@ async def _notify_match_recipients(
 ) -> None:
     if match.player_one_user_id is None or match.player_two_user_id is None:
         raise ResultValidationError(("match_players_required",))
+    if season.in_catch_up:
+        # Catch-up results are silent; disputes still show on the dashboard and audits are written.
+        return
     recipient_user_ids = {match.player_one_user_id, match.player_two_user_id}
     recipient_user_ids.update(await _load_active_manager_user_ids(db, season_id=season.id))
     recipient_user_ids.discard(actor_user_id)

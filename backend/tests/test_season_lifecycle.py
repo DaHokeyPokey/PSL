@@ -27,6 +27,8 @@ from app.modules.seasons.models import (
     SeasonStatus,
     WeekDay,
 )
+from app.modules.users.models import User, UserStatus
+from tests.support.season_api_fixtures import FakeSeasonSession as LenientSeasonSession
 
 
 class FakeScalarResult:
@@ -291,6 +293,7 @@ def test_publish_sets_scheduled_status_with_complete_dates() -> None:
     )
 
     assert result.season.status is SeasonStatus.SCHEDULED
+    assert result.season.catch_up is False
     assert result.season.playoff_end_date == date(2099, 9, 9)
     assert result.lifecycle.phase == "scheduled"
     assert result.lifecycle.can_archive is False
@@ -301,7 +304,7 @@ def test_publish_sets_scheduled_status_with_complete_dates() -> None:
     assert db.rollback_count == 0
 
 
-def test_publish_allows_historical_import_without_committing() -> None:
+def test_publish_with_a_past_start_opens_catch_up_without_committing() -> None:
     actor_user_id = uuid.uuid4()
     set_record = _set_record()
     season = _season(
@@ -334,14 +337,41 @@ def test_publish_allows_historical_import_without_committing() -> None:
             season_id=season.id,
             actor_user_id=actor_user_id,
             actor_is_admin=False,
-            allow_historical_start=True,
             commit=False,
         )
     )
 
     assert result.season.status is SeasonStatus.ACTIVE
+    assert (result.season.catch_up, result.season.in_catch_up) == (True, True)
     assert db.commit_count == 0
     assert db.rollback_count == 0
+
+
+def test_publish_with_a_start_of_today_does_not_enter_catch_up() -> None:
+    actor_user_id = uuid.uuid4()
+    set_record = _set_record()
+    today = season_shared._business_today()
+    season = _season(
+        actor_user_id,
+        set_record.id,
+        season_start_date=today,
+        season_end_date=today + timedelta(weeks=4),
+        playoff_start_date=today + timedelta(weeks=5),
+        playoff_end_date=today + timedelta(weeks=6),
+    )
+    participant = _participant(season.id, actor_user_id)
+    db = FakeSeasonSession(
+        execute_results=[[season], [participant], [set_record], [], [participant], [], [], [], [], []]
+    )
+
+    result = asyncio.run(
+        season_lifecycle.publish_season(
+            db, season_id=season.id, actor_user_id=actor_user_id, actor_is_admin=False
+        )
+    )
+
+    assert result.season.status is SeasonStatus.ACTIVE
+    assert (result.season.catch_up, result.season.in_catch_up) == (False, False)
 
 
 def test_publish_requires_playoff_end_date() -> None:
@@ -1217,3 +1247,257 @@ def test_an_unset_playoff_start_date_can_be_set_under_a_published_bracket() -> N
         date(2099, 9, 28),
     ]
     assert db.commit_count == 1
+
+
+class CatchUpSettingsSession(ScheduleRoundsSession):
+    """No schedules; answers whether a Weekly Add was saved. Other queries stay in queue order."""
+
+    def __init__(self, season: Season, *, weekly_add_saved: bool = False) -> None:
+        super().__init__(_save_queue(season), schedules=[], rounds=[])
+        self.weekly_add_saved = weekly_add_saved
+
+    async def execute(self, statement: object) -> FakeExecuteResult:
+        if str(statement).startswith("SELECT season_card_pool_weekly_intake_entries."):
+            return FakeExecuteResult([uuid.uuid4()] if self.weekly_add_saved else [])
+        return await super().execute(statement)
+
+
+def _catch_up_season(*, weeks_ago: int = 3, weeks_long: int = 8, **overrides: object) -> Season:
+    start = season_shared._business_today() - timedelta(weeks=weeks_ago)
+    values: dict[str, object] = {
+        "status": SeasonStatus.ACTIVE,
+        "catch_up": True,
+        "season_start_date": start,
+        "season_end_date": start + timedelta(weeks=weeks_long, days=-1),
+        "playoff_start_date": start + timedelta(weeks=weeks_long + 2),
+        "playoff_end_date": start + timedelta(weeks=weeks_long + 3),
+    }
+    return _season(uuid.uuid4(), None, **{**values, **overrides})
+
+
+@pytest.mark.parametrize(
+    ("field", "code"),
+    [
+        ("season_start_date", "season_start_date_locked"),
+        ("week_start_day", "week_start_day_locked"),
+        ("include_commissioner_as_member", "commissioner_member_count_locked"),
+        ("season_end_date", "regular_season_end_date_locked"),
+        ("initial_pack_count", "pack_settings_locked"),
+    ],
+)
+@pytest.mark.parametrize("finished", [False, True])
+def test_catch_up_lifts_the_date_locks_until_it_is_finished(
+    field: str, code: str, finished: bool
+) -> None:
+    # The regular season ended last week, so every date lock would apply outside catch-up.
+    season = _catch_up_season(
+        weeks_ago=10,
+        weeks_long=9,
+        catch_up_finished_at=datetime.now(UTC) if finished else None,
+    )
+    assert season.season_start_date is not None and season.season_end_date is not None
+    change: dict[str, object] = {
+        "season_start_date": season.season_start_date - timedelta(weeks=1),
+        "week_start_day": WeekDay.SUNDAY,
+        "include_commissioner_as_member": False,
+        "season_end_date": season.season_end_date + timedelta(days=3),
+        "initial_pack_count": season.initial_pack_count - 1,
+    }
+    db = CatchUpSettingsSession(season)
+
+    if finished:
+        with pytest.raises(season_services.SeasonValidationError) as raised:
+            asyncio.run(_save_settings(db, season, **{field: change[field]}))
+        assert raised.value.code == code
+        assert db.commit_count == 0
+    else:
+        asyncio.run(_save_settings(db, season, **{field: change[field]}))
+        assert getattr(season, field) == change[field]
+        assert db.commit_count == 1
+
+
+def test_catch_up_locks_pack_settings_once_a_weekly_add_is_saved() -> None:
+    season = _catch_up_season()
+    db = CatchUpSettingsSession(season, weekly_add_saved=True)
+
+    with pytest.raises(season_services.SeasonValidationError) as raised:
+        asyncio.run(_save_settings(db, season, season_pack_count=16))
+
+    assert raised.value.code == "pack_settings_locked"
+    assert season.season_pack_count == 15
+
+
+def test_catch_up_keeps_the_playoff_lock_once_playoffs_start() -> None:
+    season = _catch_up_season(weeks_ago=10, weeks_long=8)
+    assert season.playoff_end_date is not None
+    db = CatchUpSettingsSession(season)
+
+    with pytest.raises(season_services.SeasonValidationError) as raised:
+        asyncio.run(
+            _save_settings(db, season, playoff_end_date=season.playoff_end_date + timedelta(days=1))
+        )
+
+    assert raised.value.code == "playoff_settings_locked"
+
+
+def test_catch_up_start_date_must_stay_before_today() -> None:
+    season = _catch_up_season()
+    db = CatchUpSettingsSession(season)
+
+    with pytest.raises(season_services.SeasonValidationError) as raised:
+        asyncio.run(_save_settings(db, season, season_start_date=season_shared._business_today()))
+
+    assert raised.value.code == "catch_up_start_date_not_past"
+    assert db.commit_count == 0
+
+
+def test_catch_up_keeps_participant_removal_open_until_the_schedule_is_published() -> None:
+    season = _catch_up_season()
+
+    def removal_open(*, has_published_schedule: bool) -> bool:
+        db = PublishedScheduleSession([], has_published_schedule=has_published_schedule)
+        return asyncio.run(season_shared._season_removal_open(db, season=season))
+
+    assert removal_open(has_published_schedule=False) is True
+    assert removal_open(has_published_schedule=True) is False
+    season.catch_up_finished_at = datetime.now(UTC)
+    assert removal_open(has_published_schedule=False) is False
+
+
+def _member(season_id: uuid.UUID, user_id: uuid.UUID) -> SeasonParticipant:
+    return SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season_id,
+        user_id=user_id,
+        role=SeasonParticipantRole.MEMBER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="invite",
+    )
+
+
+@pytest.mark.parametrize("actor", ["commissioner", "admin"])
+def test_finish_catch_up_ends_it_and_audits(actor: str) -> None:
+    season = _catch_up_season()
+    actor_user_id = season.created_by_user_id if actor == "commissioner" else uuid.uuid4()
+    actor_row: list[object] = (
+        [_participant(season.id, actor_user_id)] if actor == "commissioner" else []
+    )
+    db = LenientSeasonSession(execute_results=[[season], actor_row])
+
+    result = asyncio.run(
+        season_services.finish_catch_up(
+            db,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            actor_is_admin=actor == "admin",
+            request_id="request-finish",
+        )
+    )
+
+    assert result.season is season
+    assert season.catch_up_finished_at is not None
+    assert (season.catch_up, season.in_catch_up) == (True, False)
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert [(log.action, log.actor_user_id, log.season_id) for log in audit_logs] == [
+        ("season.catch_up_finish", actor_user_id, season.id)
+    ]
+    assert audit_logs[0].request_id == "request-finish"
+    assert db.commit_count == 1
+
+
+def test_a_player_cannot_finish_catch_up() -> None:
+    season = _catch_up_season()
+    player_id = uuid.uuid4()
+    db = LenientSeasonSession(execute_results=[[season], [_member(season.id, player_id)]])
+
+    with pytest.raises(season_services.SeasonForbiddenError):
+        asyncio.run(
+            season_services.finish_catch_up(
+                db, season_id=season.id, actor_user_id=player_id, actor_is_admin=False
+            )
+        )
+
+    assert season.in_catch_up is True
+    assert db.commit_count == 0
+
+
+@pytest.mark.parametrize("state", ["never", "finished"])
+def test_finish_catch_up_is_refused_outside_catch_up(state: str) -> None:
+    season = _catch_up_season(
+        catch_up=state == "finished",
+        catch_up_finished_at=datetime(2026, 1, 1, tzinfo=UTC) if state == "finished" else None,
+    )
+    commissioner = _participant(season.id, season.created_by_user_id)
+
+    for action in (season_services.finish_catch_up, season_services.get_catch_up_status):
+        db = LenientSeasonSession(execute_results=[[season], [commissioner]])
+        with pytest.raises(season_services.SeasonServiceError) as raised:
+            asyncio.run(
+                action(
+                    db,
+                    season_id=season.id,
+                    actor_user_id=season.created_by_user_id,
+                    actor_is_admin=False,
+                )
+            )
+        assert (raised.value.status_code, raised.value.code) == (409, "season_not_in_catch_up")
+        assert db.commit_count == 0
+    assert season.catch_up_finished_at == (
+        datetime(2026, 1, 1, tzinfo=UTC) if state == "finished" else None
+    )
+
+
+def _user(username: str, display_name: str | None = None) -> User:
+    return User(
+        id=uuid.uuid4(),
+        email=f"{username}@example.test",
+        username=username,
+        display_name=display_name,
+        password_hash="hash",
+        status=UserStatus.ACTIVE,
+    )
+
+
+def test_catch_up_status_lists_past_matches_without_results_and_missing_weekly_adds() -> None:
+    # Three weeks ago and a day: weeks 1 to 3 have ended and week 4 is current.
+    season = _catch_up_season(include_commissioner_as_member=False)
+    assert season.season_start_date is not None
+    season.season_start_date -= timedelta(days=1)
+    commissioner = _participant(season.id, season.created_by_user_id)
+    commissioner_user = _user("commish")
+    ana, bo = _user("ana", "Ana"), _user("bo")
+    match_id = uuid.uuid4()
+    db = LenientSeasonSession(
+        execute_results=[
+            [season],
+            [commissioner],
+            # Past matches with no result: match id, week, then each player's name.
+            [(match_id, 2, "ana", "Ana", "bo", None)],
+            # Active participants; the commissioner is not playing.
+            [
+                (commissioner, commissioner_user),
+                (_member(season.id, ana.id), ana),
+                (_member(season.id, bo.id), bo),
+            ],
+            # Saved Weekly Adds: Ana entered every past week, Bo only week 2.
+            [(ana.id, 1), (ana.id, 2), (ana.id, 3), (bo.id, 2), (bo.id, 4)],
+        ]
+    )
+
+    status = asyncio.run(
+        season_services.get_catch_up_status(
+            db,
+            season_id=season.id,
+            actor_user_id=season.created_by_user_id,
+            actor_is_admin=False,
+        )
+    )
+
+    assert [
+        (item.match_id, item.round_number, item.player_one_name, item.player_two_name)
+        for item in status.missing_results
+    ] == [(match_id, 2, "Ana", "bo")]
+    assert [
+        (item.user_id, item.display_name, item.week_numbers) for item in status.missing_weekly_adds
+    ] == [(bo.id, "bo", (1, 3))]
+    assert db.commit_count == 0

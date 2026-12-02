@@ -57,6 +57,7 @@ from app.modules.seasons.schemas import (
     ScheduleMatchEnvelope,
     SchedulePublishedMatchEditRequest,
     ScheduleValidationEnvelope,
+    SeasonCatchUpResponse,
     SeasonCreateDefaultsResponse,
     SeasonCreateRequest,
     SeasonDraftListResponse,
@@ -1467,6 +1468,45 @@ async def archive_season(
     request_context = request_context_from_request(request)
     try:
         result = await season_services.archive_season(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+            request_id=request_context.request_id,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonEnvelope.from_result(result)
+
+
+@router.get("/{season_id}/catch-up", response_model=SeasonCatchUpResponse)
+async def get_catch_up_status(
+    season_id: uuid.UUID,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_lifecycle.write")),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonCatchUpResponse:
+    try:
+        result = await season_services.get_catch_up_status(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonCatchUpResponse.from_result(result)
+
+
+@router.post("/{season_id}/catch-up/finish", response_model=SeasonEnvelope)
+async def finish_catch_up(
+    season_id: uuid.UUID,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_lifecycle.write")),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await season_services.finish_catch_up(
             db,
             season_id=season_id,
             actor_user_id=context.user.id,

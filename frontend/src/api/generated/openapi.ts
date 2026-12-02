@@ -879,6 +879,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/seasons/{season_id}/catch-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Catch Up Status */
+        get: operations["get_catch_up_status_api_v1_seasons__season_id__catch_up_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/seasons/{season_id}/catch-up/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Finish Catch Up */
+        post: operations["finish_catch_up_api_v1_seasons__season_id__catch_up_finish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/seasons/{season_id}/decks": {
         parameters: {
             query?: never;
@@ -3975,6 +4009,39 @@ export interface components {
             /** @description Matches where the card was in the player's submitted deck, counted as deck stats count them. */
             record: components["schemas"]["SeasonDeckStatsResponse"];
         };
+        /** SeasonCatchUpMissingResultResponse */
+        SeasonCatchUpMissingResultResponse: {
+            /**
+             * Match Id
+             * Format: uuid
+             */
+            match_id: string;
+            /** Player One Name */
+            player_one_name: string;
+            /** Player Two Name */
+            player_two_name: string;
+            /** Round Number */
+            round_number: number;
+        };
+        /** SeasonCatchUpMissingWeeklyAddResponse */
+        SeasonCatchUpMissingWeeklyAddResponse: {
+            /** Display Name */
+            display_name: string;
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+            /** Week Numbers */
+            week_numbers: number[];
+        };
+        /** SeasonCatchUpResponse */
+        SeasonCatchUpResponse: {
+            /** Missing Results */
+            missing_results: components["schemas"]["SeasonCatchUpMissingResultResponse"][];
+            /** Missing Weekly Adds */
+            missing_weekly_adds: components["schemas"]["SeasonCatchUpMissingWeeklyAddResponse"][];
+        };
         /** SeasonCreateDefaultsResponse */
         SeasonCreateDefaultsResponse: {
             /**
@@ -4283,6 +4350,10 @@ export interface components {
             can_archive: boolean;
             /** Can Publish */
             can_publish: boolean;
+            /** Catch Up */
+            catch_up: boolean;
+            /** Catch Up Finished At */
+            catch_up_finished_at: string | null;
             current_user_role: components["schemas"]["SeasonParticipantRole"] | null;
             /** Deck Minimum Size */
             deck_minimum_size: number;
@@ -4291,6 +4362,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** In Catch Up */
+            in_catch_up: boolean;
             /** Include Commissioner As Member */
             include_commissioner_as_member: boolean;
             included_basic_land_fallback_set: components["schemas"]["SeasonBasicLandSetResponse"] | null;
@@ -12118,6 +12191,248 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SeasonCardUsageEnvelope"];
+                };
+            };
+            /** @description PSL error envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    get_catch_up_status_api_v1_seasons__season_id__catch_up_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                season_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeasonCatchUpResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    finish_catch_up_api_v1_seasons__season_id__catch_up_finish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                season_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeasonEnvelope"];
                 };
             };
             /** @description PSL error envelope. */

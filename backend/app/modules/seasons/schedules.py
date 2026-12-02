@@ -1365,6 +1365,7 @@ def published_match_edit_blockers(
     match: SeasonMatch,
     round_start_date: date | None,
     now: datetime | None = None,
+    in_catch_up: bool = False,
 ) -> tuple[str, ...]:
     today = _business_today(now)
     blockers: list[str] = []
@@ -1375,7 +1376,8 @@ def published_match_edit_blockers(
         blockers.append("match_not_scheduled")
     if match.result_activity_started_at is not None:
         blockers.append("result_activity_exists")
-    if round_start_date is not None and round_start_date <= today:
+    # Catch-up opens past rounds, so the commissioner can build the weeks already played.
+    if round_start_date is not None and round_start_date <= today and not in_catch_up:
         blockers.append("match_round_not_future")
 
     return tuple(blockers)
@@ -1433,6 +1435,7 @@ async def edit_published_match(
             match=match,
             round_start_date=current_round.round_start_date,
             now=now,
+            in_catch_up=season.in_catch_up,
         )
         if blockers:
             raise ScheduleValidationError(
@@ -1594,6 +1597,9 @@ async def _notify_agreed_time_recipients(
         recipient_user_ids.update((match.player_one_user_id, match.player_two_user_id))
     else:
         raise ScheduleForbiddenError()
+    if season.in_catch_up:
+        # Catch-up schedule edits are silent; the audit log still records them.
+        return
 
     recipient_user_ids.update(await _load_active_manager_user_ids(db, season_id=season.id))
     recipient_user_ids.discard(actor_user_id)

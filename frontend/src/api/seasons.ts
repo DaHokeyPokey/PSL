@@ -131,6 +131,10 @@ export interface SeasonDetail extends SeasonSettingsPayload, SeasonRulesState {
   publishBlockers: string[];
   canArchive: boolean;
   autoArchiveDueAt: string | null;
+  // A season published after its start date opens in catch-up until the commissioner finishes it.
+  catchUp: boolean;
+  catchUpFinishedAt: string | null;
+  inCatchUp: boolean;
   // Where the pools' included basic lands come from when none of the season's sets has any.
   includedBasicLandFallbackSet: { code: string; name: string } | null;
 }
@@ -730,6 +734,46 @@ export async function archiveSeason(seasonId: string): Promise<SeasonDetail> {
   return normalizeSeasonEnvelope(response);
 }
 
+
+export async function finishCatchUp(seasonId: string): Promise<SeasonDetail> {
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/catch-up/finish", "post">>(
+    `/seasons/${encodeURIComponent(seasonId)}/catch-up/finish`,
+    { method: "POST" }
+  );
+  return normalizeSeasonEnvelope(response);
+}
+
+export interface SeasonCatchUpStatus {
+  missingResults: Array<{ matchId: string; roundNumber: number; playerOneName: string; playerTwoName: string }>;
+  missingWeeklyAdds: Array<{ userId: string; displayName: string; weekNumbers: number[] }>;
+}
+
+export async function loadCatchUpStatus(seasonId: string): Promise<SeasonCatchUpStatus> {
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/catch-up", "get">>(
+    `/seasons/${encodeURIComponent(seasonId)}/catch-up`
+  );
+  const body = requireRecord(response, "Invalid catch-up response.");
+  return {
+    missingResults: readArray(body, "missing_results").map((item) => {
+      const row = requireRecord(item, "Invalid catch-up response.");
+      return {
+        matchId: readString(row, "match_id", "Invalid catch-up response."),
+        roundNumber: readNumber(row, "round_number", "Invalid catch-up response."),
+        playerOneName: readString(row, "player_one_name", "Invalid catch-up response."),
+        playerTwoName: readString(row, "player_two_name", "Invalid catch-up response.")
+      };
+    }),
+    missingWeeklyAdds: readArray(body, "missing_weekly_adds").map((item) => {
+      const row = requireRecord(item, "Invalid catch-up response.");
+      return {
+        userId: readString(row, "user_id", "Invalid catch-up response."),
+        displayName: readString(row, "display_name", "Invalid catch-up response."),
+        weekNumbers: readArray(row, "week_numbers").filter((week): week is number => typeof week === "number")
+      };
+    })
+  };
+}
+
 export async function cancelSeason(seasonId: string): Promise<void> {
   await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/cancel", "post">>(`/seasons/${encodeURIComponent(seasonId)}/cancel`, {
     method: "POST"
@@ -1282,6 +1326,9 @@ function normalizeSeasonDetail(value: ApiSchema<"SeasonDetailResponse">): Season
     publishBlockers: readStringArray(season, "publish_blockers"),
     canArchive: readBoolean(season, "can_archive"),
     autoArchiveDueAt: readNullableString(season, "auto_archive_due_at"),
+    catchUp: readBoolean(season, "catch_up"),
+    catchUpFinishedAt: readNullableString(season, "catch_up_finished_at"),
+    inCatchUp: readBoolean(season, "in_catch_up"),
     includedBasicLandFallbackSet:
       fallbackSet === null
         ? null

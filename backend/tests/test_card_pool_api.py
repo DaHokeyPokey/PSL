@@ -917,6 +917,38 @@ def test_weekly_intake_window_closes_at_new_york_midnight() -> None:
     assert exc_info.value.code == "weekly_intake_window_closed"
 
 
+@pytest.mark.parametrize("finished", [False, True])
+def test_catch_up_keeps_every_week_up_to_the_current_one_open(finished: bool) -> None:
+    # The season starts Jun 1 and its regular season ends Aug 31, in week 14.
+    season = _season(
+        _set_record().id,
+        uuid.uuid4(),
+        catch_up=True,
+        catch_up_finished_at=datetime(2026, 6, 20, tzinfo=UTC) if finished else None,
+    )
+    in_week_three = datetime(2026, 6, 20, 16, 0, tzinfo=UTC)
+
+    if finished:
+        with pytest.raises(CardPoolValidationError) as exc_info:
+            card_pool_services._ensure_player_weekly_intake_window_open(
+                season=season, week_number=1, timestamp=in_week_three
+            )
+        assert exc_info.value.code == "weekly_intake_window_closed"
+        return
+    for week_number in (1, 2, 3):
+        card_pool_services._ensure_player_weekly_intake_window_open(
+            season=season, week_number=week_number, timestamp=in_week_three
+        )
+    # The current week stops at the regular season's last week, so week 15 stays closed.
+    with pytest.raises(CardPoolValidationError):
+        card_pool_services._ensure_player_weekly_intake_window_open(
+            season=season, week_number=15, timestamp=datetime(2026, 9, 20, 16, 0, tzinfo=UTC)
+        )
+    card_pool_services._ensure_player_weekly_intake_window_open(
+        season=season, week_number=14, timestamp=datetime(2026, 9, 20, 16, 0, tzinfo=UTC)
+    )
+
+
 def test_commissioner_weekly_adjustment_route_targets_owner_after_week_end(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2933,6 +2965,17 @@ def test_change_card_pool_finish_is_allowed_once_the_weekly_add_locks() -> None:
 
     assert world.db.commit_count == 1
     assert [item.quantity for item in world.db.added if isinstance(item, SeasonCardPoolEntry)] == [3]
+
+
+def test_catch_up_keeps_a_past_weeks_picks_in_its_open_weekly_add() -> None:
+    world = _finish_world(nonfoil=3)
+    world.season.catch_up = True
+    _store_weekly_add_pick(world, 3)
+
+    # Catch-up keeps week 1's Weekly Add open, so its picks change there, not in the pool.
+    error = _refused_finish_change(world, quantity=3, now=_AFTER_WEEK_ONE)
+
+    assert error.code == "card_pool_finish_in_open_weekly_add"
 
 
 def _refused_finish_change(world: SimpleNamespace, **change: Any) -> CardPoolServiceError:

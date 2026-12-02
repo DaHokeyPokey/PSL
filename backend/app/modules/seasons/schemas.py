@@ -41,6 +41,7 @@ from app.modules.seasons.services import (
     CommissionerDashboardResult,
     CommissionerSeasonFocusResult,
     NotificationPage,
+    SeasonCatchUpResult,
     SeasonCreateDefaultsResult,
     SeasonDetailResult,
     SeasonDraftPage,
@@ -240,6 +241,10 @@ class SeasonDetailResponse(BaseModel):
     publish_blockers: list[str]
     can_archive: bool
     auto_archive_due_at: date | None
+    # A season published after its start date opens in catch-up until the commissioner finishes it.
+    catch_up: bool
+    catch_up_finished_at: datetime | None
+    in_catch_up: bool
     # Where the pools' included basic lands come from when none of the season's sets has any.
     included_basic_land_fallback_set: SeasonBasicLandSetResponse | None
     # The latest rules version; null when the commissioner never saved any.
@@ -301,6 +306,9 @@ class SeasonDetailResponse(BaseModel):
             publish_blockers=list(result.lifecycle.publish_blockers),
             can_archive=result.lifecycle.can_archive,
             auto_archive_due_at=result.lifecycle.auto_archive_due_at,
+            catch_up=bool(season.catch_up),
+            catch_up_finished_at=season.catch_up_finished_at,
+            in_catch_up=season.in_catch_up,
             included_basic_land_fallback_set=(
                 SeasonBasicLandSetResponse(code=fallback_set.code, name=fallback_set.name)
                 if fallback_set is not None
@@ -377,6 +385,47 @@ class SeasonEnvelope(BaseModel):
     @classmethod
     def from_result(cls, result: SeasonDetailResult) -> Self:
         return cls(season=SeasonDetailResponse.from_result(result))
+
+
+class SeasonCatchUpMissingResultResponse(BaseModel):
+    match_id: uuid.UUID
+    round_number: int
+    player_one_name: str
+    player_two_name: str
+
+
+class SeasonCatchUpMissingWeeklyAddResponse(BaseModel):
+    user_id: uuid.UUID
+    display_name: str
+    week_numbers: list[int]
+
+
+class SeasonCatchUpResponse(BaseModel):
+    # Past regular-season matches with no result, and players missing a past week's Weekly Add.
+    missing_results: list[SeasonCatchUpMissingResultResponse]
+    missing_weekly_adds: list[SeasonCatchUpMissingWeeklyAddResponse]
+
+    @classmethod
+    def from_result(cls, result: SeasonCatchUpResult) -> Self:
+        return cls(
+            missing_results=[
+                SeasonCatchUpMissingResultResponse(
+                    match_id=item.match_id,
+                    round_number=item.round_number,
+                    player_one_name=item.player_one_name,
+                    player_two_name=item.player_two_name,
+                )
+                for item in result.missing_results
+            ],
+            missing_weekly_adds=[
+                SeasonCatchUpMissingWeeklyAddResponse(
+                    user_id=item.user_id,
+                    display_name=item.display_name,
+                    week_numbers=list(item.week_numbers),
+                )
+                for item in result.missing_weekly_adds
+            ],
+        )
 
 
 class SeasonCreateDefaultsResponse(BaseModel):
@@ -1323,6 +1372,7 @@ __all__ = [
     "CommissionerDashboardResponse",
     "CommissionerSeasonFocusResponse",
     "SeasonCreateRequest",
+    "SeasonCatchUpResponse",
     "SeasonDraftListResponse",
     "SeasonEnvelope",
     "SeasonRulesCopySourceResponse",

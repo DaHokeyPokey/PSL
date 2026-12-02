@@ -230,6 +230,26 @@ class NotificationPage:
     has_more: bool
     actionable_invite_ids: frozenset[uuid.UUID]
 
+@dataclass(frozen=True)
+class SeasonCatchUpMissingResult:
+    match_id: uuid.UUID
+    round_number: int
+    player_one_name: str
+    player_two_name: str
+
+@dataclass(frozen=True)
+class SeasonCatchUpMissingWeeklyAdd:
+    user_id: uuid.UUID
+    display_name: str
+    week_numbers: tuple[int, ...]
+
+@dataclass(frozen=True)
+class SeasonCatchUpResult:
+    """What finishing catch-up would leave unentered: past matches and past weeks' Weekly Adds."""
+
+    missing_results: tuple[SeasonCatchUpMissingResult, ...]
+    missing_weekly_adds: tuple[SeasonCatchUpMissingWeeklyAdd, ...]
+
 class SeasonServiceError(Exception):
     def __init__(self, *, status_code: int, code: str, message: str) -> None:
         super().__init__(message)
@@ -266,6 +286,14 @@ class SeasonConflictError(SeasonServiceError):
             status_code=409,
             code="season_lifecycle_conflict",
             message="Season dates overlap an existing draft or season.",
+        )
+
+class SeasonNotInCatchUpError(SeasonServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=409,
+            code="season_not_in_catch_up",
+            message="This season is not in catch-up.",
         )
 
 def format_display_date(value: date) -> str:
@@ -404,7 +432,20 @@ async def _season_joining_open(
     ) and not await _has_published_regular_schedule(db, season_id=season.id)
 
 def _participant_removal_window_open(season: Season, *, now: datetime | None = None) -> bool:
-    return season.season_start_date is None or _business_today(now) < season.season_start_date
+    # In catch-up the start date has passed, so only the published schedule closes removals.
+    return (
+        season.in_catch_up
+        or season.season_start_date is None
+        or _business_today(now) < season.season_start_date
+    )
+
+def _catch_up_current_week(season: Season, today: date) -> int:
+    """The Weekly Add's current week, capped at the regular season's last week; 0 without a start."""
+    start, end = season.season_start_date, season.season_end_date
+    if start is None:
+        return 0
+    week = (today - start).days // 7 + 1
+    return week if end is None else min(week, (end - start).days // 7 + 1)
 
 async def _season_removal_open(
     db: SeasonDbSession,
@@ -1141,13 +1182,6 @@ def _validate_settings(
             message="Max copies per card must be greater than zero.",
         )
 
-def _validate_start_date_not_past(season_start_date: date | None) -> None:
-    if season_start_date is not None and season_start_date < _business_today():
-        raise SeasonValidationError(
-            code="season_start_date_in_past",
-            message="Season start date cannot be before today.",
-        )
-
 def _validate_settings_mutability(
     season: Season,
     *,
@@ -1165,6 +1199,7 @@ def _validate_settings_mutability(
     playoff_start_date: date | None,
     playoff_end_date: date | None,
     playoff_slots: int,
+    weekly_add_saved: bool = False,
 ) -> None:
     if season.status is SeasonStatus.ARCHIVED:
         raise SeasonValidationError(
@@ -1191,29 +1226,25 @@ def _validate_settings_mutability(
             code="additional_selected_sets_locked",
             message="Additional sets cannot be changed after publish.",
         )
-    if (
+    # Catch-up lifts the date locks; pack settings then hold only until a Weekly Add is saved,
+    # so no one ends up over their allowance.
+    started = (
         season.season_start_date is not None
         and today > season.season_start_date
-        and season_start_date != season.season_start_date
-    ):
+        and not season.in_catch_up
+    )
+    packs_locked = weekly_add_saved if season.in_catch_up else started
+    if started and season_start_date != season.season_start_date:
         raise SeasonValidationError(
             code="season_start_date_locked",
             message="Season start date cannot be changed after it has passed.",
         )
-    if (
-        season.season_start_date is not None
-        and today > season.season_start_date
-        and week_start_day != season.week_start_day
-    ):
+    if started and week_start_day != season.week_start_day:
         raise SeasonValidationError(
             code="week_start_day_locked",
             message="Week start day cannot be changed after the season start date has passed.",
         )
-    if (
-        season.season_start_date is not None
-        and today > season.season_start_date
-        and include_commissioner_as_member != season.include_commissioner_as_member
-    ):
+    if started and include_commissioner_as_member != season.include_commissioner_as_member:
         raise SeasonValidationError(
             code="commissioner_member_count_locked",
             message=(
@@ -1221,21 +1252,22 @@ def _validate_settings_mutability(
                 "has passed."
             ),
         )
-    if (
-        season.season_start_date is not None
-        and today > season.season_start_date
-        and (
-            initial_pack_count != season.initial_pack_count
-            or season_pack_count != season.season_pack_count
-            or secondary_season_pack_count != season.secondary_season_pack_count
-        )
+    if packs_locked and (
+        initial_pack_count != season.initial_pack_count
+        or season_pack_count != season.season_pack_count
+        or secondary_season_pack_count != season.secondary_season_pack_count
     ):
         raise SeasonValidationError(
             code="pack_settings_locked",
-            message="Pack settings cannot be changed after the season start date has passed.",
+            message=(
+                "Pack settings cannot be changed once a player has saved a Weekly Add."
+                if season.in_catch_up
+                else "Pack settings cannot be changed after the season start date has passed."
+            ),
         )
     if (
-        season.season_end_date is not None
+        not season.in_catch_up
+        and season.season_end_date is not None
         and today > season.season_end_date
         and season_end_date != season.season_end_date
     ):
@@ -1346,6 +1378,10 @@ __all__ = [
     "NotificationNotFoundError",
     "NotificationPage",
     "SeasonCapacityError",
+    "SeasonCatchUpMissingResult",
+    "SeasonCatchUpMissingWeeklyAdd",
+    "SeasonCatchUpResult",
+    "SeasonNotInCatchUpError",
     "PlayoffEndBeforeBracketError",
     "SeasonConflictError",
     "CommissionerDashboardMemberResult",

@@ -282,6 +282,23 @@ class Season(Base):
         ForeignKey("users.id"),
         nullable=True,
     )
+    # Set at publish when the start date has passed (#292): past rounds stay open to enter
+    # until the commissioner finishes catch-up.
+    catch_up: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    catch_up_finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    @property
+    def in_catch_up(self) -> bool:
+        # bool(): an unsaved Season has no catch_up value until its insert applies the default.
+        return bool(self.catch_up) and self.catch_up_finished_at is None
 
 
 class SeasonAdditionalSet(Base):

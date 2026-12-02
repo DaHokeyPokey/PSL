@@ -3,6 +3,7 @@ import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } fr
 import { useNavigate } from "react-router-dom";
 
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { todayDateString } from "../../app/sandboxClock";
 import { hasPermission } from "../../auth/permissions";
 import { searchSets, SetSearchItem, SetSearchResponse } from "../../api/cards";
 import {
@@ -74,6 +75,8 @@ const DEFAULT_FORM: CreateSeasonFormState = {
   rulesText: ""
 };
 const PLAYOFF_DATE_ORDER_ERROR = "Playoff start date must be after regular season end date.";
+const CATCH_UP_START_HELP =
+  "This date is in the past. The season opens in catch-up: you can build past rounds, and players can enter past results and Weekly Adds, until you finish catch-up.";
 const DATE_INPUT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 const PARTICIPANT_LIMIT_OPTIONS = range(4, 12);
@@ -727,6 +730,9 @@ export function CreateSeasonForm() {
               <div className="psl-create-season-row-grid psl-create-season-three-column-grid">
                 <DateField
                   className="psl-create-season-span-4"
+                  help={
+                    form.seasonStartDate && form.seasonStartDate < todayDateString() ? CATCH_UP_START_HELP : undefined
+                  }
                   label="Season start date"
                   onChange={(value) => updateField("seasonStartDate", value)}
                   required
@@ -861,22 +867,26 @@ export function CreateSeasonForm() {
 
 function DateField({
   className = "",
+  help,
   label,
   onChange,
   required = false,
   value
 }: {
   className?: string;
+  help?: string;
   label: string;
   onChange: (value: string) => void;
   required?: boolean;
   value: string;
 }) {
+  const helpId = useId();
   return (
     <label className={`field psl-create-season-field ${className}`.trim()}>
       <RequiredLabel required={required}>{label}</RequiredLabel>
       <span className="control">
         <input
+          aria-describedby={help ? helpId : undefined}
           aria-label={label}
           className="input"
           onChange={(event) => onChange(event.target.value)}
@@ -884,6 +894,11 @@ function DateField({
           value={value}
         />
       </span>
+      {help ? (
+        <span className="help" id={helpId}>
+          {help}
+        </span>
+      ) : null}
     </label>
   );
 }

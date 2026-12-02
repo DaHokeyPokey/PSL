@@ -1607,6 +1607,34 @@ describe("season routes", () => {
     expect(within(cardPoolRegion).queryByRole("button", { name: "Weekly Add" })).toBeNull();
   });
 
+  it.each([
+    { inCatchUp: true, finishedAt: null },
+    { inCatchUp: false, finishedAt: "2026-12-02T15:00:00Z" }
+  ])("shows the catch-up banner only while the season is in catch-up ($inCatchUp)", async ({ inCatchUp, finishedAt }) => {
+    const season = seasonEnvelope("member", "scheduled") as { season: Record<string, unknown> };
+    Object.assign(season.season, { catch_up: true, catch_up_finished_at: finishedAt, in_catch_up: inCatchUp });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(season))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    await screen.findByRole("region", { name: "Card Pool" });
+    expect(
+      screen.queryByText(
+        "This season is in catch-up. Enter past rounds, results and Weekly Adds, then finish catch-up."
+      ) !== null
+    ).toBe(inCatchUp);
+  });
+
   it("redirects the legacy season playoff route to the season page", async () => {
     const paths: string[] = [];
     const fetchMock = vi

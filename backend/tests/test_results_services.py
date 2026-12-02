@@ -5,6 +5,8 @@ import uuid
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
+import pytest
+
 from app.modules.audit.models import AuditLog
 from app.modules.decks.models import SeasonDeck
 from app.modules.seasons.models import (
@@ -226,10 +228,12 @@ def test_first_result_submission_stays_private_and_does_not_complete_match() -> 
     assert db.commit_count == 1
 
 
-def test_result_submission_snapshots_selected_season_deck_cards() -> None:
+@pytest.mark.parametrize("in_catch_up", [False, True])
+def test_result_submission_snapshots_selected_season_deck_cards(in_catch_up: bool) -> None:
     actor = _user(username="player-one")
     opponent = _user(username="player-two")
-    season = _season(actor.id)
+    # A catch-up season takes a past week's result the same way.
+    season = _season(actor.id, catch_up=in_catch_up)
     schedule = _published_schedule(season.id)
     actor_participant = _participant(season_id=season.id, user_id=actor.id)
     opponent_participant = _participant(season_id=season.id, user_id=opponent.id)
@@ -299,12 +303,27 @@ def test_result_submission_snapshots_selected_season_deck_cards() -> None:
     assert result.submitted_deck_cards[submission.id] == (snapshot,)
 
 
-def test_matching_second_submission_auto_confirms_and_notifies() -> None:
+CATCH_UP_STATES = ["never", "in_catch_up", "finished"]
+
+
+def _season_in_state(actor_user_id: uuid.UUID, catch_up_state: str) -> Season:
+    return _season(
+        actor_user_id,
+        catch_up=catch_up_state != "never",
+        catch_up_finished_at=(
+            datetime(2099, 6, 1, tzinfo=UTC) if catch_up_state == "finished" else None
+        ),
+    )
+
+
+@pytest.mark.parametrize("catch_up_state", CATCH_UP_STATES)
+def test_matching_second_submission_auto_confirms_and_notifies(catch_up_state: str) -> None:
     actor = _user(username="player-two")
     opponent = _user(username="player-one")
     commissioner = _user(username="commish")
     admin = _user(username="admin")
-    season = _season(actor.id)
+    season = _season_in_state(actor.id, catch_up_state)
+    silent = catch_up_state == "in_catch_up"
     schedule = _published_schedule(season.id)
     actor_participant = _participant(season_id=season.id, user_id=actor.id)
     opponent_participant = _participant(season_id=season.id, user_id=opponent.id)
@@ -336,6 +355,10 @@ def test_matching_second_submission_auto_confirms_and_notifies() -> None:
         player_one_game_wins=2,
         player_two_game_wins=1,
     )
+    # Catch-up sends no notifications, so it never looks up the managers to notify.
+    manager_lookups: list[list[object]] = (
+        [] if silent else [[actor_participant, opponent_participant, commissioner_participant], [admin]]
+    )
     db = FakeResultsSession(
         execute_results=[
             [season],
@@ -345,8 +368,7 @@ def test_matching_second_submission_auto_confirms_and_notifies() -> None:
             [existing_result],
             [],
             [first_submission],
-            [actor_participant, opponent_participant, commissioner_participant],
-            [admin],
+            *manager_lookups,
             [],
         ]
     )
@@ -380,12 +402,12 @@ def test_matching_second_submission_auto_confirms_and_notifies() -> None:
         opponent.id,
     }
     notifications = [item for item in db.added if isinstance(item, Notification)]
-    assert {notification.user_id for notification in notifications} == {
-        opponent.id,
-        commissioner.id,
-        admin.id,
-    }
-    assert {notification.type for notification in notifications} == {NotificationType.SYSTEM}
+    assert {notification.user_id for notification in notifications} == (
+        set() if silent else {opponent.id, commissioner.id, admin.id}
+    )
+    assert {notification.type for notification in notifications} == (
+        set() if silent else {NotificationType.SYSTEM}
+    )
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [audit.action for audit in audit_logs] == [
         "match.result_submit",
@@ -394,11 +416,13 @@ def test_matching_second_submission_auto_confirms_and_notifies() -> None:
     assert db.commit_count == 1
 
 
-def test_mismatched_second_submission_creates_visible_dispute() -> None:
+@pytest.mark.parametrize("catch_up_state", CATCH_UP_STATES)
+def test_mismatched_second_submission_creates_visible_dispute(catch_up_state: str) -> None:
     actor = _user(username="player-two")
     opponent = _user(username="player-one")
     commissioner = _user(username="commish")
-    season = _season(actor.id)
+    season = _season_in_state(actor.id, catch_up_state)
+    silent = catch_up_state == "in_catch_up"
     schedule = _published_schedule(season.id)
     actor_participant = _participant(season_id=season.id, user_id=actor.id)
     opponent_participant = _participant(season_id=season.id, user_id=opponent.id)
@@ -431,6 +455,9 @@ def test_mismatched_second_submission_creates_visible_dispute() -> None:
         player_two_game_wins=0,
         note="I won.",
     )
+    manager_lookups: list[list[object]] = (
+        [] if silent else [[actor_participant, opponent_participant, commissioner_participant]]
+    )
     db = FakeResultsSession(
         execute_results=[
             [season],
@@ -440,7 +467,7 @@ def test_mismatched_second_submission_creates_visible_dispute() -> None:
             [existing_result],
             [],
             [first_submission],
-            [actor_participant, opponent_participant, commissioner_participant],
+            *manager_lookups,
             [],
         ]
     )
@@ -471,11 +498,12 @@ def test_mismatched_second_submission_creates_visible_dispute() -> None:
         opponent.id,
     }
     notifications = [item for item in db.added if isinstance(item, Notification)]
-    assert {notification.user_id for notification in notifications} == {
-        opponent.id,
-        commissioner.id,
-    }
-    assert {notification.type for notification in notifications} == {NotificationType.MATCH_DISPUTE}
+    assert {notification.user_id for notification in notifications} == (
+        set() if silent else {opponent.id, commissioner.id}
+    )
+    assert {notification.type for notification in notifications} == (
+        set() if silent else {NotificationType.MATCH_DISPUTE}
+    )
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [audit.action for audit in audit_logs] == ["match.result_submit", "dispute.create"]
 
