@@ -745,6 +745,37 @@ describe("Vault and season persistence", () => {
     expect(searchSets()).toEqual(["m10,eoe", "m10", "m10,eoe"]);
   });
 
+  it("runs the search and goes back to page 1 when Enter is pressed in the card search box", async () => {
+    const { dialog, fetchMock, user } = await openWeeklyAddVault({
+      additionalSets: [{ id: "set-eoe", code: "eoe", name: "Edge of Eternities" }],
+      submission: weeklySubmissionEnvelope([], {
+        allowance_cards: 18,
+        submitted_cards: 0,
+        remaining_cards: 18,
+        season_submitted_cards: 0,
+        season_remaining_cards: 84
+      })
+    });
+    const searchQueries = () =>
+      fetchMock.mock.calls
+        .map(([input]) => requestUrl(input))
+        .filter((url) => url.pathname.endsWith("/cards/search"))
+        .map((url) => url.searchParams.get("q"));
+
+    expect(await within(dialog).findByText("1-25 out of 77 cards")).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Next source page" }));
+    expect(await within(dialog).findByText("26-50 out of 77 cards")).toBeTruthy();
+    const searchInput = within(dialog).getByLabelText("Card search");
+    await user.type(searchInput, "EOE Fixture");
+
+    // Enter's default is prevented, so it never submits a form or closes the dialog.
+    expect(fireEvent.keyDown(searchInput, { key: "Enter" })).toBe(false);
+
+    expect(await within(dialog).findByText("1-25 out of 75 cards")).toBeTruthy();
+    expect(searchQueries().at(-1)).toBe("EOE Fixture");
+    expect(screen.getByRole("dialog", { name: "Weekly Add" })).toBe(dialog);
+  });
+
   it("saves picks from different pages together in one submission", async () => {
     const { dialog, fetchMock, user } = await openWeeklyAddVault({
       additionalSets: [{ id: "set-eoe", code: "eoe", name: "Edge of Eternities" }],

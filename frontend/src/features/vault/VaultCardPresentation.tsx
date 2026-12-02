@@ -568,6 +568,16 @@ export function VaultCardFilterBar({
             className="input"
             id={searchInputId}
             onChange={(event) => onSearchQueryChange(event.target.value)}
+            onKeyDown={(event) => {
+              // During IME composition, Enter commits the composed text instead.
+              if (!searchAction || event.key !== "Enter" || event.nativeEvent.isComposing) {
+                return;
+              }
+              event.preventDefault();
+              if (!searchAction.disabled) {
+                searchAction.onClick();
+              }
+            }}
             placeholder={searchPlaceholder}
             type="search"
             value={searchQuery}
