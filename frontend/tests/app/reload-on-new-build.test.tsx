@@ -1,6 +1,6 @@
 import { act, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { createMemoryRouter, RouterProvider, type To } from "react-router-dom";
 
 import { useReloadOnNewBuild } from "../../src/app/reloadOnNewBuild";
 
@@ -32,20 +32,25 @@ function stubLocation() {
   return { assign, reload };
 }
 
+function blockedStorage(): never {
+  throw new DOMException("Storage is blocked.", "SecurityError");
+}
+
 function BuildWatcher({ buildKey }: { buildKey: string }) {
   useReloadOnNewBuild(buildKey);
   return null;
 }
 
-// A tab running the build with this key, open on /home.
-function openTab(buildKey = RUNNING_BUILD) {
+// A tab running the build with this key, open on /home unless another page is given.
+function openTab(buildKey = RUNNING_BUILD, openedAt = "/home") {
   const router = createMemoryRouter([{ path: "*", element: <BuildWatcher buildKey={buildKey} /> }], {
-    initialEntries: ["/home"]
+    initialEntries: [openedAt]
   });
   const view = render(<RouterProvider router={router} />);
   return {
+    back: () => act(() => router.navigate(-1)),
     close: view.unmount,
-    goTo: (path: string) => act(() => router.navigate(path))
+    goTo: (to: To) => act(() => router.navigate(to))
   };
 }
 
@@ -85,8 +90,43 @@ describe("load a new build on the next page change", () => {
     await tab.goTo("/profile?tab=decks#top");
 
     expect(assign).toHaveBeenCalledTimes(1);
-    expect(assign).toHaveBeenCalledWith("/profile?tab=decks#top");
+    expect(assign).toHaveBeenCalledWith(`${window.location.origin}/profile?tab=decks#top`);
     expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("keeps the full load on this site when the destination pathname starts with //", async () => {
+    const { assign } = stubLocation();
+    serveEntry(NEW_ENTRY);
+    // The SPA fallback serves any path, so a link can open the app on a pathname that starts with //.
+    const tab = openTab(RUNNING_BUILD, "//attacker.example/path?q=1#h");
+
+    await tab.goTo("/home");
+    await settle();
+    await tab.back();
+
+    expect(assign).toHaveBeenCalledTimes(1);
+    expect(assign).toHaveBeenCalledWith(`${window.location.origin}//attacker.example/path?q=1#h`);
+  });
+
+  it("does not count a hash-only change as a page change", async () => {
+    const { assign } = stubLocation();
+    const fetchMock = serveEntry(NEW_ENTRY);
+    const tab = openTab();
+
+    await tab.goTo("/home#top");
+    await settle();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    showTab("visible");
+    await settle();
+    await tab.goTo("/home#bottom");
+
+    expect(assign).not.toHaveBeenCalled();
+
+    await tab.goTo("/profile");
+
+    expect(assign).toHaveBeenCalledTimes(1);
   });
 
   it("keeps page changes in-app while the same build is served", async () => {
@@ -162,14 +202,13 @@ describe("load a new build on the next page change", () => {
     expect(assign).toHaveBeenCalledTimes(1);
   });
 
-  it("never full-loads without sessionStorage", async () => {
+  it.each<[string, Partial<Storage>]>([
+    ["reading it throws", { getItem: blockedStorage }],
+    ["writing it throws", { getItem: () => null, setItem: blockedStorage }]
+  ])("never full-loads without sessionStorage: %s", async (_case, storage) => {
     const { assign } = stubLocation();
     serveEntry(NEW_ENTRY);
-    vi.stubGlobal("sessionStorage", {
-      getItem: () => {
-        throw new DOMException("Storage is blocked.", "SecurityError");
-      }
-    });
+    vi.stubGlobal("sessionStorage", storage);
     const tab = openTab();
 
     await tab.goTo("/seasons/4");
@@ -208,7 +247,22 @@ describe("load a new build on the next page change", () => {
 
     await tab.goTo("/seasons/4");
 
-    expect(assign).toHaveBeenCalledWith("/seasons/4");
+    expect(assign).toHaveBeenCalledWith(`${window.location.origin}/seasons/4`);
     expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("checks when the tab is shown again even within a minute of a page-change check", async () => {
+    stubLocation();
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    const fetchMock = serveEntry(RUNNING_ENTRY);
+    const tab = openTab();
+
+    await tab.goTo("/seasons/4");
+    await settle();
+    now.mockReturnValue(1_000_000 + 1_000);
+    showTab("visible");
+    await settle();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

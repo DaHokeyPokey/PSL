@@ -77,7 +77,8 @@ export function useReloadOnNewBuild(buildKey: string): void {
     shownPathname.current = location.pathname;
     if (newBuildServed.current) {
       if (claimFullLoad(buildKey)) {
-        window.location.assign(`${location.pathname}${location.search}${location.hash}`);
+        // Prefix the origin: a pathname that starts with // would otherwise name another host.
+        window.location.assign(`${window.location.origin}${location.pathname}${location.search}${location.hash}`);
       }
       return;
     }
