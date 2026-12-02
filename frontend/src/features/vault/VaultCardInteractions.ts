@@ -67,6 +67,7 @@ export interface VaultCardInteractionModel {
   activeDeck: VaultDeck | null;
   activeDeckDropTargetId: string | null;
   activeVaultDropTargetPane: VaultPane | null;
+  isSeasonWorkspace: boolean;
   ownedCards: OwnedVaultCard[];
   paginatedSearchCards: VaultCardSummary[];
   searchSelectedCardIds: string[];
@@ -118,7 +119,7 @@ export interface VaultCardInteractionModel {
 }
 
 export function createVaultCardInteractions(model: VaultCardInteractionModel) {
-  const { activeDeck, activeDeckDropTargetId, activeVaultDropTargetPane, ownedCards, paginatedSearchCards, searchSelectedCardIds, searchSelectedCardQuantities, setSearchSelectedCardIds, setSearchSelectedCardQuantities, vaultSelectedCardIds, vaultSelectedCardQuantities, setVaultSelectedCardIds, setVaultSelectedCardQuantities, deckSelectedCardIds, setDeckSelectedCardIds, setDeckDragSelectionIds, sourceDragSelectionIds, setSourceDragSelectionIds, setSourceDragModule, setActiveDeckDropTargetId, setActiveVaultDropTargetPane, sourceDragSelectionIdsRef, sourceDragModuleRef, sourceDropHandledRef, sourceDragFinishedRef, sourcePointerDragStartRef, deckDragSelectionIdsRef, deckDragFinishedRef, deckPointerDragStartRef, sourceDropModule, sourceDropTargetIsAvailable, vaultDropTargetIsAvailable, visibleSearchSelectionIds, visibleVaultSelectionIds, visibleDeckSelectionIds, currentVaultFilters, submittedVaultFilters, setSubmittedVaultFilters, setOwnedCards, setSavedOwnedCards, savedVaultVersion, setSavedVaultVersion, setIsWorkspaceVaultLoaded, setProfileVaultError, setVaultNotice, setIsSavingProfileVault, setVaultPage, setIsDeleteSelectedDeckCardsDialogOpen, setDecks, setPaneModule, paneModule } = model;
+  const { activeDeck, activeDeckDropTargetId, activeVaultDropTargetPane, isSeasonWorkspace, ownedCards, paginatedSearchCards, searchSelectedCardIds, searchSelectedCardQuantities, setSearchSelectedCardIds, setSearchSelectedCardQuantities, vaultSelectedCardIds, vaultSelectedCardQuantities, setVaultSelectedCardIds, setVaultSelectedCardQuantities, deckSelectedCardIds, setDeckSelectedCardIds, setDeckDragSelectionIds, sourceDragSelectionIds, setSourceDragSelectionIds, setSourceDragModule, setActiveDeckDropTargetId, setActiveVaultDropTargetPane, sourceDragSelectionIdsRef, sourceDragModuleRef, sourceDropHandledRef, sourceDragFinishedRef, sourcePointerDragStartRef, deckDragSelectionIdsRef, deckDragFinishedRef, deckPointerDragStartRef, sourceDropModule, sourceDropTargetIsAvailable, vaultDropTargetIsAvailable, visibleSearchSelectionIds, visibleVaultSelectionIds, visibleDeckSelectionIds, currentVaultFilters, submittedVaultFilters, setSubmittedVaultFilters, setOwnedCards, setSavedOwnedCards, savedVaultVersion, setSavedVaultVersion, setIsWorkspaceVaultLoaded, setProfileVaultError, setVaultNotice, setIsSavingProfileVault, setVaultPage, setIsDeleteSelectedDeckCardsDialogOpen, setDecks, setPaneModule, paneModule } = model;
 
 function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     setSearchSelectedCardIds((currentSelectionIds) =>
@@ -218,6 +219,10 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
   }
 
   function subtractVaultSourceCards(selectionIds: string[]) {
+    // The Season Pool is read-only: a drag from it that misses a season deck changes nothing.
+    if (isSeasonWorkspace) {
+      return;
+    }
     const removalByOwnershipId = new Map(
       selectionIds.map((selectionId) => [
         selectionId.replace(/^vault:/, ""),
@@ -231,8 +236,7 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     setOwnedCards((currentOwnedCards) =>
       currentOwnedCards.flatMap((ownedCard) => {
         const removalQuantity = removalByOwnershipId.get(ownedCard.ownershipId) ?? 0;
-        // An included basic land copy is part of every Season Pool, so a drag never takes it away.
-        if (removalQuantity <= 0 || ownedCard.isIncluded) {
+        if (removalQuantity <= 0) {
           return [ownedCard];
         }
 

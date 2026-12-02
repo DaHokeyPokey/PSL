@@ -1172,6 +1172,7 @@ export function VaultDeckBuilderPage({
     activeDeck,
     activeDeckDropTargetId,
     activeVaultDropTargetPane,
+    isSeasonWorkspace,
     ownedCards,
     paginatedSearchCards,
     searchSelectedCardIds,
