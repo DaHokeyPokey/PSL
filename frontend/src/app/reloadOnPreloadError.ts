@@ -16,5 +16,7 @@ export function reloadOnPreloadError(event: Event, buildKey: string): void {
   window.location.reload();
 }
 
-// Only main.tsx imports this module, so it is bundled into the entry chunk, whose hashed URL names the build.
-window.addEventListener("vite:preloadError", (event) => reloadOnPreloadError(event, import.meta.url));
+// main.tsx imports this module, so it is bundled into the entry chunk, whose hashed URL names the build.
+export const buildKey = import.meta.url;
+
+window.addEventListener("vite:preloadError", (event) => reloadOnPreloadError(event, buildKey));
