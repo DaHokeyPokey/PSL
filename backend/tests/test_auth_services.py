@@ -112,24 +112,32 @@ class FakeSession:
         self.commit_count = 0
         self.rollback_count = 0
         self.executed_statements: list[object] = []
+        self.transaction_open = False
 
     def add(self, value: object) -> None:
         self.added.append(value)
 
+    def in_transaction(self) -> bool:
+        return self.transaction_open
+
     async def flush(self) -> None:
         self.flush_count += 1
+        self.transaction_open = True
         if self.fail_flush:
             raise RuntimeError("flush failed")
 
     async def execute(self, statement: object) -> FakeExecuteResult:
         self.executed_statements.append(statement)
+        self.transaction_open = True
         return FakeExecuteResult(self.execute_values)
 
     async def commit(self) -> None:
         self.commit_count += 1
+        self.transaction_open = False
 
     async def rollback(self) -> None:
         self.rollback_count += 1
+        self.transaction_open = False
 
 
 def test_password_policy_rejects_weak_and_contextual_passwords() -> None:
@@ -426,6 +434,34 @@ def test_login_missing_user_runs_password_verification_for_timing(
         )
 
     assert calls == [(MISSING_USER_PASSWORD_HASH, "Wrong1!")]
+
+
+@pytest.mark.parametrize("account", ["real", "unknown"])
+def test_login_has_no_open_transaction_while_it_waits_for_the_password_check(
+    monkeypatch: pytest.MonkeyPatch,
+    account: str,
+) -> None:
+    # #389: a sign-in waiting for a hash slot must not hold a pool connection.
+    db = FakeSession([make_user()] if account == "real" else [])
+    open_during_password_work: list[bool] = []
+
+    async def recording_password_work(*args: object, **kwargs: object) -> bool:
+        open_during_password_work.append(db.in_transaction())
+        return False
+
+    monkeypatch.setattr(auth_services, "run_password_work", recording_password_work)
+
+    with pytest.raises(auth_services.InvalidCredentialsError):
+        asyncio.run(
+            auth_services.login_user(
+                cast(AsyncSession, db),
+                identifier="player@example.com",
+                password="Wrong1!",
+            )
+        )
+
+    assert len(db.executed_statements) == 1
+    assert open_during_password_work == [False]
 
 
 _HELD_WORK_FAILSAFE_SECONDS = 5.0
@@ -1242,7 +1278,8 @@ def test_login_repairs_missing_member_role_and_preserves_password_on_rehash_fail
 
     result = asyncio.run(
         auth_services.login_user(
-            cast(AsyncSession, FakeSession()),
+            # The sign-in reloads the user before it writes (#389).
+            cast(AsyncSession, FakeSession([user])),
             identifier="player@example.com",
             password="correct horse battery staple with additional words",
         )

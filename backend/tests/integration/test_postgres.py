@@ -6,7 +6,7 @@ import os
 import random
 import subprocess
 import sys
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,10 +17,16 @@ import httpx
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from argon2 import PasswordHasher
 from sqlalchemy import Enum as SqlEnum
 from sqlalchemy import column, event, func, insert, select, table, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from app.cli import admin as admin_cli
 from app.core.clock import clock_offset, real_utc_now
@@ -33,9 +39,15 @@ from app.modules.admin import services as admin_services
 from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.audit.service import AuditWriteError, write_audit_event
 from app.modules.auth import dependencies as auth_dependencies
+from app.modules.auth import passwords as auth_passwords
 from app.modules.auth import rbac
 from app.modules.auth import services as auth_services
-from app.modules.auth.models import AccountActionToken, AccountActionTokenType, GlobalRole
+from app.modules.auth.models import (
+    AccountActionToken,
+    AccountActionTokenType,
+    GlobalRole,
+    UserSession,
+)
 from app.modules.auth.sessions import create_user_session
 from app.modules.auth.tokens import create_account_action_token
 from app.modules.cards.enums import CardFinish
@@ -1262,6 +1274,315 @@ def test_a_trusted_browser_signs_in_past_a_locked_out_name_and_the_cli_clears_on
         integration_loop.run_until_complete(scenario())
     finally:
         app.dependency_overrides.pop(get_settings, None)
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_a_sign_in_burst_larger_than_the_pool_leaves_a_connection_for_readiness_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # #389: each sign-in waiting for a password check held its connection, so a burst larger
+    # than the default pool (5 + 10 overflow) made /readyz miss its 1 s database check.
+    pool_capacity = 5 + 10
+    burst = pool_capacity + 5
+    settings = Settings(
+        environment="test",
+        auth_rate_limit_max_attempts=1000,
+        auth_rate_limit_key="integration-sign-in-burst-key",
+    )
+    suffix = uuid4().hex[:12]
+    waiting = 0
+
+    async def scenario() -> None:
+        nonlocal waiting
+        release = asyncio.Event()
+
+        async def held_password_check(*args: object, **kwargs: object) -> bool:
+            nonlocal waiting
+            waiting += 1
+            await release.wait()
+            return False
+
+        monkeypatch.setattr(auth_services, "run_password_work", held_password_check)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=("198.51.100.89", 50000)),
+            base_url="http://testserver",
+            headers={"origin": "http://testserver"},
+        ) as client:
+            sign_ins = [
+                asyncio.create_task(
+                    client.post(
+                        "/api/v1/auth/login",
+                        json={"identifier": f"burst_{suffix}_{index}", "password": "Wrong1!"},
+                    )
+                )
+                for index in range(burst)
+            ]
+            try:
+                async with asyncio.timeout(5):
+                    while waiting < pool_capacity:
+                        await asyncio.sleep(0.01)
+                ready = await client.get("/readyz")
+            finally:
+                release.set()
+            answers = await asyncio.gather(*sign_ins)
+
+        assert ready.status_code == 200, ready.json()
+        assert [answer.status_code for answer in answers] == [401] * burst
+
+    app.dependency_overrides[get_settings] = lambda: settings
+    try:
+        integration_loop.run_until_complete(scenario())
+    finally:
+        app.dependency_overrides.pop(get_settings, None)
+
+
+_OLD_PARAMETER_HASHER = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
+
+
+async def _add_sign_in_user(user_id: UUID, username: str, password_hash: str) -> None:
+    async with db_session.get_sessionmaker().begin() as session:
+        session.add(
+            User(
+                id=user_id,
+                email=f"{username}@example.test",
+                username=username,
+                password_hash=password_hash,
+                status=UserStatus.ACTIVE,
+                email_verified_at=utc_now(),
+            )
+        )
+
+
+async def _sign_in(
+    identifier: str,
+    password: str,
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    before_password_work: Callable[[AsyncSession], Awaitable[None]],
+) -> tuple[str, type[auth_services.AuthServiceError] | None]:
+    """Sign in through the service; returns the audit request id and the error class, if any."""
+    request_id = f"sign-in-{uuid4().hex}"
+    async with db_session.get_sessionmaker()() as session:
+
+        async def password_work(func: Any, /, *args: Any, **kwargs: Any) -> Any:
+            await before_password_work(session)
+            return await auth_passwords.run_password_work(func, *args, **kwargs)
+
+        monkeypatch.setattr(auth_services, "run_password_work", password_work)
+        try:
+            await auth_services.login_user(
+                session,
+                identifier=identifier,
+                password=password,
+                request_context=auth_services.AuthRequestContext(request_id=request_id),
+            )
+        except auth_services.AuthServiceError as exc:
+            return request_id, type(exc)
+    return request_id, None
+
+
+async def _login_audits(request_id: str) -> list[tuple[AuditOutcome, object, UUID | None]]:
+    async with db_session.get_engine().connect() as connection:
+        rows = await connection.execute(
+            select(AuditLog.outcome, AuditLog.metadata_json, AuditLog.actor_user_id).where(
+                AuditLog.request_id == request_id, AuditLog.action == "auth.login"
+            )
+        )
+        return [(outcome, metadata.get("reason"), actor) for outcome, metadata, actor in rows]
+
+
+async def _stored_hash_and_session_count(user_id: UUID) -> tuple[str | None, int | None]:
+    async with db_session.get_engine().connect() as connection:
+        stored_hash = await connection.scalar(select(User.password_hash).where(User.id == user_id))
+        sessions = await connection.scalar(
+            select(func.count()).select_from(UserSession).where(UserSession.user_id == user_id)
+        )
+    return stored_hash, sessions
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_sign_in_checks_the_password_with_no_open_transaction_and_answers_as_before_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # #389: a sign-in ends its read before the password check, so it waits for a hash slot
+    # without a connection. Answers, audit rows, sessions and the old-hash rehash are unchanged.
+    password = "Released-Connection-Passw0rd!"
+    user_id = uuid4()
+    username = f"released_{user_id.hex[:12]}"
+    old_hash = _OLD_PARAMETER_HASHER.hash(password)
+    open_transactions: list[bool] = []
+
+    async def record_open_transaction(session: AsyncSession) -> None:
+        open_transactions.append(session.in_transaction())
+
+    async def sign_in(
+        identifier: str, secret: str
+    ) -> tuple[str, type[auth_services.AuthServiceError] | None]:
+        return await _sign_in(
+            identifier,
+            secret,
+            monkeypatch=monkeypatch,
+            before_password_work=record_open_transaction,
+        )
+
+    async def scenario() -> None:
+        await _add_sign_in_user(user_id, username, old_hash)
+
+        unknown_request, unknown_error = await sign_in(f"missing_{user_id.hex[:12]}", password)
+        wrong_request, wrong_error = await sign_in(username, "Wrong-Released-Passw0rd!")
+        assert unknown_error is wrong_error is auth_services.InvalidCredentialsError
+        assert await _stored_hash_and_session_count(user_id) == (old_hash, 0)
+
+        success_request, success_error = await sign_in(username, password)
+        assert success_error is None
+        stored_hash, sessions = await _stored_hash_and_session_count(user_id)
+        assert sessions == 1
+        assert stored_hash is not None and stored_hash != old_hash
+        assert auth_passwords.verify_password(stored_hash, password)
+        assert not auth_passwords.password_hash_needs_rehash(stored_hash)
+
+        failed = (AuditOutcome.FAILED, "invalid_credentials", None)
+        assert await _login_audits(unknown_request) == [failed]
+        assert await _login_audits(wrong_request) == [failed]
+        assert await _login_audits(success_request) == [(AuditOutcome.SUCCEEDED, None, user_id)]
+        # Unknown, wrong, then the success's verify and rehash: none holds a transaction.
+        assert open_transactions == [False] * 4
+
+    integration_loop.run_until_complete(scenario())
+
+
+@pytest.mark.parametrize("change", ["password", "disabled"])
+@pytest.mark.usefixtures("postgres_engine")
+def test_a_password_change_or_disable_during_the_password_check_fails_the_sign_in_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    # #389 (AID-280): with no transaction held, the account can change while the sign-in waits
+    # for its password check. The sign-in rechecks before writing: it fails as a wrong password
+    # (or a disabled account) would, creates no session and never rehashes over a new hash.
+    password = "Changed-While-Waiting-Passw0rd!"
+    user_id = uuid4()
+    username = f"changed_{user_id.hex[:12]}"
+    old_hash = _OLD_PARAMETER_HASHER.hash(password)
+    new_hash = auth_services.hash_password("Replaced-While-Waiting-Passw0rd!")
+    changes: dict[str, dict[str, object]] = {
+        "password": {"password_hash": new_hash},
+        "disabled": {"status": UserStatus.DISABLED},
+    }
+    expected_error, expected_audit, expected_hash = {
+        "password": (
+            auth_services.InvalidCredentialsError,
+            (AuditOutcome.FAILED, "invalid_credentials", None),
+            new_hash,
+        ),
+        "disabled": (
+            auth_services.AccountDisabledError,
+            (AuditOutcome.DENIED, "account_disabled", user_id),
+            old_hash,
+        ),
+    }[change]
+    changed: list[bool] = []
+
+    async def change_the_account_once(session: AsyncSession) -> None:
+        if changed:
+            return
+        changed.append(True)
+        async with db_session.get_sessionmaker().begin() as other:
+            await other.execute(update(User).where(User.id == user_id).values(**changes[change]))
+
+    async def scenario() -> None:
+        await _add_sign_in_user(user_id, username, old_hash)
+        request_id, error = await _sign_in(
+            username,
+            password,
+            monkeypatch=monkeypatch,
+            before_password_work=change_the_account_once,
+        )
+        assert error is expected_error
+        assert await _login_audits(request_id) == [expected_audit]
+        assert await _stored_hash_and_session_count(user_id) == (expected_hash, 0)
+
+    integration_loop.run_until_complete(scenario())
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_a_sign_in_locks_the_account_row_until_its_session_commits_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # #389 (AID-281): the reread after the password check locks the user row (FOR NO KEY
+    # UPDATE) until the session commits, so a password change cannot land in between: it
+    # waits, then its revocation removes the new session.
+    password, new_password = "Locked-Reread-Passw0rd!", "Changed-After-Lock-Passw0rd!"
+    user_id = uuid4()
+    username = f"locked_{user_id.hex[:12]}"
+    real_create_user_session = auth_services.create_user_session
+
+    async def no_account_change(session: AsyncSession) -> None:
+        return None
+
+    async def update_the_hash() -> None:
+        async with db_session.get_engine().begin() as connection:
+            await connection.execute(text("SET LOCAL lock_timeout = '200ms'"))
+            await connection.execute(
+                update(User).where(User.id == user_id).values(password_hash="integration-only")
+            )
+
+    async def change_the_password() -> None:
+        async with db_session.get_sessionmaker()() as session:
+            await auth_services.change_password(
+                session, user_id=user_id, current_password=password, new_password=new_password
+            )
+
+    async def scenario() -> None:
+        await _add_sign_in_user(user_id, username, auth_services.hash_password(password))
+        locked, resume = asyncio.Event(), asyncio.Event()
+
+        async def paused_create_user_session(*args: Any, **kwargs: Any) -> Any:
+            locked.set()
+            await resume.wait()
+            return await real_create_user_session(*args, **kwargs)
+
+        monkeypatch.setattr(auth_services, "create_user_session", paused_create_user_session)
+        sign_in = asyncio.create_task(
+            _sign_in(
+                username,
+                password,
+                monkeypatch=monkeypatch,
+                before_password_work=no_account_change,
+            )
+        )
+        change: asyncio.Task[None] | None = None
+        try:
+            async with asyncio.timeout(5):
+                await locked.wait()
+            with pytest.raises(DBAPIError) as exc_info:
+                await update_the_hash()
+            assert "lock timeout" in str(exc_info.value).casefold()
+
+            change = asyncio.create_task(change_the_password())
+            await _wait_for_a_blocked_connection(db_session.get_sessionmaker())
+        finally:
+            resume.set()
+            await asyncio.wait([sign_in])
+        assert sign_in.result()[1] is None
+        assert change is not None
+        await change
+
+        stored_hash, sessions = await _stored_hash_and_session_count(user_id)
+        assert sessions == 1
+        assert stored_hash is not None and auth_passwords.verify_password(stored_hash, new_password)
+        async with db_session.get_engine().connect() as connection:
+            revoked_at = await connection.scalar(
+                select(UserSession.revoked_at).where(UserSession.user_id == user_id)
+            )
+        assert revoked_at is not None
+        await update_the_hash()
+
+    integration_loop.run_until_complete(scenario())
 
 
 class EmptyScryfallClient:
