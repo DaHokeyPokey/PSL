@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import {
@@ -567,6 +567,119 @@ describe("Vault search and filters", () => {
     } finally {
       consoleError.mockRestore();
     }
+  });
+});
+
+describe("Enter in the card search box", () => {
+  it("runs the Card Search catalogue search like clicking Search", async () => {
+    const fetchMock = vaultRouteFetch();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+
+    await user.type(screen.getByLabelText("Card search"), "Serra{Enter}");
+
+    expect(await within(searchPanel).findByRole("img", { name: "Serra Angel" })).toBeTruthy();
+    const requests = cardSearchRequests(fetchMock);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.searchParams.get("q")).toBe("Serra");
+  });
+
+  it("applies the typed query to the Vault list", async () => {
+    const routeFetch = vaultRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      requestUrl(input).pathname.endsWith("/profile/me/vault") && !init?.method
+        ? jsonResponse(
+            profileVaultEnvelope({
+              items: [
+                { card: PROFILE_VAULT_LIGHTNING_BOLT_CARD, personalQuantity: 1, seasonFloorQuantity: 0 },
+                { card: PROFILE_VAULT_SERRA_ANGEL_CARD, personalQuantity: 1, seasonFloorQuantity: 0 }
+              ]
+            })
+          )
+        : routeFetch(input, init)
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const vaultPanel = await openSourceFromHome(user, "Vault");
+    expect(await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+
+    await user.type(within(paneContent(vaultPanel)).getByLabelText("Card search"), "Serra{Enter}");
+
+    expect(within(vaultPanel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
+    expect(within(vaultPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
+  });
+
+  it("does nothing while a catalogue search is running and Search is disabled", async () => {
+    let releaseSearch = () => {};
+    const searchGate = new Promise<void>((resolve) => {
+      releaseSearch = resolve;
+    });
+    const routeFetch = vaultRouteFetch();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (requestUrl(input).pathname.endsWith("/cards/search")) {
+        await searchGate;
+      }
+      return routeFetch(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const searchInput = screen.getByLabelText("Card search");
+    await user.type(searchInput, "Serra");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.getByRole("button", { name: "Searching" })).toHaveProperty("disabled", true);
+
+    await user.type(searchInput, "{Enter}");
+
+    expect(cardSearchRequests(fetchMock)).toHaveLength(1);
+    releaseSearch();
+    expect(await within(searchPanel).findByRole("img", { name: "Serra Angel" })).toBeTruthy();
+    expect(cardSearchRequests(fetchMock)).toHaveLength(1);
+  });
+
+  it("leaves the Deck pane's search, which has no Search button, to its live filter", async () => {
+    const fetchMock = vaultRouteFetch();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const deckPanel = await createDeckFromHome(user, "Enter Deck");
+    expect(within(paneContent(deckPanel)).queryByRole("button", { name: "Search" })).toBeNull();
+
+    await user.type(screen.getByLabelText("Deck search"), "Serra{Enter}");
+
+    expect((screen.getByLabelText("Deck search") as HTMLInputElement).value).toBe("Serra");
+    expect(cardSearchRequests(fetchMock)).toHaveLength(0);
+    expect(within(searchPanel).getByText("Search to show cards.")).toBeTruthy();
+  });
+
+  it("ignores Enter while an IME composition is in progress", async () => {
+    const fetchMock = vaultRouteFetch();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const searchInput = screen.getByLabelText("Card search");
+    await user.type(searchInput, "Serra");
+
+    // The IME needs this Enter to commit the composed text, so it keeps its default action.
+    expect(fireEvent.keyDown(searchInput, { key: "Enter", isComposing: true })).toBe(true);
+
+    expect(cardSearchRequests(fetchMock)).toHaveLength(0);
+    expect(within(searchPanel).getByText("Search to show cards.")).toBeTruthy();
   });
 });
 
