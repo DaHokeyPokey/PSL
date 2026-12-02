@@ -942,6 +942,7 @@ def _accept_by(
     invite: SeasonInvite,
     invitee: User,
     now: datetime | None = None,
+    raw_invite_token: str = "raw-token",
 ) -> SeasonInviteMutationResult:
     accept = (
         season_services.accept_current_user_season_invite(
@@ -954,7 +955,7 @@ def _accept_by(
         else season_services.accept_season_invite(
             db,
             actor_user_id=invitee.id,
-            raw_invite_token="raw-token",
+            raw_invite_token=raw_invite_token,
             now=now,
         )
     )
@@ -1079,6 +1080,77 @@ def test_commissioner_cannot_remove_once_a_schedule_is_published() -> None:
     )
 
     assert capabilities.can_remove_participants is False
+
+
+def _catch_up_season(commissioner_id: uuid.UUID) -> Season:
+    # Starts 2026-06-01, so EXPIRED_AT (2026-06-25) is past its 2026-06-05 week-1 cutoff.
+    return _season(_set_record().id, commissioner_id, status=SeasonStatus.ACTIVE, catch_up=True)
+
+
+def test_commissioner_can_invite_in_catch_up_after_the_first_week() -> None:
+    commissioner = _user(username="commish")
+    season = _catch_up_season(commissioner.id)
+
+    capabilities = asyncio.run(
+        season_shared._participation_capabilities(
+            FakeSeasonSession(execute_results=[[]]),
+            season=season,
+            actor_user_id=commissioner.id,
+            actor_participant=_commissioner_row(season, commissioner.id),
+            actor_is_admin=False,
+            now=EXPIRED_AT,
+        )
+    )
+
+    assert capabilities.can_invite_users is True
+
+
+@pytest.mark.parametrize("path", ["by_id", "by_token"])
+def test_player_joins_a_catch_up_season_after_its_first_week(path: str) -> None:
+    invitee = _user(username="member")
+    commissioner = _user(username="commish")
+    season = _catch_up_season(commissioner.id)
+    commissioner_row = _commissioner_row(season, commissioner.id)
+    send_db = FakeSeasonSession(
+        execute_results=[
+            [season],
+            [commissioner_row],
+            [],
+            [invitee],
+            [commissioner],
+            [],
+            [],
+            [commissioner_row],
+            [],
+        ]
+    )
+
+    sent = _send_invite(send_db, season=season, commissioner=commissioner, invitee=invitee)
+    accept_db = FakeSeasonSession(
+        execute_results=[
+            [sent.invite],
+            [season],
+            [SeasonInviteStatus.PENDING],
+            [],
+            [commissioner_row],
+            [invitee],
+            [commissioner],
+            [],
+        ]
+    )
+    _accept_by(
+        path,
+        accept_db,
+        invite=sent.invite,
+        invitee=invitee,
+        now=EXPIRED_AT + timedelta(hours=1),
+        raw_invite_token=sent.raw_invite_token,
+    )
+
+    joined = [item for item in accept_db.added if isinstance(item, SeasonParticipant)]
+    assert sent.invite.status is SeasonInviteStatus.ACCEPTED
+    assert [participant.user_id for participant in joined] == [invitee.id]
+    assert accept_db.commit_count == 1
 
 
 @pytest.mark.parametrize("decline_path", ["by_id", "by_token"])

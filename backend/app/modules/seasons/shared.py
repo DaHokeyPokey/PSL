@@ -407,6 +407,9 @@ def _participation_cutoff_passed(season: Season, *, now: datetime | None = None)
     return cutoff_date is not None and _business_today(now) > cutoff_date
 
 def _season_participation_window_open(season: Season, *, now: datetime | None = None) -> bool:
+    # In catch-up the start date has passed, so only the published schedule closes joining.
+    if season.in_catch_up:
+        return True
     lifecycle = _lifecycle_state(season, now=now)
     if lifecycle.phase in {"draft", "scheduled"}:
         return True
