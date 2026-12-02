@@ -7,7 +7,9 @@ from datetime import date, datetime, timedelta
 from typing import cast
 
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.orm import aliased
 
+from app.core.clock import real_utc_now
 from app.core.security import utc_now
 from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.audit.service import write_audit_event
@@ -15,6 +17,7 @@ from app.modules.auth.models import GlobalRole
 from app.modules.decks.models import SeasonDeck, SeasonDeckCard
 from app.modules.seasons.models import (
     Notification,
+    NotificationType,
     Season,
     SeasonAdditionalSet,
     SeasonFinalSnapshot,
@@ -29,6 +32,7 @@ from app.modules.seasons.models import (
     SeasonPlayoffMatch,
     SeasonPlayoffSeed,
     SeasonResultSubmission,
+    SeasonRulesVersion,
     SeasonSchedule,
     SeasonScheduleParticipant,
     SeasonScheduleRound,
@@ -36,6 +40,7 @@ from app.modules.seasons.models import (
     SeasonWeeklySnapshot,
     WeekDay,
 )
+from app.modules.users.models import User
 from app.modules.vault.models import (
     ProfileVaultEntry,
     SeasonCardPoolEntry,
@@ -63,6 +68,10 @@ from .shared import (
     SeasonDraftPage,
     SeasonListPage,
     SeasonNotFoundError,
+    SeasonRulesCopySourceResult,
+    SeasonRulesState,
+    SeasonRulesVersionResult,
+    SeasonServiceError,
     SeasonValidationError,
     SelectedSetNotFoundError,
     _build_detail_result,
@@ -76,15 +85,20 @@ from .shared import (
     _load_active_participants,
     _load_additional_sets,
     _load_allowed_set,
+    _load_current_rules,
     _load_included_basic_land_fallback_set,
+    _load_latest_rules_version,
     _load_live_invites,
     _load_season,
     _load_season_additional_sets,
     _load_season_for_update,
+    _notify_user,
     _publish_blockers,
     _require_commissioner_or_admin,
+    _rules_state,
     _schedule_rounds_to_redate,
     _season_lifecycle_window,
+    _user_name,
     _validate_settings,
     _validate_settings_mutability,
     _validate_start_date_not_past,
@@ -116,6 +130,7 @@ async def create_season(
     week_start_day: WeekDay,
     business_timezone: str,
     include_commissioner_as_member: bool = True,
+    rules_text: str | None = None,
     request_id: str | None = None,
 ) -> CreatedSeasonResult:
     try:
@@ -251,6 +266,18 @@ async def create_season(
                 "include_commissioner_as_member": include_commissioner_as_member,
             },
         )
+        # The first rules version goes in with the season; nobody else plays yet, so no notice.
+        rules = (
+            await _add_rules_version(
+                db,
+                season=season,
+                actor_user_id=actor_user_id,
+                rules_text=rules_text,
+                request_id=request_id,
+            )
+            if rules_text
+            else None
+        )
         included_basic_land_fallback_set = await _load_included_basic_land_fallback_set(
             db, selected_set=selected_set, additional_selected_sets=additional_selected_sets
         )
@@ -268,6 +295,7 @@ async def create_season(
                 user_has_pending_invite=False,
                 lifecycle=_lifecycle_state(season),
                 included_basic_land_fallback_set=included_basic_land_fallback_set,
+                rules=rules,
             )
         )
     except Exception:
@@ -606,6 +634,9 @@ async def _delete_published_season_owned_rows(
     await db.execute(delete(Notification).where(Notification.season_id == season_id))
     await db.execute(delete(SeasonInvite).where(SeasonInvite.season_id == season_id))
     await db.execute(delete(SeasonParticipant).where(SeasonParticipant.season_id == season_id))
+    await db.execute(
+        delete(SeasonRulesVersion).where(SeasonRulesVersion.season_id == season_id)
+    )
     await db.execute(delete(Season).where(Season.id == season_id))
 
 async def cancel_upcoming_season(
@@ -969,6 +1000,7 @@ async def update_season_settings(
         included_basic_land_fallback_set = await _load_included_basic_land_fallback_set(
             db, selected_set=selected_set, additional_selected_sets=additional_selected_sets
         )
+        rules = await _load_current_rules(db, season_id=season.id)
         await db.commit()
         return SeasonDetailResult(
             season=season,
@@ -984,6 +1016,7 @@ async def update_season_settings(
             ),
             lifecycle=_lifecycle_state(season),
             included_basic_land_fallback_set=included_basic_land_fallback_set,
+            rules=rules,
         )
     except Exception:
         await db.rollback()
@@ -1224,6 +1257,218 @@ async def archive_season(
         await db.rollback()
         raise
 
+async def _add_rules_version(
+    db: SeasonDbSession,
+    *,
+    season: Season,
+    actor_user_id: uuid.UUID,
+    rules_text: str,
+    request_id: str | None,
+) -> SeasonRulesState:
+    version = SeasonRulesVersion(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        rules_text=rules_text,
+        created_by_user_id=actor_user_id,
+        # Real time, not the sandbox clock: the newest version must stay the current rules.
+        created_at=real_utc_now(),
+    )
+    db.add(version)
+    await db.flush()
+    await write_audit_event(
+        db,
+        action="season.rules_update",
+        outcome=AuditOutcome.SUCCEEDED,
+        actor_user_id=actor_user_id,
+        resource_type="season",
+        resource_id=season.id,
+        season_id=season.id,
+        request_id=request_id,
+        metadata={"rules_version_id": str(version.id), "rules_length": len(rules_text)},
+    )
+    return await _rules_state(db, version)
+
+async def save_season_rules(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_is_admin: bool,
+    rules_text: str,
+    request_id: str | None = None,
+) -> SeasonRulesState | None:
+    try:
+        season = await _load_season_for_update(db, season_id=season_id)
+        if season is None:
+            raise SeasonNotFoundError()
+        await _require_commissioner_or_admin(
+            db,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            actor_is_admin=actor_is_admin,
+        )
+        # Unlike settings, rules have no date locks: only an archived season is closed.
+        if season.status is SeasonStatus.ARCHIVED:
+            raise SeasonValidationError(
+                code="season_archived",
+                message="Archived season rules cannot be changed.",
+            )
+        latest = await _load_latest_rules_version(db, season_id=season.id)
+        if rules_text == (latest.rules_text if latest is not None else ""):
+            return await _rules_state(db, latest) if latest is not None else None
+
+        rules = await _add_rules_version(
+            db,
+            season=season,
+            actor_user_id=actor_user_id,
+            rules_text=rules_text,
+            request_id=request_id,
+        )
+        for participant in await _load_active_participants(db, season_id=season.id):
+            if participant.user_id == actor_user_id:
+                continue
+            await _notify_user(
+                db,
+                user_id=participant.user_id,
+                season_id=season.id,
+                actor_user_id=actor_user_id,
+                notification_type=NotificationType.SEASON_RULES_UPDATED,
+                title="Season rules updated",
+                body=f"{rules.updated_by_name} updated the rules for {season.name}.",
+                resource_type="season",
+                resource_id=season.id,
+                metadata={
+                    "season_name": season.name,
+                    "updated_by_display_name": rules.updated_by_name,
+                },
+            )
+        await db.commit()
+        return rules
+    except Exception:
+        await db.rollback()
+        raise
+
+async def _load_rules_season(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_is_admin: bool,
+) -> Season:
+    season = await _load_season(db, season_id=season_id)
+    if season is None:
+        raise SeasonNotFoundError()
+    await _require_commissioner_or_admin(
+        db,
+        season_id=season.id,
+        actor_user_id=actor_user_id,
+        actor_is_admin=actor_is_admin,
+    )
+    return season
+
+async def list_season_rules_versions(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_is_admin: bool,
+) -> list[SeasonRulesVersionResult]:
+    season = await _load_rules_season(
+        db, season_id=season_id, actor_user_id=actor_user_id, actor_is_admin=actor_is_admin
+    )
+    # shortcut: unpaged, fine for the few dozen saves a season gets; page it if that grows.
+    result = await db.execute(
+        select(
+            SeasonRulesVersion.id,
+            SeasonRulesVersion.created_at,
+            User.display_name,
+            User.username,
+        )
+        .join(User, User.id == SeasonRulesVersion.created_by_user_id)
+        .where(SeasonRulesVersion.season_id == season.id)
+        .order_by(SeasonRulesVersion.created_at.desc(), SeasonRulesVersion.id.desc())
+    )
+    return [
+        SeasonRulesVersionResult(
+            id=version_id,
+            created_at=created_at,
+            created_by_name=_user_name(display_name, username),
+        )
+        for version_id, created_at, display_name, username in result.all()
+    ]
+
+async def get_season_rules_version(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    version_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_is_admin: bool,
+) -> SeasonRulesVersionResult:
+    season = await _load_rules_season(
+        db, season_id=season_id, actor_user_id=actor_user_id, actor_is_admin=actor_is_admin
+    )
+    result = await db.execute(
+        select(SeasonRulesVersion, User.display_name, User.username)
+        .join(User, User.id == SeasonRulesVersion.created_by_user_id)
+        .where(SeasonRulesVersion.id == version_id, SeasonRulesVersion.season_id == season.id)
+    )
+    row = next(iter(result.all()), None)
+    if row is None:
+        raise SeasonServiceError(
+            status_code=404,
+            code="season_rules_version_not_found",
+            message="Season rules version not found.",
+        )
+    version, display_name, username = row
+    return SeasonRulesVersionResult(
+        id=version.id,
+        created_at=version.created_at,
+        created_by_name=_user_name(display_name, username),
+        rules_text=version.rules_text,
+    )
+
+async def list_season_rules_copy_sources(
+    db: SeasonDbSession,
+    *,
+    actor_user_id: uuid.UUID,
+    actor_is_admin: bool,
+    exclude_season_id: uuid.UUID | None = None,
+) -> list[SeasonRulesCopySourceResult]:
+    """Seasons the actor manages whose current rules are not blank, newest rules first."""
+    other_versions = aliased(SeasonRulesVersion)
+    latest_created_at = (
+        select(func.max(other_versions.created_at))
+        .where(other_versions.season_id == SeasonRulesVersion.season_id)
+        .scalar_subquery()
+    )
+    statement = (
+        select(Season.id, Season.name, SeasonRulesVersion.created_at)
+        .join(SeasonRulesVersion, SeasonRulesVersion.season_id == Season.id)
+        .where(
+            SeasonRulesVersion.created_at == latest_created_at,
+            SeasonRulesVersion.rules_text.regexp_match(r"\S"),
+        )
+        .order_by(SeasonRulesVersion.created_at.desc(), Season.name.asc())
+    )
+    if not actor_is_admin:
+        statement = statement.join(
+            SeasonParticipant,
+            (SeasonParticipant.season_id == Season.id)
+            & (SeasonParticipant.user_id == actor_user_id)
+            & (SeasonParticipant.role == SeasonParticipantRole.COMMISSIONER)
+            & (SeasonParticipant.status == SeasonParticipantStatus.ACTIVE),
+        )
+    if exclude_season_id is not None:
+        statement = statement.where(Season.id != exclude_season_id)
+    result = await db.execute(statement)
+    return [
+        SeasonRulesCopySourceResult(
+            season_id=season_id, season_name=season_name, rules_updated_at=updated_at
+        )
+        for season_id, season_name, updated_at in result.all()
+    ]
+
 __all__ = [
     "archive_season",
     "cancel_upcoming_season",
@@ -1231,8 +1476,12 @@ __all__ = [
     "delete_draft_season",
     "get_create_season_defaults",
     "get_season_detail",
+    "get_season_rules_version",
     "list_commissioner_draft_seasons",
     "list_commissioner_upcoming_seasons",
+    "list_season_rules_copy_sources",
+    "list_season_rules_versions",
     "publish_season",
+    "save_season_rules",
     "update_season_settings",
 ]

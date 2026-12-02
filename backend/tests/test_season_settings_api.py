@@ -153,6 +153,9 @@ def test_season_create_returns_participant_detail_and_safe_fields(
             "can_archive": False,
             "auto_archive_due_at": None,
             "included_basic_land_fallback_set": None,
+            "rules_text": None,
+            "rules_updated_at": None,
+            "rules_updated_by_name": None,
         }
     }
     assert "token" not in response.text

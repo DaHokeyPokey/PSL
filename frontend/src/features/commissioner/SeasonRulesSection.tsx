@@ -1,0 +1,229 @@
+import { Save } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+
+import {
+  listSeasonRulesVersions,
+  loadSeason,
+  loadSeasonRulesVersionText,
+  saveSeasonRules,
+  type SeasonDetail,
+  type SeasonRulesState,
+  type SeasonRulesVersion
+} from "../../api/seasons";
+import { ToastNotification } from "../../components/ToastNotification";
+import { safeSeasonError } from "../seasons/seasonErrors";
+import { formatRulesDate, SeasonRulesMarkdown } from "../seasons/SeasonRulesMarkdown";
+import { SeasonRulesEditor } from "./SeasonRulesEditor";
+
+interface ViewedVersion {
+  rulesText: string;
+  version: SeasonRulesVersion;
+}
+
+// The commissioner portal's Rules section for one season: edit, preview, save, and past versions.
+export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
+  const [season, setSeason] = useState<SeasonDetail | null>(null);
+  const [savedRules, setSavedRules] = useState<SeasonRulesState | null>(null);
+  const [rulesText, setRulesText] = useState("");
+  const [versions, setVersions] = useState<SeasonRulesVersion[]>([]);
+  const [viewedVersion, setViewedVersion] = useState<ViewedVersion | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  // Only the newest history refresh may set the list; an older one can answer last.
+  const historyRequestRef = useRef(0);
+  const isArchived = season?.status === "archived";
+  const isUnchanged = rulesText === (savedRules?.rulesText ?? "");
+
+  useEffect(() => {
+    let isMounted = true;
+    void Promise.all([loadSeason(seasonId), listSeasonRulesVersions(seasonId)])
+      .then(([loadedSeason, loadedVersions]) => {
+        if (isMounted) {
+          setSeason(loadedSeason);
+          setSavedRules(loadedSeason);
+          setRulesText(loadedSeason.rulesText ?? "");
+          setVersions(loadedVersions);
+        }
+      })
+      .catch((caught) => {
+        if (isMounted) {
+          setError(safeSeasonError(caught, "We could not load this season's rules."));
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [seasonId]);
+
+  async function handleSave() {
+    setIsSaving(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      setSavedRules(await saveSeasonRules(seasonId, rulesText));
+      setSuccess("Rules saved.");
+    } catch (caught) {
+      setError(safeSeasonError(caught, "We could not save the rules."));
+      return;
+    } finally {
+      setIsSaving(false);
+    }
+    // Separate from the save: a failed refresh doesn't mean the rules weren't saved.
+    historyRequestRef.current += 1;
+    const historyRequest = historyRequestRef.current;
+    try {
+      const refreshedVersions = await listSeasonRulesVersions(seasonId);
+      if (historyRequest === historyRequestRef.current) {
+        setVersions(refreshedVersions);
+        setHistoryError(null);
+      }
+    } catch {
+      if (historyRequest === historyRequestRef.current) {
+        setHistoryError("Version history could not be refreshed.");
+      }
+    }
+  }
+
+  async function viewVersion(version: SeasonRulesVersion) {
+    setError(null);
+    try {
+      setViewedVersion({ rulesText: await loadSeasonRulesVersionText(seasonId, version.id), version });
+    } catch (caught) {
+      setError(safeSeasonError(caught, "We could not load that version."));
+    }
+  }
+
+  function restoreViewedVersion() {
+    if (viewedVersion) {
+      setRulesText(viewedVersion.rulesText);
+      setViewedVersion(null);
+    }
+  }
+
+  return (
+    <div className="psl-commissioner-panel">
+      {success ? (
+        <ToastNotification onDismiss={() => setSuccess(null)} tone="success">
+          {success}
+        </ToastNotification>
+      ) : null}
+      <p className="heading">Season rules</p>
+      <h2 className="title is-4">{season ? `${season.name} rules` : "Season rules"}</h2>
+      {savedRules?.rulesUpdatedAt ? (
+        <p>
+          {`Last updated ${formatRulesDate(savedRules.rulesUpdatedAt)} by ${
+            savedRules.rulesUpdatedByName ?? "a commissioner"
+          }`}
+        </p>
+      ) : null}
+      {error ? (
+        <div className="notification is-danger is-light" role="alert">
+          {error}
+        </div>
+      ) : null}
+      {season === null ? (
+        error ? null : <p role="status">Loading season rules…</p>
+      ) : (
+        <>
+          {isArchived ? (
+            <p>Archived season rules are read-only.</p>
+          ) : (
+            <div className="buttons">
+              <button
+                className="button psl-vault-action-button"
+                disabled={isSaving || isUnchanged}
+                onClick={() => void handleSave()}
+                type="button"
+              >
+                <Save aria-hidden="true" size={16} />
+                <span>{isSaving ? "Saving" : "Save rules"}</span>
+              </button>
+            </div>
+          )}
+          <SeasonRulesEditor
+            excludeSeasonId={seasonId}
+            onChange={setRulesText}
+            readOnly={isArchived}
+            value={rulesText}
+          />
+          <section aria-label="Version history">
+            <h3 className="title is-6">Version history</h3>
+            {historyError ? <p className="help is-danger">{historyError}</p> : null}
+            {versions.length === 0 ? (
+              <p>No saved versions yet.</p>
+            ) : (
+              <ul>
+                {versions.map((version) => (
+                  <li key={version.id}>
+                    <span>{`${formatVersionDate(version.createdAt)} by ${
+                      version.createdByName ?? "a commissioner"
+                    }`}</span>{" "}
+                    <button
+                      className="button is-small psl-vault-action-button"
+                      onClick={() => void viewVersion(version)}
+                      type="button"
+                    >
+                      View
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </>
+      )}
+      {viewedVersion ? (
+        <div className="modal is-active">
+          <button
+            aria-label="Close rules version"
+            className="modal-background psl-modal-background-button"
+            onClick={() => setViewedVersion(null)}
+            type="button"
+          />
+          <div
+            aria-labelledby="season-rules-version-heading"
+            aria-modal="true"
+            className="modal-card psl-playoff-rules-modal"
+            role="dialog"
+          >
+            <header className="modal-card-head psl-card-modal-head">
+              <h2 className="modal-card-title" id="season-rules-version-heading">
+                {`Version from ${formatVersionDate(viewedVersion.version.createdAt)}`}
+              </h2>
+            </header>
+            <section className="modal-card-body psl-playoff-rules-content">
+              <div className="content">
+                {viewedVersion.rulesText.trim() ? (
+                  <SeasonRulesMarkdown text={viewedVersion.rulesText} />
+                ) : (
+                  <p>This version has no rules text.</p>
+                )}
+              </div>
+            </section>
+            <footer className="modal-card-foot buttons">
+              {isArchived ? null : (
+                <button className="button psl-vault-action-button" onClick={restoreViewedVersion} type="button">
+                  Restore
+                </button>
+              )}
+              <button className="button psl-vault-action-button" onClick={() => setViewedVersion(null)} type="button">
+                Close
+              </button>
+            </footer>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function formatVersionDate(value: string): string {
+  return new Intl.DateTimeFormat("en-US", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "America/New_York"
+  }).format(new Date(value));
+}

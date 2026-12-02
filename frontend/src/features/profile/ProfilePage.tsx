@@ -6,6 +6,7 @@ import {
   useEffect,
   useState
 } from "react";
+import { useNavigate } from "react-router-dom";
 
 import { changePassword } from "../../api/auth";
 import { ApiClientError } from "../../api/client";
@@ -61,6 +62,7 @@ export function ProfilePage() {
   const [profilePictureFileName, setProfilePictureFileName] = useState("");
   const [isUploadingProfilePicture, setIsUploadingProfilePicture] = useState(false);
   const [isRemovingProfilePicture, setIsRemovingProfilePicture] = useState(false);
+  const navigate = useNavigate();
   const [activeView, setActiveView] = useState<ProfileView>("dashboard");
   const [notifications, setNotifications] = useState<SeasonNotification[]>([]);
   const [selectedNotification, setSelectedNotification] = useState<SeasonNotification | null>(null);
@@ -172,20 +174,23 @@ export function ProfilePage() {
     setSelectedInviteActionStatus(null);
     setNotificationError(null);
 
-    if (notification.status !== "unread") {
-      return;
+    if (notification.status === "unread") {
+      try {
+        const readNotification = await markNotificationRead(notification.id);
+        setNotifications((current) => current.filter((item) => item.id !== notification.id));
+        setSelectedNotification({
+          ...notification,
+          readAt: readNotification.readAt,
+          status: readNotification.status
+        });
+      } catch (caught) {
+        setNotificationError(safeProfileError(caught, "We could not mark this notification read."));
+        return;
+      }
     }
 
-    try {
-      const readNotification = await markNotificationRead(notification.id);
-      setNotifications((current) => current.filter((item) => item.id !== notification.id));
-      setSelectedNotification({
-        ...notification,
-        readAt: readNotification.readAt,
-        status: readNotification.status
-      });
-    } catch (caught) {
-      setNotificationError(safeProfileError(caught, "We could not mark this notification read."));
+    if (notification.type === "season_rules_updated" && notification.seasonId) {
+      navigate(`/seasons/${encodeURIComponent(notification.seasonId)}?rules=open`);
     }
   }
 
@@ -1050,6 +1055,7 @@ function notificationSender(notification: SeasonNotification): string {
   return (
     notificationMetadataString(notification, "invitedByDisplayName") ??
     notificationMetadataString(notification, "invitedByUsername") ??
+    notificationMetadataString(notification, "updatedByDisplayName") ??
     "Unknown sender"
   );
 }

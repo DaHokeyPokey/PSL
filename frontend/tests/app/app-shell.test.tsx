@@ -1,7 +1,7 @@
 /// <reference types="node" />
 
-import { lazy, type ReactNode } from "react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { lazy, useEffect, type ReactNode } from "react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -204,6 +204,16 @@ function renderProfileShell() {
       <AppRoutes />
     </MemoryRouter>
   );
+}
+
+function PathRecorder({ onPathChange }: { onPathChange: (path: string) => void }) {
+  const location = useLocation();
+
+  useEffect(() => {
+    onPathChange(`${location.pathname}${location.search}`);
+  }, [location.pathname, location.search, onPathChange]);
+
+  return null;
 }
 
 function renderHomeShell() {
@@ -675,6 +685,69 @@ describe("AppShell", () => {
     expect(await screen.findByText("Invite accepted.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
+  });
+
+  it("opens the season page with the rules pop-up from a season rules notification", async () => {
+    const rulesNotification = (status: string) => ({
+      ...seasonInviteNotificationResponse(status),
+      type: "season_rules_updated",
+      title: "Season rules updated",
+      body: "Commander updated the rules for Friday Sealed.",
+      resource_type: "season",
+      resource_id: "season-1",
+      invite_actionable: null,
+      metadata: { season_name: "Friday Sealed", updated_by_display_name: "Commander" }
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse();
+      }
+      if (
+        url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" &&
+        method === "GET"
+      ) {
+        return jsonResponse({
+          items: [rulesNotification("unread")],
+          pagination: { limit: 25, offset: 0, has_more: false }
+        });
+      }
+      if (url === "/api/v1/seasons/notifications/notification-1/read" && method === "POST") {
+        return jsonResponse({ notification: rulesNotification("read") });
+      }
+      // The season page this opens loads its own data; this test only follows the link.
+      return jsonResponse({ detail: "Not found" }, { status: 404 });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const paths: string[] = [];
+
+    render(
+      <MemoryRouter initialEntries={["/profile"]}>
+        <PathRecorder onPathChange={(path) => paths.push(path)} />
+        <AppRoutes />
+      </MemoryRouter>
+    );
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    const message = await screen.findByRole("button", { name: /Season rules updated/ });
+    expect(within(message).getByText("From Commander")).toBeTruthy();
+
+    await user.click(message);
+
+    await waitFor(() => {
+      expect(paths.at(-1)).toBe("/seasons/season-1?rules=open");
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/notifications/notification-1/read",
+      expect.objectContaining({ method: "POST" })
+    );
   });
 
   it("shows declined invite state after declining from the profile notification detail", async () => {

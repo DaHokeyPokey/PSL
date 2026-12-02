@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import enum
 import os
 import random
 import subprocess
@@ -16,7 +17,8 @@ import httpx
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import event, func, insert, select, text, update
+from sqlalchemy import Enum as SqlEnum
+from sqlalchemy import column, event, func, insert, select, table, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
@@ -65,6 +67,9 @@ from app.modules.seasons import schedules as schedule_services
 from app.modules.seasons import services as season_services
 from app.modules.seasons import shared as season_shared
 from app.modules.seasons.models import (
+    Notification,
+    NotificationStatus,
+    NotificationType,
     Season,
     SeasonInvite,
     SeasonInviteStatus,
@@ -81,6 +86,7 @@ from app.modules.seasons.models import (
     SeasonPlayoffSeed,
     SeasonResultSubmission,
     SeasonResultSubmissionDeckCard,
+    SeasonRulesVersion,
     SeasonSchedule,
     SeasonScheduleKind,
     SeasonScheduleParticipant,
@@ -3899,6 +3905,7 @@ async def _draft_rows(sessionmaker: Any, season_id: UUID) -> dict[str, int]:
         "decks": SeasonDeck.season_id == season_id,
         "schedules": SeasonSchedule.season_id == season_id,
         "matches": SeasonMatch.season_id == season_id,
+        "rules_versions": SeasonRulesVersion.season_id == season_id,
         "delete_audits": (AuditLog.resource_id == season_id)
         & (AuditLog.action == "season.delete_draft"),
     }
@@ -3915,6 +3922,7 @@ _SEEDED_DRAFT_ROWS = {
     "decks": 0,
     "schedules": 0,
     "matches": 0,
+    "rules_versions": 0,
     "delete_audits": 0,
 }
 _DELETED_DRAFT_ROWS = dict.fromkeys(_SEEDED_DRAFT_ROWS, 0) | {"delete_audits": 1}
@@ -3927,6 +3935,29 @@ async def _add_nothing(sessionmaker: Any, draft: SimpleNamespace) -> None:
 async def _add_season_deck(sessionmaker: Any, draft: SimpleNamespace) -> None:
     async with sessionmaker.begin() as session:
         session.add(_season_deck(season_id=draft.season_id, user_id=draft.member_id))
+
+
+async def _save_rules(
+    sessionmaker: Any,
+    season_id: UUID,
+    actor_user_id: UUID,
+    rules_text: str,
+    *,
+    actor_is_admin: bool = False,
+) -> season_services.SeasonRulesState | None:
+    async with sessionmaker() as session:
+        return await season_services.save_season_rules(
+            session,
+            season_id=season_id,
+            actor_user_id=actor_user_id,
+            actor_is_admin=actor_is_admin,
+            rules_text=rules_text,
+        )
+
+
+async def _save_two_rules_versions(sessionmaker: Any, draft: SimpleNamespace) -> None:
+    for rules_text in ("# Draft rules", "# Draft rules, take two"):
+        await _save_rules(sessionmaker, draft.season_id, draft.commissioner_id, rules_text)
 
 
 async def _generate_draft_schedule(sessionmaker: Any, draft: SimpleNamespace) -> None:
@@ -3947,8 +3978,9 @@ async def _generate_draft_schedule(sessionmaker: Any, draft: SimpleNamespace) ->
         (_add_nothing, {}),
         (_add_season_deck, {"decks": 1}),
         (_generate_draft_schedule, {"schedules": 1, "matches": 1}),
+        (_save_two_rules_versions, {"rules_versions": 2}),
     ],
-    ids=["empty", "season_deck", "draft_schedule"],
+    ids=["empty", "season_deck", "draft_schedule", "rules_versions"],
 )
 def test_deleting_a_draft_season_deletes_everything_it_owns_in_postgres(
     integration_loop: asyncio.AbstractEventLoop,
@@ -4022,6 +4054,369 @@ def test_only_a_draft_season_can_be_deleted_in_postgres(
         assert await _draft_rows(sessionmaker, draft.season_id) == _SEEDED_DRAFT_ROWS
 
     integration_loop.run_until_complete(delete_a_published_season())
+
+
+_PRE_RULES_REVISION = "20261201_0034"
+
+
+async def _rules_schema(engine: AsyncEngine) -> tuple[bool, bool]:
+    """Whether the rules table exists, and whether notification_type has the rules value."""
+    async with engine.connect() as connection:
+        table = await connection.scalar(
+            text("SELECT to_regclass('season_rules_versions') IS NOT NULL")
+        )
+        enum_value = await connection.scalar(
+            text(
+                "SELECT 'season_rules_updated' = ANY(enum_range(NULL::notification_type)::text[])"
+            )
+        )
+        return bool(table), bool(enum_value)
+
+
+# notification_type as code from before revision 0035 maps it: no season_rules_updated.
+_PRE_RULES_NOTIFICATION_TYPE = enum.StrEnum(  # type: ignore[misc]
+    "_PRE_RULES_NOTIFICATION_TYPE",
+    {
+        member.name: member.value
+        for member in NotificationType
+        if member is not NotificationType.SEASON_RULES_UPDATED
+    },
+)
+
+
+async def _read_notification_types_as_before_rules(engine: AsyncEngine) -> list[str]:
+    """Reads every notification's type the way pre-0035 code does; unknown values raise."""
+    notification_type = column(
+        "type",
+        SqlEnum(
+            _PRE_RULES_NOTIFICATION_TYPE,
+            name="notification_type",
+            values_callable=lambda members: [member.value for member in members],
+        ),
+    )
+    async with engine.connect() as connection:
+        result = await connection.execute(select(notification_type).select_from(table("notifications")))
+        return [str(value) for value in result.scalars()]
+
+
+async def _seed_read_rules_notification(sessionmaker: Any) -> UUID:
+    season = await _seed_draft_season(sessionmaker)
+    await _save_rules(sessionmaker, season.season_id, season.commissioner_id, "# Rules")
+    async with sessionmaker.begin() as session:
+        notification: Notification = (
+            await session.execute(
+                select(Notification).where(
+                    Notification.season_id == season.season_id,
+                    Notification.type == NotificationType.SEASON_RULES_UPDATED,
+                )
+            )
+        ).scalar_one()
+        notification.status = NotificationStatus.READ
+        notification.read_at = datetime(2026, 12, 1, 12, tzinfo=UTC)
+        return notification.id
+
+
+async def _notification_row(engine: AsyncEngine, notification_id: UUID) -> dict[str, Any]:
+    async with engine.connect() as connection:
+        row = (
+            await connection.execute(
+                text(
+                    "SELECT type::text AS type, status::text AS status, title, body, user_id,"
+                    " season_id, actor_user_id, resource_type, resource_id, metadata_json, read_at,"
+                    " archived_at, created_at FROM notifications WHERE id = :id"
+                ),
+                {"id": notification_id},
+            )
+        ).mappings().one()
+        return dict(row)
+
+
+def test_rules_migration_downgrade_remaps_rules_notifications_to_system_and_keeps_the_type(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+    notification_id = integration_loop.run_until_complete(
+        _seed_read_rules_notification(sessionmaker)
+    )
+    before = integration_loop.run_until_complete(_notification_row(postgres_engine, notification_id))
+    assert before["type"] == "season_rules_updated"
+    assert before["status"] == "read"
+    assert integration_loop.run_until_complete(_rules_schema(postgres_engine)) == (True, True)
+    with pytest.raises(LookupError):
+        integration_loop.run_until_complete(_read_notification_types_as_before_rules(postgres_engine))
+
+    downgraded = _run_alembic("downgrade", _PRE_RULES_REVISION)
+    try:
+        assert downgraded.returncode == 0, downgraded.stderr
+        # PostgreSQL can't drop an enum value, so only the table goes.
+        assert integration_loop.run_until_complete(_rules_schema(postgres_engine)) == (
+            False,
+            True,
+        )
+        # The rules notifications become system ones, otherwise unchanged, so pre-0035 code
+        # can still load every inbox.
+        after = integration_loop.run_until_complete(
+            _notification_row(postgres_engine, notification_id)
+        )
+        assert after == {**before, "type": "system"}
+        assert "season_rules_updated" not in integration_loop.run_until_complete(
+            _read_notification_types_as_before_rules(postgres_engine)
+        )
+    finally:
+        restored = _run_alembic("upgrade", "head")
+        assert restored.returncode == 0, restored.stderr
+
+    assert integration_loop.run_until_complete(_rules_schema(postgres_engine)) == (True, True)
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_a_rules_version_is_only_read_through_its_own_season_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def read_across_seasons() -> None:
+        season_a = await _seed_draft_season(sessionmaker)
+        season_b = await _seed_draft_season(sessionmaker)
+        await _save_rules(sessionmaker, season_a.season_id, season_a.commissioner_id, "# A rules")
+        await _save_rules(sessionmaker, season_b.season_id, season_b.commissioner_id, "# B rules")
+        async with sessionmaker() as session:
+            [version_b] = await season_services.list_season_rules_versions(
+                session,
+                season_id=season_b.season_id,
+                actor_user_id=season_b.commissioner_id,
+                actor_is_admin=False,
+            )
+            own = await season_services.get_season_rules_version(
+                session,
+                season_id=season_b.season_id,
+                version_id=version_b.id,
+                actor_user_id=season_b.commissioner_id,
+                actor_is_admin=False,
+            )
+            assert own.rules_text == "# B rules"
+
+            # Season A's commissioner, and an admin who may read both seasons, ask for
+            # season B's version through season A.
+            for actor_user_id, actor_is_admin in (
+                (season_a.commissioner_id, False),
+                (season_a.commissioner_id, True),
+            ):
+                with pytest.raises(season_services.SeasonServiceError) as raised:
+                    await season_services.get_season_rules_version(
+                        session,
+                        season_id=season_a.season_id,
+                        version_id=version_b.id,
+                        actor_user_id=actor_user_id,
+                        actor_is_admin=actor_is_admin,
+                    )
+                assert raised.value.status_code == 404
+                assert raised.value.code == "season_rules_version_not_found"
+
+    integration_loop.run_until_complete(read_across_seasons())
+
+
+async def _rules_notifications(sessionmaker: Any, season_id: UUID) -> list[Notification]:
+    async with sessionmaker() as session:
+        result = await session.execute(
+            select(Notification).where(
+                Notification.season_id == season_id,
+                Notification.type == NotificationType.SEASON_RULES_UPDATED,
+            )
+        )
+        return list(result.scalars())
+
+
+async def _count_rows(sessionmaker: Any, where: Any) -> int:
+    async with sessionmaker() as session:
+        return cast(int, await session.scalar(select(func.count()).where(where)))
+
+
+async def _add_player(
+    sessionmaker: Any,
+    season_id: UUID,
+    *,
+    role: SeasonParticipantRole = SeasonParticipantRole.MEMBER,
+    status: SeasonParticipantStatus = SeasonParticipantStatus.ACTIVE,
+    user_id: UUID | None = None,
+) -> UUID:
+    player_id = user_id or uuid4()
+    async with sessionmaker.begin() as session:
+        if user_id is None:
+            session.add(
+                User(
+                    id=player_id,
+                    email=f"integration-{player_id}@example.test",
+                    username=f"integration_{player_id.hex[:20]}",
+                    password_hash="integration-only",
+                    status=UserStatus.ACTIVE,
+                )
+            )
+            await session.flush()
+        session.add(
+            SeasonParticipant(season_id=season_id, user_id=player_id, role=role, status=status)
+        )
+    return player_id
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_saving_season_rules_notifies_the_other_players_and_keeps_every_version_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def save_twice_and_repeat() -> None:
+        season = await _seed_draft_season(sessionmaker)
+        second_member_id = await _add_player(sessionmaker, season.season_id)
+        await _add_player(
+            sessionmaker, season.season_id, status=SeasonParticipantStatus.REMOVED
+        )
+        # A season in its regular season, whose settings are locked by date.
+        async with sessionmaker.begin() as session:
+            await session.execute(
+                update(Season)
+                .where(Season.id == season.season_id)
+                .values(
+                    status=SeasonStatus.ACTIVE,
+                    season_start_date=date(2026, 1, 3),
+                    season_end_date=date(2026, 3, 28),
+                )
+            )
+
+        first = await _save_rules(
+            sessionmaker, season.season_id, season.commissioner_id, "# Rules\n\n- One"
+        )
+        repeated = await _save_rules(
+            sessionmaker, season.season_id, season.commissioner_id, "# Rules\n\n- One"
+        )
+        notified_after_first = await _rules_notifications(sessionmaker, season.season_id)
+        second = await _save_rules(
+            sessionmaker, season.season_id, season.commissioner_id, "# Rules\n\n- Two"
+        )
+
+        assert first is not None
+        assert repeated == first
+        assert {notification.user_id for notification in notified_after_first} == {
+            season.member_id,
+            second_member_id,
+        }
+        for notification in notified_after_first:
+            assert notification.title == "Season rules updated"
+            assert notification.resource_type == "season"
+            assert notification.resource_id == season.season_id
+        assert len(await _rules_notifications(sessionmaker, season.season_id)) == 4
+        assert (
+            await _count_rows(
+                sessionmaker,
+                (AuditLog.season_id == season.season_id)
+                & (AuditLog.action == "season.rules_update"),
+            )
+            == 2
+        )
+
+        async with sessionmaker() as session:
+            versions = await season_services.list_season_rules_versions(
+                session,
+                season_id=season.season_id,
+                actor_user_id=season.commissioner_id,
+                actor_is_admin=False,
+            )
+            oldest = await season_services.get_season_rules_version(
+                session,
+                season_id=season.season_id,
+                version_id=versions[-1].id,
+                actor_user_id=season.commissioner_id,
+                actor_is_admin=False,
+            )
+            detail = await season_services.get_season_detail(
+                session, season_id=season.season_id, actor_user_id=season.member_id
+            )
+
+        assert second is not None
+        assert [version.created_at for version in versions] == [
+            second.updated_at,
+            first.updated_at,
+        ]
+        assert oldest.rules_text == "# Rules\n\n- One"
+        assert detail.rules == second
+        assert second.updated_by_name == f"integration_{season.commissioner_id.hex[:20]}"
+
+    integration_loop.run_until_complete(save_twice_and_repeat())
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_rules_copy_sources_are_the_managed_seasons_with_rules_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def copy_sources(
+        actor_user_id: UUID, *, actor_is_admin: bool = False, exclude: UUID | None = None
+    ) -> list[UUID]:
+        async with sessionmaker() as session:
+            sources = await season_services.list_season_rules_copy_sources(
+                session,
+                actor_user_id=actor_user_id,
+                actor_is_admin=actor_is_admin,
+                exclude_season_id=exclude,
+            )
+        return [source.season_id for source in sources]
+
+    async def list_and_copy() -> None:
+        with_rules = await _seed_draft_season(sessionmaker)
+        commissioner_id = with_rules.commissioner_id
+        without_rules = await _seed_draft_season(sessionmaker)
+        blank_rules = await _seed_draft_season(sessionmaker)
+        played_in = await _seed_draft_season(sessionmaker)
+        for other in (without_rules, blank_rules):
+            await _add_player(
+                sessionmaker,
+                other.season_id,
+                role=SeasonParticipantRole.COMMISSIONER,
+                user_id=commissioner_id,
+            )
+        await _add_player(sessionmaker, played_in.season_id, user_id=commissioner_id)
+        await _save_rules(sessionmaker, with_rules.season_id, commissioner_id, "# Copy me")
+        await _save_rules(sessionmaker, blank_rules.season_id, commissioner_id, "# Gone")
+        await _save_rules(sessionmaker, blank_rules.season_id, commissioner_id, " \n")
+        await _save_rules(
+            sessionmaker, played_in.season_id, played_in.commissioner_id, "# Not theirs"
+        )
+        versions_before = await _count_rows(
+            sessionmaker, SeasonRulesVersion.season_id == with_rules.season_id
+        )
+
+        assert await copy_sources(commissioner_id) == [with_rules.season_id]
+        assert await copy_sources(commissioner_id, exclude=with_rules.season_id) == []
+        admin_sources = await copy_sources(commissioner_id, actor_is_admin=True)
+        assert {with_rules.season_id, played_in.season_id} <= set(admin_sources)
+        assert not {without_rules.season_id, blank_rules.season_id} & set(admin_sources)
+
+        # Copying reads the source's latest version; nothing is saved.
+        async with sessionmaker() as session:
+            latest = (
+                await season_services.list_season_rules_versions(
+                    session,
+                    season_id=with_rules.season_id,
+                    actor_user_id=commissioner_id,
+                    actor_is_admin=False,
+                )
+            )[0]
+            copied = await season_services.get_season_rules_version(
+                session,
+                season_id=with_rules.season_id,
+                version_id=latest.id,
+                actor_user_id=commissioner_id,
+                actor_is_admin=False,
+            )
+        assert copied.rules_text == "# Copy me"
+        assert (
+            await _count_rows(sessionmaker, SeasonRulesVersion.season_id == with_rules.season_id)
+            == versions_before
+        )
+
+    integration_loop.run_until_complete(list_and_copy())
 
 
 async def _blocked_connection_count(sessionmaker: Any) -> int:

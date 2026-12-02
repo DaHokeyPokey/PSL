@@ -25,6 +25,7 @@ import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFor
 import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
 import { safeSeasonError } from "./seasonErrors";
 import { SeasonPlayerPoolModal } from "./SeasonPlayerPoolModal";
+import { formatRulesDate, hasSavedRules, SeasonRulesMarkdown } from "./SeasonRulesMarkdown";
 
 const UPCOMING_SCHEDULE_REFRESH_MS = 15000;
 
@@ -64,7 +65,24 @@ export function SeasonPage() {
   const [data, setData] = useState<SeasonPageData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [, setIsLoading] = useState(true);
-  const [isRulesOpen, setIsRulesOpen] = useState(false);
+  // The season_rules_updated notification links here with ?rules=open.
+  const [isRulesOpen, setIsRulesOpen] = useState(
+    () => new URLSearchParams(location.search).get("rules") === "open"
+  );
+
+  function closeRules() {
+    setIsRulesOpen(false);
+    const params = new URLSearchParams(location.search);
+    if (params.has("rules")) {
+      // Replace, so neither a refresh nor Back opens the pop-up again.
+      params.delete("rules");
+      const search = params.toString();
+      navigate(
+        { hash: location.hash, search: search ? `?${search}` : "" },
+        { replace: true, state: location.state }
+      );
+    }
+  }
   const [poolPlayer, setPoolPlayer] = useState<{ id: string; name: string } | null>(null);
   const [leagueTableWeekId, setLeagueTableWeekId] = useState("");
   const [matchWeekId, setMatchWeekId] = useState("");
@@ -439,7 +457,7 @@ export function SeasonPage() {
         </div>
 
         {isRulesOpen ? (
-          <SeasonRulesModal onClose={() => setIsRulesOpen(false)} season={data.season} />
+          <SeasonRulesModal onClose={closeRules} season={data.season} />
         ) : null}
       </section>
     );
@@ -568,7 +586,7 @@ export function SeasonPage() {
       </div>
 
       {isRulesOpen ? (
-        <SeasonRulesModal onClose={() => setIsRulesOpen(false)} season={data.season} />
+        <SeasonRulesModal onClose={closeRules} season={data.season} />
       ) : null}
       {poolPlayer ? (
         <SeasonPlayerPoolModal
@@ -952,7 +970,20 @@ function SeasonRulesModal({
         </header>
         <section className="modal-card-body psl-playoff-rules-content">
           <div className="content">
-            <SeasonFourRules />
+            {hasSavedRules(season.rulesText) ? (
+              <>
+                <SeasonRulesMarkdown text={season.rulesText} />
+                {season.rulesUpdatedAt ? (
+                  <p>
+                    {`Last updated ${formatRulesDate(season.rulesUpdatedAt)} by ${
+                      season.rulesUpdatedByName ?? "a commissioner"
+                    }`}
+                  </p>
+                ) : null}
+              </>
+            ) : (
+              <SeasonFourRules />
+            )}
             <p>Configured season settings:</p>
             <ul>
               {rules.map((rule) => (
@@ -966,7 +997,7 @@ function SeasonRulesModal({
   );
 }
 
-// shortcut: Season 4 rules are hardcoded and show for every season, remove once #324 lets the commissioner edit rules in the app.
+// shortcut: hardcoded Season 4 rules, the fallback for a season with no saved rules; remove once the commissioner has pasted the Season 4 rules into the Rules editor.
 function SeasonFourRules() {
   return (
     <>

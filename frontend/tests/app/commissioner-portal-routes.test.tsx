@@ -3187,3 +3187,592 @@ describe("Commissioner portal routes", () => {
     expect(playoffStartDate.value).toBe("2026-12-12");
   });
 });
+
+describe("Commissioner season rules", () => {
+  const oldRules = "# Old rules\n\n- Bring sleeves";
+  const savedRules = {
+    rules_text: oldRules,
+    rules_updated_at: "2026-11-30T18:00:00Z",
+    rules_updated_by_name: "Commissioner"
+  };
+
+  type ExtraRoute = (
+    method: string,
+    path: string,
+    body: unknown
+  ) => Response | Promise<Response> | undefined;
+
+  function rulesVersion(id: string, createdAt: string, createdByName: string, rulesText?: string) {
+    return {
+      id,
+      created_at: createdAt,
+      created_by_name: createdByName,
+      ...(rulesText === undefined ? {} : { rules_text: rulesText })
+    };
+  }
+
+  // Thursday Sealed (season-2) is the season whose rules the tests copy.
+  const copySourceRoutes: ExtraRoute = (_method, path) => {
+    if (path.startsWith("/api/v1/seasons/rules/copy-sources")) {
+      return jsonResponse({
+        items: [{ id: "season-2", name: "Thursday Sealed", updated_at: "2026-10-01T12:00:00Z" }]
+      });
+    }
+    if (path === "/api/v1/seasons/season-2/rules/versions") {
+      return jsonResponse({ items: [rulesVersion("version-9", "2026-10-01T12:00:00Z", "Commissioner")] });
+    }
+    if (path === "/api/v1/seasons/season-2/rules/versions/version-9") {
+      return jsonResponse(rulesVersion("version-9", "2026-10-01T12:00:00Z", "Commissioner", "# Thursday rules"));
+    }
+    return undefined;
+  };
+
+  // Answers the Rules section's own loads; `extra` answers anything else a test needs first.
+  function rulesFetchMock(season: Record<string, unknown> = {}, extra: ExtraRoute = () => undefined) {
+    return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      const method = init?.method ?? "GET";
+      const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      const answer = extra(method, path, body);
+      if (answer) {
+        return answer;
+      }
+      if (path === "/api/v1/auth/me") {
+        return verifiedUserResponse(["season_settings.write"]);
+      }
+      if (path === "/api/v1/seasons/season-1" && method === "GET") {
+        return seasonEnvelope({ lifecycle_phase: "regular_season", status: "active", ...savedRules, ...season });
+      }
+      if (path === "/api/v1/seasons/season-1/rules/versions") {
+        return jsonResponse({
+          items: [
+            rulesVersion("version-2", "2026-11-30T18:00:00Z", "Commissioner"),
+            rulesVersion("version-1", "2026-11-20T15:30:00Z", "Admin Helper")
+          ]
+        });
+      }
+      throw new Error(`Unexpected request: ${method} ${path}`);
+    });
+  }
+
+  function rulesWrites(fetchMock: ReturnType<typeof rulesFetchMock>) {
+    return fetchMock.mock.calls.filter(([path, init]) => init?.method === "PUT" && String(path).endsWith("/rules"));
+  }
+
+  // Holds the copied rules text's response until the test releases it.
+  function heldCopyRoute() {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = () => resolve();
+    });
+    const route: ExtraRoute = (method, path, body) => {
+      const answer = copySourceRoutes(method, path, body);
+      return answer && path === "/api/v1/seasons/season-2/rules/versions/version-9"
+        ? held.then(() => answer)
+        : answer;
+    };
+    return { release: () => release(), route };
+  }
+
+  // A response the test sends when it calls release().
+  function heldResponse(response: () => Response) {
+    let release!: () => void;
+    const promise = new Promise<Response>((resolve) => {
+      release = () => resolve(response());
+    });
+    return { promise, release };
+  }
+
+  // Lets the released responses reach the page.
+  async function settle() {
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  }
+
+  async function expectReadOnlyUntilCopied(
+    user: ReturnType<typeof userEvent.setup>,
+    editor: HTMLTextAreaElement,
+    release: () => void
+  ) {
+    const textBefore = editor.value;
+    await waitFor(() => expect(editor.readOnly).toBe(true));
+    await user.type(editor, " typed while loading");
+    expect(editor.value).toBe(textBefore);
+    expect((screen.getByRole("button", { name: "Copy rules from" }) as HTMLButtonElement).disabled).toBe(true);
+
+    release();
+
+    await waitFor(() => expect(editor.value).toBe("# Thursday rules"));
+    expect(editor.readOnly).toBe(false);
+  }
+
+  async function openRulesEditor() {
+    renderAt("/commissioner/seasons/season-1/rules");
+    const editor = (await screen.findByLabelText("Rules text")) as HTMLTextAreaElement;
+    await waitFor(() => expect(editor.value).toBe(oldRules));
+    return editor;
+  }
+
+  it("opens the Rules section from the Commissioner dashboard", async () => {
+    globalThis.fetch = rulesFetchMock({}, (_method, path) => {
+      if (path === "/api/v1/seasons/commissioner/dashboard") {
+        return commissionerDashboardResponse({
+          focus: "current",
+          season: seasonDetail({ lifecycle_phase: "regular_season", status: "active" }),
+          current_week_label: "Week 3"
+        });
+      }
+      if (path.startsWith("/api/v1/seasons/season-1/schedule")) {
+        return scheduleEnvelope();
+      }
+      if (path.startsWith("/api/v1/seasons/season-1/standings")) {
+        return standingsResponse();
+      }
+      return undefined;
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner");
+
+    await user.click(await screen.findByRole("button", { name: "Edit rules" }));
+
+    expect(await screen.findByRole("heading", { name: "Friday Sealed rules" })).toBeTruthy();
+    expect(screen.queryByText("Message center")).toBeNull();
+  });
+
+  it("opens the Rules section from an upcoming season", async () => {
+    globalThis.fetch = rulesFetchMock({}, (_method, path) => {
+      if (path.startsWith("/api/v1/seasons/commissioner/upcoming")) {
+        return upcomingListResponse();
+      }
+      // The invite search and schedule panels are not part of this test.
+      return path === "/api/v1/seasons/season-1" || path.includes("/rules") || path.includes("/auth/")
+        ? undefined
+        : jsonResponse({ detail: "Not found" }, { status: 404 });
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    await user.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
+    await user.click(screen.getByRole("button", { name: "Edit rules" }));
+
+    expect(await screen.findByRole("heading", { name: "Friday Sealed rules" })).toBeTruthy();
+  });
+
+  it("edits, previews and saves the rules from the season's Rules section", async () => {
+    const fetchMock = rulesFetchMock({}, (method, path, body) =>
+      method === "PUT" && path === "/api/v1/seasons/season-1/rules"
+        ? jsonResponse({
+            rules_text: (body as { rules_text: string }).rules_text,
+            rules_updated_at: "2026-12-01T17:00:00Z",
+            rules_updated_by_name: "Commissioner"
+          })
+        : undefined
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    const editor = await openRulesEditor();
+    expect(screen.getByRole("heading", { name: "Friday Sealed rules" })).toBeTruthy();
+    expect(screen.getByText("Last updated Nov 30, 2026 by Commissioner")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Save rules" }) as HTMLButtonElement).disabled).toBe(true);
+
+    const newRules = "# New rules\n\nPlay **fair**.\n\n- No proxies";
+    fireEvent.change(editor, { target: { value: newRules } });
+    const preview = screen.getByRole("region", { name: "Rules preview" });
+    expect(within(preview).getByRole("heading", { name: "New rules" })).toBeTruthy();
+    expect(within(preview).getByText("fair").tagName).toBe("STRONG");
+    expect(within(preview).getByRole("listitem").textContent).toBe("No proxies");
+
+    await user.click(screen.getByRole("button", { name: "Save rules" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/rules",
+        expect.objectContaining({ body: JSON.stringify({ rules_text: newRules }), method: "PUT" })
+      );
+    });
+    expect(await screen.findByText("Rules saved.")).toBeTruthy();
+    expect(screen.getByText("Last updated Dec 1, 2026 by Commissioner")).toBeTruthy();
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.filter(([path]) => path === "/api/v1/seasons/season-1/rules/versions")
+      ).toHaveLength(2);
+    });
+  });
+
+  it("lists the saved versions, opens one read-only and restores it into the editor", async () => {
+    const fetchMock = rulesFetchMock({}, (_method, path) =>
+      path === "/api/v1/seasons/season-1/rules/versions/version-1"
+        ? jsonResponse(
+            rulesVersion("version-1", "2026-11-20T15:30:00Z", "Admin Helper", "# First rules\n\n- **Forty** cards")
+          )
+        : undefined
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    const editor = await openRulesEditor();
+    const history = screen.getByRole("region", { name: "Version history" });
+    const versions = await within(history).findAllByRole("listitem");
+    expect(versions.map((version) => version.querySelector("span")?.textContent)).toEqual([
+      expect.stringMatching(/^Nov 30, 2026, 1:00\sPM by Commissioner$/),
+      expect.stringMatching(/^Nov 20, 2026, 10:30\sAM by Admin Helper$/)
+    ]);
+
+    await user.click(within(versions[1]).getByRole("button", { name: "View" }));
+
+    const dialog = await screen.findByRole("dialog", { name: /^Version from Nov 20, 2026/ });
+    expect(within(dialog).getByRole("heading", { name: "First rules" })).toBeTruthy();
+    expect(within(dialog).getByText("Forty").tagName).toBe("STRONG");
+    expect(within(dialog).queryByRole("textbox")).toBeNull();
+
+    await user.click(within(dialog).getByRole("button", { name: "Restore" }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(editor.value).toBe("# First rules\n\n- **Forty** cards");
+    expect(rulesWrites(fetchMock)).toHaveLength(0);
+  });
+
+  it("copies another season's rules into the editor after confirming the replacement", async () => {
+    const fetchMock = rulesFetchMock({}, copySourceRoutes);
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    const editor = await openRulesEditor();
+    await user.click(screen.getByRole("button", { name: "Copy rules from" }));
+    const sources = await screen.findByRole("list", { name: "Seasons with saved rules" });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/rules/copy-sources?exclude_season_id=season-1",
+      expect.anything()
+    );
+
+    await user.click(within(sources).getByRole("button", { name: "Thursday Sealed" }));
+    const confirmation = await screen.findByRole("dialog");
+    expect(
+      within(confirmation).getByText("Replace the current rules text with Thursday Sealed's rules?")
+    ).toBeTruthy();
+    await user.click(within(confirmation).getByRole("button", { name: "Cancel" }));
+    expect(editor.value).toBe(oldRules);
+
+    await user.click(within(sources).getByRole("button", { name: "Thursday Sealed" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Replace" }));
+
+    await waitFor(() => expect(editor.value).toBe("# Thursday rules"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(rulesWrites(fetchMock)).toHaveLength(0);
+  });
+
+  it("keeps the Rules section editor read-only while copied rules load", async () => {
+    const copy = heldCopyRoute();
+    globalThis.fetch = rulesFetchMock({}, copy.route) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    const editor = await openRulesEditor();
+    await user.click(screen.getByRole("button", { name: "Copy rules from" }));
+    const sources = await screen.findByRole("list", { name: "Seasons with saved rules" });
+    await user.click(within(sources).getByRole("button", { name: "Thursday Sealed" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Replace" }));
+
+    await expectReadOnlyUntilCopied(user, editor, copy.release);
+  });
+
+  it("keeps Rules saved. and notes it when only the version history refresh fails", async () => {
+    let versionListLoads = 0;
+    const fetchMock = rulesFetchMock({}, (method, path, body) => {
+      if (method === "PUT" && path === "/api/v1/seasons/season-1/rules") {
+        return jsonResponse({
+          rules_text: (body as { rules_text: string }).rules_text,
+          rules_updated_at: "2026-12-01T17:00:00Z",
+          rules_updated_by_name: "Commissioner"
+        });
+      }
+      if (path === "/api/v1/seasons/season-1/rules/versions") {
+        versionListLoads += 1;
+        return versionListLoads > 1 ? jsonResponse({ detail: "Server error" }, { status: 500 }) : undefined;
+      }
+      return undefined;
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    const editor = await openRulesEditor();
+    fireEvent.change(editor, { target: { value: "# New rules" } });
+    await user.click(screen.getByRole("button", { name: "Save rules" }));
+
+    expect(await screen.findByText("Version history could not be refreshed.")).toBeTruthy();
+    expect(screen.getByText("Rules saved.")).toBeTruthy();
+    expect(screen.getByText("Last updated Dec 1, 2026 by Commissioner")).toBeTruthy();
+    expect(screen.queryByText("We could not save the rules.")).toBeNull();
+    expect(versionListLoads).toBe(2);
+  });
+
+  it("keeps a restored version when a held copy completes afterwards", async () => {
+    const copy = heldCopyRoute();
+    globalThis.fetch = rulesFetchMock({}, (method, path, body) =>
+      path === "/api/v1/seasons/season-1/rules/versions/version-1"
+        ? jsonResponse(rulesVersion("version-1", "2026-11-20T15:30:00Z", "Admin Helper", "# First rules"))
+        : copy.route(method, path, body)
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    const editor = await openRulesEditor();
+    await user.click(screen.getByRole("button", { name: "Copy rules from" }));
+    const sources = await screen.findByRole("list", { name: "Seasons with saved rules" });
+    await user.click(within(sources).getByRole("button", { name: "Thursday Sealed" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Replace" }));
+    await waitFor(() => expect(editor.readOnly).toBe(true));
+
+    const history = screen.getByRole("region", { name: "Version history" });
+    await user.click(within(within(history).getAllByRole("listitem")[1]).getByRole("button", { name: "View" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Restore" }));
+    expect(editor.value).toBe("# First rules");
+
+    copy.release();
+    await settle();
+
+    expect(editor.value).toBe("# First rules");
+    expect(editor.readOnly).toBe(false);
+  });
+
+  it("keeps the newest version history when an older refresh answers last", async () => {
+    const versionList = (count: number) =>
+      jsonResponse({
+        items: Array.from({ length: count }, (_, index) =>
+          rulesVersion(`version-${count - index}`, "2026-11-30T18:00:00Z", "Commissioner")
+        )
+      });
+    const historyAfterA = heldResponse(() => versionList(3));
+    const historyAfterB = heldResponse(() => versionList(4));
+    const heldHistories = [historyAfterA.promise, historyAfterB.promise];
+    let versionListLoads = 0;
+    globalThis.fetch = rulesFetchMock({}, (method, path, body) => {
+      if (method === "PUT" && path === "/api/v1/seasons/season-1/rules") {
+        return jsonResponse({
+          rules_text: (body as { rules_text: string }).rules_text,
+          rules_updated_at: "2026-12-01T17:00:00Z",
+          rules_updated_by_name: "Commissioner"
+        });
+      }
+      if (path === "/api/v1/seasons/season-1/rules/versions") {
+        versionListLoads += 1;
+        // The first load is the page's own; the next two follow saves A and B.
+        return versionListLoads === 1 ? undefined : heldHistories[versionListLoads - 2];
+      }
+      return undefined;
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    const editor = await openRulesEditor();
+    const history = screen.getByRole("region", { name: "Version history" });
+    expect(within(history).getAllByRole("listitem")).toHaveLength(2);
+    for (const rulesText of ["# A", "# B"]) {
+      fireEvent.change(editor, { target: { value: rulesText } });
+      await user.click(screen.getByRole("button", { name: "Save rules" }));
+      await waitFor(() => expect(versionListLoads).toBe(rulesText === "# A" ? 2 : 3));
+    }
+
+    historyAfterB.release();
+    await waitFor(() => expect(within(history).getAllByRole("listitem")).toHaveLength(4));
+    historyAfterA.release();
+    await settle();
+
+    expect(within(history).getAllByRole("listitem")).toHaveLength(4);
+  });
+
+  it("shows an archived season's rules read-only", async () => {
+    globalThis.fetch = rulesFetchMock({ lifecycle_phase: "archived", status: "archived" }) as unknown as typeof fetch;
+
+    const editor = await openRulesEditor();
+
+    expect(editor.readOnly).toBe(true);
+    expect(screen.getByText("Archived season rules are read-only.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save rules" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy rules from" })).toBeNull();
+  });
+
+  function createSeasonRulesFetchMock(drafts: Record<string, unknown>[] = [], rulesSaveFails = false) {
+    return rulesFetchMock({}, (method, path, body) => {
+      if (path === "/api/v1/seasons/defaults/create") {
+        return createSeasonDefaultsResponse();
+      }
+      if (path.startsWith("/api/v1/seasons/drafts")) {
+        return draftListResponse(drafts);
+      }
+      if (method === "POST" && path === "/api/v1/seasons") {
+        return seasonEnvelope({ selected_set: null, selected_set_id: null });
+      }
+      if (method === "PUT" && path === "/api/v1/seasons/season-1/settings") {
+        return seasonEnvelope(savedRules);
+      }
+      if (method === "PUT" && path === "/api/v1/seasons/season-1/rules") {
+        if (rulesSaveFails) {
+          return jsonResponse({ detail: "Server error" }, { status: 500 });
+        }
+        return jsonResponse({
+          rules_text: (body as { rules_text: string }).rules_text,
+          rules_updated_at: "2026-12-01T17:00:00Z",
+          rules_updated_by_name: "Commissioner"
+        });
+      }
+      return copySourceRoutes(method, path, body);
+    });
+  }
+
+  it("copies rules into a new season on the Create a Season form and sends them with it", async () => {
+    const fetchMock = createSeasonRulesFetchMock();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/create-season");
+
+    fireEvent.change(await screen.findByLabelText("Season name"), { target: { value: "Friday Sealed" } });
+    await user.click(screen.getByRole("button", { name: "Copy rules from" }));
+    const sources = await screen.findByRole("list", { name: "Seasons with saved rules" });
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/seasons/rules/copy-sources", expect.anything());
+    await user.click(within(sources).getByRole("button", { name: "Thursday Sealed" }));
+
+    const editor = screen.getByLabelText("Rules text") as HTMLTextAreaElement;
+    await waitFor(() => expect(editor.value).toBe("# Thursday rules"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      within(screen.getByRole("region", { name: "Rules preview" })).getByRole("heading", {
+        name: "Thursday rules"
+      })
+    ).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons",
+        expect.objectContaining({
+          body: expect.stringContaining('"rules_text":"# Thursday rules"'),
+          method: "POST"
+        })
+      );
+    });
+    expect(rulesWrites(fetchMock)).toHaveLength(0);
+  });
+
+  it("keeps the Create a Season rules editor read-only while copied rules load", async () => {
+    const copy = heldCopyRoute();
+    globalThis.fetch = rulesFetchMock({}, (method, path, body) => {
+      if (path === "/api/v1/seasons/defaults/create") {
+        return createSeasonDefaultsResponse();
+      }
+      if (path.startsWith("/api/v1/seasons/drafts")) {
+        return draftListResponse();
+      }
+      return copy.route(method, path, body);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/create-season");
+
+    const editor = (await screen.findByLabelText("Rules text")) as HTMLTextAreaElement;
+    await user.click(screen.getByRole("button", { name: "Copy rules from" }));
+    const sources = await screen.findByRole("list", { name: "Seasons with saved rules" });
+    await user.click(within(sources).getByRole("button", { name: "Thursday Sealed" }));
+
+    await expectReadOnlyUntilCopied(user, editor, copy.release);
+  });
+
+  it("drops a held copy when another draft is loaded on the Create a Season form", async () => {
+    const copy = heldCopyRoute();
+    const fetchMock = rulesFetchMock({}, (method, path, body) => {
+      if (path === "/api/v1/seasons/defaults/create") {
+        return createSeasonDefaultsResponse();
+      }
+      if (path.startsWith("/api/v1/seasons/drafts")) {
+        return draftListResponse([seasonDetail(savedRules)]);
+      }
+      if (method === "PUT" && path === "/api/v1/seasons/season-1/settings") {
+        return seasonEnvelope(savedRules);
+      }
+      return copy.route(method, path, body);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/create-season");
+
+    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+    await waitFor(() => expect(savedDrafts.disabled).toBe(false));
+    await user.click(screen.getByRole("button", { name: "Copy rules from" }));
+    const sources = await screen.findByRole("list", { name: "Seasons with saved rules" });
+    await user.click(within(sources).getByRole("button", { name: "Thursday Sealed" }));
+    await waitFor(() => expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).readOnly).toBe(true));
+
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).value).toBe(oldRules);
+
+    copy.release();
+    await settle();
+
+    expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).value).toBe(oldRules);
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(await screen.findByText("Draft saved.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/settings",
+      expect.objectContaining({ method: "PUT" })
+    );
+    // The draft keeps its own rules, so nothing is sent to its rules endpoint.
+    expect(rulesWrites(fetchMock)).toHaveLength(0);
+  });
+
+  it("saves changed rules of a loaded draft along with its settings", async () => {
+    const fetchMock = createSeasonRulesFetchMock([seasonDetail(savedRules)]);
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/create-season");
+
+    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+    await waitFor(() => expect(savedDrafts.disabled).toBe(false));
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    const editor = screen.getByLabelText("Rules text") as HTMLTextAreaElement;
+    expect(editor.value).toBe(oldRules);
+
+    fireEvent.change(editor, { target: { value: "# Draft rules" } });
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/rules",
+        expect.objectContaining({ body: JSON.stringify({ rules_text: "# Draft rules" }), method: "PUT" })
+      );
+    });
+    expect(await screen.findByText("Draft saved.")).toBeTruthy();
+  });
+
+  it("keeps a loaded draft's rules in the editor when its settings save but its rules do not", async () => {
+    const fetchMock = createSeasonRulesFetchMock([seasonDetail(savedRules)], true);
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/create-season");
+
+    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+    await waitFor(() => expect(savedDrafts.disabled).toBe(false));
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    fireEvent.change(screen.getByLabelText("Rules text"), { target: { value: "# Draft rules" } });
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+
+    const message = await screen.findByText(
+      "Season settings were saved, but the rules could not be saved. Try again."
+    );
+    expect(message.className).toContain("is-danger");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/settings",
+      expect.objectContaining({ method: "PUT" })
+    );
+    expect(screen.queryByText("We could not save this draft.")).toBeNull();
+    expect(screen.queryByText("Draft saved.")).toBeNull();
+    expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).value).toBe("# Draft rules");
+    expect(screen.getByText("Editing draft: Friday Sealed")).toBeTruthy();
+  });
+});

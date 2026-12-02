@@ -53,6 +53,7 @@ export type NotificationType =
   | "invite_capacity_failed"
   | "invite_declined"
   | "season_invite"
+  | "season_rules_updated"
   | string;
 export type WeekDay =
   | "friday"
@@ -106,9 +107,10 @@ export interface SeasonSettingsPayload {
 
 export interface SeasonCreatePayload extends SeasonSettingsPayload {
   name: string;
+  rulesText?: string;
 }
 
-export interface SeasonDetail extends SeasonSettingsPayload {
+export interface SeasonDetail extends SeasonSettingsPayload, SeasonRulesState {
   id: string;
   name: string;
   status: SeasonStatus;
@@ -131,6 +133,25 @@ export interface SeasonDetail extends SeasonSettingsPayload {
   autoArchiveDueAt: string | null;
   // Where the pools' included basic lands come from when none of the season's sets has any.
   includedBasicLandFallbackSet: { code: string; name: string } | null;
+}
+
+// The latest saved rules; all null when the commissioner never saved any.
+export interface SeasonRulesState {
+  rulesText: string | null;
+  rulesUpdatedAt: string | null;
+  rulesUpdatedByName: string | null;
+}
+
+export interface SeasonRulesVersion {
+  id: string;
+  createdAt: string;
+  createdByName: string | null;
+}
+
+export interface SeasonRulesCopySource {
+  id: string;
+  name: string;
+  updatedAt: string;
 }
 
 export interface CommissionerSeasonFocusResponse {
@@ -600,7 +621,11 @@ export async function loadSeason(seasonId: string): Promise<SeasonDetail> {
 
 export async function createSeason(payload: SeasonCreatePayload): Promise<SeasonDetail> {
   const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons", "post">>("/seasons", {
-    body: createSeasonRequestBody(payload) satisfies ApiOperationRequestBody<"/api/v1/seasons", "post">,
+    body: {
+      ...createSeasonRequestBody(payload),
+      // Only a new season takes its rules here; a saved one saves them through saveSeasonRules.
+      ...(payload.rulesText?.trim() ? { rules_text: payload.rulesText } : {})
+    } satisfies ApiOperationRequestBody<"/api/v1/seasons", "post">,
     method: "POST"
   });
   return normalizeSeasonEnvelope(response);
@@ -626,6 +651,69 @@ export async function updateSeasonSettings(
     method: "PUT"
   });
   return normalizeSeasonEnvelope(response);
+}
+
+export async function saveSeasonRules(
+  seasonId: string,
+  rulesText: string
+): Promise<SeasonRulesState> {
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/rules", "put">>(
+    `/seasons/${encodeURIComponent(seasonId)}/rules`,
+    {
+      body: { rules_text: rulesText } satisfies ApiOperationRequestBody<
+        "/api/v1/seasons/{season_id}/rules",
+        "put"
+      >,
+      method: "PUT"
+    }
+  );
+  return normalizeSeasonRules(requireRecord(response, "Invalid season rules response."));
+}
+
+export async function listSeasonRulesVersions(seasonId: string): Promise<SeasonRulesVersion[]> {
+  const response = await apiFetch<
+    ApiOperationResponse<"/api/v1/seasons/{season_id}/rules/versions", "get">
+  >(`/seasons/${encodeURIComponent(seasonId)}/rules/versions`);
+  const body = requireRecord(response, "Invalid season rules versions response.");
+  return readArray(body, "items").map(normalizeSeasonRulesVersion);
+}
+
+export async function loadSeasonRulesVersionText(
+  seasonId: string,
+  versionId: string
+): Promise<string> {
+  const response = await apiFetch<
+    ApiOperationResponse<"/api/v1/seasons/{season_id}/rules/versions/{version_id}", "get">
+  >(`/seasons/${encodeURIComponent(seasonId)}/rules/versions/${encodeURIComponent(versionId)}`);
+  const body = requireRecord(response, "Invalid season rules version response.");
+  return readString(body, "rules_text", "Invalid season rules version response.");
+}
+
+// Seasons the signed-in commissioner (or admin) manages that have saved rules to copy.
+export async function listSeasonRulesCopySources(
+  excludeSeasonId?: string
+): Promise<SeasonRulesCopySource[]> {
+  const query = excludeSeasonId
+    ? `?${new URLSearchParams({ exclude_season_id: excludeSeasonId }).toString()}`
+    : "";
+  const response = await apiFetch<
+    ApiOperationResponse<"/api/v1/seasons/rules/copy-sources", "get">
+  >(`/seasons/rules/copy-sources${query}`);
+  const body = requireRecord(response, "Invalid season rules copy sources response.");
+  return readArray(body, "items").map((item) => {
+    const source = requireRecord(item, "Invalid season rules copy sources response.");
+    return {
+      id: readString(source, "id", "Invalid season rules copy sources response."),
+      name: readString(source, "name", "Invalid season rules copy sources response."),
+      updatedAt: readString(source, "updated_at", "Invalid season rules copy sources response.")
+    };
+  });
+}
+
+// A season's current rules text: the text of its newest version.
+export async function loadCurrentSeasonRulesText(seasonId: string): Promise<string> {
+  const [latest] = await listSeasonRulesVersions(seasonId);
+  return latest ? await loadSeasonRulesVersionText(seasonId, latest.id) : "";
 }
 
 export async function publishSeason(seasonId: string): Promise<SeasonDetail> {
@@ -1200,7 +1288,27 @@ function normalizeSeasonDetail(value: ApiSchema<"SeasonDetailResponse">): Season
         : {
             code: readString(fallbackSet, "code", "Invalid season response."),
             name: readString(fallbackSet, "name", "Invalid season response.")
-          }
+          },
+    ...normalizeSeasonRules(season)
+  };
+}
+
+function normalizeSeasonRules(value: ApiSchema<"SeasonRulesResponse">): SeasonRulesState {
+  return {
+    rulesText: readNullableString(value, "rules_text"),
+    rulesUpdatedAt: readNullableString(value, "rules_updated_at"),
+    rulesUpdatedByName: readNullableString(value, "rules_updated_by_name")
+  };
+}
+
+function normalizeSeasonRulesVersion(
+  value: ApiSchema<"SeasonRulesVersionResponse">
+): SeasonRulesVersion {
+  const version = requireRecord(value, "Invalid season rules version response.");
+  return {
+    id: readString(version, "id", "Invalid season rules version response."),
+    createdAt: readString(version, "created_at", "Invalid season rules version response."),
+    createdByName: readNullableString(version, "created_by_name")
   };
 }
 

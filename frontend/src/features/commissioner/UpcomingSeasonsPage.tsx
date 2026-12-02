@@ -4,12 +4,14 @@ import {
   ChevronRight,
   RotateCcw,
   Save,
+  ScrollText,
   Search,
   Shuffle,
   Trash2,
   Users
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
@@ -61,6 +63,7 @@ const INITIAL_PACK_OPTIONS = range(6, 10);
 const SEASON_PACK_OPTIONS = range(0, 15);
 
 export function UpcomingSeasonsPage() {
+  const navigate = useNavigate();
   const [seasons, setSeasons] = useState<SeasonDetail[]>([]);
   const [selectedSeasonId, setSelectedSeasonId] = useState("");
   const [expandedSeasonId, setExpandedSeasonId] = useState("");
@@ -578,6 +581,16 @@ export function UpcomingSeasonsPage() {
                       <h4 className="title is-6">Optional settings</h4>
                     </div>
                     <div className="psl-upcoming-edit-actions">
+                      <button
+                        className="button psl-vault-action-button"
+                        onClick={() =>
+                          navigate(`/commissioner/seasons/${encodeURIComponent(selectedSeason.id)}/rules`)
+                        }
+                        type="button"
+                      >
+                        <ScrollText aria-hidden="true" size={16} />
+                        <span>Edit rules</span>
+                      </button>
                       <button
                         className="button psl-vault-action-button psl-upcoming-cancel-season-button"
                         disabled={isCancelingSeason}

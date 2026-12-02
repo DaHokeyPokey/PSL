@@ -101,6 +101,7 @@ class NotificationType(StrEnum):
     MATCH_DISPUTE = "match_dispute"
     RESULT_REMINDER = "result_reminder"
     SYSTEM = "system"
+    SEASON_RULES_UPDATED = "season_rules_updated"
 
 
 class NotificationStatus(StrEnum):
@@ -312,6 +313,36 @@ class SeasonAdditionalSet(Base):
         nullable=False,
     )
     position: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+SEASON_RULES_MAX_LENGTH = 20_000
+
+
+class SeasonRulesVersion(Base):
+    """One saved copy of a season's rules; the newest is the current rules."""
+
+    __tablename__ = "season_rules_versions"
+    __table_args__ = (
+        Index("season_rules_versions_season_created_idx", "season_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    season_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("seasons.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    rules_text: Mapped[str] = mapped_column(String(SEASON_RULES_MAX_LENGTH), nullable=False)
+    created_by_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
 
 
 class SeasonParticipant(Base):
@@ -1445,6 +1476,8 @@ __all__ = [
     "SeasonPlayoffSeed",
     "SeasonResultSubmission",
     "SeasonResultSubmissionDeckCard",
+    "SEASON_RULES_MAX_LENGTH",
+    "SeasonRulesVersion",
     "SeasonSchedule",
     "SeasonScheduleKind",
     "SeasonScheduleParticipant",
