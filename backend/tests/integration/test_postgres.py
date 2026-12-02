@@ -6063,6 +6063,108 @@ def test_a_season_deck_save_waits_for_a_pool_save_and_reads_its_ownership_in_pos
     assert result.has_ownership_warnings
 
 
+@pytest.mark.usefixtures("postgres_engine")
+@pytest.mark.parametrize(
+    ("picks_before", "saved", "pool_after"),
+    [
+        # Week 1 is empty and both saves send A and B: the player gets one of each.
+        ((), ("a", "b"), {"a": 1, "b": 1}),
+        # Week 1 holds A, the pool 2 of it, and both saves remove it: one copy leaves.
+        (("a",), (), {"a": 1}),
+    ],
+    ids=["same-adds", "same-removal"],
+)
+def test_two_overlapping_weekly_add_saves_of_the_same_list_apply_it_once_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+    picks_before: tuple[str, ...],
+    saved: tuple[str, ...],
+    pool_after: dict[str, int],
+) -> None:
+    # The second save must wait for the first before reading the week's saved picks, or it
+    # diffs against the same old picks and records the change again (#405).
+    sessionmaker = db_session.get_sessionmaker()
+    first_save_recorded, release = asyncio.Event(), asyncio.Event()
+    fit_owner_season_decks_to_pool = vault_services._fit_owner_season_decks_to_pool
+
+    async def hold_the_first_save(*args: Any, **kwargs: Any) -> Any:
+        # A save calls this after recording its picks and before its commit.
+        if not first_save_recorded.is_set():
+            first_save_recorded.set()
+            await release.wait()
+        return await fit_owner_season_decks_to_pool(*args, **kwargs)
+
+    monkeypatch.setattr(vault_services, "_fit_owner_season_decks_to_pool", hold_the_first_save)
+
+    async def race() -> tuple[dict[str, UUID], dict[UUID, int], dict[UUID, tuple[int, int]]]:
+        world = await _seed_sandbox_week(sessionmaker)
+        cards = dict(zip(("a", "b"), await _seed_vault_floor_printings(sessionmaker, 2)))
+        async with sessionmaker.begin() as session:
+            season = cast(Season, await session.get(Season, world.season_id))
+            season.selected_set_id = cast(
+                CardPrinting, await session.get(CardPrinting, cards["a"])
+            ).set_id
+            for name in picks_before:
+                # One copy is this week's pick; the other came from outside this Weekly Add.
+                session.add(
+                    _pool_entry(world.season_id, world.one_id, cards[name], CardFinish.NONFOIL, 2)
+                )
+                session.add(_vault_entry(world.one_id, cards[name], 0, 2))
+                session.add(
+                    SeasonCardPoolWeeklyIntakeEntry(
+                        id=uuid4(),
+                        season_id=world.season_id,
+                        user_id=world.one_id,
+                        week_number=1,
+                        card_printing_id=cards[name],
+                        finish=CardFinish.NONFOIL,
+                        quantity_delta=1,
+                        entry_type="player_add",
+                        created_by_user_id=world.one_id,
+                        created_at=world.now,
+                    )
+                )
+
+        async def save() -> None:
+            async with sessionmaker() as session:
+                await vault_services.upsert_weekly_submission(
+                    session,
+                    season_id=world.season_id,
+                    actor_user_id=world.one_id,
+                    week_number=1,
+                    items=[
+                        {"card_printing_id": cards[name], "finish": CardFinish.NONFOIL, "quantity": 1}
+                        for name in saved
+                    ],
+                    now=world.now,
+                )
+
+        first = asyncio.create_task(save())
+        try:
+            await asyncio.wait_for(first_save_recorded.wait(), timeout=30)
+            second = asyncio.create_task(save())
+            await _wait_for_a_blocked_connection(sessionmaker)
+        finally:
+            # Ends the first save even when the second never waits, so no lock outlives the test.
+            release.set()
+            await first
+        await second
+        async with sessionmaker() as session:
+            rows = await session.execute(
+                select(SeasonCardPoolEntry.card_printing_id, SeasonCardPoolEntry.quantity).where(
+                    SeasonCardPoolEntry.season_id == world.season_id,
+                    SeasonCardPoolEntry.user_id == world.one_id,
+                )
+            )
+            pool = {card_id: quantity for card_id, quantity in rows}
+        return cards, pool, await _vault_quantities(sessionmaker, world.one_id)
+
+    cards, pool, vault = integration_loop.run_until_complete(race())
+
+    assert pool == {cards[name]: quantity for name, quantity in pool_after.items()}
+    assert vault == {cards[name]: (0, quantity) for name, quantity in pool_after.items()}
+
+
 _EMPTY_POOL_ROWS_REVISION = "20261201_0033"
 
 

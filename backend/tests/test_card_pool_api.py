@@ -897,6 +897,52 @@ def test_upsert_weekly_submission_rejects_player_edit_after_week_end() -> None:
     assert db.rollback_count == 1
 
 
+def test_upsert_weekly_submission_locks_owner_intake_before_reading_saved_picks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Two saves at once must not both diff against the same saved picks, even when only one
+    # card changes (#405). The save stops at the read, so only the order before it counts.
+    actor = _user()
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id)
+    participant = _participant(season_id=season.id, user_id=actor.id)
+    card = _card_record(set_record.id)
+    db = FakeCardPoolSession(execute_results=[[season], [participant]])
+    calls: list[str] = []
+
+    async def lock_owner_intake(*args: object, **kwargs: object) -> None:
+        calls.append("lock owner intake")
+
+    async def read_saved_picks(*args: object, **kwargs: object) -> None:
+        calls.append("read saved picks")
+        raise RuntimeError("stop after the read")
+
+    monkeypatch.setattr(card_pool_services, "_lock_owner_intake", lock_owner_intake)
+    monkeypatch.setattr(card_pool_services, "_load_weekly_submission_quantities", read_saved_picks)
+
+    with pytest.raises(RuntimeError, match="stop after the read"):
+        asyncio.run(
+            card_pool_services.upsert_weekly_submission(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_global_roles=(),
+                week_number=1,
+                items=[
+                    {
+                        "card_printing_id": card.id,
+                        "finish": CardFinish.NONFOIL,
+                        "quantity": 1,
+                    }
+                ],
+                now=datetime(2026, 6, 2, 12, 0, tzinfo=UTC),
+            )
+        )
+
+    assert calls == ["lock owner intake", "read saved picks"]
+    assert db.rollback_count == 1
+
+
 def test_weekly_intake_window_closes_at_new_york_midnight() -> None:
     season = _season(_set_record().id, uuid.uuid4())
 
