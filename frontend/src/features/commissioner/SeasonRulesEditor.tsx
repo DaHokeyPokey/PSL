@@ -1,5 +1,5 @@
 import { Copy } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   listSeasonRulesCopySources,
@@ -32,6 +32,19 @@ export function SeasonRulesEditor({
   const [pendingCopy, setPendingCopy] = useState<SeasonRulesCopySource | null>(null);
   const [isCopying, setIsCopying] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
+  const latestValueRef = useRef(value);
+  const isMountedRef = useRef(false);
+
+  useEffect(() => {
+    latestValueRef.current = value;
+  });
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   async function toggleCopySources() {
     if (copySources !== null) {
@@ -55,16 +68,28 @@ export function SeasonRulesEditor({
   }
 
   async function copyRules(source: SeasonRulesCopySource) {
+    const valueAtStart = value;
     setPendingCopy(null);
     setIsCopying(true);
     setCopyError(null);
     try {
-      onChange(await loadCurrentSeasonRulesText(source.id));
+      const copiedText = await loadCurrentSeasonRulesText(source.id);
+      if (!isMountedRef.current) {
+        return;
+      }
+      // Anything that changed the text meanwhile (a restore, another draft) wins over the copy.
+      if (latestValueRef.current === valueAtStart) {
+        onChange(copiedText);
+      }
       setCopySources(null);
     } catch (caught) {
-      setCopyError(safeSeasonError(caught, "We could not copy those rules."));
+      if (isMountedRef.current) {
+        setCopyError(safeSeasonError(caught, "We could not copy those rules."));
+      }
     } finally {
-      setIsCopying(false);
+      if (isMountedRef.current) {
+        setIsCopying(false);
+      }
     }
   }
 

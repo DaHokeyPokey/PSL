@@ -1,5 +1,5 @@
 import { Save } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   listSeasonRulesVersions,
@@ -31,6 +31,8 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  // Only the newest history refresh may set the list; an older one can answer last.
+  const historyRequestRef = useRef(0);
   const isArchived = season?.status === "archived";
   const isUnchanged = rulesText === (savedRules?.rulesText ?? "");
 
@@ -70,11 +72,18 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
       setIsSaving(false);
     }
     // Separate from the save: a failed refresh doesn't mean the rules weren't saved.
+    historyRequestRef.current += 1;
+    const historyRequest = historyRequestRef.current;
     try {
-      setVersions(await listSeasonRulesVersions(seasonId));
-      setHistoryError(null);
+      const refreshedVersions = await listSeasonRulesVersions(seasonId);
+      if (historyRequest === historyRequestRef.current) {
+        setVersions(refreshedVersions);
+        setHistoryError(null);
+      }
     } catch {
-      setHistoryError("Version history could not be refreshed.");
+      if (historyRequest === historyRequestRef.current) {
+        setHistoryError("Version history could not be refreshed.");
+      }
     }
   }
 

@@ -3274,6 +3274,20 @@ describe("Commissioner season rules", () => {
     return { release: () => release(), route };
   }
 
+  // A response the test sends when it calls release().
+  function heldResponse(response: () => Response) {
+    let release!: () => void;
+    const promise = new Promise<Response>((resolve) => {
+      release = () => resolve(response());
+    });
+    return { promise, release };
+  }
+
+  // Lets the released responses reach the page.
+  async function settle() {
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  }
+
   async function expectReadOnlyUntilCopied(
     user: ReturnType<typeof userEvent.setup>,
     editor: HTMLTextAreaElement,
@@ -3493,6 +3507,79 @@ describe("Commissioner season rules", () => {
     expect(versionListLoads).toBe(2);
   });
 
+  it("keeps a restored version when a held copy completes afterwards", async () => {
+    const copy = heldCopyRoute();
+    globalThis.fetch = rulesFetchMock({}, (method, path, body) =>
+      path === "/api/v1/seasons/season-1/rules/versions/version-1"
+        ? jsonResponse(rulesVersion("version-1", "2026-11-20T15:30:00Z", "Admin Helper", "# First rules"))
+        : copy.route(method, path, body)
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    const editor = await openRulesEditor();
+    await user.click(screen.getByRole("button", { name: "Copy rules from" }));
+    const sources = await screen.findByRole("list", { name: "Seasons with saved rules" });
+    await user.click(within(sources).getByRole("button", { name: "Thursday Sealed" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Replace" }));
+    await waitFor(() => expect(editor.readOnly).toBe(true));
+
+    const history = screen.getByRole("region", { name: "Version history" });
+    await user.click(within(within(history).getAllByRole("listitem")[1]).getByRole("button", { name: "View" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Restore" }));
+    expect(editor.value).toBe("# First rules");
+
+    copy.release();
+    await settle();
+
+    expect(editor.value).toBe("# First rules");
+    expect(editor.readOnly).toBe(false);
+  });
+
+  it("keeps the newest version history when an older refresh answers last", async () => {
+    const versionList = (count: number) =>
+      jsonResponse({
+        items: Array.from({ length: count }, (_, index) =>
+          rulesVersion(`version-${count - index}`, "2026-11-30T18:00:00Z", "Commissioner")
+        )
+      });
+    const historyAfterA = heldResponse(() => versionList(3));
+    const historyAfterB = heldResponse(() => versionList(4));
+    const heldHistories = [historyAfterA.promise, historyAfterB.promise];
+    let versionListLoads = 0;
+    globalThis.fetch = rulesFetchMock({}, (method, path, body) => {
+      if (method === "PUT" && path === "/api/v1/seasons/season-1/rules") {
+        return jsonResponse({
+          rules_text: (body as { rules_text: string }).rules_text,
+          rules_updated_at: "2026-12-01T17:00:00Z",
+          rules_updated_by_name: "Commissioner"
+        });
+      }
+      if (path === "/api/v1/seasons/season-1/rules/versions") {
+        versionListLoads += 1;
+        // The first load is the page's own; the next two follow saves A and B.
+        return versionListLoads === 1 ? undefined : heldHistories[versionListLoads - 2];
+      }
+      return undefined;
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    const editor = await openRulesEditor();
+    const history = screen.getByRole("region", { name: "Version history" });
+    expect(within(history).getAllByRole("listitem")).toHaveLength(2);
+    for (const rulesText of ["# A", "# B"]) {
+      fireEvent.change(editor, { target: { value: rulesText } });
+      await user.click(screen.getByRole("button", { name: "Save rules" }));
+      await waitFor(() => expect(versionListLoads).toBe(rulesText === "# A" ? 2 : 3));
+    }
+
+    historyAfterB.release();
+    await waitFor(() => expect(within(history).getAllByRole("listitem")).toHaveLength(4));
+    historyAfterA.release();
+    await settle();
+
+    expect(within(history).getAllByRole("listitem")).toHaveLength(4);
+  });
+
   it("shows an archived season's rules read-only", async () => {
     globalThis.fetch = rulesFetchMock({ lifecycle_phase: "archived", status: "archived" }) as unknown as typeof fetch;
 
@@ -3589,6 +3676,50 @@ describe("Commissioner season rules", () => {
     await user.click(within(sources).getByRole("button", { name: "Thursday Sealed" }));
 
     await expectReadOnlyUntilCopied(user, editor, copy.release);
+  });
+
+  it("drops a held copy when another draft is loaded on the Create a Season form", async () => {
+    const copy = heldCopyRoute();
+    const fetchMock = rulesFetchMock({}, (method, path, body) => {
+      if (path === "/api/v1/seasons/defaults/create") {
+        return createSeasonDefaultsResponse();
+      }
+      if (path.startsWith("/api/v1/seasons/drafts")) {
+        return draftListResponse([seasonDetail(savedRules)]);
+      }
+      if (method === "PUT" && path === "/api/v1/seasons/season-1/settings") {
+        return seasonEnvelope(savedRules);
+      }
+      return copy.route(method, path, body);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/create-season");
+
+    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+    await waitFor(() => expect(savedDrafts.disabled).toBe(false));
+    await user.click(screen.getByRole("button", { name: "Copy rules from" }));
+    const sources = await screen.findByRole("list", { name: "Seasons with saved rules" });
+    await user.click(within(sources).getByRole("button", { name: "Thursday Sealed" }));
+    await waitFor(() => expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).readOnly).toBe(true));
+
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).value).toBe(oldRules);
+
+    copy.release();
+    await settle();
+
+    expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).value).toBe(oldRules);
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(await screen.findByText("Draft saved.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/settings",
+      expect.objectContaining({ method: "PUT" })
+    );
+    // The draft keeps its own rules, so nothing is sent to its rules endpoint.
+    expect(rulesWrites(fetchMock)).toHaveLength(0);
   });
 
   it("saves changed rules of a loaded draft along with its settings", async () => {

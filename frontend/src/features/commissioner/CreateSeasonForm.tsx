@@ -821,6 +821,8 @@ export function CreateSeasonForm() {
               <legend>Rules</legend>
               <SeasonRulesEditor
                 excludeSeasonId={activeDraftId ?? undefined}
+                // A new mount per draft, so a copy still loading for the last one is dropped.
+                key={activeDraftId ?? "new"}
                 onChange={(value) => updateField("rulesText", value)}
                 value={form.rulesText}
               />
