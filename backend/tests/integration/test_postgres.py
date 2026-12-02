@@ -2303,6 +2303,90 @@ def test_generated_playoff_bracket_plays_to_final_placements_in_postgres(
     integration_loop.run_until_complete(play_playoffs())
 
 
+@pytest.mark.usefixtures("postgres_engine")
+@pytest.mark.parametrize(
+    "new_seed_ranks",
+    [(2, 1, 3, 4), (3, 1, 2, 4)],
+    ids=["swap-seeds-1-and-2", "rotate-seeds-1-2-3"],
+)
+def test_saving_a_new_draft_playoff_seed_order_reseeds_the_draft_matches_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    new_seed_ranks: tuple[int, ...],
+) -> None:
+    # Rows use unique ids and the schema is dropped at module teardown, so there is no cleanup.
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def reseed() -> None:
+        commissioner_id, player_ids, season_id = await _insert_ranked_season(
+            sessionmaker,
+            player_count=4,
+        )
+        async with sessionmaker() as session:
+            generated = await playoff_services.generate_playoff_bracket(
+                session,
+                season_id=season_id,
+                actor_user_id=commissioner_id,
+                actor_global_roles=(),
+            )
+        # Each player's regular-season rank, listed in the new seed order.
+        new_order = tuple(player_ids[rank - 1] for rank in new_seed_ranks)
+        async with sessionmaker() as session:
+            await playoff_services.adjust_draft_playoff_seeds(
+                session,
+                season_id=season_id,
+                seed_user_ids=new_order,
+                actor_user_id=commissioner_id,
+                actor_global_roles=(),
+            )
+
+        async with sessionmaker() as session:
+            seeds = (
+                (
+                    await session.execute(
+                        select(SeasonPlayoffSeed).where(
+                            SeasonPlayoffSeed.bracket_id == generated.bracket.id
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert {seed.user_id: seed.seed_number for seed in seeds} == {
+                user_id: seed_number for seed_number, user_id in enumerate(new_order, start=1)
+            }
+            # A four-player draft opens with seed 1 against seed 4 and seed 2 against seed 3.
+            semifinals = {(new_order[0], new_order[3]), (new_order[1], new_order[2])}
+            playoff_matches = (
+                (
+                    await session.execute(
+                        select(SeasonPlayoffMatch).where(
+                            SeasonPlayoffMatch.bracket_id == generated.bracket.id,
+                            SeasonPlayoffMatch.round_number == 1,
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert {
+                (match.player_one_user_id, match.player_two_user_id) for match in playoff_matches
+            } == semifinals
+            season_matches = (
+                (
+                    await session.execute(
+                        select(SeasonMatch).where(SeasonMatch.schedule_id == generated.schedule.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert {
+                (match.player_one_user_id, match.player_two_user_id) for match in season_matches
+            } == semifinals
+
+    integration_loop.run_until_complete(reseed())
+
+
 async def _insert_reserved_season(
     sessionmaker: Any,
     *,

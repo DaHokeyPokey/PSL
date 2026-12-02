@@ -1110,6 +1110,11 @@ async def adjust_draft_playoff_seeds(
         seed_by_user = {seed.user_id: seed for seed in seeds}
         if set(seed_user_ids) != set(seed_by_user):
             raise PlayoffValidationError(("playoff_seed_order_invalid",))
+        # The (bracket, seed) unique check runs per row, so a reorder first moves every seed
+        # above the bracket's range (seed numbers must stay positive).
+        for seed in seeds:
+            seed.seed_number += bracket.size
+        await db.flush()
         for seed_number, user_id in enumerate(seed_user_ids, start=1):
             seed_by_user[user_id].seed_number = seed_number
 
