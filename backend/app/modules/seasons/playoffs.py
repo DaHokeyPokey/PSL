@@ -638,6 +638,13 @@ def _sync_season_match_from_playoff_match(
         return
     if playoff_match.player_one_user_id is None or playoff_match.player_two_user_id is None:
         return
+    # A new pairing never agreed to the old one's time; a side swap keeps it.
+    if {playoff_match.player_one_user_id, playoff_match.player_two_user_id} != {
+        season_match.player_one_user_id,
+        season_match.player_two_user_id,
+    }:
+        season_match.agreed_match_time_at = None
+        season_match.agreed_match_time_set_by_user_id = None
     season_match.player_one_participant_id = playoff_match.player_one_participant_id
     season_match.player_two_participant_id = playoff_match.player_two_participant_id
     season_match.player_one_user_id = playoff_match.player_one_user_id

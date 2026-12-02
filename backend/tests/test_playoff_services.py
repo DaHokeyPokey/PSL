@@ -38,6 +38,7 @@ from app.modules.seasons.playoffs import (
     PlayoffValidationError,
     _planned_matches,
     _PlannedMatch,
+    _sync_season_match_from_playoff_match,
     adjust_draft_playoff_seeds,
     advance_playoff_match_result,
     finalize_playoff_bracket,
@@ -677,6 +678,9 @@ def test_adjust_draft_playoff_seeds_updates_slots_schedule_matches_and_audits() 
         player_two_participant_id=participants[3].id,
         player_one_user_id=users[0].id,
         player_two_user_id=users[3].id,
+        # Agreed by the old pairing before the bracket was reopened.
+        agreed_match_time_at=datetime(2099, 9, 8, 23, 0, tzinfo=UTC),
+        agreed_match_time_set_by_user_id=users[3].id,
     )
     semifinal_two_match = SeasonMatch(
         id=uuid.uuid4(),
@@ -761,9 +765,63 @@ def test_adjust_draft_playoff_seeds_updates_slots_schedule_matches_and_audits() 
     assert schedule_participants[1].display_order == 1
     assert schedule_participants[0].display_order == 2
     assert result.season_matches == (semifinal_one_match, semifinal_two_match)
+    # The new pairing never agreed to the old pairing's time.
+    assert semifinal_one_match.agreed_match_time_at is None
+    assert semifinal_one_match.agreed_match_time_set_by_user_id is None
+    response_match = PlayoffBracketResponse.from_result(result).matches[0]
+    assert response_match.agreed_match_time_at is None
+    assert response_match.agreed_match_time_set_by_user_id is None
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [audit.action for audit in audit_logs] == ["season.playoff_adjust"]
     assert db.commit_count == 1
+
+
+@pytest.mark.parametrize(
+    ("new_pairing", "keeps_agreed_time"),
+    [(("a", "c"), False), (("a", "d"), True), (("d", "a"), True)],
+    ids=["new-opponent", "same-pairing", "sides-swapped"],
+)
+def test_reseeding_keeps_an_agreed_time_only_for_the_same_pairing(
+    new_pairing: tuple[str, str],
+    keeps_agreed_time: bool,
+) -> None:
+    user_ids = {name: uuid.uuid4() for name in "acd"}
+    agreed_at = datetime(2099, 9, 8, 23, 0, tzinfo=UTC)
+    season_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=uuid.uuid4(),
+        schedule_id=uuid.uuid4(),
+        round_id=uuid.uuid4(),
+        is_bye=False,
+        player_one_user_id=user_ids["a"],
+        player_two_user_id=user_ids["d"],
+        agreed_match_time_at=agreed_at,
+        agreed_match_time_set_by_user_id=user_ids["d"],
+    )
+    playoff_match = SeasonPlayoffMatch(
+        id=uuid.uuid4(),
+        bracket_id=uuid.uuid4(),
+        schedule_id=season_match.schedule_id,
+        round_number=1,
+        match_number=1,
+        label="Semifinal 1",
+        bracket_stage="championship",
+        match_id=season_match.id,
+        player_one_user_id=user_ids[new_pairing[0]],
+        player_two_user_id=user_ids[new_pairing[1]],
+    )
+
+    _sync_season_match_from_playoff_match(
+        playoff_match,
+        season_match_by_id={season_match.id: season_match},
+    )
+
+    assert season_match.player_one_user_id == user_ids[new_pairing[0]]
+    assert season_match.player_two_user_id == user_ids[new_pairing[1]]
+    assert season_match.agreed_match_time_at == (agreed_at if keeps_agreed_time else None)
+    assert season_match.agreed_match_time_set_by_user_id == (
+        user_ids["d"] if keeps_agreed_time else None
+    )
 
 
 def test_advancing_playoff_result_fills_winner_and_loser_destinations() -> None:
