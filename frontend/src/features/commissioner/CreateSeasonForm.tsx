@@ -15,12 +15,14 @@ import {
   listCommissionerDraftSeasons,
   loadCreateSeasonDefaults,
   publishSeason,
+  saveSeasonRules,
   updateSeasonDraft
 } from "../../api/seasons";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { playoffFormatSummary } from "../playoffs/playoffFormat";
 import { safeSeasonError } from "../seasons/seasonErrors";
+import { SeasonRulesEditor } from "./SeasonRulesEditor";
 
 interface CreateSeasonFormState {
   name: string;
@@ -44,6 +46,7 @@ interface CreateSeasonFormState {
   playoffStartDate: string;
   playoffEndDate: string;
   playoffSlots: string;
+  rulesText: string;
 }
 
 const DEFAULT_FORM: CreateSeasonFormState = {
@@ -67,7 +70,8 @@ const DEFAULT_FORM: CreateSeasonFormState = {
   maxCopiesPerCard: "",
   playoffStartDate: "",
   playoffEndDate: "",
-  playoffSlots: "4"
+  playoffSlots: "4",
+  rulesText: ""
 };
 const PLAYOFF_DATE_ORDER_ERROR = "Playoff start date must be after regular season end date.";
 const DATE_INPUT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -295,11 +299,24 @@ export function CreateSeasonForm() {
     setExpandedSecondarySetGroups([]);
   }
 
-  async function persistDraft() {
+  // Null when the draft's settings saved but its rules did not; the form keeps its edits for a retry.
+  async function persistDraft(): Promise<SeasonDetail | null> {
     const payload = toPayload(form);
-    return activeDraftId === null
-      ? await createSeason(payload)
-      : await updateSeasonDraft(activeDraftId, payload);
+    if (activeDraftId === null) {
+      return await createSeason(payload);
+    }
+    const savedSeason = await updateSeasonDraft(activeDraftId, payload);
+    // A saved draft's rules have their own endpoint, which keeps every version.
+    if (form.rulesText === (savedSeason.rulesText ?? "")) {
+      return savedSeason;
+    }
+    try {
+      return { ...savedSeason, ...(await saveSeasonRules(activeDraftId, form.rulesText)) };
+    } catch {
+      setDrafts((current) => upsertDraft(current, savedSeason));
+      setError("Season settings were saved, but the rules could not be saved. Try again.");
+      return null;
+    }
   }
 
   function handleReloadDraft(draft: SeasonDetail) {
@@ -456,6 +473,9 @@ export function CreateSeasonForm() {
     setIsSaving(true);
     try {
       const savedSeason = await persistDraft();
+      if (savedSeason === null) {
+        return;
+      }
       setDrafts((current) => upsertDraft(current, savedSeason));
       resetFormState();
       setSuccess("Draft saved.");
@@ -484,6 +504,9 @@ export function CreateSeasonForm() {
     setIsPublishing(true);
     try {
       const savedSeason = await persistDraft();
+      if (savedSeason === null) {
+        return;
+      }
       setDrafts((current) => upsertDraft(current, savedSeason));
       setActiveDraftId(savedSeason.id);
       setActiveDraftName(savedSeason.name);
@@ -792,6 +815,15 @@ export function CreateSeasonForm() {
                   <p>{playoffFormatSummary(numberField(form.participantLimit, 8))}</p>
                 </div>
               </div>
+            </fieldset>
+
+            <fieldset className="psl-create-season-stage">
+              <legend>Rules</legend>
+              <SeasonRulesEditor
+                excludeSeasonId={activeDraftId ?? undefined}
+                onChange={(value) => updateField("rulesText", value)}
+                value={form.rulesText}
+              />
             </fieldset>
           </div>
         </div>
@@ -1213,7 +1245,8 @@ function formFromSeason(season: SeasonDetail): CreateSeasonFormState {
     maxCopiesPerCard: season.maxCopiesPerCard === null ? "" : String(season.maxCopiesPerCard),
     playoffStartDate: season.playoffStartDate ?? "",
     playoffEndDate: season.playoffEndDate ?? "",
-    playoffSlots: String(season.playoffSlots)
+    playoffSlots: String(season.playoffSlots),
+    rulesText: season.rulesText ?? ""
   };
 }
 
@@ -1239,7 +1272,8 @@ function toPayload(form: CreateSeasonFormState): SeasonCreatePayload {
       form.secondarySelectedSetIds.length > 0
         ? numberField(form.secondarySeasonPackCount, 0, 0)
         : 0,
-    maxCopiesPerCard: form.maxCopiesPerCard.trim() ? numberField(form.maxCopiesPerCard, 1) : null
+    maxCopiesPerCard: form.maxCopiesPerCard.trim() ? numberField(form.maxCopiesPerCard, 1) : null,
+    rulesText: form.rulesText
   };
 }
 

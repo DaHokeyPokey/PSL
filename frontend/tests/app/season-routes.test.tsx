@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { useEffect } from "react";
-import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
+import { MemoryRouter, useLocation, useNavigate, useNavigationType, type NavigationType } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -845,7 +845,7 @@ function inviteEnvelope(status = "pending"): unknown {
   };
 }
 
-function renderAt(path: string, onPathChange?: (path: string) => void) {
+function renderAt(path: string, onPathChange?: PathChangeHandler) {
   const initialEntries = [path];
   return render(
     <MemoryRouter initialEntries={initialEntries}>
@@ -855,12 +855,15 @@ function renderAt(path: string, onPathChange?: (path: string) => void) {
   );
 }
 
-function PathRecorder({ onPathChange }: { onPathChange: (path: string) => void }) {
+type PathChangeHandler = (path: string, navigationType: NavigationType) => void;
+
+function PathRecorder({ onPathChange }: { onPathChange: PathChangeHandler }) {
   const location = useLocation();
+  const navigationType = useNavigationType();
 
   useEffect(() => {
-    onPathChange(`${location.pathname}${location.search}${location.hash}`);
-  }, [location.hash, location.pathname, location.search, onPathChange]);
+    onPathChange(`${location.pathname}${location.search}${location.hash}`, navigationType);
+  }, [location.hash, location.pathname, location.search, navigationType, onPathChange]);
 
   return null;
 }
@@ -2780,8 +2783,9 @@ describe("season page player card pool pop-up", () => {
 
   function renderSeasonPage(
     poolFor: (ownerId: string) => Promise<Response> = defaultPool,
-    onPathChange?: (path: string) => void,
-    season: unknown = seasonEnvelope("member", "scheduled")
+    onPathChange?: PathChangeHandler,
+    season: unknown = seasonEnvelope("member", "scheduled"),
+    path = "/seasons/season-1"
   ) {
     const responseFor = (url: string): unknown => {
       if (url.includes("/standings")) {
@@ -2809,7 +2813,7 @@ describe("season page player card pool pop-up", () => {
         return poolOwner ? poolFor(poolOwner) : Promise.resolve().then(() => jsonResponse(responseFor(url)));
       });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
-    renderAt("/seasons/season-1", onPathChange);
+    renderAt(path, onPathChange);
     return fetchMock;
   }
 
@@ -3024,6 +3028,107 @@ describe("season page player card pool pop-up", () => {
     await user.click(await screen.findByRole("button", { name: "Season rules" }));
 
     expect(within(screen.getByRole("dialog")).getByText("Basic lands from Core Set 2021 (M21)")).toBeTruthy();
+  });
+
+  function seasonWithRules(rules: Record<string, unknown>): unknown {
+    const { season } = seasonEnvelope("member", "scheduled") as { season: Record<string, unknown> };
+    return { season: { ...season, ...rules } };
+  }
+
+  it("shows the saved rules with headings, bullets and bold, then the configured settings", async () => {
+    const user = userEvent.setup();
+    renderSeasonPage(
+      defaultPool,
+      undefined,
+      seasonWithRules({
+        rules_text:
+          "# League Rules\n\nPlay **fair** and have fun.\nBring sleeves.\n\n## Decks\n- Forty cards\n- **No** proxies",
+        rules_updated_at: "2026-11-30T18:00:00Z",
+        rules_updated_by_name: "Commander"
+      })
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Season rules" }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("heading", { level: 3, name: "League Rules" })).toBeTruthy();
+    expect(within(dialog).getByRole("heading", { level: 4, name: "Decks" })).toBeTruthy();
+    expect(within(dialog).getByText("fair").tagName).toBe("STRONG");
+    const [bullets] = within(dialog).getAllByRole("list");
+    expect(within(bullets).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Forty cards",
+      "No proxies"
+    ]);
+    expect(within(bullets).getByText("No").tagName).toBe("STRONG");
+    expect(within(dialog).getByText("Last updated Nov 30, 2026 by Commander")).toBeTruthy();
+    expect(within(dialog).queryByText(/^Welcome to the Progressive Sealed League Season 4/)).toBeNull();
+    const text = dialog.textContent ?? "";
+    expect(text.indexOf("Bring sleeves.")).toBeLessThan(text.indexOf("Configured season settings:"));
+    expect(within(dialog).getByText("Deck minimum: 40 cards")).toBeTruthy();
+  });
+
+  it("shows HTML in the saved rules as plain text", async () => {
+    const user = userEvent.setup();
+    renderSeasonPage(
+      defaultPool,
+      undefined,
+      seasonWithRules({
+        rules_text: '<script>alert("x")</script> <b>loud</b>',
+        rules_updated_at: "2026-11-30T18:00:00Z",
+        rules_updated_by_name: "Commander"
+      })
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Season rules" }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText('<script>alert("x")</script> <b>loud</b>')).toBeTruthy();
+    expect(dialog.querySelector("script")).toBeNull();
+    expect(dialog.querySelector("b")).toBeNull();
+  });
+
+  it("keeps the Season 4 rules and no Last updated line while the saved rules are blank", async () => {
+    const user = userEvent.setup();
+    renderSeasonPage(
+      defaultPool,
+      undefined,
+      seasonWithRules({
+        rules_text: "  \n",
+        rules_updated_at: "2026-11-30T18:00:00Z",
+        rules_updated_by_name: "Commander"
+      })
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Season rules" }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/^Welcome to the Progressive Sealed League Season 4/)).toBeTruthy();
+    expect(within(dialog).queryByText(/^Last updated/)).toBeNull();
+  });
+
+  it("opens the season rules pop-up from the rules=open link", async () => {
+    renderSeasonPage(defaultPool, undefined, seasonEnvelope("member", "scheduled"), "/seasons/season-1?rules=open");
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: "Season rules" })).toBeTruthy();
+  });
+
+  it("drops rules=open from the location when the pop-up closes, keeping the other params", async () => {
+    const user = userEvent.setup();
+    const paths: string[] = [];
+    renderSeasonPage(
+      defaultPool,
+      (path, navigationType) => paths.push(`${navigationType} ${path}`),
+      seasonEnvelope("member", "scheduled"),
+      "/seasons/season-1?tab=info&rules=open"
+    );
+    await screen.findByRole("dialog");
+
+    await user.click(screen.getAllByRole("button", { name: "Close season rules" })[0]);
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // REPLACE: closing adds no history entry that Back would reopen the pop-up from.
+    await waitFor(() => expect(paths.at(-1)).toBe("REPLACE /seasons/season-1?tab=info"));
   });
 
   it("searches, filters, sorts, resizes and pages the pool in the browser", async () => {

@@ -276,6 +276,7 @@ def test_publish_sets_scheduled_status_with_complete_dates() -> None:
             [],
             [],
             [],
+            [],
         ]
     )
 
@@ -319,6 +320,7 @@ def test_publish_allows_historical_import_without_committing() -> None:
             [set_record],
             [],
             [participant],
+            [],
             [],
             [],
             [],
@@ -734,6 +736,7 @@ def test_archive_marks_completed_season_and_records_snapshot_hook_metadata() -> 
             [],
             [],
             [],
+            [],
         ]
     )
 
@@ -925,8 +928,9 @@ def _schedule(
 
 def _save_queue(season: Season) -> list[list[object]]:
     commissioner = _participant(season.id, season.created_by_user_id)
-    # Season, commissioner, additional sets, members, invites, window conflicts, set delete.
-    return [[season], [commissioner], [], [commissioner], [], [], []]
+    # Season, commissioner, additional sets, members, invites, window conflicts, set delete,
+    # current rules.
+    return [[season], [commissioner], [], [commissioner], [], [], [], []]
 
 
 def _dates_session(

@@ -67,6 +67,13 @@ from app.modules.seasons.schemas import (
     SeasonInviteTokenRequest,
     SeasonListResponse,
     SeasonParticipantsResponse,
+    SeasonRulesCopySourceResponse,
+    SeasonRulesCopySourcesResponse,
+    SeasonRulesResponse,
+    SeasonRulesUpdateRequest,
+    SeasonRulesVersionDetailResponse,
+    SeasonRulesVersionResponse,
+    SeasonRulesVersionsResponse,
     SeasonUpdateRequest,
     StandingsResponse,
 )
@@ -171,6 +178,7 @@ async def create_season(
             max_copies_per_card=payload.max_copies_per_card,
             week_start_day=payload.week_start_day,
             business_timezone=payload.business_timezone,
+            rules_text=payload.rules_text,
             request_id=request_context.request_id,
         )
     except season_services.SeasonServiceError as exc:
@@ -437,6 +445,24 @@ async def archive_notification(
     except season_services.SeasonServiceError as exc:
         _raise_api_error(exc)
     return NotificationEnvelope.from_notification(notification)
+
+
+# Registered before the /{season_id} routes so "rules" is never read as a season id.
+@router.get("/rules/copy-sources", response_model=SeasonRulesCopySourcesResponse)
+async def list_season_rules_copy_sources(
+    exclude_season_id: uuid.UUID | None = None,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonRulesCopySourcesResponse:
+    sources = await season_services.list_season_rules_copy_sources(
+        db,
+        actor_user_id=context.user.id,
+        actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+        exclude_season_id=exclude_season_id,
+    )
+    return SeasonRulesCopySourcesResponse(
+        items=[SeasonRulesCopySourceResponse.from_result(source) for source in sources]
+    )
 
 
 @router.get("/{season_id}", response_model=SeasonEnvelope)
@@ -1342,6 +1368,72 @@ async def update_season_settings(
     except season_services.SeasonServiceError as exc:
         _raise_api_error(exc)
     return SeasonEnvelope.from_result(result)
+
+
+@router.put("/{season_id}/rules", response_model=SeasonRulesResponse)
+async def update_season_rules(
+    season_id: uuid.UUID,
+    payload: SeasonRulesUpdateRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonRulesResponse:
+    request_context = request_context_from_request(request)
+    try:
+        rules = await season_services.save_season_rules(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+            rules_text=payload.rules_text,
+            request_id=request_context.request_id,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonRulesResponse.from_state(rules)
+
+
+@router.get("/{season_id}/rules/versions", response_model=SeasonRulesVersionsResponse)
+async def list_season_rules_versions(
+    season_id: uuid.UUID,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonRulesVersionsResponse:
+    try:
+        versions = await season_services.list_season_rules_versions(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonRulesVersionsResponse(
+        items=[SeasonRulesVersionResponse.from_result(version) for version in versions]
+    )
+
+
+@router.get(
+    "/{season_id}/rules/versions/{version_id}",
+    response_model=SeasonRulesVersionDetailResponse,
+)
+async def get_season_rules_version(
+    season_id: uuid.UUID,
+    version_id: uuid.UUID,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonRulesVersionDetailResponse:
+    try:
+        version = await season_services.get_season_rules_version(
+            db,
+            season_id=season_id,
+            version_id=version_id,
+            actor_user_id=context.user.id,
+            actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonRulesVersionDetailResponse.from_result(version)
 
 
 @router.post("/{season_id}/publish", response_model=SeasonEnvelope)

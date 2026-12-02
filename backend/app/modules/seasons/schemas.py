@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.modules.cards.models import ScryfallSet
 from app.modules.seasons.models import (
+    SEASON_RULES_MAX_LENGTH,
     Notification,
     NotificationStatus,
     NotificationType,
@@ -50,6 +51,9 @@ from app.modules.seasons.services import (
     SeasonParticipantResult,
     SeasonParticipantsPage,
     SeasonParticipationCapabilities,
+    SeasonRulesCopySourceResult,
+    SeasonRulesState,
+    SeasonRulesVersionResult,
 )
 from app.modules.seasons.standings import StandingRow
 
@@ -174,6 +178,8 @@ class SeasonSettingsRequest(BaseModel):
 
 class SeasonCreateRequest(SeasonSettingsRequest):
     name: str = Field(min_length=1, max_length=160)
+    # A non-empty text becomes the season's first rules version.
+    rules_text: str | None = Field(default=None, max_length=SEASON_RULES_MAX_LENGTH)
 
     @field_validator("name")
     @classmethod
@@ -236,6 +242,10 @@ class SeasonDetailResponse(BaseModel):
     auto_archive_due_at: date | None
     # Where the pools' included basic lands come from when none of the season's sets has any.
     included_basic_land_fallback_set: SeasonBasicLandSetResponse | None
+    # The latest rules version; null when the commissioner never saved any.
+    rules_text: str | None
+    rules_updated_at: datetime | None
+    rules_updated_by_name: str | None
 
     @classmethod
     def from_result(cls, result: SeasonDetailResult) -> Self:
@@ -296,7 +306,69 @@ class SeasonDetailResponse(BaseModel):
                 if fallback_set is not None
                 else None
             ),
+            **SeasonRulesResponse.from_state(result.rules).model_dump(),
         )
+
+
+class SeasonRulesUpdateRequest(BaseModel):
+    rules_text: str = Field(max_length=SEASON_RULES_MAX_LENGTH)
+
+
+class SeasonRulesResponse(BaseModel):
+    rules_text: str | None
+    rules_updated_at: datetime | None
+    rules_updated_by_name: str | None
+
+    @classmethod
+    def from_state(cls, state: SeasonRulesState | None) -> Self:
+        if state is None:
+            return cls(rules_text=None, rules_updated_at=None, rules_updated_by_name=None)
+        return cls(
+            rules_text=state.rules_text,
+            rules_updated_at=state.updated_at,
+            rules_updated_by_name=state.updated_by_name,
+        )
+
+
+class SeasonRulesVersionResponse(BaseModel):
+    id: uuid.UUID
+    created_at: datetime
+    created_by_name: str | None
+
+    @classmethod
+    def from_result(cls, result: SeasonRulesVersionResult) -> Self:
+        return cls(id=result.id, created_at=result.created_at, created_by_name=result.created_by_name)
+
+
+class SeasonRulesVersionsResponse(BaseModel):
+    items: list[SeasonRulesVersionResponse]
+
+
+class SeasonRulesVersionDetailResponse(SeasonRulesVersionResponse):
+    rules_text: str
+
+    @classmethod
+    def from_result(cls, result: SeasonRulesVersionResult) -> Self:
+        return cls(
+            id=result.id,
+            created_at=result.created_at,
+            created_by_name=result.created_by_name,
+            rules_text=result.rules_text or "",
+        )
+
+
+class SeasonRulesCopySourceResponse(BaseModel):
+    id: uuid.UUID
+    name: str
+    updated_at: datetime
+
+    @classmethod
+    def from_result(cls, result: SeasonRulesCopySourceResult) -> Self:
+        return cls(id=result.season_id, name=result.season_name, updated_at=result.rules_updated_at)
+
+
+class SeasonRulesCopySourcesResponse(BaseModel):
+    items: list[SeasonRulesCopySourceResponse]
 
 
 class SeasonEnvelope(BaseModel):
@@ -1253,6 +1325,13 @@ __all__ = [
     "SeasonCreateRequest",
     "SeasonDraftListResponse",
     "SeasonEnvelope",
+    "SeasonRulesCopySourceResponse",
+    "SeasonRulesCopySourcesResponse",
+    "SeasonRulesResponse",
+    "SeasonRulesUpdateRequest",
+    "SeasonRulesVersionDetailResponse",
+    "SeasonRulesVersionResponse",
+    "SeasonRulesVersionsResponse",
     "SeasonInviteCandidateSearchResponse",
     "SeasonInviteCandidateResponse",
     "SeasonInviteCreateRequest",

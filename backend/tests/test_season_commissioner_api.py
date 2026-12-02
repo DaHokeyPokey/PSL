@@ -695,6 +695,7 @@ def test_commissioner_dashboard_current_includes_week_standings_and_pool_counts(
             [],
             [],
             [uuid.uuid4()],  # A basic land in the season's set, so no fallback set.
+            [],  # No saved rules.
             [(commissioner_participant, commissioner), (member_participant, member)],
             [round_one, round_two],
             [match],
@@ -799,6 +800,7 @@ def test_commissioner_dashboard_leaves_out_a_commissioner_who_opted_out(
             [],
             [],
             [uuid.uuid4()],  # A basic land in the season's set, so no fallback set.
+            [],  # No saved rules.
             [
                 (commissioner_row, commissioner),
                 (first_row, first_member),
@@ -902,6 +904,7 @@ def test_commissioner_dashboard_keeps_results_against_an_opted_out_commissioner_
             [],
             [],
             [uuid.uuid4()],  # A basic land in the season's set, so no fallback set.
+            [],  # No saved rules.
             [(commissioner_row, commissioner), (member_row, member)],
             [round_one],
             [match],

@@ -29,6 +29,7 @@ from app.modules.seasons.models import (
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonRulesVersion,
     SeasonSchedule,
     SeasonScheduleKind,
     SeasonScheduleRound,
@@ -93,6 +94,29 @@ class SeasonLifecycleState:
     auto_archive_due_at: date | None
 
 @dataclass(frozen=True)
+class SeasonRulesState:
+    rules_text: str
+    updated_at: datetime
+    updated_by_name: str | None
+
+
+@dataclass(frozen=True)
+class SeasonRulesVersionResult:
+    id: uuid.UUID
+    created_at: datetime
+    created_by_name: str | None
+    # Only a single-version read carries the text.
+    rules_text: str | None = None
+
+
+@dataclass(frozen=True)
+class SeasonRulesCopySourceResult:
+    season_id: uuid.UUID
+    season_name: str
+    rules_updated_at: datetime
+
+
+@dataclass(frozen=True)
 class SeasonDetailResult:
     season: Season
     selected_set: ScryfallSet | None
@@ -105,6 +129,7 @@ class SeasonDetailResult:
     secondary_selected_set: ScryfallSet | None = None
     additional_selected_sets: tuple[ScryfallSet, ...] = ()
     included_basic_land_fallback_set: ScryfallSet | None = None
+    rules: SeasonRulesState | None = None
 
 @dataclass(frozen=True)
 class CreatedSeasonResult:
@@ -631,6 +656,41 @@ async def _load_user(db: SeasonDbSession, *, user_id: uuid.UUID) -> User | None:
     result = await db.execute(select(User).where(User.id == user_id))
     return cast(User | None, result.scalars().first())
 
+def _user_name(display_name: str | None, username: str) -> str:
+    return display_name or username
+
+
+async def _load_latest_rules_version(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+) -> SeasonRulesVersion | None:
+    result = await db.execute(
+        select(SeasonRulesVersion)
+        .where(SeasonRulesVersion.season_id == season_id)
+        .order_by(SeasonRulesVersion.created_at.desc(), SeasonRulesVersion.id.desc())
+        .limit(1)
+    )
+    return cast(SeasonRulesVersion | None, result.scalars().first())
+
+
+async def _rules_state(db: SeasonDbSession, version: SeasonRulesVersion) -> SeasonRulesState:
+    saver = await _load_user(db, user_id=version.created_by_user_id)
+    return SeasonRulesState(
+        rules_text=version.rules_text,
+        updated_at=version.created_at,
+        updated_by_name=_user_name(saver.display_name, saver.username) if saver else None,
+    )
+
+
+async def _load_current_rules(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+) -> SeasonRulesState | None:
+    version = await _load_latest_rules_version(db, season_id=season_id)
+    return await _rules_state(db, version) if version is not None else None
+
 async def _load_active_participants(
     db: SeasonDbSession,
     *,
@@ -933,6 +993,7 @@ async def _build_detail_result(
             selected_set=selected_set,
             additional_selected_sets=additional_selected_sets,
         ),
+        rules=await _load_current_rules(db, season_id=season.id),
     )
 
 
@@ -1305,6 +1366,9 @@ __all__ = [
     "SeasonParticipationCapabilities",
     "SeasonParticipationWindowError",
     "SeasonParticipantsPage",
+    "SeasonRulesCopySourceResult",
+    "SeasonRulesState",
+    "SeasonRulesVersionResult",
     "SeasonServiceError",
     "SeasonValidationError",
     "SelectedSetNotFoundError",

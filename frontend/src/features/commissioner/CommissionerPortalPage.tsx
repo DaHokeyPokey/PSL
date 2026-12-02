@@ -7,11 +7,12 @@ import {
   LayoutDashboard,
   Pencil,
   Save,
+  ScrollText,
   Trash2,
   X
 } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
 import {
@@ -40,6 +41,7 @@ import { ToastNotification } from "../../components/ToastNotification";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { CreateSeasonForm } from "./CreateSeasonForm";
 import { SeasonInvitePanel, useSeasonInvites } from "./SeasonInvitePanel";
+import { SeasonRulesSection } from "./SeasonRulesSection";
 import { UpcomingSeasonsPage } from "./UpcomingSeasonsPage";
 
 type CancelSeasonDialogStep = "first" | "final";
@@ -56,12 +58,16 @@ interface DashboardMatchEditForm {
 export function CommissionerPortalPage() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { seasonId, section } = useParams();
+  const rulesSeasonId = section === "rules" ? seasonId : undefined;
   const activeSection =
     location.pathname === "/commissioner/create-season"
       ? "create-season"
       : location.pathname === "/commissioner/upcoming-seasons"
         ? "upcoming-seasons"
-        : "dashboard";
+        : rulesSeasonId
+          ? "rules"
+          : "dashboard";
   const isDashboardActive = activeSection === "dashboard";
   const isCreateSeasonActive = activeSection === "create-season";
   const isUpcomingSeasonsActive = activeSection === "upcoming-seasons";
@@ -70,7 +76,9 @@ export function CommissionerPortalPage() {
       ? "Create a Season"
       : activeSection === "upcoming-seasons"
         ? "Upcoming Seasons"
-        : "Dashboard";
+        : activeSection === "rules"
+          ? "Season Rules"
+          : "Dashboard";
 
   return (
     <section className="section psl-page-section psl-commissioner-page">
@@ -131,6 +139,8 @@ export function CommissionerPortalPage() {
             <UpcomingSeasonsPage />
           ) : isCreateSeasonActive ? (
             <CreateSeasonForm />
+          ) : rulesSeasonId ? (
+            <SeasonRulesSection key={rulesSeasonId} seasonId={rulesSeasonId} />
           ) : (
             <CommissionerDashboard />
           )}
@@ -647,6 +657,14 @@ function CommissionerDashboard() {
           >
             <ExternalLink aria-hidden="true" size={15} />
             <span>Open season</span>
+          </button>
+          <button
+            className="button psl-vault-action-button psl-commissioner-dashboard-open-button"
+            onClick={() => navigate(`/commissioner/seasons/${encodeURIComponent(activeSeason.id)}/rules`)}
+            type="button"
+          >
+            <ScrollText aria-hidden="true" size={15} />
+            <span>Edit rules</span>
           </button>
           {cancelableSeasonId ? (
             <button

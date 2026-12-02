@@ -105,6 +105,7 @@ def test_season_enums_match_approved_beta_states() -> None:
         "match_dispute",
         "result_reminder",
         "system",
+        "season_rules_updated",
     }
     assert {status.value for status in NotificationStatus} == {"unread", "read", "archived"}
     assert {status.value for status in SeasonScheduleStatus} == {

@@ -32,6 +32,7 @@ from app.modules.seasons.models import (
     SeasonPlayoffMatch,
     SeasonPlayoffSeed,
     SeasonResultSubmission,
+    SeasonRulesVersion,
     SeasonSchedule,
     SeasonScheduleParticipant,
     SeasonScheduleRound,
@@ -157,6 +158,7 @@ SQLITE_CANCEL_MODELS: tuple[Any, ...] = (
     SeasonFinalSnapshot,
     SeasonWeeklySnapshot,
     SeasonHistoryEvent,
+    SeasonRulesVersion,
     AuditLog,
 )
 
