@@ -1682,10 +1682,12 @@ async def set_main_table_match(
         if is_main_table:
             matches = await _load_schedule_matches(db, schedule_id=schedule.id)
             for schedule_match in matches:
-                if schedule_match.round_id == match.round_id:
-                    schedule_match.is_main_table = schedule_match.id == match.id
-        else:
-            match.is_main_table = False
+                if schedule_match.round_id == match.round_id and schedule_match.id != match.id:
+                    schedule_match.is_main_table = False
+            # The unique index allows one main table per week at every moment, and the ORM
+            # writes updates in id order, so the old one is cleared before the new one is set.
+            await db.flush()
+        match.is_main_table = is_main_table
         await db.flush()
         await write_audit_event(
             db,

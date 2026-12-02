@@ -2868,6 +2868,139 @@ def test_moving_a_main_table_match_into_a_week_with_its_own_main_table_saves_in_
 
 
 @pytest.mark.usefixtures("postgres_engine")
+@pytest.mark.parametrize("new_id_sorts_first", [True, False], ids=["new_id_lower", "new_id_higher"])
+def test_moving_the_main_table_within_a_week_saves_in_postgres_whatever_the_match_ids(
+    integration_loop: asyncio.AbstractEventLoop,
+    new_id_sorts_first: bool,
+) -> None:
+    # Rows use unique ids and the schema is dropped at module teardown, so there is no cleanup.
+    sessionmaker = db_session.get_sessionmaker()
+    commissioner_id = uuid4()
+    participant_ids = {uuid4(): uuid4() for _ in range(4)}
+    first_id, second_id, third_id, fourth_id = participant_ids
+    season_id, schedule_id, round_id = uuid4(), uuid4(), uuid4()
+    # The ORM writes both updates in primary-key order, so the id order picks the case.
+    lower_id, higher_id = sorted((uuid4(), uuid4()))
+    new_main_id, old_main_id = (
+        (lower_id, higher_id) if new_id_sorts_first else (higher_id, lower_id)
+    )
+
+    async def check_move() -> None:
+        now = datetime.now(UTC)
+        today = now.date()
+        async with sessionmaker.begin() as session:
+            for user_id in (commissioner_id, *participant_ids):
+                session.add(
+                    User(
+                        id=user_id,
+                        email=f"integration-{user_id}@example.test",
+                        username=f"integration_{user_id.hex[:20]}",
+                        password_hash="integration-only",
+                        status=UserStatus.ACTIVE,
+                    )
+                )
+            await session.flush()
+            session.add(
+                Season(
+                    id=season_id,
+                    name=f"Integration Season {season_id.hex[:12]}",
+                    status=SeasonStatus.ACTIVE,
+                    created_by_user_id=commissioner_id,
+                    season_start_date=today,
+                    season_end_date=today + timedelta(days=56),
+                    playoff_start_date=today + timedelta(days=63),
+                    playoff_end_date=today + timedelta(days=77),
+                    participant_limit=8,
+                    include_commissioner_as_member=False,
+                )
+            )
+            await session.flush()
+            session.add(
+                SeasonParticipant(
+                    season_id=season_id,
+                    user_id=commissioner_id,
+                    role=SeasonParticipantRole.COMMISSIONER,
+                    status=SeasonParticipantStatus.ACTIVE,
+                    joined_at=now,
+                )
+            )
+            for user_id, participant_id in participant_ids.items():
+                session.add(
+                    SeasonParticipant(
+                        id=participant_id,
+                        season_id=season_id,
+                        user_id=user_id,
+                        role=SeasonParticipantRole.MEMBER,
+                        status=SeasonParticipantStatus.ACTIVE,
+                        joined_at=now,
+                    )
+                )
+            session.add(
+                SeasonSchedule(
+                    id=schedule_id,
+                    season_id=season_id,
+                    kind=SeasonScheduleKind.REGULAR_SEASON,
+                    status=SeasonScheduleStatus.PUBLISHED,
+                    version=1,
+                    published_at=now,
+                )
+            )
+            await session.flush()
+            session.add(
+                SeasonScheduleRound(
+                    id=round_id,
+                    schedule_id=schedule_id,
+                    round_number=1,
+                    label="Week 1",
+                    round_start_date=today + timedelta(days=7),
+                )
+            )
+            await session.flush()
+            for match_id, is_main_table, player_one_id, player_two_id in (
+                (old_main_id, True, first_id, second_id),
+                (new_main_id, False, third_id, fourth_id),
+            ):
+                session.add(
+                    SeasonMatch(
+                        id=match_id,
+                        season_id=season_id,
+                        schedule_id=schedule_id,
+                        round_id=round_id,
+                        status=SeasonMatchStatus.SCHEDULED,
+                        is_bye=False,
+                        is_main_table=is_main_table,
+                        player_one_participant_id=participant_ids[player_one_id],
+                        player_two_participant_id=participant_ids[player_two_id],
+                        player_one_user_id=player_one_id,
+                        player_two_user_id=player_two_id,
+                    )
+                )
+
+        async with sessionmaker() as session:
+            await schedule_services.set_main_table_match(
+                session,
+                season_id=season_id,
+                match_id=new_main_id,
+                actor_user_id=commissioner_id,
+                actor_global_roles=(),
+                is_main_table=True,
+            )
+
+        async with sessionmaker() as session:
+            stored = (
+                await session.execute(
+                    select(SeasonMatch.id, SeasonMatch.is_main_table).where(
+                        SeasonMatch.schedule_id == schedule_id
+                    )
+                )
+            ).all()
+
+        assert {tuple(row) for row in stored} == {(new_main_id, True), (old_main_id, False)}
+
+    integration_loop.run_until_complete(check_move())
+
+
+@pytest.mark.usefixtures("postgres_engine")
 def test_decline_waits_for_publication_and_keeps_its_cancellation(
     integration_loop: asyncio.AbstractEventLoop,
 ) -> None:
