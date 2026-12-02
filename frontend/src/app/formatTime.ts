@@ -1,6 +1,24 @@
 // Exact moments (UTC timestamps) show in the viewer's timezone with its short name: EST, PDT, or GMT+1
 // where a zone has no US name. These formatters are built per call so they follow the current zone.
 
+// The signed-in user's profile timezone; undefined means the browser's own zone. AppShell sets it
+// whenever the auth session changes, before the new session renders.
+let viewerTimeZone: string | undefined;
+
+export function setViewerTimeZone(timeZone: string | null): void {
+  viewerTimeZone = timeZone && isSupportedTimeZone(timeZone) ? timeZone : undefined;
+}
+
+// The server checks zones against its own list; a zone this browser lacks falls back to the browser's.
+function isSupportedTimeZone(timeZone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Match times and deadlines: "Sat, Dec 5, 9:00 PM EST".
 export function formatMatchTime(value: string | Date): string {
   return formatMoment(value, { day: "numeric", hour: "numeric", minute: "2-digit", month: "short", weekday: "short" });
@@ -16,13 +34,18 @@ export function formatLocalDate(value: string): string {
   const timestamp = Date.parse(value);
   return Number.isNaN(timestamp)
     ? "Unknown"
-    : new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", year: "numeric" }).format(timestamp);
+    : new Intl.DateTimeFormat("en-US", {
+        day: "numeric",
+        month: "short",
+        timeZone: viewerTimeZone,
+        year: "numeric"
+      }).format(timestamp);
 }
 
 // The viewer's zone name at that moment, such as "EST" or "EDT".
 export function timeZoneName(value: Date): string {
   return (
-    new Intl.DateTimeFormat("en-US", { timeZoneName: "short" })
+    new Intl.DateTimeFormat("en-US", { timeZone: viewerTimeZone, timeZoneName: "short" })
       .formatToParts(value)
       .find((part) => part.type === "timeZoneName")?.value ?? ""
   );
@@ -33,7 +56,9 @@ function formatMoment(value: string | Date, options: Intl.DateTimeFormatOptions)
   if (Number.isNaN(date.getTime())) {
     return String(value);
   }
-  return new Intl.DateTimeFormat("en-US", { ...options, timeZoneName: "short" }).format(date);
+  return new Intl.DateTimeFormat("en-US", { ...options, timeZone: viewerTimeZone, timeZoneName: "short" }).format(
+    date
+  );
 }
 
 // Calendar dates (YYYY-MM-DD) are days, not moments, so they read in UTC and never shift a day.
@@ -76,29 +101,50 @@ const LEAGUE_TIMEZONE = "America/New_York";
 
 // The moment a league date and wall-clock time ("23:59") happen in New York, as the server's ZoneInfo counts it.
 export function leagueTime(date: string, time: string): Date {
-  const wallClock = Date.parse(`${date}T${time}:00Z`);
-  if (Number.isNaN(wallClock)) {
-    return new Date(Number.NaN);
-  }
-  // Read New York's offset at a first guess, then again at the answer, so a daylight-saving change between the two is caught.
-  const firstGuess = wallClock - leagueOffsetMs(wallClock);
-  return new Date(wallClock - leagueOffsetMs(firstGuess));
+  return zonedTime(`${date}T${time}`, LEAGUE_TIMEZONE);
 }
 
-const LEAGUE_WALL_CLOCK = new Intl.DateTimeFormat("en-US", {
-  day: "numeric",
-  hour: "numeric",
-  hourCycle: "h23",
-  minute: "numeric",
-  month: "numeric",
-  timeZone: LEAGUE_TIMEZONE,
-  year: "numeric"
-});
+// The moment a datetime-local value ("2026-06-06T15:00") happens in the viewer's zone.
+export function viewerTime(wallClock: string): Date {
+  return zonedTime(wallClock, viewerTimeZone);
+}
 
-// How far New York's wall clock is from UTC at a moment: -5 hours in winter, -4 in summer.
-function leagueOffsetMs(moment: number): number {
-  const parts = Object.fromEntries(
-    LEAGUE_WALL_CLOCK.formatToParts(moment).map((part) => [part.type, Number(part.value)])
-  );
+// A moment as a datetime-local value in the viewer's zone, "2026-06-06T15:00"; empty if unreadable.
+export function viewerWallClock(value: string): string {
+  const moment = Date.parse(value);
+  return Number.isNaN(moment)
+    ? ""
+    : new Date(moment + offsetMs(moment, viewerTimeZone)).toISOString().slice(0, 16);
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// The moment a wall-clock time ("2026-06-06T15:00") happens in a zone (undefined: the browser's).
+// In the hour the clocks repeat it is the earlier moment; in the hour they skip there is none (an invalid Date).
+function zonedTime(wallClock: string, timeZone: string | undefined): Date {
+  // Check the shape first: the browser's date parser accepts odd text such as ":00Z".
+  const asUtc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(wallClock) ? Date.parse(`${wallClock}:00Z`) : Number.NaN;
+  if (Number.isNaN(asUtc)) {
+    return new Date(Number.NaN);
+  }
+  // The zone's offsets a day either side are the only ones the wall-clock time can have; keep each that checks out.
+  const moments = [offsetMs(asUtc - DAY_MS, timeZone), offsetMs(asUtc + DAY_MS, timeZone)]
+    .map((offset) => asUtc - offset)
+    .filter((moment) => asUtc - moment === offsetMs(moment, timeZone));
+  return new Date(moments.length ? Math.min(...moments) : Number.NaN);
+}
+
+// How far a zone's wall clock is from UTC at a moment: New York is -5 hours in winter, -4 in summer.
+function offsetMs(moment: number, timeZone: string | undefined): number {
+  const wallClock = new Intl.DateTimeFormat("en-US", {
+    day: "numeric",
+    hour: "numeric",
+    hourCycle: "h23",
+    minute: "numeric",
+    month: "numeric",
+    timeZone,
+    year: "numeric"
+  });
+  const parts = Object.fromEntries(wallClock.formatToParts(moment).map((part) => [part.type, Number(part.value)]));
   return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute) - moment;
 }

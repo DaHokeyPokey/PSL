@@ -854,6 +854,17 @@
           "status": {
             "$ref": "#/components/schemas/UserStatus"
           },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
           "username": {
             "title": "Username",
             "type": "string"
@@ -864,6 +875,7 @@
           "email",
           "username",
           "display_name",
+          "timezone",
           "status",
           "email_verified",
           "roles",
@@ -4182,6 +4194,18 @@
           "streak": {
             "$ref": "#/components/schemas/ProfileStreakResponse"
           },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The user's IANA zone name; null means the browser's zone.",
+            "title": "Timezone"
+          },
           "username": {
             "title": "Username",
             "type": "string"
@@ -4195,6 +4219,7 @@
           "username",
           "display_name",
           "avatar_url",
+          "timezone",
           "selected_title",
           "available_titles",
           "current_season",
@@ -4625,6 +4650,19 @@
               }
             ],
             "title": "Selected Title Id"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An IANA zone name; null clears it so times show in the browser's zone.",
+            "title": "Timezone"
           },
           "username": {
             "anyOf": [

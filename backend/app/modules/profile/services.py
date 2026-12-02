@@ -5,8 +5,10 @@ import threading
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
+from zoneinfo import available_timezones
 
 from sqlalchemy import func, select
 
@@ -927,6 +929,12 @@ def _profile_vault_error_to_profile_error(
     )
 
 
+@cache
+def _known_timezones() -> frozenset[str]:
+    # Reading the zone list scans the tz database, so do it once per process.
+    return frozenset(available_timezones())
+
+
 async def update_profile(
     db: ProfileDbSession,
     *,
@@ -936,12 +944,20 @@ async def update_profile(
     selected_title_id: uuid.UUID | None = None,
     update_username: bool = False,
     update_selected_title: bool = False,
+    timezone: str | None = None,
+    update_timezone: bool = False,
     request_id: str | None = None,
 ) -> ProfileView:
     try:
         user = await _load_user(db, user_id=user_id)
         if user is None:
             raise ProfileNotFoundError()
+
+        if update_timezone and timezone is not None and timezone not in _known_timezones():
+            raise ProfileValidationError(
+                code="timezone_unknown",
+                message="Timezone is not a known IANA timezone name.",
+            )
 
         metadata: dict[str, object] = {}
         if update_username:
@@ -996,18 +1012,35 @@ async def update_profile(
                     }
                 user.selected_title_id = title.id
 
-        if metadata:
+        timezone_metadata: dict[str, object] | None = None
+        if update_timezone and timezone != user.timezone:
+            timezone_metadata = {"timezone": {"before": user.timezone, "after": timezone}}
+            user.timezone = timezone
+
+        if metadata or timezone_metadata:
             await db.flush()
-            await write_audit_event(
-                db,
-                action="user.profile_update",
-                outcome=AuditOutcome.SUCCEEDED,
-                actor_user_id=user.id,
-                resource_type="user",
-                resource_id=user.id,
-                request_id=request_id,
-                metadata=metadata,
-            )
+            if metadata:
+                await write_audit_event(
+                    db,
+                    action="user.profile_update",
+                    outcome=AuditOutcome.SUCCEEDED,
+                    actor_user_id=user.id,
+                    resource_type="user",
+                    resource_id=user.id,
+                    request_id=request_id,
+                    metadata=metadata,
+                )
+            if timezone_metadata:
+                await write_audit_event(
+                    db,
+                    action="profile.timezone_update",
+                    outcome=AuditOutcome.SUCCEEDED,
+                    actor_user_id=user.id,
+                    resource_type="user",
+                    resource_id=user.id,
+                    request_id=request_id,
+                    metadata=timezone_metadata,
+                )
             await db.commit()
 
         return await _build_profile_view(db, user=user, settings=settings)

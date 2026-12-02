@@ -254,6 +254,66 @@ def test_update_profile_tracks_field_presence(monkeypatch: pytest.MonkeyPatch) -
     assert seen["selected_title_id"] is None
 
 
+@pytest.mark.parametrize(
+    ("body", "update_timezone", "timezone"),
+    [
+        ({"timezone": "America/Chicago"}, True, "America/Chicago"),
+        ({"timezone": None}, True, None),
+        ({"username": "PlayerTwo"}, False, None),
+    ],
+)
+def test_update_profile_passes_the_timezone_only_when_sent(
+    monkeypatch: pytest.MonkeyPatch,
+    body: dict[str, object],
+    update_timezone: bool,
+    timezone: str | None,
+) -> None:
+    fake_db = FakeDb()
+    user = make_user()
+    user.timezone = "America/Chicago"
+    seen: dict[str, object] = {}
+
+    async def fake_update_profile(*args: object, **kwargs: object) -> profile_services.ProfileView:
+        seen.update(kwargs)
+        return make_profile_view(user)
+
+    monkeypatch.setattr(profile_services, "update_profile", fake_update_profile)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[get_settings] = lambda: Settings()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+    client = TestClient(app)
+
+    response = client.patch("/api/v1/profile/me", json=body)
+
+    assert response.status_code == 200
+    assert seen["update_timezone"] is update_timezone
+    assert seen["timezone"] == timezone
+    assert response.json()["profile"]["timezone"] == "America/Chicago"
+
+
+def test_update_profile_refuses_an_unknown_timezone(monkeypatch: pytest.MonkeyPatch) -> None:
+    user = make_user()
+
+    class RollbackDb:
+        async def rollback(self) -> None:
+            pass
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        return user
+
+    monkeypatch.setattr(profile_services, "_load_user", fake_load_user)
+    app.dependency_overrides[get_db_session] = lambda: RollbackDb()
+    app.dependency_overrides[get_settings] = lambda: Settings()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+    client = TestClient(app)
+
+    response = client.patch("/api/v1/profile/me", json={"timezone": "Mars/Olympus_Mons"})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "timezone_unknown"
+    assert user.timezone is None
+
+
 def test_upload_avatar_passes_body_to_service(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_db = FakeDb()
     user = make_user()

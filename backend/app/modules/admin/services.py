@@ -445,6 +445,8 @@ async def create_account_invite(
                 raw_token=created_token.raw_token,
             ),
             expires_at=created_token.token.expires_at,
+            # A new address has no account yet, so this is null and the email shows Eastern time.
+            recipient_timezone=user.timezone,
         )
         await _write_account_invite_audit(
             db,

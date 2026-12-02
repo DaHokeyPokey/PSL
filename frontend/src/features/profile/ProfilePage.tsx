@@ -3,6 +3,7 @@ import {
   type ChangeEvent,
   type DragEvent,
   type FormEvent,
+  type ReactNode,
   useEffect,
   useState
 } from "react";
@@ -46,6 +47,23 @@ const PROFILE_TITLE_PLACEHOLDER = "Title";
 type ProfileView = "dashboard" | "notifications" | "settings";
 type InviteAction = "accept" | "decline";
 type ResolvedInviteActionStatus = Extract<SeasonInviteStatus, "accepted" | "declined">;
+
+// US zones first, then every other zone this browser knows.
+const US_TIME_ZONES = [
+  ["Eastern", "America/New_York"],
+  ["Central", "America/Chicago"],
+  ["Mountain", "America/Denver"],
+  ["Pacific", "America/Los_Angeles"],
+  ["Alaska", "America/Anchorage"],
+  ["Hawaii", "Pacific/Honolulu"]
+] as const;
+const US_TIME_ZONE_VALUES = new Set<string>(US_TIME_ZONES.map(([, zone]) => zone));
+const TIME_ZONE_OPTIONS = [
+  ...US_TIME_ZONES.map(([name, zone]) => ({ label: `${name} (${zone})`, value: zone })),
+  ...Intl.supportedValuesOf("timeZone")
+    .filter((zone) => !US_TIME_ZONE_VALUES.has(zone))
+    .map((zone) => ({ label: zone, value: zone }))
+];
 
 export function ProfilePage() {
   const session = useAuthSession();
@@ -128,6 +146,7 @@ export function ProfilePage() {
       ...session,
       user: {
         ...session.user,
+        timezone: updatedProfile.timezone,
         username: updatedProfile.username,
         titles: updatedProfile.availableTitles.map((title) => title.name)
       }
@@ -526,7 +545,15 @@ export function ProfilePage() {
               onCurrentPasswordChange={setCurrentPassword}
               onNewPasswordChange={setNewPassword}
               onSubmit={(event) => void handlePasswordChange(event)}
-            />
+            >
+              <TimezoneSettingsForm
+                onSaved={(updatedProfile) => {
+                  setProfile(updatedProfile);
+                  syncSessionUser(updatedProfile);
+                }}
+                timezone={profile.timezone}
+              />
+            </AccountSettingsPanel>
           ) : (
             <>
               <section className="psl-profile-section-page" aria-labelledby="profile-section-heading">
@@ -673,6 +700,7 @@ function ProfilePictureContent({
 }
 
 function AccountSettingsPanel({
+  children,
   currentPassword,
   error,
   isSubmitting,
@@ -683,6 +711,7 @@ function AccountSettingsPanel({
   onNewPasswordChange,
   onSubmit
 }: {
+  children: ReactNode;
   currentPassword: string;
   error: string | null;
   isSubmitting: boolean;
@@ -745,7 +774,71 @@ function AccountSettingsPanel({
           {isSubmitting ? "Changing password" : "Change password"}
         </button>
       </form>
+      {children}
     </section>
+  );
+}
+
+function TimezoneSettingsForm({
+  onSaved,
+  timezone
+}: {
+  onSaved: (updatedProfile: ProfileDetail) => void;
+  timezone: string | null;
+}) {
+  // "" is the browser's own zone, saved as null.
+  const [draftTimezone, setDraftTimezone] = useState(timezone ?? "");
+  const [isSaving, setIsSaving] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    setMessage(null);
+    setIsSaving(true);
+    try {
+      const updatedProfile = await updateProfile({ timezone: draftTimezone || null });
+      setDraftTimezone(updatedProfile.timezone ?? "");
+      onSaved(updatedProfile);
+      setMessage("Timezone saved.");
+    } catch (caught) {
+      setError(safeProfileError(caught, "We could not save your timezone."));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  return (
+    <form className="box psl-auth-form" onSubmit={(event) => void handleSubmit(event)}>
+      <div className="field">
+        <label className="label" htmlFor="profile-timezone">
+          Timezone
+        </label>
+        <div className="control">
+          <div className="select">
+            <select
+              disabled={isSaving}
+              id="profile-timezone"
+              onChange={(event) => setDraftTimezone(event.target.value)}
+              value={draftTimezone}
+            >
+              <option value="">Use my browser's timezone</option>
+              {TIME_ZONE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </div>
+      {error ? <p className="help is-danger">{error}</p> : null}
+      {message ? <p className="help is-success">{message}</p> : null}
+      <button className="button is-primary" disabled={isSaving} type="submit">
+        {isSaving ? "Saving timezone" : "Save timezone"}
+      </button>
+    </form>
   );
 }
 

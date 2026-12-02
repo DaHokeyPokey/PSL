@@ -17,7 +17,15 @@ import {
 } from "../../api/seasons";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
-import { addDays, formatDate, formatMatchTime, leagueTime, timeZoneName } from "../../app/formatTime";
+import {
+  addDays,
+  formatDate,
+  formatMatchTime,
+  leagueTime,
+  timeZoneName,
+  viewerTime,
+  viewerWallClock
+} from "../../app/formatTime";
 import { appDate, appNow } from "../../app/sandboxClock";
 import { ToastNotification } from "../../components/ToastNotification";
 import { MatchResultPanel } from "../results/ResultsViews";
@@ -98,6 +106,7 @@ export function SeasonMatchPage() {
   const [schedule, setSchedule] = useState<SeasonSchedule | null>(null);
   const [match, setMatch] = useState<ScheduleMatch | null>(null);
   const [agreedTimeInput, setAgreedTimeInput] = useState("");
+  const [agreedTimeError, setAgreedTimeError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -160,12 +169,22 @@ export function SeasonMatchPage() {
 
     setError(null);
     setSuccess(null);
+    setAgreedTimeError(null);
+    const enteredValue = agreedTimeInput.trim();
+    const enteredMoment = agreedMoment(enteredValue, match.agreedMatchTimeAt);
+    // Only an empty input clears the agreed time; a time in the hour the clocks skip is refused.
+    if (enteredValue && Number.isNaN(enteredMoment.getTime())) {
+      setAgreedTimeError(
+        `That time doesn't exist in ${timeZoneName(appDate())} because the clocks change. Pick another time.`
+      );
+      return;
+    }
     setIsSaving(true);
     try {
       const updatedMatch = await setScheduleAgreedTime(
         seasonId,
         match.id,
-        toApiDatetime(agreedTimeInput)
+        enteredValue ? enteredMoment.toISOString() : null
       );
       setMatch(updatedMatch);
       setAgreedTimeInput(toDatetimeLocalValue(updatedMatch.agreedMatchTimeAt));
@@ -216,8 +235,8 @@ export function SeasonMatchPage() {
   const backLinkTarget = backToCommissioner ? "/commissioner" : `/seasons/${encodeURIComponent(season.id)}`;
   const backLinkLabel = backToCommissioner ? "Back to Commissioner portal" : "Back to season";
   const matchHasStarted = hasMatchStarted(match.agreedMatchTimeAt);
-  // The input takes browser time, so name the zone of the time entered (EST or EDT), or of now while empty.
-  const enteredTime = new Date(agreedTimeInput);
+  // The input takes the viewer's zone, so name the zone of the time entered (EST or EDT), or of now while empty.
+  const enteredTime = agreedMoment(agreedTimeInput, match.agreedMatchTimeAt);
   const agreedTimeZoneName = timeZoneName(Number.isNaN(enteredTime.getTime()) ? appDate() : enteredTime);
   const canEditAgreedTime =
     !match.isBye &&
@@ -270,12 +289,19 @@ export function SeasonMatchPage() {
                   Agreed match time ({agreedTimeZoneName})
                 </label>
                 <input
+                  aria-describedby={agreedTimeError ? "agreed-match-time-error" : undefined}
+                  aria-invalid={Boolean(agreedTimeError)}
                   className="input"
                   id="agreed-match-time"
                   onChange={(event) => setAgreedTimeInput(event.target.value)}
                   type="datetime-local"
                   value={agreedTimeInput}
                 />
+                {agreedTimeError ? (
+                  <p className="help is-danger" id="agreed-match-time-error">
+                    {agreedTimeError}
+                  </p>
+                ) : null}
               </div>
               <div className="field psl-inline-search-action">
                 <button className="button is-primary" disabled={isSaving} type="submit">
@@ -519,27 +545,15 @@ function formatLifecyclePhase(value: string): string {
     .join(" ");
 }
 
+// The input shows and takes wall-clock time in the viewer's zone (the profile's, or the browser's).
 function toDatetimeLocalValue(value: string | null): string {
-  if (!value) {
-    return "";
-  }
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return "";
-  }
-  const offsetMs = parsed.getTimezoneOffset() * 60_000;
-  return new Date(parsed.getTime() - offsetMs).toISOString().slice(0, 16);
+  return value ? viewerWallClock(value) : "";
 }
 
-function toApiDatetime(value: string): string | null {
-  if (!value.trim()) {
-    return null;
-  }
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return null;
-  }
-  return parsed.toISOString();
+// The moment the input means. While unchanged it is the stored moment, which may be the second of a
+// repeated hour; an hour the clocks skip, or an empty input, gives an invalid Date.
+function agreedMoment(input: string, storedAt: string | null): Date {
+  return storedAt && input === toDatetimeLocalValue(storedAt) ? new Date(storedAt) : viewerTime(input);
 }
 
 function hasMatchStarted(value: string | null): boolean {

@@ -61,11 +61,32 @@ describe("loadCurrentUser", () => {
         username: "planeswalker",
         displayName: "Planeswalker",
         emailVerified: true,
+        timezone: null,
         disabled: false,
         roles: ["member"],
         permissions: ["profile_vault.read", "scryfall_sync.write"],
         titles: ["League Champion", "Draft Master"]
       }
+    });
+  });
+
+  it("reads the signed-in user's own timezone from /auth/me", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({
+        user: {
+          id: "user-1",
+          email: "player@example.test",
+          username: "planeswalker",
+          display_name: "Planeswalker",
+          email_verified: true,
+          timezone: "America/Chicago"
+        }
+      })
+    ) as unknown as typeof fetch;
+
+    await expect(loadCurrentUser()).resolves.toMatchObject({
+      status: "authenticated",
+      user: { timezone: "America/Chicago" }
     });
   });
 
@@ -194,6 +215,7 @@ describe("auth mutations", () => {
         username: "planeswalker",
         displayName: "Planeswalker",
         emailVerified: true,
+        timezone: null,
         disabled: false,
         roles: ["member"],
         permissions: ["season_overview.read"],
@@ -278,6 +300,7 @@ describe("auth mutations", () => {
 
     await expect(verifyEmailToken("verification-token-value")).resolves.toMatchObject({
       emailVerified: true,
+      timezone: null,
       permissions: ["user_dashboard.read"],
       username: "new_player"
     });

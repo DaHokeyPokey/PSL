@@ -297,6 +297,7 @@ def test_register_with_invite_token_returns_verified_user_without_returning_toke
             "email": "player@example.com",
             "username": "Player1",
             "display_name": None,
+            "timezone": None,
             "status": "active",
             "email_verified": True,
             "roles": [],
@@ -1301,6 +1302,24 @@ def test_me_returns_pending_user_for_frontend_verification_routing() -> None:
     assert response.status_code == 200
     assert response.json()["user"]["status"] == "pending_verification"
     assert response.json()["user"]["email_verified"] is False
+
+
+@pytest.mark.parametrize("timezone", ["America/Los_Angeles", None])
+def test_me_returns_the_users_own_timezone(timezone: str | None) -> None:
+    user = make_user()
+    user.timezone = timezone
+    context = AuthenticatedSessionContext(
+        user=user,
+        global_roles=(),
+        session=make_session(user.id),
+    )
+    app.dependency_overrides[get_current_auth_context] = lambda: context
+    client = TestClient(app)
+
+    response = client.get("/api/v1/auth/me")
+
+    assert response.status_code == 200
+    assert response.json()["user"]["timezone"] == timezone
 
 
 def test_me_requires_authentication() -> None:

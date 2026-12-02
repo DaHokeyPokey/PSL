@@ -130,6 +130,7 @@ function normalizeCurrentUser(response: unknown): CurrentUser {
     username: readRequiredString(body, "username"),
     displayName: readOptionalString(body, "displayName", "display_name"),
     emailVerified: readBoolean(body, false, "emailVerified", "email_verified", "isEmailVerified"),
+    timezone: readOptionalString(body, "timezone"),
     disabled: readBoolean(body, status === "disabled", "disabled", "isDisabled"),
     roles: readStringArray(body, "roles", "global_roles"),
     permissions: readStringArray(body, "permissions"),

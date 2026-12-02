@@ -10,6 +10,7 @@ import {
 } from "../components/MagicSymbol";
 import type { AuthSessionState } from "../types/auth";
 import { AuthSessionContext } from "./AuthSessionContext";
+import { setViewerTimeZone } from "./formatTime";
 import { SandboxToolbar } from "./SandboxToolbar";
 import { syncSandboxClock } from "./sandboxClock";
 
@@ -22,7 +23,7 @@ type NavbarPageConfig = {
 export const NavbarTitleContext = createContext<(title: string | null) => void>(() => undefined);
 
 export function AppShell() {
-  const [session, setSession] = useState<AuthSessionState>({ status: "loading" });
+  const [session, setSessionState] = useState<AuthSessionState>({ status: "loading" });
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [menuProfile, setMenuProfile] = useState<{
@@ -40,11 +41,18 @@ export function AppShell() {
   const isHomePage = location.pathname === "/home";
   const isVaultPage = isVaultPath(location.pathname) || isSeasonVaultPath(location.pathname);
 
+  // Every session change goes through here: times show in the user's profile zone, or the browser's
+  // when there is none or no one is signed in. Set before the new session renders.
+  const setSession = useCallback((nextSession: AuthSessionState) => {
+    setViewerTimeZone("user" in nextSession ? (nextSession.user?.timezone ?? null) : null);
+    setSessionState(nextSession);
+  }, []);
+
   const refreshSession = useCallback(async () => {
     const nextSession = await loadCurrentUser();
     setSession(nextSession);
     return nextSession;
-  }, []);
+  }, [setSession]);
 
   useEffect(() => {
     let isMounted = true;
@@ -58,7 +66,7 @@ export function AppShell() {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [setSession]);
 
   // The sandbox status route needs a signed-in user: check once per signed-in period. Leaving
   // "authenticated" ends the period, so a late answer is ignored and the next sign-in checks again.
@@ -136,7 +144,7 @@ export function AppShell() {
 
   const authContext = useMemo(
     () => ({ refreshSession, session, setSession }),
-    [refreshSession, session]
+    [refreshSession, session, setSession]
   );
   const showNavbar = session.status === "authenticated" || session.status === "unverified";
   const navbarPage = getNavbarPageConfig(location.pathname);

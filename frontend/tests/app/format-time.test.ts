@@ -8,7 +8,10 @@ import {
   formatMatchTime,
   formatShortDate,
   leagueTime,
-  timeZoneName
+  setViewerTimeZone,
+  timeZoneName,
+  viewerTime,
+  viewerWallClock
 } from "../../src/app/formatTime";
 import { switchTimeZone } from "../timeZone";
 
@@ -123,5 +126,105 @@ describe("league deadlines", () => {
 
     switchTimeZone("America/Los_Angeles");
     expect(plain(formatMatchTime(leagueTime("2026-12-11", "23:59")))).toBe("Fri, Dec 11, 8:59 PM PST");
+  });
+});
+
+// tests/setup.ts clears the profile zone after every test.
+describe("the profile timezone", () => {
+  it("shows moments, zone names and local dates in the profile zone, not the browser's", () => {
+    setViewerTimeZone("America/Los_Angeles");
+
+    expect(plain(formatMatchTime(WINTER))).toBe("Sat, Dec 5, 6:00 PM PST");
+    expect(plain(formatLogTime(SUMMER))).toBe("Jun 6, 2026, 12:00 PM PDT");
+    expect(timeZoneName(new Date(WINTER))).toBe("PST");
+
+    setViewerTimeZone("Asia/Tokyo");
+    expect(formatLocalDate(WINTER)).toBe("Dec 6, 2026");
+  });
+
+  it("shows a New York deadline in the profile zone; the deadline itself stays New York's", () => {
+    setViewerTimeZone("America/Los_Angeles");
+
+    expect(plain(formatMatchTime(leagueTime("2026-12-11", "23:59")))).toBe("Fri, Dec 11, 8:59 PM PST");
+    expect(leagueTime("2026-11-06", "23:59").toISOString()).toBe("2026-11-07T04:59:00.000Z");
+  });
+
+  it("leaves calendar dates on the same day", () => {
+    setViewerTimeZone("Asia/Tokyo");
+
+    expect(formatDate("2026-06-06")).toBe("Sat, Jun 6, 2026");
+    expect(formatShortDate("2026-06-06")).toBe("Jun 6");
+  });
+
+  it("goes back to the browser's zone when cleared, or for a zone the browser does not know", () => {
+    setViewerTimeZone("America/Los_Angeles");
+    setViewerTimeZone(null);
+    expect(plain(formatMatchTime(WINTER))).toBe("Sat, Dec 5, 9:00 PM EST");
+
+    setViewerTimeZone("Mars/Olympus_Mons");
+    expect(plain(formatMatchTime(WINTER))).toBe("Sat, Dec 5, 9:00 PM EST");
+  });
+
+  it("round-trips a datetime-local value through the profile zone, across daylight saving", () => {
+    setViewerTimeZone("America/Los_Angeles");
+
+    expect(viewerWallClock("2026-06-08T02:30:00Z")).toBe("2026-06-07T19:30");
+    expect(viewerTime("2026-06-07T19:30").toISOString()).toBe("2026-06-08T02:30:00.000Z");
+    // Daylight saving ends at 2:00 AM on Sunday, Nov 1, 2026: noon that day is PST.
+    expect(viewerTime("2026-11-01T12:00").toISOString()).toBe("2026-11-01T20:00:00.000Z");
+    expect(viewerWallClock("2026-11-01T20:00:00Z")).toBe("2026-11-01T12:00");
+  });
+
+  it("uses the browser's zone for the wall clock with no profile zone", () => {
+    switchTimeZone("Europe/Berlin");
+
+    expect(viewerWallClock("2026-12-06T02:00:00Z")).toBe("2026-12-06T03:00");
+    expect(viewerTime("2026-12-06T03:00").toISOString()).toBe("2026-12-06T02:00:00.000Z");
+  });
+
+  it("gives an empty value or an invalid time, not an error, for text it cannot read", () => {
+    expect(viewerWallClock("not a time")).toBe("");
+    expect(Number.isNaN(viewerTime("").getTime())).toBe(true);
+  });
+});
+
+describe("daylight-saving folds and gaps", () => {
+  it("shows both Berlin occurrences of the repeated 02:30, and reads an entered 02:30 as the earlier one", () => {
+    // Clocks fall back from 03:00 CEST to 02:00 CET on Sunday, Oct 31, 2027.
+    setViewerTimeZone("Europe/Berlin");
+
+    expect(viewerWallClock("2027-10-31T00:30:00Z")).toBe("2027-10-31T02:30");
+    expect(viewerWallClock("2027-10-31T01:30:00Z")).toBe("2027-10-31T02:30");
+    expect(viewerTime("2027-10-31T02:30").toISOString()).toBe("2027-10-31T00:30:00.000Z");
+  });
+
+  it("reads New York's repeated 01:30 as the earlier one, in EDT", () => {
+    // Clocks fall back from 02:00 EDT to 01:00 EST on Sunday, Nov 7, 2027.
+    const moment = viewerTime("2027-11-07T01:30");
+
+    expect(moment.toISOString()).toBe("2027-11-07T05:30:00.000Z");
+    expect(timeZoneName(moment)).toBe("EDT");
+  });
+
+  it("gives an invalid time for an hour the clocks skip", () => {
+    // Clocks spring forward from 02:00 EST to 03:00 EDT on Sunday, Mar 14, 2027.
+    expect(Number.isNaN(viewerTime("2027-03-14T02:30").getTime())).toBe(true);
+
+    setViewerTimeZone("Europe/Berlin");
+    expect(Number.isNaN(viewerTime("2027-03-28T02:30").getTime())).toBe(true);
+  });
+
+  it.each([
+    ["America/New_York", "2027-11-07T00:59", "2027-11-07T04:59:00.000Z"],
+    ["America/New_York", "2027-11-07T02:00", "2027-11-07T07:00:00.000Z"],
+    ["America/New_York", "2027-03-14T01:59", "2027-03-14T06:59:00.000Z"],
+    ["America/New_York", "2027-03-14T03:00", "2027-03-14T07:00:00.000Z"],
+    ["Europe/Berlin", "2027-10-31T03:00", "2027-10-31T02:00:00.000Z"],
+    ["Asia/Tokyo", "2027-10-31T02:30", "2027-10-30T17:30:00.000Z"]
+  ])("round-trips an ordinary %s time next to the changes, %s", (zone, wallClock, moment) => {
+    setViewerTimeZone(zone);
+
+    expect(viewerTime(wallClock).toISOString()).toBe(moment);
+    expect(viewerWallClock(moment)).toBe(wallClock);
   });
 });

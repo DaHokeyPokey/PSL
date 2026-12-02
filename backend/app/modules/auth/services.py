@@ -682,6 +682,7 @@ async def request_password_reset(
                 raw_token=created_token.raw_token,
             ),
             expires_at=created_token.token.expires_at,
+            recipient_timezone=user.timezone,
         )
         await _write_auth_audit(
             db,

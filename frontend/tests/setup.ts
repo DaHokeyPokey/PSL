@@ -1,6 +1,8 @@
 /// <reference types="vitest/jsdom" />
 
-import { vi } from "vitest";
+import { afterEach, vi } from "vitest";
+
+import { setViewerTimeZone } from "../src/app/formatTime";
 
 // Node 25+ defines its own localStorage global (unusable without --localstorage-file), so Vitest skips jsdom's.
 Object.defineProperty(globalThis, "localStorage", {
@@ -16,3 +18,8 @@ vi.mock("../src/api/sandbox", async (importOriginal) => ({
     throw new Error("The sandbox status check is not part of this test.");
   })
 }));
+
+// The signed-in user's profile timezone is module state: start every test on the browser's zone.
+afterEach(() => {
+  setViewerTimeZone(null);
+});

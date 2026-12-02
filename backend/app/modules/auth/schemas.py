@@ -97,6 +97,8 @@ class AuthUserResponse(BaseModel):
     email: str
     username: str
     display_name: str | None
+    # The signed-in user's own IANA zone; null means the browser's. Never sent for other players.
+    timezone: str | None
     status: UserStatus
     email_verified: bool
     roles: list[str]
@@ -118,6 +120,7 @@ class AuthUserResponse(BaseModel):
             email=user.email,
             username=user.username,
             display_name=user.display_name,
+            timezone=user.timezone,
             status=user.status,
             email_verified=user.email_verified_at is not None,
             roles=list(response_roles),

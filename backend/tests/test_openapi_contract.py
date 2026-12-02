@@ -27,6 +27,17 @@ def test_api_error_envelope_is_documented() -> None:
     }
 
 
+def test_only_the_signed_in_users_own_responses_carry_a_timezone() -> None:
+    schemas = app.openapi()["components"]["schemas"]
+
+    carrying_timezone = {
+        name for name, schema in schemas.items() if "timezone" in schema.get("properties", {})
+    }
+
+    # The session user, their own profile, and the profile update; never another player's data.
+    assert carrying_timezone == {"AuthUserResponse", "ProfileResponse", "ProfileUpdateRequest"}
+
+
 def test_export_openapi_is_deterministic_without_database(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

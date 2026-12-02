@@ -703,6 +703,7 @@ def test_request_password_reset_creates_reset_preview(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     user = make_user()
+    user.timezone = "America/Denver"
     token = AccountActionToken(
         id=uuid.uuid4(),
         user_id=user.id,
@@ -740,6 +741,8 @@ def test_request_password_reset_creates_reset_preview(
 
     assert preview is not None
     assert preview.purpose is AccountActionTokenType.PASSWORD_RESET
+    # The email shows the link's expiry in the account's own zone.
+    assert preview.recipient_timezone == "America/Denver"
     assert preview.action_url == "http://localhost:5173/reset-password#token=raw-reset-token-value"
     assert seen == {
         "identifier": "player@example.com",
@@ -1372,7 +1375,7 @@ def test_resend_sender_sends_season_invite_email() -> None:
     assert "commish" in requests[0]
 
 
-# Emails can't know the reader's timezone, so links expire in the league's Eastern time, named.
+# Links expire in the recipient's profile timezone, or the league's Eastern time without one, named.
 @pytest.mark.parametrize(
     ("preview", "expected_expiry"),
     [
@@ -1405,9 +1408,41 @@ def test_resend_sender_sends_season_invite_email() -> None:
             "This invite expires Tue, Jan 5, 2027, 12:05 PM EST.",
             id="invite-est",
         ),
+        pytest.param(
+            build_email_verification_preview(
+                recipient_email="user@example.com",
+                action_url="http://localhost:5173/verify-email?token=verify-token",
+                expires_at=datetime(2026, 12, 1, 3, 15, tzinfo=UTC),
+                recipient_timezone="America/Los_Angeles",
+            ),
+            "This link expires Mon, Nov 30, 2026, 7:15 PM PST.",
+            id="verification-recipient-pst",
+        ),
+        pytest.param(
+            build_password_reset_preview(
+                recipient_email="user@example.com",
+                action_url="http://localhost:5173/reset-password#token=reset-token",
+                expires_at=datetime(2026, 5, 23, 13, 0, tzinfo=UTC),
+                recipient_timezone="America/Chicago",
+            ),
+            "This link expires Sat, May 23, 2026, 8:00 AM CDT.",
+            id="reset-recipient-cdt",
+        ),
+        pytest.param(
+            build_season_invite_preview(
+                recipient_email="invitee@example.com",
+                action_url="http://localhost:5173/season-invites?token=invite-token",
+                expires_at=datetime(2027, 1, 5, 17, 5, tzinfo=UTC),
+                season_name="Friday Sealed",
+                invited_by_username="commish",
+                recipient_timezone="Asia/Tokyo",
+            ),
+            "This invite expires Wed, Jan 6, 2027, 2:05 AM JST.",
+            id="invite-recipient-jst",
+        ),
     ],
 )
-def test_resend_sender_shows_link_expiry_in_eastern_time(
+def test_resend_sender_shows_link_expiry_in_the_recipients_zone_or_eastern(
     preview: EmailPreview | SeasonInviteEmailPreview,
     expected_expiry: str,
 ) -> None:
