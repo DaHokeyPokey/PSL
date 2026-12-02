@@ -422,6 +422,9 @@ class ProfileResponse(BaseModel):
     username: str
     display_name: str | None
     avatar_url: str | None
+    timezone: str | None = Field(
+        description="The user's IANA zone name; null means the browser's zone."
+    )
     selected_title: ProfileTitleOptionResponse | None
     available_titles: list[ProfileTitleOptionResponse]
     current_season: ProfileCurrentSeasonResponse
@@ -448,6 +451,7 @@ class ProfileResponse(BaseModel):
             username=view.user.username,
             display_name=view.user.display_name,
             avatar_url=view.avatar_url,
+            timezone=view.user.timezone,
             selected_title=(
                 ProfileTitleOptionResponse.from_option(view.selected_title)
                 if view.selected_title is not None
@@ -607,6 +611,11 @@ class ProfileVaultSaveRequest(BaseModel):
 class ProfileUpdateRequest(BaseModel):
     username: str | None = Field(default=None, min_length=3, max_length=20)
     selected_title_id: uuid.UUID | None = None
+    timezone: str | None = Field(
+        default=None,
+        max_length=64,
+        description="An IANA zone name; null clears it so times show in the browser's zone.",
+    )
 
     @model_validator(mode="after")
     def validate_fields(self) -> Self:

@@ -58,6 +58,7 @@ from app.modules.imports import limits as import_limits
 from app.modules.imports import routes as import_routes
 from app.modules.imports.domain import ImportRow, ResolutionStatus, SourceSection
 from app.modules.imports.resolution import resolve_exact_printings
+from app.modules.profile import services as profile_services
 from app.modules.sandbox import complete_week as sandbox_complete_week
 from app.modules.sandbox import services as sandbox_services
 from app.modules.sandbox import week_results as sandbox_week_results
@@ -255,6 +256,24 @@ async def _current_revision(engine: AsyncEngine) -> str | None:
         return cast(str | None, version)
 
 
+async def _insert_players(session: Any, *user_ids: UUID) -> None:
+    # A Core insert names only these columns, so migration tests can seed older schemas too.
+    await session.execute(
+        insert(User).values(
+            [
+                {
+                    "id": user_id,
+                    "email": f"integration-{user_id}@example.test",
+                    "username": f"integration_{user_id.hex[:20]}",
+                    "password_hash": "integration-only",
+                    "status": UserStatus.ACTIVE,
+                }
+                for user_id in user_ids
+            ]
+        )
+    )
+
+
 async def _midseason_import_objects(engine: AsyncEngine) -> set[str]:
     async with engine.connect() as connection:
         result = await connection.execute(
@@ -297,16 +316,7 @@ def test_midseason_import_drop_waits_for_and_refuses_an_uncommitted_leftover(
 
     async def insert_season() -> None:
         async with sessionmaker.begin() as session:
-            session.add(
-                User(
-                    id=user_id,
-                    email=f"integration-{user_id}@example.test",
-                    username=f"integration_{user_id.hex[:20]}",
-                    password_hash="integration-only",
-                    status=UserStatus.ACTIVE,
-                )
-            )
-            await session.flush()
+            await _insert_players(session, user_id)
             session.add(
                 Season(
                     id=season_id,
@@ -4697,17 +4707,7 @@ def test_vault_floor_repair_migration_fixes_stale_floors_and_leaves_correct_ones
         cards = await _seed_vault_floor_printings(sessionmaker, 4)
         stale_season_only, stale_with_personal, stale_partial, correct = cards
         async with sessionmaker.begin() as session:
-            for user_id in (player_id, other_player_id):
-                session.add(
-                    User(
-                        id=user_id,
-                        email=f"integration-{user_id}@example.test",
-                        username=f"integration_{user_id.hex[:20]}",
-                        password_hash="integration-only",
-                        status=UserStatus.ACTIVE,
-                    )
-                )
-            await session.flush()
+            await _insert_players(session, player_id, other_player_id)
             session.add(
                 Season(
                     id=season_id,
@@ -5261,17 +5261,7 @@ def test_vault_season_end_repair_migration_moves_ended_seasons_cards_once(
             cards
         )
         async with sessionmaker.begin() as session:
-            for user_id in (player_id, other_player_id):
-                session.add(
-                    User(
-                        id=user_id,
-                        email=f"integration-{user_id}@example.test",
-                        username=f"integration_{user_id.hex[:20]}",
-                        password_hash="integration-only",
-                        status=UserStatus.ACTIVE,
-                    )
-                )
-            await session.flush()
+            await _insert_players(session, player_id, other_player_id)
             for season_id, status in (
                 (completed_id, SeasonStatus.COMPLETED),
                 (archived_id, SeasonStatus.ARCHIVED),
@@ -5590,16 +5580,7 @@ def test_empty_pool_rows_migration_deletes_rows_at_zero_and_reruns_cleanly(
     async def seed() -> list[UUID]:
         cards = await _seed_vault_floor_printings(sessionmaker, 2)
         async with sessionmaker.begin() as session:
-            session.add(
-                User(
-                    id=player_id,
-                    email=f"integration-{player_id}@example.test",
-                    username=f"integration_{player_id.hex[:20]}",
-                    password_hash="integration-only",
-                    status=UserStatus.ACTIVE,
-                )
-            )
-            await session.flush()
+            await _insert_players(session, player_id)
             session.add(
                 Season(
                     id=season_id,
@@ -5689,3 +5670,98 @@ def test_set_group_migration_adds_nullable_group_columns_and_the_downgrade_drops
         upgraded = _run_alembic("upgrade", "head")
     assert upgraded.returncode == 0, upgraded.stderr
     assert columns() == group_columns
+
+
+_USER_TIMEZONE_REVISION = "20261202_0036"
+
+
+async def _users_timezone_column(engine: AsyncEngine) -> list[tuple[str, int | None]]:
+    async with engine.connect() as connection:
+        result = await connection.execute(
+            text(
+                """
+                SELECT is_nullable, character_maximum_length
+                FROM information_schema.columns
+                WHERE table_schema = current_schema()
+                  AND table_name = 'users'
+                  AND column_name = 'timezone'
+                """
+            )
+        )
+        return [(is_nullable, length) for is_nullable, length in result]
+
+
+def test_user_timezone_migration_adds_a_nullable_column_and_the_downgrade_drops_it(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    migration = _alembic_scripts().get_revision(_USER_TIMEZONE_REVISION)
+    assert migration is not None
+    before_migration = migration.down_revision
+    assert isinstance(before_migration, str)
+
+    def column() -> list[tuple[str, int | None]]:
+        return integration_loop.run_until_complete(_users_timezone_column(postgres_engine))
+
+    assert column() == [("YES", 64)]
+    downgraded = _run_alembic("downgrade", before_migration)
+    try:
+        assert downgraded.returncode == 0, downgraded.stderr
+        assert column() == []
+    finally:
+        upgraded = _run_alembic("upgrade", "head")
+    assert upgraded.returncode == 0, upgraded.stderr
+    assert column() == [("YES", 64)]
+
+
+def test_profile_timezone_saves_audits_clears_and_reaches_the_session_user(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    async def check_database() -> None:
+        sessionmaker = db_session.get_sessionmaker()
+        user_id = uuid4()
+        async with sessionmaker() as session:
+            session.add(
+                User(
+                    id=user_id,
+                    email=f"tz-{user_id.hex[:8]}@example.test",
+                    username=f"tz{user_id.hex[:8]}",
+                    password_hash="integration-only",
+                    status=UserStatus.ACTIVE,
+                    email_verified_at=datetime(2026, 12, 1, tzinfo=UTC),
+                )
+            )
+            await session.commit()
+
+        for zone in ("America/Los_Angeles", "America/Los_Angeles", None):
+            async with sessionmaker() as session:
+                view = await profile_services.update_profile(
+                    session,
+                    user_id=user_id,
+                    settings=Settings(),
+                    timezone=zone,
+                    update_timezone=True,
+                )
+                assert view.user.timezone == zone
+
+        async with sessionmaker() as session:
+            stored = await session.scalar(select(User.timezone).where(User.id == user_id))
+            audits = (
+                await session.scalars(
+                    select(AuditLog.metadata_json)
+                    .where(
+                        AuditLog.action == "profile.timezone_update",
+                        AuditLog.actor_user_id == user_id,
+                    )
+                    .order_by(AuditLog.created_at)
+                )
+            ).all()
+        assert stored is None
+        # Saving the same zone twice audits once; clearing it audits again.
+        assert audits == [
+            {"timezone": {"before": None, "after": "America/Los_Angeles"}},
+            {"timezone": {"before": "America/Los_Angeles", "after": None}},
+        ]
+
+    integration_loop.run_until_complete(check_database())

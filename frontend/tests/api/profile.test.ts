@@ -21,10 +21,12 @@ function jsonResponse(body: unknown, init?: ResponseInit): Response {
 function profileEnvelope({
   avatarUrl = null,
   selectedTitle = null,
+  timezone = null,
   username = "planeswalker"
 }: {
   avatarUrl?: string | null;
   selectedTitle?: { id: string; name: string } | null;
+  timezone?: string | null;
   username?: string;
 } = {}): unknown {
   return {
@@ -33,6 +35,7 @@ function profileEnvelope({
       username,
       display_name: "Planeswalker",
       avatar_url: avatarUrl,
+      timezone,
       selected_title: selectedTitle,
       available_titles: [
         { id: "title-1", name: "League Champion" },
@@ -519,6 +522,32 @@ describe("profile API", () => {
     });
     expect(profile.selectedTitle).toEqual({ id: "title-2", name: "Draft Master" });
     expect(profile.username).toBe("deckmaster");
+  });
+
+  it.each([
+    ["America/Chicago", "America/Chicago"],
+    [null, null]
+  ])("patches the timezone %s and reads the saved zone back", async (timezone, saved) => {
+    const fetchMock = vi.fn(async () => jsonResponse(profileEnvelope({ timezone: saved })));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const profile = await updateProfile({ timezone });
+
+    const patchCalls = fetchMock.mock.calls as unknown as Array<[string, RequestInit | undefined]>;
+    // null is sent, to clear the zone; leaving timezone out of the payload leaves it alone.
+    expect(JSON.parse(String(patchCalls[0]?.[1]?.body))).toEqual({ timezone });
+    expect(profile.timezone).toBe(saved);
+  });
+
+  it("leaves the timezone out of a patch that does not change it", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(profileEnvelope({ timezone: "America/Chicago" })));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const profile = await updateProfile({ username: "deckmaster" });
+
+    const patchCalls = fetchMock.mock.calls as unknown as Array<[string, RequestInit | undefined]>;
+    expect(JSON.parse(String(patchCalls[0]?.[1]?.body))).toEqual({ username: "deckmaster" });
+    expect(profile.timezone).toBe("America/Chicago");
   });
 
   it("loads the current user's saved profile vault", async () => {

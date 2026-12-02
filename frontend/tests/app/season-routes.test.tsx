@@ -18,7 +18,7 @@ function jsonResponse(body: unknown, init?: ResponseInit): Response {
   });
 }
 
-function verifiedUserResponse(roles: string[] = ["user"]): Response {
+function verifiedUserResponse(roles: string[] = ["user"], timezone: string | null = null): Response {
   return jsonResponse({
     user: {
       id: "user-1",
@@ -27,7 +27,8 @@ function verifiedUserResponse(roles: string[] = ["user"]): Response {
       display_name: "Planeswalker",
       email_verified: true,
       disabled: false,
-      global_roles: roles
+      global_roles: roles,
+      timezone
     }
   });
 }
@@ -1727,6 +1728,25 @@ describe("season routes", () => {
     expect(await within(matchTableRegion).findByText("Sun, Jun 7, 1:00 PM PDT")).toBeTruthy();
   });
 
+  it("shows match times on the season page in the profile timezone, not the browser's", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["user"], "America/Los_Angeles"))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(buildScheduleEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
+      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    const matchTableRegion = await screen.findByRole("region", { name: "Weekly Matches" });
+    expect(await within(matchTableRegion).findByText("Sun, Jun 7, 1:00 PM PDT")).toBeTruthy();
+  });
+
   it("opens the season-scoped deck workspace with vault eligibility", async () => {
     const paths: string[] = [];
     const user = userEvent.setup();
@@ -2345,6 +2365,7 @@ describe("season routes", () => {
       agreed: "Sun, Jun 7, 4:00 PM EDT",
       saved: "2026-06-07T23:30:00.000Z",
       savedAgreed: "Sun, Jun 7, 7:30 PM EDT",
+      profileZone: null,
       window: "Match window: Sat, Jun 6, 12:00 AM EDT to Fri, Jun 12, 11:59 PM EDT",
       zone: "America/New_York",
       zoneName: "EDT"
@@ -2353,14 +2374,26 @@ describe("season routes", () => {
       agreed: "Sun, Jun 7, 1:00 PM PDT",
       saved: "2026-06-08T02:30:00.000Z",
       savedAgreed: "Sun, Jun 7, 7:30 PM PDT",
+      profileZone: null,
       window: "Match window: Fri, Jun 5, 9:00 PM PDT to Fri, Jun 12, 8:59 PM PDT",
       zone: "America/Los_Angeles",
       zoneName: "PDT"
+    },
+    {
+      // A profile zone wins over the browser's: the label, the input and the saved UTC time all agree.
+      agreed: "Sun, Jun 7, 1:00 PM PDT",
+      saved: "2026-06-08T02:30:00.000Z",
+      savedAgreed: "Sun, Jun 7, 7:30 PM PDT",
+      profileZone: "America/Los_Angeles",
+      window: "Match window: Fri, Jun 5, 9:00 PM PDT to Fri, Jun 12, 8:59 PM PDT",
+      zone: "America/New_York",
+      zoneName: "PDT"
     }
-  ])("renders the match shell and lets participants update agreed match time in $zone", async ({
+  ])("renders the match shell and lets participants update agreed match time in $zone (profile zone $profileZone)", async ({
     agreed,
     saved,
     savedAgreed,
+    profileZone,
     window: matchWindow,
     zone,
     zoneName
@@ -2368,7 +2401,7 @@ describe("season routes", () => {
     switchTimeZone(zone);
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(verifiedUserResponse(["user"], profileZone))
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
       .mockResolvedValueOnce(

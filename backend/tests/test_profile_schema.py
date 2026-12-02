@@ -46,6 +46,30 @@ def test_profile_update_request_rejects_reserved_username_terms() -> None:
         ProfileUpdateRequest(username="AdminMage")
 
 
+def test_users_have_a_nullable_timezone_column() -> None:
+    timezone = Base.metadata.tables["users"].c["timezone"]
+
+    assert timezone.nullable is True
+    assert timezone.type.length == 64  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("timezone", ["America/Chicago", None])
+def test_profile_update_request_takes_a_timezone_or_null(timezone: str | None) -> None:
+    payload = ProfileUpdateRequest(timezone=timezone)
+
+    assert payload.model_fields_set == {"timezone"}
+    assert payload.timezone == timezone
+
+
+def test_profile_response_includes_the_users_timezone() -> None:
+    view = make_profile_view(profile_dashboard.ProfileDashboard())
+    view.user.timezone = "America/Denver"
+
+    body = ProfileResponse.from_view(view).model_dump(mode="json")
+
+    assert body["timezone"] == "America/Denver"
+
+
 def make_profile_view(
     dashboard: profile_dashboard.ProfileDashboard,
 ) -> profile_services.ProfileView:

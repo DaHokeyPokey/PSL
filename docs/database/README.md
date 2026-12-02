@@ -240,6 +240,13 @@ Migration `20261201_0034` adds nullable `scryfall_sets.group_code` and `scryfall
 2. Run the card sync from the Admin portal (**Run sync**). The scheduled sync is not registered (see [Known gaps](../../README.md#known-gaps)), so nothing fills the columns on its own.
 3. Open a set filter and check that a known related set family shows as one group, for example `DSK` (Duskmourn: House of Horror) with its Commander set `DSC`.
 
+### Migration 0036 user timezone
+
+Migration `20261202_0036` adds nullable `users.timezone` (`String(64)`) with no backfill. It holds the IANA zone name a player picks on the profile page; `PATCH /profile/me` accepts only names in the server's `zoneinfo.available_timezones()` and audits each change as `profile.timezone_update`. Null, every row after the migration, means times show in the browser's zone and emails show Eastern time. Only the player's own `/auth/me` and `/profile/me` responses carry it. The downgrade drops the column and the saved choices with it. In each environment:
+
+1. Run `alembic upgrade head`.
+2. On the profile page, under **Site Settings**, pick a timezone other than the browser's, save, and check that a season page's match times show that zone's name.
+
 ### Distributed Scryfall sync lock
 
 Scryfall bulk sync uses PostgreSQL session-level advisory lock key `16001016`. Key is fixed in application code and is not derived from request data or runtime hashing. Lock scope is one PostgreSQL database, so every web worker and scheduled job must use the same database to coordinate.

@@ -17,7 +17,15 @@ import {
 } from "../../api/seasons";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
-import { addDays, formatDate, formatMatchTime, leagueTime, timeZoneName } from "../../app/formatTime";
+import {
+  addDays,
+  formatDate,
+  formatMatchTime,
+  leagueTime,
+  timeZoneName,
+  viewerTime,
+  viewerWallClock
+} from "../../app/formatTime";
 import { appDate, appNow } from "../../app/sandboxClock";
 import { ToastNotification } from "../../components/ToastNotification";
 import { MatchResultPanel } from "../results/ResultsViews";
@@ -216,8 +224,8 @@ export function SeasonMatchPage() {
   const backLinkTarget = backToCommissioner ? "/commissioner" : `/seasons/${encodeURIComponent(season.id)}`;
   const backLinkLabel = backToCommissioner ? "Back to Commissioner portal" : "Back to season";
   const matchHasStarted = hasMatchStarted(match.agreedMatchTimeAt);
-  // The input takes browser time, so name the zone of the time entered (EST or EDT), or of now while empty.
-  const enteredTime = new Date(agreedTimeInput);
+  // The input takes the viewer's zone, so name the zone of the time entered (EST or EDT), or of now while empty.
+  const enteredTime = viewerTime(agreedTimeInput);
   const agreedTimeZoneName = timeZoneName(Number.isNaN(enteredTime.getTime()) ? appDate() : enteredTime);
   const canEditAgreedTime =
     !match.isBye &&
@@ -519,27 +527,14 @@ function formatLifecyclePhase(value: string): string {
     .join(" ");
 }
 
+// The input shows and takes wall-clock time in the viewer's zone (the profile's, or the browser's).
 function toDatetimeLocalValue(value: string | null): string {
-  if (!value) {
-    return "";
-  }
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return "";
-  }
-  const offsetMs = parsed.getTimezoneOffset() * 60_000;
-  return new Date(parsed.getTime() - offsetMs).toISOString().slice(0, 16);
+  return value ? viewerWallClock(value) : "";
 }
 
 function toApiDatetime(value: string): string | null {
-  if (!value.trim()) {
-    return null;
-  }
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return null;
-  }
-  return parsed.toISOString();
+  const moment = viewerTime(value.trim());
+  return Number.isNaN(moment.getTime()) ? null : moment.toISOString();
 }
 
 function hasMatchStarted(value: string | null): boolean {

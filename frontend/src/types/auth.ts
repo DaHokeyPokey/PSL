@@ -4,6 +4,8 @@ export interface CurrentUser {
   username: string;
   displayName: string | null;
   emailVerified: boolean;
+  // The user's profile IANA zone; null means times show in the browser's zone.
+  timezone: string | null;
   disabled: boolean;
   roles: string[];
   permissions: string[];

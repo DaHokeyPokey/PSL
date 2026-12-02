@@ -41,6 +41,8 @@ class User(Base):
         nullable=True,
     )
     avatar_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # IANA zone name the user's times show in; null means the browser's own zone.
+    timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[UserStatus] = mapped_column(
         SqlEnum(UserStatus, name="user_status", values_callable=_enum_values),

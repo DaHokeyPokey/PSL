@@ -8,6 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 
 import { AppShell } from "../../src/app/AppShell";
+import { timeZoneName } from "../../src/app/formatTime";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
 const appStyles = readFileSync("src/styles/app.css", "utf-8");
@@ -25,7 +26,8 @@ function jsonResponse(body: unknown, init?: ResponseInit): Response {
 function verifiedUserResponse(
   displayName = "Planeswalker",
   permissions: string[] = [],
-  titles: string[] = []
+  titles: string[] = [],
+  timezone: string | null = null
 ): Response {
   return jsonResponse({
     user: {
@@ -37,7 +39,8 @@ function verifiedUserResponse(
       disabled: false,
       roles: ["member"],
       permissions,
-      titles
+      titles,
+      timezone
     }
   });
 }
@@ -46,12 +49,14 @@ function profileResponse({
   avatarUrl = null,
   username = "planeswalker",
   selectedTitle = null,
-  currentSeason
+  currentSeason,
+  timezone = null
 }: {
   avatarUrl?: string | null;
   username?: string;
   selectedTitle?: { id: string; name: string } | null;
   currentSeason?: Record<string, unknown>;
+  timezone?: string | null;
 } = {}): Response {
   return jsonResponse({
     profile: {
@@ -59,6 +64,7 @@ function profileResponse({
       username,
       display_name: "Planeswalker",
       avatar_url: avatarUrl,
+      timezone,
       selected_title: selectedTitle,
       available_titles: [
         { id: "title-1", name: "League Champion" },
@@ -696,6 +702,114 @@ describe("AppShell", () => {
         })
       );
     });
+  });
+
+  function timezoneFetchMock(startZone: string | null, patchResponse: () => Response) {
+    return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse("Planeswalker", [], [], startZone);
+      }
+
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse({ timezone: startZone });
+      }
+
+      if (url === "/api/v1/profile/me" && method === "PATCH") {
+        return patchResponse();
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+  }
+
+  function patchedBody(fetchMock: ReturnType<typeof timezoneFetchMock>): unknown {
+    const patch = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH");
+    return JSON.parse(String(patch?.[1]?.body));
+  }
+
+  // The browser is pinned to New York, so EST below means the browser's zone and PST the profile's.
+  const WINTER = new Date("2026-12-06T02:00:00Z");
+
+  it("saves a profile timezone from Site Settings and shows every time in it at once", async () => {
+    const fetchMock = timezoneFetchMock(null, () => profileResponse({ timezone: "America/Los_Angeles" }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    const select = screen.getByLabelText("Timezone") as HTMLSelectElement;
+    expect(select.value).toBe("");
+    const options = Array.from(select.options);
+    expect(options.slice(0, 7).map((option) => option.textContent)).toEqual([
+      "Use my browser's timezone",
+      "Eastern (America/New_York)",
+      "Central (America/Chicago)",
+      "Mountain (America/Denver)",
+      "Pacific (America/Los_Angeles)",
+      "Alaska (America/Anchorage)",
+      "Hawaii (Pacific/Honolulu)"
+    ]);
+    const values = options.map((option) => option.value);
+    expect(new Set(values).size).toBe(values.length);
+    expect(values).toContain("Europe/Berlin");
+    expect(timeZoneName(WINTER)).toBe("EST");
+
+    await user.selectOptions(select, "America/Los_Angeles");
+    await user.click(screen.getByRole("button", { name: "Save timezone" }));
+
+    expect(await screen.findByText("Timezone saved.")).toBeTruthy();
+    expect(patchedBody(fetchMock)).toEqual({ timezone: "America/Los_Angeles" });
+    expect(select.value).toBe("America/Los_Angeles");
+    expect(timeZoneName(WINTER)).toBe("PST");
+  });
+
+  it("clears the profile timezone with Use my browser's timezone", async () => {
+    const fetchMock = timezoneFetchMock("America/Los_Angeles", () => profileResponse({ timezone: null }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    expect(timeZoneName(WINTER)).toBe("PST");
+    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    const select = screen.getByLabelText("Timezone") as HTMLSelectElement;
+    expect(select.value).toBe("America/Los_Angeles");
+
+    await user.selectOptions(select, "");
+    await user.click(screen.getByRole("button", { name: "Save timezone" }));
+
+    expect(await screen.findByText("Timezone saved.")).toBeTruthy();
+    expect(patchedBody(fetchMock)).toEqual({ timezone: null });
+    expect(timeZoneName(WINTER)).toBe("EST");
+  });
+
+  it("shows the server's error and keeps the old zone when a timezone is refused", async () => {
+    const fetchMock = timezoneFetchMock(null, () =>
+      jsonResponse(
+        { error: { code: "timezone_unknown", message: "Timezone is not a known IANA timezone name." } },
+        { status: 422 }
+      )
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    await user.selectOptions(screen.getByLabelText("Timezone"), "Europe/Berlin");
+    await user.click(screen.getByRole("button", { name: "Save timezone" }));
+
+    // Like the page's other saves, a refused value shows the client's safe message for a 422.
+    expect(await screen.findByText("The request could not be completed. Please try again.")).toBeTruthy();
+    expect(screen.queryByText("Timezone saved.")).toBeNull();
+    expect(timeZoneName(WINTER)).toBe("EST");
   });
 
   it("shows invite notifications from the profile sidebar and keeps selected read details open", async () => {

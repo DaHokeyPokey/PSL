@@ -21,6 +21,7 @@ ALLOWED_AUDIT_PREFIXES = frozenset(
         "membership",
         "notification",
         "participant",
+        "profile",
         "role",
         "sandbox",
         "schedule",

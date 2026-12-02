@@ -8,7 +8,10 @@ import {
   formatMatchTime,
   formatShortDate,
   leagueTime,
-  timeZoneName
+  setViewerTimeZone,
+  timeZoneName,
+  viewerTime,
+  viewerWallClock
 } from "../../src/app/formatTime";
 import { switchTimeZone } from "../timeZone";
 
@@ -123,5 +126,64 @@ describe("league deadlines", () => {
 
     switchTimeZone("America/Los_Angeles");
     expect(plain(formatMatchTime(leagueTime("2026-12-11", "23:59")))).toBe("Fri, Dec 11, 8:59 PM PST");
+  });
+});
+
+// tests/setup.ts clears the profile zone after every test.
+describe("the profile timezone", () => {
+  it("shows moments, zone names and local dates in the profile zone, not the browser's", () => {
+    setViewerTimeZone("America/Los_Angeles");
+
+    expect(plain(formatMatchTime(WINTER))).toBe("Sat, Dec 5, 6:00 PM PST");
+    expect(plain(formatLogTime(SUMMER))).toBe("Jun 6, 2026, 12:00 PM PDT");
+    expect(timeZoneName(new Date(WINTER))).toBe("PST");
+
+    setViewerTimeZone("Asia/Tokyo");
+    expect(formatLocalDate(WINTER)).toBe("Dec 6, 2026");
+  });
+
+  it("shows a New York deadline in the profile zone; the deadline itself stays New York's", () => {
+    setViewerTimeZone("America/Los_Angeles");
+
+    expect(plain(formatMatchTime(leagueTime("2026-12-11", "23:59")))).toBe("Fri, Dec 11, 8:59 PM PST");
+    expect(leagueTime("2026-11-06", "23:59").toISOString()).toBe("2026-11-07T04:59:00.000Z");
+  });
+
+  it("leaves calendar dates on the same day", () => {
+    setViewerTimeZone("Asia/Tokyo");
+
+    expect(formatDate("2026-06-06")).toBe("Sat, Jun 6, 2026");
+    expect(formatShortDate("2026-06-06")).toBe("Jun 6");
+  });
+
+  it("goes back to the browser's zone when cleared, or for a zone the browser does not know", () => {
+    setViewerTimeZone("America/Los_Angeles");
+    setViewerTimeZone(null);
+    expect(plain(formatMatchTime(WINTER))).toBe("Sat, Dec 5, 9:00 PM EST");
+
+    setViewerTimeZone("Mars/Olympus_Mons");
+    expect(plain(formatMatchTime(WINTER))).toBe("Sat, Dec 5, 9:00 PM EST");
+  });
+
+  it("round-trips a datetime-local value through the profile zone, across daylight saving", () => {
+    setViewerTimeZone("America/Los_Angeles");
+
+    expect(viewerWallClock("2026-06-08T02:30:00Z")).toBe("2026-06-07T19:30");
+    expect(viewerTime("2026-06-07T19:30").toISOString()).toBe("2026-06-08T02:30:00.000Z");
+    // Daylight saving ends at 2:00 AM on Sunday, Nov 1, 2026: noon that day is PST.
+    expect(viewerTime("2026-11-01T12:00").toISOString()).toBe("2026-11-01T20:00:00.000Z");
+    expect(viewerWallClock("2026-11-01T20:00:00Z")).toBe("2026-11-01T12:00");
+  });
+
+  it("uses the browser's zone for the wall clock with no profile zone", () => {
+    switchTimeZone("Europe/Berlin");
+
+    expect(viewerWallClock("2026-12-06T02:00:00Z")).toBe("2026-12-06T03:00");
+    expect(viewerTime("2026-12-06T03:00").toISOString()).toBe("2026-12-06T02:00:00.000Z");
+  });
+
+  it("gives an empty value or an invalid time, not an error, for text it cannot read", () => {
+    expect(viewerWallClock("not a time")).toBe("");
+    expect(Number.isNaN(viewerTime("").getTime())).toBe(true);
   });
 });

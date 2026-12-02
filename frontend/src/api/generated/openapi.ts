@@ -2178,6 +2178,8 @@ export interface components {
             /** Roles */
             roles: string[];
             status: components["schemas"]["UserStatus"];
+            /** Timezone */
+            timezone: string | null;
             /** Username */
             username: string;
         };
@@ -3325,6 +3327,11 @@ export interface components {
             season_history: components["schemas"]["ProfileSeasonHistoryResponse"][];
             selected_title: components["schemas"]["ProfileTitleOptionResponse"] | null;
             streak: components["schemas"]["ProfileStreakResponse"];
+            /**
+             * Timezone
+             * @description The user's IANA zone name; null means the browser's zone.
+             */
+            timezone: string | null;
             /** Username */
             username: string;
             vault_summary: components["schemas"]["ProfileVaultSummaryResponse"];
@@ -3487,6 +3494,11 @@ export interface components {
         ProfileUpdateRequest: {
             /** Selected Title Id */
             selected_title_id?: string | null;
+            /**
+             * Timezone
+             * @description An IANA zone name; null clears it so times show in the browser's zone.
+             */
+            timezone?: string | null;
             /** Username */
             username?: string | null;
         };

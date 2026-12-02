@@ -740,6 +740,33 @@ def test_expired_invite_is_retired_when_the_player_is_invited_again() -> None:
     assert db.commit_count == 1
 
 
+def test_invite_email_uses_the_invitees_timezone() -> None:
+    invitee = _user(username="member")
+    invitee.timezone = "America/Los_Angeles"
+    commissioner = _user(username="commish")
+    commissioner.timezone = "Asia/Tokyo"
+    season = _scheduled_future_season(commissioner.id)
+    commissioner_row = _commissioner_row(season, commissioner.id)
+    db = FakeSeasonSession(
+        execute_results=[
+            [season],
+            [commissioner_row],
+            [],
+            [invitee],
+            [commissioner],
+            [],
+            [],
+            [commissioner_row],
+            [],
+        ]
+    )
+
+    result = _send_invite(db, season=season, commissioner=commissioner, invitee=invitee)
+
+    assert result.email_preview is not None
+    assert result.email_preview.recipient_timezone == "America/Los_Angeles"
+
+
 def test_unexpired_invite_still_blocks_a_second_invite() -> None:
     invitee = _user(username="member")
     commissioner = _user(username="commish")

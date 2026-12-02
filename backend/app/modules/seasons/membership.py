@@ -414,6 +414,7 @@ async def send_season_invite(
                 expires_at=invite.expires_at,
                 season_name=season.name,
                 invited_by_username=actor.username,
+                recipient_timezone=invitee.timezone,
             ),
         )
     except Exception:

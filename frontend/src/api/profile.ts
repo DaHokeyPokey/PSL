@@ -233,6 +233,8 @@ export interface ProfileDetail {
   username: string;
   displayName: string | null;
   avatarUrl: string | null;
+  // IANA zone name; null means the browser's zone.
+  timezone: string | null;
   selectedTitle: ProfileTitleOption | null;
   availableTitles: ProfileTitleOption[];
   currentSeason: ProfileCurrentSeason;
@@ -251,6 +253,8 @@ export interface ProfileDetail {
 export interface UpdateProfilePayload {
   username?: string;
   selectedTitleId?: string | null;
+  // null clears it; leaving it out leaves it unchanged.
+  timezone?: string | null;
 }
 
 export async function loadProfile(): Promise<ProfileDetail> {
@@ -267,6 +271,10 @@ export async function updateProfile(payload: UpdateProfilePayload): Promise<Prof
 
   if ("selectedTitleId" in payload) {
     body.selected_title_id = payload.selectedTitleId ?? null;
+  }
+
+  if ("timezone" in payload) {
+    body.timezone = payload.timezone ?? null;
   }
 
   const response = await apiFetch<unknown>("/profile/me", {
@@ -330,6 +338,7 @@ function normalizeProfile(value: unknown): ProfileDetail {
     username: readString(profile, "username", INVALID_PROFILE_RESPONSE),
     displayName: readNullableString(profile, "display_name"),
     avatarUrl: readNullableString(profile, "avatar_url"),
+    timezone: readNullableString(profile, "timezone"),
     selectedTitle: normalizeNullableTitleOption(profile.selected_title),
     availableTitles: readArray(profile, "available_titles").map(normalizeTitleOption),
     currentSeason: normalizeCurrentSeason(profile.current_season),

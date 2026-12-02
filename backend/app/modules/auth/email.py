@@ -14,7 +14,8 @@ from app.modules.auth.models import AccountActionTokenType
 
 logger = logging.getLogger("app.auth.email")
 
-# The league's business timezone (BUSINESS_TIMEZONE in seasons/shared.py).
+# The league's business timezone (BUSINESS_TIMEZONE in seasons/shared.py), for recipients with no
+# profile timezone.
 EMAIL_TIMEZONE = "America/New_York"
 
 
@@ -30,6 +31,7 @@ class EmailPreview:
     subject: str
     action_url: str
     expires_at: datetime
+    recipient_timezone: str | None = None
 
 
 @dataclass(frozen=True)
@@ -40,6 +42,7 @@ class SeasonInviteEmailPreview:
     expires_at: datetime
     season_name: str
     invited_by_username: str
+    recipient_timezone: str | None = None
 
 
 class EmailSender(Protocol):
@@ -150,10 +153,10 @@ def _redact_token_query_value(action_url: str) -> str:
     return re.sub(r"([?#&]token=)[^&#]+", r"\1[REDACTED]", action_url)
 
 
-def _format_expiry(expires_at: datetime) -> str:
-    # Emails can't know the reader's timezone, so show the league's Eastern time with its name:
+def _format_expiry(expires_at: datetime, timezone: str | None) -> str:
+    # The recipient's profile timezone, or the league's Eastern time without one, with its name:
     # "Mon, Nov 30, 2026, 10:15 PM EST". Built by hand because %-d and %-I fail on Windows.
-    local = expires_at.astimezone(ZoneInfo(EMAIL_TIMEZONE))
+    local = expires_at.astimezone(ZoneInfo(timezone or EMAIL_TIMEZONE))
     hour = local.hour % 12 or 12
     return (
         f"{local:%a}, {local:%b} {local.day}, {local.year}, "
@@ -166,14 +169,14 @@ def _account_action_html(preview: EmailPreview) -> str:
     return (
         f"<p>{html.escape(preview.subject)}</p>"
         f'<p><a href="{action_url}">Continue in PSL</a></p>'
-        f"<p>This link expires {html.escape(_format_expiry(preview.expires_at))}.</p>"
+        f"<p>This link expires {html.escape(_format_expiry(preview.expires_at, preview.recipient_timezone))}.</p>"
     )
 
 
 def _account_action_text(preview: EmailPreview) -> str:
     return (
         f"{preview.subject}\n\n{preview.action_url}\n\n"
-        f"This link expires {_format_expiry(preview.expires_at)}."
+        f"This link expires {_format_expiry(preview.expires_at, preview.recipient_timezone)}."
     )
 
 
@@ -183,14 +186,14 @@ def _season_invite_html(preview: SeasonInviteEmailPreview) -> str:
         f"<p>You were invited to {html.escape(preview.season_name)} by "
         f"{html.escape(preview.invited_by_username)}.</p>"
         f'<p><a href="{action_url}">View season invite</a></p>'
-        f"<p>This invite expires {html.escape(_format_expiry(preview.expires_at))}.</p>"
+        f"<p>This invite expires {html.escape(_format_expiry(preview.expires_at, preview.recipient_timezone))}.</p>"
     )
 
 
 def _season_invite_text(preview: SeasonInviteEmailPreview) -> str:
     return (
         f"You were invited to {preview.season_name} by {preview.invited_by_username}.\n\n"
-        f"{preview.action_url}\n\nThis invite expires {_format_expiry(preview.expires_at)}."
+        f"{preview.action_url}\n\nThis invite expires {_format_expiry(preview.expires_at, preview.recipient_timezone)}."
     )
 
 
@@ -199,6 +202,7 @@ def build_email_verification_preview(
     recipient_email: str,
     action_url: str,
     expires_at: datetime,
+    recipient_timezone: str | None = None,
 ) -> EmailPreview:
     return EmailPreview(
         recipient_email=recipient_email,
@@ -206,6 +210,7 @@ def build_email_verification_preview(
         subject="Verify your PSL account",
         action_url=action_url,
         expires_at=expires_at,
+        recipient_timezone=recipient_timezone,
     )
 
 
@@ -214,6 +219,7 @@ def build_password_reset_preview(
     recipient_email: str,
     action_url: str,
     expires_at: datetime,
+    recipient_timezone: str | None = None,
 ) -> EmailPreview:
     return EmailPreview(
         recipient_email=recipient_email,
@@ -221,6 +227,7 @@ def build_password_reset_preview(
         subject="Reset your PSL password",
         action_url=action_url,
         expires_at=expires_at,
+        recipient_timezone=recipient_timezone,
     )
 
 
@@ -231,6 +238,7 @@ def build_season_invite_preview(
     expires_at: datetime,
     season_name: str,
     invited_by_username: str,
+    recipient_timezone: str | None = None,
 ) -> SeasonInviteEmailPreview:
     return SeasonInviteEmailPreview(
         recipient_email=recipient_email,
@@ -239,4 +247,5 @@ def build_season_invite_preview(
         expires_at=expires_at,
         season_name=season_name,
         invited_by_username=invited_by_username,
+        recipient_timezone=recipient_timezone,
     )

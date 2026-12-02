@@ -773,6 +773,114 @@ def test_update_profile_rejects_unassigned_title(
     assert db.rollback_count == 1
 
 
+def _update_timezone(
+    monkeypatch: pytest.MonkeyPatch,
+    user: User,
+    db: FakeSession,
+    **changes: Any,
+) -> profile_services.ProfileView:
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        del args, kwargs
+        return user
+
+    async def fake_build_profile_view(
+        *args: object,
+        **kwargs: object,
+    ) -> profile_services.ProfileView:
+        del args, kwargs
+        return make_profile_view(user)
+
+    monkeypatch.setattr(profile_services, "_load_user", fake_load_user)
+    monkeypatch.setattr(profile_services, "_build_profile_view", fake_build_profile_view)
+    return asyncio.run(
+        profile_services.update_profile(
+            cast(profile_services.ProfileDbSession, db),
+            user_id=user.id,
+            settings=Settings(),
+            request_id="req-tz",
+            **changes,
+        )
+    )
+
+
+def _timezone_audits(db: FakeSession) -> list[AuditLog]:
+    return [
+        item
+        for item in db.added
+        if isinstance(item, AuditLog) and item.action == "profile.timezone_update"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [(None, "America/Los_Angeles"), ("America/Chicago", "Europe/Berlin"), ("Asia/Tokyo", None)],
+)
+def test_update_profile_saves_or_clears_the_timezone_and_audits_the_change(
+    monkeypatch: pytest.MonkeyPatch,
+    before: str | None,
+    after: str | None,
+) -> None:
+    user = make_user()
+    user.timezone = before
+    db = FakeSession()
+
+    _update_timezone(monkeypatch, user, db, timezone=after, update_timezone=True)
+
+    assert user.timezone == after
+    [audit] = _timezone_audits(db)
+    assert audit.outcome is AuditOutcome.SUCCEEDED
+    assert audit.actor_user_id == user.id
+    assert audit.resource_id == user.id
+    assert audit.metadata_json == {"timezone": {"before": before, "after": after}}
+    assert db.commit_count == 1
+
+
+def test_update_profile_with_the_same_timezone_writes_no_audit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+    user.timezone = "America/Chicago"
+    db = FakeSession()
+
+    _update_timezone(monkeypatch, user, db, timezone="America/Chicago", update_timezone=True)
+
+    assert user.timezone == "America/Chicago"
+    assert db.added == []
+    assert db.commit_count == 0
+
+
+def test_update_profile_leaves_the_timezone_alone_when_it_is_not_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+    user.timezone = "America/Chicago"
+    db = FakeSession(execute_results=[[]])
+
+    _update_timezone(monkeypatch, user, db, username="PlayerOne", update_username=True)
+
+    assert user.timezone == "America/Chicago"
+    assert _timezone_audits(db) == []
+
+
+@pytest.mark.parametrize("timezone", ["Mars/Olympus_Mons", "america/chicago", "", "EST5EDT "])
+def test_update_profile_rejects_an_unknown_timezone(
+    monkeypatch: pytest.MonkeyPatch,
+    timezone: str,
+) -> None:
+    user = make_user()
+    db = FakeSession()
+
+    with pytest.raises(profile_services.ProfileValidationError) as exc_info:
+        _update_timezone(monkeypatch, user, db, timezone=timezone, update_timezone=True)
+
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.code == "timezone_unknown"
+    assert user.timezone is None
+    assert db.added == []
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
+
+
 def test_get_avatar_file_uses_saved_avatar_path(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
