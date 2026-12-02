@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 from zoneinfo import available_timezones
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 
 from app.core.config import Settings
 from app.modules.audit.models import AuditOutcome
@@ -343,10 +343,19 @@ async def _load_active_participant(
     return cast(SeasonParticipant | None, result.scalars().first())
 
 
-async def _load_active_season(db: ProfileDbSession) -> Season | None:
+async def _load_active_season(db: ProfileDbSession, *, today: date) -> Season | None:
+    # As in _lifecycle_state: the start date decides, and the saved status only when it is blank.
     result = await db.execute(
         select(Season)
-        .where(Season.status == SeasonStatus.ACTIVE)
+        .where(
+            or_(
+                and_(
+                    Season.status.in_((SeasonStatus.SCHEDULED, SeasonStatus.ACTIVE)),
+                    Season.season_start_date <= today,
+                ),
+                and_(Season.status == SeasonStatus.ACTIVE, Season.season_start_date.is_(None)),
+            )
+        )
         .order_by(Season.season_start_date.asc(), Season.created_at.asc())
     )
     return cast(Season | None, result.scalars().first())
@@ -356,12 +365,19 @@ async def _load_upcoming_season_for_user(
     db: ProfileDbSession,
     *,
     user_id: uuid.UUID,
+    today: date,
 ) -> Season | None:
     result = await db.execute(
         select(Season)
         .join(SeasonParticipant, SeasonParticipant.season_id == Season.id)
         .where(
-            Season.status == SeasonStatus.SCHEDULED,
+            or_(
+                and_(
+                    Season.status.in_((SeasonStatus.SCHEDULED, SeasonStatus.ACTIVE)),
+                    Season.season_start_date > today,
+                ),
+                and_(Season.status == SeasonStatus.SCHEDULED, Season.season_start_date.is_(None)),
+            ),
             SeasonParticipant.user_id == user_id,
             SeasonParticipant.status == SeasonParticipantStatus.ACTIVE,
         )
@@ -370,10 +386,18 @@ async def _load_upcoming_season_for_user(
     return cast(Season | None, result.scalars().first())
 
 
-async def _load_upcoming_season(db: ProfileDbSession) -> Season | None:
+async def _load_upcoming_season(db: ProfileDbSession, *, today: date) -> Season | None:
     result = await db.execute(
         select(Season)
-        .where(Season.status == SeasonStatus.SCHEDULED)
+        .where(
+            or_(
+                and_(
+                    Season.status.in_((SeasonStatus.SCHEDULED, SeasonStatus.ACTIVE)),
+                    Season.season_start_date > today,
+                ),
+                and_(Season.status == SeasonStatus.SCHEDULED, Season.season_start_date.is_(None)),
+            )
+        )
         .order_by(Season.season_start_date.asc(), Season.created_at.asc())
     )
     return cast(Season | None, result.scalars().first())
@@ -596,12 +620,13 @@ async def _build_current_season(
     from app.modules.profile.dashboard import build_season_progress
 
     actor_is_admin = GlobalRole.ADMIN in actor_global_roles
-    season = await _load_active_season(db)
+    today = _business_today(now)
+    season = await _load_active_season(db, today=today)
     if season is None:
         upcoming = (
-            await _load_upcoming_season(db)
+            await _load_upcoming_season(db, today=today)
             if actor_is_admin
-            else await _load_upcoming_season_for_user(db, user_id=user_id)
+            else await _load_upcoming_season_for_user(db, user_id=user_id, today=today)
         )
         if upcoming is None:
             return CurrentSeasonSummary(state="none", message="No active season")

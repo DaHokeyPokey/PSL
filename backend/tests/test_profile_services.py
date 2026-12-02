@@ -2072,7 +2072,11 @@ def _pool_card(set_record: ScryfallSet, name: str, collector_number: str) -> Car
     )
 
 
-def _season_progress_world() -> SimpleNamespace:
+def _season_progress_world(
+    *,
+    status: SeasonStatus = SeasonStatus.ACTIVE,
+    season_start_date: date | None = date(2026, 6, 6),
+) -> SimpleNamespace:
     """An active season on a main and a secondary set, with published regular-season and playoff
     schedules, a replaced old schedule, and season pools."""
     me = _user(username="me", display_name="Me")
@@ -2088,9 +2092,9 @@ def _season_progress_world() -> SimpleNamespace:
     season = _season(
         main_set.id,
         me.id,
-        status=SeasonStatus.ACTIVE,
+        status=status,
         secondary_selected_set_id=secondary_set.id,
-        season_start_date=date(2026, 6, 6),
+        season_start_date=season_start_date,
     )
     bolt = _pool_card(main_set, "Lightning Bolt", "1")
     bolt_variant = _pool_card(main_set, "Lightning Bolt", "301")
@@ -2286,16 +2290,100 @@ def _world_submission(
 
 
 def _build_world_current_season(
-    world: SimpleNamespace, *, now: datetime
+    world: SimpleNamespace,
+    *,
+    now: datetime,
+    user_id: uuid.UUID | None = None,
+    actor_global_roles: tuple[GlobalRole, ...] = (),
 ) -> profile_services.CurrentSeasonSummary:
     world.db.statement_count = 0
     return asyncio.run(
         profile_services._build_current_season(
             cast(profile_services.ProfileDbSession, world.db),
-            user_id=world.me.id,
+            user_id=world.me.id if user_id is None else user_id,
+            actor_global_roles=actor_global_roles,
             now=now,
         )
     )
+
+
+# A season published before its start date stays saved as SCHEDULED (#401).
+@pytest.mark.parametrize("status", [SeasonStatus.SCHEDULED, SeasonStatus.ACTIVE])
+def test_a_published_season_is_current_from_its_start_date_whatever_its_saved_status(
+    status: SeasonStatus,
+) -> None:
+    world = _season_progress_world(status=status)
+    week_one = _world_match(world, world.weeks[0], world.ash)
+    _store_rows(world, week_one)
+    _store_rows(world, _world_result(world, week_one, winner=world.me, games=(2, 1)))
+
+    # Noon in New York on the start date.
+    summary = _build_world_current_season(world, now=datetime(2026, 6, 6, 16, 0, tzinfo=UTC))
+
+    assert (summary.state, summary.season_id) == ("current", world.season.id)
+    assert summary.current_record == "1-0"
+    assert summary.current_standing == "1st of 5"
+    assert summary.opponent is not None
+    assert summary.opponent.user_id == world.ash.id
+    assert summary.season_progress is not None
+
+
+def test_admins_and_non_members_see_a_started_scheduled_season_as_running() -> None:
+    world = _season_progress_world(status=SeasonStatus.SCHEDULED)
+    outsider_id = uuid.uuid4()
+    now = datetime(2026, 6, 8, 12, 0, tzinfo=UTC)
+
+    admin = _build_world_current_season(
+        world, now=now, user_id=outsider_id, actor_global_roles=(GlobalRole.ADMIN,)
+    )
+    outsider = _build_world_current_season(world, now=now, user_id=outsider_id)
+
+    assert (admin.state, admin.season_id, admin.message) == (
+        "current",
+        world.season.id,
+        "Admin access.",
+    )
+    assert outsider.state == "not_participating"
+
+
+# A season published on its start day is saved ACTIVE, and its start date can still move ahead.
+@pytest.mark.parametrize("status", [SeasonStatus.SCHEDULED, SeasonStatus.ACTIVE])
+def test_a_published_season_starting_tomorrow_stays_upcoming_whatever_its_saved_status(
+    status: SeasonStatus,
+) -> None:
+    world = _season_progress_world(status=status)
+    # 11 p.m. in New York the day before the start date, already the start date in UTC.
+    now = datetime(2026, 6, 6, 3, 0, tzinfo=UTC)
+
+    member = _build_world_current_season(world, now=now)
+    admin = _build_world_current_season(
+        world, now=now, user_id=uuid.uuid4(), actor_global_roles=(GlobalRole.ADMIN,)
+    )
+
+    for summary in (member, admin):
+        assert (summary.state, summary.season_id) == ("upcoming", world.season.id)
+        assert summary.current_record is None
+        assert summary.season_progress is None
+
+
+# With no start date there is no date to go by, so the saved status decides, as in _lifecycle_state.
+@pytest.mark.parametrize(
+    ("status", "state"),
+    [(SeasonStatus.ACTIVE, "current"), (SeasonStatus.SCHEDULED, "upcoming")],
+)
+def test_a_published_season_with_no_start_date_goes_by_its_saved_status(
+    status: SeasonStatus, state: str
+) -> None:
+    world = _season_progress_world(status=status, season_start_date=None)
+    now = datetime(2026, 6, 8, 12, 0, tzinfo=UTC)
+
+    member = _build_world_current_season(world, now=now)
+    admin = _build_world_current_season(
+        world, now=now, user_id=uuid.uuid4(), actor_global_roles=(GlobalRole.ADMIN,)
+    )
+
+    for summary in (member, admin):
+        assert (summary.state, summary.season_id) == (state, world.season.id)
 
 
 def test_current_season_progress_reads_the_weeks_streak_trend_deck_and_pool() -> None:
