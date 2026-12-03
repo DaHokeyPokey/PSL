@@ -21,11 +21,16 @@ cap is left out: it never lowers a week's allowance below the picks saved in it 
 is within the cap.
 
 Rounds run in order, so picks moved into a week that is itself a bye week move on with that
-bye. Running it again moves nothing: the old rules allowed at most one bye pack over a week's
-new allowance, so one run leaves each week at its allowance.
+bye. Each row's id comes from the move it records (season, player, week, card, finish and
+direction), so running it again over its own moves records none of them twice.
 
-downgrade() does nothing and moves no picks back: the previous revision's code reads a week's
-picks as its ledger total either way, and both weeks keep the player's cards.
+The table is locked ACCESS EXCLUSIVE until commit. A Weekly Add save reads a week's picks with
+a plain SELECT and writes its change later; a weaker lock lets that read through, so a save
+that read before the move would write its stale change after it and leave the week below zero.
+
+downgrade() deletes exactly the rows upgrade() wrote, found by their ids, so the picks are back
+in the weeks they were saved in and an upgrade after it moves them by the results it finds
+then. Picks saved after the upgrade stay as saved.
 """
 
 from collections.abc import Sequence
@@ -38,9 +43,21 @@ down_revision: str | None = "20261202_0037"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+_LOCK_WEEKLY_PICKS = sa.text(
+    "LOCK TABLE season_card_pool_weekly_intake_entries IN ACCESS EXCLUSIVE MODE"
+)
+
+# The id of a row this migration writes, from the row's own columns.
+_MOVE_ROW_ID = """
+    md5(concat_ws(
+        ':', '20261203_0038', season_id, user_id, week_number, card_printing_id, finish,
+        CASE WHEN quantity_delta < 0 THEN 'out' ELSE 'in' END
+    ))::uuid
+"""
+
 # One bye round: :round_number is N.
 _MOVE_BYE_PICKS = sa.text(
-    """
+    f"""
     WITH bye_players AS (
         SELECT DISTINCT
             season.id AS season_id,
@@ -160,32 +177,42 @@ _MOVE_BYE_PICKS = sa.text(
             LEAST(quantity, cards - (through_this_pick - quantity)) AS quantity
         FROM ranked
         WHERE through_this_pick - quantity < cards
+    ),
+    moved_rows AS (
+        SELECT
+            moves.season_id,
+            moves.user_id,
+            CAST(:round_number AS integer) + week.shift AS week_number,
+            moves.card_printing_id,
+            moves.finish,
+            week.sign * moves.quantity AS quantity_delta
+        FROM moves
+        CROSS JOIN (VALUES (0, -1), (1, 1)) AS week (shift, sign)
     )
     INSERT INTO season_card_pool_weekly_intake_entries (
         id, season_id, user_id, week_number, card_printing_id, finish, quantity_delta,
         entry_type, created_by_user_id, created_at
     )
     SELECT
-        gen_random_uuid(),
-        moves.season_id,
-        moves.user_id,
-        CAST(:round_number AS integer) + week.shift,
-        moves.card_printing_id,
-        moves.finish,
-        week.sign * moves.quantity,
+        {_MOVE_ROW_ID},
+        season_id,
+        user_id,
+        week_number,
+        card_printing_id,
+        finish,
+        quantity_delta,
         'player_add',
-        moves.user_id,
+        user_id,
         now()
-    FROM moves
-    CROSS JOIN (VALUES (0, -1), (1, 1)) AS week (shift, sign)
+    FROM moved_rows
+    ON CONFLICT (id) DO NOTHING
     """
 )
 
 
 def upgrade() -> None:
     bind = op.get_bind()
-    # Held until commit, so no Weekly Add save can land between the count and the move.
-    bind.execute(sa.text("LOCK TABLE season_card_pool_weekly_intake_entries IN EXCLUSIVE MODE"))
+    bind.execute(_LOCK_WEEKLY_PICKS)
     last_round = bind.execute(
         sa.text("SELECT COALESCE(MAX(round_number), 0) FROM season_schedule_rounds")
     ).scalar_one()
@@ -194,4 +221,11 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    pass
+    bind = op.get_bind()
+    bind.execute(_LOCK_WEEKLY_PICKS)
+    bind.execute(
+        sa.text(
+            "DELETE FROM season_card_pool_weekly_intake_entries "
+            f"WHERE entry_type = 'player_add' AND id = {_MOVE_ROW_ID}"
+        )
+    )

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections import Counter
 from collections.abc import Generator
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
@@ -770,10 +771,8 @@ def test_upsert_weekly_submission_replaces_same_week_totals_without_duplicates()
             [(card, set_record)],
             [1],
             [1],
-            # The open weeks: the rounds again, then Pre-Week 1's allowance.
+            # The open weeks: the rounds again; Pre-Week 1's allowance is the one just read.
             [],
-            [1],
-            [1],
         ]
     )
 
@@ -2438,10 +2437,21 @@ def test_weekly_intake_allowance_lists_the_players_open_weeks(
     assert all(week.eligible and week.submitted_cards == 0 for week in allowance.open_weeks)
 
 
-def test_catch_up_lists_every_week_up_to_the_current_one_as_open() -> None:
+def test_catch_up_lists_every_week_up_to_the_current_one_as_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     world = _bye_world(a_week_cards={1: 3})
     world.db.session.execute(update(Season).values(catch_up=True))
     world.db.session.commit()
+    calls: Counter[str] = Counter()
+    for name in ("_weekly_intake_allowance_for_owner", "_load_owner_season_pool_total"):
+        real = getattr(card_pool_services, name)
+
+        async def counted(*args: Any, _real: Any = real, _name: str = name, **kwargs: Any) -> Any:
+            calls[_name] += 1
+            return await _real(*args, **kwargs)
+
+        monkeypatch.setattr(card_pool_services, name, counted)
 
     allowance = asyncio.run(
         get_weekly_intake_allowance(
@@ -2462,6 +2472,8 @@ def test_catch_up_lists_every_week_up_to_the_current_one_as_open() -> None:
         (2, _league_midnight(date(2026, 6, 22)), 0),
         (3, _league_midnight(date(2026, 6, 22)), 0),
     ]
+    # The requested week's allowance and the season total are read once, not again per week.
+    assert calls == {"_weekly_intake_allowance_for_owner": 3, "_load_owner_season_pool_total": 1}
 
 
 def test_record_weekly_intake_rejects_season_card_cap_overage() -> None:

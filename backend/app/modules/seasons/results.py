@@ -518,6 +518,10 @@ async def _notify_match_recipients(
         if final_result_at is not None and schedule.kind is SeasonScheduleKind.REGULAR_SEASON
         else {}
     )
+    if actor_user_id in opened_weeks:
+        # A player whose own action finalizes the result still hears which Weekly Adds it
+        # opened for them (AID-334).
+        recipient_user_ids.add(actor_user_id)
     for user_id in sorted(recipient_user_ids, key=str):
         weeks = opened_weeks.get(user_id)
         await _notify_user(

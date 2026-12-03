@@ -565,22 +565,28 @@ def test_matching_second_submission_auto_confirms_and_notifies(
         opponent.id,
     }
     notifications = [item for item in db.added if isinstance(item, Notification)]
-    assert {notification.user_id for notification in notifications} == (
-        set() if silent else {opponent.id, commissioner.id, admin.id}
-    )
     assert {notification.type for notification in notifications} == (
         set() if silent else {NotificationType.SYSTEM}
     )
     confirmed = "A match result was confirmed for Season One."
     # The result opens the opponent's Week 1, and their round 2 bye week with it (#451).
-    opponent_body = (
-        f"{confirmed} Your Week 1 and Week 2 Weekly Adds are open." if regular else confirmed
-    )
-    assert {notification.user_id: notification.body for notification in notifications} == (
+    # The submitting player hears about their own Week 1 too (AID-334); a playoff result
+    # opens no Weekly Add, so they get no notice of their own submission.
+    expected_bodies = (
         {}
         if silent
-        else {opponent.id: opponent_body, commissioner.id: confirmed, admin.id: confirmed}
+        else {
+            opponent.id: f"{confirmed} Your Week 1 and Week 2 Weekly Adds are open.",
+            actor.id: f"{confirmed} Your Week 1 Weekly Add is open.",
+            commissioner.id: confirmed,
+            admin.id: confirmed,
+        }
+        if regular
+        else {opponent.id: confirmed, commissioner.id: confirmed, admin.id: confirmed}
     )
+    assert {
+        notification.user_id: notification.body for notification in notifications
+    } == expected_bodies
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [audit.action for audit in audit_logs] == [
         "match.result_submit",

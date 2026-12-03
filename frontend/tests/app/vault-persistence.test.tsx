@@ -615,6 +615,82 @@ describe("Vault and season persistence", () => {
     );
   });
 
+  it.each([
+    {
+      state: "the older week has cards left and the newer week is full",
+      weeks: {
+        2: { submitted: 0, seasonLeft: 70, eligible: true },
+        3: { submitted: 14, seasonLeft: 70, eligible: false }
+      },
+      newerWeek: "Week 2: 14 allowed, 14 used, 0 left.",
+      olderWeek: "Week 1: 14 allowed, 0 used, 14 left."
+    },
+    {
+      // Only the older week's saved picks open Weekly Add: they can still be swapped.
+      state: "the season limit leaves only the older week's saved picks",
+      weeks: {
+        2: { submitted: 14, seasonLeft: 0, eligible: false },
+        3: { submitted: 0, seasonLeft: 0, eligible: false }
+      },
+      newerWeek: "Week 2: 14 allowed, 0 used, 14 left.",
+      olderWeek: "Week 1: 14 allowed, 14 used, 0 left."
+    }
+  ])("opens Weekly Add on the newest open week when $state", async ({ weeks, newerWeek, olderWeek }) => {
+    vi.useFakeTimers({ now: new Date("2026-06-09T16:00:00Z"), toFake: ["Date"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const selectedCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    const openWeeks = ([2, 3] as const).map((openWeek) => ({
+      week_number: openWeek,
+      closes_at: "2026-06-23T04:00:00Z",
+      eligible: weeks[openWeek].eligible,
+      submitted_cards: weeks[openWeek].submitted
+    }));
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-1")) {
+        return weekTwoSeasonResponse();
+      }
+      if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+        const week = Number(url.searchParams.get("week_number")) as 2 | 3;
+        const { submitted, seasonLeft, eligible } = weeks[week];
+        return jsonResponse(
+          weeklySubmissionEnvelope(submitted > 0 ? [{ card: selectedCard, finish: "nonfoil", quantity: submitted }] : [], {
+            week_number: week,
+            eligible,
+            allowance_cards: 14,
+            submitted_cards: submitted,
+            remaining_cards: 14 - submitted,
+            season_submitted_cards: 84 - seasonLeft,
+            season_remaining_cards: seasonLeft,
+            open_weeks: openWeeks
+          })
+        );
+      }
+      return vaultRouteFetch()(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+
+    const weeklyAddButton = await screen.findByRole("button", { name: "Weekly Add" });
+    await waitFor(() => {
+      expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false");
+    });
+    await user.click(weeklyAddButton);
+    const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    expect(await within(dialog).findByText(newerWeek)).toBeTruthy();
+    const weekSelect = within(dialog).getByLabelText("Week") as HTMLSelectElement;
+    expect(within(weekSelect).getAllByRole("option").map((option) => option.textContent)).toEqual(["Week 1", "Week 2"]);
+    expect(weekSelect.value).toBe("3");
+
+    await user.selectOptions(weekSelect, "2");
+    expect(await within(dialog).findByText(olderWeek)).toBeTruthy();
+    expect(weekSelect.value).toBe("2");
+  });
+
   it("keeps Weekly Add shut before the league starts and says when the initial pool opens", async () => {
     // The season starts Tue, Jun 2, 2026.
     vi.useFakeTimers({ now: new Date("2026-06-01T16:00:00Z"), toFake: ["Date"] });

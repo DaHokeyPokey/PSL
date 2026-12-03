@@ -674,7 +674,9 @@ async def _weekly_intake_allowance_for_owner(
     season: Season,
     owner_user_id: uuid.UUID,
     week_number: int,
+    season_submitted_cards: int | None = None,
 ) -> WeeklyIntakeAllowance:
+    """season_submitted_cards: the owner's season pool total, when the caller has it already."""
     if week_number == 1:
         allowance_cards = season.initial_pack_count * _PACK_SIZE
     else:
@@ -690,11 +692,12 @@ async def _weekly_intake_allowance_for_owner(
         owner_user_id=owner_user_id,
         week_number=week_number,
     )
-    season_submitted_cards = await _load_owner_season_pool_total(
-        db,
-        season_id=season.id,
-        owner_user_id=owner_user_id,
-    )
+    if season_submitted_cards is None:
+        season_submitted_cards = await _load_owner_season_pool_total(
+            db,
+            season_id=season.id,
+            owner_user_id=owner_user_id,
+        )
     season_card_cap = season.season_pack_count * _PACK_SIZE
     season_limited = False
     bye_cards = 0
@@ -757,8 +760,16 @@ async def _with_open_weeks(
             closes_at = None
         else:
             continue
-        week = await _weekly_intake_allowance_for_owner(
-            db, season=season, owner_user_id=owner_user_id, week_number=week_number
+        week = (
+            allowance
+            if week_number == allowance.week_number
+            else await _weekly_intake_allowance_for_owner(
+                db,
+                season=season,
+                owner_user_id=owner_user_id,
+                week_number=week_number,
+                season_submitted_cards=allowance.season_submitted_cards,
+            )
         )
         open_weeks.append(
             WeeklyIntakeOpenWeek(
