@@ -1120,10 +1120,11 @@ class MatchResultResponse(BaseModel):
                                     set_code=card.set_code,
                                     collector_number=card.collector_number,
                                 )
-                                for card in context.submitted_deck_cards.get(submission.id, ())
+                                for card in context.submitted_deck_cards[submission.id]
                             ],
                         )
-                        if result.status is SeasonMatchResultStatus.CONFIRMED
+                        # The service loads the deck cards only for decks this viewer may see.
+                        if submission.id in context.submitted_deck_cards
                         and submission.season_deck_id is not None
                         and submission.season_deck_name is not None
                         else None

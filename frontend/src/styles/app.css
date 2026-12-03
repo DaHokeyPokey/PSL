@@ -4135,6 +4135,31 @@ h3,
   color: var(--psl-text-muted);
 }
 
+.psl-result-deck-cards {
+  display: grid;
+  gap: 0.15rem;
+  margin: 0.25rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A played card opens its pop-up (#452): like a player's name button, it looks like text until hover or focus. */
+.psl-result-deck-card-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: inherit;
+}
+
+.psl-result-deck-card-button:hover,
+.psl-result-deck-card-button:focus-visible {
+  color: var(--psl-blue);
+  text-decoration: underline;
+}
+
 .psl-result-manager {
   padding-top: 0.25rem;
   border-top: 1px solid var(--psl-border-soft);
