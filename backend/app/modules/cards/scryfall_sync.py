@@ -275,6 +275,8 @@ def _is_allowed_card(raw_card: JsonMapping, *, allowed_set_codes: set[str]) -> b
 def _map_set_fields(
     raw_set: JsonMapping,
     raw_sets_by_code: Mapping[str, JsonMapping],
+    *,
+    is_allowed: bool,
 ) -> dict[str, object] | None:
     scryfall_id = _parse_uuid(raw_set.get("id"))
     code = _as_str(raw_set.get("code"))
@@ -299,7 +301,7 @@ def _map_set_fields(
         "search_uri": _as_str(raw_set.get("search_uri")),
         "group_code": _normalize_code(group.get("code")),
         "group_name": _as_str(group.get("name")),
-        "is_allowed_for_beta": True,
+        "is_allowed_for_beta": is_allowed,
     }
 
 
@@ -395,6 +397,7 @@ def _map_card_fields(
     raw_card: JsonMapping,
     *,
     set_by_code: Mapping[str, ScryfallSet],
+    is_allowed: bool,
 ) -> dict[str, object] | None:
     scryfall_id = _parse_uuid(raw_card.get("id"))
     set_record = set_by_code.get(_normalize_code(raw_card.get("set")))
@@ -429,7 +432,7 @@ def _map_card_fields(
         "digital": _as_bool(raw_card.get("digital")),
         "oversized": _as_bool(raw_card.get("oversized")),
         "promo": _as_bool(raw_card.get("promo")),
-        "is_allowed_for_beta": True,
+        "is_allowed_for_beta": is_allowed,
         "scryfall_updated_at": _parse_datetime(raw_card.get("updated_at")),
     }
 
@@ -475,6 +478,9 @@ async def _upsert_card_batch(
         scryfall_id = cast(uuid.UUID, fields["scryfall_id"])
         card_record = existing_cards.get(scryfall_id)
         if card_record is None:
+            if not fields["is_allowed_for_beta"]:
+                # A card the filters reject is only taken out of play, never stored new (#413).
+                continue
             card_record = CardPrinting(id=uuid.uuid4(), **fields)
             db.add(card_record)
         else:
@@ -550,11 +556,12 @@ async def sync_scryfall_cards(
             raw_sets_by_code = _raw_sets_by_code(raw_sets)
             mapped_sets: list[dict[str, object]] = []
             for raw_set in raw_sets:
-                if not _is_allowed_set(raw_set):
-                    continue
-                mapped_set = _map_set_fields(raw_set, raw_sets_by_code)
+                is_allowed = _is_allowed_set(raw_set)
+                mapped_set = _map_set_fields(raw_set, raw_sets_by_code, is_allowed=is_allowed)
                 if mapped_set is None:
-                    sync_run.sets_failed_count += 1
+                    # A rejected set that can't be read was skipped before #413; it still is.
+                    if is_allowed:
+                        sync_run.sets_failed_count += 1
                     continue
                 mapped_sets.append(mapped_set)
 
@@ -565,6 +572,9 @@ async def sync_scryfall_cards(
                 scryfall_id = cast(uuid.UUID, fields["scryfall_id"])
                 set_record = existing_sets.get(scryfall_id)
                 if set_record is None:
+                    if not fields["is_allowed_for_beta"]:
+                        # A set the filters reject is only taken out of play, never stored new.
+                        continue
                     set_record = ScryfallSet(id=uuid.uuid4(), **fields)
                     db.add(set_record)
                 else:
@@ -575,16 +585,21 @@ async def sync_scryfall_cards(
             await db.flush()
             await db.commit()
 
-            allowed_set_codes = set(set_by_code)
+            allowed_set_codes = {
+                code for code, set_record in set_by_code.items() if set_record.is_allowed_for_beta
+            }
             mapped_card_batch: list[dict[str, object]] = []
             normalized_batch_size = max(1, card_batch_size)
             async for raw_card in client.iter_default_cards():
                 sync_run.cards_seen_count += 1
-                if not _is_allowed_card(raw_card, allowed_set_codes=allowed_set_codes):
-                    continue
-                mapped_card = _map_card_fields(raw_card, set_by_code=set_by_code)
+                is_allowed = _is_allowed_card(raw_card, allowed_set_codes=allowed_set_codes)
+                mapped_card = _map_card_fields(
+                    raw_card, set_by_code=set_by_code, is_allowed=is_allowed
+                )
                 if mapped_card is None:
-                    sync_run.cards_failed_count += 1
+                    # Includes a rejected card whose set was never stored: still skipped.
+                    if is_allowed:
+                        sync_run.cards_failed_count += 1
                     continue
                 mapped_card_batch.append(mapped_card)
                 if len(mapped_card_batch) >= normalized_batch_size:

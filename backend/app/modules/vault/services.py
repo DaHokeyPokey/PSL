@@ -288,14 +288,12 @@ async def _load_card_and_set(
     *,
     card_printing_id: uuid.UUID,
 ) -> tuple[CardPrinting, ScryfallSet] | None:
+    # Unfiltered, so saved picks of a card taken out of play still show (D-104);
+    # pool writes refuse adding it in _validate_card_for_season.
     result = await db.execute(
         select(CardPrinting, ScryfallSet)
         .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
-        .where(
-            CardPrinting.id == card_printing_id,
-            CardPrinting.is_allowed_for_beta.is_(True),
-            ScryfallSet.is_allowed_for_beta.is_(True),
-        )
+        .where(CardPrinting.id == card_printing_id)
     )
     rows = cast(list[tuple[CardPrinting, ScryfallSet]], result.all())
     return rows[0] if rows else None
@@ -827,22 +825,31 @@ async def _load_allowed_season_set_ids(
     return {season.selected_set_id, *result.scalars().all()} - {None}
 
 
+def _ensure_card_in_play(card: CardPrinting, set_record: ScryfallSet) -> None:
+    if not card.is_allowed_for_beta or not set_record.is_allowed_for_beta:
+        raise CardPoolValidationError(
+            code="card_printing_not_available",
+            message="Card printing is not available.",
+        )
+
+
 def _validate_card_for_season(
     *,
     allowed_set_ids: set[uuid.UUID],
     card: CardPrinting,
     set_record: ScryfallSet,
     finish: CardFinish,
+    adding: bool,
 ) -> None:
-    if card.set_id not in allowed_set_ids or set_record.id not in allowed_set_ids:
+    in_season = card.set_id in allowed_set_ids and set_record.id in allowed_set_ids
+    # A card taken out of play keeps the copies held in the season: they can go down or
+    # change finish, never up (D-119).
+    if adding or not in_season:
+        _ensure_card_in_play(card, set_record)
+    if not in_season:
         raise CardPoolValidationError(
             code="card_not_in_selected_set",
             message="Card printing is not in an allowed season set.",
-        )
-    if not card.is_allowed_for_beta or not set_record.is_allowed_for_beta:
-        raise CardPoolValidationError(
-            code="card_printing_not_available",
-            message="Card printing is not available.",
         )
     if finish.value not in card.finishes:
         raise CardPoolValidationError(
@@ -857,6 +864,7 @@ async def _load_card_for_season(
     season: Season,
     card_printing_id: uuid.UUID,
     finish: CardFinish,
+    adding: bool,
 ) -> tuple[CardPrinting, ScryfallSet]:
     card_pair = await _load_card_and_set(db, card_printing_id=card_printing_id)
     if card_pair is None:
@@ -875,6 +883,7 @@ async def _load_card_for_season(
         card=card,
         set_record=set_record,
         finish=finish,
+        adding=adding,
     )
     return card, set_record
 
@@ -1101,8 +1110,9 @@ async def update_card_pool_entry(
             # Every role, admins too, changes their own pool only through the Weekly Add (#329).
             raise CardPoolPlayerEditNotAllowedError()
 
+        # Whether this adds copies is known once the pool row is read, below.
         card, set_record = await _load_card_for_season(
-            db, season=season, card_printing_id=card_printing_id, finish=finish
+            db, season=season, card_printing_id=card_printing_id, finish=finish, adding=False
         )
 
         # Waits for a multi-card weekly submission, which locks Vault rows before pool rows.
@@ -1115,6 +1125,8 @@ async def update_card_pool_entry(
             finish=finish,
         )
         previous_quantity = 0 if entry is None else entry.quantity
+        if quantity > previous_quantity:
+            _ensure_card_in_play(card, set_record)
         if entry is None:
             entry = SeasonCardPoolEntry(
                 id=uuid.uuid4(),
@@ -1232,8 +1244,9 @@ async def change_card_pool_finish(
                 code="invalid_finish_change",
                 message="Move at least one copy to a different finish.",
             )
+        # Moves copies already held, so a card taken out of play can change finish (D-119).
         card, set_record = await _load_card_for_season(
-            db, season=season, card_printing_id=card_printing_id, finish=to_finish
+            db, season=season, card_printing_id=card_printing_id, finish=to_finish, adding=False
         )
 
         # Serializes with Weekly Add saves, so the open picks read below stay true.
@@ -1489,7 +1502,11 @@ async def _record_weekly_intake_for_owner(
     # Before the allowance and pool reads below, so they see every committed intake.
     await _lock_owner_intake(db, season_id=season.id, owner_user_id=owner_user_id)
     card, set_record = await _load_card_for_season(
-        db, season=season, card_printing_id=card_printing_id, finish=finish
+        db,
+        season=season,
+        card_printing_id=card_printing_id,
+        finish=finish,
+        adding=quantity_delta > 0,
     )
     if entry_type == "player_add" and quantity_delta > 0:
         allowance = await _weekly_intake_allowance_for_owner(

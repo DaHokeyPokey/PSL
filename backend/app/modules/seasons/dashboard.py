@@ -62,7 +62,7 @@ async def get_commissioner_season_focus(
 
     focus, season = chosen
     selected_set = (
-        await _load_allowed_set(db, set_id=season.selected_set_id)
+        await _load_allowed_set(db, set_id=season.selected_set_id, held=True)
         if season.selected_set_id is not None
         else None
     )
@@ -114,7 +114,7 @@ async def get_commissioner_dashboard(
             reloaded = await db.execute(select(Season).where(Season.id == season_id))
             season = cast(Season, reloaded.scalars().one())
     selected_set = (
-        await _load_allowed_set(db, set_id=season.selected_set_id)
+        await _load_allowed_set(db, set_id=season.selected_set_id, held=True)
         if season.selected_set_id is not None
         else None
     )
