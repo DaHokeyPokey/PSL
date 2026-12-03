@@ -10,8 +10,19 @@ export function RequireAuthenticated() {
   const location = useLocation();
   // Only a visitor who arrived logged out comes back here; someone who just logged out starts over.
   const [wasAuthenticated, setWasAuthenticated] = useState(false);
+  // One retry at a time, so a late failed retry cannot replace a session that has since recovered.
+  const [isRetrying, setIsRetrying] = useState(false);
   if (session.status === "authenticated" && !wasAuthenticated) {
     setWasAuthenticated(true);
+  }
+
+  async function retrySession() {
+    setIsRetrying(true);
+    try {
+      await refreshSession();
+    } finally {
+      setIsRetrying(false);
+    }
   }
 
   if (session.status === "loading") {
@@ -33,8 +44,13 @@ export function RequireAuthenticated() {
   if (session.status === "error") {
     return (
       <RouteStatus message={session.message} tone="warning">
-        <button className="button is-primary" onClick={() => void refreshSession()} type="button">
-          Try again
+        <button
+          className="button is-primary"
+          disabled={isRetrying}
+          onClick={() => void retrySession()}
+          type="button"
+        >
+          {isRetrying ? "Trying again" : "Try again"}
         </button>
       </RouteStatus>
     );

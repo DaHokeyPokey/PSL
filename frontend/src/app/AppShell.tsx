@@ -40,6 +40,10 @@ export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
+  // Bumped by each menu open and each change of signed-in user, so only the latest open's profile
+  // answer shows, and only to the user who opened it.
+  const menuLoadRef = useRef(0);
+  const menuUserIdRef = useRef<string | null>(null);
   const isHomePage = location.pathname === "/home";
   const isVaultPage = isVaultPath(location.pathname) || isSeasonVaultPath(location.pathname);
   useReloadOnNewBuild(buildKey);
@@ -48,6 +52,13 @@ export function AppShell() {
   // when there is none or no one is signed in. Set before the new session renders.
   const setSession = useCallback((nextSession: AuthSessionState) => {
     setViewerTimeZone("user" in nextSession ? (nextSession.user?.timezone ?? null) : null);
+    const nextUserId = nextSession.status === "authenticated" ? nextSession.user.id : null;
+    if (nextUserId !== menuUserIdRef.current) {
+      // A new signed-in period (or none) starts with no menu profile and no pending menu load.
+      menuUserIdRef.current = nextUserId;
+      menuLoadRef.current += 1;
+      setMenuProfile(null);
+    }
     setSessionState(nextSession);
   }, []);
 
@@ -105,7 +116,6 @@ export function AppShell() {
 
   useEffect(() => {
     if (session.status !== "authenticated") {
-      setMenuProfile(null);
       setIsUserMenuOpen(false);
       setSandboxStatus(null);
     }
@@ -190,12 +200,15 @@ export function AppShell() {
 
     // Every open loads the profile again, so a season joined or a picture changed since shows.
     if (isOpening && session.status === "authenticated") {
+      const load = ++menuLoadRef.current;
       try {
         const profile = await loadProfile();
-        setMenuProfile({
-          avatarUrl: profile.avatarUrl,
-          currentSeason: profile.currentSeason
-        });
+        if (menuLoadRef.current === load) {
+          setMenuProfile({
+            avatarUrl: profile.avatarUrl,
+            currentSeason: profile.currentSeason
+          });
+        }
       } catch {
         // Keep the last loaded profile; a failed first load leaves the menu without one.
       }
