@@ -117,6 +117,17 @@ export interface WeeklySubmissionAllowance {
   // The nominal bye pack before the season cap, 0 when the week is not a bye week. The cap
   // can leave allowanceCards below it, so it is not a guaranteed part of allowanceCards.
   byeCards: number;
+  // Every week the player can save a Weekly Add to now, oldest first (#451).
+  openWeeks: WeeklyAddOpenWeek[];
+}
+
+export interface WeeklyAddOpenWeek {
+  // The stored week: 1 is Pre-Week 1, N + 1 is Week N.
+  weekNumber: number;
+  // When the week closes; null while only catch-up keeps it open.
+  closesAt: string | null;
+  eligible: boolean;
+  submittedCards: number;
 }
 
 export interface WeeklySubmissionItem {
@@ -385,7 +396,18 @@ function normalizeWeeklySubmissionAllowance(value: unknown): WeeklySubmissionAll
     seasonSubmittedCards: readNumber(allowance, "season_submitted_cards", "Invalid weekly submission response."),
     seasonRemainingCards: readNumber(allowance, "season_remaining_cards", "Invalid weekly submission response."),
     eligible: readBoolean(allowance, "eligible"),
-    byeCards: readNumber(allowance, "bye_cards", "Invalid weekly submission response.")
+    byeCards: readNumber(allowance, "bye_cards", "Invalid weekly submission response."),
+    openWeeks: readArray(allowance, "open_weeks").map(normalizeWeeklyAddOpenWeek)
+  };
+}
+
+function normalizeWeeklyAddOpenWeek(value: unknown): WeeklyAddOpenWeek {
+  const week = requireRecord(value, "Invalid weekly submission response.");
+  return {
+    weekNumber: readNumber(week, "week_number", "Invalid weekly submission response."),
+    closesAt: readNullableString(week, "closes_at"),
+    eligible: readBoolean(week, "eligible"),
+    submittedCards: readNumber(week, "submitted_cards", "Invalid weekly submission response.")
   };
 }
 

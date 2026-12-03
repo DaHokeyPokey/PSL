@@ -534,52 +534,43 @@ describe("Vault and season persistence", () => {
     expect(screen.queryByText("39 more cards needed to reach 40.")).toBeNull();
   });
 
-  it("resets weekly add state to the current week instead of editing a prior week", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    vi.setSystemTime(new Date("2026-06-09T12:00:00Z"));
+  it("defaults Weekly Add to the newest open week and names every open week", async () => {
+    // The season starts 2026-06-02, so the date alone points at stored week 2.
+    vi.useFakeTimers({ now: new Date("2026-06-09T16:00:00Z"), toFake: ["Date"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const selectedCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    // The round 1 result opened Week 1 (stored week 2) and, with a round 2 bye, Week 2 (stored week 3).
+    // Both stay open until round 3 ends.
+    const openWeeks = [2, 3].map((openWeek) => ({
+      week_number: openWeek,
+      closes_at: "2026-06-23T04:00:00Z",
+      eligible: true,
+      submitted_cards: 0
+    }));
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = requestUrl(input);
-      if (url.pathname.endsWith("/seasons/season-1") && !url.pathname.includes("/card-pool")) {
+      if (url.pathname.endsWith("/seasons/season-1")) {
         return weekTwoSeasonResponse();
       }
-      if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission") && init?.method === "PUT") {
-        return jsonResponse({
-          submission: {
-            week_number: 2,
-            items: [{ card: selectedCard, finish: "nonfoil", quantity: 1 }],
-            allowance: {
-              week_number: 2,
-              allowance_cards: 2,
-              submitted_cards: 1,
-              remaining_cards: 1,
-              season_card_cap: 84,
-              season_submitted_cards: 1,
-              season_remaining_cards: 83,
-              eligible: true,
-              bye_cards: 0
-            }
-          }
-        });
-      }
       if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
-        return jsonResponse({
-          submission: {
-            week_number: 2,
-            items: [],
-            allowance: {
-              week_number: 2,
-              allowance_cards: 2,
-              submitted_cards: 0,
-              remaining_cards: 2,
-              season_card_cap: 84,
-              season_submitted_cards: 0,
-              season_remaining_cards: 84,
-              eligible: true,
-              bye_cards: 0
-            }
-          }
-        });
+        const isSave = init?.method === "PUT";
+        const week = isSave
+          ? (JSON.parse(String(init.body)) as { week_number: number }).week_number
+          : Number(url.searchParams.get("week_number"));
+        const saved = isSave ? 1 : 0;
+        return jsonResponse(
+          weeklySubmissionEnvelope(isSave ? [{ card: selectedCard, finish: "nonfoil", quantity: 1 }] : [], {
+            week_number: week,
+            allowance_cards: 14,
+            submitted_cards: saved,
+            remaining_cards: 14 - saved,
+            season_submitted_cards: saved,
+            season_remaining_cards: 84 - saved,
+            open_weeks: openWeeks
+          })
+        );
       }
       return vaultRouteFetch()(input, init);
     });
@@ -590,29 +581,149 @@ describe("Vault and season persistence", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
-        "/api/v1/seasons/season-1/card-pool/weekly-submission?week_number=2",
+        "/api/v1/seasons/season-1/card-pool/weekly-submission?week_number=3",
         expect.anything()
       );
     });
-    await user.click(await screen.findByRole("button", { name: "Weekly Add" }));
+    const weeklyAddButton = await screen.findByRole("button", { name: "Weekly Add" });
+    await waitFor(() => {
+      expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false");
+    });
+    await user.click(weeklyAddButton);
     const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-    // Only a season in catch-up can pick another week.
-    expect(within(dialog).queryByLabelText("Week")).toBeNull();
+    expect(await within(dialog).findByText("Week 2: 14 allowed, 0 used, 14 left.")).toBeTruthy();
+    expect(within(dialog).getByText("Open until Mon, Jun 22, 11:59 PM EDT")).toBeTruthy();
+    const weekSelect = within(dialog).getByLabelText("Week") as HTMLSelectElement;
+    expect(within(weekSelect).getAllByRole("option").map((option) => option.textContent)).toEqual(["Week 1", "Week 2"]);
+    expect(weekSelect.value).toBe("3");
+
+    await user.selectOptions(weekSelect, "2");
+    expect(await within(dialog).findByText("Week 1: 14 allowed, 0 used, 14 left.")).toBeTruthy();
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
 
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/v1/seasons/season-1/card-pool/weekly-submission",
-        expect.objectContaining({
-          body: JSON.stringify({
-            week_number: 2,
-            items: [{ card_printing_id: selectedCard.id, finish: "nonfoil", quantity: 1 }]
-          }),
-          method: "PUT"
-        })
-      );
+    expect(await screen.findByText("Weekly Add saved: 1 of 14 cards for Week 1")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/card-pool/weekly-submission",
+      expect.objectContaining({
+        body: JSON.stringify({
+          week_number: 2,
+          items: [{ card_printing_id: selectedCard.id, finish: "nonfoil", quantity: 1 }]
+        }),
+        method: "PUT"
+      })
+    );
+  });
+
+  it.each([
+    {
+      state: "the older week has cards left and the newer week is full",
+      weeks: {
+        2: { submitted: 0, seasonLeft: 70, eligible: true },
+        3: { submitted: 14, seasonLeft: 70, eligible: false }
+      },
+      newerWeek: "Week 2: 14 allowed, 14 used, 0 left.",
+      olderWeek: "Week 1: 14 allowed, 0 used, 14 left."
+    },
+    {
+      // Only the older week's saved picks open Weekly Add: they can still be swapped.
+      state: "the season limit leaves only the older week's saved picks",
+      weeks: {
+        2: { submitted: 14, seasonLeft: 0, eligible: false },
+        3: { submitted: 0, seasonLeft: 0, eligible: false }
+      },
+      newerWeek: "Week 2: 14 allowed, 0 used, 14 left.",
+      olderWeek: "Week 1: 14 allowed, 14 used, 0 left."
+    }
+  ])("opens Weekly Add on the newest open week when $state", async ({ weeks, newerWeek, olderWeek }) => {
+    vi.useFakeTimers({ now: new Date("2026-06-09T16:00:00Z"), toFake: ["Date"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
     });
+    const selectedCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    const openWeeks = ([2, 3] as const).map((openWeek) => ({
+      week_number: openWeek,
+      closes_at: "2026-06-23T04:00:00Z",
+      eligible: weeks[openWeek].eligible,
+      submitted_cards: weeks[openWeek].submitted
+    }));
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-1")) {
+        return weekTwoSeasonResponse();
+      }
+      if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+        const week = Number(url.searchParams.get("week_number")) as 2 | 3;
+        const { submitted, seasonLeft, eligible } = weeks[week];
+        return jsonResponse(
+          weeklySubmissionEnvelope(submitted > 0 ? [{ card: selectedCard, finish: "nonfoil", quantity: submitted }] : [], {
+            week_number: week,
+            eligible,
+            allowance_cards: 14,
+            submitted_cards: submitted,
+            remaining_cards: 14 - submitted,
+            season_submitted_cards: 84 - seasonLeft,
+            season_remaining_cards: seasonLeft,
+            open_weeks: openWeeks
+          })
+        );
+      }
+      return vaultRouteFetch()(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+
+    const weeklyAddButton = await screen.findByRole("button", { name: "Weekly Add" });
+    await waitFor(() => {
+      expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false");
+    });
+    await user.click(weeklyAddButton);
+    const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    expect(await within(dialog).findByText(newerWeek)).toBeTruthy();
+    const weekSelect = within(dialog).getByLabelText("Week") as HTMLSelectElement;
+    expect(within(weekSelect).getAllByRole("option").map((option) => option.textContent)).toEqual(["Week 1", "Week 2"]);
+    expect(weekSelect.value).toBe("3");
+
+    await user.selectOptions(weekSelect, "2");
+    expect(await within(dialog).findByText(olderWeek)).toBeTruthy();
+    expect(weekSelect.value).toBe("2");
+  });
+
+  it("keeps Weekly Add shut before the league starts and says when the initial pool opens", async () => {
+    // The season starts Tue, Jun 2, 2026.
+    vi.useFakeTimers({ now: new Date("2026-06-01T16:00:00Z"), toFake: ["Date"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    let weeklyLoads = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-1")) {
+        return weekTwoSeasonResponse();
+      }
+      if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+        weeklyLoads += 1;
+        // Pre-Week 1's packs are waiting, but no week is open yet.
+        return jsonResponse(weeklySubmissionEnvelope([], { ...EMPTY_WEEK_ALLOWANCE, open_weeks: [] }));
+      }
+      return vaultRouteFetch()(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderSeasonVaultRoute();
+
+    expect(await screen.findByText("Initial pool opens Tue, Jun 2, 2026")).toBeTruthy();
+    await waitFor(() => {
+      expect(weeklyLoads).toBeGreaterThan(0);
+    });
+    const weeklyAddButton = screen.getByRole("button", { name: "Weekly Add" });
+    // Let the loaded allowance render before checking the button stays shut.
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("true");
   });
 
   it("picks the weekly add week from the sandbox clock", async () => {
@@ -674,7 +785,13 @@ describe("Vault and season persistence", () => {
               season_submitted_cards: 0,
               season_remaining_cards: 84,
               eligible: true,
-              bye_cards: 0
+              bye_cards: 0,
+              open_weeks: [1, 2, 3].map((openWeek) => ({
+                week_number: openWeek,
+                closes_at: null,
+                eligible: true,
+                submitted_cards: 0
+              }))
             }
           }
         });
@@ -701,18 +818,18 @@ describe("Vault and season persistence", () => {
     const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
     const weekSelect = within(dialog).getByLabelText("Week") as HTMLSelectElement;
     expect(within(weekSelect).getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Pre-Week 1",
       "Week 1",
-      "Week 2",
-      "Week 3"
+      "Week 2"
     ]);
     expect(weekSelect.value).toBe("3");
-    expect(within(dialog).getByText(/^Week 3: 2 allowed/)).toBeTruthy();
+    expect(within(dialog).getByText(/^Week 2: 2 allowed/)).toBeTruthy();
 
     await user.selectOptions(weekSelect, "2");
-    expect(await within(dialog).findByText(/^Week 2: 0 allowed/)).toBeTruthy();
+    expect(await within(dialog).findByText(/^Week 1: 0 allowed/)).toBeTruthy();
     await user.selectOptions(within(dialog).getByLabelText("Week"), "1");
-    expect(await within(dialog).findByText(/^Week 1: 2 allowed/)).toBeTruthy();
-    // Week 1's own window has closed; catch-up keeps it open.
+    expect(await within(dialog).findByText(/^Pre-Week 1: 2 allowed/)).toBeTruthy();
+    // Pre-Week 1's own window has closed; catch-up keeps it open.
     expect(within(dialog).getByText("Open until catch-up is finished")).toBeTruthy();
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
@@ -763,7 +880,13 @@ describe("Vault and season persistence", () => {
               season_submitted_cards: 0,
               season_remaining_cards: 84,
               eligible: allowed > 0,
-              bye_cards: 0
+              bye_cards: 0,
+              open_weeks: [1, 2, 3].map((openWeek) => ({
+                week_number: openWeek,
+                closes_at: null,
+                eligible: (allowedCards[String(openWeek)] ?? 0) > 0,
+                submitted_cards: 0
+              }))
             }
           }
         });
@@ -788,11 +911,11 @@ describe("Vault and season persistence", () => {
     });
     await user.click(weeklyAddButton);
     const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-    expect(within(dialog).getByText(/^Week 3: 0 allowed/)).toBeTruthy();
+    expect(within(dialog).getByText(/^Week 2: 0 allowed/)).toBeTruthy();
     expect((within(dialog).getByRole("button", { name: "Save Weekly Add" }) as HTMLButtonElement).disabled).toBe(true);
 
     await user.selectOptions(within(dialog).getByLabelText("Week"), "1");
-    expect(await within(dialog).findByText(/^Week 1: 2 allowed/)).toBeTruthy();
+    expect(await within(dialog).findByText(/^Pre-Week 1: 2 allowed/)).toBeTruthy();
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
 
@@ -842,7 +965,7 @@ describe("Vault and season persistence", () => {
     });
   });
 
-  // Week 1 of a season starting Sat, Oct 31, 2026 closes at New York midnight after Fri, Nov 6,
+  // Pre-Week 1 of a season starting Sat, Oct 31, 2026 closes at New York midnight after Fri, Nov 6,
   // and daylight saving ends during it, on Sun, Nov 1.
   it.each([
     ["America/New_York", "Open until Fri, Nov 6, 11:59 PM EST"],
@@ -859,7 +982,9 @@ describe("Vault and season persistence", () => {
         return weekTwoSeasonResponse({ seasonStartDate: "2026-10-31" });
       }
       if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
-        return jsonResponse(weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE));
+        // Pre-Week 1 closes at the end of round 1, New York midnight on Sat, Nov 7.
+        const openWeeks = [{ week_number: 1, closes_at: "2026-11-07T05:00:00Z", eligible: true, submitted_cards: 0 }];
+        return jsonResponse(weeklySubmissionEnvelope([], { ...EMPTY_WEEK_ALLOWANCE, open_weeks: openWeeks }));
       }
       return vaultRouteFetch()(input, init);
     });
@@ -1048,7 +1173,7 @@ describe("Vault and season persistence", () => {
       })
     });
 
-    expect(within(dialog).getByText("Week 1: 6 allowed, 1 used, 5 left.")).toBeTruthy();
+    expect(within(dialog).getByText("Pre-Week 1: 6 allowed, 1 used, 5 left.")).toBeTruthy();
     expect(within(dialog).getByText("Season: 10 used, 74 left.")).toBeTruthy();
     expect(within(dialog).getByText("Selected: 1 card.")).toBeTruthy();
     const boltCheckbox = await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" });
@@ -1074,7 +1199,7 @@ describe("Vault and season persistence", () => {
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
 
     const reopened = await reopenWeeklyAdd(user);
-    expect(within(reopened).getByText("Week 1: 6 allowed, 4 used, 2 left.")).toBeTruthy();
+    expect(within(reopened).getByText("Pre-Week 1: 6 allowed, 4 used, 2 left.")).toBeTruthy();
     expect(within(reopened).getByText("Season: 13 used, 71 left.")).toBeTruthy();
     expect((within(reopened).getByLabelText("Lightning Bolt quantity") as HTMLInputElement).value).toBe("2");
     expect(weeklyAddPickRows(reopened)).toEqual([
@@ -1135,7 +1260,7 @@ describe("Vault and season persistence", () => {
 
     // Nothing is left to add, but Weekly Add reopens so the saved picks can still be changed.
     const reopened = await reopenWeeklyAdd(user);
-    expect(within(reopened).getByText("Week 1: 2 allowed, 2 used, 0 left.")).toBeTruthy();
+    expect(within(reopened).getByText("Pre-Week 1: 2 allowed, 2 used, 0 left.")).toBeTruthy();
     expect(within(reopened).queryByText("Nothing to add this week.")).toBeNull();
     expect(within(reopened).getByRole("checkbox", { name: "Select Lightning Bolt" })).toBeTruthy();
   });
@@ -1389,7 +1514,9 @@ describe("Vault and season persistence", () => {
     expect(finishSelect.value).toBe("nonfoil");
     const allowanceLine = (weeklyAdd: HTMLElement) => weeklyAdd.querySelector(".psl-weekly-add-allowance")?.textContent;
     const allowanceBeforeFinishChange = allowanceLine(dialog);
-    expect(allowanceBeforeFinishChange).toBe("Week 1: 6 allowed, 0 used, 6 left.Season: 0 used, 84 left.Selected: 1 card.");
+    expect(allowanceBeforeFinishChange).toBe(
+      "Pre-Week 1: 6 allowed, 0 used, 6 left.Open until Mon, Jun 8, 11:59 PM EDTSeason: 0 used, 84 left.Selected: 1 card."
+    );
 
     await user.selectOptions(finishSelect, "foil");
     // A finish change is the same card, so the allowance line and the count stay.
@@ -1521,7 +1648,7 @@ describe("Vault and season persistence", () => {
     await user.click(within(dialog).getByRole("button", { name: "Hide cards" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
 
-    expect(await screen.findByText("Weekly Add saved: 2 of 6 cards for week 1")).toBeTruthy();
+    expect(await screen.findByText("Weekly Add saved: 2 of 6 cards for Pre-Week 1")).toBeTruthy();
     expect(screen.queryByRole("dialog", { name: "Weekly Add" })).toBeNull();
     const putBodies = fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT").map(([, init]) => init?.body);
     expect(putBodies).toEqual([
@@ -1558,6 +1685,7 @@ describe("Vault and season persistence", () => {
     const { dialog } = await openWeeklyAddVault({
       submission: weeklySubmissionEnvelope([], {
         ...EMPTY_WEEK_ALLOWANCE,
+        week_number: 2,
         allowance_cards: 20,
         remaining_cards: 20,
         bye_cards: 14
@@ -1570,6 +1698,7 @@ describe("Vault and season persistence", () => {
   it("says the season pack limit cut the bye pack when fewer cards are allowed than the pack", async () => {
     const { dialog } = await openWeeklyAddVault({
       submission: weeklySubmissionEnvelope([], {
+        week_number: 2,
         allowance_cards: 7,
         submitted_cards: 0,
         remaining_cards: 7,
@@ -1606,7 +1735,7 @@ describe("Vault and season persistence", () => {
     expect(within(dialog).queryByLabelText("Card search")).toBeNull();
     expect(within(dialog).queryByRole("button", { name: "Select all Weekly Add cards" })).toBeNull();
     expect(within(dialog).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
-    expect(within(dialog).getByText("Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+    expect(within(dialog).getByText("Pre-Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
     expect(weeklyAddPickRows(dialog)).toEqual([["1", "Lightning Bolt", "M10", "nonfoil", "Remove"]]);
     expect(within(dialog).getByRole("button", { name: "Save Weekly Add" })).toBeTruthy();
 
@@ -1681,7 +1810,7 @@ describe("Vault and season persistence", () => {
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
 
-    const toast = await screen.findByText("Weekly Add saved: 14 of 28 cards for week 2");
+    const toast = await screen.findByText("Weekly Add saved: 14 of 28 cards for Week 1");
     expect(toast.closest(".psl-toast-notification-success")?.getAttribute("role")).toBe("status");
     expect(screen.queryByRole("dialog", { name: "Weekly Add" })).toBeNull();
   });
@@ -1702,13 +1831,29 @@ describe("Vault and season persistence", () => {
     const alert = await within(dialog).findByRole("alert");
     expect(alert.textContent).toBe("Weekly intake edits are closed for this week.");
     // The reason sits at the top of the dialog, above the allowance summary.
-    const allowanceSummary = within(dialog).getByText("Week 1: 6 allowed, 0 used, 6 left.");
+    const allowanceSummary = within(dialog).getByText("Pre-Week 1: 6 allowed, 0 used, 6 left.");
     expect(alert.compareDocumentPosition(allowanceSummary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole("dialog", { name: "Weekly Add" })).toBe(dialog);
     expect((within(dialog).getByRole("checkbox", { name: "Select Lightning Bolt" }) as HTMLInputElement).checked).toBe(
       true
     );
     expect((within(dialog).getByRole("button", { name: "Save Weekly Add" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("shows the server's reason when the week's Weekly Add is not open yet", async () => {
+    const { dialog, user } = await openWeeklyAddVault({
+      putResponse: () =>
+        jsonResponse(
+          { error: { code: "weekly_intake_not_open", message: "This week's Weekly Add is not open yet." } },
+          { status: 422 }
+        ),
+      submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
+    });
+
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+
+    expect((await within(dialog).findByRole("alert")).textContent).toBe("This week's Weekly Add is not open yet.");
   });
 
   it.each([
@@ -1891,7 +2036,7 @@ describe("Vault and season persistence", () => {
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
-    await screen.findByText("Weekly Add saved: 1 of 6 cards for week 1");
+    await screen.findByText("Weekly Add saved: 1 of 6 cards for Pre-Week 1");
     // The first load answers with the pre-save pool, then whatever the save started answers.
     await settlePoolLoads(() => heldLoads[0]!.release());
     await settlePoolLoads(() => heldLoads.slice(1).forEach((load) => load.release()));
@@ -1938,7 +2083,7 @@ describe("Vault and season persistence", () => {
 
     expect(
       await screen.findByText(
-        "Weekly Add saved: 1 of 6 cards for week 1. Replaced 1 Serra Angel with its new version in Deck X. " +
+        "Weekly Add saved: 1 of 6 cards for Pre-Week 1. Replaced 1 Serra Angel with its new version in Deck X. " +
           "Removed 1 Lightning Bolt from Deck X: it's no longer in your pool."
       )
     ).toBeTruthy();
@@ -2265,7 +2410,7 @@ describe("Vault and season persistence", () => {
       })
     });
 
-    expect(within(dialog).getByText("Week 1: 2 allowed, 2 used, 0 left.")).toBeTruthy();
+    expect(within(dialog).getByText("Pre-Week 1: 2 allowed, 2 used, 0 left.")).toBeTruthy();
     expect(((await within(dialog).findByLabelText("Lightning Bolt quantity")) as HTMLInputElement).value).toBe("2");
   });
 
@@ -2494,7 +2639,7 @@ describe("Vault and season persistence", () => {
     });
     await user.click(screen.getByRole("button", { name: "Weekly Add" }));
     dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-    expect(await within(dialog).findByText("Week 1: 4 allowed, 0 used, 4 left.")).toBeTruthy();
+    expect(await within(dialog).findByText("Pre-Week 1: 4 allowed, 0 used, 4 left.")).toBeTruthy();
     expect(searchSetsSince(callsBeforeSwitch)).toEqual([]);
     expect(within(dialog).getByText("Loading cards.")).toBeTruthy();
     expect(within(dialog).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
@@ -2611,7 +2756,7 @@ describe("Vault and season persistence", () => {
     });
     await user.click(weeklyAddButton);
     const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-    expect(within(dialog).getByText("Week 1: 4 allowed, 0 used, 4 left.")).toBeTruthy();
+    expect(within(dialog).getByText("Pre-Week 1: 4 allowed, 0 used, 4 left.")).toBeTruthy();
     expect(within(dialog).getByText("Selected: 0 cards.")).toBeTruthy();
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
@@ -2699,7 +2844,7 @@ describe("Vault and season persistence", () => {
     });
     await user.click(weeklyAddButton);
     const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-    expect(within(dialog).getByText("Week 1: 4 allowed, 0 used, 4 left.")).toBeTruthy();
+    expect(within(dialog).getByText("Pre-Week 1: 4 allowed, 0 used, 4 left.")).toBeTruthy();
 
     finishSeasonASave(
       jsonResponse(
@@ -2714,8 +2859,8 @@ describe("Vault and season persistence", () => {
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
 
     // Only season B's own save closes its Weekly Add and confirms it.
-    expect(await screen.findByText("Weekly Add saved: 1 of 4 cards for week 1")).toBeTruthy();
-    expect(screen.queryByText("Weekly Add saved: 1 of 6 cards for week 1")).toBeNull();
+    expect(await screen.findByText("Weekly Add saved: 1 of 4 cards for Pre-Week 1")).toBeTruthy();
+    expect(screen.queryByText("Weekly Add saved: 1 of 6 cards for Pre-Week 1")).toBeNull();
     expect(screen.queryByRole("dialog", { name: "Weekly Add" })).toBeNull();
   });
 
@@ -3134,6 +3279,7 @@ type WeeklyAllowanceFixture = {
   eligible?: boolean;
   bye_cards?: number;
   week_number?: number;
+  open_weeks?: unknown[];
 };
 
 type WeeklyPutBody = {
@@ -3141,11 +3287,20 @@ type WeeklyPutBody = {
 };
 
 function weeklySubmissionEnvelope(items: unknown[], allowance: WeeklyAllowanceFixture) {
+  // Unless a test says otherwise, only the allowance's own week is open, until New York midnight on 2026-06-09.
+  const openWeeks = allowance.open_weeks ?? [
+    {
+      week_number: allowance.week_number ?? 1,
+      closes_at: "2026-06-09T04:00:00Z",
+      eligible: allowance.eligible ?? true,
+      submitted_cards: allowance.submitted_cards
+    }
+  ];
   return {
     submission: {
       week_number: 1,
       items,
-      allowance: { week_number: 1, season_card_cap: 84, eligible: true, bye_cards: 0, ...allowance }
+      allowance: { week_number: 1, season_card_cap: 84, eligible: true, bye_cards: 0, ...allowance, open_weeks: openWeeks }
     }
   };
 }

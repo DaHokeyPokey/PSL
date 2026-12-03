@@ -1436,7 +1436,6 @@ async def get_catch_up_status(
     }
 
     missing_weekly_adds: list[SeasonCatchUpMissingWeeklyAdd] = []
-    timestamp = utc_now()
     for participant, user in participant_rows:
         if not _participant_counts_as_member(season, participant):
             continue
@@ -1453,7 +1452,6 @@ async def get_catch_up_status(
                     season=season,
                     owner_user_id=user.id,
                     week_number=week,
-                    timestamp=timestamp,
                 )
             ).eligible
         ]
