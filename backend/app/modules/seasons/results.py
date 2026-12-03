@@ -154,6 +154,22 @@ def _visible_submissions(
     return tuple(submission for submission in submissions if submission.user_id == actor_user_id)
 
 
+# The decks played show once a result is confirmed; before that a player sees only their own,
+# and managers also see both in a dispute (D-115).
+def _deck_visible_submissions(
+    *,
+    result: SeasonMatchResult,
+    submissions: tuple[SeasonResultSubmission, ...],
+    actor_user_id: uuid.UUID,
+    actor_is_manager: bool,
+) -> tuple[SeasonResultSubmission, ...]:
+    if result.status is SeasonMatchResultStatus.CONFIRMED or (
+        actor_is_manager and result.status is SeasonMatchResultStatus.DISPUTED
+    ):
+        return submissions
+    return tuple(submission for submission in submissions if submission.user_id == actor_user_id)
+
+
 async def _load_season(
     db: ResultDbSession,
     *,
@@ -260,9 +276,10 @@ async def _load_submission_deck_cards(
     cards_by_submission: dict[uuid.UUID, list[SeasonResultSubmissionDeckCard]] = {}
     for card in result.scalars().all():
         cards_by_submission.setdefault(card.submission_id, []).append(card)
+    # One entry per requested submission, so the response shows each of those decks, even one with no rows.
     return {
-        submission_id: tuple(cards)
-        for submission_id, cards in cards_by_submission.items()
+        submission_id: tuple(cards_by_submission.get(submission_id, ()))
+        for submission_id in submission_ids
     }
 
 
@@ -872,9 +889,15 @@ async def get_match_result_context(
         actor_user_id=actor_user_id,
         actor_is_manager=actor_is_manager,
     )
+    deck_visible_submissions = _deck_visible_submissions(
+        result=result,
+        submissions=visible_submissions,
+        actor_user_id=actor_user_id,
+        actor_is_manager=actor_is_manager,
+    )
     submitted_deck_cards = await _load_submission_deck_cards(
         db,
-        submission_ids=tuple(submission.id for submission in visible_submissions),
+        submission_ids=tuple(submission.id for submission in deck_visible_submissions),
     )
     return MatchResultContext(
         result=result,
@@ -950,6 +973,11 @@ async def resolve_match_result(
             match_id=match.id,
             attempt_number=result.attempt_number,
         )
+        # The result is now confirmed, so the response shows both decks played.
+        submitted_deck_cards = await _load_submission_deck_cards(
+            db,
+            submission_ids=tuple(submission.id for submission in submissions),
+        )
         await db.flush()
         await _notify_match_recipients(
             db,
@@ -986,6 +1014,7 @@ async def resolve_match_result(
             result=result,
             all_submissions=submissions,
             visible_submissions=submissions,
+            submitted_deck_cards=submitted_deck_cards,
         )
     except Exception:
         await db.rollback()

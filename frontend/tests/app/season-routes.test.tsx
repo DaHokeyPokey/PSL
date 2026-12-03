@@ -3715,3 +3715,226 @@ describe("season page player card pool pop-up", () => {
     expect(modalRule).toContain("overflow: visible");
   });
 });
+
+
+describe("match page decks played", () => {
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  function deckCard(id: string, name: string, collectorNumber: string): unknown {
+    return { card_printing_id: id, card_name: name, set_code: "clu", collector_number: collectorNumber };
+  }
+
+  function deckSubmission(userId: string, deckName: string | null, cards: unknown[] = []): unknown {
+    const deckId = deckName ? `deck-${userId}` : null;
+    return {
+      id: `submission-${userId}`,
+      user_id: userId,
+      winner_user_id: "user-1",
+      player_one_game_wins: 2,
+      player_two_game_wins: 1,
+      note: null,
+      season_deck_id: deckId,
+      season_deck_name: deckName,
+      submitted_deck: deckName ? { season_deck_id: deckId, season_deck_name: deckName, cards } : null,
+      submitted_at: "2026-06-07T20:30:00Z"
+    };
+  }
+
+  // Shock sorts first: the list follows the deck builder's collector-number order, not names.
+  const burnDeck = deckSubmission("user-1", "Burn", [
+    deckCard("printing-bolt", "Lightning Bolt", "141"),
+    deckCard("printing-mountain", "Mountain", "270"),
+    deckCard("printing-bolt", "Lightning Bolt", "141"),
+    deckCard("printing-shock", "Shock", "9")
+  ]);
+  // Two Island printings group under one name with the highest collector number, as in the deck builder.
+  const controlDeck = deckSubmission("user-2", "Control", [
+    deckCard("printing-island", "Island", "265"),
+    deckCard("printing-counterspell", "Counterspell", "50"),
+    deckCard("printing-island-2", "Island", "266")
+  ]);
+
+  function cardSearchResponse(): unknown {
+    return {
+      items: [
+        {
+          id: "printing-bolt",
+          name: "Lightning Bolt",
+          set: { id: "set-clu", code: "clu", name: "Ravnica: Clue Edition", released_at: "2024-02-23" },
+          collector_number: "141",
+          rarity: "uncommon",
+          mana_cost: "{R}",
+          cmc: "1",
+          type_line: "Instant",
+          oracle_text: "Lightning Bolt deals 3 damage to any target.",
+          power: null,
+          toughness: null,
+          colors: ["R"],
+          color_identity: ["R"],
+          keywords: [],
+          layout: "normal",
+          image_uris: { small: "https://cards.scryfall.io/small/front/bolt.jpg" },
+          finishes: ["nonfoil"]
+        }
+      ],
+      pagination: { limit: 200, offset: 0, has_more: false }
+    };
+  }
+
+  function renderMatchPage(
+    result: unknown,
+    {
+      matchStatus = "completed",
+      path = "/seasons/season-1/matches/match-1",
+      role = "member"
+    }: {
+      matchStatus?: "cancelled" | "completed" | "forfeit" | "scheduled";
+      path?: string;
+      role?: "commissioner" | "member";
+    } = {}
+  ) {
+    const responseFor = (url: string): Response => {
+      if (url.includes("/matches/match-1/result")) {
+        return jsonResponse(result);
+      }
+      if (url.includes("/cards/search")) {
+        return jsonResponse(cardSearchResponse());
+      }
+      if (url.includes("/decks/")) {
+        return jsonResponse(seasonDecksEnvelope());
+      }
+      if (url.includes("/schedule")) {
+        return jsonResponse(
+          buildScheduleEnvelope("published", "Planeswalker", "Member", "2026-06-07T20:00:00Z", matchStatus)
+        );
+      }
+      if (url.endsWith("/seasons/season-1")) {
+        return jsonResponse(seasonEnvelope(role, "active"));
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockImplementation((url: string) => Promise.resolve().then(() => responseFor(url)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    renderAt(path);
+    return fetchMock;
+  }
+
+  async function submissionCard(heading: string): Promise<HTMLElement> {
+    const article = (await screen.findByRole("heading", { name: heading })).closest("article");
+    if (!article) {
+      throw new Error(`No submission for ${heading}`);
+    }
+    return article;
+  }
+
+  function deckEntries(container: HTMLElement, deckName: string): string[] {
+    return within(within(container).getByRole("list", { name: `${deckName} cards` }))
+      .getAllByRole("listitem")
+      .map((item) => item.textContent ?? "");
+  }
+
+  it("shows both decks played on a confirmed match, grouped like the deck builder's list", async () => {
+    renderMatchPage(matchResultEnvelope("confirmed", [burnDeck, controlDeck]));
+
+    const own = await submissionCard("Your submitted result");
+    expect(within(own).getByText("Burn")).toBeTruthy();
+    expect(within(own).getByText("4 cards")).toBeTruthy();
+    expect(deckEntries(own, "Burn")).toEqual(["1 × Shock CLU #9", "2 × Lightning Bolt CLU #141", "1 × Mountain CLU #270"]);
+
+    const opponent = await submissionCard("Member submitted");
+    expect(within(opponent).getByText("Control")).toBeTruthy();
+    expect(within(opponent).getByText("3 cards")).toBeTruthy();
+    expect(deckEntries(opponent, "Control")).toEqual(["1 × Counterspell CLU #50", "2 × Island CLU #266"]);
+  });
+
+  it("opens a played card's pop-up with only the printed card", async () => {
+    const user = userEvent.setup();
+    const fetchMock = renderMatchPage(matchResultEnvelope("confirmed", [burnDeck, controlDeck]));
+
+    const own = await submissionCard("Your submitted result");
+    const cardButton = within(own).getByRole("button", { name: "2 × Lightning Bolt" });
+    await user.click(cardButton);
+
+    const cardDialog = await screen.findByRole("dialog", { name: "Lightning Bolt details" });
+    expect(within(cardDialog).getByText("Lightning Bolt deals 3 damage to any target.")).toBeTruthy();
+    expect(within(cardDialog).getByText(/\(CLU\) #141/)).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/v1/cards/search?"), expect.anything());
+    // Card details only: no owned copies, decks or card record.
+    expect(within(cardDialog).queryByText(/You own|Loading your/)).toBeNull();
+    expect(within(cardDialog).queryByRole("group", { name: "Printings you own" })).toBeNull();
+    expect(within(cardDialog).queryByRole("group", { name: "Card use" })).toBeNull();
+    expect(within(cardDialog).queryByText("Card record")).toBeNull();
+
+    await user.click(within(cardDialog).getByRole("button", { name: "Close card details" }));
+    expect(screen.queryByRole("dialog", { name: "Lightning Bolt details" })).toBeNull();
+    expect(document.activeElement).toBe(cardButton);
+  });
+
+  it("shows a player only their own deck on a pending result", async () => {
+    renderMatchPage(matchResultEnvelope("pending", [burnDeck]), { matchStatus: "scheduled" });
+
+    const own = await submissionCard("Your submitted result");
+    expect(deckEntries(own, "Burn")).toHaveLength(3);
+    expect(screen.queryByText("Member submitted")).toBeNull();
+    expect(screen.queryByText("Control")).toBeNull();
+  });
+
+  it("hides the opponent's deck from a player in a dispute", async () => {
+    const hiddenControlDeck = { ...(controlDeck as Record<string, unknown>), submitted_deck: null };
+    renderMatchPage(matchResultEnvelope("disputed", [burnDeck, hiddenControlDeck]), { matchStatus: "scheduled" });
+
+    expect(deckEntries(await submissionCard("Your submitted result"), "Burn")).toHaveLength(3);
+    const opponent = await submissionCard("Member submitted");
+    expect(within(opponent).queryByRole("list")).toBeNull();
+    expect(within(opponent).queryByText("No deck submitted")).toBeNull();
+  });
+
+  it("shows both decks in the commissioner's dispute view", async () => {
+    renderMatchPage(matchResultEnvelope("disputed", [burnDeck, controlDeck]), {
+      matchStatus: "scheduled",
+      path: "/seasons/season-1/matches/match-1?from=commissioner",
+      role: "commissioner"
+    });
+
+    expect(await screen.findByRole("button", { name: "Resolve with Member submission" })).toBeTruthy();
+    expect(deckEntries(await submissionCard("Your submitted result"), "Burn")).toHaveLength(3);
+    expect(deckEntries(await submissionCard("Member submitted"), "Control")).toEqual([
+      "1 × Counterspell CLU #50",
+      "2 × Island CLU #266"
+    ]);
+  });
+
+  it("shows No deck submitted on a forfeit, even with the player's own deck", async () => {
+    renderMatchPage(matchResultEnvelope("forfeit", [burnDeck]), { matchStatus: "forfeit" });
+
+    const own = await submissionCard("Your submitted result");
+    expect(within(own).getByText("No deck submitted")).toBeTruthy();
+    expect(within(own).queryByRole("list")).toBeNull();
+  });
+
+  it("shows No deck submitted for a forfeit recorded without submissions", async () => {
+    renderMatchPage(matchResultEnvelope("forfeit"), { matchStatus: "forfeit" });
+
+    expect(await screen.findByText("Forfeit result")).toBeTruthy();
+    expect(screen.getByText("No deck submitted")).toBeTruthy();
+  });
+
+  it("shows No deck submitted for a cancelled match", async () => {
+    renderMatchPage(matchResultEnvelope("cancelled"), { matchStatus: "cancelled" });
+
+    expect(await screen.findByText("This match was cancelled with no points awarded.")).toBeTruthy();
+    expect(screen.getByText("No deck submitted")).toBeTruthy();
+  });
+
+  it("shows No deck submitted for a submission without a deck", async () => {
+    renderMatchPage(matchResultEnvelope("confirmed", [deckSubmission("user-1", null), controlDeck]));
+
+    expect(within(await submissionCard("Your submitted result")).getByText("No deck submitted")).toBeTruthy();
+    expect(deckEntries(await submissionCard("Member submitted"), "Control")).toHaveLength(2);
+  });
+});
