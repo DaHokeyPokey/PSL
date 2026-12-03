@@ -4,6 +4,8 @@ import asyncio
 import json
 import zlib
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
@@ -26,6 +28,25 @@ GZIP_WBITS = zlib.MAX_WBITS | 16
 class ScryfallClientError(RuntimeError):
     def __init__(self, message: str = "Scryfall request failed.") -> None:
         super().__init__(message)
+
+
+@dataclass(frozen=True)
+class ScryfallBulkFile:
+    """The default_cards bulk file Scryfall currently offers."""
+
+    updated_at: str | None
+    download_uri: str
+
+
+def _timestamp_or_none(value: object) -> str | None:
+    # Kept as Scryfall sent it, but only when it is a real timestamp: runs store and compare it.
+    if not isinstance(value, str):
+        return None
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return value
 
 
 def _validate_bulk_download_url(download_uri: str) -> None:
@@ -81,7 +102,7 @@ class ScryfallClient:
             raise ScryfallClientError()
         return data
 
-    async def iter_default_cards(self) -> AsyncIterator[JsonMapping]:
+    async def fetch_default_cards_bulk(self) -> ScryfallBulkFile:
         bulk_payload = await self._request_json("/bulk-data/default-cards")
         if not isinstance(bulk_payload, Mapping):
             raise ScryfallClientError()
@@ -92,6 +113,13 @@ class ScryfallClient:
             raise ScryfallClientError(INVALID_BULK_DOWNLOAD_TARGET_MESSAGE)
         _validate_bulk_download_url(download_uri)
 
+        return ScryfallBulkFile(
+            updated_at=_timestamp_or_none(bulk_payload.get("updated_at")),
+            download_uri=download_uri,
+        )
+
+    async def iter_default_cards(self, download_uri: str) -> AsyncIterator[JsonMapping]:
+        _validate_bulk_download_url(download_uri)
         async for card in self._request_gzip_jsonl_items(download_uri):
             yield card
 
@@ -265,4 +293,4 @@ def _jsonl_item(line: bytes) -> JsonMapping:
     return item
 
 
-__all__ = ["ScryfallClient", "ScryfallClientError"]
+__all__ = ["ScryfallBulkFile", "ScryfallClient", "ScryfallClientError"]

@@ -110,10 +110,10 @@ function permissionsResponse(): Response {
   });
 }
 
-function syncStatusResponse(): Response {
+function syncStatusResponse(syncMode = "manual"): Response {
   return jsonResponse({
     is_running: false,
-    sync_mode: "manual",
+    sync_mode: syncMode,
     latest_run: {
       id: "run-1",
       status: "succeeded",
@@ -751,13 +751,16 @@ describe("Admin portal routes", () => {
     });
   });
 
-  it("reuses the Scryfall sync surface inside the Admin portal shell", async () => {
+  it.each([
+    ["manual", "Mode: Manual (Sync button only)"],
+    ["worker", "Mode: Worker (syncs at startup and every 6 hours)"]
+  ])("reuses the Scryfall sync surface inside the Admin portal shell in %s mode", async (syncMode, modeText) => {
     const fetchMock = vi.fn((url: string) => {
       if (url.includes("/auth/me")) {
         return Promise.resolve(verifiedUserResponse(["scryfall_sync.write"]));
       }
       if (url.includes("/admin/scryfall-sync")) {
-        return Promise.resolve(syncStatusResponse());
+        return Promise.resolve(syncStatusResponse(syncMode));
       }
       return Promise.resolve(jsonResponse({}));
     });
@@ -768,7 +771,7 @@ describe("Admin portal routes", () => {
     expect(await screen.findByRole("heading", { name: "Scryfall sync" })).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Admin portal sections" })).toBeTruthy();
     expect(await screen.findAllByText("Succeeded")).toHaveLength(2);
-    expect(screen.getByText("Mode: Manual")).toBeTruthy();
+    expect(screen.getByText(modeText)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Run sync" })).toBeTruthy();
   });
 

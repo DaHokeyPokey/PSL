@@ -117,7 +117,7 @@ class Settings(BaseSettings):
     sandbox_enabled: bool = False
     scryfall_sync_mode: Literal["manual", "worker"] = Field(
         default="manual",
-        description="Scryfall sync execution mode. MVP beta uses manual; worker is reserved for later cron/worker deployment.",
+        description="Scryfall sync execution mode. manual: syncs run only from the Admin Sync button. worker: the app also syncs at startup and every 6 hours.",
     )
     email_provider: str = Field(
         default="local",

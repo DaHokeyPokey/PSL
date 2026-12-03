@@ -5,15 +5,19 @@ import gzip
 import json
 import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
-from datetime import date
-from typing import Any
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any, Literal
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
-from app.integrations.scryfall.client import ScryfallClient, ScryfallClientError
+from app import main as app_main
+from app.core.config import Settings
+from app.integrations.scryfall.client import ScryfallBulkFile, ScryfallClient, ScryfallClientError
 from app.jobs import scryfall_sync as scryfall_sync_job
-from app.jobs.scryfall_sync import add_daily_scryfall_sync_job, run_scheduled_scryfall_sync
+from app.jobs.scryfall_sync import run_scheduled_scryfall_sync
 from app.modules.cards.models import (
     CardPrinting,
     ScryfallSet,
@@ -26,6 +30,7 @@ from app.modules.cards.scryfall_sync import (
     ScryfallSyncLockUnavailableError,
     sync_scryfall_cards,
 )
+from tests.support.sandbox_fakes import POSTGRESQL_DIALECT
 
 
 class FakeScalarResult:
@@ -53,9 +58,11 @@ class FakeSession:
         *,
         existing_sets: list[ScryfallSet] | None = None,
         existing_cards: list[CardPrinting] | None = None,
+        earlier_runs: list[ScryfallSyncRun] | None = None,
     ) -> None:
         self.existing_sets = existing_sets or []
         self.existing_cards = existing_cards or []
+        self.earlier_runs = earlier_runs or []
         self.added: list[object] = []
         self.deleted: list[object] = []
         self.commit_count = 0
@@ -69,14 +76,26 @@ class FakeSession:
     def delete(self, value: object) -> None:
         self.deleted.append(value)
 
-    async def execute(self, statement: object) -> FakeExecuteResult:
-        del statement
+    async def execute(self, statement: Any) -> FakeExecuteResult:
         self.execute_count += 1
-        if self.execute_count == 1:
+        entity = statement.column_descriptions[0]["entity"]
+        if entity is ScryfallSet:
             return FakeExecuteResult(self.existing_sets)
-        if self.execute_count == 2:
+        if entity is CardPrinting:
             return FakeExecuteResult(self.existing_cards)
-        return FakeExecuteResult([])
+        return FakeExecuteResult(self._earlier_run_metadata(statement))
+
+    def _earlier_run_metadata(self, statement: Any) -> list[object]:
+        # Applies only the filter and order the query really asks for.
+        sql = str(
+            statement.compile(dialect=POSTGRESQL_DIALECT, compile_kwargs={"literal_binds": True})
+        )
+        runs = list(self.earlier_runs)
+        if "scryfall_sync_runs.status = 'succeeded'" in sql:
+            runs = [run for run in runs if run.status is ScryfallSyncRunStatus.SUCCEEDED]
+        if "scryfall_sync_runs.started_at DESC" in sql:
+            runs.sort(key=lambda run: run.started_at, reverse=True)
+        return [run.metadata_json for run in runs]
 
     async def flush(self) -> None:
         self.flush_count += 1
@@ -113,17 +132,34 @@ class FakeScryfallSyncLock:
         self.release_count += 1
 
 
+BULK_UPDATED_AT = "2026-12-01T09:04:31.512+00:00"
+BULK_DOWNLOAD_URI = "https://data.scryfall.io/default-cards/default-cards-20261201090431.jsonl.gz"
+BULK_FILE = ScryfallBulkFile(updated_at=BULK_UPDATED_AT, download_uri=BULK_DOWNLOAD_URI)
+
+
 class FakeScryfallClient:
-    def __init__(self, *, sets: list[dict[str, object]], cards: list[dict[str, object]]) -> None:
+    def __init__(
+        self,
+        *,
+        sets: list[dict[str, object]],
+        cards: list[dict[str, object]],
+        bulk_file: ScryfallBulkFile = BULK_FILE,
+    ) -> None:
         self.sets = sets
         self.cards = cards
+        self.bulk_file = bulk_file
         self.fetch_sets_called = False
+        self.downloaded_uris: list[str] = []
+
+    async def fetch_default_cards_bulk(self) -> ScryfallBulkFile:
+        return self.bulk_file
 
     async def fetch_sets(self) -> list[dict[str, object]]:
         self.fetch_sets_called = True
         return self.sets
 
-    async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
+    async def iter_default_cards(self, download_uri: str) -> AsyncIterator[dict[str, object]]:
+        self.downloaded_uris.append(download_uri)
         for card in self.cards:
             yield card
 
@@ -133,10 +169,13 @@ class StreamingOnlyScryfallClient:
         self.sets = sets
         self.cards = cards
 
+    async def fetch_default_cards_bulk(self) -> ScryfallBulkFile:
+        return BULK_FILE
+
     async def fetch_sets(self) -> list[dict[str, object]]:
         return self.sets
 
-    async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
+    async def iter_default_cards(self, download_uri: str) -> AsyncIterator[dict[str, object]]:
         for card in self.cards:
             yield card
 
@@ -145,20 +184,26 @@ class FailingScryfallClient:
     def __init__(self, error: ScryfallClientError | None = None) -> None:
         self.error = error or ScryfallClientError()
 
-    async def fetch_sets(self) -> list[dict[str, object]]:
+    async def fetch_default_cards_bulk(self) -> ScryfallBulkFile:
         raise self.error
 
-    async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
-        raise AssertionError("cards should not be streamed after set fetch failure")
+    async def fetch_sets(self) -> list[dict[str, object]]:
+        raise AssertionError("sets should not be fetched after a provider failure")
+
+    async def iter_default_cards(self, download_uri: str) -> AsyncIterator[dict[str, object]]:
+        raise AssertionError("cards should not be streamed after a provider failure")
         yield {}
 
 
 class UnsafeFailingScryfallClient:
-    async def fetch_sets(self) -> list[dict[str, object]]:
+    async def fetch_default_cards_bulk(self) -> ScryfallBulkFile:
         raise RuntimeError("raw provider payload with internal filtering detail")
 
-    async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
-        raise AssertionError("cards should not be streamed after set fetch failure")
+    async def fetch_sets(self) -> list[dict[str, object]]:
+        raise AssertionError("sets should not be fetched after a provider failure")
+
+    async def iter_default_cards(self, download_uri: str) -> AsyncIterator[dict[str, object]]:
+        raise AssertionError("cards should not be streamed after a provider failure")
         yield {}
 
 
@@ -592,6 +637,126 @@ def test_sync_commits_card_batches_while_importing_stream() -> None:
     assert db.rollback_count == 0
 
 
+OLDER_BULK_UPDATED_AT = "2026-11-30T09:01:12.000+00:00"
+
+
+def _earlier_run(
+    status: ScryfallSyncRunStatus,
+    bulk_updated_at: str | None,
+    *,
+    day: int,
+) -> ScryfallSyncRun:
+    return ScryfallSyncRun(
+        id=uuid.uuid4(),
+        status=status,
+        started_at=datetime(2026, 11, day, 10, tzinfo=UTC),
+        metadata_json={"source": "scryfall", "card_bulk_updated_at": bulk_updated_at},
+    )
+
+
+def test_first_sync_reads_the_whole_bulk_file_and_records_which_file_it_read() -> None:
+    db = FakeSession()
+    client = FakeScryfallClient(
+        sets=[_set_payload()],
+        cards=[_card_payload(), _card_payload(name="Second Card")],
+    )
+
+    sync_run = _run_sync(db, client, card_batch_size=1)
+
+    assert sync_run.status is ScryfallSyncRunStatus.SUCCEEDED
+    assert client.downloaded_uris == [BULK_DOWNLOAD_URI]
+    assert (sync_run.sets_upserted_count, sync_run.cards_upserted_count) == (1, 2)
+    assert sync_run.metadata_json["card_bulk_updated_at"] == BULK_UPDATED_AT
+    assert sync_run.metadata_json["card_bulk_download_uri"] == BULK_DOWNLOAD_URI
+
+
+def test_sync_stops_without_downloading_when_the_last_successful_run_read_the_same_file() -> None:
+    db = FakeSession(
+        earlier_runs=[
+            _earlier_run(ScryfallSyncRunStatus.SUCCEEDED, OLDER_BULK_UPDATED_AT, day=29),
+            _earlier_run(ScryfallSyncRunStatus.SUCCEEDED, BULK_UPDATED_AT, day=30),
+        ]
+    )
+    client = FakeScryfallClient(sets=[_set_payload()], cards=[_card_payload()])
+
+    sync_run = _run_sync(db, client)
+
+    assert sync_run.status is ScryfallSyncRunStatus.SUCCEEDED
+    assert sync_run.finished_at is not None
+    assert sync_run.safe_error_summary is None
+    assert (client.fetch_sets_called, client.downloaded_uris) == (False, [])
+    assert (sync_run.sets_seen_count, sync_run.sets_upserted_count) == (0, 0)
+    assert (sync_run.cards_seen_count, sync_run.cards_upserted_count) == (0, 0)
+    assert not any(isinstance(item, ScryfallSet | CardPrinting) for item in db.added)
+    assert sync_run.metadata_json["card_bulk_updated_at"] == BULK_UPDATED_AT
+    assert sync_run.metadata_json["card_bulk_download_uri"] == BULK_DOWNLOAD_URI
+    assert db.commit_count >= 1
+
+
+def test_sync_of_a_newer_bulk_file_writes_only_new_and_changed_records() -> None:
+    set_payload = _set_payload()
+    unchanged_card = _card_payload(name="Unchanged Card")
+    changed_card = _card_payload(name="Changed Card")
+    first = FakeSession()
+    _run_sync(first, FakeScryfallClient(sets=[set_payload], cards=[unchanged_card, changed_card]))
+    stored_set = next(item for item in first.added if isinstance(item, ScryfallSet))
+    stored_cards = {item.name: item for item in first.added if isinstance(item, CardPrinting)}
+    db = FakeSession(
+        existing_sets=[stored_set],
+        existing_cards=list(stored_cards.values()),
+        earlier_runs=[_earlier_run(ScryfallSyncRunStatus.SUCCEEDED, OLDER_BULK_UPDATED_AT, day=30)],
+    )
+    client = FakeScryfallClient(
+        sets=[set_payload],
+        cards=[
+            unchanged_card,
+            {**changed_card, "oracle_text": "Errata text."},
+            _card_payload(name="New Card"),
+        ],
+    )
+
+    sync_run = _run_sync(db, client)
+
+    assert sync_run.status is ScryfallSyncRunStatus.SUCCEEDED
+    assert client.downloaded_uris == [BULK_DOWNLOAD_URI]
+    assert (sync_run.sets_seen_count, sync_run.sets_upserted_count) == (1, 0)
+    assert (sync_run.cards_seen_count, sync_run.cards_upserted_count) == (3, 2)
+    assert stored_cards["Changed Card"].oracle_text == "Errata text."
+    assert stored_cards["Unchanged Card"].oracle_text == "A safe test card."
+    assert [item.name for item in db.added if isinstance(item, CardPrinting)] == ["New Card"]
+    assert db.deleted == []
+
+
+def test_a_failed_runs_bulk_file_does_not_count_as_already_read() -> None:
+    db = FakeSession(
+        earlier_runs=[
+            _earlier_run(ScryfallSyncRunStatus.SUCCEEDED, OLDER_BULK_UPDATED_AT, day=29),
+            _earlier_run(ScryfallSyncRunStatus.FAILED, BULK_UPDATED_AT, day=30),
+        ]
+    )
+    client = FakeScryfallClient(sets=[_set_payload()], cards=[_card_payload()])
+
+    sync_run = _run_sync(db, client)
+
+    assert sync_run.status is ScryfallSyncRunStatus.SUCCEEDED
+    assert client.downloaded_uris == [BULK_DOWNLOAD_URI]
+    assert sync_run.cards_upserted_count == 1
+
+
+def test_sync_always_reads_a_bulk_file_without_an_updated_at() -> None:
+    db = FakeSession(earlier_runs=[_earlier_run(ScryfallSyncRunStatus.SUCCEEDED, None, day=30)])
+    client = FakeScryfallClient(
+        sets=[_set_payload()],
+        cards=[_card_payload()],
+        bulk_file=ScryfallBulkFile(updated_at=None, download_uri=BULK_DOWNLOAD_URI),
+    )
+
+    sync_run = _run_sync(db, client)
+
+    assert client.downloaded_uris == [BULK_DOWNLOAD_URI]
+    assert sync_run.cards_upserted_count == 1
+
+
 def test_scryfall_client_retries_transient_failures_with_safe_headers() -> None:
     attempts = 0
     delays: list[float] = []
@@ -648,6 +813,7 @@ def test_scryfall_client_downloads_default_cards_bulk_file(
                 json={
                     "object": "bulk_data",
                     "type": "default_cards",
+                    "updated_at": "2026-08-10T21:05:22.415+00:00",
                     "jsonl_download_uri": download_uri,
                 },
             )
@@ -659,19 +825,49 @@ def test_scryfall_client_downloads_default_cards_bulk_file(
             )
         return httpx.Response(404, json={"details": "not found"})
 
-    async def run_client() -> list[Mapping[str, Any]]:
+    async def run_client() -> tuple[ScryfallBulkFile, list[Mapping[str, Any]]]:
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as http_client:
             client = ScryfallClient(http_client=http_client, sleep=no_sleep)
-            return [card async for card in client.iter_default_cards()]
+            bulk_file = await client.fetch_default_cards_bulk()
+            return bulk_file, [
+                card async for card in client.iter_default_cards(bulk_file.download_uri)
+            ]
 
-    cards = asyncio.run(run_client())
+    bulk_file, cards = asyncio.run(run_client())
 
     assert seen_paths == [
         "/bulk-data/default-cards",
         "/default-cards/default-cards-20260810210522.jsonl.gz",
     ]
+    assert bulk_file == ScryfallBulkFile(
+        updated_at="2026-08-10T21:05:22.415+00:00", download_uri=download_uri
+    )
     assert cards == expected_cards
+
+
+@pytest.mark.parametrize("updated_at", [None, 20260810, "", "yesterday"])
+def test_scryfall_client_keeps_no_bulk_updated_at_that_is_not_a_timestamp(
+    updated_at: object,
+) -> None:
+    download_uri = "https://data.scryfall.io/default-cards/default-cards-20260810210522.jsonl.gz"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, json={"updated_at": updated_at, "jsonl_download_uri": download_uri}
+        )
+
+    async def run_client() -> ScryfallBulkFile:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as http_client:
+            return await ScryfallClient(http_client=http_client).fetch_default_cards_bulk()
+
+    assert asyncio.run(run_client()) == ScryfallBulkFile(updated_at=None, download_uri=download_uri)
+
+
+async def _read_default_cards(client: ScryfallClient) -> list[Mapping[str, Any]]:
+    bulk_file = await client.fetch_default_cards_bulk()
+    return [card async for card in client.iter_default_cards(bulk_file.download_uri)]
 
 
 def _gzip_jsonl(cards: Sequence[Mapping[str, Any]]) -> bytes:
@@ -705,7 +901,7 @@ def _read_bulk_download(
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as http_client:
             client = ScryfallClient(http_client=http_client, sleep=no_sleep)
-            return [card async for card in client.iter_default_cards()]
+            return await _read_default_cards(client)
 
     return asyncio.run(run_client())
 
@@ -768,8 +964,7 @@ def test_scryfall_client_rejects_unsupported_bulk_download_encoding() -> None:
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as http_client:
             client = ScryfallClient(http_client=http_client, sleep=no_sleep)
-            async for _card in client.iter_default_cards():
-                pass
+            await _read_default_cards(client)
 
     with pytest.raises(ScryfallClientError) as exc_info:
         asyncio.run(run_client())
@@ -812,7 +1007,13 @@ def test_scryfall_client_rejects_invalid_bulk_download_urls(download_uri: str) -
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as http_client:
             client = ScryfallClient(http_client=http_client, sleep=no_sleep)
-            async for _card in client.iter_default_cards():
+            await _read_default_cards(client)
+
+    async def stream_directly() -> None:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as http_client:
+            client = ScryfallClient(http_client=http_client, sleep=no_sleep)
+            async for _card in client.iter_default_cards(download_uri):
                 pass
 
     with pytest.raises(ScryfallClientError) as exc_info:
@@ -820,6 +1021,10 @@ def test_scryfall_client_rejects_invalid_bulk_download_urls(download_uri: str) -
 
     assert str(exc_info.value) == "Scryfall bulk download target is invalid."
     assert "secret" not in str(exc_info.value)
+    assert seen_urls == ["https://api.scryfall.com/bulk-data/default-cards"]
+
+    with pytest.raises(ScryfallClientError, match="Scryfall bulk download target is invalid."):
+        asyncio.run(stream_directly())
     assert seen_urls == ["https://api.scryfall.com/bulk-data/default-cards"]
 
 
@@ -855,8 +1060,7 @@ def test_scryfall_client_does_not_follow_bulk_download_redirects() -> None:
             follow_redirects=True,
         ) as http_client:
             client = ScryfallClient(http_client=http_client, sleep=no_sleep)
-            async for _card in client.iter_default_cards():
-                pass
+            await _read_default_cards(client)
 
     with pytest.raises(ScryfallClientError) as exc_info:
         asyncio.run(run_client())
@@ -956,6 +1160,7 @@ def test_sync_commits_valid_records_and_marks_run_failed_for_malformed_records()
     assert sync_run.cards_upserted_count == 1
     assert sync_run.cards_failed_count == 1
     assert sync_run.safe_error_summary == "Some Scryfall records could not be imported."
+    assert sync_run.metadata_json["card_bulk_updated_at"] == BULK_UPDATED_AT
     assert len(added_sets) == 1
     assert len(added_cards) == 1
     assert db.deleted == []
@@ -969,12 +1174,17 @@ def test_sync_rejects_lock_conflict_without_provider_download() -> None:
         lock = FakeScryfallSyncLock()
 
         class BlockingClient:
+            async def fetch_default_cards_bulk(self) -> ScryfallBulkFile:
+                return BULK_FILE
+
             async def fetch_sets(self) -> list[dict[str, object]]:
                 started.set()
                 await release.wait()
                 return []
 
-            async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
+            async def iter_default_cards(
+                self, download_uri: str
+            ) -> AsyncIterator[dict[str, object]]:
                 if False:
                     yield {}
 
@@ -1050,12 +1260,17 @@ def test_sync_releases_lock_when_cancelled() -> None:
         lock = FakeScryfallSyncLock()
 
         class BlockingClient:
+            async def fetch_default_cards_bulk(self) -> ScryfallBulkFile:
+                return BULK_FILE
+
             async def fetch_sets(self) -> list[dict[str, object]]:
                 started.set()
                 await asyncio.Event().wait()
                 return []
 
-            async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
+            async def iter_default_cards(
+                self, download_uri: str
+            ) -> AsyncIterator[dict[str, object]]:
                 if False:
                     yield {}
 
@@ -1095,22 +1310,56 @@ def test_scheduled_scryfall_sync_skips_when_already_running(
     assert "already running" in caplog.text
 
 
-def test_daily_scryfall_sync_job_registers_once_per_day() -> None:
-    class FakeScheduler:
-        def __init__(self) -> None:
-            self.jobs: list[dict[str, object]] = []
+def test_scryfall_sync_loop_syncs_at_once_then_every_six_hours_and_outlives_a_failed_run(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    events: list[str] = []
 
-        def add_job(self, func: object, trigger: str, **kwargs: object) -> None:
-            self.jobs.append({"func": func, "trigger": trigger, **kwargs})
+    async def fake_scheduled_sync(*, started_by_user_id: uuid.UUID | None = None) -> None:
+        events.append("sync")
+        if events.count("sync") == 1:
+            raise RuntimeError("database unavailable at a secret host")
 
-    scheduler = FakeScheduler()
+    async def fake_sleep(delay: float) -> None:
+        events.append(f"sleep {delay:g}")
+        if events.count("sync") == 2:
+            raise asyncio.CancelledError
 
-    add_daily_scryfall_sync_job(scheduler, hour=3, minute=15)
+    monkeypatch.setattr(scryfall_sync_job, "run_scheduled_scryfall_sync", fake_scheduled_sync)
 
-    assert len(scheduler.jobs) == 1
-    job = scheduler.jobs[0]
-    assert job["trigger"] == "cron"
-    assert job["id"] == "scryfall_daily_sync"
-    assert job["hour"] == 3
-    assert job["minute"] == 15
-    assert job["replace_existing"] is True
+    with caplog.at_level("WARNING"), pytest.raises(asyncio.CancelledError):
+        asyncio.run(scryfall_sync_job.run_scryfall_sync_loop(sleep=fake_sleep))
+
+    assert events == ["sync", "sleep 21600", "sync", "sleep 21600"]
+    assert "Scheduled Scryfall sync failed: RuntimeError" in caplog.text
+    assert "secret host" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("sync_mode", "expected_events"),
+    [("worker", ["started", "cancelled"]), ("manual", [])],
+)
+def test_app_runs_one_scryfall_sync_loop_only_in_worker_mode(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    sync_mode: Literal["manual", "worker"],
+    expected_events: list[str],
+) -> None:
+    events: list[str] = []
+
+    async def fake_sync_loop() -> None:
+        events.append("started")
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            events.append("cancelled")
+            raise
+
+    monkeypatch.setattr(app_main, "get_settings", lambda: Settings(scryfall_sync_mode=sync_mode))
+    monkeypatch.setattr(app_main, "run_scryfall_sync_loop", fake_sync_loop)
+
+    with TestClient(app_main.create_app(frontend_dist=tmp_path / "missing")) as client:
+        assert client.get("/healthz").status_code == 200
+
+    assert events == expected_events

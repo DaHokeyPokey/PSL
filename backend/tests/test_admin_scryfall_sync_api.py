@@ -4,6 +4,7 @@ import asyncio
 import uuid
 from collections.abc import Generator
 from datetime import UTC, datetime
+from typing import Literal
 from unittest.mock import ANY
 
 import pytest
@@ -211,8 +212,10 @@ def test_admin_scryfall_sync_status_reports_lock_unavailable(
     }
 
 
+@pytest.mark.parametrize("sync_mode", ["manual", "worker"])
 def test_admin_scryfall_sync_status_includes_mode(
     monkeypatch: pytest.MonkeyPatch,
+    sync_mode: Literal["manual", "worker"],
 ) -> None:
     async def fake_load_latest_scryfall_sync_run(db: object) -> None:
         return None
@@ -224,7 +227,7 @@ def test_admin_scryfall_sync_status_includes_mode(
     )
     monkeypatch.setattr(admin_services, "scryfall_sync_is_running", _sync_lock_is_not_running)
     app.dependency_overrides[get_db_session] = lambda: FakeDb()
-    app.dependency_overrides[get_settings] = lambda: Settings(scryfall_sync_mode="manual")
+    app.dependency_overrides[get_settings] = lambda: Settings(scryfall_sync_mode=sync_mode)
     app.dependency_overrides[require_verified_user] = lambda: _verified_context(
         roles=(GlobalRole.ADMIN,)
     )
@@ -233,7 +236,7 @@ def test_admin_scryfall_sync_status_includes_mode(
     response = client.get("/api/v1/admin/scryfall-sync")
 
     assert response.status_code == 200
-    assert response.json()["sync_mode"] == "manual"
+    assert response.json()["sync_mode"] == sync_mode
 
 
 def test_admin_scryfall_sync_manual_trigger_starts_run_in_background(

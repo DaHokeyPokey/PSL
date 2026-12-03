@@ -35,6 +35,7 @@ from app.core.config import Settings, get_settings, quote_postgres_identifier
 from app.core.errors import ApiError
 from app.core.security import utc_now
 from app.db import session as db_session
+from app.integrations.scryfall.client import ScryfallBulkFile
 from app.main import app
 from app.modules.admin import services as admin_services
 from app.modules.audit.models import AuditLog, AuditOutcome
@@ -1679,10 +1680,17 @@ def test_a_sign_in_locks_the_account_row_until_its_session_commits_in_postgres(
 
 
 class EmptyScryfallClient:
+    async def fetch_default_cards_bulk(self) -> ScryfallBulkFile:
+        # No updated_at, so no run here is ever skipped as already read.
+        return ScryfallBulkFile(
+            updated_at=None,
+            download_uri="https://data.scryfall.io/default-cards/default-cards.jsonl.gz",
+        )
+
     async def fetch_sets(self) -> list[dict[str, object]]:
         return []
 
-    async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
+    async def iter_default_cards(self, download_uri: str) -> AsyncIterator[dict[str, object]]:
         if False:
             yield {}
 
@@ -1700,8 +1708,24 @@ class BlockingScryfallClient(EmptyScryfallClient):
         return []
 
 
+class DatedScryfallClient(EmptyScryfallClient):
+    def __init__(self, bulk_updated_at: str) -> None:
+        self.bulk_updated_at = bulk_updated_at
+        self.fetch_sets_count = 0
+
+    async def fetch_default_cards_bulk(self) -> ScryfallBulkFile:
+        return ScryfallBulkFile(
+            updated_at=self.bulk_updated_at,
+            download_uri="https://data.scryfall.io/default-cards/default-cards.jsonl.gz",
+        )
+
+    async def fetch_sets(self) -> list[dict[str, object]]:
+        self.fetch_sets_count += 1
+        return []
+
+
 class FailingScryfallClient(EmptyScryfallClient):
-    async def iter_default_cards(self) -> AsyncIterator[dict[str, object]]:
+    async def iter_default_cards(self, download_uri: str) -> AsyncIterator[dict[str, object]]:
         if False:
             yield {}
         raise RuntimeError("provider failure for lock release test")
@@ -1824,6 +1848,61 @@ def test_postgres_lock_releases_after_failure_and_cancellation(
                 await cancellation_lock.release()
 
     integration_loop.run_until_complete(check_release())
+
+
+def test_postgres_sync_skips_only_a_bulk_file_a_successful_run_already_read(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+    older_file = "2026-12-01T09:00:00.000+00:00"
+    newer_file = "2026-12-02T09:00:00.000+00:00"
+
+    async def run_sync(client: DatedScryfallClient) -> ScryfallSyncRun:
+        async with postgres_engine.connect() as lock_connection:
+            async with sessionmaker() as db:
+                return await sync_scryfall_cards(
+                    db, client=client, lock=PostgresScryfallSyncLock(lock_connection)
+                )
+
+    async def check_skip() -> None:
+        now = utc_now()
+        async with sessionmaker.begin() as db:
+            db.add_all(
+                [
+                    ScryfallSyncRun(
+                        status=ScryfallSyncRunStatus.SUCCEEDED,
+                        started_at=now - timedelta(minutes=1),
+                        finished_at=now - timedelta(minutes=1),
+                        metadata_json={"card_bulk_updated_at": older_file},
+                    ),
+                    # The newest run read the newer file but failed, so that file isn't read yet.
+                    ScryfallSyncRun(
+                        status=ScryfallSyncRunStatus.FAILED,
+                        started_at=now,
+                        finished_at=now,
+                        metadata_json={"card_bulk_updated_at": newer_file},
+                    ),
+                ]
+            )
+
+        after_failed_run = DatedScryfallClient(newer_file)
+        first_run = await run_sync(after_failed_run)
+        assert first_run.status is ScryfallSyncRunStatus.SUCCEEDED
+        assert after_failed_run.fetch_sets_count == 1
+
+        after_successful_run = DatedScryfallClient(newer_file)
+        second_run = await run_sync(after_successful_run)
+        assert after_successful_run.fetch_sets_count == 0
+
+        async with sessionmaker() as db:
+            stored_run = await db.get(ScryfallSyncRun, second_run.id)
+            assert stored_run is not None
+            assert stored_run.status is ScryfallSyncRunStatus.SUCCEEDED
+            assert (stored_run.sets_upserted_count, stored_run.cards_upserted_count) == (0, 0)
+            assert stored_run.metadata_json["card_bulk_updated_at"] == newer_file
+
+    integration_loop.run_until_complete(check_skip())
 
 
 def test_commissioner_dashboard_loads_after_auto_publish_rolls_back(

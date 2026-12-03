@@ -279,12 +279,13 @@ The tables are `scryfall_sets`, `card_printings`, and `scryfall_sync_runs` (enum
 The backend-owned Scryfall sync service:
 
 - `ScryfallClient.fetch_sets()` requests `/sets`.
-- `ScryfallClient.iter_default_cards()` follows the `default_cards` bulk descriptor download flow and streams card records from the described JSON payload.
+- `ScryfallClient.fetch_default_cards_bulk()` reads the `default_cards` bulk descriptor (its `updated_at` and validated download link), and `ScryfallClient.iter_default_cards()` streams card records from that file.
 - HTTP requests retry transient failures for up to three total attempts.
 - `sync_scryfall_cards()` filters allowed paper/playable records, excludes non-beta set types including `alchemy`, `draft_innovation`, `duel_deck`, `funny`, `memorabilia`, `minigame`, `promo`, and `token`, maps Scryfall fields, upserts sets/cards by Scryfall ID, processes card records in bounded batches with progress commits, preserves existing records on partial failure, records safe status/count/error metadata, and holds a fixed-key PostgreSQL session-level advisory lock for the full sync.
 - A stored set or card the filters now reject (Scryfall reclassified it, or PSL blocked its type) is kept but marked out of play (`is_allowed_for_beta = false`), never deleted; a rejected record that was never stored is still skipped. Out-of-play cards drop out of card search, imports, and new additions, while copies already held in Vaults, decks, and season pools stay and keep showing. A season's own base, additional, and legacy sets, and their included basic lands, stay usable; picking a new set and publishing refuse a set out of play. Moving a held set to a different role in a settings save (base to additional, or the reverse) counts as a new pick.
 - `run_scryfall_sync_job()` acquires that lock on a dedicated connection before requesting provider data, so multiple workers cannot download or mutate the same bulk sync concurrently. Manual conflicts return HTTP 409; scheduled conflicts are logged as skipped. Lock acquisition failures return a safe HTTP 503 for manual requests and never start provider work.
-- `add_daily_scryfall_sync_job()` provides the scheduler registration boundary; its local `max_instances=1` setting is only an optimization because PostgreSQL is the concurrency authority. App startup does not register it yet, so syncs run from the Admin portal.
+- Each run records the bulk file it read (`card_bulk_updated_at`, `card_bulk_download_uri`) in the run's `metadata_json`. A run whose bulk `updated_at` matches the last successful run's stops before fetching sets or downloading the file and is recorded as succeeded with zero upserts. Otherwise only new sets and cards, and stored ones whose data changed, are written, and the upserted counts count only those. A failed run's file never counts as read.
+- With `PSL_SCRYFALL_SYNC_MODE=worker`, app startup runs `run_scryfall_sync_loop()` as a background task: one sync right away, then one every 6 hours, until shutdown cancels it. A failed run is logged and the loop carries on; a run that finds the lock taken is logged as skipped. Each app process runs its own loop and the lock keeps their runs from overlapping. In `manual` mode, syncs run only from the Admin portal.
 
 ## Card Search API
 
@@ -394,7 +395,7 @@ Settings are read from environment variables with the `PSL_` prefix. In `local`,
 - `PSL_AUTH_RATE_LIMIT_KEY` - stable secret-manager value used to HMAC client keys consistently across workers; required in production-like environments.
 - `PSL_AUDIT_CORRELATION_KEY` - dedicated stable secret-manager value used to HMAC persisted audit IP/user-agent correlation values; required in production-like environments and kept separate from auth/session/token secrets.
 - `PSL_PROFILE_AVATAR_STORAGE_DIR` - avatar storage directory; the Dockerfile defaults it to `/app/data/avatars`, matching the Compose volume target.
-- `PSL_SCRYFALL_SYNC_MODE` - `manual` or reserved `worker` sync mode; beta defaults to `manual`.
+- `PSL_SCRYFALL_SYNC_MODE` - `manual` (default: syncs run only from the Admin Sync button) or `worker` (the app also syncs at startup and every 6 hours).
 - `PSL_EMAIL_PROVIDER` - `local` preview or `resend` delivery provider.
 - `PSL_EMAIL_FROM` - sender address for production-like delivery.
 - `PSL_EMAIL_REPLY_TO` - optional reply-to address passed to Resend.

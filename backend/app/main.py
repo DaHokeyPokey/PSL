@@ -1,7 +1,8 @@
 import asyncio
 import os
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -22,6 +23,7 @@ from app.core.errors import (
     request_id_from_request,
 )
 from app.db.session import get_sessionmaker
+from app.jobs.scryfall_sync import run_scryfall_sync_loop
 from app.modules.sandbox.middleware import SandboxClockMiddleware
 from app.modules.sandbox.routes import router as sandbox_router
 from app.modules.sandbox.services import sandbox_is_enabled
@@ -156,8 +158,26 @@ class _CacheControlStaticFiles(StaticFiles):
 def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
     settings = get_settings()
     is_local_environment = settings.environment.strip().casefold() in _LOCAL_ENVIRONMENTS
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        # Worker mode syncs Scryfall in the background; startup never waits for it (D-121).
+        sync_loop = (
+            asyncio.create_task(run_scryfall_sync_loop())
+            if settings.scryfall_sync_mode == "worker"
+            else None
+        )
+        try:
+            yield
+        finally:
+            if sync_loop is not None:
+                sync_loop.cancel()
+                with suppress(asyncio.CancelledError):
+                    await sync_loop
+
     app = FastAPI(
         title=settings.app_name,
+        lifespan=lifespan,
         debug=settings.debug,
         # The docs and schema are for local development only; elsewhere these paths fall through.
         docs_url="/docs" if is_local_environment else None,
