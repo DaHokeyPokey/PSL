@@ -293,11 +293,8 @@ export function SeasonPage() {
               : current
           );
         })
-        .catch((caught) => {
-          if (isMounted) {
-            setError(safeSeasonError(caught, "We could not refresh the upcoming schedule."));
-          }
-        });
+        // Keep the last loaded schedule; the next refresh tries again.
+        .catch(() => undefined);
     };
 
     const intervalId = window.setInterval(refreshSchedule, UPCOMING_SCHEDULE_REFRESH_MS);
