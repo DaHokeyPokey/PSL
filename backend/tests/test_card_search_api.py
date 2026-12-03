@@ -475,6 +475,26 @@ def test_card_search_rejects_unsupported_color_filter(
     assert response.json()["error"]["code"] == "validation_error"
 
 
+@pytest.mark.parametrize("mana_value", ["NaN", "nan", "sNaN", "Infinity", "-Infinity"])
+def test_card_search_rejects_non_finite_mana_value(
+    monkeypatch: pytest.MonkeyPatch,
+    mana_value: str,
+) -> None:
+    async def fake_search_cards(*_args: object, **_kwargs: object) -> CardSearchPage:
+        pytest.fail("Search service should not run for non-finite mana values.")
+
+    monkeypatch.setattr(card_services, "search_cards", fake_search_cards)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
+    client = TestClient(app)
+
+    response = client.get("/api/v1/cards/search", params={"mana_value": mana_value})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+    assert response.json()["error"]["message"] == "Request validation failed."
+
+
 def test_card_search_service_treats_colorless_as_empty_color_array() -> None:
     db = FakeSearchSession(values=[])
 

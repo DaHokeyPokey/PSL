@@ -86,7 +86,7 @@ def _normalize_mana_values(value: str | None) -> tuple[tuple[Decimal, ...], Deci
             mana_value = Decimal(normalized)
         except InvalidOperation as error:
             raise _validation_error() from error
-        if mana_value < 0 or mana_value > 30:
+        if not mana_value.is_finite() or mana_value < 0 or mana_value > 30:
             raise _validation_error()
         if mana_value not in exact_values:
             exact_values.append(mana_value)
