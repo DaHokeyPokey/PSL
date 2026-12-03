@@ -596,12 +596,12 @@ async def verify_email(
             raise AccountDisabledError()
 
         if is_invite_placeholder_username(user.username):
+            # No actor_user_id: an audit row naming the placeholder would block deleting the invite.
             await _write_auth_audit(
                 db,
                 action="auth.email_verification",
                 outcome=AuditOutcome.FAILED,
                 context=request_context,
-                actor_user_id=user.id,
                 resource_id=user.id,
                 metadata={"reason": "signup_invite_requires_registration"},
             )

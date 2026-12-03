@@ -1143,9 +1143,16 @@ def test_verify_email_rejects_invite_placeholder_account_token(
     async def fake_mark_used(*args: object, **kwargs: object) -> None:
         seen["marked_used"] = True
 
+    async def fake_audit(*args: object, **kwargs: object) -> None:
+        seen["audit_outcome"] = kwargs["outcome"]
+        # An audit row pointing at the placeholder would block deleting the invite.
+        seen["actor_user_id"] = kwargs.get("actor_user_id")
+        seen["resource_id"] = kwargs.get("resource_id")
+
     monkeypatch.setattr(auth_services, "find_active_account_action_token", fake_find_token)
     monkeypatch.setattr(auth_services, "_load_user_by_id", fake_load_user)
     monkeypatch.setattr(auth_services, "mark_account_action_token_used", fake_mark_used)
+    monkeypatch.setattr(auth_services, "_write_auth_audit", fake_audit)
 
     with pytest.raises(auth_services.InvalidAccountActionTokenError):
         asyncio.run(
@@ -1157,7 +1164,11 @@ def test_verify_email_rejects_invite_placeholder_account_token(
 
     assert user.status is UserStatus.PENDING_VERIFICATION
     assert user.email_verified_at is None
-    assert seen == {}
+    assert seen == {
+        "audit_outcome": AuditOutcome.FAILED,
+        "actor_user_id": None,
+        "resource_id": user.id,
+    }
 
 
 def test_verify_email_grants_member_role_and_returns_rbac_state(
