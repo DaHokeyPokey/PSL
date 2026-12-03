@@ -51,6 +51,15 @@ export interface CardPoolDetail {
   pagination: SearchPagination;
 }
 
+export interface CardPoolBreakdownRow {
+  userId: string;
+  common: number;
+  uncommon: number;
+  rare: number;
+  mythic: number;
+  total: number;
+}
+
 export interface LoadCardPoolRequest {
   seasonId: string;
   ownerUserId: string;
@@ -201,6 +210,26 @@ export async function loadCompleteCardPool(
   }
 
   return entries;
+}
+
+// Each pool's rarity counts, for the players whose pools the viewer may read (#424).
+export async function loadCardPoolBreakdown(seasonId: string): Promise<CardPoolBreakdownRow[]> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(readSeasonId(seasonId))}/card-pool/breakdown`
+  );
+  const body = requireRecord(response, "Invalid card pool breakdown response.");
+  return readArray(body, "players").map((value) => {
+    const player = requireRecord(value, "Invalid card pool breakdown response.");
+    const count = (field: string) => readNumber(player, field, "Invalid card pool breakdown response.");
+    return {
+      userId: readString(player, "user_id", "Invalid card pool breakdown response."),
+      common: count("common"),
+      uncommon: count("uncommon"),
+      rare: count("rare"),
+      mythic: count("mythic"),
+      total: count("total")
+    };
+  });
 }
 
 export async function updateCardPoolEntry({

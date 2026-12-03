@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
 from app.modules.cards.schemas import CardSetSummary, SearchPagination
 from app.modules.vault.services import (
+    CardPoolBreakdownRow,
     CardPoolEntryResult,
     CardPoolPage,
     WeeklyIntakeAllowance,
@@ -336,7 +337,28 @@ class CardPoolResponse(BaseModel):
         return cls(pool=CardPoolDetailResponse.from_page(page))
 
 
+class CardPoolBreakdownPlayerResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    user_id: uuid.UUID
+    common: int
+    uncommon: int
+    rare: int
+    mythic: int
+    total: int
+
+
+class CardPoolBreakdownEnvelope(BaseModel):
+    players: list[CardPoolBreakdownPlayerResponse]
+
+    @classmethod
+    def from_rows(cls, rows: list[CardPoolBreakdownRow]) -> Self:
+        return cls(players=[CardPoolBreakdownPlayerResponse.model_validate(row) for row in rows])
+
+
 __all__ = [
+    "CardPoolBreakdownEnvelope",
+    "CardPoolBreakdownPlayerResponse",
     "CardPoolCardSummary",
     "CardPoolDetailResponse",
     "CardPoolEntryEnvelope",

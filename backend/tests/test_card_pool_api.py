@@ -3066,6 +3066,228 @@ def test_list_card_pool_requires_participant_or_admin_viewer() -> None:
         )
 
 
+def _breakdown_world() -> SimpleNamespace:
+    """A pool world beside a removed player, an outsider and an Admin who is no participant."""
+    primary_set = _set_record(code="tst", name="Test Set")
+    additional_set = _set_record(code="add", name="Additional Set")
+    other_set = _set_record(code="oth", name="Other Set")
+
+    def card(set_record: ScryfallSet, number: int, rarity: str | None) -> CardPrinting:
+        # The SQLite test tables store Numeric as TEXT, which cannot read a Decimal back.
+        return _card_record(set_record.id, collector_number=str(number), rarity=rarity, cmc=None)
+
+    cards = SimpleNamespace(
+        common=card(primary_set, 1, "common"),
+        uncommon=card(additional_set, 2, "uncommon"),
+        rare=card(primary_set, 3, "rare"),
+        mythic=card(primary_set, 4, "mythic"),
+        mythic_rare=card(primary_set, 5, "Mythic Rare"),
+        special=card(primary_set, 6, "special"),
+        unrated=card(primary_set, 7, None),
+        other_set_rare=card(other_set, 8, "rare"),
+    )
+    world = _pool_world(
+        primary_set,
+        additional_sets=(additional_set,),
+        other_sets=(other_set,),
+        cards=(*vars(cards).values(), _basic_land(primary_set, "Plains", "287")),
+    )
+    world.removed = _user(username="removed", email="removed@example.com")
+    world.outsider = _user(username="outsider", email="outsider@example.com")
+    world.admin = _user(username="admin", email="admin@example.com")
+    _store(world, world.removed, world.outsider, world.admin)
+    removed_participant = _participant(season_id=world.season.id, user_id=world.removed.id)
+    removed_participant.status = SeasonParticipantStatus.REMOVED
+
+    def entry(
+        user: User,
+        card: CardPrinting,
+        quantity: int,
+        finish: CardFinish = CardFinish.NONFOIL,
+    ) -> SeasonCardPoolEntry:
+        return _pool_entry(
+            season_id=world.season.id,
+            user_id=user.id,
+            card_printing_id=card.id,
+            finish=finish,
+            quantity=quantity,
+        )
+
+    _store(
+        world,
+        removed_participant,
+        entry(world.owner, cards.common, 2),
+        entry(world.owner, cards.common, 1, CardFinish.FOIL),
+        entry(world.owner, cards.uncommon, 3),
+        entry(world.owner, cards.rare, 1),
+        entry(world.owner, cards.mythic, 1),
+        entry(world.owner, cards.mythic_rare, 2),
+        entry(world.owner, cards.special, 1),
+        entry(world.owner, cards.unrated, 1),
+        # Outside the season's sets, so the card-pool read leaves it out too.
+        entry(world.owner, cards.other_set_rare, 5),
+        entry(world.removed, cards.common, 4),
+    )
+    return world
+
+
+def _read_breakdown(
+    world: SimpleNamespace,
+    *,
+    actor: User,
+    roles: tuple[GlobalRole, ...] = (),
+    season_id: uuid.UUID | None = None,
+) -> dict[uuid.UUID, dict[str, int]]:
+    rows = asyncio.run(
+        card_pool_services.list_card_pool_breakdown(
+            world.db,
+            season_id=season_id or world.season.id,
+            actor_user_id=actor.id,
+            actor_global_roles=roles,
+        )
+    )
+    return {
+        row.user_id: {
+            "common": row.common,
+            "uncommon": row.uncommon,
+            "rare": row.rare,
+            "mythic": row.mythic,
+            "total": row.total,
+        }
+        for row in rows
+    }
+
+
+def test_card_pool_breakdown_counts_each_rarity_per_player() -> None:
+    world = _breakdown_world()
+
+    breakdown = _read_breakdown(world, actor=world.viewer)
+
+    # The included basic land and the other set's card are not counted; special and unrated
+    # cards count only in the total, as the Season page counted them (#424).
+    assert breakdown == {
+        world.owner.id: {"common": 3, "uncommon": 3, "rare": 1, "mythic": 3, "total": 12},
+        world.viewer.id: {"common": 0, "uncommon": 0, "rare": 0, "mythic": 0, "total": 0},
+    }
+    # Reading never writes.
+    assert world.db.added == []
+    assert world.db.commit_count == 0
+
+
+@pytest.mark.parametrize(
+    ("viewer_name", "roles", "readable_names"),
+    [
+        ("viewer", (), {"owner", "viewer"}),
+        ("admin", (GlobalRole.ADMIN,), {"owner", "viewer"}),
+        ("outsider", (), set()),
+        ("removed", (), set()),
+    ],
+)
+def test_card_pool_breakdown_lists_exactly_the_pools_the_card_pool_read_allows(
+    viewer_name: str,
+    roles: tuple[GlobalRole, ...],
+    readable_names: set[str],
+) -> None:
+    world = _breakdown_world()
+    viewer = getattr(world, viewer_name)
+    players = {
+        name: getattr(world, name).id
+        for name in ("owner", "viewer", "removed", "outsider", "admin")
+    }
+    readable_through_card_pool_read: set[str] = set()
+    for name, owner_id in players.items():
+        try:
+            asyncio.run(
+                list_card_pool(
+                    world.db,
+                    season_id=world.season.id,
+                    owner_user_id=owner_id,
+                    actor_user_id=viewer.id,
+                    actor_global_roles=roles,
+                    limit=100,
+                    offset=0,
+                )
+            )
+        except CardPoolNotFoundError:
+            continue
+        readable_through_card_pool_read.add(name)
+    assert readable_through_card_pool_read == readable_names
+
+    if not readable_names:
+        # The card-pool read refuses this viewer for the whole season; so does the breakdown.
+        with pytest.raises(CardPoolNotFoundError):
+            _read_breakdown(world, actor=viewer, roles=roles)
+        return
+    breakdown = _read_breakdown(world, actor=viewer, roles=roles)
+    assert set(breakdown) == {players[name] for name in readable_names}
+
+
+def test_card_pool_breakdown_refuses_an_unknown_season_like_the_card_pool_read() -> None:
+    world = _breakdown_world()
+
+    with pytest.raises(CardPoolNotFoundError):
+        _read_breakdown(world, actor=world.viewer, season_id=uuid.uuid4())
+
+
+def test_card_pool_breakdown_route_returns_each_players_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = _user()
+    season_id = uuid.uuid4()
+    owner_id = uuid.uuid4()
+
+    async def fake_list_card_pool_breakdown(*args: object, **kwargs: object) -> list[Any]:
+        assert args == (fake_db,)
+        assert kwargs == {
+            "season_id": season_id,
+            "actor_user_id": actor.id,
+            "actor_global_roles": (),
+        }
+        return [
+            card_pool_services.CardPoolBreakdownRow(
+                user_id=owner_id, common=3, uncommon=2, rare=1, mythic=1, total=8
+            )
+        ]
+
+    monkeypatch.setattr(
+        card_pool_services, "list_card_pool_breakdown", fake_list_card_pool_breakdown
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(user=actor)
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/seasons/{season_id}/card-pool/breakdown")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "players": [
+            {
+                "user_id": str(owner_id),
+                "common": 3,
+                "uncommon": 2,
+                "rare": 1,
+                "mythic": 1,
+                "total": 8,
+            }
+        ]
+    }
+
+
+def test_card_pool_breakdown_route_needs_the_card_pool_read_permission() -> None:
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    # season_vault.write would also grant the read.
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("results.write",)
+    )
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/seasons/{uuid.uuid4()}/card-pool/breakdown")
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "permission_required"
+
+
 def test_weekly_submission_adds_a_second_finish_of_a_picked_card_as_its_own_pick() -> None:
     # Picks are per printing and finish (#334): a foil pick of a card already picked non-foil
     # adds its own pick and pool row, leaves the non-foil one alone, and both count.

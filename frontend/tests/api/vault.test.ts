@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   changeCardPoolFinish,
   loadCardPool,
+  loadCardPoolBreakdown,
   loadWeeklySubmission,
   recordWeeklyIntake,
   updateCardPoolEntry,
@@ -155,6 +156,23 @@ describe("card pool API", () => {
       }
     });
     expect(pool.items[0]?.includedBasicLand).toBe(false);
+  });
+
+  it("loads every readable pool's rarity counts in one season request", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        players: [{ user_id: "user-1", common: 3, uncommon: 2, rare: 1, mythic: 1, total: 8 }]
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const breakdown = await loadCardPoolBreakdown("season-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/card-pool/breakdown",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(breakdown).toEqual([{ userId: "user-1", common: 3, uncommon: 2, rare: 1, mythic: 1, total: 8 }]);
   });
 
   it("marks the season basic lands every pool includes", async () => {
