@@ -978,6 +978,25 @@ async def list_admin_audit_logs(
     )
 
 
+# Failed audit rows a user's own mistake causes, by action and reason (#422, AID-320): a wrong
+# password, a bad, expired or used link, a weak password, an invite for a registered email.
+# Admin health counts only failures that mean the system misbehaved; anything else still counts.
+_USER_MISTAKE_FAILURES: tuple[tuple[str, str], ...] = (
+    ("auth.password_change", "invalid_credentials"),
+    ("auth.password_change", "policy_failed"),
+    ("auth.password_reset", "invalid_or_expired"),
+    ("auth.password_reset", "signup_invite_requires_registration"),
+    ("auth.password_reset", "policy_failed"),
+    ("auth.register", "invalid_or_expired_invite"),
+    ("auth.register", "invalid_invite_user"),
+    ("auth.register", "policy_failed"),
+    ("auth.register", "duplicate_credentials"),
+    ("auth.email_verification", "invalid_or_expired"),
+    ("auth.email_verification", "signup_invite_requires_registration"),
+    ("admin.account_invite", "existing_verified_account"),
+)
+
+
 async def load_admin_health(db: AdminReadDbSession) -> AdminHealthView:
     last_checked_at = utc_now()
     try:
@@ -999,6 +1018,7 @@ async def load_admin_health(db: AdminReadDbSession) -> AdminHealthView:
         db,
         outcome=AuditOutcome.FAILED,
         excluded_actions=("auth.login",),
+        excluded_action_reasons=_USER_MISTAKE_FAILURES,
         window_start=window_start,
     )
     warning_count = await _count_recent_audit_outcomes(
@@ -1025,6 +1045,7 @@ async def _count_recent_audit_outcomes(
     *,
     outcome: AuditOutcome,
     excluded_actions: tuple[str, ...] = (),
+    excluded_action_reasons: tuple[tuple[str, str], ...] = (),
     window_start: datetime,
 ) -> int:
     statement = select(func.count(AuditLog.id)).where(
@@ -1033,6 +1054,17 @@ async def _count_recent_audit_outcomes(
     )
     if excluded_actions:
         statement = statement.where(AuditLog.action.not_in(excluded_actions))
+    if excluded_action_reasons:
+        # Coalesced, so a row with no reason is compared, not dropped as NULL.
+        reason = func.coalesce(AuditLog.metadata_json["reason"].as_string(), "")
+        statement = statement.where(
+            ~or_(
+                *(
+                    and_(AuditLog.action == action, reason == excluded_reason)
+                    for action, excluded_reason in excluded_action_reasons
+                )
+            )
+        )
     result = await db.execute(statement)
     return int(result.scalar_one())
 

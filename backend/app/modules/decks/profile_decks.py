@@ -187,6 +187,11 @@ def _validate_minimum_legal_card_count(value: int) -> None:
             code="invalid_minimum_legal_card_count",
             message="Minimum legal card count must be at least 1.",
         )
+    if value > limits.MAX_DECK_CARDS:
+        raise ProfileDeckValidationError(
+            code="invalid_minimum_legal_card_count",
+            message=f"Minimum legal card count must be {limits.MAX_DECK_CARDS:,} or fewer.",
+        )
 
 
 def _copy_name(base_name: str, existing_names: set[str], *, suffix: str) -> str:

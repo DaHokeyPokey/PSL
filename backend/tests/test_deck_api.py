@@ -22,6 +22,7 @@ from app.modules.decks.services import (
     ProfileDeckResult,
     ProfileDeckSaveCard,
 )
+from app.modules.imports import limits
 from app.modules.users.models import User, UserStatus
 
 
@@ -243,6 +244,51 @@ def test_create_profile_deck_route_uses_current_user(monkeypatch: pytest.MonkeyP
         "created_at": "2026-06-04T12:00:00Z",
         "updated_at": "2026-06-04T12:00:00Z",
     }
+
+
+@pytest.mark.parametrize("minimum", [limits.MAX_DECK_CARDS + 1, 3_000_000_000])
+def test_create_profile_deck_route_rejects_a_minimum_over_the_deck_card_limit(
+    monkeypatch: pytest.MonkeyPatch, minimum: int
+) -> None:
+    # 3,000,000,000 overflowed the INTEGER column and returned 500 (#422).
+    async def fake_create_profile_deck(*args: object, **kwargs: object) -> ProfileDeckResult:
+        raise AssertionError("An invalid minimum must not reach the service.")
+
+    monkeypatch.setattr(deck_services, "create_profile_deck", fake_create_profile_deck)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: make_context()
+
+    response = TestClient(app).post(
+        "/api/v1/profile/me/decks",
+        json={"name": "Too Big", "minimum_legal_card_count": minimum},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+def test_create_profile_deck_route_accepts_a_minimum_of_the_deck_card_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+    deck = make_deck(user_id=user.id, minimum_legal_card_count=limits.MAX_DECK_CARDS)
+    seen: dict[str, object] = {}
+
+    async def fake_create_profile_deck(*args: object, **kwargs: object) -> ProfileDeckResult:
+        seen.update(kwargs)
+        return make_result(deck)
+
+    monkeypatch.setattr(deck_services, "create_profile_deck", fake_create_profile_deck)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+
+    response = TestClient(app).post(
+        "/api/v1/profile/me/decks",
+        json={"name": "Starter Deck", "minimum_legal_card_count": limits.MAX_DECK_CARDS},
+    )
+
+    assert response.status_code == 201
+    assert seen["minimum_legal_card_count"] == limits.MAX_DECK_CARDS
 
 
 def test_get_profile_deck_route_uses_current_user(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -316,6 +316,15 @@ def test_email_sender_dependency_uses_local_preview_by_default() -> None:
     assert isinstance(sender, LocalEmailPreviewSender)
 
 
+@pytest.mark.parametrize("environment", ["local ", " LOCAL"])
+def test_an_environment_name_with_spaces_or_capitals_is_still_local(environment: str) -> None:
+    # Every other environment check strips and casefolds the name (#422).
+    settings = Settings(environment=environment)
+
+    assert isinstance(get_email_sender(settings), LocalEmailPreviewSender)
+    assert auth_dependencies.session_cookie_is_secure(settings) is False
+
+
 def test_email_sender_dependency_uses_resend_when_configured_for_production() -> None:
     sender = get_email_sender(
         Settings(

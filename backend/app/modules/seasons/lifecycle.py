@@ -52,6 +52,7 @@ from app.modules.vault.models import (
 from app.modules.vault.profile_vault import _lock_profile_vault_entries
 from app.modules.vault.services import (
     _sync_profile_vault_floor,
+    _weekly_intake_allowance_for_owner,
     move_ended_season_cards_to_profile_vaults,
 )
 
@@ -1435,14 +1436,33 @@ async def get_catch_up_status(
     }
 
     missing_weekly_adds: list[SeasonCatchUpMissingWeeklyAdd] = []
+    timestamp = utc_now()
     for participant, user in participant_rows:
-        missing_weeks = tuple(week for week in past_weeks if (user.id, week) not in saved_weeks)
-        if missing_weeks and _participant_counts_as_member(season, participant):
+        if not _participant_counts_as_member(season, participant):
+            continue
+        # A week with no allowance left (no pack earned, or the pool is full) cannot be
+        # saved, so it is not missing (#422).
+        # shortcut: up to four queries per unsaved week and player, batch them if that grows.
+        missing_weeks = [
+            week
+            for week in past_weeks
+            if (user.id, week) not in saved_weeks
+            and (
+                await _weekly_intake_allowance_for_owner(
+                    db,
+                    season=season,
+                    owner_user_id=user.id,
+                    week_number=week,
+                    timestamp=timestamp,
+                )
+            ).eligible
+        ]
+        if missing_weeks:
             missing_weekly_adds.append(
                 SeasonCatchUpMissingWeeklyAdd(
                     user_id=user.id,
                     display_name=_user_name(user.display_name, user.username),
-                    week_numbers=missing_weeks,
+                    week_numbers=tuple(missing_weeks),
                 )
             )
     return SeasonCatchUpResult(

@@ -388,7 +388,8 @@ def test_a_deck_of_exactly_the_card_limit_is_committed(
     monkeypatch.setattr(limits, "MAX_DECK_CARDS", 5)
     opt, bolt = decks.printings["opt"], decks.printings["bolt"]
 
-    response = _commit(_row(opt, 3), _row(bolt, 2))
+    # The deck minimum is bounded by the same limit (#422).
+    response = _commit(_row(opt, 3), _row(bolt, 2), minimum_legal_card_count=5)
 
     assert response.status_code == 201, response.text
     deck = response.json()["deck"]
@@ -413,6 +414,28 @@ def test_a_deck_over_the_card_limit_rejects_the_whole_import(
         f"The deck must have 5 cards or fewer. {NO_CHANGES}"
     )
     assert decks.session.scalars(select(SeasonDeck)).all() == []
+
+
+@pytest.mark.parametrize("minimum", [limits.MAX_DECK_CARDS + 1, 3_000_000_000])
+def test_a_minimum_over_the_deck_card_limit_rejects_the_import(decks: Decks, minimum: int) -> None:
+    # 3,000,000,000 overflowed the INTEGER column and returned 500 (#422).
+    before = _state(decks.session)
+
+    response = _commit(_row(decks.printings["opt"], 1), minimum_legal_card_count=minimum)
+
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "validation_error"
+    assert _state(decks.session) == before
+    assert _audits(decks.session) == []
+
+
+def test_a_minimum_of_the_deck_card_limit_is_committed(decks: Decks) -> None:
+    response = _commit(
+        _row(decks.printings["opt"], 1), minimum_legal_card_count=limits.MAX_DECK_CARDS
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["deck"]["minimum_legal_card_count"] == limits.MAX_DECK_CARDS
 
 
 @pytest.mark.parametrize("printing", ["unknown", "not_allowed", "hidden_set"])

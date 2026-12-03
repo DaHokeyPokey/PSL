@@ -6939,9 +6939,10 @@ def test_a_catch_up_season_takes_past_weekly_adds_lists_whats_missing_and_finish
         assert [(item.match_id, item.round_number) for item in status.missing_results] == [
             (world.match_ids[3], 3),
         ]
+        # Week 2 is not missing: round 1 has no result row, so it earned no pack (#422).
         assert {item.user_id: item.week_numbers for item in status.missing_weekly_adds} == {
-            world.one_id: (2, 3),
-            world.two_id: (1, 2, 3),
+            world.one_id: (3,),
+            world.two_id: (1, 3),
         }
 
         async with sessionmaker() as session:

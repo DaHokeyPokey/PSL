@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -1556,7 +1557,13 @@ def _user(username: str, display_name: str | None = None) -> User:
     )
 
 
-def test_catch_up_status_lists_past_matches_without_results_and_missing_weekly_adds() -> None:
+def test_catch_up_status_lists_past_matches_without_results_and_missing_weekly_adds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_allowance(*args: object, **kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(eligible=True)
+
+    monkeypatch.setattr(season_lifecycle, "_weekly_intake_allowance_for_owner", fake_allowance)
     # Three weeks ago and a day: weeks 1 to 3 have ended and week 4 is current.
     season = _catch_up_season(include_commissioner_as_member=False)
     assert season.season_start_date is not None
@@ -1599,3 +1606,54 @@ def test_catch_up_status_lists_past_matches_without_results_and_missing_weekly_a
         (item.user_id, item.display_name, item.week_numbers) for item in status.missing_weekly_adds
     ] == [(bo.id, "bo", (1, 3))]
     assert db.commit_count == 0
+
+
+def test_catch_up_status_leaves_out_weeks_with_nothing_to_add(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A week with no allowance left (no pack earned, or the pool is full) cannot be saved (#422).
+    season = _catch_up_season(include_commissioner_as_member=False)
+    assert season.season_start_date is not None
+    season.season_start_date -= timedelta(days=1)
+    commissioner = _participant(season.id, season.created_by_user_id)
+    ana, bo = _user("ana", "Ana"), _user("bo")
+    nothing_to_add = {(ana.id, 2), (bo.id, 1), (bo.id, 2), (bo.id, 3)}
+    checked: list[tuple[uuid.UUID, int]] = []
+
+    async def fake_allowance(
+        *args: object, owner_user_id: uuid.UUID, week_number: int, **kwargs: object
+    ) -> SimpleNamespace:
+        checked.append((owner_user_id, week_number))
+        return SimpleNamespace(eligible=(owner_user_id, week_number) not in nothing_to_add)
+
+    monkeypatch.setattr(season_lifecycle, "_weekly_intake_allowance_for_owner", fake_allowance)
+    db = LenientSeasonSession(
+        execute_results=[
+            [season],
+            [commissioner],
+            [],
+            [
+                (commissioner, _user("commish")),
+                (_member(season.id, ana.id), ana),
+                (_member(season.id, bo.id), bo),
+            ],
+            # Saved Weekly Adds: Ana entered week 1.
+            [(ana.id, 1)],
+        ]
+    )
+
+    status = asyncio.run(
+        season_services.get_catch_up_status(
+            db,
+            season_id=season.id,
+            actor_user_id=season.created_by_user_id,
+            actor_is_admin=False,
+        )
+    )
+
+    # Ana can still add week 3; Bo has nothing to add in any past week.
+    assert [(item.user_id, item.week_numbers) for item in status.missing_weekly_adds] == [
+        (ana.id, (3,))
+    ]
+    # Only unsaved weeks of playing members are checked.
+    assert checked == [(ana.id, 2), (ana.id, 3), (bo.id, 1), (bo.id, 2), (bo.id, 3)]
