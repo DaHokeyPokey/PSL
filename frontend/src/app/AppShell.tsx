@@ -188,7 +188,8 @@ export function AppShell() {
     const isOpening = !isUserMenuOpen;
     setIsUserMenuOpen(isOpening);
 
-    if (isOpening && session.status === "authenticated" && menuProfile === null) {
+    // Every open loads the profile again, so a season joined or a picture changed since shows.
+    if (isOpening && session.status === "authenticated") {
       try {
         const profile = await loadProfile();
         setMenuProfile({
@@ -196,7 +197,7 @@ export function AppShell() {
           currentSeason: profile.currentSeason
         });
       } catch {
-        setMenuProfile(null);
+        // Keep the last loaded profile; a failed first load leaves the menu without one.
       }
     }
   }

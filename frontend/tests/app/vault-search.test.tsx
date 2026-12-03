@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import {
@@ -36,6 +36,43 @@ function cardSearchRequests(fetchMock: ReturnType<typeof vaultRouteFetch>): URL[
   return fetchMock.mock.calls
     .map(([input]) => requestUrl(input))
     .filter((url) => url.pathname.endsWith("/cards/search"));
+}
+
+// Holds every Card Search after the first, so a test can answer them in any order.
+function holdLaterCardSearches(): Array<() => void> {
+  const routeFetch = vaultRouteFetch();
+  const releases: Array<() => void> = [];
+  let searches = 0;
+  globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    if (requestUrl(input).pathname.endsWith("/cards/search") && ++searches > 1) {
+      return new Promise<Response>((resolve) => {
+        releases.push(() => resolve(routeFetch(input, init)));
+      });
+    }
+    return routeFetch(input, init);
+  }) as unknown as typeof fetch;
+  return releases;
+}
+
+async function answerCardSearch(release: (() => void) | undefined) {
+  await act(async () => {
+    release?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+// Searches, then asks for page 2 and page 3 before either answers.
+async function requestSearchPagesTwoAndThree(user: ReturnType<typeof userEvent.setup>) {
+  renderVaultRoute();
+  await screen.findByRole("group", { name: "Workspace panes" });
+  await openSourceFromHome(user, "Card Search");
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  await waitFor(() => {
+    expect(screen.getByText("1-25 out of 305 cards")).toBeTruthy();
+  });
+  const pageSelect = screen.getByLabelText("Vault source page");
+  await user.selectOptions(pageSelect, "2");
+  await user.selectOptions(pageSelect, "3");
 }
 
 describe("Vault search and filters", () => {
@@ -352,6 +389,59 @@ describe("Vault search and filters", () => {
       expect(screen.getByText("1-200 out of 305 cards")).toBeTruthy();
     });
     expect(within(searchPanel).getAllByRole("img")[0].getAttribute("alt")).toBe("Serra Angel");
+  });
+
+  it("keeps searching until the latest Card Search page answers", async () => {
+    const heldSearches = holdLaterCardSearches();
+    const user = userEvent.setup();
+    await requestSearchPagesTwoAndThree(user);
+    await waitFor(() => expect(heldSearches).toHaveLength(2));
+
+    // Page 2 answers first; page 3 is still out.
+    await answerCardSearch(heldSearches[0]);
+    expect(screen.getByRole("button", { name: "Searching" })).toBeTruthy();
+    expect(screen.getByText("1-25 out of 305 cards")).toBeTruthy();
+
+    await answerCardSearch(heldSearches[1]);
+    expect(await screen.findByText("51-75 out of 305 cards")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Search" })).toBeTruthy();
+  });
+
+  it("shows the latest Card Search page when an older page answers last", async () => {
+    const heldSearches = holdLaterCardSearches();
+    const user = userEvent.setup();
+    await requestSearchPagesTwoAndThree(user);
+    await waitFor(() => expect(heldSearches).toHaveLength(2));
+
+    await answerCardSearch(heldSearches[1]);
+    expect(await screen.findByText("51-75 out of 305 cards")).toBeTruthy();
+    await answerCardSearch(heldSearches[0]);
+
+    expect(screen.getByText("51-75 out of 305 cards")).toBeTruthy();
+    expect(screen.queryByText("26-50 out of 305 cards")).toBeNull();
+  });
+
+  it("keeps Card Search cleared when a search still running at Reset answers", async () => {
+    const heldSearches = holdLaterCardSearches();
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    await user.type(screen.getByLabelText("Card search"), "Serra");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(await within(searchPanel).findByRole("img", { name: "Serra Angel" })).toBeTruthy();
+
+    // The next search is still out when the player presses Reset.
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(heldSearches).toHaveLength(1));
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    expect(within(searchPanel).getByText("Search to show cards.")).toBeTruthy();
+
+    await answerCardSearch(heldSearches[0]);
+
+    expect(within(searchPanel).getByText("Search to show cards.")).toBeTruthy();
+    expect(within(searchPanel).queryByRole("img", { name: "Serra Angel" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Search" })).toBeTruthy();
   });
 
   it("lets players flip transform cards and open styled card details from Vault Search", async () => {

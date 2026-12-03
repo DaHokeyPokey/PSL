@@ -1248,6 +1248,75 @@ describe("AppShell", () => {
     });
   });
 
+  it("loads the menu's profile again on each open, so a season joined since shows", async () => {
+    let menuSeason: Record<string, unknown> = { state: "none", season_id: null, season_name: null };
+    let avatarUrl = "/avatars/first.png";
+    const baseFetch = createProfileRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === "/api/v1/profile/me" && (init?.method ?? "GET") === "GET"
+        ? profileResponse({ avatarUrl, currentSeason: menuSeason })
+        : baseFetch(input, init)
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+    await screen.findByRole("heading", { name: "planeswalker" });
+    const userMenuButton = screen.getByRole("button", { name: "Open user menu" });
+    await user.click(userMenuButton);
+    await waitFor(() => {
+      expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/first.png");
+    });
+    expect(screen.getByRole("menuitem", { name: "Season / Playoffs" })).toHaveProperty("disabled", true);
+
+    // The player accepts a season invite and changes their picture, then opens the menu again.
+    menuSeason = { state: "current", season_id: "season-2", season_name: "Friday Sealed" };
+    avatarUrl = "/avatars/second.png";
+    await user.click(userMenuButton);
+    await user.click(userMenuButton);
+
+    await waitFor(() => {
+      expect(screen.getByRole("menuitem", { name: "Season / Playoffs" })).toHaveProperty("disabled", false);
+    });
+    expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/second.png");
+  });
+
+  it("keeps the menu's last loaded profile when a later reload fails", async () => {
+    let failProfileLoads = false;
+    let profileLoads = 0;
+    const baseFetch = createProfileRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/v1/profile/me" && (init?.method ?? "GET") === "GET") {
+        profileLoads += 1;
+        return failProfileLoads
+          ? jsonResponse({ detail: "Bad Gateway" }, { status: 502 })
+          : profileResponse({ avatarUrl: "/avatars/first.png" });
+      }
+      return baseFetch(input, init);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+    await screen.findByRole("heading", { name: "planeswalker" });
+    const userMenuButton = screen.getByRole("button", { name: "Open user menu" });
+    await user.click(userMenuButton);
+    await waitFor(() => {
+      expect(screen.getByRole("menuitem", { name: "Season / Playoffs" })).toHaveProperty("disabled", false);
+    });
+
+    // The next open's profile request fails.
+    failProfileLoads = true;
+    const loadsBeforeReopen = profileLoads;
+    await user.click(userMenuButton);
+    await user.click(userMenuButton);
+    await waitFor(() => expect(profileLoads).toBe(loadsBeforeReopen + 1));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(screen.getByRole("menuitem", { name: "Season / Playoffs" })).toHaveProperty("disabled", false);
+    expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/first.png");
+  });
+
   it("self-hosts the display fonts and uses one dark-first design foundation", () => {
     expect(appStyles).toContain("@font-face");
     expect(appStyles).toContain('@import "../assets/mana-font/css/mana.css";');
@@ -1364,5 +1433,28 @@ describe("AppShell", () => {
       expect(screen.getByText("We could not load your session. Please try again.")).toBeTruthy();
     });
     expect(screen.queryByText(/database host/i)).toBeNull();
+  });
+
+  it("loads the session again from Try again after a session error", async () => {
+    let sessionLoads = 0;
+    const baseFetch = createProfileRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/v1/auth/me") {
+        sessionLoads += 1;
+        if (sessionLoads === 1) {
+          return jsonResponse({ detail: "Bad Gateway" }, { status: 502 });
+        }
+      }
+      return baseFetch(input, init);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+    expect(await screen.findByText("We could not load your session. Please try again.")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByRole("heading", { name: "planeswalker" })).toBeTruthy();
+    expect(sessionLoads).toBe(2);
   });
 });
