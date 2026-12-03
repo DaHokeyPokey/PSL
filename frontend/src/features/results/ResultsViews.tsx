@@ -8,7 +8,7 @@ import {
   ShieldCheck,
   XCircle
 } from "lucide-react";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 
 import { searchCards } from "../../api/cards";
 import { ApiClientError } from "../../api/client";
@@ -669,12 +669,18 @@ function SubmissionList({
 }) {
   const [inspectedCard, setInspectedCard] = useState<VaultCardSummary | null>(null);
   const [cardError, setCardError] = useState<string | null>(null);
+  // A later click or closing the pop-up makes an unanswered card lookup stale.
+  const latestCardLookup = useRef(0);
 
   // The deck snapshot keeps only each printing's name and number; the card search has the printed card.
   async function inspectCard(card: SubmittedDeckCard) {
+    const lookup = ++latestCardLookup.current;
     setCardError(null);
     try {
       const { items } = await searchCards({ limit: 200, query: card.cardName, setCodes: [card.setCode] });
+      if (lookup !== latestCardLookup.current) {
+        return;
+      }
       const printing = items.find((item) => item.id === card.cardPrintingId);
       if (printing) {
         setInspectedCard(vaultCardFromSearchItem(printing));
@@ -682,8 +688,15 @@ function SubmissionList({
         setCardError("We could not load this card.");
       }
     } catch {
-      setCardError("We could not load this card.");
+      if (lookup === latestCardLookup.current) {
+        setCardError("We could not load this card.");
+      }
     }
+  }
+
+  function closeCard() {
+    latestCardLookup.current += 1;
+    setInspectedCard(null);
   }
 
   return (
@@ -708,7 +721,7 @@ function SubmissionList({
           ) : null}
         </article>
       ))}
-      {inspectedCard ? <VaultCardInspector card={inspectedCard} onClose={() => setInspectedCard(null)} /> : null}
+      {inspectedCard ? <VaultCardInspector card={inspectedCard} onClose={closeCard} /> : null}
     </div>
   );
 }

@@ -3756,19 +3756,19 @@ describe("match page decks played", () => {
     deckCard("printing-island-2", "Island", "266")
   ]);
 
-  function cardSearchResponse(): unknown {
+  function cardSearchResponse(id = "printing-bolt", name = "Lightning Bolt", collectorNumber = "141"): unknown {
     return {
       items: [
         {
-          id: "printing-bolt",
-          name: "Lightning Bolt",
+          id,
+          name,
           set: { id: "set-clu", code: "clu", name: "Ravnica: Clue Edition", released_at: "2024-02-23" },
-          collector_number: "141",
+          collector_number: collectorNumber,
           rarity: "uncommon",
           mana_cost: "{R}",
           cmc: "1",
           type_line: "Instant",
-          oracle_text: "Lightning Bolt deals 3 damage to any target.",
+          oracle_text: `${name} deals 3 damage to any target.`,
           power: null,
           toughness: null,
           colors: ["R"],
@@ -3786,21 +3786,23 @@ describe("match page decks played", () => {
   function renderMatchPage(
     result: unknown,
     {
+      cardSearch,
       matchStatus = "completed",
       path = "/seasons/season-1/matches/match-1",
       role = "member"
     }: {
+      cardSearch?: (url: string) => Promise<Response>;
       matchStatus?: "cancelled" | "completed" | "forfeit" | "scheduled";
       path?: string;
       role?: "commissioner" | "member";
     } = {}
   ) {
-    const responseFor = (url: string): Response => {
+    const responseFor = (url: string): Response | Promise<Response> => {
       if (url.includes("/matches/match-1/result")) {
         return jsonResponse(result);
       }
       if (url.includes("/cards/search")) {
-        return jsonResponse(cardSearchResponse());
+        return cardSearch ? cardSearch(url) : jsonResponse(cardSearchResponse());
       }
       if (url.includes("/decks/")) {
         return jsonResponse(seasonDecksEnvelope());
@@ -3873,6 +3875,45 @@ describe("match page decks played", () => {
     await user.click(within(cardDialog).getByRole("button", { name: "Close card details" }));
     expect(screen.queryByRole("dialog", { name: "Lightning Bolt details" })).toBeNull();
     expect(document.activeElement).toBe(cardButton);
+  });
+
+  // Card searches answer only when the test says, keyed by the card name searched.
+  async function clickBoltThenShock(user: ReturnType<typeof userEvent.setup>) {
+    const answers = new Map<string, (response: Response) => void>();
+    renderMatchPage(matchResultEnvelope("confirmed", [burnDeck, controlDeck]), {
+      cardSearch: (url) =>
+        new Promise((resolve) => answers.set(new URL(url, "http://localhost").searchParams.get("q") ?? "", resolve))
+    });
+    const own = await submissionCard("Your submitted result");
+    await user.click(within(own).getByRole("button", { name: "2 × Lightning Bolt" }));
+    await user.click(within(own).getByRole("button", { name: "1 × Shock" }));
+    await waitFor(() => expect(answers.size).toBe(2));
+    const answer = async (name: string, response: unknown) => {
+      await act(async () => answers.get(name)?.(jsonResponse(response)));
+    };
+    await answer("Shock", cardSearchResponse("printing-shock", "Shock", "9"));
+    expect(await screen.findByRole("dialog", { name: "Shock details" })).toBeTruthy();
+    return () => answer("Lightning Bolt", cardSearchResponse());
+  }
+
+  it("keeps the latest clicked card when an earlier card's lookup answers later", async () => {
+    const user = userEvent.setup();
+    const answerBolt = await clickBoltThenShock(user);
+
+    await answerBolt();
+    expect(screen.getByRole("dialog", { name: "Shock details" })).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Lightning Bolt details" })).toBeNull();
+  });
+
+  it("opens no pop-up for an earlier card's lookup that answers after the pop-up closed", async () => {
+    const user = userEvent.setup();
+    const answerBolt = await clickBoltThenShock(user);
+
+    await user.click(within(screen.getByRole("dialog", { name: "Shock details" })).getByRole("button", {
+      name: "Close card details"
+    }));
+    await answerBolt();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("shows a player only their own deck on a pending result", async () => {

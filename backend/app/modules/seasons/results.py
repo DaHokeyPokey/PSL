@@ -108,6 +108,16 @@ def _is_admin(global_roles: tuple[GlobalRole, ...]) -> bool:
     return GlobalRole.ADMIN in global_roles
 
 
+def _is_manager(
+    actor_global_roles: tuple[GlobalRole, ...],
+    actor_participant: SeasonParticipant | None,
+) -> bool:
+    return _is_admin(actor_global_roles) or (
+        actor_participant is not None
+        and actor_participant.role is SeasonParticipantRole.COMMISSIONER
+    )
+
+
 def _score_tuple(score: MatchResultScore) -> tuple[uuid.UUID, int, int]:
     return (score.winner_user_id, score.player_one_game_wins, score.player_two_game_wins)
 
@@ -655,7 +665,7 @@ async def submit_match_result(
         schedule = await _load_schedule(db, schedule_id=match.schedule_id)
         if schedule is None or schedule.status is not SeasonScheduleStatus.PUBLISHED:
             raise ResultNotFoundError()
-        await _require_member_or_admin(
+        actor_participant = await _require_member_or_admin(
             db,
             season=season,
             actor_user_id=actor_user_id,
@@ -821,17 +831,25 @@ async def submit_match_result(
                     metadata={"match_id": str(match.id), "attempt_number": result.attempt_number},
                 )
 
+        # The same decks the match page shows this actor: a commissioner or admin who plays sees both in a dispute.
+        actor_is_manager = _is_manager(actor_global_roles, actor_participant)
         submitted_deck_cards_by_submission = {submission.id: tuple(submitted_deck_cards)}
-        if result.status is SeasonMatchResultStatus.CONFIRMED:
-            submitted_deck_cards_by_submission.update(
-                await _load_submission_deck_cards(
-                    db,
-                    submission_ids=tuple(item.id for item in existing_submissions),
-                )
+        submitted_deck_cards_by_submission.update(
+            await _load_submission_deck_cards(
+                db,
+                submission_ids=tuple(
+                    item.id
+                    for item in _deck_visible_submissions(
+                        result=result,
+                        submissions=existing_submissions,
+                        actor_user_id=actor_user_id,
+                        actor_is_manager=actor_is_manager,
+                    )
+                ),
             )
+        )
 
         await db.commit()
-        actor_is_manager = False
         return MatchResultContext(
             result=result,
             all_submissions=all_submissions,
@@ -879,10 +897,7 @@ async def get_match_result_context(
         match_id=match.id,
         attempt_number=result.attempt_number,
     )
-    actor_is_manager = _is_admin(actor_global_roles) or (
-        actor_participant is not None
-        and actor_participant.role is SeasonParticipantRole.COMMISSIONER
-    )
+    actor_is_manager = _is_manager(actor_global_roles, actor_participant)
     visible_submissions = _visible_submissions(
         result=result,
         submissions=submissions,
