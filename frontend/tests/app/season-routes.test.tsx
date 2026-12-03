@@ -2718,7 +2718,9 @@ describe("season routes", () => {
       expect(await screen.findByText("Results unlock after the scheduled match time.")).toBeTruthy();
       expect(screen.getByText("Deck used unlocks after the scheduled match time.")).toBeTruthy();
     } else {
-      expect(screen.getByText("Choose the season deck you used when you submit your match result.")).toBeTruthy();
+      expect(
+      screen.getByText("If you played a season deck, you can choose it when you submit your match result.")
+    ).toBeTruthy();
       expect(await screen.findByRole("button", { name: "Submit result" })).toBeTruthy();
       expect(screen.queryByText("Results unlock after the scheduled match time.")).toBeNull();
     }
@@ -2740,7 +2742,9 @@ describe("season routes", () => {
     renderAt("/seasons/season-1/matches/match-1");
 
     expect(await screen.findByRole("heading", { name: "Planeswalker vs Member" })).toBeTruthy();
-    expect(screen.getByText("Choose the season deck you used when you submit your match result.")).toBeTruthy();
+    expect(
+      screen.getByText("If you played a season deck, you can choose it when you submit your match result.")
+    ).toBeTruthy();
   });
 
   it("hides commissioner result controls when a commissioner opens the member match page", async () => {
@@ -2781,7 +2785,7 @@ describe("season routes", () => {
 
     expect(await screen.findByRole("heading", { name: "Result" })).toBeTruthy();
     expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
-    await user.selectOptions(screen.getByLabelText("Submitted deck"), "deck-1");
+    await user.selectOptions(screen.getByLabelText("Deck played (optional)"), "deck-1");
     await user.selectOptions(screen.getByLabelText("Winner"), "user-1");
     await user.selectOptions(screen.getByLabelText("Score"), "2-0");
     await user.type(screen.getByLabelText("Result note"), "Kept my note private.");
@@ -2805,6 +2809,85 @@ describe("season routes", () => {
     expect(await screen.findByText("Waiting for opponent submission.")).toBeTruthy();
     expect(screen.getByText("Your submitted result is locked.")).toBeTruthy();
     expect(screen.queryByText("Member submitted")).toBeNull();
+  });
+
+  it.each([
+    {
+      name: "with season decks",
+      decksResponse: () => jsonResponse(seasonDecksEnvelope()),
+      deckOptions: ["No deck", "Week One Tempo"],
+      warning: null
+    },
+    {
+      name: "with no season decks",
+      decksResponse: () => jsonResponse({ decks: [] }),
+      deckOptions: ["No deck"],
+      warning: null
+    },
+    {
+      name: "when the season decks fail to load",
+      decksResponse: () => jsonResponse({ code: "server_error" }, { status: 500 }),
+      deckOptions: ["No deck"],
+      warning: "We could not load your season decks. You can still submit without one."
+    },
+    {
+      name: "when loading the season decks is refused",
+      decksResponse: () => jsonResponse({ code: "forbidden" }, { status: 403 }),
+      deckOptions: ["No deck"],
+      warning: "We could not load your season decks. You can still submit without one."
+    },
+    {
+      name: "when loading the season decks returns a server message",
+      decksResponse: () =>
+        jsonResponse({ error: { code: "season_not_found", message: "Season not found." } }, { status: 404 }),
+      deckOptions: ["No deck"],
+      warning: "We could not load your season decks. You can still submit without one."
+    }
+  ])("lets a participant submit a result without a deck $name", async ({ decksResponse, deckOptions, warning }) => {
+    const decklessSubmission = { ...(resultSubmissionEnvelope() as object), season_deck_id: null, season_deck_name: null };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(resultNotFoundResponse())
+      .mockResolvedValueOnce(decksResponse())
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending", [decklessSubmission]), { status: 201 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const deckSelect = (await screen.findByLabelText("Deck played (optional)")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(within(deckSelect).getAllByRole("option").map((option) => option.textContent)).toEqual(deckOptions);
+    });
+    expect(deckSelect.value).toBe("");
+    expect(deckSelect.required).toBe(false);
+    expect(screen.queryByText("Create a season deck before submitting a match result.")).toBeNull();
+    if (warning) {
+      expect(await screen.findByText(warning)).toBeTruthy();
+    }
+    await user.click(screen.getByRole("button", { name: "Submit result" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/v1/seasons/season-1/matches/match-1/result-submissions",
+        expect.objectContaining({
+          body: JSON.stringify({
+            winner_user_id: "user-1",
+            player_one_game_wins: 2,
+            player_two_game_wins: 0,
+            note: null,
+            season_deck_id: null
+          }),
+          method: "POST"
+        })
+      );
+    });
+    expect(await screen.findByText("Result submitted.")).toBeTruthy();
+    const ownSubmission = screen.getByRole("heading", { name: "Your submitted result" }).closest("article");
+    expect(within(ownSubmission as HTMLElement).getByText("No deck submitted")).toBeTruthy();
   });
 
   it("lets season participants browse selected-set cards and view card pools", async () => {

@@ -103,7 +103,8 @@ class SandboxCompletedPlayer(BaseModel):
 
 class SandboxOpenMatch(BaseModel):
     match_id: uuid.UUID
-    # no_sandbox_deck: a player has no Sandbox Deck saved in this run (error_code says why).
+    # no_sandbox_deck: a player's deck step failed in this run (error_code says why) or did not
+    # run for them. A player short of cards (not_enough_cards) plays without a deck instead.
     reason: Literal["excluded_player", "no_sandbox_deck", "disputed", "error"]
     error_code: str | None
 

@@ -229,6 +229,9 @@ def test_first_result_submission_stays_private_and_does_not_complete_match() -> 
     assert result.visible_submissions == (submission,)
     assert result.all_submissions == (submission,)
     assert submission.note == "Close match."
+    # No deck chosen: the side names none and saves no deck snapshot rows.
+    assert (submission.season_deck_id, submission.season_deck_name) == (None, None)
+    assert not any(isinstance(item, SeasonResultSubmissionDeckCard) for item in db.added)
     assert match.status is SeasonMatchStatus.SCHEDULED
     assert match.result_activity_started_at == datetime(2099, 6, 2, 12, 0, tzinfo=UTC)
     assert [item for item in db.added if isinstance(item, Notification)] == []
@@ -503,6 +506,9 @@ def test_matching_second_submission_auto_confirms_and_notifies(
         player_one_game_wins=2,
         player_two_game_wins=1,
     )
+    # The opponent named a deck and this side names none: the score alone confirms.
+    first_submission.season_deck_id = uuid.uuid4()
+    first_submission.season_deck_name = "Week One Tempo"
     # Catch-up sends no notifications, so it never looks up the managers to notify.
     manager_lookups: list[list[object]] = (
         [] if silent else [[actor_participant, opponent_participant, commissioner_participant], [admin]]
@@ -560,10 +566,9 @@ def test_matching_second_submission_auto_confirms_and_notifies(
     assert existing_result.player_one_game_wins == 2
     assert existing_result.player_two_game_wins == 1
     assert match.status is SeasonMatchStatus.COMPLETED
-    assert {submission.user_id for submission in result.visible_submissions} == {
-        actor.id,
-        opponent.id,
-    }
+    assert {
+        submission.user_id: submission.season_deck_id for submission in result.visible_submissions
+    } == {actor.id: None, opponent.id: first_submission.season_deck_id}
     notifications = [item for item in db.added if isinstance(item, Notification)]
     assert {notification.type for notification in notifications} == (
         set() if silent else {NotificationType.SYSTEM}

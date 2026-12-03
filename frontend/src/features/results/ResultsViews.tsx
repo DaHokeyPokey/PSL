@@ -111,9 +111,10 @@ export function MatchResultPanel({
           setSeasonDecks(loadedDecks);
         }
       })
-      .catch((caught) => {
+      .catch(() => {
+        // The same text for every failure: the form still works without a deck.
         if (isMounted) {
-          setDeckLoadError(safeSeasonError(caught, "We could not load your season decks."));
+          setDeckLoadError("We could not load your season decks. You can still submit without one.");
         }
       });
 
@@ -437,7 +438,7 @@ function ResultSubmissionForm({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!winnerUserId || !seasonDeckId) {
+    if (!winnerUserId) {
       return;
     }
     const scoreValues = scoreForWinner(match, winnerUserId, score);
@@ -448,7 +449,7 @@ function ResultSubmissionForm({
       note: note.trim() || null,
       playerOneGameWins: scoreValues.playerOneGameWins,
       playerTwoGameWins: scoreValues.playerTwoGameWins,
-      seasonDeckId,
+      seasonDeckId: seasonDeckId || null,
       winnerUserId
     });
   }
@@ -457,16 +458,15 @@ function ResultSubmissionForm({
     <form className="psl-result-form" onSubmit={handleSubmit}>
       <div className="field">
         <label className="label" htmlFor={`result-deck-${match.id}`}>
-          Submitted deck
+          Deck played (optional)
         </label>
         <div className="select is-fullwidth">
           <select
             id={`result-deck-${match.id}`}
             onChange={(event) => setSeasonDeckId(event.target.value)}
-            required
             value={seasonDeckId}
           >
-            <option value="">Select a season deck</option>
+            <option value="">No deck</option>
             {seasonDecks.map((deck) => (
               <option key={deck.id} value={deck.id}>
                 {deck.name}
@@ -474,9 +474,6 @@ function ResultSubmissionForm({
             ))}
           </select>
         </div>
-        {seasonDecks.length === 0 ? (
-          <p className="help">Create a season deck before submitting a match result.</p>
-        ) : null}
       </div>
       <div className="field">
         <label className="label" htmlFor={`result-winner-${match.id}`}>

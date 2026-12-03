@@ -421,7 +421,7 @@ function MatchDeckUsedPanel({ matchHasStarted }: { matchHasStarted: boolean }) {
       </h2>
       {matchHasStarted ? (
         <div className="notification is-light">
-          Choose the season deck you used when you submit your match result.
+          If you played a season deck, you can choose it when you submit your match result.
         </div>
       ) : (
         <div className="notification is-light">Deck used unlocks after the scheduled match time.</div>

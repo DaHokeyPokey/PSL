@@ -66,7 +66,7 @@ class WeekResultsOutcome:
     confirmed_match_ids: tuple[uuid.UUID, ...] = ()
     # Left open because one of its players is excluded, whatever sides are already in.
     excluded_match_ids: tuple[uuid.UUID, ...] = ()
-    # Left open because a player has no deck in season_deck_ids: (match id, user id).
+    # Left open because a player is missing from season_deck_ids: (match id, user id).
     missing_deck_matches: tuple[tuple[uuid.UUID, uuid.UUID], ...] = ()
     disputed_match_ids: tuple[uuid.UUID, ...] = ()
     # Left open because a submission failed: (match id, user id, error code).
@@ -201,7 +201,7 @@ async def report_week_results(
     *,
     season_id: uuid.UUID,
     excluded_user_ids: Collection[uuid.UUID] = (),
-    season_deck_ids: Mapping[uuid.UUID, uuid.UUID] | None = None,
+    season_deck_ids: Mapping[uuid.UUID, uuid.UUID | None] | None = None,
     random_seed: int | None = None,
     request_id: str | None = None,
     now: datetime | None = None,
@@ -224,7 +224,8 @@ async def report_week_results(
 
     A match with an excluded player stays open, whatever sides are already in. When
     `season_deck_ids` is given, it maps each user id to the season deck that player submits
-    with, and a match where a player has none stays open; without it, sides go in deckless.
+    with, or to None for a player who plays without a deck, and a match with a player
+    missing from it stays open; without it, sides go in deckless.
     """
     now = now or utc_now()
     season = await _load_season(db, season_id=season_id)
