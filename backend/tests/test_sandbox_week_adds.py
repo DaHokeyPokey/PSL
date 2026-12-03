@@ -250,7 +250,7 @@ def test_later_weeks_add_one_pack_after_a_win_and_two_after_a_loss(
     assert _pool(world).total() == expected_cards
 
 
-def test_an_early_fill_gives_no_credit_for_a_bye_week_that_has_not_started() -> None:
+def test_a_bye_week_fill_waits_for_the_result_before_it() -> None:
     world = _world()
     schedule = SeasonSchedule(
         id=uuid.uuid4(),
@@ -258,8 +258,21 @@ def test_an_early_fill_gives_no_credit_for_a_bye_week_that_has_not_started() -> 
         kind=SeasonScheduleKind.REGULAR_SEASON,
         status=SeasonScheduleStatus.PUBLISHED,
     )
-    round_two = SeasonScheduleRound(
-        id=uuid.uuid4(), schedule_id=schedule.id, round_number=2, label="Week 2"
+    round_one, round_two = (
+        SeasonScheduleRound(
+            id=uuid.uuid4(), schedule_id=schedule.id, round_number=number, label=f"Week {number}"
+        )
+        for number in (1, 2)
+    )
+    # A round 1 match with no result yet, then the round 2 bye.
+    match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=world.season.id,
+        schedule_id=schedule.id,
+        round_id=round_one.id,
+        is_bye=False,
+        player_one_user_id=PLAYER_ID,
+        player_two_user_id=OPPONENT_ID,
     )
     bye = SeasonMatch(
         id=uuid.uuid4(),
@@ -269,17 +282,18 @@ def test_an_early_fill_gives_no_credit_for_a_bye_week_that_has_not_started() -> 
         is_bye=True,
         bye_user_id=PLAYER_ID,
     )
-    for row in (schedule, round_two, bye):
+    for row in (schedule, round_one, round_two, match, bye):
         world.session.add(row)
         world.session.flush()
     world.session.commit()
 
-    # The round 2 bye pack is the player's only week 2 credit, and it waits for week 2.
-    assert _fill(world, 2, WEEK_ONE) == WeekAddsOutcome()
-    assert _fill(world, 2, WEEK_TWO) == WeekAddsOutcome(added_cards=14)
+    # The round 2 bye is its own Week 2 (stored week 3), which opens with the round 1 result.
+    # With none in, the week has nothing to add yet, which is no failure (#451).
+    assert _fill(world, 3, WEEK_TWO) == WeekAddsOutcome()
+    assert _pool(world).total() == 0
 
 
-def test_a_bye_week_fill_adds_the_bye_pack_on_top_of_the_result_packs() -> None:
+def test_a_bye_week_fill_adds_the_bye_pack_in_its_own_week() -> None:
     world = _world()
     _report_round_one(world, winner_user_id=OPPONENT_ID)
     regular_schedule_id = world.session.execute(select(SeasonSchedule.id)).scalar_one()
@@ -299,8 +313,9 @@ def test_a_bye_week_fill_adds_the_bye_pack_on_top_of_the_result_packs() -> None:
         world.session.flush()
     world.session.commit()
 
-    # 2 packs for the round 1 loss plus the round 2 bye pack.
-    assert _fill(world, 2, WEEK_TWO) == WeekAddsOutcome(added_cards=42)
+    # 2 packs for the round 1 loss in Week 1, and the round 2 bye pack in Week 2.
+    assert _fill(world, 2, WEEK_TWO) == WeekAddsOutcome(added_cards=28)
+    assert _fill(world, 3, WEEK_TWO) == WeekAddsOutcome(added_cards=14)
     assert _pool(world).total() == 42
 
 

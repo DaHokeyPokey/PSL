@@ -7,14 +7,16 @@ import {
   loadWeeklySubmission,
   upsertWeeklySubmission,
   type SeasonDeckChange,
+  type WeeklyAddOpenWeek,
   type WeeklySubmission
 } from "../../api/vault";
 import { NavbarTitleContext } from "../../app/AppShell";
-import { addDays, formatMatchTime, leagueTime } from "../../app/formatTime";
+import { formatDate, formatMatchTime } from "../../app/formatTime";
 import { todayDateString } from "../../app/sandboxClock";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { safeSeasonError } from "../seasons/seasonErrors";
+import { weeklyAddWeekLabel } from "../seasons/weeklyAddWeeks";
 import { ImportWizardDialog } from "../vault/ImportWizardDialog";
 import { VaultDeckBuilderPage } from "../vault/VaultDeckBuilderPage";
 import type { VaultSetSearchItem } from "../vault/vaultDeckBuilderTypes";
@@ -33,6 +35,8 @@ export function SeasonVaultDeckBuilderPage() {
   const [currentWeekNumber, setCurrentWeekNumber] = useState(1);
   // In catch-up the Weekly Add can pick any week from 1 to this one; null outside catch-up.
   const [catchUpLastWeek, setCatchUpLastWeek] = useState<number | null>(null);
+  // The weeks the player can save a Weekly Add to now, from the last submission the server sent (#451).
+  const [openWeeks, setOpenWeeks] = useState<WeeklyAddOpenWeek[]>([]);
   const [isWeeklyAddOpen, setIsWeeklyAddOpen] = useState(false);
   const [isWeeklyImportOpen, setIsWeeklyImportOpen] = useState(false);
   const [weeklyDraftItems, setWeeklyDraftItems] = useState<WeeklyAddDraft>({});
@@ -47,7 +51,10 @@ export function SeasonVaultDeckBuilderPage() {
   const weeklyPeriodRef = useRef(0);
   // Set when the Weekly Add's own Week select changes the week, so the dialog stays open for it.
   const keepWeeklyAddOpenRef = useRef(false);
+  // Set once the player picks a week; until then Weekly Add follows the newest open week.
+  const weekChosenRef = useRef(false);
   const weekSelectId = useId();
+  const startNoteId = useId();
 
   useEffect(() => {
     if (!seasonId) {
@@ -59,6 +66,8 @@ export function SeasonVaultDeckBuilderPage() {
     setSeasonSets(null);
     setSeasonStartDate(null);
     setCatchUpLastWeek(null);
+    setOpenWeeks([]);
+    weekChosenRef.current = false;
     void loadSeason(seasonId)
       .then((season) => {
         if (isMounted) {
@@ -116,10 +125,19 @@ export function SeasonVaultDeckBuilderPage() {
     setIsWeeklyImportOpen(false);
     void loadWeeklySubmission({ seasonId, weekNumber: currentWeekNumber })
       .then((submission) => {
-        if (isMounted) {
-          setWeeklySubmission(submission);
-          setWeeklyDraftItems(draftItemsFromSubmission(submission));
+        if (!isMounted) {
+          return;
         }
+        const { openWeeks: weeks } = submission.allowance;
+        setOpenWeeks(weeks);
+        const newestWeek = Math.max(0, ...weeks.map((week) => week.weekNumber));
+        if (!weekChosenRef.current && newestWeek > 0 && newestWeek !== currentWeekNumber) {
+          keepWeeklyAddOpenRef.current = true;
+          setCurrentWeekNumber(newestWeek);
+          return;
+        }
+        setWeeklySubmission(submission);
+        setWeeklyDraftItems(draftItemsFromSubmission(submission));
       })
       .catch(() => {
         if (isMounted) {
@@ -144,9 +162,13 @@ export function SeasonVaultDeckBuilderPage() {
 
   const allowance = weeklySubmission?.allowance ?? null;
   const hasSavedPicks = (weeklySubmission?.items.length ?? 0) > 0;
-  // Saved picks open Weekly Add even with nothing left, so they can still be swapped.
+  // Any open week with cards left or saved picks opens Weekly Add; saved picks can still be swapped.
   // Catch-up always opens it: the week picker inside may reach a past week that still has cards.
-  const canOpenWeeklyAdd = catchUpLastWeek !== null || allowance?.eligible === true || hasSavedPicks;
+  const canOpenWeeklyAdd =
+    catchUpLastWeek !== null || openWeeks.some((week) => week.eligible || week.submittedCards > 0);
+  const openWeek = openWeeks.find((week) => week.weekNumber === allowance?.weekNumber) ?? null;
+  // The league's start date is a New York day, like the sandbox clock's today.
+  const initialPoolOpensOn = seasonStartDate !== null && todayDateString() < seasonStartDate ? seasonStartDate : null;
   const weeklyAddLabel = "Weekly Add";
   const draftTotal = Object.values(weeklyDraftItems).reduce((sum, item) => sum + item.quantity, 0);
   // The draft is the whole week and the server checks only the change, as _validate_allowance_for_delta does.
@@ -188,6 +210,7 @@ export function SeasonVaultDeckBuilderPage() {
       return;
     }
     keepWeeklyAddOpenRef.current = true;
+    weekChosenRef.current = true;
     setCurrentWeekNumber(weekNumber);
   }
 
@@ -216,11 +239,12 @@ export function SeasonVaultDeckBuilderPage() {
         }
         setWeeklySubmission(submission);
         setWeeklyDraftItems(draftItemsFromSubmission(submission));
+        setOpenWeeks(submission.allowance.openWeeks);
         setIsWeeklyAddOpen(false);
         setChangedDeckIds(submission.deckChanges.map((change) => change.deckId));
         setPoolReloadKey((key) => key + 1);
         const { allowanceCards, submittedCards, weekNumber } = submission.allowance;
-        const saved = `Weekly Add saved: ${submittedCards} of ${allowanceCards} cards for week ${weekNumber}`;
+        const saved = `Weekly Add saved: ${submittedCards} of ${allowanceCards} cards for ${weeklyAddWeekLabel(weekNumber)}`;
         setWeeklyAddNotice(
           submission.deckChanges.length === 0
             ? saved
@@ -245,6 +269,7 @@ export function SeasonVaultDeckBuilderPage() {
         Back to season page
       </Link>
       <Link
+        aria-describedby={initialPoolOpensOn ? startNoteId : undefined}
         aria-disabled={!canOpenWeeklyAdd}
         className="button is-light psl-season-vault-weekly-add-button"
         onClick={openWeeklyAdd}
@@ -254,6 +279,11 @@ export function SeasonVaultDeckBuilderPage() {
       >
         {weeklyAddLabel}
       </Link>
+      {initialPoolOpensOn ? (
+        <p className="help" id={startNoteId}>
+          Initial pool opens {formatDate(initialPoolOpensOn)}
+        </p>
+      ) : null}
       {weeklySubmissionError ? <p className="help is-danger psl-season-vault-weekly-add-error">{weeklySubmissionError}</p> : null}
       {weeklyAddNotice ? (
         <ToastNotification onDismiss={() => setWeeklyAddNotice(null)} tone="success">
@@ -301,7 +331,7 @@ export function SeasonVaultDeckBuilderPage() {
             {weeklyAddError}
           </p>
         ) : null}
-        {catchUpLastWeek !== null ? (
+        {openWeeks.length > 0 ? (
           <div className="field">
             <label className="label" htmlFor={weekSelectId}>
               Week
@@ -313,9 +343,9 @@ export function SeasonVaultDeckBuilderPage() {
                 onChange={(event) => chooseWeek(Number(event.target.value))}
                 value={currentWeekNumber}
               >
-                {Array.from({ length: catchUpLastWeek }, (_, index) => index + 1).map((weekNumber) => (
+                {openWeeks.map(({ weekNumber }) => (
                   <option key={weekNumber} value={weekNumber}>
-                    Week {weekNumber}
+                    {weeklyAddWeekLabel(weekNumber)}
                   </option>
                 ))}
               </select>
@@ -325,15 +355,15 @@ export function SeasonVaultDeckBuilderPage() {
         {allowance ? (
           <div className="psl-weekly-add-allowance">
             <p>
-              Week {allowance.weekNumber}: {allowance.allowanceCards} allowed
+              {weeklyAddWeekLabel(allowance.weekNumber)}: {allowance.allowanceCards} allowed
               {byeNote}, {allowance.submittedCards} used,{" "}
               {allowance.remainingCards} left.
             </p>
-            {seasonStartDate && catchUpLastWeek !== null && allowance.weekNumber < currentWeekFromStartDate(seasonStartDate) ? (
+            {openWeek === null ? null : openWeek.closesAt === null ? (
               <p>Open until catch-up is finished</p>
-            ) : seasonStartDate ? (
-              <p>Open until {formatMatchTime(weekClosesAt(seasonStartDate, allowance.weekNumber))}</p>
-            ) : null}
+            ) : (
+              <p>Open until {formatMatchTime(lastOpenMinute(openWeek.closesAt))}</p>
+            )}
             <p>
               Season: {allowance.seasonSubmittedCards} used, {allowance.seasonRemainingCards} left.
             </p>
@@ -350,7 +380,7 @@ export function SeasonVaultDeckBuilderPage() {
             seasonSets={seasonSets}
           />
         ) : weeklySubmission === null && weeklySubmissionError === null ? (
-          <p role="status">Loading week {currentWeekNumber}…</p>
+          <p role="status">Loading {weeklyAddWeekLabel(currentWeekNumber)}…</p>
         ) : (
           <p>Nothing to add this week.</p>
         )}
@@ -380,6 +410,7 @@ export function SeasonVaultDeckBuilderPage() {
 
 // These weekly intake rule messages are written for players; other 422s, like request validation, stay generic.
 const WEEKLY_ADD_RULE_CODES = [
+  "weekly_intake_not_open",
   "weekly_intake_window_closed",
   "weekly_intake_allowance_exceeded",
   "season_card_limit_exceeded",
@@ -413,10 +444,9 @@ function draftItemsFromSubmission(submission: WeeklySubmission): WeeklyAddDraft 
   );
 }
 
-// The last minute of week N, as _ensure_player_weekly_intake_window_open counts it: the server closes the
-// week on New York date start + N * 7, so it stays open through 11:59 PM the day before.
-function weekClosesAt(seasonStartDate: string, weekNumber: number): Date {
-  return leagueTime(addDays(seasonStartDate, weekNumber * 7 - 1), "23:59");
+// The server closes a week at closesAt (New York midnight), so it stays open through the minute before.
+function lastOpenMinute(closesAt: string): Date {
+  return new Date(Date.parse(closesAt) - 60_000);
 }
 
 function currentWeekFromStartDate(seasonStartDate: string | null): number {

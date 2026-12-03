@@ -1378,7 +1378,10 @@ def test_moving_a_published_start_into_the_past_opens_catch_up_and_its_past_week
     assert db.commit_count == 1
     # Week 1 ended two weeks ago; catch-up keeps its Weekly Add open.
     card_pool_services._ensure_player_weekly_intake_window_open(
-        season=season, week_number=1, timestamp=datetime.now(UTC)
+        season=season,
+        rounds=card_pool_services._PlayerRounds(),
+        week_number=1,
+        timestamp=datetime.now(UTC),
     )
 
 

@@ -1200,7 +1200,8 @@ describe("Commissioner portal routes", () => {
     const dialog = await screen.findByRole("dialog", { name: "Finish catch-up" });
     expect(fetchMock).toHaveBeenNthCalledWith(6, "/api/v1/seasons/season-1/catch-up", expect.anything());
     expect(await within(dialog).findByText("Week 2: Commissioner vs Ember Mage")).toBeTruthy();
-    expect(within(dialog).getByText("Ember Mage: weeks 1, 3")).toBeTruthy();
+    // Stored week 1 is Pre-Week 1 and stored week 3 is Week 2 (#451).
+    expect(within(dialog).getByText("Ember Mage: Pre-Week 1, Week 2")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Finish catch-up" }));
 
     await waitFor(() => {

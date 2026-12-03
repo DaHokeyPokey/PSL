@@ -4867,6 +4867,8 @@ export interface components {
             bye_cards: number;
             /** Eligible */
             eligible: boolean;
+            /** Open Weeks */
+            open_weeks: components["schemas"]["WeeklyIntakeOpenWeekResponse"][];
             /** Remaining Cards */
             remaining_cards: number;
             /** Season Card Cap */
@@ -4884,6 +4886,17 @@ export interface components {
         WeeklyIntakeEnvelope: {
             entry: components["schemas"]["CardPoolEntryResponse"];
             intake: components["schemas"]["WeeklyIntakeResponse"];
+        };
+        /** WeeklyIntakeOpenWeekResponse */
+        WeeklyIntakeOpenWeekResponse: {
+            /** Closes At */
+            closes_at: string | null;
+            /** Eligible */
+            eligible: boolean;
+            /** Submitted Cards */
+            submitted_cards: number;
+            /** Week Number */
+            week_number: number;
         };
         /** WeeklyIntakeRequest */
         WeeklyIntakeRequest: {

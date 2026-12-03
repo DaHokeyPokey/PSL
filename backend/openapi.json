@@ -8377,6 +8377,13 @@
             "title": "Eligible",
             "type": "boolean"
           },
+          "open_weeks": {
+            "items": {
+              "$ref": "#/components/schemas/WeeklyIntakeOpenWeekResponse"
+            },
+            "title": "Open Weeks",
+            "type": "array"
+          },
           "remaining_cards": {
             "title": "Remaining Cards",
             "type": "integer"
@@ -8411,7 +8418,8 @@
           "season_submitted_cards",
           "season_remaining_cards",
           "eligible",
-          "bye_cards"
+          "bye_cards",
+          "open_weeks"
         ],
         "title": "WeeklyIntakeAllowanceResponse",
         "type": "object"
@@ -8430,6 +8438,42 @@
           "entry"
         ],
         "title": "WeeklyIntakeEnvelope",
+        "type": "object"
+      },
+      "WeeklyIntakeOpenWeekResponse": {
+        "properties": {
+          "closes_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closes At"
+          },
+          "eligible": {
+            "title": "Eligible",
+            "type": "boolean"
+          },
+          "submitted_cards": {
+            "title": "Submitted Cards",
+            "type": "integer"
+          },
+          "week_number": {
+            "title": "Week Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "week_number",
+          "closes_at",
+          "eligible",
+          "submitted_cards"
+        ],
+        "title": "WeeklyIntakeOpenWeekResponse",
         "type": "object"
       },
       "WeeklyIntakeRequest": {
