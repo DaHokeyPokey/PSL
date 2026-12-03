@@ -930,9 +930,9 @@ _PASSWORD = "right-Passw0rd!"
 _TRUSTED_BROWSER_COOKIE = "psl_trusted_browser"
 
 
-def _two_accounts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+def _two_accounts(monkeypatch: pytest.MonkeyPatch, player: User | None = None) -> list[str]:
     """login_user and the account lookup over `player` and `rival`; returns the lookups made."""
-    player = make_user()
+    player = make_user() if player is None else player
     rival = make_user()
     rival.email, rival.username = "rival@example.com", "rival"
     accounts = {name: user for user in (player, rival) for name in (user.email, user.username)}
@@ -951,13 +951,15 @@ def _two_accounts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
             session_expires_at=session.expires_at,
         )
 
-    async def fake_user_id(db: object, *, identifier: str) -> uuid.UUID | None:
+    async def fake_account(db: object, *, identifier: str) -> tuple[uuid.UUID, str] | None:
         lookups.append(identifier)
         user = accounts.get(identifier)
-        return user.id if user is not None else None
+        return (user.id, user.password_hash) if user is not None else None
 
     monkeypatch.setattr(auth_services, "login_user", fake_login_user)
-    monkeypatch.setattr(auth_services, "user_id_for_login_identifier", fake_user_id)
+    monkeypatch.setattr(
+        auth_services, "user_id_and_password_hash_for_login_identifier", fake_account
+    )
     return lookups
 
 
@@ -1149,6 +1151,48 @@ def test_a_successful_sign_in_sets_and_renews_the_trusted_browser_cookie(
         assert "domain" not in {attribute.split("=")[0] for attribute in attributes}
     assert issued[0].split(";")[0] != issued[1].split(";")[0]
     assert _sign_in(browser, "player", "guess-Passw0rd!").headers.get("set-cookie") is None
+
+
+@pytest.mark.parametrize("password_flow", ["reset", "change"])
+def test_a_password_reset_or_change_ends_the_trusted_browser_cookies_issued_before_it(
+    monkeypatch: pytest.MonkeyPatch,
+    rate_limit_counters: CountingRateLimitStore,
+    password_flow: str,
+) -> None:
+    player = make_user()
+    _two_accounts(monkeypatch, player)
+    issued_before = _issued_cookie("player")
+
+    async def store_a_new_password_hash(*args: object, **kwargs: object) -> None:
+        player.password_hash = "$argon2id$new-hash"  # what both real services store
+
+    flow = _browser("198.51.100.8")
+    if password_flow == "reset":
+        monkeypatch.setattr(auth_services, "reset_password_with_token", store_a_new_password_hash)
+        response = flow.post(
+            "/api/v1/auth/password-reset/confirm",
+            json={"token": "reset-token-from-email", "password": _PASSWORD},
+        )
+    else:
+        monkeypatch.setattr(auth_services, "change_password", store_a_new_password_hash)
+        app.dependency_overrides[require_verified_user] = lambda: AuthenticatedSessionContext(
+            user=player, global_roles=()
+        )
+        response = flow.post(
+            "/api/v1/auth/password-change",
+            json={"current_password": _PASSWORD, "new_password": _PASSWORD},
+        )
+    assert response.status_code == 200
+    issued_after = _issued_cookie("player")
+    _lock_out("player")
+
+    stale = _sign_in(_browser("198.51.100.9", issued_before), "player")
+    assert stale.status_code == 429
+    assert stale.json() == _RATE_LIMITED
+    assert _spent(rate_limit_counters, "auth.login_trusted_browser") == 0
+
+    assert _sign_in(_browser("198.51.100.10", issued_after), "player").status_code == 200
+    assert _spent(rate_limit_counters, "auth.login_trusted_browser") == 1
 
 
 def test_register_rate_limit_blocks_repeated_attempts(
