@@ -973,6 +973,16 @@ async def update_season_settings(
         season.secondary_selected_set_id = (
             secondary_selected_set.id if secondary_selected_set is not None else None
         )
+        # As at publish, a start moved before today opens catch-up; a passed start is locked above.
+        if (
+            season.status is not SeasonStatus.DRAFT
+            and not season.catch_up
+            and season_start_date != season.season_start_date
+            and season_start_date is not None
+            and season_start_date < _business_today()
+        ):
+            season.catch_up = True
+            changed_fields.append("catch_up")
         season.season_start_date = season_start_date
         season.week_start_day = week_start_day
         season.business_timezone = business_timezone
