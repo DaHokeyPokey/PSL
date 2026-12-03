@@ -1336,6 +1336,45 @@ def test_scryfall_sync_loop_syncs_at_once_then_every_six_hours_and_outlives_a_fa
     assert "secret host" not in caplog.text
 
 
+def test_scryfall_sync_loop_logs_returned_failed_run_and_continues(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # sync_scryfall_cards records provider and import errors on the run and returns it.
+    failed_run = ScryfallSyncRun(
+        id=uuid.uuid4(),
+        status=ScryfallSyncRunStatus.FAILED,
+        safe_error_summary="Some Scryfall records could not be imported.",
+        metadata_json={
+            "card_bulk_updated_at": BULK_UPDATED_AT,
+            "card_bulk_download_uri": BULK_DOWNLOAD_URI,
+        },
+    )
+    events: list[str] = []
+
+    async def fake_scheduled_sync(
+        *, started_by_user_id: uuid.UUID | None = None
+    ) -> ScryfallSyncRun | None:
+        events.append("sync")
+        return failed_run if events.count("sync") == 1 else None
+
+    async def fake_sleep(delay: float) -> None:
+        events.append(f"sleep {delay:g}")
+        if events.count("sync") == 2:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(scryfall_sync_job, "run_scheduled_scryfall_sync", fake_scheduled_sync)
+
+    with caplog.at_level("WARNING"), pytest.raises(asyncio.CancelledError):
+        asyncio.run(scryfall_sync_job.run_scryfall_sync_loop(sleep=fake_sleep))
+
+    assert events == ["sync", "sleep 21600", "sync", "sleep 21600"]
+    warnings = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
+    assert warnings == [f"Scheduled Scryfall sync run {failed_run.id} failed."]
+    assert "could not be imported" not in caplog.text
+    assert "data.scryfall.io" not in caplog.text
+
+
 @pytest.mark.parametrize(
     ("sync_mode", "expected_events"),
     [("worker", ["started", "cancelled"]), ("manual", [])],

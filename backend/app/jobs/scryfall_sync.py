@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.session import get_sessionmaker
 from app.integrations.scryfall.client import ScryfallClient
-from app.modules.cards.models import ScryfallSyncRun
+from app.modules.cards.models import ScryfallSyncRun, ScryfallSyncRunStatus
 from app.modules.cards.scryfall_sync import (
     PostgresScryfallSyncLock,
     ScryfallSyncAlreadyRunningError,
@@ -62,7 +62,10 @@ async def run_scryfall_sync_loop(*, sleep: SleepCallable = asyncio.sleep) -> Non
     """Worker mode: sync now, then every 6 hours, until cancelled at shutdown."""
     while True:
         try:
-            await run_scheduled_scryfall_sync()
+            sync_run = await run_scheduled_scryfall_sync()
+            # Provider and import errors come back as a FAILED run; its details stay on the run.
+            if sync_run is not None and sync_run.status is ScryfallSyncRunStatus.FAILED:
+                logger.warning("Scheduled Scryfall sync run %s failed.", sync_run.id)
         except Exception as exc:
             # One failed run never ends the loop; the next one tries again.
             logger.warning("Scheduled Scryfall sync failed: %s", exc.__class__.__name__)
