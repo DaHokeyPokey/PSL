@@ -328,10 +328,13 @@ async def enforce_login_identifier_rate_limit(
         raise _auth_rate_limiter_unavailable_error() from exc
 
 
-def _trusted_browser_signature(user_id: str, nonce: str, *, settings: Settings) -> str:
+def _trusted_browser_signature(
+    user_id: str, nonce: str, password_hash: str, *, settings: Settings
+) -> str:
     # The rate limiter's key and local fallback under their own purpose: no key, no cookie.
+    # The stored hash is signed, never sent: a password change or reset ends the cookie (#423).
     return rate_limit_client_key(
-        f"{user_id}.{nonce}",
+        f"{user_id}.{nonce}.{password_hash}",
         purpose=f"{_TRUSTED_BROWSER_RATE_LIMIT_SCOPE}-cookie",
         settings=settings,
     )
@@ -344,31 +347,40 @@ async def _trusted_browser_nonce(
     db: AsyncSession,
     settings: Settings,
 ) -> str | None:
-    """The nonce of a valid trusted-browser cookie for the account `identifier` names."""
+    """The nonce of a valid trusted-browser cookie for the account `identifier` names,
+    signed since that account's last password change or reset."""
     user_id, _, rest = request.cookies.get(TRUSTED_BROWSER_COOKIE_NAME, "").partition(".")
     nonce, _, signature = rest.partition(".")
     if not (user_id and nonce and signature):
         return None
-    expected = _trusted_browser_signature(user_id, nonce, settings=settings)
-    if not hmac.compare_digest(signature.encode(), expected.encode()):
-        return None
-    # One extra query, only for a genuine cookie. End its read transaction before the
+    # One extra query, only for a well-formed cookie. End its read transaction before the
     # limiter counts, so a request never holds two pool connections (as imports do).
-    account_id = await auth_services.user_id_for_login_identifier(db, identifier=identifier)
+    account = await auth_services.user_id_and_password_hash_for_login_identifier(
+        db, identifier=identifier
+    )
     await db.commit()
-    return nonce if account_id is not None and str(account_id) == user_id else None
+    if account is None:
+        return None
+    account_id, password_hash = account
+    if str(account_id) != user_id:
+        return None
+    expected = _trusted_browser_signature(user_id, nonce, password_hash, settings=settings)
+    return nonce if hmac.compare_digest(signature.encode(), expected.encode()) else None
 
 
 def set_trusted_browser_cookie(
     response: Response,
     *,
     user_id: uuid.UUID,
+    password_hash: str,
     settings: Settings,
 ) -> None:
     """Set or renew, with a fresh nonce, the cookie behind this browser's own sign-in count."""
     nonce = generate_urlsafe_token()
     try:
-        signature = _trusted_browser_signature(str(user_id), nonce, settings=settings)
+        signature = _trusted_browser_signature(
+            str(user_id), nonce, password_hash, settings=settings
+        )
     except AuthRateLimiterUnavailableError:
         return  # no key outside local: no cookie, and the sign-in still succeeds (D-086)
     response.set_cookie(

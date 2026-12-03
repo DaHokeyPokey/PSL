@@ -250,7 +250,12 @@ async def login(
         raw_session_token=result.raw_session_token,
         settings=settings,
     )
-    set_trusted_browser_cookie(response, user_id=result.user.id, settings=settings)
+    set_trusted_browser_cookie(
+        response,
+        user_id=result.user.id,
+        password_hash=result.user.password_hash,
+        settings=settings,
+    )
     return _user_envelope(result)
 
 

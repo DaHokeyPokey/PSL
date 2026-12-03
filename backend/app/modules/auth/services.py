@@ -256,14 +256,15 @@ async def _load_user_by_identifier(
     return result.scalars().first()
 
 
-async def user_id_for_login_identifier(
+async def user_id_and_password_hash_for_login_identifier(
     db: AsyncSession,
     *,
     identifier: str,
-) -> uuid.UUID | None:
-    """The account a sign-in identifier names, found the way login_user finds it (#387)."""
+) -> tuple[uuid.UUID, str] | None:
+    """The ID and stored password hash of the account a sign-in identifier names, found
+    the way login_user finds it (#387, #423)."""
     user = await _load_user_by_identifier(db, identifier=identifier)
-    return user.id if user is not None else None
+    return (user.id, user.password_hash) if user is not None else None
 
 
 async def _registration_conflicts(
