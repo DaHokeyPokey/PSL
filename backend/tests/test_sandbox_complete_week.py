@@ -552,6 +552,32 @@ def test_a_settled_week_still_completes_and_moves_the_clock(
     assert jumps == [date(2026, 6, 8), date(2026, 6, 8)]
 
 
+def test_players_short_of_cards_for_a_deck_play_without_one_and_the_clock_moves(
+    db: Session,
+    jumps: list[date],
+) -> None:
+    world = _regular_world(db)
+    # Twelve names at three copies each cannot fill a 40-card deck: not_enough_cards.
+    world.season.max_copies_per_card = 3
+    db.commit()
+
+    outcome = _complete(db, world.season.id, now=_midday(SEASON_START))
+
+    assert {
+        (player.deck_card_count, player.matches_reported, player.errors)
+        for player in outcome.players
+    } == {(None, 1, ("not_enough_cards",))}
+    assert outcome.open_matches == ()
+    for match in world.matches[1]:
+        assert _result(db, match.id).status is SeasonMatchResultStatus.CONFIRMED  # type: ignore[union-attr]
+        assert [side.season_deck_id for side in _submissions(db, match.id)] == [None, None]
+    assert db.scalars(select(SeasonDeck)).all() == []
+    assert outcome.clock_advanced is True
+    assert jumps == [date(2026, 6, 8)]
+    [audit] = _week_audits(db)
+    assert audit.outcome == AuditOutcome.SUCCEEDED
+
+
 def test_a_late_failure_still_records_the_call_once_and_raises(
     db: Session,
     jumps: list[date],

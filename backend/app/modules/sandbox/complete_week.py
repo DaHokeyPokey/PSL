@@ -162,7 +162,8 @@ async def complete_week(
     Regular season, for each active player except the caller (unless included): the week's
     adds, then the "Sandbox Deck", then the week's matches with those decks; then the clock
     jumps to the next week, or to the day after the season's end date after the last week.
-    A match is only reported when both players have a Sandbox Deck saved in this run.
+    A player whose pool is too small for a deck (not_enough_cards) plays without one; a
+    match where a player has no Sandbox Deck from this run for any other reason stays open.
     Playoffs: the ready round is played, then the clock jumps to the next round's date, or
     to the archive-ready date once the bracket is final. Each step uses the real services,
     which commit as they go, so one player's failure does not undo the others' work.
@@ -245,12 +246,14 @@ async def complete_week(
             db,
             season_id=season_id,
             excluded_user_ids=excluded,
-            # Only decks saved in this run; the playoffs have no deck step.
+            # Only decks saved in this run; the playoffs have no deck step. A player short of
+            # cards plays without a deck (None); another deck error leaves their matches open.
             season_deck_ids=(
                 {
-                    user_id: deck.deck_id
+                    user_id: None if deck.error_code else deck.deck_id
                     for user_id, deck in decks.items()
-                    if deck.deck_id is not None and deck.error_code is None
+                    if (deck.deck_id is not None and deck.error_code is None)
+                    or deck.error_code == "not_enough_cards"
                 }
                 if week is not None
                 else None
@@ -258,7 +261,7 @@ async def complete_week(
             request_id=request_id,
             now=now,
         )
-        # not_enough_cards, exclusions and a used-up allowance only leave matches open.
+        # not_enough_cards, exclusions and a used-up allowance do not hold the clock.
         held = (
             bool(results.failed_matches)
             or any(add.error_code for add in adds.values())

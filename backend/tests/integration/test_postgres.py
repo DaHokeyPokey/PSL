@@ -4142,7 +4142,7 @@ def test_sandbox_week_report_keeps_a_committed_side_and_a_retry_completes_the_ma
 
 
 @pytest.mark.usefixtures("postgres_engine")
-def test_completing_a_sandbox_week_leaves_a_deckless_match_open_and_moves_the_clock_in_postgres(
+def test_completing_a_sandbox_week_plays_short_pools_without_a_deck_and_moves_the_clock_in_postgres(
     integration_loop: asyncio.AbstractEventLoop,
 ) -> None:
     sessionmaker = db_session.get_sessionmaker()
@@ -4184,6 +4184,8 @@ def test_completing_a_sandbox_week_leaves_a_deckless_match_open_and_moves_the_cl
                 )
             await session.flush()
             season.selected_set_id = card_set.id
+            # Twelve names at three copies each cannot fill a 40-card deck: not_enough_cards.
+            season.max_copies_per_card = 3
             session.add_all(
                 CardPrinting(
                     id=uuid4(),
@@ -4215,7 +4217,7 @@ def test_completing_a_sandbox_week_leaves_a_deckless_match_open_and_moves_the_cl
             }
             session.add_all(participants.values())
             await session.flush()
-            # The removed player gets no Sandbox Deck, so this match stays open untouched.
+            # The removed player has no deck step at all, so this match stays open untouched.
             session.add(
                 SeasonMatch(
                     id=extra_match_id,
@@ -4295,12 +4297,16 @@ def test_completing_a_sandbox_week_leaves_a_deckless_match_open_and_moves_the_cl
     assert {
         player.user_id: (player.cards_added, player.deck_card_count, player.matches_reported)
         for player in outcome.players
-    } == {world.one_id: (84, 40, 1), world.two_id: (84, 40, 1), three_id: (84, 40, 0)}
+    } == {world.one_id: (84, None, 1), world.two_id: (84, None, 1), three_id: (84, None, 0)}
+    assert {player.errors for player in outcome.players} == {("not_enough_cards",)}
     assert outcome.open_matches == (
         sandbox_complete_week.OpenMatch(match_id=extra_match_id, reason="no_sandbox_deck"),
     )
+    # Too few cards for a deck: both sides went in without one, and the match confirmed.
     assert match.result.status is SeasonMatchResultStatus.CONFIRMED
-    # No side, not even the active player's, went in for the match without a deck.
+    assert {side.season_deck_id for side in match.submissions.values()} == {None}
+    assert set(match.submissions) == {world.one_id, world.two_id}
+    # No side, not even the active player's, went in for the removed player's match.
     assert extra_rows == []
 
 

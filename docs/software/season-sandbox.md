@@ -153,9 +153,9 @@ Upcoming Seasons lists a season only before its start date. Once the season is c
 
 1. In the toolbar, check that **Season** shows your season. Select **Season start** if the toolbar offers it: the page reloads, and the toolbar shows `regular season · week 1`. If the toolbar already shows `regular season · week 1`, the season starts today, so there is no jump to make.
 2. Open the Commissioner portal **Dashboard** (`/commissioner`). This publishes the draft, and the **Schedule** card shows the first week's matches. If the card shows **Generate schedule** instead, select it.
-3. Play your own week by hand as `psl_commissioner`. From your season page (the current-season card on Home), open **Season Vault / Decks**, add this week's cards with **Weekly Add** and **Save Weekly Add**, build and save a season deck of at least 40 cards, then open your match and select **Submit result**.
+3. Play your own week by hand as `psl_commissioner`. From your season page (the current-season card on Home), open **Season Vault / Decks**, add this week's cards with **Weekly Add** and **Save Weekly Add**, optionally build and save a season deck of at least 40 cards, then open your match and select **Submit result**. **Deck played (optional)** can stay on `No deck`.
 4. Close your match. While **Include me** is off, Complete this week leaves every match you play in open, even when your side is already in, and the playoffs cannot be generated while any regular-season match is open. Either switch to your opponent and submit the same score, or tick **Include me**: it submits the missing side with your score, and also fills the rest of your weekly adds and saves you a "Sandbox Deck".
-5. Select **Complete this week**. For every other player it adds the week's cards up to their allowance, keeps a "Sandbox Deck" at the season's minimum size, and reports their matches with random best-of-three scores. Then it moves the clock to the next week's start.
+5. Select **Complete this week**. For every other player it adds the week's cards up to their allowance, keeps a "Sandbox Deck" at the season's minimum size, and reports their matches with random best-of-three scores. A player with too few cards for the deck plays without one. Then it moves the clock to the next week's start.
 6. Read the week summary, then select **Reload page**.
 7. For weeks 2 to 7, tick **Include me** and repeat steps 5 and 6, or play your own week by hand first.
 
@@ -199,7 +199,7 @@ The toolbar appears at the top of every page while you are signed in and the san
 | **Complete this week** | Regular season: weekly adds, a "Sandbox Deck" per player, and the week's matches, then a jump to the next week. Playoffs: every ready match, then a jump to the next round, or to Playoffs over once the bracket is final. Shows a summary with **Reload page**. |
 | **Switch user** and **Switch** | Sign in as another active, email-verified account, without a password, then reload. |
 
-The summary lists, per player, the cards added, the deck size, and the matches reported, plus any errors. "Matches left open" counts the matches it did not report, by reason: `excluded player` (you, while Include me is off), `no Sandbox Deck` (a player has no deck saved this run, usually because of too few cards), `disputed`, and `error`.
+The summary lists, per player, the cards added, the deck size, and the matches reported, plus any errors. "Matches left open" counts the matches it did not report, by reason: `excluded player` (you, while Include me is off), `no Sandbox Deck` (saving a player's deck failed this run; a player with too few cards plays without a deck instead), `disputed`, and `error`.
 
 When there is no week to complete, Complete this week does nothing and shows the next step:
 
