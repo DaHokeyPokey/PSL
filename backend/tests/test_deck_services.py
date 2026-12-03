@@ -1189,6 +1189,38 @@ def test_export_season_deck_to_profile_uses_collision_safe_name() -> None:
     assert audit.resource_type == "season_deck"
 
 
+def test_export_season_deck_to_profile_trims_a_long_name_so_the_copy_fits() -> None:
+    user_id = uuid.uuid4()
+    set_record = make_set()
+    season = make_season(selected_set_id=set_record.id, created_by_user_id=user_id)
+    membership = make_participant(season_id=season.id, user_id=user_id)
+    long_name = "B" * 120
+    season_deck = make_season_deck(season_id=season.id, user_id=user_id, name=long_name)
+    existing_profile = make_deck(user_id=user_id, name=long_name, sort_order=0)
+    db = FakeDeckSession(
+        execute_results=[
+            [season],
+            [membership],
+            [season_deck],
+            [existing_profile],
+            [],
+        ]
+    )
+
+    result = asyncio.run(
+        deck_services.export_season_deck_to_profile(
+            db,
+            season_id=season.id,
+            actor_user_id=user_id,
+            deck_id=season_deck.id,
+            now=datetime(2026, 6, 5, 14, 0, tzinfo=UTC),
+        )
+    )
+
+    assert result.deck.name == "B" * 106 + " (Season Copy)"
+    assert len(result.deck.name) == profile_decks.DECK_NAME_MAX_LENGTH
+
+
 def test_get_season_deck_allows_commissioner_to_read_member_deck() -> None:
     commissioner_id = uuid.uuid4()
     member_id = uuid.uuid4()

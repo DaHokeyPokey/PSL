@@ -363,6 +363,53 @@ def test_copy_profile_deck_uses_collision_safe_name_and_next_order() -> None:
     assert audit.metadata_json["copied_name"] == "League 60 (Copy 3)"
 
 
+@pytest.mark.parametrize(
+    ("source_name", "expected_name"),
+    [
+        ("A" * 120, "A" * 113 + " (Copy)"),
+        ("A" * 112 + " " + "B" * 7, "A" * 112 + " (Copy)"),
+    ],
+    ids=["at-limit", "trailing-space-after-trim"],
+)
+def test_copy_profile_deck_trims_a_long_name_so_the_copy_fits(
+    source_name: str, expected_name: str
+) -> None:
+    user_id = uuid.uuid4()
+    source = make_deck(user_id=user_id, name=source_name, sort_order=0)
+    db = FakeDeckSession(execute_results=[[source], [source]])
+
+    result = asyncio.run(
+        profile_decks.copy_profile_deck(
+            db,
+            user_id=user_id,
+            deck_id=source.id,
+            now=datetime(2026, 6, 4, 13, 0, tzinfo=UTC),
+        )
+    )
+
+    assert result.deck.name == expected_name
+    assert len(result.deck.name) <= profile_decks.DECK_NAME_MAX_LENGTH
+
+
+def test_copy_profile_deck_numbers_a_second_long_name_copy_so_it_fits() -> None:
+    user_id = uuid.uuid4()
+    source = make_deck(user_id=user_id, name="A" * 120, sort_order=0)
+    first_copy = make_deck(user_id=user_id, name="A" * 113 + " (Copy)", sort_order=1)
+    db = FakeDeckSession(execute_results=[[source], [source, first_copy]])
+
+    result = asyncio.run(
+        profile_decks.copy_profile_deck(
+            db,
+            user_id=user_id,
+            deck_id=source.id,
+            now=datetime(2026, 6, 4, 13, 0, tzinfo=UTC),
+        )
+    )
+
+    assert result.deck.name == "A" * 111 + " (Copy 2)"
+    assert len(result.deck.name) == profile_decks.DECK_NAME_MAX_LENGTH
+
+
 def test_delete_profile_deck_removes_owned_deck_and_audits() -> None:
     user_id = uuid.uuid4()
     deck = make_deck(user_id=user_id, name="Delete Me")

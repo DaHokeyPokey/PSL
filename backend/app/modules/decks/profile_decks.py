@@ -190,14 +190,20 @@ def _validate_minimum_legal_card_count(value: int) -> None:
 
 
 def _copy_name(base_name: str, existing_names: set[str], *, suffix: str) -> str:
-    candidate = f"{base_name}{suffix}"
+    def fit(name_suffix: str) -> str:
+        # Trim the base so base plus suffix still fits the deck name column.
+        room = DECK_NAME_MAX_LENGTH - len(name_suffix)
+        base = base_name if len(base_name) <= room else base_name[:room].rstrip()
+        return f"{base}{name_suffix}"
+
+    candidate = fit(suffix)
     if candidate not in existing_names:
         return candidate
 
     suffix_number = 2
     base_suffix = suffix[:-1]
     while True:
-        candidate = f"{base_name}{base_suffix} {suffix_number})"
+        candidate = fit(f"{base_suffix} {suffix_number})")
         if candidate not in existing_names:
             return candidate
         suffix_number += 1
