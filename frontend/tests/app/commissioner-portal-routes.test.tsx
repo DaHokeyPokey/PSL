@@ -209,11 +209,14 @@ function participantsResponse(canInviteUsers = true): Response {
   });
 }
 
-function playoffBracketEnvelope(status: "draft" | "finalized" | "published" = "draft"): Response {
+function playoffBracketEnvelope(
+  status: "draft" | "finalized" | "published" = "draft",
+  id = "bracket-1"
+): Response {
   const draft = status === "draft";
   return jsonResponse({
     playoff_bracket: {
-      id: "bracket-1",
+      id,
       season_id: "season-1",
       status,
       size: 4,
@@ -799,6 +802,84 @@ describe("Commissioner portal routes", () => {
       expect(fetchMock).toHaveBeenNthCalledWith(
         9,
         "/api/v1/seasons/season-1/playoffs/bracket-1",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+  });
+
+  function closeoutPanelFetchMock(currentBracket: Response) {
+    return vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "playoffs.write"]))
+      .mockResolvedValueOnce(
+        commissionerDashboardResponse({
+          focus: "current",
+          season: seasonDetail({
+            active_participant_count: 2,
+            lifecycle_phase: "regular_season",
+            name: "Current Season",
+            status: "active"
+          }),
+          current_week_label: "Week 8",
+          members: []
+        })
+      )
+      .mockResolvedValueOnce(scheduleEnvelope({ matches: [] }))
+      .mockResolvedValueOnce(standingsResponse())
+      .mockResolvedValueOnce(currentBracket);
+  }
+
+  it.each([
+    ["draft", true],
+    ["published", false]
+  ] as const)("offers Generate again for a %s bracket: %s", async (status, offered) => {
+    globalThis.fetch = closeoutPanelFetchMock(playoffBracketEnvelope(status)) as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const panel = await screen.findByLabelText("Playoff closeout and prep");
+    expect(await within(panel).findByRole("button", { name: "Open playoff page" })).toBeTruthy();
+    expect(within(panel).queryByRole("button", { name: "Generate again" }) !== null).toBe(offered);
+  });
+
+  it("generates a draft bracket again after a confirmation and opens the new bracket", async () => {
+    const fetchMock = closeoutPanelFetchMock(playoffBracketEnvelope("draft"))
+      .mockResolvedValueOnce(playoffBracketEnvelope("draft", "bracket-2"))
+      .mockResolvedValueOnce(seasonEnvelope({
+        active_participant_count: 2,
+        current_user_role: "commissioner",
+        lifecycle_phase: "regular_season",
+        status: "active"
+      }))
+      .mockResolvedValueOnce(participantsResponse())
+      .mockResolvedValueOnce(playoffBracketEnvelope("draft", "bracket-2"));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const panel = await screen.findByLabelText("Playoff closeout and prep");
+    fireEvent.click(await within(panel).findByRole("button", { name: "Generate again" }));
+    const dialog = screen.getByRole("dialog", { name: "Generate the bracket again" });
+    expect(within(dialog).getByText(/hand-made seed order is replaced/i)).toBeTruthy();
+    expect(
+      within(dialog).getByText(/agreed match times stay only where the same two players still meet in the same round/i)
+    ).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Generate again" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        6,
+        "/api/v1/seasons/season-1/playoffs/generate",
+        expect.objectContaining({ body: JSON.stringify({}), method: "POST" })
+      );
+    });
+    expect(await screen.findByRole("heading", { name: "Draft review" })).toBeTruthy();
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        9,
+        "/api/v1/seasons/season-1/playoffs/bracket-2",
         expect.objectContaining({ credentials: "include" })
       );
     });

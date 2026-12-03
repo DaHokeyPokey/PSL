@@ -437,6 +437,27 @@ def _unresolved_regular_match_ids(
     )
 
 
+async def _load_playoff_qualifiers(
+    db: PlayoffDbSession,
+    *,
+    season_id: uuid.UUID,
+    regular_matches: tuple[SeasonMatch, ...],
+    regular_results: tuple[SeasonMatchResult, ...],
+) -> tuple[tuple[SeasonParticipant, User], ...]:
+    participant_rows = await _load_participant_rows(db, season_id=season_id)
+    standings = build_regular_season_standings(
+        participants=participant_rows,
+        matches=regular_matches,
+        results=regular_results,
+    )
+    # Every player in the standings makes the playoffs, seeded by regular-season rank.
+    row_by_user = {user.id: (participant, user) for participant, user in participant_rows}
+    qualifiers = tuple(row_by_user[row.user.id] for row in standings if row.user.id in row_by_user)
+    if len(qualifiers) != len(standings):
+        raise PlayoffValidationError(("playoff_seed_resolution_failed",))
+    return qualifiers
+
+
 def _round_start_date(season: Season, round_number: int) -> date | None:
     if season.playoff_start_date is None:
         return None
@@ -740,6 +761,52 @@ async def _require_extended_window_free(
         )
 
 
+_AgreedTimes = dict[
+    tuple[int, frozenset[uuid.UUID | None]],
+    tuple[datetime | None, uuid.UUID | None],
+]
+
+
+async def _load_draft_agreed_times(
+    db: PlayoffDbSession,
+    *,
+    bracket: SeasonPlayoffBracket,
+) -> _AgreedTimes:
+    # A reopened draft keeps the times players agreed while it was published, keyed by round
+    # and pairing so a regenerated bracket can keep them where the same two players still meet.
+    round_by_match_id = {
+        playoff_match.match_id: playoff_match.round_number
+        for playoff_match in await _load_bracket_matches(db, bracket_id=bracket.id)
+    }
+    return {
+        (
+            round_by_match_id[match.id],
+            frozenset((match.player_one_user_id, match.player_two_user_id)),
+        ): (match.agreed_match_time_at, match.agreed_match_time_set_by_user_id)
+        for match in await _load_schedule_matches(db, schedule_id=bracket.schedule_id)
+        if match.agreed_match_time_at is not None and match.id in round_by_match_id
+    }
+
+
+async def _delete_draft_bracket(db: PlayoffDbSession, *, bracket: SeasonPlayoffBracket) -> None:
+    # The foreign-key order lifecycle uses for a season's rows; a draft has no results to delete.
+    bracket_id, schedule_id = bracket.id, bracket.schedule_id
+    await db.execute(delete(SeasonPlayoffMatch).where(SeasonPlayoffMatch.bracket_id == bracket_id))
+    await db.execute(delete(SeasonPlayoffSeed).where(SeasonPlayoffSeed.bracket_id == bracket_id))
+    await db.execute(delete(SeasonPlayoffBracket).where(SeasonPlayoffBracket.id == bracket_id))
+    await db.execute(delete(SeasonMatch).where(SeasonMatch.schedule_id == schedule_id))
+    await db.execute(
+        delete(SeasonScheduleParticipant).where(
+            SeasonScheduleParticipant.schedule_id == schedule_id
+        )
+    )
+    await db.execute(
+        delete(SeasonScheduleRound).where(SeasonScheduleRound.schedule_id == schedule_id)
+    )
+    await db.execute(delete(SeasonSchedule).where(SeasonSchedule.id == schedule_id))
+    await db.flush()
+
+
 async def generate_playoff_bracket(
     db: PlayoffDbSession,
     *,
@@ -761,11 +828,17 @@ async def generate_playoff_bracket(
             actor_global_roles=actor_global_roles,
         )
         existing_bracket = await _load_bracket(db, season_id=season.id, for_update=True)
+        carried_times: _AgreedTimes = {}
+        # Only a draft nobody has played yet is replaced.
         if existing_bracket is not None:
-            raise PlayoffValidationError(
-                ("playoff_bracket_already_exists",),
-                code="playoff_conflict",
-            )
+            if existing_bracket.status is not SeasonPlayoffBracketStatus.DRAFT:
+                raise PlayoffValidationError(
+                    ("playoff_bracket_already_exists",),
+                    code="playoff_conflict",
+                )
+            if await _load_results(db, schedule_id=existing_bracket.schedule_id):
+                raise PlayoffValidationError(("playoff_result_activity_started",))
+            carried_times = await _load_draft_agreed_times(db, bracket=existing_bracket)
         regular_schedule = await _load_regular_schedule(db, season_id=season.id)
         if regular_schedule is None:
             raise PlayoffValidationError(("regular_schedule_required",))
@@ -774,14 +847,13 @@ async def generate_playoff_bracket(
         unresolved = _unresolved_regular_match_ids(matches=regular_matches, results=regular_results)
         if unresolved:
             raise PlayoffValidationError(("regular_season_unresolved_matches",))
-        participant_rows = await _load_participant_rows(db, season_id=season.id)
-        standings = build_regular_season_standings(
-            participants=participant_rows,
-            matches=regular_matches,
-            results=regular_results,
+        selected_rows = await _load_playoff_qualifiers(
+            db,
+            season_id=season.id,
+            regular_matches=regular_matches,
+            regular_results=regular_results,
         )
-        # Every player in the standings makes the playoffs, seeded by regular-season rank.
-        size = len(standings)
+        size = len(selected_rows)
         if size > MAX_PLAYOFF_PLAYERS:
             raise PlayoffValidationError(
                 ("unsupported_playoff_size",),
@@ -791,20 +863,6 @@ async def generate_playoff_bracket(
         if size < 2:
             raise PlayoffValidationError(("not_enough_playoff_participants",))
         planned_matches = _planned_matches(size)
-
-        selected_rows: list[tuple[SeasonParticipant, User]] = []
-        participants_by_user = {
-            participant.user_id: participant for participant, _ in participant_rows
-        }
-        users_by_id = {user.id: user for _, user in participant_rows}
-        for row in standings:
-            participant = participants_by_user.get(row.user.id)
-            user = users_by_id.get(row.user.id)
-            if participant is None or user is None:
-                continue
-            selected_rows.append((participant, user))
-        if len(selected_rows) != size:
-            raise PlayoffValidationError(("playoff_seed_resolution_failed",))
         if season.playoff_start_date is not None:
             needed_end_date = derive_playoff_end_date(
                 playoff_start_date=season.playoff_start_date,
@@ -819,6 +877,8 @@ async def generate_playoff_bracket(
                     player_count=size,
                 )
                 season.playoff_end_date = needed_end_date
+        if existing_bracket is not None:
+            await _delete_draft_bracket(db, bracket=existing_bracket)
 
         schedule = SeasonSchedule(
             id=uuid.uuid4(),
@@ -920,12 +980,26 @@ async def generate_playoff_bracket(
 
         # Bracket rows reference their season match and each other, so the season matches go
         # first, then the bracket rows, then the links between bracket rows.
+        carried_count = 0
         for playoff_match in playoff_matches:
             season_match = _build_season_match(
                 season_id=season.id,
                 playoff_match=playoff_match,
             )
             if season_match is not None:
+                # The same rule as reseeding: only a pairing that still meets keeps its time.
+                carried = carried_times.get(
+                    (
+                        playoff_match.round_number,
+                        frozenset((season_match.player_one_user_id, season_match.player_two_user_id)),
+                    )
+                )
+                if carried is not None:
+                    (
+                        season_match.agreed_match_time_at,
+                        season_match.agreed_match_time_set_by_user_id,
+                    ) = carried
+                    carried_count += 1
                 db.add(season_match)
         await db.flush()
         for playoff_match in playoff_matches:
@@ -960,7 +1034,15 @@ async def generate_playoff_bracket(
             resource_id=bracket.id,
             season_id=season.id,
             request_id=request_id,
-            metadata={"size": size},
+            metadata=(
+                {"size": size}
+                if existing_bracket is None
+                else {
+                    "size": size,
+                    "replaced_draft_bracket_id": str(existing_bracket.id),
+                    "carried_agreed_times": carried_count,
+                }
+            ),
         )
         await db.flush()
         await db.commit()
@@ -1224,6 +1306,23 @@ async def publish_playoff_bracket(
         unresolved = _unresolved_regular_match_ids(matches=regular_matches, results=regular_results)
         if unresolved:
             raise PlayoffValidationError(("regular_season_unresolved_matches",))
+        seeds = await _load_bracket_seeds(db, bracket_id=bracket.id)
+        qualifiers = await _load_playoff_qualifiers(
+            db,
+            season_id=season.id,
+            regular_matches=regular_matches,
+            regular_results=regular_results,
+        )
+        # A hand-made order of the same players publishes; a changed field needs a new bracket.
+        if {seed.user_id for seed in seeds} != {user.id for _, user in qualifiers}:
+            raise PlayoffValidationError(
+                ("playoff_seeds_out_of_date",),
+                code="playoff_seeds_out_of_date",
+                message=(
+                    "The players in this draft bracket no longer match the regular-season "
+                    "standings. Generate the bracket again, then approve playoffs."
+                ),
+            )
         bracket.status = SeasonPlayoffBracketStatus.PUBLISHED
         bracket.published_at = timestamp
         bracket.published_by_user_id = actor_user_id
@@ -1234,7 +1333,6 @@ async def publish_playoff_bracket(
         season.regular_season_finalized_by_user_id = actor_user_id
         season.status = SeasonStatus.ACTIVE
         await db.flush()
-        seeds = await _load_bracket_seeds(db, bracket_id=bracket.id)
         await capture_final_snapshot(
             db,
             season_id=season.id,

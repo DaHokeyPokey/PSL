@@ -2387,6 +2387,112 @@ def test_saving_a_new_draft_playoff_seed_order_reseeds_the_draft_matches_in_post
     integration_loop.run_until_complete(reseed())
 
 
+@pytest.mark.usefixtures("postgres_engine")
+def test_generating_a_reopened_draft_playoff_bracket_again_replaces_its_rows_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # Rows use unique ids and the schema is dropped at module teardown, so there is no cleanup.
+    sessionmaker = db_session.get_sessionmaker()
+    agreed_at = datetime(2099, 9, 9, 23, 0, tzinfo=UTC)
+
+    async def generate_again() -> None:
+        commissioner_id, player_ids, season_id = await _insert_ranked_season(
+            sessionmaker,
+            player_count=6,
+        )
+        async with sessionmaker() as session:
+            old = await playoff_services.generate_playoff_bracket(
+                session, season_id=season_id, actor_user_id=commissioner_id, actor_global_roles=()
+            )
+        # A hand-made order with rank 4 first, so the quarterfinals are 3 v 6 and 1 v 5.
+        async with sessionmaker() as session:
+            await playoff_services.adjust_draft_playoff_seeds(
+                session,
+                season_id=season_id,
+                seed_user_ids=tuple(player_ids[rank - 1] for rank in (4, 2, 3, 1, 5, 6)),
+                actor_user_id=commissioner_id,
+                actor_global_roles=(),
+            )
+        async with sessionmaker() as session:
+            published = await playoff_services.publish_playoff_bracket(
+                session, season_id=season_id, actor_user_id=commissioner_id, actor_global_roles=()
+            )
+        # Both quarterfinal pairs agree a time while the bracket is published.
+        for season_match in published.season_matches:
+            assert season_match.player_one_user_id is not None
+            async with sessionmaker() as session:
+                await schedule_services.set_agreed_match_time(
+                    session,
+                    season_id=season_id,
+                    match_id=season_match.id,
+                    actor_user_id=season_match.player_one_user_id,
+                    actor_global_roles=(),
+                    agreed_match_time_at=agreed_at,
+                )
+        async with sessionmaker() as session:
+            await playoff_services.reopen_playoff_bracket(
+                session, season_id=season_id, actor_user_id=commissioner_id, actor_global_roles=()
+            )
+        async with sessionmaker() as session:
+            new = await playoff_services.generate_playoff_bracket(
+                session, season_id=season_id, actor_user_id=commissioner_id, actor_global_roles=()
+            )
+
+        async with sessionmaker() as session:
+            for old_rows in (
+                select(SeasonPlayoffBracket.id).where(SeasonPlayoffBracket.id == old.bracket.id),
+                select(SeasonPlayoffSeed.id).where(SeasonPlayoffSeed.bracket_id == old.bracket.id),
+                select(SeasonPlayoffMatch.id).where(
+                    SeasonPlayoffMatch.bracket_id == old.bracket.id
+                ),
+                select(SeasonMatch.id).where(SeasonMatch.schedule_id == old.schedule.id),
+                select(SeasonScheduleParticipant.id).where(
+                    SeasonScheduleParticipant.schedule_id == old.schedule.id
+                ),
+                select(SeasonScheduleRound.id).where(
+                    SeasonScheduleRound.schedule_id == old.schedule.id
+                ),
+                select(SeasonSchedule.id).where(SeasonSchedule.id == old.schedule.id),
+            ):
+                assert (await session.execute(old_rows)).first() is None
+            seeds = (
+                (
+                    await session.execute(
+                        select(SeasonPlayoffSeed).where(
+                            SeasonPlayoffSeed.bracket_id == new.bracket.id
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert {seed.user_id: seed.seed_number for seed in seeds} == {
+                user_id: seed_number for seed_number, user_id in enumerate(player_ids, start=1)
+            }
+            season_matches = (
+                (
+                    await session.execute(
+                        select(SeasonMatch).where(SeasonMatch.schedule_id == new.schedule.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            # The standings meet 3 v 6 again and keep its time; 4 v 5 is a new pairing.
+            assert {
+                frozenset((match.player_one_user_id, match.player_two_user_id)): (
+                    match.agreed_match_time_at,
+                    match.agreed_match_time_set_by_user_id,
+                )
+                for match in season_matches
+            } == {
+                frozenset((player_ids[2], player_ids[5])): (agreed_at, player_ids[2]),
+                frozenset((player_ids[3], player_ids[4])): (None, None),
+            }
+
+    integration_loop.run_until_complete(generate_again())
+
+
 async def _insert_reserved_season(
     sessionmaker: Any,
     *,
