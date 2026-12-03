@@ -15,7 +15,12 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.router import api_router
 from app.core.config import get_settings, normalized_origin
-from app.core.errors import API_ERROR_RESPONSES, _error_response, register_exception_handlers
+from app.core.errors import (
+    API_ERROR_RESPONSES,
+    _error_response,
+    register_exception_handlers,
+    request_id_from_request,
+)
 from app.db.session import get_sessionmaker
 from app.modules.sandbox.middleware import SandboxClockMiddleware
 from app.modules.sandbox.routes import router as sandbox_router
@@ -194,6 +199,7 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
                         "error": {
                             "code": "csrf_origin_forbidden",
                             "message": "Request origin or referer is not allowed.",
+                            "request_id": request_id_from_request(request),
                         }
                     },
                 )

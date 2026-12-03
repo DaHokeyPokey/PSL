@@ -4,6 +4,7 @@ import asyncio
 import uuid
 from collections.abc import Generator
 from datetime import UTC, datetime
+from unittest.mock import ANY
 
 import pytest
 from fastapi.testclient import TestClient
@@ -70,6 +71,7 @@ def test_admin_scryfall_sync_status_requires_authentication() -> None:
         "error": {
             "code": "unauthenticated",
             "message": "Authentication required.",
+            "request_id": ANY,
         }
     }
 
@@ -129,6 +131,7 @@ def test_admin_scryfall_sync_status_requires_admin_role() -> None:
         "error": {
             "code": "admin_required",
             "message": "Admin access required.",
+            "request_id": ANY,
         }
     }
 
@@ -203,6 +206,7 @@ def test_admin_scryfall_sync_status_reports_lock_unavailable(
         "error": {
             "code": "scryfall_sync_lock_unavailable",
             "message": "Scryfall sync lock is unavailable.",
+            "request_id": ANY,
         }
     }
 
@@ -295,6 +299,7 @@ def test_admin_scryfall_sync_manual_trigger_reports_conflict_when_running(
         "error": {
             "code": "scryfall_sync_already_running",
             "message": "A Scryfall sync is already running.",
+            "request_id": ANY,
         }
     }
     assert calls == []
@@ -320,6 +325,7 @@ def test_admin_scryfall_sync_manual_trigger_reports_lock_unavailable(
         "error": {
             "code": "scryfall_sync_lock_unavailable",
             "message": "Scryfall sync lock is unavailable.",
+            "request_id": ANY,
         }
     }
 

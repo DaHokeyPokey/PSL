@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import UTC, date, datetime
+from unittest.mock import ANY
 
 import pytest
 from fastapi.testclient import TestClient
@@ -221,7 +222,7 @@ def test_commissioner_can_delete_own_draft_season(
             "args": (fake_db,),
             "actor_is_admin": False,
             "actor_user_id": commissioner.id,
-            "request_id": None,
+            "request_id": ANY,
             "season_id": season_id,
         }
     ]
@@ -258,7 +259,7 @@ def test_commissioner_can_cancel_own_upcoming_season(
             "args": (fake_db,),
             "actor_is_admin": False,
             "actor_user_id": commissioner.id,
-            "request_id": None,
+            "request_id": ANY,
             "season_id": season_id,
         }
     ]
@@ -317,7 +318,7 @@ def test_commissioner_finishes_catch_up_and_gets_the_season_back(
             "args": (fake_db,),
             "actor_is_admin": False,
             "actor_user_id": commissioner.id,
-            "request_id": None,
+            "request_id": ANY,
             "season_id": season_id,
         }
     ]

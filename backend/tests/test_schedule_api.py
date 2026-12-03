@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Generator
 from datetime import UTC, date, datetime
+from unittest.mock import ANY
 
 import pytest
 from fastapi.testclient import TestClient
@@ -363,5 +364,6 @@ def test_publish_schedule_maps_validation_failure(
         "error": {
             "code": "schedule_publish_blocked",
             "message": "Schedule cannot be published until it is a valid round robin.",
+            "request_id": ANY,
         }
     }

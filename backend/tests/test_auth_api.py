@@ -7,6 +7,7 @@ from collections.abc import Coroutine, Generator
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, Never, TypeVar, cast
+from unittest.mock import ANY
 
 import pytest
 from fastapi.testclient import TestClient
@@ -704,6 +705,7 @@ def test_login_failure_is_generic_and_does_not_set_cookie(
         "error": {
             "code": "invalid_credentials",
             "message": "Invalid email/username or password.",
+            "request_id": ANY,
         }
     }
     assert "set-cookie" not in response.headers
@@ -742,6 +744,7 @@ def test_auth_rate_limiter_backend_failure_returns_safe_error(
         "error": {
             "code": "auth_rate_limiter_unavailable",
             "message": "Authentication is temporarily unavailable.",
+            "request_id": ANY,
         }
     }
     assert calls == 0
@@ -777,6 +780,7 @@ def test_login_rate_limit_uses_configured_attempt_limit(
         "error": {
             "code": "rate_limit_exceeded",
             "message": "Too many requests. Please try again later.",
+            "request_id": ANY,
         }
     }
     assert calls == 1
@@ -786,6 +790,7 @@ _RATE_LIMITED = {
     "error": {
         "code": "rate_limit_exceeded",
         "message": "Too many requests. Please try again later.",
+        "request_id": ANY,
     }
 }
 
@@ -915,6 +920,7 @@ def test_login_identifier_limiter_failure_fails_closed(
         "error": {
             "code": "auth_rate_limiter_unavailable",
             "message": "Authentication is temporarily unavailable.",
+            "request_id": ANY,
         }
     }
     assert calls == []
@@ -1104,6 +1110,7 @@ def test_a_trusted_browser_counter_failure_fails_closed(
         "error": {
             "code": "auth_rate_limiter_unavailable",
             "message": "Authentication is temporarily unavailable.",
+            "request_id": ANY,
         }
     }
     assert "set-cookie" not in response.headers
@@ -1343,6 +1350,7 @@ def test_me_requires_authentication() -> None:
         "error": {
             "code": "unauthenticated",
             "message": "Authentication required.",
+            "request_id": ANY,
         }
     }
 

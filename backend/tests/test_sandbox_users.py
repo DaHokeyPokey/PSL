@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import ANY
 
 import pytest
 from fastapi import FastAPI
@@ -409,6 +410,7 @@ def test_switch_user_is_rate_limited_under_its_own_scope(
         "error": {
             "code": "rate_limit_exceeded",
             "message": "Too many requests. Please try again later.",
+            "request_id": ANY,
         }
     }
     assert limiter.attempts == {("auth.sandbox_switch_user", "testclient"): max_attempts}

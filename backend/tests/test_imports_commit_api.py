@@ -279,6 +279,19 @@ def test_a_commit_writes_one_summary_audit_event_without_the_card_list(vault: Va
     ]
 
 
+def test_a_request_without_a_request_id_shares_a_generated_one_with_its_audit_row(
+    vault: Vault,
+) -> None:
+    response = TestClient(app).post(URL, json={"rows": []})
+
+    assert response.status_code == 422, response.text
+    request_id = response.json()["error"].get("request_id")
+    assert isinstance(request_id, str) and request_id
+    assert [audit_request_id for _, _, audit_request_id, _ in _audits(vault.session)] == [
+        request_id
+    ]
+
+
 def test_an_empty_import_is_rejected(vault: Vault) -> None:
     before = _quantities(vault.session)
 

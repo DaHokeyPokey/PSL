@@ -12,6 +12,7 @@ import asyncio
 import uuid
 from collections.abc import Generator
 from typing import Any
+from unittest.mock import ANY
 
 import pytest
 from fastapi import Request
@@ -39,12 +40,14 @@ TOO_MANY = {
     "error": {
         "code": "rate_limit_exceeded",
         "message": "Too many requests. Please try again later.",
+        "request_id": ANY,
     }
 }
 UNAVAILABLE = {
     "error": {
         "code": "import_rate_limiter_unavailable",
         "message": "Imports are temporarily unavailable.",
+        "request_id": ANY,
     }
 }
 

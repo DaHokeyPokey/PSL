@@ -6,6 +6,7 @@ from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import ANY
 
 import pytest
 from fastapi.testclient import TestClient
@@ -201,6 +202,7 @@ def test_admin_rbac_roles_requires_admin_role() -> None:
         "error": {
             "code": "admin_required",
             "message": "Admin access required.",
+            "request_id": ANY,
         }
     }
 

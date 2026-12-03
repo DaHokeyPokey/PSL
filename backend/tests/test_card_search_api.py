@@ -6,6 +6,7 @@ from collections.abc import Generator
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, cast
+from unittest.mock import ANY
 
 import pytest
 from fastapi.testclient import TestClient
@@ -216,6 +217,7 @@ def test_card_search_requires_authentication() -> None:
         "error": {
             "code": "unauthenticated",
             "message": "Authentication required.",
+            "request_id": ANY,
         }
     }
 
@@ -637,6 +639,7 @@ def test_selected_set_card_search_requires_authentication() -> None:
         "error": {
             "code": "unauthenticated",
             "message": "Authentication required.",
+            "request_id": ANY,
         }
     }
 
