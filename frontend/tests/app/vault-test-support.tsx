@@ -466,7 +466,7 @@ export function profileDeckDetailEnvelope({
                 collector_number: cards[0]?.collectorNumber ?? "001",
                 rarity: cards[0]?.rarity ?? "common",
                 mana_cost: cards[0]?.manaCost ?? "{1}",
-                cmc: Number(cards[0]?.manaValue ?? "1"),
+                cmc: cards[0]?.manaValue ?? "1",
                 type_line: cards[0]?.typeLine ?? "Creature",
                 oracle_text: null,
                 image_uris: {
@@ -494,7 +494,7 @@ export function profileDeckDetailEnvelope({
                   collector_number: card.collectorNumber,
                   rarity: card.rarity,
                   mana_cost: card.manaCost,
-                  cmc: Number(card.manaValue),
+                  cmc: card.manaValue,
                   type_line: card.typeLine,
                   oracle_text: null,
                   image_uris: {

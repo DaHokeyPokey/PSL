@@ -501,7 +501,7 @@ function normalizeDeckCardSummary(value: unknown): DeckCardSummary {
     collectorNumber: readString(card, "collector_number", INVALID_DECK_RESPONSE),
     rarity: readNullableString(card, "rarity"),
     manaCost: readNullableString(card, "mana_cost"),
-    cmc: readNullableNumber(card, "cmc"),
+    cmc: readNullableNumeric(card, "cmc"),
     typeLine: readNullableString(card, "type_line"),
     oracleText: readNullableString(card, "oracle_text"),
     imageUris: readRecord(card, "image_uris")
@@ -565,6 +565,19 @@ function readNumber(value: Record<string, unknown>, field: string, errorMessage:
 function readNullableNumber(value: Record<string, unknown>, field: string): number | null {
   const fieldValue = value[field];
   return typeof fieldValue === "number" ? fieldValue : null;
+}
+
+// Reads a number the API may send as a decimal string ("3", "2.0").
+function readNullableNumeric(value: Record<string, unknown>, field: string): number | null {
+  const fieldValue = value[field];
+  if (typeof fieldValue === "number") {
+    return fieldValue;
+  }
+  if (typeof fieldValue !== "string" || fieldValue.trim() === "") {
+    return null;
+  }
+  const parsed = Number(fieldValue);
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 function readBoolean(value: Record<string, unknown>, field: string): boolean {

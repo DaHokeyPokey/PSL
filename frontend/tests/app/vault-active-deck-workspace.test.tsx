@@ -69,7 +69,7 @@ const SEASON_BOLT_SUMMARY = {
   collector_number: SEASON_BOLT?.collector_number ?? "146",
   rarity: "common",
   mana_cost: "{R}",
-  cmc: 1,
+  cmc: "1",
   type_line: "Instant",
   oracle_text: null,
   image_uris: {
@@ -609,6 +609,69 @@ describe("Active deck workspace", () => {
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
   });
 
+  it("charts a deck loaded from the deck API by mana value, and again after it saves", async () => {
+    // The deck API sends mana values as decimal strings. The Plains stays off the curve.
+    const savedCards = [
+      { ...PROFILE_VAULT_LIGHTNING_BOLT_CARD, cardId: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id, selectedCardId: "selected-1" },
+      { ...PROFILE_VAULT_SERRA_ANGEL_CARD, cardId: PROFILE_VAULT_SERRA_ANGEL_CARD.id, manaValue: "5.0", selectedCardId: "selected-2" },
+      {
+        cardId: "plains-fdn-272",
+        collectorNumber: "272",
+        manaCost: "",
+        manaValue: "0",
+        name: "Plains",
+        rarity: "common",
+        selectedCardId: "selected-3",
+        setCode: "fdn",
+        setName: "Foundations",
+        typeLine: "Basic Land — Plains"
+      }
+    ];
+    const savedCounterspell = {
+      cardId: "counterspell-mh2-267",
+      collectorNumber: "267",
+      manaCost: "{U}{U}",
+      manaValue: "2",
+      name: "Counterspell",
+      rarity: "uncommon",
+      selectedCardId: "selected-4",
+      setCode: "mh2",
+      setName: "Modern Horizons 2",
+      typeLine: "Instant"
+    };
+    const listedDeck = (profileDeckEnvelope({ cardCount: savedCards.length }) as { deck: unknown }).deck;
+    const baseFetch = profileFetch("owned-bolt");
+    const save = holdSave(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const { pathname } = requestUrl(input);
+      if (!init?.method && pathname.endsWith("/profile/me/decks")) {
+        return jsonResponse(profileDeckListEnvelope([listedDeck]));
+      }
+      if (!init?.method && pathname.endsWith("/profile/me/decks/deck-1")) {
+        return jsonResponse(profileDeckDetailEnvelope({ cards: savedCards }));
+      }
+      return baseFetch(input, init);
+    }, "/profile/me/decks/deck-1/cards");
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const deckPanel = await openDeckFromHome(user, "Deck 1");
+    await within(deckPanel).findByRole("article", { name: "Serra Angel" });
+
+    expect(chartRows(deckPanel, "Mana value curve")).toEqual(["0: 0", "1: 1", "2: 0", "3: 0", "4: 0", "5: 1", "6: 0", "7+: 0"]);
+
+    await addSearchCardToDeck(user, searchPanel, deckPanel, COUNTERSPELL_CARD);
+    await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+    await waitFor(() => expect(save.answer).toBeDefined());
+    await act(async () =>
+      save.answer?.(jsonResponse(profileDeckDetailEnvelope({ cards: [...savedCards, savedCounterspell] })))
+    );
+
+    await within(deckPanel).findByRole("button", { name: "Save Deck" });
+    expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
+    expect(chartRows(deckPanel, "Mana value curve")).toEqual(["0: 0", "1: 1", "2: 1", "3: 0", "4: 0", "5: 1", "6: 0", "7+: 0"]);
+  });
+
   it("lists the season deck's matches in week order, each linking to its match page", async () => {
     globalThis.fetch = seasonFetch({
       // The API sends the matches in week order, regular season first.
@@ -1092,7 +1155,7 @@ describe("Season Pool ownership", () => {
       name: "Plains",
       collector_number: "272",
       mana_cost: null,
-      cmc: 0,
+      cmc: "0",
       type_line: "Basic Land — Plains",
       image_uris: { normal: "https://cards.example.test/plains-fdn-272.jpg" }
     };

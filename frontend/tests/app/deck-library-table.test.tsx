@@ -37,7 +37,7 @@ function representativeCard(id: string, name: string, imageUrl: string) {
     collector_number: "146",
     rarity: "common",
     mana_cost: "{R}",
-    cmc: 1,
+    cmc: "1",
     type_line: "Instant",
     oracle_text: null,
     image_uris: { normal: imageUrl }

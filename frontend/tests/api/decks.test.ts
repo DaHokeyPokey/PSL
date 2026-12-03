@@ -85,7 +85,7 @@ function profileDeckDetailEnvelope(): unknown {
             collector_number: "146",
             rarity: "common",
             mana_cost: "{R}",
-            cmc: 1,
+            cmc: "1",
             type_line: "Instant",
             oracle_text: "Lightning Bolt deals 3 damage to any target.",
             image_uris: {
@@ -116,7 +116,7 @@ function profileDeckDetailEnvelope(): unknown {
                 collector_number: "146",
                 rarity: "common",
                 mana_cost: "{R}",
-                cmc: 1,
+                cmc: "1",
                 type_line: "Instant",
                 oracle_text: "Lightning Bolt deals 3 damage to any target.",
                 image_uris: {
@@ -140,7 +140,7 @@ function profileDeckDetailEnvelope(): unknown {
                 collector_number: "001",
                 rarity: "rare",
                 mana_cost: "{R}",
-                cmc: 1,
+                cmc: "1",
                 type_line: "Instant",
                 oracle_text: "Lightning Bolt deals 3 damage to any target.",
                 image_uris: {
@@ -223,7 +223,7 @@ function seasonDeckDetailEnvelope(): unknown {
             collector_number: "016",
             rarity: "common",
             mana_cost: "{1}{W}",
-            cmc: 2,
+            cmc: "2",
             type_line: "Creature - Cat",
             oracle_text: "When Helpful Hunter enters, gain 1 life.",
             image_uris: {
@@ -263,7 +263,7 @@ describe("deck API", () => {
       collector_number: "146",
       rarity: "common",
       mana_cost: "{R}",
-      cmc: 1,
+      cmc: "1",
       type_line: "Instant",
       oracle_text: "Lightning Bolt deals 3 damage to any target.",
       image_uris: {
@@ -331,7 +331,7 @@ describe("deck API", () => {
       collector_number: "155",
       rarity: "rare",
       mana_cost: "{4}{R}{R}",
-      cmc: 6,
+      cmc: "6",
       type_line: "Creature - Dragon",
       oracle_text: null,
       image_uris: { normal: "https://cards.example.test/shivan.jpg" }
@@ -363,6 +363,25 @@ describe("deck API", () => {
     expect(profileDeck?.manaCurve).toEqual([0, 1, 0, 0, 0, 0, 1, 0]);
     expect(seasonDeck?.keyCards[0]?.imageUris).toEqual({ normal: "https://cards.example.test/shivan.jpg" });
     expect(seasonDeck?.manaCurve).toEqual([0, 1, 0, 0, 0, 0, 1, 0]);
+  });
+
+  // The API sends a card's mana value as a decimal string.
+  it.each([
+    { cmc: "3", expected: 3 },
+    { cmc: "2.0", expected: 2 },
+    { cmc: 4, expected: 4 },
+    { cmc: null, expected: null },
+    { cmc: "", expected: null },
+    { cmc: " ", expected: null },
+    { cmc: "X", expected: null }
+  ])("reads a deck card's mana value $cmc as $expected", async ({ cmc, expected }) => {
+    const detail = profileDeckDetailEnvelope() as { deck: { groups: [{ representative_card: { cmc: unknown } }] } };
+    detail.deck.groups[0].representative_card.cmc = cmc;
+    globalThis.fetch = vi.fn().mockResolvedValueOnce(jsonResponse(detail)) as unknown as typeof fetch;
+
+    const deck = await loadProfileDeck("deck-1");
+
+    expect(deck.groups[0]?.representativeCard.cmc).toBe(expected);
   });
 
   it("maps season deck match stats and treats missing stats as no matches", async () => {
