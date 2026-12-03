@@ -11,6 +11,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from urllib.parse import unquote
 from uuid import UUID, uuid4
 
 import httpx
@@ -842,6 +843,71 @@ def test_a_password_reset_for_an_invited_email_leaves_the_invite_deletable_in_po
 
         async with sessionmaker() as session:
             assert await session.get(User, placeholder_id) is None
+
+    integration_loop.run_until_complete(check_database())
+
+
+def test_an_invite_token_refused_by_verify_email_leaves_the_invite_deletable_in_postgres(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    del postgres_engine
+    sessionmaker = db_session.get_sessionmaker()
+    admin_id = uuid4()
+    invited_email = f"verify-invite-{admin_id}@example.test"
+
+    async def check_database() -> None:
+        async with sessionmaker.begin() as session:
+            session.add(
+                User(
+                    id=admin_id,
+                    email=f"verify-invite-admin-{admin_id}@example.test",
+                    username=f"admin_{admin_id.hex[:20]}",
+                    password_hash="integration-only",
+                    status=UserStatus.ACTIVE,
+                    email_verified_at=datetime.now(UTC),
+                )
+            )
+        async with sessionmaker() as session:
+            preview = await admin_services.create_account_invite(
+                session,
+                actor_user_id=admin_id,
+                email=invited_email,
+                invitation_base_url="http://localhost:5173",
+            )
+            placeholder_id = await session.scalar(
+                select(User.id).where(User.email == invited_email)
+            )
+            assert placeholder_id is not None
+        invite_token = unquote(preview.action_url.split("#token=", 1)[1])
+
+        # The invite email reads like a verify email, so the invitee may paste its token there.
+        async with sessionmaker() as session:
+            with pytest.raises(auth_services.InvalidAccountActionTokenError):
+                await auth_services.verify_email(session, raw_token=invite_token)
+
+        async with sessionmaker() as session:
+            await admin_services.delete_account_invite(
+                session,
+                actor_user_id=admin_id,
+                user_id=placeholder_id,
+            )
+
+        async with sessionmaker() as session:
+            assert await session.get(User, placeholder_id) is None
+            assert await session.scalar(
+                select(AccountActionToken.id).where(AccountActionToken.user_id == placeholder_id)
+            ) is None
+            # The refusal stays on record, naming the invite only as its resource.
+            assert await session.scalar(
+                select(func.count())
+                .select_from(AuditLog)
+                .where(
+                    AuditLog.action == "auth.email_verification",
+                    AuditLog.resource_id == placeholder_id,
+                    AuditLog.actor_user_id.is_(None),
+                )
+            ) == 1
 
     integration_loop.run_until_complete(check_database())
 
