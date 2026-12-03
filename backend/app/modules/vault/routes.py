@@ -12,6 +12,7 @@ from app.modules.auth.dependencies import (
     require_permission,
 )
 from app.modules.auth.services import AuthenticatedSessionContext
+from app.modules.seasons.shared import MAX_WEEK_NUMBER
 from app.modules.vault import services as card_pool_services
 from app.modules.vault.schemas import (
     CardPoolBreakdownEnvelope,
@@ -100,7 +101,7 @@ async def change_card_pool_finish(
 )
 async def get_weekly_intake_allowance(
     season_id: uuid.UUID,
-    week_number: Annotated[int, Query(ge=1)],
+    week_number: Annotated[int, Query(ge=1, le=MAX_WEEK_NUMBER)],
     context: AuthenticatedSessionContext = Depends(require_permission("season_vault.read")),
     db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
 ) -> WeeklyIntakeAllowanceEnvelope:
@@ -123,7 +124,7 @@ async def get_weekly_intake_allowance(
 )
 async def get_weekly_submission(
     season_id: uuid.UUID,
-    week_number: Annotated[int, Query(ge=1)],
+    week_number: Annotated[int, Query(ge=1, le=MAX_WEEK_NUMBER)],
     context: AuthenticatedSessionContext = Depends(require_permission("season_vault.read")),
     db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
 ) -> WeeklySubmissionEnvelope:

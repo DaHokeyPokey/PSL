@@ -1313,3 +1313,33 @@ def test_grant_user_role_that_loses_an_insert_race_returns_the_current_roles() -
     assert db.rollback_count == 1
     assert db.commit_count == 0
     assert not any(isinstance(item, AuditLog) for item in db.added)
+
+
+@pytest.mark.parametrize(
+    ("path", "service"),
+    [("members", "list_admin_members"), ("audit-logs", "list_admin_audit_logs")],
+)
+def test_admin_list_routes_cap_the_offset(
+    monkeypatch: pytest.MonkeyPatch, path: str, service: str
+) -> None:
+    # A huge offset was bound as an INTEGER and returned 500 (#450), so it is capped
+    # at 10,000 like the other list endpoints.
+    async def fake_list(*args: object, **kwargs: Any) -> object:
+        return SimpleNamespace(
+            results=(), limit=kwargs["limit"], offset=kwargs["offset"], has_more=False
+        )
+
+    monkeypatch.setattr(admin_services, service, fake_list)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(
+        roles=(GlobalRole.ADMIN,)
+    )
+    client = TestClient(app)
+
+    over = client.get(f"/api/v1/admin/{path}", params={"offset": 10_001})
+    at_limit = client.get(f"/api/v1/admin/{path}", params={"offset": 10_000})
+
+    assert over.status_code == 422
+    assert over.json()["error"]["details"][0]["loc"] == ["query", "offset"]
+    assert at_limit.status_code == 200
+    assert at_limit.json()["pagination"]["offset"] == 10_000

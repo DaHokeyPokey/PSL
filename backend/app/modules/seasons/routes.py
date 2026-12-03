@@ -78,6 +78,7 @@ from app.modules.seasons.schemas import (
     SeasonUpdateRequest,
     StandingsResponse,
 )
+from app.modules.seasons.shared import MAX_WEEK_NUMBER
 
 router = APIRouter(prefix="/seasons", tags=["seasons"])
 
@@ -1134,7 +1135,7 @@ async def cancel_match(
 @router.get("/{season_id}/standings", response_model=StandingsResponse)
 async def list_standings(
     season_id: uuid.UUID,
-    week: Annotated[int | None, Query(ge=1)] = None,
+    week: Annotated[int | None, Query(ge=1, le=MAX_WEEK_NUMBER)] = None,
     context: AuthenticatedSessionContext = Depends(require_permission("standings.read")),
     db: result_services.ResultDbSession = Depends(get_db_session),
 ) -> StandingsResponse:

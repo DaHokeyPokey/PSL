@@ -367,3 +367,31 @@ def test_publish_schedule_maps_validation_failure(
             "request_id": ANY,
         }
     }
+
+
+def test_edit_published_match_route_caps_the_round_number(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A huge round number reached SQL and returned 500 (#450); the cap is 1,000 (AID-351).
+    rounds: list[object] = []
+
+    async def fake_edit_published_match(*args: object, **kwargs: object) -> None:
+        rounds.append(kwargs["round_number"])
+        raise schedule_services.ScheduleNotFoundError()
+
+    monkeypatch.setattr(schedule_services, "edit_published_match", fake_edit_published_match)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("schedule.write",)
+    )
+    client = TestClient(app)
+    path = f"/api/v1/seasons/{uuid.uuid4()}/schedule/matches/{uuid.uuid4()}"
+    players = {"player_one_user_id": str(uuid.uuid4()), "player_two_user_id": str(uuid.uuid4())}
+
+    over = client.put(path, json={"round_number": 1_001, **players})
+    at_limit = client.put(path, json={"round_number": 1_000, **players})
+
+    assert over.status_code == 422
+    assert over.json()["error"]["details"][0]["loc"] == ["body", "round_number"]
+    assert at_limit.status_code == 404
+    assert rounds == [1_000]

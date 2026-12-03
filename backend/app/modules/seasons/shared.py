@@ -18,6 +18,7 @@ from app.modules.auth.email import SeasonInviteEmailPreview
 from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import ScryfallSet
 from app.modules.cards.services import load_included_basic_land_fallback_set
+from app.modules.imports.limits import MAX_DECK_CARDS
 from app.modules.seasons.models import (
     Notification,
     NotificationStatus,
@@ -46,6 +47,16 @@ INVITE_TOKEN_HASH_PURPOSE = "season-invite-token"
 BUSINESS_TIMEZONE = "America/New_York"
 
 ARCHIVE_GRACE_PERIOD = timedelta(days=7)
+
+# Every active player makes the playoffs; the largest bracket has 16 slots plus a play-in.
+MAX_PLAYOFF_PLAYERS = 17
+
+# Request limits (#450, AID-351): far above any real season, yet no value overflows an
+# INTEGER column or a timedelta. A Weekly Add allowance is pack count x 14, so the pack
+# cap also keeps it below the Vault quantity limit.
+MAX_PACK_COUNT = 100
+# A week or round number.
+MAX_WEEK_NUMBER = 1_000
 
 PUBLISHED_LIFECYCLE_STATUSES = (
     SeasonStatus.SCHEDULED,
@@ -1163,25 +1174,50 @@ def _validate_settings(
             code="invalid_participant_limit",
             message="Participant limit must be greater than zero.",
         )
+    if participant_limit > MAX_PLAYOFF_PLAYERS:
+        raise SeasonValidationError(
+            code="invalid_participant_limit",
+            message=f"Participant limit must be {MAX_PLAYOFF_PLAYERS} or fewer.",
+        )
     if deck_minimum_size < 1:
         raise SeasonValidationError(
             code="invalid_deck_minimum_size",
             message="Deck minimum size must be greater than zero.",
+        )
+    if deck_minimum_size > MAX_DECK_CARDS:
+        raise SeasonValidationError(
+            code="invalid_deck_minimum_size",
+            message=f"Deck minimum size must be {MAX_DECK_CARDS:,} or fewer.",
         )
     if initial_pack_count < 0:
         raise SeasonValidationError(
             code="invalid_initial_pack_count",
             message="Initial pack count cannot be negative.",
         )
+    if initial_pack_count > MAX_PACK_COUNT:
+        raise SeasonValidationError(
+            code="invalid_initial_pack_count",
+            message=f"Initial pack count must be {MAX_PACK_COUNT} or fewer.",
+        )
     if season_pack_count < 0:
         raise SeasonValidationError(
             code="invalid_season_pack_count",
             message="Season pack count cannot be negative.",
         )
+    if season_pack_count > MAX_PACK_COUNT:
+        raise SeasonValidationError(
+            code="invalid_season_pack_count",
+            message=f"Season pack count must be {MAX_PACK_COUNT} or fewer.",
+        )
     if secondary_season_pack_count < 0:
         raise SeasonValidationError(
             code="invalid_secondary_season_pack_count",
             message="Secondary season pack count cannot be negative.",
+        )
+    if secondary_season_pack_count > MAX_PACK_COUNT:
+        raise SeasonValidationError(
+            code="invalid_secondary_season_pack_count",
+            message=f"Secondary season pack count must be {MAX_PACK_COUNT} or fewer.",
         )
     if secondary_selected_set_id is None and secondary_season_pack_count != 0:
         raise SeasonValidationError(
@@ -1197,6 +1233,11 @@ def _validate_settings(
         raise SeasonValidationError(
             code="invalid_max_copies_per_card",
             message="Max copies per card must be greater than zero.",
+        )
+    if max_copies_per_card is not None and max_copies_per_card > MAX_DECK_CARDS:
+        raise SeasonValidationError(
+            code="invalid_max_copies_per_card",
+            message=f"Max copies per card must be {MAX_DECK_CARDS:,} or fewer.",
         )
 
 def _validate_settings_mutability(

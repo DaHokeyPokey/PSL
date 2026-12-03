@@ -296,7 +296,7 @@ async def delete_admin_account_invite(
 async def list_admin_members(
     query: Annotated[str | None, Query(max_length=120)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
     _context: AuthenticatedSessionContext = Depends(require_admin_user),
     db: admin_services.AdminDbSession = Depends(get_db_session),
 ) -> AdminMemberListResponse:
@@ -372,7 +372,7 @@ async def list_admin_audit_logs(
     outcome: Annotated[str | None, Query(max_length=40)] = None,
     query: Annotated[str | None, Query(max_length=160)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
     _context: AuthenticatedSessionContext = Depends(require_admin_user),
     db: admin_services.AdminDbSession = Depends(get_db_session),
 ) -> AdminAuditLogListResponse:

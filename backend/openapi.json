@@ -1168,6 +1168,7 @@
             "title": "Owner User Id"
           },
           "quantity": {
+            "maximum": 100000.0,
             "minimum": 0.0,
             "title": "Quantity",
             "type": "integer"
@@ -1677,10 +1678,13 @@
             "type": "string"
           },
           "quantity_delta": {
+            "maximum": 100000.0,
+            "minimum": -100000.0,
             "title": "Quantity Delta",
             "type": "integer"
           },
           "week_number": {
+            "maximum": 1000.0,
             "minimum": 1.0,
             "title": "Week Number",
             "type": "integer"
@@ -5784,6 +5788,7 @@
             "type": "string"
           },
           "round_number": {
+            "maximum": 1000.0,
             "minimum": 1.0,
             "title": "Round Number",
             "type": "integer"
@@ -6197,6 +6202,7 @@
           },
           "deck_minimum_size": {
             "default": 40,
+            "maximum": 10000.0,
             "minimum": 1.0,
             "title": "Deck Minimum Size",
             "type": "integer"
@@ -6208,6 +6214,7 @@
           },
           "initial_pack_count": {
             "default": 6,
+            "maximum": 100.0,
             "minimum": 0.0,
             "title": "Initial Pack Count",
             "type": "integer"
@@ -6215,6 +6222,7 @@
           "max_copies_per_card": {
             "anyOf": [
               {
+                "maximum": 10000.0,
                 "minimum": 1.0,
                 "type": "integer"
               },
@@ -6232,6 +6240,7 @@
           },
           "participant_limit": {
             "default": 8,
+            "maximum": 17.0,
             "minimum": 1.0,
             "title": "Participant Limit",
             "type": "integer"
@@ -6291,6 +6300,7 @@
           },
           "season_pack_count": {
             "default": 15,
+            "maximum": 100.0,
             "minimum": 0.0,
             "title": "Season Pack Count",
             "type": "integer"
@@ -6309,6 +6319,7 @@
           },
           "secondary_season_pack_count": {
             "default": 0,
+            "maximum": 100.0,
             "minimum": 0.0,
             "title": "Secondary Season Pack Count",
             "type": "integer"
@@ -7933,6 +7944,7 @@
           },
           "deck_minimum_size": {
             "default": 40,
+            "maximum": 10000.0,
             "minimum": 1.0,
             "title": "Deck Minimum Size",
             "type": "integer"
@@ -7944,6 +7956,7 @@
           },
           "initial_pack_count": {
             "default": 6,
+            "maximum": 100.0,
             "minimum": 0.0,
             "title": "Initial Pack Count",
             "type": "integer"
@@ -7951,6 +7964,7 @@
           "max_copies_per_card": {
             "anyOf": [
               {
+                "maximum": 10000.0,
                 "minimum": 1.0,
                 "type": "integer"
               },
@@ -7975,6 +7989,7 @@
           },
           "participant_limit": {
             "default": 8,
+            "maximum": 17.0,
             "minimum": 1.0,
             "title": "Participant Limit",
             "type": "integer"
@@ -8022,6 +8037,7 @@
           },
           "season_pack_count": {
             "default": 15,
+            "maximum": 100.0,
             "minimum": 0.0,
             "title": "Season Pack Count",
             "type": "integer"
@@ -8040,6 +8056,7 @@
           },
           "secondary_season_pack_count": {
             "default": 0,
+            "maximum": 100.0,
             "minimum": 0.0,
             "title": "Secondary Season Pack Count",
             "type": "integer"
@@ -8547,6 +8564,7 @@
             "type": "integer"
           },
           "week_number": {
+            "maximum": 1000.0,
             "minimum": 1.0,
             "title": "Week Number",
             "type": "integer"
@@ -8662,6 +8680,7 @@
             "type": "array"
           },
           "week_number": {
+            "maximum": 1000.0,
             "minimum": 1.0,
             "title": "Week Number",
             "type": "integer"
@@ -9060,6 +9079,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 10000,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -9364,6 +9384,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 10000,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -18785,6 +18806,7 @@
             "name": "week_number",
             "required": true,
             "schema": {
+              "maximum": 1000,
               "minimum": 1,
               "title": "Week Number",
               "type": "integer"
@@ -18938,6 +18960,7 @@
             "name": "week_number",
             "required": true,
             "schema": {
+              "maximum": 1000,
               "minimum": 1,
               "title": "Week Number",
               "type": "integer"
@@ -26486,6 +26509,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maximum": 1000,
                   "minimum": 1,
                   "type": "integer"
                 },

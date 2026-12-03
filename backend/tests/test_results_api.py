@@ -317,3 +317,32 @@ def test_list_standings_returns_member_columns(monkeypatch: pytest.MonkeyPatch) 
             }
         ]
     }
+
+
+def test_standings_route_caps_the_week(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A huge week reached SQL and returned 500 (#450); the cap is 1,000 (AID-351).
+    weeks: list[object] = []
+
+    async def fake_get_weekly_standings(*args: object, **kwargs: object) -> None:
+        weeks.append(kwargs["week_number"])
+        raise snapshot_services.SnapshotNotFoundError()
+
+    monkeypatch.setattr(
+        snapshot_services,
+        "get_weekly_snapshot_standings",
+        fake_get_weekly_standings,
+    )
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("standings.read",)
+    )
+    client = TestClient(app)
+    path = f"/api/v1/seasons/{uuid.uuid4()}/standings"
+
+    over = client.get(path, params={"week": 1_001})
+    at_limit = client.get(path, params={"week": 1_000})
+
+    assert over.status_code == 422
+    assert over.json()["error"]["details"][0]["loc"] == ["query", "week"]
+    assert at_limit.status_code == 404
+    assert weeks == [1_000]
