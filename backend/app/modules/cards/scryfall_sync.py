@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.security import utc_now
 from app.db.session import get_engine
-from app.integrations.scryfall.client import ScryfallClientError
+from app.integrations.scryfall.client import ScryfallBulkFile, ScryfallClientError
 from app.modules.cards.models import (
     CardPrinting,
     ScryfallSet,
@@ -52,10 +52,13 @@ SCRYFALL_SYNC_LOCK_KEY = 16_001_016
 
 
 class ScryfallSyncClient(Protocol):
+    async def fetch_default_cards_bulk(self) -> ScryfallBulkFile:
+        pass
+
     async def fetch_sets(self) -> Sequence[JsonMapping]:
         pass
 
-    def iter_default_cards(self) -> AsyncIterator[JsonMapping]:
+    def iter_default_cards(self, download_uri: str) -> AsyncIterator[JsonMapping]:
         pass
 
 
@@ -483,17 +486,33 @@ async def _upsert_card_batch(
                 continue
             card_record = CardPrinting(id=uuid.uuid4(), **fields)
             db.add(card_record)
-        else:
-            _apply_model_fields(card_record, fields)
+        elif not _apply_model_fields(card_record, fields):
+            continue
         sync_run.cards_upserted_count += 1
 
     await db.flush()
     await db.commit()
 
 
-def _apply_model_fields(model: object, fields: Mapping[str, object]) -> None:
+def _apply_model_fields(model: object, fields: Mapping[str, object]) -> bool:
+    """Sets the fields that differ and says whether any did, so unchanged rows aren't counted."""
+    changed = False
     for field_name, value in fields.items():
-        setattr(model, field_name, value)
+        if getattr(model, field_name) != value:
+            setattr(model, field_name, value)
+            changed = True
+    return changed
+
+
+async def _last_successful_bulk_updated_at(db: ScryfallSyncDbSession) -> object:
+    result = await db.execute(
+        select(ScryfallSyncRun.metadata_json)
+        .where(ScryfallSyncRun.status == ScryfallSyncRunStatus.SUCCEEDED)
+        .order_by(ScryfallSyncRun.started_at.desc())
+        .limit(1)
+    )
+    metadata = result.scalars().first()
+    return metadata.get("card_bulk_updated_at") if isinstance(metadata, Mapping) else None
 
 
 def _safe_error_summary(exc: BaseException) -> str:
@@ -549,6 +568,22 @@ async def sync_scryfall_cards(
             await db.commit()
 
         try:
+            last_bulk_updated_at = await _last_successful_bulk_updated_at(db)
+            bulk_file = await client.fetch_default_cards_bulk()
+            # A new dict, not an in-place change: the JSONB column only notices reassignment.
+            sync_run.metadata_json = {
+                **sync_run.metadata_json,
+                "card_bulk_updated_at": bulk_file.updated_at,
+                "card_bulk_download_uri": bulk_file.download_uri,
+            }
+            if bulk_file.updated_at is not None and bulk_file.updated_at == last_bulk_updated_at:
+                # The last successful run already read this file, so there is nothing to write.
+                sync_run.status = ScryfallSyncRunStatus.SUCCEEDED
+                sync_run.finished_at = utc_now()
+                await db.flush()
+                await db.commit()
+                return sync_run
+
             raw_sets = list(await client.fetch_sets())
 
             sync_run.sets_seen_count = len(raw_sets)
@@ -577,9 +612,9 @@ async def sync_scryfall_cards(
                         continue
                     set_record = ScryfallSet(id=uuid.uuid4(), **fields)
                     db.add(set_record)
-                else:
-                    _apply_model_fields(set_record, fields)
-                sync_run.sets_upserted_count += 1
+                    sync_run.sets_upserted_count += 1
+                elif _apply_model_fields(set_record, fields):
+                    sync_run.sets_upserted_count += 1
                 set_by_code[set_record.code] = set_record
 
             await db.flush()
@@ -590,7 +625,7 @@ async def sync_scryfall_cards(
             }
             mapped_card_batch: list[dict[str, object]] = []
             normalized_batch_size = max(1, card_batch_size)
-            async for raw_card in client.iter_default_cards():
+            async for raw_card in client.iter_default_cards(bulk_file.download_uri):
                 sync_run.cards_seen_count += 1
                 is_allowed = _is_allowed_card(raw_card, allowed_set_codes=allowed_set_codes)
                 mapped_card = _map_card_fields(

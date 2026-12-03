@@ -1,15 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
-from typing import Protocol
+from collections.abc import Awaitable, Callable
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.session import get_sessionmaker
 from app.integrations.scryfall.client import ScryfallClient
-from app.modules.cards.models import ScryfallSyncRun
+from app.modules.cards.models import ScryfallSyncRun, ScryfallSyncRunStatus
 from app.modules.cards.scryfall_sync import (
     PostgresScryfallSyncLock,
     ScryfallSyncAlreadyRunningError,
@@ -19,10 +20,9 @@ from app.modules.cards.scryfall_sync import (
 
 logger = logging.getLogger(__name__)
 
+type SleepCallable = Callable[[float], Awaitable[None]]
 
-class SchedulerProtocol(Protocol):
-    def add_job(self, func: object, trigger: str, **kwargs: object) -> object:
-        pass
+SCRYFALL_SYNC_INTERVAL_SECONDS = 6 * 60 * 60
 
 
 async def run_scryfall_sync_job(
@@ -58,26 +58,23 @@ async def run_scheduled_scryfall_sync(
         return None
 
 
-def add_daily_scryfall_sync_job(
-    scheduler: SchedulerProtocol,
-    *,
-    hour: int = 3,
-    minute: int = 0,
-) -> object:
-    return scheduler.add_job(
-        run_scheduled_scryfall_sync,
-        "cron",
-        id="scryfall_daily_sync",
-        hour=hour,
-        minute=minute,
-        replace_existing=True,
-        coalesce=True,
-        max_instances=1,
-    )
+async def run_scryfall_sync_loop(*, sleep: SleepCallable = asyncio.sleep) -> None:
+    """Worker mode: sync now, then every 6 hours, until cancelled at shutdown."""
+    while True:
+        try:
+            sync_run = await run_scheduled_scryfall_sync()
+            # Provider and import errors come back as a FAILED run; its details stay on the run.
+            if sync_run is not None and sync_run.status is ScryfallSyncRunStatus.FAILED:
+                logger.warning("Scheduled Scryfall sync run %s failed.", sync_run.id)
+        except Exception as exc:
+            # One failed run never ends the loop; the next one tries again.
+            logger.warning("Scheduled Scryfall sync failed: %s", exc.__class__.__name__)
+        await sleep(SCRYFALL_SYNC_INTERVAL_SECONDS)
 
 
 __all__ = [
-    "add_daily_scryfall_sync_job",
+    "SCRYFALL_SYNC_INTERVAL_SECONDS",
     "run_scheduled_scryfall_sync",
     "run_scryfall_sync_job",
+    "run_scryfall_sync_loop",
 ]

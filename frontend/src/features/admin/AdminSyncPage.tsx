@@ -229,6 +229,12 @@ function SyncRunDetails({ run }: { run: ScryfallSyncRunSummary | null }) {
 }
 
 function formatSyncMode(mode: string): string {
+  if (mode === "manual") {
+    return "Manual (Sync button only)";
+  }
+  if (mode === "worker") {
+    return "Worker (syncs at startup and every 6 hours)";
+  }
   return mode
     .split("_")
     .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`)
