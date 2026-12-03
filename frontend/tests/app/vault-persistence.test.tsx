@@ -26,6 +26,8 @@ import {
   addSearchCardToVault,
   addSearchCardToDeck,
   createDeckFromHome,
+  dragSelectedTileToTarget,
+  holdSave,
   normalizedAppStyles,
   paneContent,
   submitPaneSearch
@@ -1970,6 +1972,44 @@ describe("Vault and season persistence", () => {
     // The older load answers last, with the deck as it was before the save: the reloaded deck stays.
     await settlePoolLoads(() => heldLoads[0]!.release());
     expect(within(status).getByText("1 / 40 cards")).toBeTruthy();
+  });
+
+  it("leaves a deck a Weekly Add save reset to its reload when the deck's own save answers in between", async () => {
+    const pool: SeasonPoolFixture = { quantity: 2 };
+    const deck: SeasonDeckFixture = { copies: 2 };
+    const { dialog, fetchMock, poolPanel, user } = await openWeeklyAddVault({
+      deck,
+      pool,
+      putResponse: saveRemovingABolt(pool, deck),
+      submission: TWO_BOLTS_SUBMISSION
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    const deckPanel = screen.getByRole("region", { name: "Deck X" });
+    const deckStatus = () => within(deckPanel).getByRole("list", { name: "Deck status" });
+
+    // Deck X gets a third pooled Lightning Bolt and saves it; the save waits.
+    await user.click(within(poolPanel).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    dragSelectedTileToTarget(within(poolPanel).getByRole("article", { name: "Lightning Bolt" }), deckPanel);
+    expect(await within(deckStatus()).findByText("3 / 40 cards")).toBeTruthy();
+    const deckSave = holdSave(fetchMock, "/seasons/season-1/decks/season-deck-1/cards");
+    await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+    await waitFor(() => expect(deckSave.answer).toBeDefined());
+
+    // A Weekly Add save takes a Lightning Bolt out of Deck X, which resets the deck and reloads it; the reload waits.
+    const heldLoads = holdDeckLoads(deck);
+    const reopened = await reopenWeeklyAdd(user);
+    await user.click(within(reopened).getByRole("button", { name: "Save Weekly Add" }));
+    await waitFor(() => expect(heldLoads).toHaveLength(1));
+
+    // The deck save answers now: the reset deck is not taken as an empty draft with unsaved changes.
+    await settlePoolLoads(() => deckSave.answer?.(jsonResponse(seasonDeckDetailEnvelope(3))));
+    expect(await screen.findByText("Deck saved.")).toBeTruthy();
+    expect(within(deckStatus()).queryByText("0 / 40 cards")).toBeNull();
+    expect(within(deckStatus()).queryByText("Unsaved changes")).toBeNull();
+
+    await settlePoolLoads(() => heldLoads[0]!.release());
+    expect(await within(deckStatus()).findByText("1 / 40 cards")).toBeTruthy();
+    expect(within(deckStatus()).queryByText("Unsaved changes")).toBeNull();
   });
 
   it("keeps the deck reload loading, with no error, when the deck load sent before the save fails late", async () => {

@@ -223,6 +223,8 @@ export function VaultDeckBuilderPage({
   const isSeasonPoolLoadOutRef = useRef(false);
   // Bumped per deck by each deck detail load, so only that deck's latest load may change it.
   const deckDetailRequestRef = useRef<Record<string, number>>({});
+  // Decks whose own save is out; only a Weekly Add reload loads one before that save answers.
+  const savingDeckIdsRef = useRef(new Set<string>());
   // One finish change at a time, across pop-ups, so their answers cannot land out of order (#334).
   const [isChangingPoolFinish, setIsChangingPoolFinish] = useState(false);
   const [isSavingProfileVault, setIsSavingProfileVault] = useState(false);
@@ -865,7 +867,9 @@ export function VaultDeckBuilderPage({
 
   async function ensureDeckDetailLoaded(deckId: string, { reload = false } = {}) {
     const deck = decks.find((candidate) => candidate.deckId === deckId);
-    if (!deck || (!reload && (deck.isLoaded || deck.cards.length > 0 || deck.savedCards.length > 0))) {
+    // A deck's own save loads it when it answers; a load landing first would hide what that save stored.
+    const isSaving = savingDeckIdsRef.current.has(deckId);
+    if (!deck || (!reload && (isSaving || deck.isLoaded || deck.cards.length > 0 || deck.savedCards.length > 0))) {
       return;
     }
     // Latest load wins per deck: a reload after a Weekly Add save overtakes a load sent before it.
@@ -994,17 +998,31 @@ export function VaultDeckBuilderPage({
       return;
     }
 
+    const sentCards = activeDeck.cards;
+    const sentDetailRequest = deckDetailRequestRef.current[activeDeck.deckId] ?? 0;
+    // Cards changed while the save ran stay on the deck as unsaved changes.
+    const takeSavedDeck = (currentDeck: VaultDeck, savedDeck: VaultDeck) => {
+      if (currentDeck.cards === sentCards) {
+        return savedDeck;
+      }
+      // The counter moves only when a Weekly Add reset (#335) or a newer load supersedes this save; that load fills the deck.
+      if ((deckDetailRequestRef.current[currentDeck.deckId] ?? 0) !== sentDetailRequest) {
+        return currentDeck;
+      }
+      return { ...savedDeck, cards: currentDeck.cards };
+    };
     setIsSavingDeck(true);
     setDeckError(null);
     setDeckSuccess(null);
+    savingDeckIdsRef.current.add(activeDeck.deckId);
     try {
-      const cards = saveDeckCardsFromDraft(activeDeck.cards.map(deckDraftCardFromDeckCard));
+      const cards = saveDeckCardsFromDraft(sentCards.map(deckDraftCardFromDeckCard));
       if (isSeasonWorkspace) {
         const detail = await saveSeasonDeckCards(seasonId!, activeDeck.deckId, cards);
         setDecks((currentDecks) =>
           currentDecks.map((currentDeck) =>
             currentDeck.deckId === activeDeck.deckId
-              ? seasonVaultDeckFromDetail(currentDeck, detail)
+              ? takeSavedDeck(currentDeck, seasonVaultDeckFromDetail(currentDeck, detail))
               : currentDeck
           )
         );
@@ -1013,7 +1031,7 @@ export function VaultDeckBuilderPage({
         setDecks((currentDecks) =>
           currentDecks.map((currentDeck) =>
             currentDeck.deckId === activeDeck.deckId
-              ? profileVaultDeckFromDetail(currentDeck, detail)
+              ? takeSavedDeck(currentDeck, profileVaultDeckFromDetail(currentDeck, detail))
               : currentDeck
           )
         );
@@ -1022,6 +1040,7 @@ export function VaultDeckBuilderPage({
     } catch (caught) {
       setDeckError(safeDeckPersistenceError(caught, "We could not save this deck."));
     } finally {
+      savingDeckIdsRef.current.delete(activeDeck.deckId);
       setIsSavingDeck(false);
     }
   }
