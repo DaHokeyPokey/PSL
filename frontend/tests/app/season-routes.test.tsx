@@ -838,6 +838,22 @@ function cardPoolEntryEnvelope(quantity = 3): unknown {
   return { entry: pool.pool.items[0] };
 }
 
+// Each player's pool as cardPoolEnvelope builds it: `quantity` commons.
+function poolBreakdownEnvelope(quantities: Record<string, number> = { "user-1": 3, "user-2": 4 }): unknown {
+  return {
+    players: Object.entries(quantities).map(([userId, quantity]) => ({
+      user_id: userId,
+      common: quantity,
+      uncommon: 0,
+      rare: 0,
+      mythic: 0,
+      total: quantity
+    }))
+  };
+}
+
+const POOL_BREAKDOWN_URL = "/api/v1/seasons/season-1/card-pool/breakdown";
+
 function inviteEnvelope(status = "pending"): unknown {
   return {
     invite: {
@@ -915,16 +931,12 @@ describe("season routes", () => {
 
   it("keeps the season page blank until critical panels can paint together", async () => {
     let resolveStandings: (response: Response) => void = () => undefined;
-    let resolvePlayerPool: (response: Response) => void = () => undefined;
-    let resolveOpponentPool: (response: Response) => void = () => undefined;
+    let resolvePoolBreakdown: (response: Response) => void = () => undefined;
     const standingsPromise = new Promise<Response>((resolve) => {
       resolveStandings = resolve;
     });
-    const playerPoolPromise = new Promise<Response>((resolve) => {
-      resolvePlayerPool = resolve;
-    });
-    const opponentPoolPromise = new Promise<Response>((resolve) => {
-      resolveOpponentPool = resolve;
+    const poolBreakdownPromise = new Promise<Response>((resolve) => {
+      resolvePoolBreakdown = resolve;
     });
     const fetchMock = vi
       .fn()
@@ -932,10 +944,8 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockReturnValueOnce(standingsPromise)
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockReturnValueOnce(playerPoolPromise)
-      .mockReturnValueOnce(opponentPoolPromise);
+      .mockReturnValueOnce(poolBreakdownPromise);
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1");
@@ -956,10 +966,7 @@ describe("season routes", () => {
     });
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/v1/seasons/season-1/card-pools/user-1?limit=100&offset=0",
-        expect.objectContaining({ credentials: "include" })
-      );
+      expect(fetchMock).toHaveBeenCalledWith(POOL_BREAKDOWN_URL, expect.objectContaining({ credentials: "include" }));
     });
     expect(document.querySelector(".psl-season-playoff-page")).toBeNull();
     expect(screen.queryByRole("heading", { name: "League Table" })).toBeNull();
@@ -967,8 +974,7 @@ describe("season routes", () => {
     expect(screen.queryByRole("region", { name: "Card Pool" })).toBeNull();
 
     await act(async () => {
-      resolvePlayerPool(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)));
-      resolveOpponentPool(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
+      resolvePoolBreakdown(jsonResponse(poolBreakdownEnvelope()));
     });
 
     expect(await screen.findByRole("heading", { name: "League Table" })).toBeTruthy();
@@ -976,37 +982,65 @@ describe("season routes", () => {
     expect(await screen.findByRole("region", { name: "Card Pool" })).toBeTruthy();
   });
 
-  it("loads each week-one player's pool once on first visit", async () => {
+  it("loads the week's pool breakdown in one request, and no participants or whole pools", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockImplementation((url: string) =>
-        Promise.resolve(
-          jsonResponse(
-            url.includes("/card-pools/user-2")
-              ? cardPoolEnvelope("user-2", "Member", 4)
-              : cardPoolEnvelope("user-1", "Planeswalker", 3)
-          )
-        )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          players: [
+            { user_id: "user-2", common: 5, uncommon: 4, rare: 2, mythic: 1, total: 13 },
+            { user_id: "user-1", common: 3, uncommon: 0, rare: 1, mythic: 0, total: 5 }
+          ]
+        })
       );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1");
 
     const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
-    expect(within(poolRegion).getByRole("row", { name: /Member/ })).toBeTruthy();
-    const poolRequests = fetchMock.mock.calls
-      .map(([url]) => url as string)
-      .filter((url) => url.includes("/card-pools/"));
-    expect(poolRequests).toEqual([
-      "/api/v1/seasons/season-1/card-pools/user-1?limit=100&offset=0",
-      "/api/v1/seasons/season-1/card-pools/user-2?limit=100&offset=0"
+    const breakdown = within(poolRegion).getByRole("table", { name: "Pool rarity breakdown" });
+    // Packs, Common, Uncommon, Rare, Mythic, Total, in the week's player order.
+    expect(
+      within(breakdown)
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => [
+          within(row).getByRole("rowheader").textContent,
+          ...within(row)
+            .getAllByRole("cell")
+            .map((cell) => cell.textContent)
+        ])
+    ).toEqual([
+      ["Planeswalker", "TBD", "3", "0", "1", "0", "5"],
+      ["Member", "TBD", "5", "4", "2", "1", "13"]
     ]);
+    const requestedUrls = fetchMock.mock.calls.map(([url]) => url as string);
+    expect(requestedUrls.filter((url) => url.includes("/card-pool"))).toEqual([POOL_BREAKDOWN_URL]);
+    expect(requestedUrls.some((url) => url.includes("/participants"))).toBe(false);
+  });
+
+  it("leaves a player the breakdown does not list out of the pool table", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope({ "user-1": 3 })));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
+    expect(within(poolRegion).getByRole("row", { name: /Planeswalker/ })).toBeTruthy();
+    expect(within(poolRegion).queryByRole("row", { name: /Member/ })).toBeNull();
+    expect(within(poolRegion).queryByText("We could not load pool breakdown.")).toBeNull();
   });
 
   it("does not request the next season's pools with the previous season's roster", async () => {
@@ -1022,12 +1056,11 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
       .mockImplementation((url: string) =>
         url.includes("/seasons/season-2")
           ? new Promise<Response>(() => undefined)
-          : Promise.resolve(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
+          : Promise.resolve(jsonResponse(poolBreakdownEnvelope()))
       );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const requestedUrls = () => fetchMock.mock.calls.map(([url]) => url as string);
@@ -1045,11 +1078,11 @@ describe("season routes", () => {
     await waitFor(() => {
       expect(
         requestedUrls().some(
-          (url) => url.includes("/seasons/season-2") && !url.includes("/card-pools/")
+          (url) => url.includes("/seasons/season-2") && !url.includes("/card-pool")
         )
       ).toBe(true);
     });
-    expect(requestedUrls().filter((url) => url.includes("/seasons/season-2/card-pools/"))).toEqual(
+    expect(requestedUrls().filter((url) => url.includes("/seasons/season-2/card-pool"))).toEqual(
       []
     );
   });
@@ -1061,11 +1094,10 @@ describe("season routes", () => {
       goTo = (path) => void navigate(path);
       return null;
     }
-    const seasonOnePoolReleases: Array<() => void> = [];
-    const heldSeasonOnePool = (ownerId: string) =>
-      new Promise<Response>((resolve) => {
-        seasonOnePoolReleases.push(() => resolve(jsonResponse(cardPoolEnvelope(ownerId))));
-      });
+    let releaseSeasonOneBreakdown: () => void = () => undefined;
+    const heldSeasonOneBreakdown = new Promise<Response>((resolve) => {
+      releaseSeasonOneBreakdown = () => resolve(jsonResponse(poolBreakdownEnvelope()));
+    });
     const seasonTwo = seasonEnvelope("member", "scheduled") as { season: Record<string, unknown> };
     const fetchMock = vi
       .fn()
@@ -1073,20 +1105,17 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockImplementationOnce(() => heldSeasonOnePool("user-1"))
-      .mockImplementationOnce(() => heldSeasonOnePool("user-2"))
+      .mockReturnValueOnce(heldSeasonOneBreakdown)
       .mockImplementationOnce(() => {
         // Season 1's pools settle after season 2's loader has started, before React re-renders.
-        seasonOnePoolReleases.forEach((release) => release());
+        releaseSeasonOneBreakdown();
         return Promise.resolve(
           jsonResponse({ ...seasonTwo, season: { ...seasonTwo.season, id: "season-2" } })
         );
       })
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
       .mockImplementation(() => new Promise<Response>(() => undefined));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -1099,9 +1128,7 @@ describe("season routes", () => {
       </MemoryRouter>
     );
     await waitFor(() => {
-      expect(requestedUrls().filter((url) => url.includes("/seasons/season-1/card-pools/"))).toHaveLength(
-        2
-      );
+      expect(requestedUrls().filter((url) => url.includes("/seasons/season-1/card-pool"))).toHaveLength(1);
     });
 
     // act() flushes effects and re-renders in one pass, which hides the race; let React schedule normally.
@@ -1111,7 +1138,7 @@ describe("season routes", () => {
     try {
       goTo("/seasons/season-2");
       await waitFor(() => {
-        expect(requestedUrls().some((url) => url.includes("/seasons/season-2/card-pools/"))).toBe(
+        expect(requestedUrls().some((url) => url.includes("/seasons/season-2/card-pool"))).toBe(
           true
         );
       });
@@ -1121,14 +1148,13 @@ describe("season routes", () => {
     }
   });
 
-  it("keeps the season page when a week-one pool cannot load", async () => {
+  it("keeps the season page when the week-one pool breakdown cannot load", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
       .mockRejectedValue(new Error("pool unavailable"));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -1170,14 +1196,12 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)))
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope()))
       .mockResolvedValueOnce(jsonResponse(weekTwoStandingsEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const cardPoolRequests = () =>
-      fetchMock.mock.calls.filter(([url]) => (url as string).includes("/card-pools/")).length;
+      fetchMock.mock.calls.filter(([url]) => (url as string).includes("/card-pool")).length;
 
     renderAt("/seasons/season-1");
 
@@ -1232,10 +1256,8 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1");
@@ -1260,12 +1282,9 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 5)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 6)));
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope({ "user-1": 5, "user-2": 6 })));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1");
@@ -1293,11 +1312,8 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)))
-      .mockRejectedValueOnce(new Error("pool unavailable"))
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope()))
       .mockRejectedValueOnce(new Error("pool unavailable"));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -1325,10 +1341,8 @@ describe("season routes", () => {
         .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
         .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
         .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
-        .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
         .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-        .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
-        .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)))
+        .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope()))
         .mockImplementationOnce(
           () =>
             new Promise<Response>((resolve, reject) => {
@@ -1372,28 +1386,21 @@ describe("season routes", () => {
       const heldPools: Array<{
         reject: (error: Error) => void;
         resolve: (response: Response) => void;
-        url: string;
       }> = [];
-      const poolResponse = (url: string, quantity: number) =>
-        jsonResponse(
-          url.includes("/card-pools/user-2")
-            ? cardPoolEnvelope("user-2", "Member", quantity)
-            : cardPoolEnvelope("user-1", "Planeswalker", quantity)
-        );
+      const poolResponse = (quantity: number) =>
+        jsonResponse(poolBreakdownEnvelope({ "user-1": quantity, "user-2": quantity }));
       const fetchMock = vi
         .fn()
         .mockResolvedValueOnce(verifiedUserResponse())
         .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
         .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
         .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
-        .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
         .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-        .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
-        .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)))
+        .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope()))
         .mockImplementation(
-          (url: string) =>
+          () =>
             new Promise<Response>((resolve, reject) => {
-              heldPools.push({ reject, resolve, url });
+              heldPools.push({ reject, resolve });
             })
         );
       globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -1405,24 +1412,22 @@ describe("season routes", () => {
       const planeswalkerRow = () => within(poolRegion).getByRole("row", { name: /Planeswalker/ });
 
       await userEvent.selectOptions(poolWeek, "round-2");
-      await waitFor(() => expect(heldPools).toHaveLength(2));
+      await waitFor(() => expect(heldPools).toHaveLength(1));
       await userEvent.selectOptions(poolWeek, "round-1");
-      await waitFor(() => expect(heldPools).toHaveLength(4));
-      const [obsoleteOne, obsoleteTwo, ...newer] = heldPools;
+      await waitFor(() => expect(heldPools).toHaveLength(2));
+      const [obsolete, newer] = heldPools;
 
       await act(async () => {
-        newer.forEach((held) => held.resolve(poolResponse(held.url, 7)));
+        newer.resolve(poolResponse(7));
       });
       await waitFor(() => {
         expect(within(planeswalkerRow()).getAllByText("7").length).toBeGreaterThan(0);
       });
       await act(async () => {
-        for (const held of [obsoleteOne, obsoleteTwo]) {
-          if (outcome === "resolves") {
-            held.resolve(poolResponse(held.url, 5));
-          } else {
-            held.reject(new Error("pool unavailable"));
-          }
+        if (outcome === "resolves") {
+          obsolete.resolve(poolResponse(5));
+        } else {
+          obsolete.reject(new Error("pool unavailable"));
         }
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
@@ -1450,17 +1455,11 @@ describe("season routes", () => {
       player_one: { id: "user-3", username: "draft-fan", display_name: "Draft Fan" },
       player_two: { id: "user-4", username: "control-mage", display_name: "Control Mage" }
     };
-    const poolOwners: Record<string, string> = {
-      "user-1": "Planeswalker",
-      "user-2": "Member",
-      "user-3": "Draft Fan",
-      "user-4": "Control Mage"
-    };
     const responseFor = (url: string): unknown => {
       const isSeasonTwo = url.includes("/seasons/season-2");
-      const poolOwner = /\/card-pools\/(user-\d)/.exec(url)?.[1];
-      if (poolOwner) {
-        return cardPoolEnvelope(poolOwner, poolOwners[poolOwner], isSeasonTwo ? 7 : 3);
+      if (url.includes("/card-pool/breakdown")) {
+        const quantity = isSeasonTwo ? 7 : 3;
+        return poolBreakdownEnvelope({ "user-1": quantity, "user-2": quantity, "user-3": quantity, "user-4": quantity });
       }
       if (url.includes("/standings?week=")) {
         return weekTwoStandingsEnvelope();
@@ -1470,9 +1469,6 @@ describe("season routes", () => {
       }
       if (url.includes("/schedule")) {
         return isSeasonTwo ? seasonTwoSchedule : twoWeekScheduleEnvelope();
-      }
-      if (url.includes("/participants")) {
-        return participantsResponse(false);
       }
       if (url.includes("/playoffs")) {
         return playoffBracketEnvelope("published");
@@ -1538,10 +1534,8 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(noMainTableScheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1");
@@ -1562,12 +1556,10 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(backendSelectedMainTableScheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-3", "Draft Fan", 2)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-4", "Control Mage", 2)));
+      .mockResolvedValueOnce(
+        jsonResponse(poolBreakdownEnvelope({ "user-1": 3, "user-2": 4, "user-3": 2, "user-4": 2 }))
+      );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1");
@@ -1595,10 +1587,8 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1");
@@ -1619,10 +1609,8 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(season))
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1");
@@ -1643,10 +1631,8 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(buildScheduleEnvelope("published", "Planeswalker", "Member", "2026-06-07T20:00:00Z", "completed")))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1/playoff", (path) => paths.push(path));
@@ -1739,10 +1725,7 @@ describe("season routes", () => {
         "/api/v1/seasons/season-1/playoffs",
         expect.objectContaining({ credentials: "include" })
       );
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/v1/seasons/season-1/card-pools/user-1?limit=100&offset=0",
-        expect.objectContaining({ credentials: "include" })
-      );
+      expect(fetchMock).toHaveBeenCalledWith(POOL_BREAKDOWN_URL, expect.objectContaining({ credentials: "include" }));
     });
   });
 
@@ -1754,10 +1737,8 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(buildScheduleEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1");
@@ -1773,10 +1754,8 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(buildScheduleEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1");
@@ -1798,10 +1777,8 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-1", "Planeswalker", 3)))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)))
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope()))
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockReturnValueOnce(weeklySubmissionResponse);
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -2051,7 +2028,6 @@ describe("season routes", () => {
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(upcomingSeasonEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(withWeekOneBye(draftScheduleEnvelope())));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -2125,7 +2101,6 @@ describe("season routes", () => {
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(upcomingSeasonEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(draftScheduleEnvelope()))
       .mockResolvedValueOnce(jsonResponse(draftScheduleEnvelope("Member", "Planeswalker")));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -2143,9 +2118,10 @@ describe("season routes", () => {
     });
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(5);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
     });
     expect(await screen.findByText("member vs planeswalker")).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([url]) => (url as string).includes("/participants"))).toBe(false);
   });
 
   it("keeps the upcoming schedule after a failed background refresh and retries on the next one", async () => {
@@ -2153,7 +2129,6 @@ describe("season routes", () => {
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(upcomingSeasonEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockResolvedValueOnce(jsonResponse(draftScheduleEnvelope()))
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
       .mockResolvedValueOnce(jsonResponse(draftScheduleEnvelope("Member", "Planeswalker")));
@@ -2171,14 +2146,14 @@ describe("season routes", () => {
       window.dispatchEvent(new Event("focus"));
     });
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(5);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
     });
 
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
     });
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(6);
+      expect(fetchMock).toHaveBeenCalledTimes(5);
     });
 
     expect(await screen.findByText("member vs planeswalker")).toBeTruthy();
@@ -2190,7 +2165,6 @@ describe("season routes", () => {
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(upcomingSeasonEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
       .mockRejectedValueOnce(new TypeError("Failed to fetch"));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -3163,14 +3137,14 @@ describe("season page player card pool pop-up", () => {
     path = "/seasons/season-1"
   ) {
     const responseFor = (url: string): unknown => {
+      if (url.includes("/card-pool/breakdown")) {
+        return poolBreakdownEnvelope({ "user-1": 3, "user-2": 61, "user-3": 3 });
+      }
       if (url.includes("/standings")) {
         return standingsEnvelope();
       }
       if (url.includes("/schedule")) {
         return byeWeekScheduleEnvelope();
-      }
-      if (url.includes("/participants")) {
-        return participantsResponse(false);
       }
       if (url.includes("/playoffs")) {
         return playoffBracketEnvelope("published");
@@ -3232,11 +3206,11 @@ describe("season page player card pool pop-up", () => {
     await user.click(within(poolRegion).getByRole("button", { name: "View Draft Fan's card pool" }));
     expect(await screen.findByRole("dialog", { name: "Draft Fan's card pool" })).toBeTruthy();
 
-    // Each opening loads the pool afresh, beside the pool breakdown's own load.
+    // Each opening loads the pool afresh; the pool breakdown loads no whole pool.
     const poolRequests = (ownerId: string) =>
       fetchMock.mock.calls.filter(([url]) => (url as string).includes(`/card-pools/${ownerId}?`));
-    await waitFor(() => expect(poolRequests("user-3")).toHaveLength(2));
-    expect(poolRequests("user-2")).toHaveLength(4);
+    await waitFor(() => expect(poolRequests("user-3")).toHaveLength(1));
+    expect(poolRequests("user-2")).toHaveLength(3);
   });
 
   it("styles a player's name button like the name, with the link style on hover and focus", () => {
@@ -3351,7 +3325,8 @@ describe("season page player card pool pop-up", () => {
     );
   });
 
-  it("tags the basic land copy every pool includes and leaves it out of the pool counts", async () => {
+  // The pool breakdown's counts leave the included copy out on the server (#424).
+  it("tags the basic land copy every pool includes and leaves it out of the pop-up's count", async () => {
     const user = userEvent.setup();
     const plains = [
       { finish: "nonfoil", name: "Plains", quantity: 2, rarity: "common" },
@@ -3367,18 +3342,6 @@ describe("season page player card pool pop-up", () => {
       envelope.pool.items[1] = { ...envelope.pool.items[1], included_basic_land: true };
       return Promise.resolve(jsonResponse(envelope));
     });
-
-    const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
-    const breakdown = within(poolRegion).getByRole("table", { name: "Pool rarity breakdown" });
-    const memberRow = (await within(breakdown).findByRole("button", { name: "View Member's card pool" })).closest("tr");
-    // Packs, Common, Uncommon, Rare, Mythic, Total.
-    await waitFor(() =>
-      expect(
-        within(memberRow as HTMLElement)
-          .getAllByRole("cell")
-          .map((cell) => cell.textContent)
-      ).toEqual(["TBD", "2", "0", "0", "0", "2"])
-    );
 
     const { dialog } = await openMemberPool(user);
     expect(await within(dialog).findByText("2 cards")).toBeTruthy();

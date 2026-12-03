@@ -14,6 +14,7 @@ from app.modules.auth.dependencies import (
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.vault import services as card_pool_services
 from app.modules.vault.schemas import (
+    CardPoolBreakdownEnvelope,
     CardPoolEntryEnvelope,
     CardPoolEntryUpdateRequest,
     CardPoolFinishChangeEnvelope,
@@ -224,6 +225,25 @@ async def record_commissioner_weekly_adjustment(
     except card_pool_services.CardPoolServiceError as exc:
         _raise_api_error(exc)
     return WeeklyIntakeEnvelope.from_result(result)
+
+
+@router.get("/{season_id}/card-pool/breakdown", response_model=CardPoolBreakdownEnvelope)
+async def list_card_pool_breakdown(
+    season_id: uuid.UUID,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_vault.read")),
+    db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
+) -> CardPoolBreakdownEnvelope:
+    # The same permission and service checks as the card-pool read below, for every owner.
+    try:
+        rows = await card_pool_services.list_card_pool_breakdown(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+        )
+    except card_pool_services.CardPoolServiceError as exc:
+        _raise_api_error(exc)
+    return CardPoolBreakdownEnvelope.from_rows(rows)
 
 
 @router.get("/{season_id}/card-pools/{owner_user_id}", response_model=CardPoolResponse)

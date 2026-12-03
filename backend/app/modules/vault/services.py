@@ -84,6 +84,16 @@ class CardPoolPage:
 
 
 @dataclass(frozen=True)
+class CardPoolBreakdownRow:
+    user_id: uuid.UUID
+    common: int
+    uncommon: int
+    rare: int
+    mythic: int
+    total: int
+
+
+@dataclass(frozen=True)
 class WeeklyIntakeResult:
     intake_entry: SeasonCardPoolWeeklyIntakeEntry
     pool_entry: SeasonCardPoolEntry
@@ -2031,6 +2041,74 @@ async def list_card_pool(
     )
 
 
+# The Season page's rarity columns; any other rarity counts only in the total.
+_BREAKDOWN_RARITIES = {
+    "common": "common",
+    "uncommon": "uncommon",
+    "rare": "rare",
+    "mythic": "mythic",
+    "mythic rare": "mythic",
+}
+
+
+async def list_card_pool_breakdown(
+    db: CardPoolDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...] = (),
+) -> list[CardPoolBreakdownRow]:
+    """Each pool's rarity counts, for exactly the owners list_card_pool lets the actor read."""
+    season = await _load_season(db, season_id=season_id)
+    if season is None:
+        raise CardPoolNotFoundError()
+    await _require_member_or_admin(
+        db, season=season, actor_user_id=actor_user_id, actor_global_roles=actor_global_roles
+    )
+    # Only active participants' pools are readable, as list_card_pool's owner check allows.
+    owner_result = await db.execute(
+        select(SeasonParticipant.user_id)
+        .where(
+            SeasonParticipant.season_id == season.id,
+            SeasonParticipant.status == SeasonParticipantStatus.ACTIVE,
+        )
+        .order_by(SeasonParticipant.user_id)
+    )
+    owner_ids = owner_result.scalars().all()
+    rarity = func.lower(CardPrinting.rarity)
+    # The stored rows list_card_pool reads; the included basic lands are never counted (#333).
+    count_rows = await db.execute(
+        select(SeasonCardPoolEntry.user_id, rarity, func.sum(SeasonCardPoolEntry.quantity))
+        .join(CardPrinting, SeasonCardPoolEntry.card_printing_id == CardPrinting.id)
+        .where(
+            SeasonCardPoolEntry.season_id == season.id,
+            SeasonCardPoolEntry.user_id.in_(owner_ids),
+            CardPrinting.set_id.in_(
+                select(SeasonAdditionalSet.set_id)
+                .where(SeasonAdditionalSet.season_id == season.id)
+                .union_all(select(Season.selected_set_id).where(Season.id == season.id))
+            ),
+        )
+        .group_by(SeasonCardPoolEntry.user_id, rarity)
+    )
+    counts: dict[uuid.UUID, Counter[str]] = {owner_id: Counter() for owner_id in owner_ids}
+    for owner_id, owner_rarity, quantity in count_rows.all():
+        counts[owner_id]["total"] += quantity
+        if column := _BREAKDOWN_RARITIES.get(owner_rarity or ""):
+            counts[owner_id][column] += quantity
+    return [
+        CardPoolBreakdownRow(
+            user_id=owner_id,
+            common=owner_counts["common"],
+            uncommon=owner_counts["uncommon"],
+            rare=owner_counts["rare"],
+            mythic=owner_counts["mythic"],
+            total=owner_counts["total"],
+        )
+        for owner_id, owner_counts in counts.items()
+    ]
+
+
 def _included_basic_land_result(
     owner_membership: SeasonParticipant,
     *,
@@ -2058,6 +2136,7 @@ def _included_basic_land_result(
 
 
 __all__ = [
+    "CardPoolBreakdownRow",
     "CardPoolDbSession",
     "CardPoolEntryResult",
     "CardPoolForbiddenError",
@@ -2074,6 +2153,7 @@ __all__ = [
     "get_weekly_add_import_set_ids",
     "get_weekly_intake_allowance",
     "list_card_pool",
+    "list_card_pool_breakdown",
     "record_commissioner_weekly_adjustment",
     "record_weekly_intake",
     "update_card_pool_entry",

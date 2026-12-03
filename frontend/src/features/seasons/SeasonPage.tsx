@@ -5,7 +5,6 @@ import { ApiClientError } from "../../api/client";
 import {
   loadPlayoffBracket,
   loadSeason,
-  loadSeasonParticipants,
   loadSeasonSchedule,
   loadSeasonStandings,
   loadWeeklySeasonStandings,
@@ -13,12 +12,11 @@ import {
   type ScheduleMatch,
   type SchedulePlayer,
   type SeasonDetail,
-  type SeasonParticipant,
   type SeasonSchedule,
   type SeasonUserSummary,
   type StandingRow
 } from "../../api/seasons";
-import { loadCompleteCardPool, type CardPoolEntry } from "../../api/vault";
+import { loadCardPoolBreakdown } from "../../api/vault";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { addDays, formatDate, formatLocalDate, formatMatchTime, formatShortDate } from "../../app/formatTime";
@@ -33,7 +31,6 @@ const UPCOMING_SCHEDULE_REFRESH_MS = 15000;
 
 interface SeasonPageData {
   bracket: PlayoffBracket | null;
-  participants: SeasonParticipant[];
   schedule: SeasonSchedule | null;
   season: SeasonDetail;
   standings: StandingRow[];
@@ -66,7 +63,6 @@ export function SeasonPage() {
   const session = useAuthSession();
   const [data, setData] = useState<SeasonPageData | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [, setIsLoading] = useState(true);
   // The season_rules_updated notification links here with ?rules=open.
   const [isRulesOpen, setIsRulesOpen] = useState(
     () => new URLSearchParams(location.search).get("rules") === "open"
@@ -97,18 +93,15 @@ export function SeasonPage() {
   const [firstPoolSeasonId, setFirstPoolSeasonId] = useState<string | null>(null);
   const [leagueTableStandings, setLeagueTableStandings] = useState<StandingRow[]>([]);
   const [leagueTableError, setLeagueTableError] = useState<string | null>(null);
-  const [, setIsLeagueTableLoading] = useState(false);
 
   useEffect(() => {
     if (!seasonId) {
       setData(null);
       setError("We could not determine which season to load.");
-      setIsLoading(false);
       return;
     }
 
     let isMounted = true;
-    setIsLoading(true);
     setError(null);
     setData(null);
     setFirstPoolSeasonId(null);
@@ -125,14 +118,10 @@ export function SeasonPage() {
         }
 
         if (isUpcomingScheduledSeason(season)) {
-          const [participantsResponse, schedule] = await Promise.all([
-            loadSeasonParticipants(seasonId, { limit: 50, offset: 0 }),
-            loadOptionalDraftSchedule(seasonId)
-          ]);
+          const schedule = await loadOptionalDraftSchedule(seasonId);
           if (isMounted) {
             setData({
               bracket: null,
-              participants: participantsResponse.items,
               schedule,
               season,
               standings: []
@@ -141,17 +130,15 @@ export function SeasonPage() {
           return;
         }
 
-        const [standings, schedule, participantsResponse, bracket] = await Promise.all([
+        const [standings, schedule, bracket] = await Promise.all([
           loadSeasonStandings(seasonId),
           loadOptionalSchedule(seasonId),
-          loadSeasonParticipants(seasonId, { limit: 50, offset: 0 }),
           loadOptionalPlayoffBracket(seasonId)
         ]);
         if (isMounted) {
           setLeagueTableStandings(standings);
           setData({
             bracket,
-            participants: participantsResponse.items,
             schedule,
             season,
             standings
@@ -161,11 +148,6 @@ export function SeasonPage() {
       .catch((caught) => {
         if (isMounted) {
           setError(safeSeasonError(caught, "We could not load this season."));
-        }
-      })
-      .finally(() => {
-        if (isMounted) {
-          setIsLoading(false);
         }
       });
 
@@ -222,12 +204,10 @@ export function SeasonPage() {
       // The first week shows current standings, also after another week was chosen.
       setLeagueTableStandings(data?.standings ?? []);
       setLeagueTableError(null);
-      setIsLeagueTableLoading(false);
       return;
     }
 
     let isMounted = true;
-    setIsLeagueTableLoading(true);
     setLeagueTableError(null);
 
     // Key on the loaded season, not the route: after a season switch the old week is still chosen for one render.
@@ -240,11 +220,6 @@ export function SeasonPage() {
       .catch((caught) => {
         if (isMounted) {
           setLeagueTableError(safeSeasonError(caught, "We could not load standings for this week."));
-        }
-      })
-      .finally(() => {
-        if (isMounted) {
-          setIsLeagueTableLoading(false);
         }
       });
 
@@ -322,22 +297,17 @@ export function SeasonPage() {
     setIsPoolLoading(true);
     setPoolError(null);
 
-    void Promise.all(
-      selectedMatchPlayers.map(async (player) => {
-        const entries = await loadCompleteCardPool(poolSeasonId, player.id);
-        return {
-          entries,
-          row: {
-            ...poolBreakdownFromEntries(entries),
-            name: displayUserSummary(player),
-            userId: player.id
-          }
-        };
-      })
-    )
-      .then((results) => {
+    void loadCardPoolBreakdown(poolSeasonId)
+      .then((breakdown) => {
         if (isMounted) {
-          setPoolRows(results.map((result) => result.row));
+          const countsByUserId = new Map(breakdown.map((counts) => [counts.userId, counts]));
+          // The breakdown leaves out a pool the viewer may not read, so its player is left out too.
+          setPoolRows(
+            selectedMatchPlayers.flatMap((player) => {
+              const counts = countsByUserId.get(player.id);
+              return counts ? [{ ...counts, name: displayUserSummary(player) }] : [];
+            })
+          );
         }
       })
       .catch((caught) => {
@@ -1226,42 +1196,6 @@ function matchupLabel(match: ScheduleMatch, matchNumber: number): string {
     match.playerTwo
   )}`;
 }
-
-function poolBreakdownFromEntries(entries: CardPoolEntry[]): Omit<PoolBreakdownRow, "name" | "userId"> {
-  const breakdown = {
-    common: 0,
-    mythic: 0,
-    rare: 0,
-    total: 0,
-    uncommon: 0
-  };
-
-  // The included basic land copies are not part of the pool's counts (#333).
-  for (const entry of entries.filter((poolEntry) => !poolEntry.includedBasicLand)) {
-    const quantity = Math.max(0, entry.quantity);
-    const rarity = entry.card.rarity?.toLowerCase() ?? "";
-    breakdown.total += quantity;
-    if (rarity === "common") {
-      breakdown.common += quantity;
-    } else if (rarity === "uncommon") {
-      breakdown.uncommon += quantity;
-    } else if (rarity === "rare") {
-      breakdown.rare += quantity;
-    } else if (rarity === "mythic" || rarity === "mythic rare") {
-      breakdown.mythic += quantity;
-    }
-  }
-
-  return breakdown;
-}
-
-
-
-
-
-
-
-
 
 function displaySchedulePlayer(player: SchedulePlayer | null): string {
   return player ? displayUserSummary(player) : "TBD";
