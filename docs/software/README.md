@@ -149,11 +149,33 @@ The beta Docker runtime is one app container:
 - `beta` and `latest` are moving GHCR channel tags selected by branch; production-like deployments must set `PSL_IMAGE` to an immutable digest from the successful publication summary. Dockerfile base images use explicit runtime version/suite tags, while uv remains pinned to the project-required version; review base images monthly and after critical CVEs.
 - Runtime configuration is supplied through explicit Compose `environment:` entries. The beta template is audited against Compose and Pydantic settings. Default-only backend settings are `PSL_APP_NAME` and Dockerfile-supplied `PSL_PROFILE_AVATAR_STORAGE_DIR=/app/data/avatars`.
 
-Required operator-supplied values are `FORWARDED_ALLOW_IPS` (the reverse proxy's exact Docker-visible address or network; never `*` while the API is directly reachable), `PSL_FRONTEND_BASE_URL`, `PSL_DATABASE_URL`, `PSL_AUTH_RATE_LIMIT_KEY`, `PSL_AUDIT_CORRELATION_KEY`, `PSL_EMAIL_FROM`, and `PSL_RESEND_API_KEY`; `PSL_EMAIL_REPLY_TO` is optional and reaches Resend when configured. Optional bootstrap admin values are supplied only when using `python -m app.cli.admin bootstrap-admin-from-env`. Every production-like web worker must use the same non-empty `PSL_AUTH_RATE_LIMIT_KEY` and `PSL_AUDIT_CORRELATION_KEY`; these must be separate secrets. Local/development/test environments may use local ephemeral fallbacks. `PSL_EMAIL_PROVIDER=resend` requires Resend-side API key, verified sender/domain, and recipient/account authorization; Resend `403` responses surface as backend email-send failures.
+Required operator-supplied values are `FORWARDED_ALLOW_IPS` (the reverse proxy's exact Docker-visible address or network; never `*` while the API is directly reachable; behind Cloudflare also see [Client address behind Cloudflare](#client-address-behind-cloudflare)), `PSL_FRONTEND_BASE_URL`, `PSL_DATABASE_URL`, `PSL_AUTH_RATE_LIMIT_KEY`, `PSL_AUDIT_CORRELATION_KEY`, `PSL_EMAIL_FROM`, and `PSL_RESEND_API_KEY`; `PSL_EMAIL_REPLY_TO` is optional and reaches Resend when configured. Optional bootstrap admin values are supplied only when using `python -m app.cli.admin bootstrap-admin-from-env`. Every production-like web worker must use the same non-empty `PSL_AUTH_RATE_LIMIT_KEY` and `PSL_AUDIT_CORRELATION_KEY`; these must be separate secrets. Local/development/test environments may use local ephemeral fallbacks. `PSL_EMAIL_PROVIDER=resend` requires Resend-side API key, verified sender/domain, and recipient/account authorization; Resend `403` responses surface as backend email-send failures.
 
 The web image starts Uvicorn only. Run the profiled `migrate` service before starting `PSL`, then run `bootstrap-admin` only when an initial Admin is needed; ordinary `docker compose up` does not run these one-shot services. Bootstrap syncs the RBAC catalog and creates/updates the configured env Admin only when no active Admin user already exists; if an active Admin exists, it skips user creation/update.
 
 The image build copies only required frontend build inputs and backend runtime files. `.dockerignore` excludes `.env*`, dependency folders, generated output, tests, local workflow artifacts, and the README files from the build context. Secrets remain process/Compose inputs and are not baked into the image.
+
+### Client address behind Cloudflare
+
+Sign-in rate limits and the audit log's `ip_hash` use the client address Uvicorn reports. Uvicorn runs with `--proxy-headers` and takes that address from `X-Forwarded-For`, only when the request comes from `FORWARDED_ALLOW_IPS` (the reverse proxy). When Cloudflare is in front of the reverse proxy, the proxy sees Cloudflare's edge address, so every player at one Cloudflare location shares one rate-limit bucket and one `ip_hash`. Cloudflare sends the player's address in `CF-Connecting-IP`.
+
+The reverse proxy must take the client address from `CF-Connecting-IP`, trust that header only from Cloudflare's published IP ranges, and pass the result on as `X-Forwarded-For`. The app does not read `CF-Connecting-IP` itself: anyone who can reach the app or the proxy can set that header, so only the proxy, which knows whether the request came from Cloudflare, can decide to trust it. `FORWARDED_ALLOW_IPS` stays the reverse proxy's address; never add Cloudflare ranges to it.
+
+In Nginx Proxy Manager, edit the proxy host and paste this into the Advanced tab (Custom Nginx Configuration), with one `set_real_ip_from` line for every range in Cloudflare's published list at <https://www.cloudflare.com/ips/> (IPv4 and IPv6):
+
+```nginx
+real_ip_header CF-Connecting-IP;
+# Examples only: add one line per range from https://www.cloudflare.com/ips/
+set_real_ip_from 173.245.48.0/20;
+set_real_ip_from 2400:cb00::/32;
+```
+
+The two ranges above are examples, not the full list. Cloudflare changes its ranges; keep the lines current. A request from a Cloudflare range that is missing keeps Cloudflare's address. Nginx Proxy Manager's proxy hosts already send the resulting address on as `X-Forwarded-For`; a hand-written nginx config also needs `proxy_set_header X-Forwarded-For $remote_addr;` in the proxied location.
+
+After changing the proxy, check both:
+
+- Sign-ins from two different networks (for example home broadband and a phone on mobile data) give different `ip_hash` values in the audit log.
+- 10 failed sign-ins from one network do not block a sign-in to a different account from another network. Use a different account because each account also has its own failed sign-in limit.
 
 ### Safe effective configuration check
 
