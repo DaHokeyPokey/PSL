@@ -7,6 +7,7 @@ import {
   BASE_SEARCH_CARDS,
   COUNTERSPELL_CARD,
   PROFILE_VAULT_LIGHTNING_BOLT_CARD,
+  PROFILE_VAULT_SERRA_ANGEL_CARD,
   PROMO_LIGHTNING_BOLT_CARD,
   SERRA_ANGEL_CARD,
   addSearchCardToDeck,
@@ -1364,6 +1365,13 @@ describe("Season Pool ownership", () => {
 });
 
 describe("Edits made while a save runs", () => {
+  // The server's copy of one Lightning Bolt: it names its selected card, which a draft card does not.
+  const SAVED_BOLT = {
+    ...PROFILE_VAULT_LIGHTNING_BOLT_CARD,
+    cardId: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id,
+    selectedCardId: "selected-1"
+  };
+
   it.each([{ addedDuringSave: true }, { addedDuringSave: false }])(
     "takes the saved Vault and keeps cards added while it saved (added during the save: $addedDuringSave)",
     async ({ addedDuringSave }) => {
@@ -1388,6 +1396,26 @@ describe("Edits made while a save runs", () => {
       expect(within(vaultPanel).getByLabelText("4 cards in Lightning Bolt stack")).toBeTruthy();
       expect(within(vaultPanel).queryByRole("article", { name: "Serra Angel" }) !== null).toBe(addedDuringSave);
       expect(saveButton).toHaveProperty("disabled", !addedDuringSave);
+
+      if (addedDuringSave) {
+        // The next save is made against the version the server acknowledged and still carries the kept card.
+        await user.click(saveButton);
+        await waitFor(() =>
+          expect(globalThis.fetch).toHaveBeenCalledWith(
+            "/api/v1/profile/me/vault",
+            expect.objectContaining({
+              body: JSON.stringify({
+                items: [
+                  { card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id, personal_quantity: 3 },
+                  { card_printing_id: PROFILE_VAULT_SERRA_ANGEL_CARD.id, personal_quantity: 1 }
+                ],
+                vault_version: "vault-v2"
+              }),
+              method: "PUT"
+            })
+          )
+        );
+      }
     }
   );
 
@@ -1407,9 +1435,8 @@ describe("Edits made while a save runs", () => {
       if (addedDuringSave) {
         await addSearchCardToDeck(user, searchPanel, deckPanel, SERRA_ANGEL_CARD);
       }
-      // The server's copy names its selected card, so a draft kept by mistake would still read as unsaved.
-      const savedBolt = { ...PROFILE_VAULT_LIGHTNING_BOLT_CARD, cardId: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id, selectedCardId: "selected-1" };
-      await act(async () => save.answer?.(jsonResponse(profileDeckDetailEnvelope({ cards: [savedBolt], name: "Burn" }))));
+      // A draft kept by mistake would still read as unsaved against the server's selected card.
+      await act(async () => save.answer?.(jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_BOLT], name: "Burn" }))));
 
       await within(deckPanel).findByRole("button", { name: "Save Deck" });
       const status = deckStatus(deckPanel);
@@ -1444,11 +1471,17 @@ describe("Edits made while a save runs", () => {
     await within(deckPanel).findByRole("button", { name: "Save Deck" });
     expect(within(deckStatus(deckPanel)).getByText("5 / 40 cards")).toBeTruthy();
     expect(within(deckStatus(deckPanel)).getByText("Unsaved changes")).toBeTruthy();
+
+    // Discard goes back to the deck the server acknowledged, not to the one from before the save.
+    await user.click(within(deckPanel).getByRole("button", { name: "Discard Deck" }));
+    expect(within(deckStatus(deckPanel)).getByText("4 / 40 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
   });
 
-  it("takes the saved copy of a deck saved before it ever loaded, when nothing changed during the save", async () => {
-    // Deck 1 holds 2 cards on the server; the page only lists it until it opens.
-    const listedDeck = (profileDeckEnvelope({ cardCount: 2 }) as { deck: unknown }).deck;
+  // Lists Deck 1 with cardCount cards on the server, drops a Lightning Bolt on its Deck home tile, opens it
+  // (a deck holding cards opens without loading) and starts its save, which waits.
+  async function saveNeverLoadedDeckAfterTileDrop(cardCount: number) {
+    const listedDeck = (profileDeckEnvelope({ cardCount }) as { deck: unknown }).deck;
     const baseFetch = profileFetch("owned-bolt");
     const save = holdSave(
       async (input: RequestInfo | URL, init?: RequestInit) =>
@@ -1464,7 +1497,6 @@ describe("Edits made while a save runs", () => {
     await user.click(screen.getByRole("button", { name: /open right decks/i }));
     const deckTile = await screen.findByRole("article", { name: "Deck 1 deck" });
 
-    // A Lightning Bolt dropped on the unloaded deck's tile; the deck then opens without loading and saves.
     await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query);
     const boltTile = await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
     await user.click(within(boltTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
@@ -1473,13 +1505,35 @@ describe("Edits made while a save runs", () => {
     expect(within(deckStatus(deckPanel)).getByText("Unsaved changes")).toBeTruthy();
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
     await waitFor(() => expect(save.answer).toBeDefined());
+    return { deckPanel, save, searchPanel, user };
+  }
+
+  it("takes the saved copy of a deck saved before it ever loaded, when nothing changed during the save", async () => {
+    const { deckPanel, save } = await saveNeverLoadedDeckAfterTileDrop(2);
 
     // The server's copy is what the save sent.
-    const savedBolt = { ...PROFILE_VAULT_LIGHTNING_BOLT_CARD, cardId: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id, selectedCardId: "selected-1" };
-    await act(async () => save.answer?.(jsonResponse(profileDeckDetailEnvelope({ cards: [savedBolt] }))));
+    await act(async () => save.answer?.(jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_BOLT] }))));
 
     await within(deckPanel).findByRole("button", { name: "Save Deck" });
     expect(within(deckStatus(deckPanel)).getByText("1 / 60 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
+  });
+
+  it("keeps a card added to a never-loaded deck while it saved, and Discard goes back to the saved copy", async () => {
+    const { deckPanel, save, searchPanel, user } = await saveNeverLoadedDeckAfterTileDrop(0);
+    await addSearchCardToDeck(user, searchPanel, deckPanel, SERRA_ANGEL_CARD);
+
+    await act(async () => save.answer?.(jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_BOLT] }))));
+
+    await within(deckPanel).findByRole("button", { name: "Save Deck" });
+    expect(within(deckPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    expect(within(deckPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText("Unsaved changes")).toBeTruthy();
+
+    // The saved Lightning Bolt survives Discard; only the card added during the save goes.
+    await user.click(within(deckPanel).getByRole("button", { name: "Discard Deck" }));
+    expect(within(deckStatus(deckPanel)).getByText("1 / 60 cards")).toBeTruthy();
+    expect(within(deckPanel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
   });
 });

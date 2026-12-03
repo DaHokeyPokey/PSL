@@ -995,13 +995,14 @@ export function VaultDeckBuilderPage({
     }
 
     const sentCards = activeDeck.cards;
+    const sentDetailRequest = deckDetailRequestRef.current[activeDeck.deckId] ?? 0;
     // Cards changed while the save ran stay on the deck as unsaved changes.
     const takeSavedDeck = (currentDeck: VaultDeck, savedDeck: VaultDeck) => {
       if (currentDeck.cards === sentCards) {
         return savedDeck;
       }
-      // A Weekly Add save reset this deck (#335) and hands it to its reload, so it stays reset.
-      if (!currentDeck.isLoaded) {
+      // The counter moves only when a Weekly Add reset (#335) or a newer load supersedes this save; that load fills the deck.
+      if ((deckDetailRequestRef.current[currentDeck.deckId] ?? 0) !== sentDetailRequest) {
         return currentDeck;
       }
       return { ...savedDeck, cards: currentDeck.cards };
