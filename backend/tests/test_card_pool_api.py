@@ -4592,3 +4592,130 @@ def test_a_pool_drop_with_no_replacement_removes_only_the_newest_extra_copies() 
 
     assert _deck_rows(world, deck) == before[:2]
     assert [metadata["count"] for _, _, metadata in _deck_audits(world)] == [1]
+
+
+_CARD_REQUEST = {"card_printing_id": str(uuid.uuid4()), "owner_user_id": str(uuid.uuid4())}
+
+
+# A huge number reached SQL or a timedelta and returned 500 (#450). Each case: the service,
+# the route, where the number goes, its limit and the first value past it.
+@pytest.mark.parametrize(
+    ("service", "method", "path", "location", "field", "request_json", "limit", "over"),
+    [
+        (
+            "update_card_pool_entry",
+            "PUT",
+            "card-pool/entries",
+            "body",
+            "quantity",
+            _CARD_REQUEST,
+            100_000,
+            100_001,
+        ),
+        (
+            "record_commissioner_weekly_adjustment",
+            "POST",
+            "card-pool/weekly-adjustments",
+            "body",
+            "week_number",
+            {**_CARD_REQUEST, "quantity_delta": 1},
+            1_000,
+            1_001,
+        ),
+        (
+            "record_commissioner_weekly_adjustment",
+            "POST",
+            "card-pool/weekly-adjustments",
+            "body",
+            "quantity_delta",
+            {**_CARD_REQUEST, "week_number": 1},
+            100_000,
+            100_001,
+        ),
+        (
+            "record_commissioner_weekly_adjustment",
+            "POST",
+            "card-pool/weekly-adjustments",
+            "body",
+            "quantity_delta",
+            {**_CARD_REQUEST, "week_number": 1},
+            -100_000,
+            -100_001,
+        ),
+        (
+            "record_weekly_intake",
+            "POST",
+            "card-pool/weekly-intake",
+            "body",
+            "week_number",
+            {**_CARD_REQUEST, "quantity_delta": 1},
+            1_000,
+            1_001,
+        ),
+        (
+            "upsert_weekly_submission",
+            "PUT",
+            "card-pool/weekly-submission",
+            "body",
+            "week_number",
+            {"items": []},
+            1_000,
+            1_001,
+        ),
+        (
+            "get_weekly_intake_allowance",
+            "GET",
+            "card-pool/weekly-intake/allowance",
+            "query",
+            "week_number",
+            None,
+            1_000,
+            1_001,
+        ),
+        (
+            "get_weekly_submission",
+            "GET",
+            "card-pool/weekly-submission",
+            "query",
+            "week_number",
+            None,
+            1_000,
+            1_001,
+        ),
+    ],
+)
+def test_card_pool_routes_cap_each_number(
+    monkeypatch: pytest.MonkeyPatch,
+    service: str,
+    method: str,
+    path: str,
+    location: str,
+    field: str,
+    request_json: dict[str, object] | None,
+    limit: int,
+    over: int,
+) -> None:
+    values: list[object] = []
+
+    async def fake_service(*args: object, **kwargs: object) -> None:
+        values.append(kwargs[field])
+        raise card_pool_services.CardPoolNotFoundError()
+
+    monkeypatch.setattr(card_pool_services, service, fake_service)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
+    client = TestClient(app)
+
+    def send(value: int) -> Any:
+        url = f"/api/v1/seasons/{uuid.uuid4()}/{path}"
+        if location == "query":
+            return client.request(method, url, params={field: value})
+        return client.request(method, url, json={**(request_json or {}), field: value})
+
+    rejected = send(over)
+    accepted = send(limit)
+
+    assert rejected.status_code == 422
+    assert rejected.json()["error"]["details"][0]["loc"] == [location, field]
+    assert accepted.status_code == 404
+    assert values == [limit]

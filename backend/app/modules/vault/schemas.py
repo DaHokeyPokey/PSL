@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
 from app.modules.cards.schemas import CardSetSummary, SearchPagination
+from app.modules.seasons.shared import MAX_WEEK_NUMBER
+from app.modules.vault.profile_vault import MAX_PROFILE_VAULT_QUANTITY
 from app.modules.vault.services import (
     CardPoolBreakdownRow,
     CardPoolEntryResult,
@@ -26,20 +28,22 @@ class CardPoolEntryUpdateRequest(BaseModel):
     owner_user_id: uuid.UUID | None = None
     card_printing_id: uuid.UUID
     finish: CardFinish = CardFinish.NONFOIL
-    quantity: int = Field(ge=0)
+    quantity: int = Field(ge=0, le=MAX_PROFILE_VAULT_QUANTITY)
 
 
 class WeeklyIntakeRequest(BaseModel):
     model_config = ConfigDict(use_enum_values=False)
 
-    week_number: int = Field(ge=1)
+    week_number: int = Field(ge=1, le=MAX_WEEK_NUMBER)
     card_printing_id: uuid.UUID
     finish: CardFinish = CardFinish.NONFOIL
+    # A player's Weekly Add is bounded by the allowance check instead.
     quantity_delta: int
 
 
 class CommissionerWeeklyAdjustmentRequest(WeeklyIntakeRequest):
     owner_user_id: uuid.UUID
+    quantity_delta: int = Field(ge=-MAX_PROFILE_VAULT_QUANTITY, le=MAX_PROFILE_VAULT_QUANTITY)
 
 
 class WeeklySubmissionItemRequest(BaseModel):
@@ -52,7 +56,7 @@ class WeeklySubmissionItemRequest(BaseModel):
 
 class WeeklySubmissionRequest(BaseModel):
     items: list[WeeklySubmissionItemRequest]
-    week_number: int = Field(ge=1)
+    week_number: int = Field(ge=1, le=MAX_WEEK_NUMBER)
 
 
 class CardPoolFinishChangeRequest(BaseModel):

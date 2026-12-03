@@ -39,6 +39,7 @@ from app.modules.seasons.models import (
 from app.modules.seasons.shared import (
     ARCHIVE_GRACE_PERIOD,
     ENDED_SEASON_STATUSES,
+    MAX_PLAYOFF_PLAYERS,
     derive_playoff_end_date,
     format_display_date,
 )
@@ -49,8 +50,6 @@ from app.modules.vault.services import move_ended_season_cards_to_profile_vaults
 
 SlotName = Literal["player_one", "player_two"]
 
-# Every active player makes the playoffs; the largest bracket has 16 slots plus a play-in.
-MAX_PLAYOFF_PLAYERS = 17
 _ROUND_NAMES = {4: "Semifinal", 8: "Quarterfinal", 16: "First Round"}
 # Today's six-player bracket sends the 3-6 winner to seed 1, not the standard 4-5 winner.
 _SIX_PLAYER_SEED_POSITIONS = [1, 8, 3, 6, 2, 7, 4, 5]

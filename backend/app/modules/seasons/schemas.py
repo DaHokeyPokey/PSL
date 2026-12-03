@@ -7,6 +7,7 @@ from typing import Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.modules.cards.models import ScryfallSet
+from app.modules.imports.limits import MAX_DECK_CARDS
 from app.modules.seasons.models import (
     SEASON_RULES_MAX_LENGTH,
     Notification,
@@ -56,6 +57,7 @@ from app.modules.seasons.services import (
     SeasonRulesState,
     SeasonRulesVersionResult,
 )
+from app.modules.seasons.shared import MAX_PACK_COUNT, MAX_PLAYOFF_PLAYERS, MAX_WEEK_NUMBER
 from app.modules.seasons.standings import StandingRow
 
 
@@ -115,13 +117,13 @@ class SeasonSettingsRequest(BaseModel):
     playoff_start_date: date | None = None
     playoff_end_date: date | None = None
     playoff_slots: int = Field(default=4)
-    participant_limit: int = Field(default=8, ge=1)
+    participant_limit: int = Field(default=8, ge=1, le=MAX_PLAYOFF_PLAYERS)
     include_commissioner_as_member: bool = True
-    deck_minimum_size: int = Field(default=40, ge=1)
-    initial_pack_count: int = Field(default=6, ge=0)
-    season_pack_count: int = Field(default=15, ge=0)
-    secondary_season_pack_count: int = Field(default=0, ge=0)
-    max_copies_per_card: int | None = Field(default=None, ge=1)
+    deck_minimum_size: int = Field(default=40, ge=1, le=MAX_DECK_CARDS)
+    initial_pack_count: int = Field(default=6, ge=0, le=MAX_PACK_COUNT)
+    season_pack_count: int = Field(default=15, ge=0, le=MAX_PACK_COUNT)
+    secondary_season_pack_count: int = Field(default=0, ge=0, le=MAX_PACK_COUNT)
+    max_copies_per_card: int | None = Field(default=None, ge=1, le=MAX_DECK_CARDS)
 
     @model_validator(mode="after")
     def validate_dates(self) -> Self:
@@ -809,7 +811,7 @@ class ScheduleDraftGenerationRequest(BaseModel):
 
 
 class SchedulePublishedMatchEditRequest(BaseModel):
-    round_number: int = Field(ge=1)
+    round_number: int = Field(ge=1, le=MAX_WEEK_NUMBER)
     player_one_user_id: uuid.UUID
     player_two_user_id: uuid.UUID
 

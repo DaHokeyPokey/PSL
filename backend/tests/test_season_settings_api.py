@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -811,3 +812,84 @@ def test_create_season_rejects_overlapping_draft_window(
     assert error.value.code == "season_lifecycle_conflict"
     assert db.rollback_count == 1
 
+
+
+# Each season setting's limit (#450, D-111, AID-351). One over it overflowed the
+# INTEGER column and returned 500.
+_SETTINGS_LIMITS = [
+    ("participant_limit", 17),
+    ("deck_minimum_size", 10_000),
+    ("initial_pack_count", 100),
+    ("season_pack_count", 100),
+    ("secondary_season_pack_count", 100),
+    ("max_copies_per_card", 10_000),
+]
+_SETTINGS_ROUTES = [("POST", "/api/v1/seasons"), ("PUT", f"/api/v1/seasons/{uuid.uuid4()}/settings")]
+
+
+def _settings_request(field: str, value: int) -> dict[str, object]:
+    # Initial packs cannot exceed season packs, and secondary packs need an additional set.
+    request: dict[str, object] = {"name": "Season One", "season_pack_count": 100, field: value}
+    if field == "secondary_season_pack_count":
+        request["additional_selected_set_ids"] = [str(uuid.uuid4())]
+    return request
+
+
+@pytest.mark.parametrize(("method", "path"), _SETTINGS_ROUTES)
+@pytest.mark.parametrize(("field", "limit"), _SETTINGS_LIMITS)
+def test_season_settings_routes_cap_each_number(
+    monkeypatch: pytest.MonkeyPatch, method: str, path: str, field: str, limit: int
+) -> None:
+    calls: list[dict[str, object]] = []
+
+    async def fake_service(*args: object, **kwargs: object) -> None:
+        calls.append(kwargs)
+        raise season_services.SeasonNotFoundError()
+
+    monkeypatch.setattr(season_services, "create_season", fake_service)
+    monkeypatch.setattr(season_services, "update_season_settings", fake_service)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        roles=(GlobalRole.ADMIN,)
+    )
+    client = TestClient(app)
+
+    over = client.request(method, path, json=_settings_request(field, limit + 1))
+    at_limit = client.request(method, path, json=_settings_request(field, limit))
+
+    assert over.status_code == 422
+    assert over.json()["error"]["details"][0]["loc"] == ["body", field]
+    assert at_limit.status_code == 404
+    assert [call[field] for call in calls] == [limit]
+
+
+def _valid_settings(**overrides: object) -> dict[str, Any]:
+    settings: dict[str, Any] = {
+        "season_start_date": None,
+        "season_end_date": None,
+        "playoff_start_date": None,
+        "playoff_end_date": None,
+        "playoff_slots": 4,
+        "participant_limit": 8,
+        "deck_minimum_size": 40,
+        "initial_pack_count": 6,
+        "season_pack_count": 100,
+        "secondary_selected_set_id": uuid.uuid4(),
+        "secondary_season_pack_count": 0,
+        "max_copies_per_card": None,
+        "business_timezone": "America/New_York",
+    }
+    return {**settings, **overrides}
+
+
+@pytest.mark.parametrize(("field", "limit"), _SETTINGS_LIMITS)
+def test_validate_settings_rejects_a_value_over_each_limit(field: str, limit: int) -> None:
+    # Publishing re-checks a stored draft through the same validation.
+    with pytest.raises(season_services.SeasonValidationError) as error:
+        season_shared._validate_settings(**_valid_settings(**{field: limit + 1}))
+
+    assert error.value.code == f"invalid_{field}"
+
+
+def test_validate_settings_accepts_every_limit() -> None:
+    season_shared._validate_settings(**_valid_settings(**dict(_SETTINGS_LIMITS)))
