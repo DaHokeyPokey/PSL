@@ -1479,17 +1479,21 @@ describe("Edits made while a save runs", () => {
   });
 
   // Lists Deck 1 with cardCount cards on the server, drops a Lightning Bolt on its Deck home tile, opens it
-  // (a deck holding cards opens without loading) and starts its save, which waits.
+  // (a deck holding cards opens without loading) and starts its save, which waits. A detail load answers
+  // at once with an empty deck: only the tests that list Deck 1 empty let one through.
   async function saveNeverLoadedDeckAfterTileDrop(cardCount: number) {
     const listedDeck = (profileDeckEnvelope({ cardCount }) as { deck: unknown }).deck;
     const baseFetch = profileFetch("owned-bolt");
-    const save = holdSave(
-      async (input: RequestInfo | URL, init?: RequestInit) =>
-        requestUrl(input).pathname.endsWith("/profile/me/decks") && !init?.method
-          ? jsonResponse(profileDeckListEnvelope([listedDeck]))
-          : baseFetch(input, init),
-      "/profile/me/decks/deck-1/cards"
-    );
+    const save = holdSave(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const { pathname } = requestUrl(input);
+      if (!init?.method && pathname.endsWith("/profile/me/decks")) {
+        return jsonResponse(profileDeckListEnvelope([listedDeck]));
+      }
+      if (!init?.method && pathname.endsWith("/profile/me/decks/deck-1")) {
+        return jsonResponse(profileDeckDetailEnvelope());
+      }
+      return baseFetch(input, init);
+    }, "/profile/me/decks/deck-1/cards");
     const user = userEvent.setup();
     renderVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
@@ -1535,5 +1539,25 @@ describe("Edits made while a save runs", () => {
     expect(within(deckStatus(deckPanel)).getByText("1 / 60 cards")).toBeTruthy();
     expect(within(deckPanel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
+  });
+
+  it("keeps a removal made while a never-loaded deck saved, even when the deck is reopened meanwhile", async () => {
+    const { deckPanel, save, user } = await saveNeverLoadedDeckAfterTileDrop(0);
+    await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
+    await user.click(within(deckListRow(deckPanel, "Lightning Bolt")).getByRole("button", { name: "Delete Lightning Bolt" }));
+    // Now empty, the deck would load on reopening; any load answers first, with the empty deck the server still holds.
+    const reopenedPanel = await openDeckFromHome(user, "Deck 1");
+    await waitFor(() => expect(within(reopenedPanel).queryByText("Loading deck.")).toBeNull());
+
+    await act(async () => save.answer?.(jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_BOLT] }))));
+
+    await within(reopenedPanel).findByRole("button", { name: "Save Deck" });
+    expect(within(deckStatus(reopenedPanel)).getByText("0 / 60 cards")).toBeTruthy();
+    expect(within(deckStatus(reopenedPanel)).getByText("Unsaved changes")).toBeTruthy();
+
+    // The Lightning Bolt the save stored comes back on Discard.
+    await user.click(within(reopenedPanel).getByRole("button", { name: "Discard Deck" }));
+    expect(within(deckStatus(reopenedPanel)).getByText("1 / 60 cards")).toBeTruthy();
+    expect(within(deckStatus(reopenedPanel)).queryByText("Unsaved changes")).toBeNull();
   });
 });

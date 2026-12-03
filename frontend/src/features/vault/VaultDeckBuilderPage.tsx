@@ -223,6 +223,8 @@ export function VaultDeckBuilderPage({
   const isSeasonPoolLoadOutRef = useRef(false);
   // Bumped per deck by each deck detail load, so only that deck's latest load may change it.
   const deckDetailRequestRef = useRef<Record<string, number>>({});
+  // Decks whose own save is out; only a Weekly Add reload loads one before that save answers.
+  const savingDeckIdsRef = useRef(new Set<string>());
   // One finish change at a time, across pop-ups, so their answers cannot land out of order (#334).
   const [isChangingPoolFinish, setIsChangingPoolFinish] = useState(false);
   const [isSavingProfileVault, setIsSavingProfileVault] = useState(false);
@@ -865,7 +867,9 @@ export function VaultDeckBuilderPage({
 
   async function ensureDeckDetailLoaded(deckId: string, { reload = false } = {}) {
     const deck = decks.find((candidate) => candidate.deckId === deckId);
-    if (!deck || (!reload && (deck.isLoaded || deck.cards.length > 0 || deck.savedCards.length > 0))) {
+    // A deck's own save loads it when it answers; a load landing first would hide what that save stored.
+    const isSaving = savingDeckIdsRef.current.has(deckId);
+    if (!deck || (!reload && (isSaving || deck.isLoaded || deck.cards.length > 0 || deck.savedCards.length > 0))) {
       return;
     }
     // Latest load wins per deck: a reload after a Weekly Add save overtakes a load sent before it.
@@ -1010,6 +1014,7 @@ export function VaultDeckBuilderPage({
     setIsSavingDeck(true);
     setDeckError(null);
     setDeckSuccess(null);
+    savingDeckIdsRef.current.add(activeDeck.deckId);
     try {
       const cards = saveDeckCardsFromDraft(sentCards.map(deckDraftCardFromDeckCard));
       if (isSeasonWorkspace) {
@@ -1035,6 +1040,7 @@ export function VaultDeckBuilderPage({
     } catch (caught) {
       setDeckError(safeDeckPersistenceError(caught, "We could not save this deck."));
     } finally {
+      savingDeckIdsRef.current.delete(activeDeck.deckId);
       setIsSavingDeck(false);
     }
   }
