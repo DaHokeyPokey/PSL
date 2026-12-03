@@ -7224,3 +7224,236 @@ def test_a_fully_past_catch_up_season_stays_open_until_it_is_finished_in_postgre
         assert (await dashboard()).focus != "current"
 
     integration_loop.run_until_complete(check_database())
+
+
+_BYE_PICKS_REVISION = "20261203_0038"
+
+
+def test_bye_picks_migration_moves_each_bye_pack_to_its_bye_week_and_reruns_cleanly(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # A round N bye pack moves from stored week N to stored week N + 1, its own bye week, so the
+    # picks saved with it move along: whatever is over the week's new allowance, one pack at
+    # most (#451, D-114, D-116).
+    sessionmaker = db_session.get_sessionmaker()
+    migration = _alembic_scripts().get_revision(_BYE_PICKS_REVISION)
+    assert migration is not None
+    assert migration.down_revision == _CATCH_UP_REVISION
+    # One initial pack: 14 cards in Pre-Week 1. Rounds 1 and 2 have started; round 3 has not.
+    # Round 1: A and C have byes, B beats D. Round 2: B has a bye. Round 3: D has a bye.
+    # E plays no match. F has byes in rounds 1 and 2.
+    a_id, b_id, c_id, d_id, e_id, f_id = (uuid4() for _ in range(6))
+    participant_ids = {user_id: uuid4() for user_id in (a_id, b_id, c_id, d_id, e_id, f_id)}
+    season_id, schedule_id = uuid4(), uuid4()
+    round_ids = {number: uuid4() for number in (1, 2, 3)}
+
+    async def seed() -> tuple[UUID, UUID]:
+        x_card, y_card = await _seed_vault_floor_printings(sessionmaker, 2)
+        async with sessionmaker.begin() as session:
+            await _insert_players(session, a_id, b_id, c_id, d_id, e_id, f_id)
+            session.add(
+                Season(
+                    id=season_id,
+                    name=f"Bye Season {season_id.hex[:12]}",
+                    status=SeasonStatus.ACTIVE,
+                    created_by_user_id=a_id,
+                    participant_limit=8,
+                    initial_pack_count=1,
+                    season_start_date=utc_now().date() - timedelta(days=10),
+                )
+            )
+            await session.flush()
+            session.add_all(
+                SeasonParticipant(
+                    id=participant_id,
+                    season_id=season_id,
+                    user_id=user_id,
+                    role=SeasonParticipantRole.MEMBER,
+                    status=SeasonParticipantStatus.ACTIVE,
+                    joined_at=datetime(2026, 11, 20, tzinfo=UTC),
+                )
+                for user_id, participant_id in participant_ids.items()
+            )
+            session.add(
+                SeasonSchedule(
+                    id=schedule_id,
+                    season_id=season_id,
+                    kind=SeasonScheduleKind.REGULAR_SEASON,
+                    status=SeasonScheduleStatus.PUBLISHED,
+                    version=1,
+                )
+            )
+            await session.flush()
+            session.add_all(
+                SeasonScheduleRound(
+                    id=round_id,
+                    schedule_id=schedule_id,
+                    round_number=number,
+                    label=f"Week {number}",
+                )
+                for number, round_id in round_ids.items()
+            )
+            await session.flush()
+            match_id = uuid4()
+            session.add_all(
+                [
+                    *(
+                        SeasonMatch(
+                            id=uuid4(),
+                            season_id=season_id,
+                            schedule_id=schedule_id,
+                            round_id=round_ids[number],
+                            is_bye=True,
+                            bye_participant_id=participant_ids[user_id],
+                            bye_user_id=user_id,
+                        )
+                        for number, user_id in (
+                            (1, a_id),
+                            (1, c_id),
+                            (1, f_id),
+                            (2, b_id),
+                            (2, f_id),
+                            (3, d_id),
+                        )
+                    ),
+                    SeasonMatch(
+                        id=match_id,
+                        season_id=season_id,
+                        schedule_id=schedule_id,
+                        round_id=round_ids[1],
+                        is_bye=False,
+                        player_one_participant_id=participant_ids[b_id],
+                        player_two_participant_id=participant_ids[d_id],
+                        player_one_user_id=b_id,
+                        player_two_user_id=d_id,
+                    ),
+                ]
+            )
+            await session.flush()
+            session.add(
+                SeasonMatchResult(
+                    season_id=season_id,
+                    schedule_id=schedule_id,
+                    match_id=match_id,
+                    status=SeasonMatchResultStatus.CONFIRMED,
+                    attempt_number=1,
+                    winner_user_id=b_id,
+                    player_one_game_wins=2,
+                    player_two_game_wins=0,
+                    resolved_at=utc_now(),
+                    resolution_source="corrected",
+                )
+            )
+            # Picks saved under the old rules, which put a round N bye pack in stored week N:
+            # - A: Pre-Week 1 with its round 1 bye pack, 28 cards, Y saved last.
+            # - B: Pre-Week 1, then week 2 with the round 1 win pack and the round 2 bye pack.
+            # - C: Pre-Week 1 without its bye pack, within the new allowance.
+            # - D: 5 cards in week 3, over the new allowance, but its round 3 bye has not started.
+            # - E: no bye, left alone even over its allowance.
+            # - F: Pre-Week 1 with its round 1 bye pack, then its round 2 bye pack in week 2.
+            saved = [
+                (a_id, 1, x_card, 20, 1),
+                (a_id, 1, y_card, 8, 2),
+                (b_id, 1, x_card, 14, 1),
+                (b_id, 2, x_card, 20, 3),
+                (b_id, 2, y_card, 8, 4),
+                (c_id, 1, x_card, 14, 1),
+                (d_id, 3, x_card, 5, 5),
+                (e_id, 1, x_card, 20, 1),
+                (f_id, 1, x_card, 28, 1),
+                (f_id, 2, y_card, 14, 2),
+            ]
+            for user_id, week_number, card_id, quantity, hour in saved:
+                session.add(
+                    SeasonCardPoolWeeklyIntakeEntry(
+                        id=uuid4(),
+                        season_id=season_id,
+                        user_id=user_id,
+                        week_number=week_number,
+                        card_printing_id=card_id,
+                        finish=CardFinish.NONFOIL,
+                        quantity_delta=quantity,
+                        entry_type="player_add",
+                        created_by_user_id=user_id,
+                        created_at=datetime(2026, 11, 28, hour, tzinfo=UTC),
+                    )
+                )
+            totals: dict[tuple[UUID, UUID], int] = {}
+            for user_id, _, card_id, quantity, _ in saved:
+                totals[user_id, card_id] = totals.get((user_id, card_id), 0) + quantity
+            session.add_all(
+                _pool_entry(season_id, user_id, card_id, CardFinish.NONFOIL, quantity)
+                for (user_id, card_id), quantity in totals.items()
+            )
+        return x_card, y_card
+
+    async def saved_picks() -> dict[tuple[UUID, int, UUID], int]:
+        async with sessionmaker() as session:
+            net = func.sum(SeasonCardPoolWeeklyIntakeEntry.quantity_delta)
+            rows = await session.execute(
+                select(
+                    SeasonCardPoolWeeklyIntakeEntry.user_id,
+                    SeasonCardPoolWeeklyIntakeEntry.week_number,
+                    SeasonCardPoolWeeklyIntakeEntry.card_printing_id,
+                    net,
+                )
+                .where(SeasonCardPoolWeeklyIntakeEntry.season_id == season_id)
+                .group_by(
+                    SeasonCardPoolWeeklyIntakeEntry.user_id,
+                    SeasonCardPoolWeeklyIntakeEntry.week_number,
+                    SeasonCardPoolWeeklyIntakeEntry.card_printing_id,
+                )
+                .having(net != 0)
+            )
+            return {(user_id, week, card_id): int(total) for user_id, week, card_id, total in rows}
+
+    async def pool() -> dict[tuple[UUID, UUID], int]:
+        async with sessionmaker() as session:
+            rows = await session.execute(
+                select(
+                    SeasonCardPoolEntry.user_id,
+                    SeasonCardPoolEntry.card_printing_id,
+                    SeasonCardPoolEntry.quantity,
+                ).where(SeasonCardPoolEntry.season_id == season_id)
+            )
+            return {(user_id, card_id): quantity for user_id, card_id, quantity in rows}
+
+    downgraded = _run_alembic("downgrade", _CATCH_UP_REVISION)
+    assert downgraded.returncode == 0, downgraded.stderr
+    try:
+        x_card, y_card = integration_loop.run_until_complete(seed())
+        pool_before = integration_loop.run_until_complete(pool())
+    finally:
+        upgraded = _run_alembic("upgrade", "head")
+    assert upgraded.returncode == 0, upgraded.stderr
+
+    # A's bye pack (14 over the 14-card Pre-Week 1) moves to week 2, the last saved first: all
+    # 8 Y, then 6 X. B's week 2 is 14 over its new allowance (the win pack), so its bye pack
+    # moves on to week 3. F's round 1 bye pack moves to week 2, which pushes the round 2 bye
+    # pack, the last saved, on to week 3. C, D and E keep theirs.
+    expected = {
+        (a_id, 1, x_card): 14,
+        (a_id, 2, x_card): 6,
+        (a_id, 2, y_card): 8,
+        (b_id, 1, x_card): 14,
+        (b_id, 2, x_card): 14,
+        (b_id, 3, x_card): 6,
+        (b_id, 3, y_card): 8,
+        (c_id, 1, x_card): 14,
+        (d_id, 3, x_card): 5,
+        (e_id, 1, x_card): 20,
+        (f_id, 1, x_card): 14,
+        (f_id, 2, y_card): 14,
+        (f_id, 3, x_card): 14,
+    }
+    assert integration_loop.run_until_complete(saved_picks()) == expected
+    assert integration_loop.run_until_complete(pool()) == pool_before
+
+    # The downgrade moves nothing back, and running the migration again moves nothing.
+    assert _run_alembic("downgrade", _CATCH_UP_REVISION).returncode == 0
+    assert integration_loop.run_until_complete(saved_picks()) == expected
+    rerun = _run_alembic("upgrade", "head")
+    assert rerun.returncode == 0, rerun.stderr
+    assert integration_loop.run_until_complete(saved_picks()) == expected
+    assert integration_loop.run_until_complete(pool()) == pool_before

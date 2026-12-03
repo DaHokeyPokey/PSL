@@ -45,6 +45,7 @@ import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { CatchUpBanner } from "../seasons/CatchUpBanner";
 import { safeSeasonError } from "../seasons/seasonErrors";
+import { weeklyAddWeekLabel } from "../seasons/weeklyAddWeeks";
 import { CreateSeasonForm } from "./CreateSeasonForm";
 import { SeasonInvitePanel, useSeasonInvites } from "./SeasonInvitePanel";
 import { SeasonRulesSection } from "./SeasonRulesSection";
@@ -1504,7 +1505,7 @@ function DashboardFinishCatchUpDialog({
           <ul>
             {status.missingWeeklyAdds.map((item) => (
               <li key={item.userId}>
-                {item.displayName}: {item.weekNumbers.length === 1 ? "week" : "weeks"} {item.weekNumbers.join(", ")}
+                {item.displayName}: {item.weekNumbers.map(weeklyAddWeekLabel).join(", ")}
               </li>
             ))}
           </ul>

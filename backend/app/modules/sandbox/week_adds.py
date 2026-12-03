@@ -117,6 +117,9 @@ async def fill_weekly_adds(
             )
             added += quantity
     except CardPoolServiceError as exc:
+        # A week waiting on a result has nothing to add yet, which holds no clock (#451).
+        if exc.code == "weekly_intake_not_open":
+            return WeekAddsOutcome(added_cards=added)
         return WeekAddsOutcome(
             added_cards=added, error_code=exc.code, remaining_cards=count - added
         )

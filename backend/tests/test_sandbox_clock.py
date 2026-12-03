@@ -382,6 +382,7 @@ def test_weekly_intake_closes_after_a_jump_past_the_week_end() -> None:
     )
     card_pool_services._ensure_player_weekly_intake_window_open(
         season=season,
+        rounds=card_pool_services._PlayerRounds(),
         week_number=1,
         timestamp=security.utc_now(),
     )
@@ -393,7 +394,8 @@ def test_weekly_intake_closes_after_a_jump_past_the_week_end() -> None:
         status=SeasonParticipantStatus.ACTIVE,
         joined_via="invite_acceptance",
     )
-    db = FakeSeasonSession([[season], [participant]])
+    # The season, the membership, then the player's rounds: none.
+    db = FakeSeasonSession([[season], [participant], []])
 
     token = clock_offset.set(timedelta(days=10))
     try:

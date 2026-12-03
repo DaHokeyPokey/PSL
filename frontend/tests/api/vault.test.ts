@@ -106,7 +106,11 @@ function weeklySubmissionEnvelope(): unknown {
         season_submitted_cards: 84,
         season_remaining_cards: 0,
         eligible: false,
-        bye_cards: 0
+        bye_cards: 0,
+        open_weeks: [
+          { week_number: 1, closes_at: "2026-06-16T04:00:00Z", eligible: false, submitted_cards: 2 },
+          { week_number: 2, closes_at: null, eligible: true, submitted_cards: 0 }
+        ]
       }
     }
   };
@@ -310,6 +314,10 @@ describe("card pool API", () => {
       seasonRemainingCards: 0,
       submittedCards: 2
     });
+    expect(submission.allowance.openWeeks).toEqual([
+      { weekNumber: 1, closesAt: "2026-06-16T04:00:00Z", eligible: false, submittedCards: 2 },
+      { weekNumber: 2, closesAt: null, eligible: true, submittedCards: 0 }
+    ]);
     expect(submission.items[0]).toMatchObject({ quantity: 2, card: { name: "Helpful Hunter" } });
   });
 

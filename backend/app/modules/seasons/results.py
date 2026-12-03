@@ -34,6 +34,7 @@ from app.modules.seasons.models import (
 )
 from app.modules.seasons.standings import StandingRow, build_regular_season_standings
 from app.modules.users.models import User, UserStatus
+from app.modules.vault.services import weekly_adds_opened_by_result
 
 
 class ResultDbSession(Protocol):
@@ -471,7 +472,9 @@ async def _notify_match_recipients(
     title: str,
     body: str,
     metadata: dict[str, object],
+    final_result_at: datetime | None = None,
 ) -> None:
+    """final_result_at: when the match got a final result, which opens Weekly Adds (#451)."""
     if match.player_one_user_id is None or match.player_two_user_id is None:
         raise ResultValidationError(("match_players_required",))
     if season.in_catch_up and schedule.kind is not SeasonScheduleKind.PLAYOFF:
@@ -481,7 +484,15 @@ async def _notify_match_recipients(
     recipient_user_ids = {match.player_one_user_id, match.player_two_user_id}
     recipient_user_ids.update(await _load_active_manager_user_ids(db, season_id=season.id))
     recipient_user_ids.discard(actor_user_id)
+    opened_weeks = (
+        await weekly_adds_opened_by_result(
+            db, season=season, match=match, timestamp=final_result_at
+        )
+        if final_result_at is not None and schedule.kind is SeasonScheduleKind.REGULAR_SEASON
+        else {}
+    )
     for user_id in sorted(recipient_user_ids, key=str):
+        weeks = opened_weeks.get(user_id)
         await _notify_user(
             db,
             user_id=user_id,
@@ -489,10 +500,18 @@ async def _notify_match_recipients(
             actor_user_id=actor_user_id,
             notification_type=notification_type,
             title=title,
-            body=body,
+            body=body if weeks is None else f"{body} {_weekly_adds_open_line(weeks)}",
             match_id=match.id,
             metadata=metadata,
         )
+
+
+def _weekly_adds_open_line(weeks: tuple[int, ...]) -> str:
+    # Stored week N + 1 is Week N.
+    names = [f"Week {week - 1}" for week in weeks]
+    if len(names) == 1:
+        return f"Your {names[0]} Weekly Add is open."
+    return f"Your {', '.join(names[:-1])} and {names[-1]} Weekly Adds are open."
 
 
 def _create_pending_result(
@@ -758,6 +777,7 @@ async def submit_match_result(
                     title="Match result confirmed",
                     body=f"A match result was confirmed for {season.name}.",
                     metadata={"match_id": str(match.id), "result_status": "confirmed"},
+                    final_result_at=timestamp,
                 )
                 await write_audit_event(
                     db,
@@ -961,6 +981,7 @@ async def resolve_match_result(
             title="Match result resolved",
             body=f"A match result was resolved for {season.name}.",
             metadata={"match_id": str(match.id), "result_status": result.status.value},
+            final_result_at=timestamp,
         )
         await write_audit_event(
             db,
@@ -1262,6 +1283,7 @@ async def _resolve_without_submission(
             title="Match result updated",
             body=f"A match result was updated for {season.name}.",
             metadata={"match_id": str(match.id), "result_status": result.status.value},
+            final_result_at=timestamp,
         )
         await write_audit_event(
             db,

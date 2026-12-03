@@ -184,6 +184,15 @@ class WeeklyIntakeResponse(BaseModel):
     created_at: datetime
 
 
+class WeeklyIntakeOpenWeekResponse(BaseModel):
+    # The stored week: 1 is Pre-Week 1, N + 1 is Week N (#451).
+    week_number: int
+    # None while only catch-up keeps the week open: it closes when catch-up is finished.
+    closes_at: datetime | None
+    eligible: bool
+    submitted_cards: int
+
+
 class WeeklyIntakeAllowanceResponse(BaseModel):
     week_number: int
     allowance_cards: int
@@ -194,6 +203,7 @@ class WeeklyIntakeAllowanceResponse(BaseModel):
     season_remaining_cards: int
     eligible: bool
     bye_cards: int
+    open_weeks: list[WeeklyIntakeOpenWeekResponse]
 
     @classmethod
     def from_result(cls, result: WeeklyIntakeAllowance) -> Self:
@@ -207,6 +217,15 @@ class WeeklyIntakeAllowanceResponse(BaseModel):
             season_remaining_cards=result.season_remaining_cards,
             eligible=result.eligible,
             bye_cards=result.bye_cards,
+            open_weeks=[
+                WeeklyIntakeOpenWeekResponse(
+                    week_number=week.week_number,
+                    closes_at=week.closes_at,
+                    eligible=week.eligible,
+                    submitted_cards=week.submitted_cards,
+                )
+                for week in result.open_weeks
+            ],
         )
 
 

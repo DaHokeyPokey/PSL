@@ -31,6 +31,7 @@ from app.modules.seasons.models import (
 )
 from app.modules.seasons.results import (
     MatchResultScore,
+    forfeit_match,
     resolve_match_result,
     submit_match_result,
 )
@@ -382,6 +383,20 @@ def test_matching_second_submission_auto_confirms_and_notifies(
     manager_lookups: list[list[object]] = (
         [] if silent else [[actor_participant, opponent_participant, commissioner_participant], [admin]]
     )
+    regular = kind is SeasonScheduleKind.REGULAR_SEASON
+    # A regular-season result looks up the players' rounds for the Weekly Add line: a round 1
+    # match, and a round 2 bye for the opponent.
+    scheduled = SeasonMatchStatus.SCHEDULED
+    weekly_add_lookups: list[list[object]] = (
+        [
+            [
+                (1, match.id, None, opponent.id, actor.id, scheduled),
+                (2, uuid.uuid4(), opponent.id, None, None, scheduled),
+            ]
+        ]
+        if regular and not silent
+        else []
+    )
     db = FakeResultsSession(
         execute_results=[
             [season],
@@ -392,6 +407,7 @@ def test_matching_second_submission_auto_confirms_and_notifies(
             [],
             [first_submission],
             *manager_lookups,
+            *weekly_add_lookups,
             [],
         ]
     )
@@ -430,6 +446,16 @@ def test_matching_second_submission_auto_confirms_and_notifies(
     )
     assert {notification.type for notification in notifications} == (
         set() if silent else {NotificationType.SYSTEM}
+    )
+    confirmed = "A match result was confirmed for Season One."
+    # The result opens the opponent's Week 1, and their round 2 bye week with it (#451).
+    opponent_body = (
+        f"{confirmed} Your Week 1 and Week 2 Weekly Adds are open." if regular else confirmed
+    )
+    assert {notification.user_id: notification.body for notification in notifications} == (
+        {}
+        if silent
+        else {opponent.id: opponent_body, commissioner.id: confirmed, admin.id: confirmed}
     )
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [audit.action for audit in audit_logs] == [
@@ -676,6 +702,13 @@ def test_commissioner_resolution_notifies_unless_a_regular_catch_up_match(
     manager_lookups: list[list[object]] = (
         [] if silent else [[one_participant, two_participant, commissioner_participant], []]
     )
+    regular = kind is SeasonScheduleKind.REGULAR_SEASON
+    # The players' rounds for the Weekly Add line: a round 1 match and no byes.
+    weekly_add_lookups: list[list[object]] = (
+        [[(1, match.id, None, one.id, two.id, SeasonMatchStatus.SCHEDULED)]]
+        if regular and not silent
+        else []
+    )
     db = FakeResultsSession(
         execute_results=[
             [season],
@@ -685,6 +718,7 @@ def test_commissioner_resolution_notifies_unless_a_regular_catch_up_match(
             [disputed_result],
             [],
             *manager_lookups,
+            *weekly_add_lookups,
         ]
     )
 
@@ -708,6 +742,89 @@ def test_commissioner_resolution_notifies_unless_a_regular_catch_up_match(
     assert {notification.user_id for notification in notifications} == (
         set() if silent else {one.id, two.id}
     )
+    resolved = "A match result was resolved for Season One."
+    # A resolved result opens both players' Week 1 Weekly Add (#451).
+    player_body = f"{resolved} Your Week 1 Weekly Add is open." if regular else resolved
+    assert {notification.user_id: notification.body for notification in notifications} == (
+        {} if silent else {one.id: player_body, two.id: player_body}
+    )
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [audit.action for audit in audit_logs] == ["match.result_correct"]
     assert db.commit_count == 1
+
+
+@pytest.mark.parametrize(
+    ("now", "one_line", "two_line"),
+    [
+        # Player one's Week 3 (stored week 4) and the round 5 bye week after the empty round 4
+        # stay open until round 6 ends on Jul 12; player two's Week 3 until round 4 ends on Jun 28.
+        (
+            datetime(2099, 6, 16, 15, 0, tzinfo=UTC),
+            " Your Week 3 and Week 5 Weekly Adds are open.",
+            " Your Week 3 Weekly Add is open.",
+        ),
+        # A forfeit recorded after Jun 28 has no open Weekly Add to name for player two.
+        (
+            datetime(2099, 6, 29, 15, 0, tzinfo=UTC),
+            " Your Week 3 and Week 5 Weekly Adds are open.",
+            "",
+        ),
+    ],
+)
+def test_a_forfeit_names_the_weekly_adds_it_opens_while_they_are_open(
+    now: datetime, one_line: str, two_line: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _skip_playoff_advance(monkeypatch)
+    one = _user(username="player-one")
+    two = _user(username="player-two")
+    commissioner = _user(username="commish")
+    season = _season(commissioner.id)
+    schedule = _published_schedule(season.id)
+    one_participant = _participant(season_id=season.id, user_id=one.id)
+    two_participant = _participant(season_id=season.id, user_id=two.id)
+    commissioner_participant = _participant(
+        season_id=season.id, user_id=commissioner.id, role=SeasonParticipantRole.COMMISSIONER
+    )
+    match = _match(
+        season=season, schedule=schedule, player_one=one_participant, player_two=two_participant
+    )
+    scheduled = SeasonMatchStatus.SCHEDULED
+    db = FakeResultsSession(
+        execute_results=[
+            [season],
+            [match],
+            [schedule],
+            [commissioner_participant],
+            [],
+            [],
+            [one_participant, two_participant, commissioner_participant],
+            [],
+            # The players' rounds: this round 3 match; player one has no round 4 match, a round 5
+            # bye and a round 6 match against someone else.
+            [
+                (3, match.id, None, one.id, two.id, scheduled),
+                (5, uuid.uuid4(), one.id, None, None, scheduled),
+                (6, uuid.uuid4(), None, one.id, uuid.uuid4(), scheduled),
+            ],
+            [],
+        ]
+    )
+
+    asyncio.run(
+        forfeit_match(
+            db,
+            season_id=season.id,
+            match_id=match.id,
+            actor_user_id=commissioner.id,
+            actor_global_roles=(),
+            winner_user_id=one.id,
+            now=now,
+        )
+    )
+
+    updated = "A match result was updated for Season One."
+    notifications = [item for item in db.added if isinstance(item, Notification)]
+    assert {notification.user_id: notification.body for notification in notifications} == {
+        one.id: f"{updated}{one_line}",
+        two.id: f"{updated}{two_line}",
+    }
