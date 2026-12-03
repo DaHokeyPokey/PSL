@@ -2148,6 +2148,58 @@ describe("season routes", () => {
     expect(await screen.findByText("member vs planeswalker")).toBeTruthy();
   });
 
+  it("keeps the upcoming schedule after a failed background refresh and retries on the next one", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(upcomingSeasonEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(draftScheduleEnvelope()))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(jsonResponse(draftScheduleEnvelope("Member", "Planeswalker")));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const addEventListenerSpy = vi.spyOn(window, "addEventListener");
+
+    renderAt("/seasons/season-1");
+
+    expect(await screen.findByText("planeswalker vs member")).toBeTruthy();
+    await waitFor(() => {
+      expect(addEventListenerSpy).toHaveBeenCalledWith("focus", expect.any(Function));
+    });
+
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(5);
+    });
+
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(6);
+    });
+
+    expect(await screen.findByText("member vs planeswalker")).toBeTruthy();
+    expect(screen.queryByText("We could not refresh the upcoming schedule.")).toBeNull();
+  });
+
+  it("still shows an error when the upcoming season fails its first load", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(upcomingSeasonEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    expect(await screen.findByText("We could not load this season.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Upcoming season schedule" })).toBeNull();
+  });
+
   it("lets commissioners update settings, send invites, and remove participants", async () => {
     const fetchMock = vi
       .fn()
