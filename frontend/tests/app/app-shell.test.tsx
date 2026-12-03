@@ -1248,6 +1248,200 @@ describe("AppShell", () => {
     });
   });
 
+  it("loads the menu's profile again on each open, so a season joined since shows", async () => {
+    let menuSeason: Record<string, unknown> = { state: "none", season_id: null, season_name: null };
+    let avatarUrl = "/avatars/first.png";
+    const baseFetch = createProfileRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === "/api/v1/profile/me" && (init?.method ?? "GET") === "GET"
+        ? profileResponse({ avatarUrl, currentSeason: menuSeason })
+        : baseFetch(input, init)
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+    await screen.findByRole("heading", { name: "planeswalker" });
+    const userMenuButton = screen.getByRole("button", { name: "Open user menu" });
+    await user.click(userMenuButton);
+    await waitFor(() => {
+      expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/first.png");
+    });
+    expect(screen.getByRole("menuitem", { name: "Season / Playoffs" })).toHaveProperty("disabled", true);
+
+    // The player accepts a season invite and changes their picture, then opens the menu again.
+    menuSeason = { state: "current", season_id: "season-2", season_name: "Friday Sealed" };
+    avatarUrl = "/avatars/second.png";
+    await user.click(userMenuButton);
+    await user.click(userMenuButton);
+
+    await waitFor(() => {
+      expect(screen.getByRole("menuitem", { name: "Season / Playoffs" })).toHaveProperty("disabled", false);
+    });
+    expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/second.png");
+  });
+
+  it("keeps the menu's last loaded profile when a later reload fails", async () => {
+    let failProfileLoads = false;
+    let profileLoads = 0;
+    const baseFetch = createProfileRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/v1/profile/me" && (init?.method ?? "GET") === "GET") {
+        profileLoads += 1;
+        return failProfileLoads
+          ? jsonResponse({ detail: "Bad Gateway" }, { status: 502 })
+          : profileResponse({ avatarUrl: "/avatars/first.png" });
+      }
+      return baseFetch(input, init);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+    await screen.findByRole("heading", { name: "planeswalker" });
+    const userMenuButton = screen.getByRole("button", { name: "Open user menu" });
+    await user.click(userMenuButton);
+    await waitFor(() => {
+      expect(screen.getByRole("menuitem", { name: "Season / Playoffs" })).toHaveProperty("disabled", false);
+    });
+
+    // The next open's profile request fails.
+    failProfileLoads = true;
+    const loadsBeforeReopen = profileLoads;
+    await user.click(userMenuButton);
+    await user.click(userMenuButton);
+    await waitFor(() => expect(profileLoads).toBe(loadsBeforeReopen + 1));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(screen.getByRole("menuitem", { name: "Season / Playoffs" })).toHaveProperty("disabled", false);
+    expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/first.png");
+  });
+
+  it("keeps a signed-out player's late menu profile away from the next player", async () => {
+    let profileAnswer: "loaded" | "held" | "failed" = "loaded";
+    const heldProfiles: Array<() => void> = [];
+    const playerAProfile = () =>
+      profileResponse({ avatarUrl: "/avatars/player-a.png" });
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+      if (url === "/api/v1/auth/logout" && method === "POST") {
+        return new Response(undefined, { status: 204 });
+      }
+      if (url === "/api/v1/auth/login" && method === "POST") {
+        return jsonResponse({
+          user: {
+            id: "user-2",
+            email: "bee@example.test",
+            username: "beekeeper",
+            display_name: "Bee Keeper",
+            email_verified: true,
+            disabled: false,
+            roles: ["member"],
+            permissions: [],
+            titles: [],
+            timezone: null
+          }
+        });
+      }
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        if (profileAnswer === "held") {
+          return new Promise<Response>((resolve) => {
+            heldProfiles.push(() => resolve(playerAProfile()));
+          });
+        }
+        return profileAnswer === "failed"
+          ? jsonResponse({ detail: "Bad Gateway" }, { status: 502 })
+          : playerAProfile();
+      }
+      // The pages' own requests do not matter here.
+      return jsonResponse({ error: { code: "not_found", message: "Not Found" } }, { status: 404 });
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    // Player A has a loaded menu profile, opens the menu again (that reload waits) and logs out.
+    renderProfileShell();
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Open user menu" }).querySelector("img")?.getAttribute("src")
+      ).toBe("/avatars/player-a.png");
+    });
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    profileAnswer = "held";
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    await waitFor(() => expect(heldProfiles).toHaveLength(1));
+    await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
+
+    // Player B signs in without a reload; then A's reload answers and B's first menu load fails.
+    const form = await screen.findByRole("form", { name: "Log in" });
+    await user.type(within(form).getByLabelText("Username or email"), "beekeeper");
+    await user.type(within(form).getByLabelText("Password"), "correct horse battery");
+    await user.click(within(form).getByRole("button", { name: "Log in" }));
+    const userMenuButton = await screen.findByRole("button", { name: "Open user menu" });
+    await act(async () => {
+      heldProfiles[0]!();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    profileAnswer = "failed";
+    await user.click(userMenuButton);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(userMenuButton.querySelector("img")).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Season / Playoffs" })).toHaveProperty("disabled", true);
+  });
+
+  it("shows the latest menu open's profile when an older open answers last", async () => {
+    let holdProfiles = false;
+    const heldProfiles: Array<(response: Response) => void> = [];
+    const baseFetch = createProfileRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (holdProfiles && String(input) === "/api/v1/profile/me" && (init?.method ?? "GET") === "GET") {
+        return new Promise<Response>((resolve) => {
+          heldProfiles.push(resolve);
+        });
+      }
+      return baseFetch(input, init);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+    await screen.findByRole("heading", { name: "planeswalker" });
+    holdProfiles = true;
+    const userMenuButton = screen.getByRole("button", { name: "Open user menu" });
+    await user.click(userMenuButton);
+    await user.click(userMenuButton);
+    await user.click(userMenuButton);
+    await waitFor(() => expect(heldProfiles).toHaveLength(2));
+
+    // The newer open answers first, with a current season; the older open answers last, with none.
+    await act(async () => {
+      heldProfiles[1]!(profileResponse({ avatarUrl: "/avatars/new.png" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("menuitem", { name: "Season / Playoffs" })).toHaveProperty("disabled", false);
+    });
+    await act(async () => {
+      heldProfiles[0]!(
+        profileResponse({
+          avatarUrl: "/avatars/old.png",
+          currentSeason: { state: "none", season_id: null, season_name: null }
+        })
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(screen.getByRole("menuitem", { name: "Season / Playoffs" })).toHaveProperty("disabled", false);
+    expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/new.png");
+  });
+
   it("self-hosts the display fonts and uses one dark-first design foundation", () => {
     expect(appStyles).toContain("@font-face");
     expect(appStyles).toContain('@import "../assets/mana-font/css/mana.css";');
@@ -1364,5 +1558,79 @@ describe("AppShell", () => {
       expect(screen.getByText("We could not load your session. Please try again.")).toBeTruthy();
     });
     expect(screen.queryByText(/database host/i)).toBeNull();
+  });
+
+  it("starts one session retry at a time and keeps the app once it answers", async () => {
+    let sessionLoads = 0;
+    let answerRetry: (response: Response) => void = () => undefined;
+    const baseFetch = createProfileRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/v1/auth/me") {
+        sessionLoads += 1;
+        if (sessionLoads === 1) {
+          return jsonResponse({ detail: "Bad Gateway" }, { status: 502 });
+        }
+        return new Promise<Response>((resolve) => {
+          answerRetry = resolve;
+        });
+      }
+      return baseFetch(input, init);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+    expect(await screen.findByText("We could not load your session. Please try again.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    const retryButton = screen.getByRole("button", { name: "Trying again" });
+    expect(retryButton).toHaveProperty("disabled", true);
+    fireEvent.click(retryButton);
+
+    await act(async () => {
+      answerRetry(verifiedUserResponse());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(await screen.findByRole("heading", { name: "planeswalker" })).toBeTruthy();
+    expect(screen.queryByText("We could not load your session. Please try again.")).toBeNull();
+    expect(sessionLoads).toBe(2);
+  });
+
+  it("lets Try again run again after a failed retry", async () => {
+    let sessionLoads = 0;
+    const retryAnswers: Array<(response: Response) => void> = [];
+    const baseFetch = createProfileRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/v1/auth/me") {
+        sessionLoads += 1;
+        if (sessionLoads === 1) {
+          return jsonResponse({ detail: "Bad Gateway" }, { status: 502 });
+        }
+        return new Promise<Response>((resolve) => {
+          retryAnswers.push(resolve);
+        });
+      }
+      return baseFetch(input, init);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(screen.getByRole("button", { name: "Trying again" })).toHaveProperty("disabled", true);
+    await waitFor(() => expect(retryAnswers).toHaveLength(1));
+    await act(async () => {
+      retryAnswers[0]!(jsonResponse({ detail: "Bad Gateway" }, { status: 502 }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const retryButton = await screen.findByRole("button", { name: "Try again" });
+    expect(retryButton).toHaveProperty("disabled", false);
+    await user.click(retryButton);
+    await waitFor(() => expect(retryAnswers).toHaveLength(2));
+    await act(async () => {
+      retryAnswers[1]!(verifiedUserResponse());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(await screen.findByRole("heading", { name: "planeswalker" })).toBeTruthy();
   });
 });

@@ -224,6 +224,8 @@ export function VaultDeckBuilderPage({
   const [searchResults, setSearchResults] = useState<VaultSearchResults | null>(null);
   const [isSearchingSourceCards, setIsSearchingSourceCards] = useState(false);
   const [sourceSearchError, setSourceSearchError] = useState<string | null>(null);
+  // Bumped by each Card Search, so only the latest one may change the results.
+  const searchRequestRef = useRef(0);
   const [setListError, setSetListError] = useState<string | null>(null);
   const [savedOwnedCards, setSavedOwnedCards] = useState<OwnedVaultCard[]>([]);
   const [ownedCards, setOwnedCards] = useState<OwnedVaultCard[]>([]);
@@ -1405,6 +1407,8 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
       setSearchSelectedCardIds([]);
       searchFilters.resetFilters();
       setSubmittedSearchFilters(null);
+      // A search still out when Reset is pressed answers to nothing.
+      searchRequestRef.current += 1;
       setSearchResults(null);
       setIsSearchingSourceCards(false);
       setSourceSearchError(null);
@@ -1494,6 +1498,9 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     pageSize: number,
     order: VaultCardOrder
   ) {
+    // Only the latest search commits, success or failure; an older one that answers late changes nothing.
+    const request = ++searchRequestRef.current;
+    const isLatest = () => searchRequestRef.current === request;
     setIsSearchingSourceCards(true);
     setSourceSearchError(null);
     try {
@@ -1508,15 +1515,23 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
         rarities: filters.rarities,
         setCodes: filters.setCodes
       });
+      if (!isLatest()) {
+        return;
+      }
       setSearchResults({
         items: response.items.map(vaultCardFromSearchItem),
         pagination: response.pagination
       });
     } catch {
+      if (!isLatest()) {
+        return;
+      }
       setSearchResults(null);
       setSourceSearchError("We could not search cards right now.");
     } finally {
-      setIsSearchingSourceCards(false);
+      if (isLatest()) {
+        setIsSearchingSourceCards(false);
+      }
     }
   }
 

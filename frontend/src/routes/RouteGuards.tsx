@@ -1,16 +1,28 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Navigate, Outlet, useLocation, type Path } from "react-router-dom";
 
-import { useAuthSession } from "../app/AuthSessionContext";
+import { useAuthSession, useAuthSessionActions } from "../app/AuthSessionContext";
 import { hasAnyPermission } from "../auth/permissions";
 
 export function RequireAuthenticated() {
   const session = useAuthSession();
+  const { refreshSession } = useAuthSessionActions();
   const location = useLocation();
   // Only a visitor who arrived logged out comes back here; someone who just logged out starts over.
   const [wasAuthenticated, setWasAuthenticated] = useState(false);
+  // One retry at a time, so a late failed retry cannot replace a session that has since recovered.
+  const [isRetrying, setIsRetrying] = useState(false);
   if (session.status === "authenticated" && !wasAuthenticated) {
     setWasAuthenticated(true);
+  }
+
+  async function retrySession() {
+    setIsRetrying(true);
+    try {
+      await refreshSession();
+    } finally {
+      setIsRetrying(false);
+    }
   }
 
   if (session.status === "loading") {
@@ -30,7 +42,18 @@ export function RequireAuthenticated() {
   }
 
   if (session.status === "error") {
-    return <RouteStatus message={session.message} tone="warning" />;
+    return (
+      <RouteStatus message={session.message} tone="warning">
+        <button
+          className="button is-primary"
+          disabled={isRetrying}
+          onClick={() => void retrySession()}
+          type="button"
+        >
+          {isRetrying ? "Trying again" : "Try again"}
+        </button>
+      </RouteStatus>
+    );
   }
 
   return <Outlet />;
@@ -93,9 +116,11 @@ export function RequireAnyPermission({
 }
 
 function RouteStatus({
+  children,
   message,
   tone = "info"
 }: {
+  children?: ReactNode;
   message: string;
   tone?: "danger" | "info" | "warning";
 }) {
@@ -104,6 +129,7 @@ function RouteStatus({
       <div className={`notification is-${tone} is-light`} role="status">
         {message}
       </div>
+      {children}
     </section>
   );
 }
