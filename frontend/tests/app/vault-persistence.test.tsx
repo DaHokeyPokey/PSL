@@ -2684,7 +2684,7 @@ describe("Vault and season persistence", () => {
       collector_number: savedDeckCard?.collector_number ?? "146",
       rarity: savedDeckCard?.rarity ?? "common",
       mana_cost: savedDeckCard?.mana_cost ?? "{R}",
-      cmc: Number(savedDeckCard?.cmc ?? "1"),
+      cmc: savedDeckCard?.cmc ?? "1",
       type_line: savedDeckCard?.type_line ?? "Instant",
       oracle_text: null,
       image_uris: {
