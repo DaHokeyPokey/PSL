@@ -3257,6 +3257,16 @@ _INTAKE_WRITES: dict[str, Any] = {
         to_finish=CardFinish.FOIL,
         quantity=1,
     ),
+    # Archive and finalize must also wait for a commissioner's pool edit (#420).
+    "commissioner pool edit": lambda db: card_pool_services.update_card_pool_entry(
+        db,
+        season_id=_SEASON_ID,
+        actor_user_id=uuid.uuid4(),
+        owner_user_id=uuid.uuid4(),
+        card_printing_id=uuid.uuid4(),
+        finish=CardFinish.NONFOIL,
+        quantity=1,
+    ),
 }
 
 

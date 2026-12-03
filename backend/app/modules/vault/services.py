@@ -835,7 +835,7 @@ async def update_card_pool_entry(
     effective_owner_user_id = owner_user_id or actor_user_id
     try:
         _validate_quantity(quantity)
-        season = await _load_season(db, season_id=season_id)
+        season = await _load_season(db, season_id=season_id, for_share=True)
         if season is None:
             raise CardPoolNotFoundError()
         actor_membership = await _require_member_or_admin(

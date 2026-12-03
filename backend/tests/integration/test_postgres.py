@@ -66,7 +66,7 @@ from app.modules.cards.scryfall_sync import (
 from app.modules.cards.services import SearchDbSession
 from app.modules.decks import profile_decks
 from app.modules.decks import services as deck_services
-from app.modules.decks.models import ProfileDeckCard, SeasonDeck, SeasonDeckCard
+from app.modules.decks.models import ProfileDeck, ProfileDeckCard, SeasonDeck, SeasonDeckCard
 from app.modules.decks.profile_decks import ProfileDeckSaveCard
 from app.modules.imports import limits as import_limits
 from app.modules.imports import routes as import_routes
@@ -3741,6 +3741,162 @@ def test_profile_deck_import_is_atomic_and_keeps_the_deck_order_in_postgres(
             ("deck.save", succeeded, None),
         ]
     )
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_two_overlapping_profile_deck_saves_add_their_new_card_once_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Two tabs save one deck at once, each adding the same new card. The second save must
+    # wait for the first before reading the deck's cards, or both add a copy (#420).
+    sessionmaker = db_session.get_sessionmaker()
+    first_save_written, release = asyncio.Event(), asyncio.Event()
+
+    async def hold_the_first_save(*args: Any, **kwargs: Any) -> Any:
+        # A save writes its audit after its cards and before its commit.
+        if not first_save_written.is_set():
+            first_save_written.set()
+            await release.wait()
+        return await write_audit_event(*args, **kwargs)
+
+    monkeypatch.setattr(profile_decks, "write_audit_event", hold_the_first_save)
+
+    async def race() -> tuple[UUID, list[UUID]]:
+        user_id, deck_id = uuid4(), uuid4()
+        (card_id,) = await _seed_vault_floor_printings(sessionmaker, 1)
+        async with sessionmaker.begin() as session:
+            session.add(
+                User(
+                    id=user_id,
+                    email=f"two-tabs-{user_id}@example.test",
+                    username=f"tabs_{user_id.hex[:20]}",
+                    password_hash="integration-only",
+                    status=UserStatus.ACTIVE,
+                )
+            )
+            await session.flush()
+            session.add(
+                ProfileDeck(
+                    id=deck_id, user_id=user_id, name="Two Tabs", minimum_legal_card_count=40
+                )
+            )
+
+        async def save() -> None:
+            async with sessionmaker() as session:
+                await profile_decks.save_profile_deck_cards(
+                    cast(profile_decks.ProfileDeckDbSession, session),
+                    user_id=user_id,
+                    deck_id=deck_id,
+                    cards=[ProfileDeckSaveCard(selected_card_id=None, card_printing_id=card_id)],
+                )
+
+        first = asyncio.create_task(save())
+        try:
+            await asyncio.wait_for(first_save_written.wait(), timeout=30)
+            second = asyncio.create_task(save())
+            await _wait_for_a_blocked_connection(sessionmaker)
+        finally:
+            # Ends the first save even when the second never waits, so no lock outlives the test.
+            release.set()
+            await first
+        await second
+        async with sessionmaker() as session:
+            deck_cards = await session.scalars(
+                select(ProfileDeckCard.card_printing_id).where(
+                    ProfileDeckCard.profile_deck_id == deck_id
+                )
+            )
+            return card_id, list(deck_cards)
+
+    card_id, deck_cards = integration_loop.run_until_complete(race())
+
+    assert deck_cards == [card_id]
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_a_profile_deck_save_and_a_delete_of_the_same_deck_both_finish_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The save holds the deck lock and has yet to drop a card. A delete that locked the
+    # deck's cards before the deck would wait on the save while the save waits on it (#420).
+    sessionmaker = db_session.get_sessionmaker()
+    save_locked_the_deck, release = asyncio.Event(), asyncio.Event()
+    load_card_printings = profile_decks._load_card_printings
+
+    async def hold_the_save(*args: Any, **kwargs: Any) -> Any:
+        # A save calls this after locking the deck and before writing its cards.
+        save_locked_the_deck.set()
+        await release.wait()
+        return await load_card_printings(*args, **kwargs)
+
+    monkeypatch.setattr(profile_decks, "_load_card_printings", hold_the_save)
+
+    async def race() -> tuple[list[Any], int | None]:
+        user_id, deck_id = uuid4(), uuid4()
+        dropped_card_id, new_card_id = await _seed_vault_floor_printings(sessionmaker, 2)
+        async with sessionmaker.begin() as session:
+            session.add(
+                User(
+                    id=user_id,
+                    email=f"save-delete-{user_id}@example.test",
+                    username=f"sdel_{user_id.hex[:20]}",
+                    password_hash="integration-only",
+                    status=UserStatus.ACTIVE,
+                )
+            )
+            await session.flush()
+            session.add(
+                ProfileDeck(
+                    id=deck_id, user_id=user_id, name="Save Delete", minimum_legal_card_count=40
+                )
+            )
+            await session.flush()
+            session.add(
+                ProfileDeckCard(
+                    id=uuid4(), profile_deck_id=deck_id, card_printing_id=dropped_card_id
+                )
+            )
+
+        async def save() -> Any:
+            # Drops the deck's card and adds another.
+            async with sessionmaker() as session:
+                return await profile_decks.save_profile_deck_cards(
+                    cast(profile_decks.ProfileDeckDbSession, session),
+                    user_id=user_id,
+                    deck_id=deck_id,
+                    cards=[ProfileDeckSaveCard(selected_card_id=None, card_printing_id=new_card_id)],
+                )
+
+        async def delete() -> None:
+            async with sessionmaker() as session:
+                await profile_decks.delete_profile_deck(
+                    cast(profile_decks.ProfileDeckDbSession, session),
+                    user_id=user_id,
+                    deck_id=deck_id,
+                )
+
+        saving = asyncio.create_task(save())
+        try:
+            await asyncio.wait_for(save_locked_the_deck.wait(), timeout=30)
+            deleting = asyncio.create_task(delete())
+            await _wait_for_a_blocked_connection(sessionmaker)
+        finally:
+            # Ends the save even when the delete never waits, so no lock outlives the test.
+            release.set()
+            await asyncio.wait([saving])
+        outcomes = await asyncio.gather(saving, deleting, return_exceptions=True)
+        async with sessionmaker() as session:
+            decks_left = await session.scalar(
+                select(func.count()).select_from(ProfileDeck).where(ProfileDeck.id == deck_id)
+            )
+        return list(outcomes), decks_left
+
+    outcomes, decks_left = integration_loop.run_until_complete(race())
+
+    assert [type(outcome).__name__ for outcome in outcomes] == ["ProfileDeckResult", "NoneType"]
+    assert decks_left == 0
 
 
 async def _seed_sandbox_week(sessionmaker: Any) -> SimpleNamespace:

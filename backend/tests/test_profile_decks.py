@@ -4,6 +4,7 @@ import asyncio
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any, cast
 
 import pytest
 
@@ -15,6 +16,7 @@ from app.modules.decks.schemas import ProfileDeckListEnvelope
 from app.modules.imports import limits
 from app.modules.vault.models import ProfileVaultEntry
 from tests.support.db_fakes import FakeExecuteResult
+from tests.support.sandbox_fakes import POSTGRESQL_DIALECT
 
 
 class FakeDeckSession:
@@ -454,6 +456,22 @@ def test_delete_profile_deck_removes_owned_deck_and_audits() -> None:
     audit = db.added[0]
     assert audit.action == "deck.delete"
     assert audit.resource_id == deck.id
+
+
+def test_delete_profile_deck_locks_the_deck_before_its_cards() -> None:
+    # A save locks the deck before its cards; a delete that takes the cards first can
+    # deadlock with it (#420).
+    user_id = uuid.uuid4()
+    deck = make_deck(user_id=user_id, name="Delete Me")
+    db = FakeDeckSession(execute_results=[[deck]])
+
+    asyncio.run(profile_decks.delete_profile_deck(db, user_id=user_id, deck_id=deck.id))
+
+    first_statement = str(
+        cast(Any, db.executed_statements[0]).compile(dialect=POSTGRESQL_DIALECT)
+    )
+    assert "FROM profile_decks" in first_statement
+    assert first_statement.rstrip().endswith("FOR UPDATE")
 
 
 def test_reorder_profile_decks_updates_positions_and_returns_new_order() -> None:
