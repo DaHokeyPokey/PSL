@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from unittest.mock import ANY
 
 import pytest
 from fastapi.testclient import TestClient
@@ -71,7 +72,7 @@ def test_create_season_deck_route_uses_current_user_context(
             "actor_user_id": actor.id,
             "actor_global_roles": (),
             "name": "Season Build",
-            "request_id": None,
+            "request_id": ANY,
         }
     ]
     assert response.json()["deck"]["id"] == str(deck.id)
@@ -125,7 +126,7 @@ def test_export_season_deck_route_returns_profile_deck_summary(
             "season_id": season.id,
             "actor_user_id": actor.id,
             "deck_id": season_deck.id,
-            "request_id": None,
+            "request_id": ANY,
         }
     ]
     assert response.json()["deck"]["name"] == "Season Build"

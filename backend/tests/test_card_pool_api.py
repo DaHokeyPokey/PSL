@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import ANY
 
 import pytest
 from fastapi.testclient import TestClient
@@ -294,6 +295,7 @@ def test_update_card_pool_entry_route_requires_authentication() -> None:
         "error": {
             "code": "unauthenticated",
             "message": "Authentication required.",
+            "request_id": ANY,
         }
     }
 

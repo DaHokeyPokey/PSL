@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from unittest.mock import ANY
 
 import pytest
 from fastapi.testclient import TestClient
@@ -1363,7 +1364,7 @@ def test_commissioner_cancel_invite_route_returns_canceled_invite(
             "actor_is_admin": False,
             "actor_user_id": commissioner.id,
             "invite_id": invite.id,
-            "request_id": None,
+            "request_id": ANY,
             "season_id": season.id,
         }
     ]

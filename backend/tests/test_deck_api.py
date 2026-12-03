@@ -5,6 +5,7 @@ import uuid
 from collections.abc import Generator
 from datetime import UTC, datetime
 from decimal import Decimal
+from unittest.mock import ANY
 
 import pytest
 from fastapi.testclient import TestClient
@@ -162,6 +163,7 @@ def test_list_profile_decks_requires_authentication() -> None:
         "error": {
             "code": "unauthenticated",
             "message": "Authentication required.",
+            "request_id": ANY,
         }
     }
 

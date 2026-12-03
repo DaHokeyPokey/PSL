@@ -3,6 +3,7 @@ import json
 from collections.abc import AsyncIterator, Generator
 from pathlib import Path
 from typing import Any
+from unittest.mock import ANY
 
 import pytest
 from fastapi import Body, FastAPI, Request
@@ -286,6 +287,27 @@ def test_cookie_authenticated_mutation_rejects_untrusted_origin() -> None:
     assert "raw-session-token" not in response.text
 
 
+def test_csrf_rejection_carries_the_request_id() -> None:
+    client = TestClient(app, raise_server_exceptions=False)
+    client.cookies.set("psl_session", "raw-session-token")
+    untrusted = {"Origin": "https://attacker.example.test"}
+
+    generated = client.post("/api/v1/auth/logout", headers=untrusted)
+    kept = client.post(
+        "/api/v1/auth/logout", headers={**untrusted, "X-Request-ID": "req-412-csrf"}
+    )
+
+    assert generated.status_code == kept.status_code == 403
+    error = generated.json()["error"]
+    request_id = error.pop("request_id", None)
+    assert isinstance(request_id, str) and request_id
+    assert error == {
+        "code": "csrf_origin_forbidden",
+        "message": "Request origin or referer is not allowed.",
+    }
+    assert kept.json()["error"]["request_id"] == "req-412-csrf"
+
+
 @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
 def test_cookie_authenticated_csrf_rejects_missing_browser_source(method: str) -> None:
     client = TestClient(app, raise_server_exceptions=False)
@@ -356,12 +378,21 @@ def test_not_found_error_shape() -> None:
     response = client.get("/missing")
 
     assert response.status_code == 404
-    assert response.json() == {
-        "error": {
-            "code": "not_found",
-            "message": "Not found.",
-        }
+    error = response.json()["error"]
+    # With no X-Request-ID header the server makes one (#412).
+    request_id = error.pop("request_id", None)
+    assert isinstance(request_id, str) and request_id
+    assert error == {
+        "code": "not_found",
+        "message": "Not found.",
     }
+
+
+def test_a_valid_request_id_header_is_kept() -> None:
+    response = TestClient(app).get("/missing", headers={"X-Request-ID": "req-412"})
+
+    assert response.status_code == 404
+    assert response.json()["error"]["request_id"] == "req-412"
 
 
 def test_invalid_request_id_is_not_reflected_unbounded() -> None:
@@ -515,7 +546,9 @@ def test_packaged_app_returns_not_found_for_unknown_api_paths_on_any_method(
     response = _packaged_app_client(tmp_path).request(method, path)
 
     assert response.status_code == 404
-    assert response.json() == {"error": {"code": "not_found", "message": "Not found."}}
+    assert response.json() == {
+        "error": {"code": "not_found", "message": "Not found.", "request_id": ANY}
+    }
 
 
 def test_packaged_app_keeps_spa_navigation_static_files_and_method_not_allowed(

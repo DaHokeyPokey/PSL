@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.core.security import normalize_request_id
+from app.core.security import generate_request_id, normalize_request_id
 
 type ErrorDetail = dict[str, Any]
 type ErrorDetails = ErrorDetail | list[ErrorDetail] | None
@@ -61,14 +61,14 @@ class ApiError(Exception):
         self.details = details
 
 
-def request_id_from_request(request: Request) -> str | None:
+def request_id_from_request(request: Request) -> str:
     cached_request_id = getattr(request.state, REQUEST_ID_STATE_ATTR, None)
     if isinstance(cached_request_id, str):
         return cached_request_id
 
-    request_id = normalize_request_id(request.headers.get("x-request-id"))
-    if request_id is not None:
-        setattr(request.state, REQUEST_ID_STATE_ATTR, request_id)
+    # With no header the server makes one, so audit rows and error bodies can still be traced.
+    request_id = normalize_request_id(request.headers.get("x-request-id")) or generate_request_id()
+    setattr(request.state, REQUEST_ID_STATE_ATTR, request_id)
     return request_id
 
 
@@ -83,10 +83,8 @@ def _error_response(
     error: ErrorDetail = {
         "code": code,
         "message": message,
+        "request_id": request_id_from_request(request),
     }
-    request_id = request_id_from_request(request)
-    if request_id:
-        error["request_id"] = request_id
     if details is not None:
         error["details"] = details
 

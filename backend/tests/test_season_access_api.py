@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import date
+from unittest.mock import ANY
 
 import pytest
 from fastapi.testclient import TestClient
@@ -63,6 +64,7 @@ def test_season_create_requires_authentication() -> None:
         "error": {
             "code": "unauthenticated",
             "message": "Authentication required.",
+            "request_id": ANY,
         }
     }
 
