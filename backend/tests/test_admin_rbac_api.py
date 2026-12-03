@@ -9,6 +9,7 @@ from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
@@ -105,6 +106,14 @@ class FakeSession:
 
     async def rollback(self) -> None:
         self.rollback_count += 1
+
+
+class LostInsertRaceSession(FakeSession):
+    """Another request inserted the same row first, so this session's insert hits the unique key."""
+
+    async def flush(self) -> None:
+        await super().flush()
+        raise IntegrityError("INSERT", {}, Exception("duplicate key value"))
 
 
 class CapturingCountSession:
@@ -1153,3 +1162,96 @@ def test_grant_and_revoke_user_role_mutations_are_audited() -> None:
     assert revoke_audit.resource_id == user.id
     assert revoke_audit.metadata_json == {"role": "commissioner"}
     assert revoke_db.commit_count == 1
+
+
+# Two admins (or one double-click) racing the same insert: the loser gets the action's own
+# answer, not "Internal server error" (#420).
+
+
+def test_create_account_invite_that_loses_an_insert_race_returns_conflict() -> None:
+    session = LostInsertRaceSession([[]])
+
+    with pytest.raises(admin_services.AccountInviteUnavailableError) as exc_info:
+        asyncio.run(
+            admin_services.create_account_invite(
+                cast(admin_services.AdminDbSession, session),
+                actor_user_id=uuid.uuid4(),
+                email="new-player@example.test",
+                invitation_base_url="http://localhost:5173",
+                commit=False,
+            )
+        )
+
+    assert exc_info.value.status_code == 409
+    assert session.rollback_count == 1
+    assert session.commit_count == 0
+    assert not any(isinstance(item, AccountActionToken | AuditLog) for item in session.added)
+
+
+def test_create_custom_role_that_loses_an_insert_race_returns_conflict() -> None:
+    db = LostInsertRaceSession(execute_results=[[]])
+
+    with pytest.raises(admin_services.RoleAlreadyExistsError) as exc_info:
+        asyncio.run(
+            admin_services.create_custom_role(
+                cast(AsyncSession, db),
+                actor_user_id=uuid.uuid4(),
+                slug="scorekeeper",
+                display_name="Scorekeeper",
+                description=None,
+                request_id=None,
+            )
+        )
+
+    assert exc_info.value.status_code == 409
+    assert db.rollback_count == 1
+    assert db.commit_count == 0
+    assert not any(isinstance(item, AuditLog) for item in db.added)
+
+
+def test_grant_role_permission_that_loses_an_insert_race_returns_the_current_grants() -> None:
+    # A repeat grant changes nothing and answers with the role's grants; so does the loser.
+    role = make_role()
+    permission = make_permission(key="results.write")
+    db = LostInsertRaceSession(
+        execute_results=[[role], [permission], [], [role], [(role.id, "results.write")]]
+    )
+
+    view = asyncio.run(
+        admin_services.grant_role_permission(
+            cast(AsyncSession, db),
+            actor_user_id=uuid.uuid4(),
+            role_slug="scorekeeper",
+            permission_key="results.write",
+            request_id=None,
+        )
+    )
+
+    assert view.role is role
+    assert view.permissions == ("results.write",)
+    assert db.rollback_count == 1
+    assert db.commit_count == 0
+    assert not any(isinstance(item, AuditLog) for item in db.added)
+
+
+def test_grant_user_role_that_loses_an_insert_race_returns_the_current_roles() -> None:
+    # A repeat grant changes nothing and answers with the member's roles; so does the loser.
+    user = make_user()
+    role = make_role(slug="commissioner")
+    db = LostInsertRaceSession(execute_results=[[user], [role], [], ["commissioner"]])
+
+    view = asyncio.run(
+        admin_services.grant_user_role(
+            cast(AsyncSession, db),
+            actor_user_id=uuid.uuid4(),
+            user_id=user.id,
+            role_slug="commissioner",
+            request_id=None,
+        )
+    )
+
+    assert view.user_id == user.id
+    assert view.roles == ("commissioner",)
+    assert db.rollback_count == 1
+    assert db.commit_count == 0
+    assert not any(isinstance(item, AuditLog) for item in db.added)

@@ -429,7 +429,11 @@ async def create_account_invite(
                 status=UserStatus.PENDING_VERIFICATION,
             )
             db.add(user)
-            await db.flush()
+            try:
+                await db.flush()
+            except IntegrityError:
+                # A concurrent invite made this account first (users_email_uq); rolled back below.
+                raise AccountInviteUnavailableError() from None
 
         created_token = await create_account_action_token(
             db,
@@ -613,7 +617,12 @@ async def create_custom_role(
         updated_by_user_id=actor_user_id,
     )
     db.add(role)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError:
+        # A concurrent request created this slug first (roles_slug_uq).
+        await db.rollback()
+        raise RoleAlreadyExistsError() from None
     await write_audit_event(
         db,
         action="role.create",
@@ -701,7 +710,16 @@ async def grant_role_permission(
         changed = True
 
     if changed:
-        await db.flush()
+        try:
+            await db.flush()
+        except IntegrityError:
+            # A concurrent grant inserted it first (role_permissions_role_permission_uq). A
+            # repeat grant changes nothing and returns the role, so this does too.
+            await db.rollback()
+            role = await _load_role_by_slug(db, role_slug=role_slug)
+            if role is None:
+                raise RoleNotFoundError() from None
+            return await _role_view(db, role)
         await write_audit_event(
             db,
             action="role.permission_grant",
@@ -878,7 +896,16 @@ async def grant_user_role(
         changed = True
 
     if changed:
-        await db.flush()
+        try:
+            await db.flush()
+        except IntegrityError:
+            # A concurrent grant inserted it first (user_roles_user_role_uq). A repeat grant
+            # changes nothing and returns the member's roles, so this does too.
+            await db.rollback()
+            return AdminUserRolesView(
+                user_id=user_id,
+                roles=await _role_slugs_by_user_id(db, user_id=user_id),
+            )
         await write_audit_event(
             db,
             action="role.user_role_grant",

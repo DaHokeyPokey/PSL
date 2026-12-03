@@ -288,13 +288,15 @@ async def _load_profile_deck(
     *,
     user_id: uuid.UUID,
     deck_id: uuid.UUID,
+    for_update: bool = False,
 ) -> ProfileDeck | None:
-    result = await db.execute(
-        select(ProfileDeck).where(
-            ProfileDeck.user_id == user_id,
-            ProfileDeck.id == deck_id,
-        )
+    statement = select(ProfileDeck).where(
+        ProfileDeck.user_id == user_id,
+        ProfileDeck.id == deck_id,
     )
+    if for_update:
+        statement = statement.with_for_update()
+    result = await db.execute(statement)
     return cast(ProfileDeck | None, result.scalars().first())
 
 
@@ -775,7 +777,9 @@ async def _write_profile_deck_cards(
     timestamp: datetime,
 ) -> ProfileDeckResult:
     """Validate and write a deck's full card list with its save audit; the caller commits."""
-    deck = await _load_profile_deck(db, user_id=user_id, deck_id=deck_id)
+    # Locked before its cards are read, so a second save of this deck (another tab) waits
+    # and reads this one's cards instead of adding the same new cards again (#420).
+    deck = await _load_profile_deck(db, user_id=user_id, deck_id=deck_id, for_update=True)
     if deck is None:
         raise ProfileDeckNotFoundError()
 
@@ -1124,7 +1128,8 @@ async def delete_profile_deck(
     request_id: str | None = None,
 ) -> None:
     try:
-        deck = await _load_profile_deck(db, user_id=user_id, deck_id=deck_id)
+        # Deck before cards, the order a save locks them in, so the two cannot deadlock (#420).
+        deck = await _load_profile_deck(db, user_id=user_id, deck_id=deck_id, for_update=True)
         if deck is None:
             raise ProfileDeckNotFoundError()
 
