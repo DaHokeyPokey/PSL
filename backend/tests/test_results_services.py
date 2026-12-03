@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.modules.audit.models import AuditLog
+from app.modules.auth.models import GlobalRole
 from app.modules.decks.models import SeasonDeck
 from app.modules.seasons import playoffs as playoff_services
 from app.modules.seasons.models import (
@@ -32,9 +33,11 @@ from app.modules.seasons.models import (
 from app.modules.seasons.results import (
     MatchResultScore,
     forfeit_match,
+    get_match_result_context,
     resolve_match_result,
     submit_match_result,
 )
+from app.modules.seasons.schemas import MatchResultResponse
 from app.modules.seasons.standings import build_regular_season_standings
 from app.modules.users.models import User, UserStatus
 from tests.support.db_fakes import FakeExecuteResult
@@ -310,6 +313,127 @@ def test_result_submission_snapshots_selected_season_deck_cards(in_catch_up: boo
     assert result.submitted_deck_cards[submission.id] == (snapshot,)
 
 
+@pytest.mark.parametrize(
+    ("status", "viewer", "shown_submitters", "shown_decks"),
+    [
+        # Once confirmed, every season member sees both decks played.
+        (SeasonMatchResultStatus.CONFIRMED, "member", {"one", "two"}, {"one", "two"}),
+        # Before that, a player sees their own deck, never the opponent's submission (D-115).
+        (SeasonMatchResultStatus.PENDING, "one", {"one"}, {"one"}),
+        # A dispute shows managers both decks and each player only their own (D-115).
+        (SeasonMatchResultStatus.DISPUTED, "commissioner", {"one", "two"}, {"one", "two"}),
+        (SeasonMatchResultStatus.DISPUTED, "admin", {"one", "two"}, {"one", "two"}),
+        (SeasonMatchResultStatus.DISPUTED, "one", {"one", "two"}, {"one"}),
+        (SeasonMatchResultStatus.DISPUTED, "two", {"one", "two"}, {"two"}),
+    ],
+)
+def test_match_result_shows_submitted_decks_only_to_allowed_viewers(
+    status: SeasonMatchResultStatus,
+    viewer: str,
+    shown_submitters: set[str],
+    shown_decks: set[str],
+) -> None:
+    users = {name: _user(username=name) for name in ("one", "two", "member", "commissioner", "admin")}
+    season = _season(users["commissioner"].id)
+    schedule = _published_schedule(season.id)
+    participants = {
+        name: _participant(
+            season_id=season.id,
+            user_id=users[name].id,
+            role=(
+                SeasonParticipantRole.COMMISSIONER
+                if name == "commissioner"
+                else SeasonParticipantRole.MEMBER
+            ),
+        )
+        for name in ("one", "two", "member", "commissioner")
+    }
+    match = _match(
+        season=season,
+        schedule=schedule,
+        player_one=participants["one"],
+        player_two=participants["two"],
+    )
+    result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        match_id=match.id,
+        status=status,
+        attempt_number=1,
+    )
+    submissions = {}
+    for name in ("one", "two"):
+        submission = _submission(
+            season=season,
+            schedule=schedule,
+            match=match,
+            user_id=users[name].id,
+            winner_user_id=users["one"].id,
+            player_one_game_wins=2,
+            player_two_game_wins=1,
+        )
+        submission.season_deck_id = uuid.uuid4()
+        submission.season_deck_name = f"Deck {name}"
+        submissions[name] = submission
+    # The fake session answers with every snapshot row; the service must keep only the ones it may show.
+    deck_cards = [
+        SimpleNamespace(
+            submission_id=submission.id,
+            card_printing_id=uuid.uuid4(),
+            card_name=f"Card of {name}",
+            set_code="clu",
+            collector_number="141",
+        )
+        for name, submission in submissions.items()
+    ]
+    db = FakeResultsSession(
+        execute_results=[
+            [season],
+            [match],
+            [schedule],
+            [participants[viewer]] if viewer in participants else [],
+            [result],
+            [submissions["one"], submissions["two"]],
+            [*deck_cards],
+        ]
+    )
+
+    context = asyncio.run(
+        get_match_result_context(
+            db,
+            season_id=season.id,
+            match_id=match.id,
+            actor_user_id=users[viewer].id,
+            actor_global_roles=(GlobalRole.ADMIN,) if viewer == "admin" else (),
+        )
+    )
+    response = MatchResultResponse.from_context(context).model_dump(mode="json")
+
+    name_by_user_id = {str(user.id): name for name, user in users.items()}
+    by_submitter = {
+        name_by_user_id[submission["user_id"]]: submission for submission in response["submissions"]
+    }
+    assert set(by_submitter) == shown_submitters
+    assert {
+        name for name, submission in by_submitter.items() if submission["submitted_deck"] is not None
+    } == shown_decks
+    for name in shown_decks:
+        card = next(card for card in deck_cards if card.submission_id == submissions[name].id)
+        assert by_submitter[name]["submitted_deck"] == {
+            "season_deck_id": str(submissions[name].season_deck_id),
+            "season_deck_name": f"Deck {name}",
+            "cards": [
+                {
+                    "card_printing_id": str(card.card_printing_id),
+                    "card_name": f"Card of {name}",
+                    "set_code": "clu",
+                    "collector_number": "141",
+                }
+            ],
+        }
+
+
 # Catch-up silences only regular-season results; playoff results notify as always.
 CATCH_UP_CASES = [
     ("never", SeasonScheduleKind.REGULAR_SEASON),
@@ -557,6 +681,125 @@ def test_mismatched_second_submission_creates_visible_dispute(
     )
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [audit.action for audit in audit_logs] == ["match.result_submit", "dispute.create"]
+
+
+@pytest.mark.parametrize(
+    ("actor_kind", "shows_opponent_deck"),
+    [("commissioner", True), ("admin", True), ("member", False)],
+)
+def test_conflicting_submission_response_shows_decks_like_the_match_page(
+    actor_kind: str, shows_opponent_deck: bool
+) -> None:
+    actor = _user(username="player-two")
+    opponent = _user(username="player-one")
+    # A regular catch-up match sends no notifications, so the session answers only the result lookups.
+    season = _season_in_state(actor.id, "in_catch_up")
+    schedule = _published_schedule(season.id, SeasonScheduleKind.REGULAR_SEASON)
+    # A commissioner or admin can play in the match too; managers see both decks in a dispute (D-115).
+    actor_participant = _participant(
+        season_id=season.id,
+        user_id=actor.id,
+        role=(
+            SeasonParticipantRole.COMMISSIONER
+            if actor_kind == "commissioner"
+            else SeasonParticipantRole.MEMBER
+        ),
+    )
+    opponent_participant = _participant(season_id=season.id, user_id=opponent.id)
+    match = _match(
+        season=season,
+        schedule=schedule,
+        player_one=opponent_participant,
+        player_two=actor_participant,
+    )
+    existing_result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        match_id=match.id,
+        status=SeasonMatchResultStatus.PENDING,
+        attempt_number=1,
+    )
+    first_submission = _submission(
+        season=season,
+        schedule=schedule,
+        match=match,
+        user_id=opponent.id,
+        winner_user_id=opponent.id,
+        player_one_game_wins=2,
+        player_two_game_wins=0,
+    )
+    first_submission.season_deck_id = uuid.uuid4()
+    first_submission.season_deck_name = "Opponent deck"
+    actor_deck = SeasonDeck(
+        id=uuid.uuid4(), season_id=season.id, user_id=actor.id, name="Actor deck", sort_order=0
+    )
+    snapshot_row = SimpleNamespace(
+        card_printing_id=uuid.uuid4(), card_name="Shock", set_code="clu", collector_number="9"
+    )
+    opponent_card = SimpleNamespace(
+        submission_id=first_submission.id,
+        card_printing_id=uuid.uuid4(),
+        card_name="Lightning Bolt",
+        set_code="clu",
+        collector_number="141",
+    )
+    db = FakeResultsSession(
+        execute_results=[
+            [season],
+            [match],
+            [schedule],
+            [actor_participant],
+            [existing_result],
+            [],
+            [first_submission],
+            [actor_deck],
+            [snapshot_row],
+            [opponent_card],
+        ]
+    )
+
+    context = asyncio.run(
+        submit_match_result(
+            db,
+            season_id=season.id,
+            match_id=match.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(GlobalRole.ADMIN,) if actor_kind == "admin" else (),
+            score=MatchResultScore(
+                winner_user_id=actor.id,
+                player_one_game_wins=1,
+                player_two_game_wins=2,
+            ),
+            season_deck_id=actor_deck.id,
+            request_id="request-conflict",
+            now=datetime(2099, 6, 2, 14, 0, tzinfo=UTC),
+        )
+    )
+    response = MatchResultResponse.from_context(context).model_dump(mode="json")
+
+    assert context.result.status is SeasonMatchResultStatus.DISPUTED
+    decks_by_user = {
+        submission["user_id"]: submission["submitted_deck"] for submission in response["submissions"]
+    }
+    assert decks_by_user[str(actor.id)]["season_deck_name"] == "Actor deck"
+    assert decks_by_user[str(actor.id)]["cards"][0]["card_name"] == "Shock"
+    if shows_opponent_deck:
+        assert decks_by_user[str(opponent.id)] == {
+            "season_deck_id": str(first_submission.season_deck_id),
+            "season_deck_name": "Opponent deck",
+            "cards": [
+                {
+                    "card_printing_id": str(opponent_card.card_printing_id),
+                    "card_name": "Lightning Bolt",
+                    "set_code": "clu",
+                    "collector_number": "141",
+                }
+            ],
+        }
+    else:
+        # A plain player sees only their own deck until the dispute is resolved.
+        assert decks_by_user[str(opponent.id)] is None
 
 
 def test_regular_season_standings_use_confirmed_results_only_and_points_formula() -> None:
@@ -828,3 +1071,101 @@ def test_a_forfeit_names_the_weekly_adds_it_opens_while_they_are_open(
         one.id: f"{updated}{one_line}",
         two.id: f"{updated}{two_line}",
     }
+
+
+def test_commissioner_resolution_returns_both_submitted_decks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _skip_playoff_advance(monkeypatch)
+    one = _user(username="player-one")
+    two = _user(username="player-two")
+    commissioner = _user(username="commish")
+    # A regular catch-up match sends no notifications, so the session answers only the result lookups.
+    season = _season_in_state(commissioner.id, "in_catch_up")
+    schedule = _published_schedule(season.id, SeasonScheduleKind.REGULAR_SEASON)
+    one_participant = _participant(season_id=season.id, user_id=one.id)
+    two_participant = _participant(season_id=season.id, user_id=two.id)
+    commissioner_participant = _participant(
+        season_id=season.id,
+        user_id=commissioner.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    match = _match(
+        season=season, schedule=schedule, player_one=one_participant, player_two=two_participant
+    )
+    disputed_result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        match_id=match.id,
+        status=SeasonMatchResultStatus.DISPUTED,
+        attempt_number=1,
+    )
+    submissions = []
+    for user in (one, two):
+        submission = _submission(
+            season=season,
+            schedule=schedule,
+            match=match,
+            user_id=user.id,
+            winner_user_id=one.id,
+            player_one_game_wins=2,
+            player_two_game_wins=1,
+        )
+        submission.season_deck_id = uuid.uuid4()
+        submission.season_deck_name = f"Deck of {user.username}"
+        submissions.append(submission)
+    deck_cards = [
+        SimpleNamespace(
+            submission_id=submission.id,
+            card_printing_id=uuid.uuid4(),
+            card_name="Lightning Bolt",
+            set_code="clu",
+            collector_number="141",
+        )
+        for submission in submissions
+    ]
+    db = FakeResultsSession(
+        execute_results=[
+            [season],
+            [match],
+            [schedule],
+            [commissioner_participant],
+            [disputed_result],
+            [*submissions],
+            [*deck_cards],
+        ]
+    )
+
+    context = asyncio.run(
+        resolve_match_result(
+            db,
+            season_id=season.id,
+            match_id=match.id,
+            actor_user_id=commissioner.id,
+            actor_global_roles=(),
+            score=MatchResultScore(
+                winner_user_id=one.id, player_one_game_wins=2, player_two_game_wins=1
+            ),
+            request_id="request-resolve",
+            now=datetime(2099, 6, 2, 15, 0, tzinfo=UTC),
+        )
+    )
+    response = MatchResultResponse.from_context(context).model_dump(mode="json")
+
+    # The commissioner sees both decks played as soon as the result is resolved.
+    assert [submission["submitted_deck"] for submission in response["submissions"]] == [
+        {
+            "season_deck_id": str(submission.season_deck_id),
+            "season_deck_name": submission.season_deck_name,
+            "cards": [
+                {
+                    "card_printing_id": str(card.card_printing_id),
+                    "card_name": "Lightning Bolt",
+                    "set_code": "clu",
+                    "collector_number": "141",
+                }
+            ],
+        }
+        for submission, card in zip(submissions, deck_cards, strict=True)
+    ]

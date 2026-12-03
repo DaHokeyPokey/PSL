@@ -109,6 +109,16 @@ def _is_admin(global_roles: tuple[GlobalRole, ...]) -> bool:
     return GlobalRole.ADMIN in global_roles
 
 
+def _is_manager(
+    actor_global_roles: tuple[GlobalRole, ...],
+    actor_participant: SeasonParticipant | None,
+) -> bool:
+    return _is_admin(actor_global_roles) or (
+        actor_participant is not None
+        and actor_participant.role is SeasonParticipantRole.COMMISSIONER
+    )
+
+
 def _score_tuple(score: MatchResultScore) -> tuple[uuid.UUID, int, int]:
     return (score.winner_user_id, score.player_one_game_wins, score.player_two_game_wins)
 
@@ -151,6 +161,22 @@ def _visible_submissions(
         SeasonMatchResultStatus.FORFEIT,
         SeasonMatchResultStatus.CANCELLED,
     }:
+        return submissions
+    return tuple(submission for submission in submissions if submission.user_id == actor_user_id)
+
+
+# The decks played show once a result is confirmed; before that a player sees only their own,
+# and managers also see both in a dispute (D-115).
+def _deck_visible_submissions(
+    *,
+    result: SeasonMatchResult,
+    submissions: tuple[SeasonResultSubmission, ...],
+    actor_user_id: uuid.UUID,
+    actor_is_manager: bool,
+) -> tuple[SeasonResultSubmission, ...]:
+    if result.status is SeasonMatchResultStatus.CONFIRMED or (
+        actor_is_manager and result.status is SeasonMatchResultStatus.DISPUTED
+    ):
         return submissions
     return tuple(submission for submission in submissions if submission.user_id == actor_user_id)
 
@@ -261,9 +287,10 @@ async def _load_submission_deck_cards(
     cards_by_submission: dict[uuid.UUID, list[SeasonResultSubmissionDeckCard]] = {}
     for card in result.scalars().all():
         cards_by_submission.setdefault(card.submission_id, []).append(card)
+    # One entry per requested submission, so the response shows each of those decks, even one with no rows.
     return {
-        submission_id: tuple(cards)
-        for submission_id, cards in cards_by_submission.items()
+        submission_id: tuple(cards_by_submission.get(submission_id, ()))
+        for submission_id in submission_ids
     }
 
 
@@ -657,7 +684,7 @@ async def submit_match_result(
         schedule = await _load_schedule(db, schedule_id=match.schedule_id)
         if schedule is None or schedule.status is not SeasonScheduleStatus.PUBLISHED:
             raise ResultNotFoundError()
-        await _require_member_or_admin(
+        actor_participant = await _require_member_or_admin(
             db,
             season=season,
             actor_user_id=actor_user_id,
@@ -824,17 +851,25 @@ async def submit_match_result(
                     metadata={"match_id": str(match.id), "attempt_number": result.attempt_number},
                 )
 
+        # The same decks the match page shows this actor: a commissioner or admin who plays sees both in a dispute.
+        actor_is_manager = _is_manager(actor_global_roles, actor_participant)
         submitted_deck_cards_by_submission = {submission.id: tuple(submitted_deck_cards)}
-        if result.status is SeasonMatchResultStatus.CONFIRMED:
-            submitted_deck_cards_by_submission.update(
-                await _load_submission_deck_cards(
-                    db,
-                    submission_ids=tuple(item.id for item in existing_submissions),
-                )
+        submitted_deck_cards_by_submission.update(
+            await _load_submission_deck_cards(
+                db,
+                submission_ids=tuple(
+                    item.id
+                    for item in _deck_visible_submissions(
+                        result=result,
+                        submissions=existing_submissions,
+                        actor_user_id=actor_user_id,
+                        actor_is_manager=actor_is_manager,
+                    )
+                ),
             )
+        )
 
         await db.commit()
-        actor_is_manager = False
         return MatchResultContext(
             result=result,
             all_submissions=all_submissions,
@@ -882,19 +917,22 @@ async def get_match_result_context(
         match_id=match.id,
         attempt_number=result.attempt_number,
     )
-    actor_is_manager = _is_admin(actor_global_roles) or (
-        actor_participant is not None
-        and actor_participant.role is SeasonParticipantRole.COMMISSIONER
-    )
+    actor_is_manager = _is_manager(actor_global_roles, actor_participant)
     visible_submissions = _visible_submissions(
         result=result,
         submissions=submissions,
         actor_user_id=actor_user_id,
         actor_is_manager=actor_is_manager,
     )
+    deck_visible_submissions = _deck_visible_submissions(
+        result=result,
+        submissions=visible_submissions,
+        actor_user_id=actor_user_id,
+        actor_is_manager=actor_is_manager,
+    )
     submitted_deck_cards = await _load_submission_deck_cards(
         db,
-        submission_ids=tuple(submission.id for submission in visible_submissions),
+        submission_ids=tuple(submission.id for submission in deck_visible_submissions),
     )
     return MatchResultContext(
         result=result,
@@ -970,6 +1008,11 @@ async def resolve_match_result(
             match_id=match.id,
             attempt_number=result.attempt_number,
         )
+        # The result is now confirmed, so the response shows both decks played.
+        submitted_deck_cards = await _load_submission_deck_cards(
+            db,
+            submission_ids=tuple(submission.id for submission in submissions),
+        )
         await db.flush()
         await _notify_match_recipients(
             db,
@@ -1007,6 +1050,7 @@ async def resolve_match_result(
             result=result,
             all_submissions=submissions,
             visible_submissions=submissions,
+            submitted_deck_cards=submitted_deck_cards,
         )
     except Exception:
         await db.rollback()
