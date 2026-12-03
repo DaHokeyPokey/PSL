@@ -333,13 +333,16 @@ async def search_sets(
     )
 
 
-# The deck check's basic land test (decks.profile_decks._is_basic_land), with card search's
-# allowed-printing filter. Snow basics say "Basic Snow Land", so they stay out.
+# The deck check's basic land test (decks.profile_decks._is_basic_land). Snow basics say
+# "Basic Snow Land", so they stay out.
+def _basic_land_printing() -> Any:
+    return CardPrinting.type_line.icontains("basic land")
+
+
+# A fallback set's basic lands also need card search's allowed-printing filter; a season's
+# own sets count as held, in play or not (D-118).
 def _allowed_basic_land_printing() -> tuple[Any, ...]:
-    return (
-        CardPrinting.type_line.icontains("basic land"),
-        CardPrinting.is_allowed_for_beta.is_(True),
-    )
+    return (_basic_land_printing(), CardPrinting.is_allowed_for_beta.is_(True))
 
 
 async def load_included_basic_land_fallback_set(
@@ -356,12 +359,7 @@ async def load_included_basic_land_fallback_set(
         return None
     own_basic_land = await db.execute(
         select(CardPrinting.id)
-        .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
-        .where(
-            CardPrinting.set_id.in_(season_set_ids),
-            ScryfallSet.is_allowed_for_beta.is_(True),
-            *_allowed_basic_land_printing(),
-        )
+        .where(CardPrinting.set_id.in_(season_set_ids), _basic_land_printing())
         .limit(1)
     )
     if own_basic_land.scalars().first() is not None:
@@ -400,14 +398,14 @@ async def load_included_basic_lands(
     set_ids = season_set_ids if fallback_set is None else {fallback_set.id}
     if not set_ids:
         return []
+    # The fallback set itself was picked in play above.
+    printing_filter = (
+        (_basic_land_printing(),) if fallback_set is None else _allowed_basic_land_printing()
+    )
     result = await db.execute(
         select(CardPrinting, ScryfallSet)
         .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
-        .where(
-            CardPrinting.set_id.in_(set_ids),
-            ScryfallSet.is_allowed_for_beta.is_(True),
-            *_allowed_basic_land_printing(),
-        )
+        .where(CardPrinting.set_id.in_(set_ids), *printing_filter)
         .order_by(
             CardPrinting.search_name.asc(),
             CardPrinting.collector_number.asc(),

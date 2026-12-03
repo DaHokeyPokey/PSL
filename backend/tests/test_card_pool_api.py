@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections import Counter
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from types import SimpleNamespace
@@ -25,6 +25,8 @@ from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
 from app.modules.decks import services as deck_services
 from app.modules.decks.models import ProfileDeck, ProfileDeckCard, SeasonDeck, SeasonDeckCard
+from app.modules.seasons import dashboard as season_dashboard
+from app.modules.seasons import lifecycle as season_lifecycle
 from app.modules.seasons import shared as season_shared
 from app.modules.seasons import snapshots as season_snapshots
 from app.modules.seasons.models import (
@@ -1803,6 +1805,236 @@ def test_season_detail_has_no_fallback_set_when_the_season_sets_have_basic_lands
     assert SeasonDetailResponse.from_result(detail).included_basic_land_fallback_set is None
 
 
+def test_a_season_keeps_the_basic_lands_of_its_own_set_taken_out_of_play() -> None:
+    # D-118 (#413): the pools keep the season's own basic lands, not a fallback set's.
+    own_set = _set_record(code="stt", name="Star Trek", is_allowed_for_beta=False)
+    core = _set_record(
+        code="fdn", name="Foundations", set_type="core", released_at=date(2024, 11, 15)
+    )
+    world = _pool_world(
+        own_set,
+        other_sets=(core,),
+        cards=(
+            _basic_land(own_set, "Plains", "1", is_allowed_for_beta=False),
+            _basic_land(core, "Forest", "276"),
+        ),
+    )
+
+    pool = _read_pool(world, owner_id=world.owner.id)
+    detail = asyncio.run(
+        season_shared._build_detail_result(
+            world.db, season=world.season, selected_set=own_set, actor_user_id=world.viewer.id
+        )
+    )
+
+    assert [
+        (item["card"]["name"], item["card"]["set"]["code"], item["included_basic_land"])
+        for item in pool["items"]
+    ] == [("Plains", "stt", True)]
+    assert detail.included_basic_land_fallback_set is None
+
+
+_SCHEDULED_DATES: dict[str, object] = {
+    "season_start_date": date(2099, 6, 6),
+    "season_end_date": date(2099, 8, 29),
+    "playoff_start_date": date(2099, 9, 5),
+    "playoff_end_date": date(2099, 9, 12),
+}
+
+
+def _blocked_own_sets_world(
+    season_values: dict[str, object], *, additional: bool = False
+) -> SimpleNamespace:
+    """A season with `season_values` whose base and secondary sets a sync then took out of
+    play (D-118).
+
+    The secondary set is a legacy one (no additional-set rows) unless `additional`; `new_set`
+    is a set out of play that the season does not have.
+    """
+    base = _set_record(is_allowed_for_beta=False)
+    secondary = _set_record(code="sec", name="Secondary Set", is_allowed_for_beta=False)
+    new_set = _set_record(code="new", name="New Set", is_allowed_for_beta=False)
+    world = _pool_world(
+        base,
+        additional_sets=(secondary,) if additional else (),
+        other_sets=(new_set,) if additional else (secondary, new_set),
+    )
+    world.db.session.execute(
+        update(Season)
+        .where(Season.id == world.season.id)
+        .values(secondary_selected_set_id=secondary.id, **season_values)
+    )
+    world.db.session.commit()
+    world.base_set, world.secondary_set, world.new_set = base, secondary, new_set
+    return world
+
+
+def _admin_read(call: Any, world: SimpleNamespace, **kwargs: object) -> Any:
+    return asyncio.run(call(world.db, actor_user_id=world.viewer.id, actor_is_admin=True, **kwargs))
+
+
+_OWN_SET_READS: dict[str, tuple[dict[str, object], Callable[[SimpleNamespace], Any]]] = {
+    "season page": (
+        {"status": SeasonStatus.SCHEDULED, **_SCHEDULED_DATES},
+        lambda world: asyncio.run(
+            season_lifecycle.get_season_detail(
+                world.db, season_id=world.season.id, actor_user_id=world.viewer.id
+            )
+        ),
+    ),
+    "upcoming seasons": (
+        {"status": SeasonStatus.SCHEDULED, **_SCHEDULED_DATES},
+        lambda world: _admin_read(
+            season_lifecycle.list_commissioner_upcoming_seasons, world, limit=10, offset=0
+        ).results[0],
+    ),
+    "draft seasons": (
+        {},
+        lambda world: _admin_read(
+            season_lifecycle.list_commissioner_draft_seasons, world, limit=10, offset=0
+        ).results[0],
+    ),
+    "season focus": (
+        {"status": SeasonStatus.SCHEDULED, **_SCHEDULED_DATES},
+        lambda world: _admin_read(season_dashboard.get_commissioner_season_focus, world).detail,
+    ),
+    "commissioner dashboard": (
+        {"status": SeasonStatus.SCHEDULED, **_SCHEDULED_DATES},
+        lambda world: _admin_read(season_dashboard.get_commissioner_dashboard, world).detail,
+    ),
+    "archive": (
+        {"status": SeasonStatus.COMPLETED},
+        lambda world: _admin_read(
+            season_lifecycle.archive_season, world, season_id=world.season.id
+        ),
+    ),
+    "finish catch-up": (
+        {"status": SeasonStatus.ACTIVE, "catch_up": True},
+        lambda world: _admin_read(
+            season_lifecycle.finish_catch_up, world, season_id=world.season.id
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("season_values", "read"), list(_OWN_SET_READS.values()), ids=list(_OWN_SET_READS)
+)
+def test_a_season_keeps_its_own_sets_taken_out_of_play(
+    season_values: dict[str, object], read: Callable[[SimpleNamespace], Any]
+) -> None:
+    # D-118 (#413): a season's own sets count as held, so its pages and actions keep working.
+    world = _blocked_own_sets_world(season_values)
+
+    detail = read(world)
+
+    assert detail.selected_set.id == world.base_set.id
+    assert [item.id for item in detail.additional_selected_sets] == [world.secondary_set.id]
+
+
+def _save_season_sets(
+    world: SimpleNamespace, selected_set_id: uuid.UUID, *additional_set_ids: uuid.UUID
+) -> Any:
+    """Saves the season's settings unchanged except for its sets."""
+    season = world.season
+    return asyncio.run(
+        season_lifecycle.update_season_settings(
+            world.db,
+            season_id=season.id,
+            actor_user_id=world.viewer.id,
+            actor_is_admin=True,
+            selected_set_id=selected_set_id,
+            secondary_selected_set_id=additional_set_ids[0] if additional_set_ids else None,
+            additional_selected_set_ids=list(additional_set_ids),
+            name=None,
+            season_start_date=season.season_start_date,
+            week_start_day=season.week_start_day,
+            business_timezone=season.business_timezone,
+            season_end_date=season.season_end_date,
+            playoff_start_date=season.playoff_start_date,
+            playoff_end_date=season.playoff_end_date,
+            playoff_slots=season.playoff_slots,
+            participant_limit=season.participant_limit,
+            deck_minimum_size=season.deck_minimum_size,
+            initial_pack_count=season.initial_pack_count,
+            season_pack_count=season.season_pack_count,
+            secondary_season_pack_count=0,
+            max_copies_per_card=season.max_copies_per_card,
+        )
+    )
+
+
+@pytest.mark.parametrize("additional", [True, False], ids=["additional set", "legacy set"])
+def test_season_settings_save_keeps_the_seasons_own_sets_taken_out_of_play(
+    additional: bool,
+) -> None:
+    world = _blocked_own_sets_world(_SCHEDULED_DATES, additional=additional)
+
+    detail = _save_season_sets(world, world.base_set.id, world.secondary_set.id)
+
+    assert detail.selected_set.id == world.base_set.id
+    assert [item.id for item in detail.additional_selected_sets] == [world.secondary_set.id]
+
+
+@pytest.mark.parametrize("change", ["base set", "added set"])
+def test_season_settings_still_refuse_picking_a_new_set_out_of_play(change: str) -> None:
+    world = _blocked_own_sets_world(_SCHEDULED_DATES, additional=True)
+    sets = (
+        (world.new_set.id, world.secondary_set.id)
+        if change == "base set"
+        else (world.base_set.id, world.secondary_set.id, world.new_set.id)
+    )
+
+    with pytest.raises(season_shared.SelectedSetNotFoundError):
+        _save_season_sets(world, *sets)
+
+
+def test_publish_still_refuses_a_draft_whose_set_is_out_of_play() -> None:
+    world = _blocked_own_sets_world(_SCHEDULED_DATES)
+
+    with pytest.raises(season_shared.SelectedSetNotFoundError):
+        _admin_read(season_lifecycle.publish_season, world, season_id=world.season.id)
+
+
+def _draft_with_three_sets(*, third_set_in_play: bool) -> SimpleNamespace:
+    """A draft on a base set with a secondary and a third additional set."""
+    secondary = _set_record(code="sec", name="Secondary Set")
+    third = _set_record(code="thd", name="Third Set", is_allowed_for_beta=third_set_in_play)
+    world = _pool_world(_set_record(), additional_sets=(secondary, third))
+    world.db.session.execute(
+        update(Season)
+        .where(Season.id == world.season.id)
+        .values(
+            secondary_selected_set_id=secondary.id,
+            secondary_season_pack_count=1,
+            **_SCHEDULED_DATES,
+        )
+    )
+    world.db.session.commit()
+    return world
+
+
+def _publish(world: SimpleNamespace) -> Any:
+    return _admin_read(season_lifecycle.publish_season, world, season_id=world.season.id)
+
+
+def test_publish_rejects_blocked_nonsecondary_additional_set() -> None:
+    # #413 review F2: every additional set must be in play to publish, not only the first.
+    world = _draft_with_three_sets(third_set_in_play=False)
+
+    with pytest.raises(season_shared.SelectedSetNotFoundError):
+        _publish(world)
+
+    world.db.session.expire_all()
+    assert world.db.session.get(Season, world.season.id).status is SeasonStatus.DRAFT
+
+
+def test_publish_accepts_additional_sets_all_in_play() -> None:
+    world = _draft_with_three_sets(third_set_in_play=True)
+
+    assert _publish(world).season.status is SeasonStatus.SCHEDULED
+
+
 def _make_world_card_a_plains(world: SimpleNamespace) -> None:
     world.db.session.execute(
         update(CardPrinting)
@@ -3363,6 +3595,127 @@ def test_weekly_submission_refuses_a_finish_the_printing_does_not_have() -> None
     assert db.added == []
     assert db.commit_count == 0
     assert db.rollback_count == 1
+
+
+def test_weekly_submission_keeps_a_pick_whose_set_was_taken_out_of_play() -> None:
+    # D-104 (#413): after a sync takes a set out of play, this week's saved pick still shows
+    # and the Weekly Add still saves with it; only adding more copies is refused.
+    world = _blocked_pick_world()
+
+    shown = asyncio.run(
+        card_pool_services.get_weekly_submission(
+            world.db, season_id=world.season.id, actor_user_id=world.owner.id, week_number=1
+        )
+    )
+    saved = _save_week_one(world, (world.card, CardFinish.NONFOIL, 1))
+
+    assert [(item.card.id, item.quantity) for item in shown.items] == [(world.card.id, 1)]
+    assert [(item.card.id, item.quantity) for item in saved.items] == [(world.card.id, 1)]
+    with pytest.raises(CardPoolValidationError) as raised:
+        _save_week_one(world, (world.card, CardFinish.NONFOIL, 2))
+    assert raised.value.code == "card_printing_not_available"
+
+
+def test_weekly_submission_refuses_a_card_taken_out_of_play_as_not_available() -> None:
+    # The same refusal as before #413 let saved picks of such a card load, wherever its set.
+    other_set = _set_record(code="oth", is_allowed_for_beta=False)
+    card = _card_record(other_set.id, cmc=None, is_allowed_for_beta=False)
+    world = _pool_world(_set_record(), other_sets=(other_set,), cards=(card,))
+
+    with pytest.raises(CardPoolValidationError) as raised:
+        _save_week_one(world, (card, CardFinish.NONFOIL, 1))
+
+    assert raised.value.code == "card_printing_not_available"
+
+
+def _take_out_of_play(world: SimpleNamespace) -> None:
+    """What a Scryfall sync does to the world's card once its filters reject the set (#413)."""
+    world.set_record.is_allowed_for_beta = False
+    world.card.is_allowed_for_beta = False
+    world.db.session.commit()
+
+
+def _blocked_pick_world() -> SimpleNamespace:
+    """The owner's saved non-foil week 1 pick of a card a sync then took out of play."""
+    world = _finish_world(nonfoil=1)
+    world.db = _StoringSQLiteSession(world.db.session)
+    _store_weekly_add_pick(world, 1)
+    _store(
+        world,
+        _profile_entry(
+            user_id=world.owner.id, card_printing_id=world.card.id, season_floor_quantity=1
+        ),
+    )
+    _take_out_of_play(world)
+    return world
+
+
+def test_weekly_submission_removes_a_pick_taken_out_of_play() -> None:
+    # D-119: a card taken out of play can still leave the pool; only adding is refused.
+    world = _blocked_pick_world()
+
+    saved = _save_week_one(world)
+
+    assert saved.items == []
+    assert _stored_quantities(world) == {}
+
+
+def test_weekly_submission_moves_blocked_pick_between_finishes() -> None:
+    # #413 review F1: the printing's total stays the same, so a held pick of a card taken
+    # out of play can change finish in the Weekly Add (D-119).
+    world = _blocked_pick_world()
+
+    saved = _save_week_one(world, (world.card, CardFinish.FOIL, 1))
+
+    assert [(item.finish, item.quantity) for item in saved.items] == [(CardFinish.FOIL, 1)]
+    assert _stored_quantities(world) == {(world.owner.id, CardFinish.FOIL): 1}
+
+
+def test_weekly_submission_refuses_raising_a_blocked_printing_across_finishes() -> None:
+    world = _blocked_pick_world()
+
+    with pytest.raises(CardPoolValidationError) as raised:
+        _save_week_one(world, (world.card, CardFinish.FOIL, 2))
+
+    assert raised.value.code == "card_printing_not_available"
+    assert _stored_quantities(world) == {(world.owner.id, CardFinish.NONFOIL): 1}
+
+
+def _edit_pool(world: SimpleNamespace, quantity: int) -> CardPoolEntryResult:
+    """An admin sets the owner's non-foil copies of the world's card."""
+    return asyncio.run(
+        update_card_pool_entry(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=world.viewer.id,
+            actor_global_roles=(GlobalRole.ADMIN,),
+            owner_user_id=world.owner.id,
+            card_printing_id=world.card.id,
+            finish=CardFinish.NONFOIL,
+            quantity=quantity,
+        )
+    )
+
+
+def test_a_commissioner_can_lower_but_not_raise_a_card_taken_out_of_play() -> None:
+    world = _finish_world(nonfoil=3)
+    _take_out_of_play(world)
+
+    lowered = _edit_pool(world, 2)
+    with pytest.raises(CardPoolValidationError) as raised:
+        _edit_pool(world, 3)
+
+    assert lowered.entry.quantity == 2
+    assert raised.value.code == "card_printing_not_available"
+
+
+def test_change_card_pool_finish_moves_copies_of_a_card_taken_out_of_play() -> None:
+    world = _finish_world(nonfoil=2)
+    _take_out_of_play(world)
+
+    from_result, to_result = _change_finish(world, quantity=1)
+
+    assert (from_result.entry.quantity, to_result.entry.quantity) == (1, 1)
 
 
 # Week 1 runs 2026-06-01 to 2026-06-08; this is in week 3, after week 1's Weekly Add locked.

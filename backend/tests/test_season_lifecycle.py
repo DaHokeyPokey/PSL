@@ -274,6 +274,8 @@ def test_publish_sets_scheduled_status_with_complete_dates() -> None:
             [season],
             [participant],
             [set_record],
+            # The season's additional sets: none.
+            [],
             [],
             [participant],
             [],
@@ -323,6 +325,8 @@ def test_publish_with_a_past_start_opens_catch_up_without_committing() -> None:
             [season],
             [participant],
             [set_record],
+            # The season's additional sets: none.
+            [],
             [],
             [participant],
             [],
@@ -363,7 +367,20 @@ def test_publish_with_a_start_of_today_does_not_enter_catch_up() -> None:
     )
     participant = _participant(season.id, actor_user_id)
     db = FakeSeasonSession(
-        execute_results=[[season], [participant], [set_record], [], [participant], [], [], [], [], []]
+        execute_results=[
+            [season],
+            [participant],
+            [set_record],
+            # The season's additional sets: none.
+            [],
+            [],
+            [participant],
+            [],
+            [],
+            [],
+            [],
+            [],
+        ]
     )
 
     result = asyncio.run(
@@ -419,6 +436,8 @@ def test_publish_rejects_playoff_overlap_with_regular_season() -> None:
             [season],
             [participant],
             [set_record],
+            # The season's additional sets: none.
+            [],
         ]
     )
 
@@ -456,6 +475,8 @@ def test_publish_blocks_overlapping_published_lifecycle_season() -> None:
             [season],
             [participant],
             [set_record],
+            # The season's additional sets: none.
+            [],
             [conflict],
         ]
     )

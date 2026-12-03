@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Literal, Protocol, cast
@@ -654,13 +654,15 @@ def _lifecycle_state(season: Season, *, now: datetime | None = None) -> SeasonLi
         auto_archive_due_at=auto_archive_due_at,
     )
 
-async def _load_allowed_set(db: SeasonDbSession, *, set_id: uuid.UUID) -> ScryfallSet | None:
-    result = await db.execute(
-        select(ScryfallSet).where(
-            ScryfallSet.id == set_id,
-            ScryfallSet.is_allowed_for_beta.is_(True),
-        )
-    )
+async def _load_allowed_set(
+    db: SeasonDbSession, *, set_id: uuid.UUID, held: bool = False
+) -> ScryfallSet | None:
+    """A set a season may use; `held` is a set the season already has, kept after a Scryfall
+    sync takes it out of play (D-118)."""
+    statement = select(ScryfallSet).where(ScryfallSet.id == set_id)
+    if not held:
+        statement = statement.where(ScryfallSet.is_allowed_for_beta.is_(True))
+    result = await db.execute(statement)
     return cast(ScryfallSet | None, result.scalars().first())
 
 async def _load_additional_sets(
@@ -668,6 +670,7 @@ async def _load_additional_sets(
     *,
     selected_set_id: uuid.UUID | None,
     additional_selected_set_ids: list[uuid.UUID],
+    held_set_ids: Collection[uuid.UUID] = (),
 ) -> tuple[ScryfallSet, ...]:
     if len(set(additional_selected_set_ids)) != len(additional_selected_set_ids):
         raise SeasonValidationError(
@@ -682,7 +685,7 @@ async def _load_additional_sets(
 
     records: list[ScryfallSet] = []
     for set_id in additional_selected_set_ids:
-        set_record = await _load_allowed_set(db, set_id=set_id)
+        set_record = await _load_allowed_set(db, set_id=set_id, held=set_id in held_set_ids)
         if set_record is None:
             raise SelectedSetNotFoundError()
         records.append(set_record)
@@ -1019,7 +1022,9 @@ async def _build_detail_result(
     pending_invites = await _load_live_invites(db, season_id=season.id, now=utc_now())
     additional_selected_sets = await _load_season_additional_sets(db, season_id=season.id)
     if not additional_selected_sets and season.secondary_selected_set_id is not None:
-        legacy_set = await _load_allowed_set(db, set_id=season.secondary_selected_set_id)
+        legacy_set = await _load_allowed_set(
+            db, set_id=season.secondary_selected_set_id, held=True
+        )
         if legacy_set is None:
             raise SelectedSetNotFoundError()
         additional_selected_sets = (legacy_set,)

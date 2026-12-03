@@ -324,6 +324,83 @@ def test_sync_excludes_non_beta_sets_and_cards() -> None:
     assert [item.name for item in added_cards] == ["Test Card"]
 
 
+def _stored_set(scryfall_id: str, *, code: str = "tst") -> ScryfallSet:
+    return ScryfallSet(
+        id=uuid.uuid4(),
+        scryfall_id=uuid.UUID(scryfall_id),
+        code=code,
+        name="Test Set",
+        set_type="expansion",
+        digital=False,
+        is_allowed_for_beta=True,
+    )
+
+
+def _stored_card(scryfall_id: str, set_record: ScryfallSet) -> CardPrinting:
+    return CardPrinting(
+        id=uuid.uuid4(),
+        scryfall_id=uuid.UUID(scryfall_id),
+        set_id=set_record.id,
+        name="Test Card",
+        search_name="test card",
+        collector_number="1",
+        games=["paper"],
+        finishes=["nonfoil"],
+        digital=False,
+        oversized=False,
+        promo=False,
+        is_allowed_for_beta=True,
+    )
+
+
+def test_sync_takes_a_stored_set_reclassified_as_blocked_out_of_play_with_its_cards() -> None:
+    # #413: a stored set the filters now reject is kept, not allowed; a reject never stored
+    # stays out.
+    set_payload = _set_payload(set_type="funny")
+    card_payload = _card_payload(set_type="funny")
+    stored_set = _stored_set(str(set_payload["id"]))
+    stored_card = _stored_card(str(card_payload["id"]), stored_set)
+    db = FakeSession(existing_sets=[stored_set], existing_cards=[stored_card])
+    client = FakeScryfallClient(
+        sets=[set_payload, _set_payload(code="new", set_type="funny")],
+        cards=[card_payload, _card_payload(set="new", set_type="funny")],
+    )
+
+    sync_run = _run_sync(db, client)
+
+    assert sync_run.status is ScryfallSyncRunStatus.SUCCEEDED
+    assert (stored_set.set_type, stored_set.is_allowed_for_beta) == ("funny", False)
+    assert stored_card.is_allowed_for_beta is False
+    assert [item for item in db.added if isinstance(item, ScryfallSet | CardPrinting)] == []
+    assert (sync_run.sets_upserted_count, sync_run.cards_upserted_count) == (1, 1)
+    assert (sync_run.sets_failed_count, sync_run.cards_failed_count) == (0, 0)
+
+
+def test_sync_takes_a_stored_card_the_card_filter_now_rejects_out_of_play() -> None:
+    card_payload = _card_payload(oversized=True)
+    set_payload = _set_payload()
+    stored_set = _stored_set(str(set_payload["id"]))
+    stored_card = _stored_card(str(card_payload["id"]), stored_set)
+    db = FakeSession(existing_sets=[stored_set], existing_cards=[stored_card])
+
+    _run_sync(db, FakeScryfallClient(sets=[set_payload], cards=[card_payload]))
+
+    assert stored_set.is_allowed_for_beta is True
+    assert stored_card.is_allowed_for_beta is False
+
+
+def test_sync_keeps_an_allowed_set_and_card_in_play_across_syncs() -> None:
+    client = FakeScryfallClient(sets=[_set_payload()], cards=[_card_payload()])
+    first = FakeSession()
+    _run_sync(first, client)
+    stored_set = next(item for item in first.added if isinstance(item, ScryfallSet))
+    stored_card = next(item for item in first.added if isinstance(item, CardPrinting))
+
+    _run_sync(FakeSession(existing_sets=[stored_set], existing_cards=[stored_card]), client)
+
+    assert (stored_set.is_allowed_for_beta, stored_card.is_allowed_for_beta) == (True, True)
+
+
 def _set_groups(set_records: Sequence[object]) -> dict[str, tuple[str | None, str | None]]:
     return {
         item.code: (item.group_code, item.group_name)

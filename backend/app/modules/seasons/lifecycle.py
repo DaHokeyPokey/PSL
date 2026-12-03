@@ -385,7 +385,7 @@ async def list_commissioner_upcoming_seasons(
     details: list[SeasonDetailResult] = []
     for season in page_seasons:
         selected_set = (
-            await _load_allowed_set(db, set_id=season.selected_set_id)
+            await _load_allowed_set(db, set_id=season.selected_set_id, held=True)
             if season.selected_set_id is not None
             else None
         )
@@ -454,7 +454,7 @@ async def get_season_detail(
     ):
         raise SeasonNotFoundError()
     selected_set = (
-        await _load_allowed_set(db, set_id=season.selected_set_id)
+        await _load_allowed_set(db, set_id=season.selected_set_id, held=True)
         if season.selected_set_id is not None
         else None
     )
@@ -496,7 +496,7 @@ async def list_commissioner_draft_seasons(
     details: list[SeasonDetailResult] = []
     for season in page_seasons:
         selected_set = (
-            await _load_allowed_set(db, set_id=season.selected_set_id)
+            await _load_allowed_set(db, set_id=season.selected_set_id, held=True)
             if season.selected_set_id is not None
             else None
         )
@@ -790,8 +790,12 @@ async def update_season_settings(
                 code="catch_up_start_date_not_past",
                 message="A season in catch-up must start before today.",
             )
+        # The season's own sets stay usable after a sync takes them out of play; a newly
+        # picked set must be in play (D-118).
         selected_set = (
-            await _load_allowed_set(db, set_id=selected_set_id)
+            await _load_allowed_set(
+                db, set_id=selected_set_id, held=selected_set_id == season.selected_set_id
+            )
             if selected_set_id is not None
             else None
         )
@@ -802,7 +806,9 @@ async def update_season_settings(
             season_id=season.id,
         )
         if not current_additional_selected_sets and season.secondary_selected_set_id is not None:
-            legacy_set = await _load_allowed_set(db, set_id=season.secondary_selected_set_id)
+            legacy_set = await _load_allowed_set(
+                db, set_id=season.secondary_selected_set_id, held=True
+            )
             if legacy_set is None:
                 raise SelectedSetNotFoundError()
             current_additional_selected_sets = (legacy_set,)
@@ -810,6 +816,7 @@ async def update_season_settings(
             db,
             selected_set_id=selected_set_id,
             additional_selected_set_ids=additional_selected_set_ids,
+            held_set_ids={set_record.id for set_record in current_additional_selected_sets},
         )
         secondary_selected_set = additional_selected_sets[0] if additional_selected_sets else None
         if secondary_selected_set_id != (
@@ -1131,6 +1138,11 @@ async def publish_season(
         selected_set = await _load_allowed_set(db, set_id=season.selected_set_id)
         if selected_set is None:
             raise SelectedSetNotFoundError()
+        # Every additional set must still be in play, not only the secondary one (D-118);
+        # a legacy secondary set, with no additional-set rows, is checked below.
+        additional_sets = await _load_season_additional_sets(db, season_id=season.id)
+        if any(not set_record.is_allowed_for_beta for set_record in additional_sets):
+            raise SelectedSetNotFoundError()
         secondary_selected_set = (
             await _load_allowed_set(db, set_id=season.secondary_selected_set_id)
             if season.secondary_selected_set_id is not None
@@ -1252,7 +1264,7 @@ async def archive_season(
                 message="Season cannot be archived until after playoff end date.",
             )
         selected_set = (
-            await _load_allowed_set(db, set_id=season.selected_set_id)
+            await _load_allowed_set(db, set_id=season.selected_set_id, held=True)
             if season.selected_set_id is not None
             else None
         )
@@ -1321,7 +1333,7 @@ async def finish_catch_up(
         if not season.in_catch_up:
             raise SeasonNotInCatchUpError()
         selected_set = (
-            await _load_allowed_set(db, set_id=season.selected_set_id)
+            await _load_allowed_set(db, set_id=season.selected_set_id, held=True)
             if season.selected_set_id is not None
             else None
         )
