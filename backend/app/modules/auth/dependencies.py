@@ -131,7 +131,7 @@ def get_auth_rate_limiter() -> AuthRateLimiter:
 
 def get_email_sender(settings: Settings = Depends(get_settings)) -> EmailSender:
     provider = settings.email_provider.strip().casefold()
-    if provider == "local" and settings.environment.casefold() in LOCAL_COOKIE_ENVIRONMENTS:
+    if provider == "local" and settings.environment.strip().casefold() in LOCAL_COOKIE_ENVIRONMENTS:
         return LocalEmailPreviewSender()
     if provider == "resend" and settings.resend_api_key and settings.email_from:
         return ResendEmailSender(
@@ -396,7 +396,7 @@ def request_context_from_request(
 
 
 def session_cookie_is_secure(settings: Settings) -> bool:
-    return settings.environment.casefold() not in LOCAL_COOKIE_ENVIRONMENTS
+    return settings.environment.strip().casefold() not in LOCAL_COOKIE_ENVIRONMENTS
 
 
 def set_session_cookie(

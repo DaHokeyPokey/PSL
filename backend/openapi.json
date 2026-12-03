@@ -1643,6 +1643,7 @@
       "CreateProfileDeckRequest": {
         "properties": {
           "minimum_legal_card_count": {
+            "maximum": 10000.0,
             "minimum": 1.0,
             "title": "Minimum Legal Card Count",
             "type": "integer"
@@ -1772,6 +1773,7 @@
         "description": "A new Profile Deck's name and minimum size, as for any new deck, and its rows.",
         "properties": {
           "minimum_legal_card_count": {
+            "maximum": 10000.0,
             "minimum": 1.0,
             "title": "Minimum Legal Card Count",
             "type": "integer"

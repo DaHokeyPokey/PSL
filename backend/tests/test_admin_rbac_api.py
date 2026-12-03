@@ -29,6 +29,7 @@ from app.modules.auth.models import (
     UserRole,
 )
 from app.modules.auth.services import AuthenticatedSessionContext, AuthRequestContext
+from app.modules.cards.models import ScryfallSyncRun
 from app.modules.users.models import User, UserStatus
 from tests.support.season_api_fixtures import (
     SQLiteSeasonSession,
@@ -824,6 +825,61 @@ def test_admin_health_error_count_excludes_failed_login_audit_events() -> None:
     compiled = statement.compile(compile_kwargs={"literal_binds": True})
     assert "audit_logs.outcome = 'failed'" in str(compiled)
     assert "audit_logs.action NOT IN ('auth.login')" in str(compiled)
+
+
+def _admin_health_with_one_failure(action: str, reason: str | None) -> Any:
+    db = _sqlite_admin_db(
+        (AuditLog, ScryfallSyncRun),
+        [
+            AuditLog(
+                id=uuid.uuid4(),
+                action=action,
+                outcome=AuditOutcome.FAILED,
+                metadata_json={} if reason is None else {"reason": reason},
+                created_at=utc_now() - timedelta(minutes=5),
+            )
+        ],
+    )
+    return asyncio.run(admin_services.load_admin_health(db))
+
+
+@pytest.mark.parametrize(
+    ("action", "reason"),
+    [
+        ("auth.login", "invalid_credentials"),
+        ("auth.password_change", "invalid_credentials"),
+        ("auth.password_change", "policy_failed"),
+        ("auth.password_reset", "invalid_or_expired"),
+        ("auth.password_reset", "signup_invite_requires_registration"),
+        ("auth.password_reset", "policy_failed"),
+        ("auth.register", "invalid_or_expired_invite"),
+        ("auth.register", "invalid_invite_user"),
+        ("auth.register", "policy_failed"),
+        ("auth.register", "duplicate_credentials"),
+        ("auth.email_verification", "invalid_or_expired"),
+        ("auth.email_verification", "signup_invite_requires_registration"),
+        ("admin.account_invite", "existing_verified_account"),
+    ],
+)
+def test_admin_health_does_not_count_a_user_mistake_as_an_error(action: str, reason: str) -> None:
+    # A wrong password or an expired link is the user's mistake, not a system fault (#422).
+    view = _admin_health_with_one_failure(action, reason)
+
+    assert (view.recent_error_count, view.overall_status) == (0, "healthy")
+
+
+@pytest.mark.parametrize(
+    ("action", "reason"),
+    [
+        ("auth.password_reset.email_failed", None),
+        ("auth.password_reset", "missing_user"),
+        ("auth.email_verification", "missing_user"),
+    ],
+)
+def test_admin_health_counts_a_system_failure_as_an_error(action: str, reason: str | None) -> None:
+    view = _admin_health_with_one_failure(action, reason)
+
+    assert (view.recent_error_count, view.overall_status) == (1, "degraded")
 
 
 def test_create_custom_role_normalizes_slug_and_audits() -> None:

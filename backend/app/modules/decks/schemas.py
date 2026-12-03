@@ -20,6 +20,7 @@ from app.modules.decks.services import (
     SeasonDeckResult,
     SeasonDeckStats,
 )
+from app.modules.imports.limits import MAX_DECK_CARDS
 
 
 class ProfileDeckCardSummaryResponse(BaseModel):
@@ -216,7 +217,7 @@ class ProfileDeckListEnvelope(BaseModel):
 
 class CreateProfileDeckRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
-    minimum_legal_card_count: int = Field(ge=1)
+    minimum_legal_card_count: int = Field(ge=1, le=MAX_DECK_CARDS)
 
 
 class SaveProfileDeckCardRequest(BaseModel):

@@ -12,6 +12,7 @@ from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.decks import profile_decks
 from app.modules.decks.models import ProfileDeck, ProfileDeckCard
 from app.modules.decks.schemas import ProfileDeckListEnvelope
+from app.modules.imports import limits
 from app.modules.vault.models import ProfileVaultEntry
 from tests.support.db_fakes import FakeExecuteResult
 
@@ -192,6 +193,28 @@ def test_create_profile_deck_rejects_duplicate_name() -> None:
     assert exc_info.value.code == "profile_deck_name_exists"
     assert db.commit_count == 0
     assert db.rollback_count == 1
+
+
+def test_create_profile_deck_rejects_a_minimum_over_the_deck_card_limit() -> None:
+    # The service checks the bound too, for callers that skip the request schema (#422).
+    db = FakeDeckSession()
+
+    with pytest.raises(profile_decks.ProfileDeckValidationError) as exc_info:
+        asyncio.run(
+            profile_decks.create_profile_deck(
+                db,
+                user_id=uuid.uuid4(),
+                name="Too Big",
+                minimum_legal_card_count=limits.MAX_DECK_CARDS + 1,
+            )
+        )
+
+    assert exc_info.value.code == "invalid_minimum_legal_card_count"
+    assert exc_info.value.message == (
+        f"Minimum legal card count must be {limits.MAX_DECK_CARDS:,} or fewer."
+    )
+    assert db.added == []
+    assert (db.commit_count, db.rollback_count) == (0, 1)
 
 
 def test_list_profile_decks_returns_current_user_order() -> None:
