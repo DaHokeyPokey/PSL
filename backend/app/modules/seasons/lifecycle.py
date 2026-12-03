@@ -1138,6 +1138,11 @@ async def publish_season(
         selected_set = await _load_allowed_set(db, set_id=season.selected_set_id)
         if selected_set is None:
             raise SelectedSetNotFoundError()
+        # Every additional set must still be in play, not only the secondary one (D-118);
+        # a legacy secondary set, with no additional-set rows, is checked below.
+        additional_sets = await _load_season_additional_sets(db, season_id=season.id)
+        if any(not set_record.is_allowed_for_beta for set_record in additional_sets):
+            raise SelectedSetNotFoundError()
         secondary_selected_set = (
             await _load_allowed_set(db, set_id=season.secondary_selected_set_id)
             if season.secondary_selected_set_id is not None

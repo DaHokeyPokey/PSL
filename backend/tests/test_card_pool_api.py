@@ -1996,6 +1996,45 @@ def test_publish_still_refuses_a_draft_whose_set_is_out_of_play() -> None:
         _admin_read(season_lifecycle.publish_season, world, season_id=world.season.id)
 
 
+def _draft_with_three_sets(*, third_set_in_play: bool) -> SimpleNamespace:
+    """A draft on a base set with a secondary and a third additional set."""
+    secondary = _set_record(code="sec", name="Secondary Set")
+    third = _set_record(code="thd", name="Third Set", is_allowed_for_beta=third_set_in_play)
+    world = _pool_world(_set_record(), additional_sets=(secondary, third))
+    world.db.session.execute(
+        update(Season)
+        .where(Season.id == world.season.id)
+        .values(
+            secondary_selected_set_id=secondary.id,
+            secondary_season_pack_count=1,
+            **_SCHEDULED_DATES,
+        )
+    )
+    world.db.session.commit()
+    return world
+
+
+def _publish(world: SimpleNamespace) -> Any:
+    return _admin_read(season_lifecycle.publish_season, world, season_id=world.season.id)
+
+
+def test_publish_rejects_blocked_nonsecondary_additional_set() -> None:
+    # #413 review F2: every additional set must be in play to publish, not only the first.
+    world = _draft_with_three_sets(third_set_in_play=False)
+
+    with pytest.raises(season_shared.SelectedSetNotFoundError):
+        _publish(world)
+
+    world.db.session.expire_all()
+    assert world.db.session.get(Season, world.season.id).status is SeasonStatus.DRAFT
+
+
+def test_publish_accepts_additional_sets_all_in_play() -> None:
+    world = _draft_with_three_sets(third_set_in_play=True)
+
+    assert _publish(world).season.status is SeasonStatus.SCHEDULED
+
+
 def _make_world_card_a_plains(world: SimpleNamespace) -> None:
     world.db.session.execute(
         update(CardPrinting)
@@ -3561,16 +3600,7 @@ def test_weekly_submission_refuses_a_finish_the_printing_does_not_have() -> None
 def test_weekly_submission_keeps_a_pick_whose_set_was_taken_out_of_play() -> None:
     # D-104 (#413): after a sync takes a set out of play, this week's saved pick still shows
     # and the Weekly Add still saves with it; only adding more copies is refused.
-    world = _finish_world(nonfoil=1)
-    world.db = _StoringSQLiteSession(world.db.session)
-    _store_weekly_add_pick(world, 1)
-    _store(
-        world,
-        _profile_entry(
-            user_id=world.owner.id, card_printing_id=world.card.id, season_floor_quantity=1
-        ),
-    )
-    _take_out_of_play(world)
+    world = _blocked_pick_world()
 
     shown = asyncio.run(
         card_pool_services.get_weekly_submission(
@@ -3605,8 +3635,8 @@ def _take_out_of_play(world: SimpleNamespace) -> None:
     world.db.session.commit()
 
 
-def test_weekly_submission_removes_a_pick_taken_out_of_play() -> None:
-    # D-119: a card taken out of play can still leave the pool; only adding is refused.
+def _blocked_pick_world() -> SimpleNamespace:
+    """The owner's saved non-foil week 1 pick of a card a sync then took out of play."""
     world = _finish_world(nonfoil=1)
     world.db = _StoringSQLiteSession(world.db.session)
     _store_weekly_add_pick(world, 1)
@@ -3617,11 +3647,38 @@ def test_weekly_submission_removes_a_pick_taken_out_of_play() -> None:
         ),
     )
     _take_out_of_play(world)
+    return world
+
+
+def test_weekly_submission_removes_a_pick_taken_out_of_play() -> None:
+    # D-119: a card taken out of play can still leave the pool; only adding is refused.
+    world = _blocked_pick_world()
 
     saved = _save_week_one(world)
 
     assert saved.items == []
     assert _stored_quantities(world) == {}
+
+
+def test_weekly_submission_moves_blocked_pick_between_finishes() -> None:
+    # #413 review F1: the printing's total stays the same, so a held pick of a card taken
+    # out of play can change finish in the Weekly Add (D-119).
+    world = _blocked_pick_world()
+
+    saved = _save_week_one(world, (world.card, CardFinish.FOIL, 1))
+
+    assert [(item.finish, item.quantity) for item in saved.items] == [(CardFinish.FOIL, 1)]
+    assert _stored_quantities(world) == {(world.owner.id, CardFinish.FOIL): 1}
+
+
+def test_weekly_submission_refuses_raising_a_blocked_printing_across_finishes() -> None:
+    world = _blocked_pick_world()
+
+    with pytest.raises(CardPoolValidationError) as raised:
+        _save_week_one(world, (world.card, CardFinish.FOIL, 2))
+
+    assert raised.value.code == "card_printing_not_available"
+    assert _stored_quantities(world) == {(world.owner.id, CardFinish.NONFOIL): 1}
 
 
 def _edit_pool(world: SimpleNamespace, quantity: int) -> CardPoolEntryResult:

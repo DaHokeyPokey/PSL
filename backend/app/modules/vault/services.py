@@ -1498,7 +1498,9 @@ async def _record_weekly_intake_for_owner(
     entry_type: str,
     request_id: str | None,
     timestamp: datetime,
+    adding: bool,
 ) -> WeeklyIntakeResult:
+    """`adding`: the write raises the printing's total, across finishes (D-119)."""
     # Before the allowance and pool reads below, so they see every committed intake.
     await _lock_owner_intake(db, season_id=season.id, owner_user_id=owner_user_id)
     card, set_record = await _load_card_for_season(
@@ -1506,7 +1508,7 @@ async def _record_weekly_intake_for_owner(
         season=season,
         card_printing_id=card_printing_id,
         finish=finish,
-        adding=quantity_delta > 0,
+        adding=adding,
     )
     if entry_type == "player_add" and quantity_delta > 0:
         allowance = await _weekly_intake_allowance_for_owner(
@@ -1751,6 +1753,10 @@ async def upsert_weekly_submission(
             for key in set(existing) | set(desired)
         ]
         changed_card_ids = {card_id for (card_id, _), delta in deltas if delta != 0}
+        # A pick moved to another finish leaves its printing's total as it was (D-119).
+        net_delta_by_card_id: Counter[uuid.UUID] = Counter()
+        for (card_id, _), delta in deltas:
+            net_delta_by_card_id[card_id] += delta
         if len(changed_card_ids) > 1:
             # The Season (share) and the owner intake lock are held from above, as a single
             # intake takes them before its Vault row; then the Vault rows in id order.
@@ -1777,6 +1783,7 @@ async def upsert_weekly_submission(
                 entry_type="player_add",
                 request_id=request_id,
                 timestamp=timestamp,
+                adding=quantity_delta > 0 and net_delta_by_card_id[card_printing_id] > 0,
             )
         deck_changes = await _fit_owner_season_decks_to_pool(
             db,
@@ -1879,6 +1886,8 @@ async def record_weekly_intake(
             entry_type="player_add",
             request_id=request_id,
             timestamp=timestamp,
+            # One finish of one printing: any increase raises its total.
+            adding=quantity_delta > 0,
         )
         await _fit_owner_season_decks_to_pool(
             db,
@@ -1950,6 +1959,8 @@ async def record_commissioner_weekly_adjustment(
             entry_type="commissioner_adjustment",
             request_id=request_id,
             timestamp=timestamp,
+            # One finish of one printing: any increase raises its total.
+            adding=quantity_delta > 0,
         )
         await _fit_owner_season_decks_to_pool(
             db,
