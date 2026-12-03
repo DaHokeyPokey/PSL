@@ -281,14 +281,16 @@ class DeleteRecordingPlayoffSession(FakePlayoffSession):
 _AGREED_AT = datetime(2099, 9, 9, 23, 0, tzinfo=UTC)
 
 
-def _regenerate_hand_ordered_draft() -> tuple[
-    PlayoffBracketResult,
-    DeleteRecordingPlayoffSession,
-    tuple[User, ...],
-    SeasonPlayoffBracket,
-]:
+def _hand_ordered_draft_session(
+    *,
+    season_status: SeasonStatus = SeasonStatus.ACTIVE,
+    reopened: bool = True,
+    old_pairs: tuple[tuple[int, int, int], ...] = ((1, 2, 5), (1, 0, 4)),
+) -> tuple[DeleteRecordingPlayoffSession, Season, User, tuple[User, ...], SeasonPlayoffBracket]:
+    """A session for generating over a six-player draft whose old season matches are
+    `old_pairs` of (round number, player one index, player two index)."""
     actor = _user(0, username="commissioner")
-    season = _season(actor.id)
+    season = _season(actor.id, status=season_status)
     manager = _participant(
         season_id=season.id,
         user_id=actor.id,
@@ -301,9 +303,9 @@ def _regenerate_hand_ordered_draft() -> tuple[
     )
     old_schedule = _playoff_schedule(season.id, SeasonScheduleStatus.DRAFT)
     old_bracket = _bracket(season, old_schedule)
-    old_bracket.reopened_at = datetime(2099, 9, 3, 12, 0, tzinfo=UTC)
-    # The hand-made order put player 4 first, so the quarterfinals were 3 v 6 and 1 v 5, and
-    # both pairs agreed a time while the bracket was published.
+    # Only a reopened draft was ever published, so only its players could agree a time.
+    if reopened:
+        old_bracket.reopened_at = datetime(2099, 9, 3, 12, 0, tzinfo=UTC)
     old_season_matches = tuple(
         SeasonMatch(
             id=uuid.uuid4(),
@@ -312,25 +314,27 @@ def _regenerate_hand_ordered_draft() -> tuple[
             round_id=uuid.uuid4(),
             status=SeasonMatchStatus.SCHEDULED,
             is_bye=False,
-            player_one_user_id=one.id,
-            player_two_user_id=two.id,
-            agreed_match_time_at=_AGREED_AT,
-            agreed_match_time_set_by_user_id=one.id,
+            player_one_user_id=users[one].id,
+            player_two_user_id=users[two].id,
+            agreed_match_time_at=_AGREED_AT if reopened else None,
+            agreed_match_time_set_by_user_id=users[one].id if reopened else None,
         )
-        for one, two in ((users[2], users[5]), (users[0], users[4]))
+        for _, one, two in old_pairs
     )
     old_playoff_matches = tuple(
         SeasonPlayoffMatch(
             id=uuid.uuid4(),
             bracket_id=old_bracket.id,
             schedule_id=old_schedule.id,
-            round_number=1,
+            round_number=round_number,
             match_number=match_number,
-            label=f"Quarterfinal {match_number}",
+            label=f"Match {match_number}",
             bracket_stage="championship",
             match_id=season_match.id,
         )
-        for match_number, season_match in enumerate(old_season_matches, start=1)
+        for match_number, ((round_number, _, _), season_match) in enumerate(
+            zip(old_pairs, old_season_matches, strict=True), start=1
+        )
     )
     db = DeleteRecordingPlayoffSession(
         execute_results=[
@@ -349,6 +353,25 @@ def _regenerate_hand_ordered_draft() -> tuple[
             [],
         ]
     )
+    return db, season, actor, users, old_bracket
+
+
+def _regenerate_hand_ordered_draft(
+    *,
+    reopened: bool = True,
+    old_pairs: tuple[tuple[int, int, int], ...] = ((1, 2, 5), (1, 0, 4)),
+) -> tuple[
+    PlayoffBracketResult,
+    DeleteRecordingPlayoffSession,
+    tuple[User, ...],
+    SeasonPlayoffBracket,
+]:
+    # By default the hand-made order put player 4 first, so the quarterfinals were 3 v 6 and
+    # 1 v 5, and on a reopened draft both pairs agreed a time while it was published.
+    db, season, actor, users, old_bracket = _hand_ordered_draft_session(
+        reopened=reopened,
+        old_pairs=old_pairs,
+    )
     result = asyncio.run(
         generate_playoff_bracket(
             db,
@@ -362,8 +385,11 @@ def _regenerate_hand_ordered_draft() -> tuple[
     return result, db, users, old_bracket
 
 
-def test_generating_again_replaces_a_draft_bracket_with_seeds_from_the_current_standings() -> None:
-    result, db, users, old_bracket = _regenerate_hand_ordered_draft()
+@pytest.mark.parametrize("reopened", [False, True], ids=["never-published", "reopened"])
+def test_generating_again_replaces_a_draft_bracket_with_seeds_from_the_current_standings(
+    reopened: bool,
+) -> None:
+    result, db, users, old_bracket = _regenerate_hand_ordered_draft(reopened=reopened)
 
     # The same foreign-key order as deleting a season's rows.
     assert db.deleted_tables == [
@@ -382,6 +408,8 @@ def test_generating_again_replaces_a_draft_bracket_with_seeds_from_the_current_s
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [audit.action for audit in audit_logs] == ["season.playoff_generate"]
     assert audit_logs[0].metadata_json["replaced_draft_bracket_id"] == str(old_bracket.id)
+    # A never-published draft has no agreed times to carry.
+    assert audit_logs[0].metadata_json["carried_agreed_times"] == (1 if reopened else 0)
     assert db.commit_count == 1
 
 
@@ -407,6 +435,51 @@ def test_generating_again_keeps_an_agreed_time_only_where_the_same_pairing_survi
     assert (changed.agreed_match_time_at, changed.agreed_match_time_set_by_user_id) == (None, None)
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert audit_logs[0].metadata_json["carried_agreed_times"] == 1
+
+
+def test_generating_again_matches_agreed_times_by_round_and_pair_whatever_the_sides() -> None:
+    # The old 3 v 6 met in round 2; the old 5 v 4 met in round 1 with the sides swapped.
+    _, db, users, _ = _regenerate_hand_ordered_draft(old_pairs=((2, 2, 5), (1, 4, 3)))
+
+    season_matches = {
+        frozenset((match.player_one_user_id, match.player_two_user_id)): match
+        for match in db.added
+        if isinstance(match, SeasonMatch)
+    }
+    # The standings order meets 3 v 6 and 4 v 5, both in round 1.
+    moved_round = season_matches[frozenset((users[2].id, users[5].id))]
+    swapped_sides = season_matches[frozenset((users[3].id, users[4].id))]
+    assert (moved_round.agreed_match_time_at, moved_round.agreed_match_time_set_by_user_id) == (
+        None,
+        None,
+    )
+    assert (swapped_sides.agreed_match_time_at, swapped_sides.agreed_match_time_set_by_user_id) == (
+        _AGREED_AT,
+        users[4].id,
+    )
+
+
+def test_generating_is_refused_in_an_archived_season_and_keeps_its_draft_bracket() -> None:
+    db, season, actor, _, old_bracket = _hand_ordered_draft_session(
+        season_status=SeasonStatus.ARCHIVED
+    )
+
+    with pytest.raises(PlayoffValidationError) as raised:
+        asyncio.run(
+            generate_playoff_bracket(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_global_roles=(),
+            )
+        )
+
+    assert raised.value.blockers == ("season_already_archived",)
+    # No delete statement ran, so the old bracket's seeds and matches stay as they were.
+    assert db.deleted_tables == []
+    assert db.added == []
+    assert (db.commit_count, db.rollback_count) == (0, 1)
+    assert old_bracket.status is SeasonPlayoffBracketStatus.DRAFT
 
 
 @pytest.mark.parametrize(
