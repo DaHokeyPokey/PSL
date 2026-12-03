@@ -227,6 +227,51 @@ function deckStatus(deckPanel: HTMLElement) {
   return within(deckPanel).getByRole("list", { name: "Deck status" });
 }
 
+// The server's copy of one Serra Angel: it names its selected card, which a draft card does not.
+const SAVED_SERRA = {
+  ...PROFILE_VAULT_SERRA_ANGEL_CARD,
+  cardId: PROFILE_VAULT_SERRA_ANGEL_CARD.id,
+  selectedCardId: "selected-serra-1"
+};
+
+// Lists Deck 1 with its one saved Serra Angel; each detail load of it answers with loadDeck().
+function profileDeckOnServerFetch(loadDeck: () => Promise<Response>) {
+  const listedDeck = (profileDeckEnvelope({ cardCount: 1 }) as { deck: unknown }).deck;
+  const baseFetch = profileFetch("owned-bolt");
+  return async (input: RequestInfo | URL, init?: RequestInit) => {
+    const { pathname } = requestUrl(input);
+    if (!init?.method && pathname.endsWith("/profile/me/decks")) {
+      return jsonResponse(profileDeckListEnvelope([listedDeck]));
+    }
+    if (!init?.method && pathname.endsWith("/profile/me/decks/deck-1")) {
+      return loadDeck();
+    }
+    return baseFetch(input, init);
+  };
+}
+
+// Drops a Lightning Bolt from Card Search on Deck 1's Deck home tile.
+async function dropBoltOnDeckTile(user: ReturnType<typeof userEvent.setup>, searchPanel: HTMLElement) {
+  await user.click(screen.getByRole("button", { name: /open right decks/i }));
+  const deckTile = await screen.findByRole("article", { name: "Deck 1 deck" });
+  await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query);
+  const boltTile = await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
+  await user.click(within(boltTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+  dragSelectedTileToTarget(boltTile, deckTile);
+}
+
+function fetchCalls(matches: (pathname: string, init?: RequestInit) => boolean) {
+  return vi
+    .mocked(globalThis.fetch)
+    .mock.calls.filter(([input, init]) => matches(requestUrl(input as RequestInfo | URL).pathname, init));
+}
+
+// The cards a deck save sent, or undefined when none was sent.
+function sentDeckCards(savePath: string): unknown {
+  const [save] = fetchCalls((pathname, init) => init?.method === "PUT" && pathname.endsWith(savePath));
+  return save ? (JSON.parse(String(save[1]?.body)) as { cards: unknown }).cards : undefined;
+}
+
 function cssAtRuleBlock(prelude: string): string {
   const start = normalizedAppStyles.indexOf(`${prelude} {`);
   expect(start).toBeGreaterThan(-1);
@@ -1541,86 +1586,192 @@ describe("Edits made while a save runs", () => {
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
   });
 
-  // Lists Deck 1 with cardCount cards on the server, drops a Lightning Bolt on its Deck home tile, opens it
-  // (a deck holding cards opens without loading) and starts its save, which waits. A detail load answers
-  // at once with an empty deck: only the tests that list Deck 1 empty let one through.
-  async function saveNeverLoadedDeckAfterTileDrop(cardCount: number) {
-    const listedDeck = (profileDeckEnvelope({ cardCount }) as { deck: unknown }).deck;
-    const baseFetch = profileFetch("owned-bolt");
-    const save = holdSave(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const { pathname } = requestUrl(input);
-      if (!init?.method && pathname.endsWith("/profile/me/decks")) {
-        return jsonResponse(profileDeckListEnvelope([listedDeck]));
-      }
-      if (!init?.method && pathname.endsWith("/profile/me/decks/deck-1")) {
-        return jsonResponse(profileDeckDetailEnvelope());
-      }
-      return baseFetch(input, init);
-    }, "/profile/me/decks/deck-1/cards");
+  // Drops a Lightning Bolt on Deck 1's Deck home tile, which loads the deck and its saved Serra Angel first
+  // (#440), then opens the deck and starts its save, which waits.
+  async function saveDeckAfterTileDrop() {
+    const save = holdSave(
+      profileDeckOnServerFetch(async () => jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_SERRA] }))),
+      "/profile/me/decks/deck-1/cards"
+    );
     const user = userEvent.setup();
     renderVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
     const searchPanel = await openSourceFromHome(user, "Card Search");
-    await user.click(screen.getByRole("button", { name: /open right decks/i }));
-    const deckTile = await screen.findByRole("article", { name: "Deck 1 deck" });
-
-    await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query);
-    const boltTile = await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
-    await user.click(within(boltTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
-    dragSelectedTileToTarget(boltTile, deckTile);
+    await dropBoltOnDeckTile(user, searchPanel);
     const deckPanel = await openDeckFromHome(user, "Deck 1");
+    expect(await within(deckStatus(deckPanel)).findByText("2 / 60 cards")).toBeTruthy();
     expect(within(deckStatus(deckPanel)).getByText("Unsaved changes")).toBeTruthy();
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
     await waitFor(() => expect(save.answer).toBeDefined());
     return { deckPanel, save, searchPanel, user };
   }
 
-  it("takes the saved copy of a deck saved before it ever loaded, when nothing changed during the save", async () => {
-    const { deckPanel, save } = await saveNeverLoadedDeckAfterTileDrop(2);
+  it("takes the saved copy of a deck that took a drop on its tile, when nothing changed during the save", async () => {
+    const { deckPanel, save } = await saveDeckAfterTileDrop();
 
     // The server's copy is what the save sent.
-    await act(async () => save.answer?.(jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_BOLT] }))));
+    await act(async () => save.answer?.(jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_SERRA, SAVED_BOLT] }))));
 
     await within(deckPanel).findByRole("button", { name: "Save Deck" });
-    expect(within(deckStatus(deckPanel)).getByText("1 / 60 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText("2 / 60 cards")).toBeTruthy();
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
   });
 
-  it("keeps a card added to a never-loaded deck while it saved, and Discard goes back to the saved copy", async () => {
-    const { deckPanel, save, searchPanel, user } = await saveNeverLoadedDeckAfterTileDrop(0);
-    await addSearchCardToDeck(user, searchPanel, deckPanel, SERRA_ANGEL_CARD);
+  it("keeps a card added while a deck that took a drop on its tile saved, and Discard goes back to the saved copy", async () => {
+    const { deckPanel, save, searchPanel, user } = await saveDeckAfterTileDrop();
+    await addSearchCardToDeck(user, searchPanel, deckPanel, COUNTERSPELL_CARD);
 
-    await act(async () => save.answer?.(jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_BOLT] }))));
+    await act(async () => save.answer?.(jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_SERRA, SAVED_BOLT] }))));
 
     await within(deckPanel).findByRole("button", { name: "Save Deck" });
     expect(within(deckPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
-    expect(within(deckPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
+    expect(within(deckPanel).getByRole("article", { name: "Counterspell" })).toBeTruthy();
     expect(within(deckStatus(deckPanel)).getByText("Unsaved changes")).toBeTruthy();
 
-    // The saved Lightning Bolt survives Discard; only the card added during the save goes.
+    // The saved Serra Angel and Lightning Bolt survive Discard; only the card added during the save goes.
     await user.click(within(deckPanel).getByRole("button", { name: "Discard Deck" }));
-    expect(within(deckStatus(deckPanel)).getByText("1 / 60 cards")).toBeTruthy();
-    expect(within(deckPanel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
+    expect(within(deckStatus(deckPanel)).getByText("2 / 60 cards")).toBeTruthy();
+    expect(within(deckPanel).queryByRole("article", { name: "Counterspell" })).toBeNull();
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
   });
 
-  it("keeps a removal made while a never-loaded deck saved, even when the deck is reopened meanwhile", async () => {
-    const { deckPanel, save, user } = await saveNeverLoadedDeckAfterTileDrop(0);
+  it("keeps a removal made while a deck that took a drop on its tile saved, even when the deck is reopened meanwhile", async () => {
+    const { deckPanel, save, user } = await saveDeckAfterTileDrop();
     await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
-    await user.click(within(deckListRow(deckPanel, "Lightning Bolt")).getByRole("button", { name: "Delete Lightning Bolt" }));
-    // Now empty, the deck would load on reopening; any load answers first, with the empty deck the server still holds.
+    await user.click(within(deckListRow(deckPanel, "Serra Angel")).getByRole("button", { name: "Delete Serra Angel" }));
+    // Any load landing now would bring back the Serra Angel the server still holds.
     const reopenedPanel = await openDeckFromHome(user, "Deck 1");
     await waitFor(() => expect(within(reopenedPanel).queryByText("Loading deck.")).toBeNull());
 
-    await act(async () => save.answer?.(jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_BOLT] }))));
+    await act(async () => save.answer?.(jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_SERRA, SAVED_BOLT] }))));
 
     await within(reopenedPanel).findByRole("button", { name: "Save Deck" });
-    expect(within(deckStatus(reopenedPanel)).getByText("0 / 60 cards")).toBeTruthy();
+    expect(within(deckStatus(reopenedPanel)).getByText("1 / 60 cards")).toBeTruthy();
+    expect(within(reopenedPanel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
     expect(within(deckStatus(reopenedPanel)).getByText("Unsaved changes")).toBeTruthy();
 
-    // The Lightning Bolt the save stored comes back on Discard.
+    // The Serra Angel the save stored comes back on Discard.
     await user.click(within(reopenedPanel).getByRole("button", { name: "Discard Deck" }));
-    expect(within(deckStatus(reopenedPanel)).getByText("1 / 60 cards")).toBeTruthy();
+    expect(within(deckStatus(reopenedPanel)).getByText("2 / 60 cards")).toBeTruthy();
     expect(within(deckStatus(reopenedPanel)).queryByText("Unsaved changes")).toBeNull();
+  });
+});
+
+describe("Drops on a deck before it loads", () => {
+  const SAVE_PATH = "/profile/me/decks/deck-1/cards";
+  const SENT_SAVED_SERRA = { card_printing_id: PROFILE_VAULT_SERRA_ANGEL_CARD.id, selected_card_id: "selected-serra-1" };
+  const SENT_DROPPED_BOLT = { card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id };
+  const deckLoads = () =>
+    fetchCalls((pathname, init) => !init?.method && pathname.endsWith("/profile/me/decks/deck-1")).length;
+
+  it("loads a deck that took a drop on its tile before it opened, and saves its saved cards with the dropped one", async () => {
+    holdSave(
+      profileDeckOnServerFetch(async () => jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_SERRA] }))),
+      SAVE_PATH
+    );
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    await dropBoltOnDeckTile(user, searchPanel);
+
+    const deckPanel = await openDeckFromHome(user, "Deck 1");
+    expect(await within(deckStatus(deckPanel)).findByText("2 / 60 cards")).toBeTruthy();
+    await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+
+    await waitFor(() => expect(sentDeckCards(SAVE_PATH)).toEqual([SENT_SAVED_SERRA, SENT_DROPPED_BOLT]));
+    expect(within(deckPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
+  });
+
+  it("keeps Save off while the open deck first loads, and adds a card dropped meanwhile on top of its saved cards", async () => {
+    let answerLoad: ((response: Response) => void) | undefined;
+    holdSave(
+      profileDeckOnServerFetch(
+        () =>
+          new Promise<Response>((resolve) => {
+            answerLoad = resolve;
+          })
+      ),
+      SAVE_PATH
+    );
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query);
+    const deckPanel = await openDeckFromHome(user, "Deck 1");
+    await waitFor(() => expect(answerLoad).toBeDefined());
+
+    const boltTile = await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
+    await user.click(within(boltTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    dragSelectedTileToTarget(boltTile, deckPanel);
+    expect(within(deckPanel).getByRole("button", { name: "Save Deck" })).toHaveProperty("disabled", true);
+    expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
+
+    await act(async () => answerLoad?.(jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_SERRA] }))));
+
+    expect(await within(deckStatus(deckPanel)).findByText("2 / 60 cards")).toBeTruthy();
+    expect(within(deckPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
+    expect(within(deckPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    // The drop waited for the load already out instead of sending another.
+    expect(deckLoads()).toBe(1);
+    await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+    await waitFor(() => expect(sentDeckCards(SAVE_PATH)).toEqual([SENT_SAVED_SERRA, SENT_DROPPED_BOLT]));
+  });
+
+  it("drops the cards a tile drop queued when that deck's load fails, so the deck keeps only its saved cards", async () => {
+    holdSave(
+      profileDeckOnServerFetch(async () =>
+        deckLoads() === 1
+          ? jsonResponse({ error: { code: "server_error", message: "Deck unavailable." } }, { status: 500 })
+          : jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_SERRA] }))
+      ),
+      SAVE_PATH
+    );
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    await dropBoltOnDeckTile(user, searchPanel);
+
+    expect(await screen.findByText("The request could not be completed. Please try again.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Deck 1.*1 \/ 60 cards/ })).toBeTruthy();
+
+    // Opening the deck loads it again, now without the dropped card: nothing to save.
+    const deckPanel = await openDeckFromHome(user, "Deck 1");
+    expect(await within(deckPanel).findByRole("article", { name: "Serra Angel" })).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText("1 / 60 cards")).toBeTruthy();
+    expect(within(deckPanel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
+    expect(within(deckPanel).getByRole("button", { name: "Save Deck" })).toHaveProperty("disabled", true);
+    expect(sentDeckCards(SAVE_PATH)).toBeUndefined();
+  });
+
+  it("loads a season deck that took a drop on its tile before it opened, and saves its saved cards with the dropped one", async () => {
+    const seasonSavePath = "/seasons/season-1/decks/season-deck-1/cards";
+    holdSave(seasonFetch(), seasonSavePath);
+    const user = userEvent.setup();
+    renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
+    const poolPanel = screen.getByRole("region", { name: "Season Pool" });
+    const boltTile = await within(poolPanel).findByRole("article", { name: "Lightning Bolt" });
+    await user.click(screen.getByRole("button", { name: /open right decks/i }));
+    const deckTile = await screen.findByRole("article", { name: "Copy Limit Deck deck" });
+    await user.click(within(boltTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    dragSelectedTileToTarget(boltTile, deckTile);
+
+    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+    expect(await within(deckStatus(deckPanel)).findByText("4 / 40 cards")).toBeTruthy();
+    await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+
+    const savedBolt = (copy: number) => ({ card_printing_id: SEASON_BOLT_SUMMARY.id, selected_card_id: `selected-bolt-${copy}` });
+    await waitFor(() =>
+      expect(sentDeckCards(seasonSavePath)).toEqual([
+        savedBolt(1),
+        savedBolt(2),
+        savedBolt(3),
+        { card_printing_id: SEASON_BOLT_SUMMARY.id }
+      ])
+    );
   });
 });

@@ -2012,6 +2012,55 @@ describe("Vault and season persistence", () => {
     expect(within(deckStatus()).queryByText("Unsaved changes")).toBeNull();
   });
 
+  it("sends no load for a deck a Weekly Add save reset while it was closed, until its own save answers", async () => {
+    const pool: SeasonPoolFixture = { quantity: 2 };
+    const deck: SeasonDeckFixture = { copies: 2 };
+    const { dialog, fetchMock, poolPanel, user } = await openWeeklyAddVault({
+      deck,
+      pool,
+      putResponse: saveRemovingABolt(pool, deck),
+      submission: TWO_BOLTS_SUBMISSION,
+      withDeckY: true
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    const deckXLoads = () =>
+      fetchMock.mock.calls.filter(([input]) =>
+        requestUrl(input).pathname.endsWith("/seasons/season-1/decks/user-1/season-deck-1")
+      ).length;
+    const openDeckFromDeckHome = async (name: string) => {
+      await user.click(screen.getByRole("button", { name: "Deck home" }));
+      await user.click(await screen.findByRole("button", { name: new RegExp(`^${name}.*cards`) }));
+      return screen.findByRole("region", { name });
+    };
+
+    // Deck X gets a third pooled Lightning Bolt and saves it; the save waits.
+    const deckPanel = screen.getByRole("region", { name: "Deck X" });
+    await user.click(within(poolPanel).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    dragSelectedTileToTarget(within(poolPanel).getByRole("article", { name: "Lightning Bolt" }), deckPanel);
+    expect(await within(deckPanel).findByText("3 / 40 cards")).toBeTruthy();
+    const deckSave = holdSave(fetchMock, "/seasons/season-1/decks/season-deck-1/cards");
+    await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+    await waitFor(() => expect(deckSave.answer).toBeDefined());
+
+    // With Deck Y open, a Weekly Add save takes a Lightning Bolt out of Deck X, which resets it unloaded.
+    await openDeckFromDeckHome("Deck Y");
+    const reopened = await reopenWeeklyAdd(user);
+    await user.click(within(reopened).getByRole("button", { name: "Save Weekly Add" }));
+    await screen.findByText(/^Weekly Add saved/);
+    const loadsBeforeReopen = deckXLoads();
+
+    // Reopened while its own save is out, Deck X waits: a load landing first would hide what that save stored.
+    await openDeckFromDeckHome("Deck X");
+    expect(deckXLoads()).toBe(loadsBeforeReopen);
+    await settlePoolLoads(() => deckSave.answer?.(jsonResponse(seasonDeckDetailEnvelope(3))));
+    expect(await screen.findByText("Deck saved.")).toBeTruthy();
+
+    // Once the save answered, reopening loads the deck the server now holds.
+    const reloadedPanel = await openDeckFromDeckHome("Deck X");
+    expect(await within(reloadedPanel).findByText("1 / 40 cards")).toBeTruthy();
+    expect(deckXLoads()).toBe(loadsBeforeReopen + 1);
+  });
+
   it("keeps the deck reload loading, with no error, when the deck load sent before the save fails late", async () => {
     const pool: SeasonPoolFixture = { quantity: 2 };
     const deck: SeasonDeckFixture = { copies: 2 };

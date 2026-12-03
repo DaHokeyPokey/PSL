@@ -8,13 +8,9 @@ import type {
 
 import { ApiClientError } from "../../api/client";
 import { loadProfileVault, saveProfileVault, type ProfileVaultDetail } from "../../api/profile";
-import { appendCardsToDraft } from "../decks/deckDrafts";
 import {
   addCardsToOwnedVault,
-  deckCardFromDraftCard,
   deckCardStackKey,
-  deckCardSummaryFromVaultCard,
-  deckDraftCardFromDeckCard,
   ownedVaultCardFromProfileVaultEntry,
   removeOneDeckCardPerStack,
   safeVaultPersistenceError,
@@ -106,6 +102,8 @@ export interface VaultCardInteractionModel {
   setSavedVaultVersion: StateSetter<string | null>;
   setIsWorkspaceVaultLoaded: StateSetter<boolean>;
   setDecks: StateSetter<VaultDeck[]>;
+  // Adds cards to a deck at once, or once its detail loads (#440).
+  addCardsToDeck: (deckId: string, cards: VaultCardSummary[]) => void;
   setSubmittedVaultFilters: StateSetter<VaultCardFilters>;
   setProfileVaultError: StateSetter<string | null>;
   setVaultNotice: StateSetter<string | null>;
@@ -119,7 +117,7 @@ export interface VaultCardInteractionModel {
 }
 
 export function createVaultCardInteractions(model: VaultCardInteractionModel) {
-  const { activeDeck, activeDeckDropTargetId, activeVaultDropTargetPane, isSeasonWorkspace, ownedCards, paginatedSearchCards, searchSelectedCardIds, searchSelectedCardQuantities, setSearchSelectedCardIds, setSearchSelectedCardQuantities, vaultSelectedCardIds, vaultSelectedCardQuantities, setVaultSelectedCardIds, setVaultSelectedCardQuantities, deckSelectedCardIds, setDeckSelectedCardIds, setDeckDragSelectionIds, sourceDragSelectionIds, setSourceDragSelectionIds, setSourceDragModule, setActiveDeckDropTargetId, setActiveVaultDropTargetPane, sourceDragSelectionIdsRef, sourceDragModuleRef, sourceDropHandledRef, sourceDragFinishedRef, sourcePointerDragStartRef, deckDragSelectionIdsRef, deckDragFinishedRef, deckPointerDragStartRef, sourceDropModule, sourceDropTargetIsAvailable, vaultDropTargetIsAvailable, visibleSearchSelectionIds, visibleVaultSelectionIds, visibleDeckSelectionIds, currentVaultFilters, submittedVaultFilters, setSubmittedVaultFilters, setOwnedCards, setSavedOwnedCards, savedVaultVersion, setSavedVaultVersion, setIsWorkspaceVaultLoaded, setProfileVaultError, setVaultNotice, setIsSavingProfileVault, setVaultPage, setIsDeleteSelectedDeckCardsDialogOpen, setDecks, setPaneModule, paneModule } = model;
+  const { activeDeck, activeDeckDropTargetId, activeVaultDropTargetPane, isSeasonWorkspace, ownedCards, paginatedSearchCards, searchSelectedCardIds, searchSelectedCardQuantities, setSearchSelectedCardIds, setSearchSelectedCardQuantities, vaultSelectedCardIds, vaultSelectedCardQuantities, setVaultSelectedCardIds, setVaultSelectedCardQuantities, deckSelectedCardIds, setDeckSelectedCardIds, setDeckDragSelectionIds, sourceDragSelectionIds, setSourceDragSelectionIds, setSourceDragModule, setActiveDeckDropTargetId, setActiveVaultDropTargetPane, sourceDragSelectionIdsRef, sourceDragModuleRef, sourceDropHandledRef, sourceDragFinishedRef, sourcePointerDragStartRef, deckDragSelectionIdsRef, deckDragFinishedRef, deckPointerDragStartRef, sourceDropModule, sourceDropTargetIsAvailable, vaultDropTargetIsAvailable, visibleSearchSelectionIds, visibleVaultSelectionIds, visibleDeckSelectionIds, currentVaultFilters, submittedVaultFilters, setSubmittedVaultFilters, setOwnedCards, setSavedOwnedCards, savedVaultVersion, setSavedVaultVersion, setIsWorkspaceVaultLoaded, setProfileVaultError, setVaultNotice, setIsSavingProfileVault, setVaultPage, setIsDeleteSelectedDeckCardsDialogOpen, setDecks, addCardsToDeck, setPaneModule, paneModule } = model;
 
 function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     setSearchSelectedCardIds((currentSelectionIds) =>
@@ -663,19 +661,7 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
       return false;
     }
 
-    setDecks((currentDecks) =>
-      currentDecks.map((deck) =>
-        deck.deckId === deckId
-          ? {
-              ...deck,
-              cards: appendCardsToDraft(
-                deck.cards.map(deckDraftCardFromDeckCard),
-                cardsToAdd.map(deckCardSummaryFromVaultCard)
-              ).map(deckCardFromDraftCard)
-            }
-          : deck
-      )
-    );
+    addCardsToDeck(deckId, cardsToAdd);
     if (module === "Search") {
       setSearchSelectedCardIds([]);
     } else {

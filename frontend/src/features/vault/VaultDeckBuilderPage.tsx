@@ -22,6 +22,7 @@ import { changeCardPoolFinish, loadCompleteCardPool, type CardFinish, type CardP
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { ChevronLeft, ChevronRight, Save } from "lucide-react";
 import {
+  appendCardsToDraft,
   buildProfileDeckDraftSummary,
   buildSeasonDeckDraftSummary,
   saveDeckCardsFromDraft
@@ -46,7 +47,9 @@ import {
   cardMatchesManaValue,
   cardMatchesVaultFilters,
   deckCardSelectionKey,
+  deckCardFromDraftCard,
   deckCardStackFromGroup,
+  deckCardSummaryFromVaultCard,
   deckDraftCardFromDeckCard,
   facetDeckCards,
   filterSetsForQuery,
@@ -108,6 +111,19 @@ const NO_VAULT_FILTERS: VaultCardFilters = { manaColors: [], manaValues: [], que
 
 function otherVaultPane(pane: VaultPane): VaultPane {
   return pane === "left" ? "right" : "left";
+}
+
+function deckWithCardsAdded(deck: VaultDeck, cardsToAdd: VaultCardSummary[]): VaultDeck {
+  if (cardsToAdd.length === 0) {
+    return deck;
+  }
+  return {
+    ...deck,
+    cards: appendCardsToDraft(
+      deck.cards.map(deckDraftCardFromDeckCard),
+      cardsToAdd.map(deckCardSummaryFromVaultCard)
+    ).map(deckCardFromDraftCard)
+  };
 }
 
 
@@ -225,6 +241,10 @@ export function VaultDeckBuilderPage({
   const deckDetailRequestRef = useRef<Record<string, number>>({});
   // Decks whose own save is out; only a Weekly Add reload loads one before that save answers.
   const savingDeckIdsRef = useRef(new Set<string>());
+  // The request number of each deck's detail load still out; a Weekly Add reset moves the counter past it.
+  const deckDetailLoadOutRef = useRef<Record<string, number>>({});
+  // Cards dropped on a deck before its detail loaded; its latest load adds them when it lands (#440).
+  const droppedDeckCardsRef = useRef<Record<string, VaultCardSummary[]>>({});
   // One finish change at a time, across pop-ups, so their answers cannot land out of order (#334).
   const [isChangingPoolFinish, setIsChangingPoolFinish] = useState(false);
   const [isSavingProfileVault, setIsSavingProfileVault] = useState(false);
@@ -869,13 +889,29 @@ export function VaultDeckBuilderPage({
     const deck = decks.find((candidate) => candidate.deckId === deckId);
     // A deck's own save loads it when it answers; a load landing first would hide what that save stored.
     const isSaving = savingDeckIdsRef.current.has(deckId);
-    if (!deck || (!reload && (isSaving || deck.isLoaded || deck.cards.length > 0 || deck.savedCards.length > 0))) {
+    if (!deck || (!reload && (isSaving || deck.isLoaded))) {
       return;
     }
     // Latest load wins per deck: a reload after a Weekly Add save overtakes a load sent before it.
     const request = (deckDetailRequestRef.current[deckId] ?? 0) + 1;
     deckDetailRequestRef.current[deckId] = request;
+    deckDetailLoadOutRef.current[deckId] = request;
     const isLatest = () => deckDetailRequestRef.current[deckId] === request;
+    // Only the latest load settles the cards dropped while the deck loaded: it adds them, or a failure drops them.
+    const takeDroppedCards = () => {
+      const droppedCards = droppedDeckCardsRef.current[deckId] ?? [];
+      delete droppedDeckCardsRef.current[deckId];
+      delete deckDetailLoadOutRef.current[deckId];
+      return droppedCards;
+    };
+    const takeLoadedDeck = (loadedDeck: (currentDeck: VaultDeck) => VaultDeck) => {
+      const droppedCards = takeDroppedCards();
+      setDecks((currentDecks) =>
+        currentDecks.map((currentDeck) =>
+          currentDeck.deckId === deckId ? deckWithCardsAdded(loadedDeck(currentDeck), droppedCards) : currentDeck
+        )
+      );
+    };
 
     if (isSeasonWorkspace) {
       await ensureWorkspaceVaultLoaded();
@@ -883,6 +919,7 @@ export function VaultDeckBuilderPage({
         return;
       }
       if (!seasonId || !deck.ownerUserId) {
+        takeDroppedCards();
         setDeckError("We could not load this season deck.");
         return;
       }
@@ -896,28 +933,17 @@ export function VaultDeckBuilderPage({
         if (!isLatest()) {
           return;
         }
-        setDecks((currentDecks) =>
-          currentDecks.map((currentDeck) =>
-            currentDeck.deckId === deckId
-              ? seasonVaultDeckFromDetail(currentDeck, detail)
-              : currentDeck
-          )
-        );
+        takeLoadedDeck((currentDeck) => seasonVaultDeckFromDetail(currentDeck, detail));
       } else {
         const detail = await loadProfileDeck(deckId);
         if (!isLatest()) {
           return;
         }
-        setDecks((currentDecks) =>
-          currentDecks.map((currentDeck) =>
-            currentDeck.deckId === deckId
-              ? profileVaultDeckFromDetail(currentDeck, detail)
-              : currentDeck
-          )
-        );
+        takeLoadedDeck((currentDeck) => profileVaultDeckFromDetail(currentDeck, detail));
       }
     } catch (caught) {
       if (isLatest()) {
+        takeDroppedCards();
         setDeckError(safeDeckPersistenceError(caught, "We could not load this deck."));
       }
     } finally {
@@ -925,6 +951,21 @@ export function VaultDeckBuilderPage({
         setIsLoadingActiveDeck(false);
       }
     }
+  }
+
+  // A deck takes cards only once its detail is loaded, so a save never sends a list missing its saved cards (#440).
+  // Cards dropped before then wait for its load already out, or start one.
+  function addCardsToDeck(deckId: string, cardsToAdd: VaultCardSummary[]) {
+    if (decks.find((deck) => deck.deckId === deckId)?.isLoaded === false) {
+      droppedDeckCardsRef.current[deckId] = [...(droppedDeckCardsRef.current[deckId] ?? []), ...cardsToAdd];
+      if (deckDetailLoadOutRef.current[deckId] !== (deckDetailRequestRef.current[deckId] ?? 0)) {
+        void ensureDeckDetailLoaded(deckId);
+      }
+      return;
+    }
+    setDecks((currentDecks) =>
+      currentDecks.map((deck) => (deck.deckId === deckId ? deckWithCardsAdded(deck, cardsToAdd) : deck))
+    );
   }
 
   function openCreateDeckDialog() {
@@ -989,7 +1030,8 @@ export function VaultDeckBuilderPage({
   }
 
   async function handleSaveDeck() {
-    if (!activeDeck) {
+    // The save replaces the whole deck, so a deck whose saved cards never loaded is never sent (#440).
+    if (!activeDeck?.isLoaded) {
       return;
     }
 
@@ -1238,6 +1280,7 @@ export function VaultDeckBuilderPage({
     setVaultPage,
     setIsDeleteSelectedDeckCardsDialogOpen,
     setDecks,
+    addCardsToDeck,
     setPaneModule,
     paneModule,
   });
