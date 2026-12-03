@@ -22,15 +22,17 @@ is within the cap.
 
 Rounds run in order, so picks moved into a week that is itself a bye week move on with that
 bye. Each row's id comes from the move it records (season, player, week, card, finish and
-direction), so running it again over its own moves records none of them twice.
+direction), and a round is skipped for a player who already has its moves, so running it again
+over its own moves (stamped back without a downgrade) moves nothing more.
 
 The table is locked ACCESS EXCLUSIVE until commit. A Weekly Add save reads a week's picks with
 a plain SELECT and writes its change later; a weaker lock lets that read through, so a save
 that read before the move would write its stale change after it and leave the week below zero.
 
-downgrade() deletes exactly the rows upgrade() wrote, found by their ids, so the picks are back
-in the weeks they were saved in and an upgrade after it moves them by the results it finds
-then. Picks saved after the upgrade stay as saved.
+downgrade() deletes exactly the rows upgrade() wrote, found by their ids, so the saved picks are
+back in the weeks they were saved in, and an upgrade after it moves them by the results it finds
+then. When Weekly Add saves since the upgrade rely on the moved picks, so that taking the moves
+back would leave a week's picks of a card below zero, it refuses and changes nothing.
 """
 
 from collections.abc import Sequence
@@ -76,6 +78,16 @@ _MOVE_BYE_PICKS = sa.text(
             -- The old rules gave the bye pack once round N started.
             AND season.season_start_date + (CAST(:round_number AS integer) - 1) * 7
                 <= (now() AT TIME ZONE 'America/New_York')::date
+            -- Already moved by an earlier run: its moves left week N at the allowance then.
+            AND NOT EXISTS (
+                SELECT 1
+                FROM season_card_pool_weekly_intake_entries AS entry
+                WHERE entry.season_id = season.id
+                    AND entry.user_id = match.bye_user_id
+                    AND entry.week_number = CAST(:round_number AS integer)
+                    AND entry.quantity_delta < 0
+                    AND entry.id = {_MOVE_ROW_ID}
+            )
     ),
     allowances AS (
         SELECT
@@ -209,6 +221,22 @@ _MOVE_BYE_PICKS = sa.text(
     """
 )
 
+# The week picks of a card that the migration moved, and that would fall below zero without
+# its rows: a Weekly Add save since then took moved picks out.
+_PICKS_BELOW_ZERO_WITHOUT_MOVES = sa.text(
+    f"""
+    SELECT count(*)
+    FROM (
+        SELECT 1
+        FROM season_card_pool_weekly_intake_entries
+        WHERE entry_type = 'player_add'
+        GROUP BY season_id, user_id, week_number, card_printing_id, finish
+        HAVING bool_or(id = {_MOVE_ROW_ID})
+            AND COALESCE(SUM(quantity_delta) FILTER (WHERE id <> {_MOVE_ROW_ID}), 0) < 0
+    ) AS below_zero
+    """
+)
+
 
 def upgrade() -> None:
     bind = op.get_bind()
@@ -223,6 +251,13 @@ def upgrade() -> None:
 def downgrade() -> None:
     bind = op.get_bind()
     bind.execute(_LOCK_WEEKLY_PICKS)
+    below_zero = bind.execute(_PICKS_BELOW_ZERO_WITHOUT_MOVES).scalar_one()
+    if below_zero:
+        raise RuntimeError(
+            "Refusing to undo the bye-pick move: Weekly Add saves since 20261203_0038 took "
+            f"moved picks out, so taking the moves back would leave {below_zero} week pick "
+            "total(s) of a card below zero. Nothing was changed."
+        )
     bind.execute(
         sa.text(
             "DELETE FROM season_card_pool_weekly_intake_entries "
