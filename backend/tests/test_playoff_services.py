@@ -34,6 +34,7 @@ from app.modules.seasons.models import (
     WeekDay,
 )
 from app.modules.seasons.playoffs import (
+    PlayoffBracketResult,
     PlayoffServiceError,
     PlayoffValidationError,
     _planned_matches,
@@ -263,6 +264,278 @@ def test_generate_six_player_playoff_bracket_creates_byes_and_placement_placehol
     assert db.commit_count == 1
 
 
+class DeleteRecordingPlayoffSession(FakePlayoffSession):
+    """Records each bulk delete's table without taking a queued result for it."""
+
+    def __init__(self, execute_results: list[list[object]]) -> None:
+        super().__init__(execute_results)
+        self.deleted_tables: list[str] = []
+
+    async def execute(self, statement: object) -> FakeExecuteResult:
+        if isinstance(statement, Delete):
+            self.deleted_tables.append(statement.table.description)
+            return FakeExecuteResult([])
+        return await super().execute(statement)
+
+
+_AGREED_AT = datetime(2099, 9, 9, 23, 0, tzinfo=UTC)
+
+
+def _hand_ordered_draft_session(
+    *,
+    season_status: SeasonStatus = SeasonStatus.ACTIVE,
+    reopened: bool = True,
+    old_pairs: tuple[tuple[int, int, int], ...] = ((1, 2, 5), (1, 0, 4)),
+) -> tuple[DeleteRecordingPlayoffSession, Season, User, tuple[User, ...], SeasonPlayoffBracket]:
+    """A session for generating over a six-player draft whose old season matches are
+    `old_pairs` of (round number, player one index, player two index)."""
+    actor = _user(0, username="commissioner")
+    season = _season(actor.id, status=season_status)
+    manager = _participant(
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    # No regular-season results, so the standings rank the six players by username.
+    users = tuple(_user(index) for index in range(1, 7))
+    participant_rows = tuple(
+        (_participant(season_id=season.id, user_id=user.id), user) for user in users
+    )
+    old_schedule = _playoff_schedule(season.id, SeasonScheduleStatus.DRAFT)
+    old_bracket = _bracket(season, old_schedule)
+    # Only a reopened draft was ever published, so only its players could agree a time.
+    if reopened:
+        old_bracket.reopened_at = datetime(2099, 9, 3, 12, 0, tzinfo=UTC)
+    old_season_matches = tuple(
+        SeasonMatch(
+            id=uuid.uuid4(),
+            season_id=season.id,
+            schedule_id=old_schedule.id,
+            round_id=uuid.uuid4(),
+            status=SeasonMatchStatus.SCHEDULED,
+            is_bye=False,
+            player_one_user_id=users[one].id,
+            player_two_user_id=users[two].id,
+            agreed_match_time_at=_AGREED_AT if reopened else None,
+            agreed_match_time_set_by_user_id=users[one].id if reopened else None,
+        )
+        for _, one, two in old_pairs
+    )
+    old_playoff_matches = tuple(
+        SeasonPlayoffMatch(
+            id=uuid.uuid4(),
+            bracket_id=old_bracket.id,
+            schedule_id=old_schedule.id,
+            round_number=round_number,
+            match_number=match_number,
+            label=f"Match {match_number}",
+            bracket_stage="championship",
+            match_id=season_match.id,
+        )
+        for match_number, ((round_number, _, _), season_match) in enumerate(
+            zip(old_pairs, old_season_matches, strict=True), start=1
+        )
+    )
+    db = DeleteRecordingPlayoffSession(
+        execute_results=[
+            [season],
+            [manager],
+            [old_bracket],
+            # No playoff results.
+            [],
+            list(old_playoff_matches),
+            list(old_season_matches),
+            [_regular_schedule(season.id)],
+            [],
+            [],
+            list(participant_rows),
+            # No reserved season blocks setting the empty playoff end date.
+            [],
+        ]
+    )
+    return db, season, actor, users, old_bracket
+
+
+def _regenerate_hand_ordered_draft(
+    *,
+    reopened: bool = True,
+    old_pairs: tuple[tuple[int, int, int], ...] = ((1, 2, 5), (1, 0, 4)),
+) -> tuple[
+    PlayoffBracketResult,
+    DeleteRecordingPlayoffSession,
+    tuple[User, ...],
+    SeasonPlayoffBracket,
+]:
+    # By default the hand-made order put player 4 first, so the quarterfinals were 3 v 6 and
+    # 1 v 5, and on a reopened draft both pairs agreed a time while it was published.
+    db, season, actor, users, old_bracket = _hand_ordered_draft_session(
+        reopened=reopened,
+        old_pairs=old_pairs,
+    )
+    result = asyncio.run(
+        generate_playoff_bracket(
+            db,
+            season_id=season.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            request_id="request-123",
+            now=datetime(2099, 9, 4, 12, 0, tzinfo=UTC),
+        )
+    )
+    return result, db, users, old_bracket
+
+
+@pytest.mark.parametrize("reopened", [False, True], ids=["never-published", "reopened"])
+def test_generating_again_replaces_a_draft_bracket_with_seeds_from_the_current_standings(
+    reopened: bool,
+) -> None:
+    result, db, users, old_bracket = _regenerate_hand_ordered_draft(reopened=reopened)
+
+    # The same foreign-key order as deleting a season's rows.
+    assert db.deleted_tables == [
+        "season_playoff_matches",
+        "season_playoff_seeds",
+        "season_playoff_brackets",
+        "season_matches",
+        "season_schedule_participants",
+        "season_schedule_rounds",
+        "season_schedules",
+    ]
+    assert result.bracket.id != old_bracket.id
+    assert result.bracket.status is SeasonPlayoffBracketStatus.DRAFT
+    assert result.schedule.id != old_bracket.schedule_id
+    assert [seed.user_id for seed in result.seeds] == [user.id for user in users]
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert [audit.action for audit in audit_logs] == ["season.playoff_generate"]
+    assert audit_logs[0].metadata_json["replaced_draft_bracket_id"] == str(old_bracket.id)
+    # A never-published draft has no agreed times to carry.
+    assert audit_logs[0].metadata_json["carried_agreed_times"] == (1 if reopened else 0)
+    assert db.commit_count == 1
+
+
+def test_generating_again_keeps_an_agreed_time_only_where_the_same_pairing_survives() -> None:
+    _, db, users, _ = _regenerate_hand_ordered_draft()
+
+    season_matches = {
+        frozenset((match.player_one_user_id, match.player_two_user_id)): match
+        for match in db.added
+        if isinstance(match, SeasonMatch)
+    }
+    # The standings order meets 3 v 6 again, and 4 v 5 instead of the hand-made 1 v 5.
+    assert set(season_matches) == {
+        frozenset((users[2].id, users[5].id)),
+        frozenset((users[3].id, users[4].id)),
+    }
+    kept = season_matches[frozenset((users[2].id, users[5].id))]
+    changed = season_matches[frozenset((users[3].id, users[4].id))]
+    assert (kept.agreed_match_time_at, kept.agreed_match_time_set_by_user_id) == (
+        _AGREED_AT,
+        users[2].id,
+    )
+    assert (changed.agreed_match_time_at, changed.agreed_match_time_set_by_user_id) == (None, None)
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert audit_logs[0].metadata_json["carried_agreed_times"] == 1
+
+
+def test_generating_again_matches_agreed_times_by_round_and_pair_whatever_the_sides() -> None:
+    # The old 3 v 6 met in round 2; the old 5 v 4 met in round 1 with the sides swapped.
+    _, db, users, _ = _regenerate_hand_ordered_draft(old_pairs=((2, 2, 5), (1, 4, 3)))
+
+    season_matches = {
+        frozenset((match.player_one_user_id, match.player_two_user_id)): match
+        for match in db.added
+        if isinstance(match, SeasonMatch)
+    }
+    # The standings order meets 3 v 6 and 4 v 5, both in round 1.
+    moved_round = season_matches[frozenset((users[2].id, users[5].id))]
+    swapped_sides = season_matches[frozenset((users[3].id, users[4].id))]
+    assert (moved_round.agreed_match_time_at, moved_round.agreed_match_time_set_by_user_id) == (
+        None,
+        None,
+    )
+    assert (swapped_sides.agreed_match_time_at, swapped_sides.agreed_match_time_set_by_user_id) == (
+        _AGREED_AT,
+        users[4].id,
+    )
+
+
+def test_generating_is_refused_in_an_archived_season_and_keeps_its_draft_bracket() -> None:
+    db, season, actor, _, old_bracket = _hand_ordered_draft_session(
+        season_status=SeasonStatus.ARCHIVED
+    )
+
+    with pytest.raises(PlayoffValidationError) as raised:
+        asyncio.run(
+            generate_playoff_bracket(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_global_roles=(),
+            )
+        )
+
+    assert raised.value.blockers == ("season_already_archived",)
+    # No delete statement ran, so the old bracket's seeds and matches stay as they were.
+    assert db.deleted_tables == []
+    assert db.added == []
+    assert (db.commit_count, db.rollback_count) == (0, 1)
+    assert old_bracket.status is SeasonPlayoffBracketStatus.DRAFT
+
+
+@pytest.mark.parametrize(
+    ("status", "has_playoff_result", "blocker"),
+    [
+        (SeasonPlayoffBracketStatus.PUBLISHED, False, "playoff_bracket_already_exists"),
+        (SeasonPlayoffBracketStatus.DRAFT, True, "playoff_result_activity_started"),
+    ],
+)
+def test_generating_again_is_refused_for_a_published_bracket_or_a_draft_with_a_playoff_result(
+    status: SeasonPlayoffBracketStatus,
+    has_playoff_result: bool,
+    blocker: str,
+) -> None:
+    actor = _user(0, username="commissioner")
+    season = _season(actor.id)
+    manager = _participant(
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    schedule = _playoff_schedule(season.id, SeasonScheduleStatus.DRAFT)
+    bracket = _bracket(season, schedule, status=status)
+    playoff_result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        match_id=uuid.uuid4(),
+        status=SeasonMatchResultStatus.CONFIRMED,
+        attempt_number=1,
+    )
+    db = DeleteRecordingPlayoffSession(
+        execute_results=[
+            [season],
+            [manager],
+            [bracket],
+            [playoff_result] if has_playoff_result else [],
+        ]
+    )
+
+    with pytest.raises(PlayoffValidationError) as raised:
+        asyncio.run(
+            generate_playoff_bracket(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_global_roles=(),
+            )
+        )
+
+    assert raised.value.blockers == (blocker,)
+    assert db.deleted_tables == []
+    assert db.added == []
+    assert db.commit_count == 0
+
+
 def test_publish_playoff_bracket_blocks_when_regular_season_has_unresolved_matches() -> None:
     actor = _user(0, username="commissioner")
     season = _season(actor.id)
@@ -395,6 +668,8 @@ def test_publish_playoff_bracket_approves_regular_season_captures_snapshot_and_k
     playoff_schedule = _playoff_schedule(season.id, SeasonScheduleStatus.DRAFT)
     bracket = _bracket(season, playoff_schedule)
     regular_schedule = _regular_schedule(season.id)
+    winner = _user(1)
+    loser = _user(2)
     regular_match = SeasonMatch(
         id=uuid.uuid4(),
         season_id=season.id,
@@ -404,8 +679,11 @@ def test_publish_playoff_bracket_approves_regular_season_captures_snapshot_and_k
         is_bye=False,
         player_one_participant_id=uuid.uuid4(),
         player_two_participant_id=uuid.uuid4(),
-        player_one_user_id=uuid.uuid4(),
-        player_two_user_id=uuid.uuid4(),
+        player_one_user_id=winner.id,
+        player_two_user_id=loser.id,
+    )
+    participant_rows = tuple(
+        (_participant(season_id=season.id, user_id=user.id), user) for user in (winner, loser)
     )
     final_result = SeasonMatchResult(
         id=uuid.uuid4(),
@@ -466,6 +744,8 @@ def test_publish_playoff_bracket_approves_regular_season_captures_snapshot_and_k
             [regular_match],
             [final_result],
             [loser_seed, winner_seed],
+            # The same two players the standings qualify, so the hand-made order still publishes.
+            list(participant_rows),
             [],
             # The playoff schedule's matches, which a reopened bracket keeps with their agreed times.
             [playoff_match],
@@ -508,6 +788,104 @@ def test_publish_playoff_bracket_approves_regular_season_captures_snapshot_and_k
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [audit.action for audit in audit_logs] == ["season.playoff_publish"]
     assert db.commit_count == 1
+
+
+@pytest.mark.parametrize("change", ["seeded_player_dropped", "unseeded_player_qualifies"])
+def test_publish_playoff_bracket_refuses_seeds_that_no_longer_match_the_standings(
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    actor = _user(0, username="commissioner")
+    season = _season(actor.id)
+    manager = _participant(
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    playoff_schedule = _playoff_schedule(season.id, SeasonScheduleStatus.DRAFT)
+    bracket = _bracket(season, playoff_schedule)
+    regular_schedule = _regular_schedule(season.id)
+    rows = tuple(
+        (_participant(season_id=season.id, user_id=user.id), user)
+        for user in (_user(1), _user(2), _user(3))
+    )
+    regular_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=regular_schedule.id,
+        round_id=uuid.uuid4(),
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_participant_id=rows[0][0].id,
+        player_two_participant_id=rows[1][0].id,
+        player_one_user_id=rows[0][1].id,
+        player_two_user_id=rows[1][1].id,
+    )
+    final_result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=regular_schedule.id,
+        match_id=regular_match.id,
+        status=SeasonMatchResultStatus.CONFIRMED,
+        attempt_number=1,
+        winner_user_id=regular_match.player_one_user_id,
+        player_one_game_wins=2,
+        player_two_game_wins=1,
+    )
+    # Either the third seed was removed from the season, or a third player now qualifies.
+    seeded_rows, active_rows = (rows, rows[:2]) if change == "seeded_player_dropped" else (rows[:2], rows)
+    seeds = [
+        SeasonPlayoffSeed(
+            id=uuid.uuid4(),
+            bracket_id=bracket.id,
+            seed_number=seed_number,
+            season_participant_id=participant.id,
+            user_id=user.id,
+        )
+        for seed_number, (participant, user) in enumerate(seeded_rows, start=1)
+    ]
+
+    async def fake_capture_final_snapshot(*args: object, **kwargs: object) -> object:
+        return object()
+
+    monkeypatch.setattr(
+        "app.modules.seasons.playoffs.capture_final_snapshot",
+        fake_capture_final_snapshot,
+        raising=False,
+    )
+    db = FakePlayoffSession(
+        execute_results=[
+            [season],
+            [manager],
+            [bracket],
+            [playoff_schedule],
+            [],
+            [regular_schedule],
+            [regular_match],
+            [final_result],
+            list(seeds),
+            list(active_rows),
+        ]
+    )
+
+    with pytest.raises(PlayoffValidationError) as raised:
+        asyncio.run(
+            publish_playoff_bracket(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_global_roles=(),
+                request_id="request-123",
+                now=datetime(2099, 9, 2, 12, 0, tzinfo=UTC),
+            )
+        )
+
+    assert raised.value.code == "playoff_seeds_out_of_date"
+    assert raised.value.status_code == 422
+    assert "Generate the bracket again" in raised.value.message
+    assert bracket.status is SeasonPlayoffBracketStatus.DRAFT
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
 
 
 def test_get_playoff_bracket_allows_global_admin_without_season_participation() -> None:

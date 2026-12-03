@@ -1230,6 +1230,7 @@ function DashboardPlayoffPrepSection({
   schedule: SeasonSchedule | null;
   standings: StandingRow[];
 }) {
+  const [isRegenerateDialogOpen, setIsRegenerateDialogOpen] = useState(false);
   const matches = schedule?.matches ?? [];
   const unresolvedMatches = matches.filter((match) => dashboardMatchCloseout(match).needsAction);
   const finalMatchCount = matches.length - unresolvedMatches.length;
@@ -1238,6 +1239,9 @@ function DashboardPlayoffPrepSection({
   const seedPreview = standings;
   const allScheduledMatchesClosed = schedule !== null && unresolvedMatches.length === 0;
   const canGeneratePlayoffBracket = allScheduledMatchesClosed && seedPreview.length > 0 && !isLoadingBracket;
+  const generateTitle = canGeneratePlayoffBracket
+    ? undefined
+    : "Complete match closeout and standings readiness before generating playoffs.";
 
   return (
     <section className="psl-commissioner-panel" aria-label="Playoff closeout and prep">
@@ -1331,24 +1335,64 @@ function DashboardPlayoffPrepSection({
               <ExternalLink aria-hidden="true" size={16} />
               <span>Open playoff page</span>
             </button>
-            {bracket.status !== "draft" ? (
+            {bracket.status === "draft" ? (
+              <button
+                className="button is-light"
+                disabled={isGenerating || !canGeneratePlayoffBracket}
+                onClick={() => setIsRegenerateDialogOpen(true)}
+                title={generateTitle}
+                type="button"
+              >
+                <span>{isGenerating ? "Generating" : "Generate again"}</span>
+              </button>
+            ) : (
               <button className="button is-light" onClick={() => onOpenRegularSeason(bracket.id)} type="button">
                 <span>Regular Season</span>
               </button>
-            ) : null}
+            )}
           </>
         ) : (
           <button
             className="button psl-commissioner-action-primary"
             disabled={isGenerating || !canGeneratePlayoffBracket}
             onClick={onGenerate}
-            title={canGeneratePlayoffBracket ? undefined : "Complete match closeout and standings readiness before generating playoffs."}
+            title={generateTitle}
             type="button"
           >
             <span>{isGenerating ? "Generating" : "Generate playoff bracket"}</span>
           </button>
         )}
       </div>
+
+      <ConfirmationDialog
+        actions={
+          <>
+            <button className="button" onClick={() => setIsRegenerateDialogOpen(false)} type="button">
+              Keep this bracket
+            </button>
+            <button
+              className="button psl-vault-action-button"
+              onClick={() => {
+                setIsRegenerateDialogOpen(false);
+                onGenerate();
+              }}
+              type="button"
+            >
+              Generate again
+            </button>
+          </>
+        }
+        headingId="regenerate-playoff-bracket-dialog-heading"
+        isOpen={isRegenerateDialogOpen}
+        onClose={() => setIsRegenerateDialogOpen(false)}
+        title="Generate the bracket again"
+      >
+        <p>
+          This replaces the draft bracket with new seeds from the current standings. A hand-made seed order is
+          replaced.
+        </p>
+        <p>Agreed match times stay only where the same two players still meet in the same round.</p>
+      </ConfirmationDialog>
     </section>
   );
 }

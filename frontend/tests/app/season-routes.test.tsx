@@ -1942,6 +1942,45 @@ describe("season routes", () => {
     expect(screen.queryByText("playoff_result_activity_started")).toBeNull();
   });
 
+  it("explains that out-of-date seeds block playoff approval", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["playoffs.write"]))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft")))
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            error: {
+              code: "playoff_seeds_out_of_date",
+              message:
+                "The players in this draft bracket no longer match the regular-season standings. Generate the bracket again, then approve playoffs."
+            }
+          },
+          { status: 422 }
+        )
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/playoffs/bracket-1");
+
+    await user.click(
+      await screen.findByRole("button", { name: "Approve Playoffs & Complete Regular Season" })
+    );
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Approve Playoffs & Complete Regular Season"
+      })
+    );
+
+    expect(
+      await screen.findByText(/no longer match the regular-season standings\. Generate the bracket again/i)
+    ).toBeTruthy();
+    expect(screen.queryByText("playoff_seeds_out_of_date")).toBeNull();
+  });
+
   it("keeps draft playoff routes private for non-managers", async () => {
     const fetchMock = vi
       .fn()

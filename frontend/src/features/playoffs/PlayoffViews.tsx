@@ -337,6 +337,10 @@ function safePlayoffMutationError(error: unknown, fallback: string): string {
     return "Playoff approval cannot be reopened after playoff results or submissions are recorded.";
   }
 
+  if (error instanceof ApiClientError && error.code === "playoff_seeds_out_of_date") {
+    return "The players in this draft bracket no longer match the regular-season standings. Generate the bracket again, then approve playoffs.";
+  }
+
   return safeSeasonError(error, fallback);
 }
 
