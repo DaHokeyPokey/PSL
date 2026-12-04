@@ -126,6 +126,7 @@ function deckWithCardsAdded(deck: VaultDeck, cardsToAdd: VaultCardSummary[]): Va
 export function VaultDeckBuilderPage({
   changedDeckIds = [],
   openModule,
+  openRequestKey,
   poolReloadKey = 0,
   seasonId,
   seasonSets,
@@ -639,18 +640,23 @@ export function VaultDeckBuilderPage({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedCard]);
 
-  // A link's module opens in the left pane, or stays in the right pane if it is already open there.
+  // A link's module stays where it is already open, or opens in a free pane (left first),
+  // so the other pane's open deck or pool view is not replaced.
   useEffect(() => {
     if (!openModule) {
       return;
     }
-    const pane: VaultPane = rightPaneModule === openModule ? "right" : "left";
-    openPaneModule(pane, openModule);
+    const openPane: VaultPane | null =
+      leftPaneModule === openModule ? "left" : rightPaneModule === openModule ? "right" : null;
+    const pane: VaultPane = openPane ?? (leftPaneModule === null ? "left" : "right");
+    if (!openPane) {
+      openPaneModule(pane, openModule);
+    }
     // Small screens show only the active pane, so the module's pane becomes it.
     setMobilePane(pane);
-  // Runs when a link asks for a module, not on every pane change.
+  // Runs for each link that asks for a module, even the same one again, not on every pane change.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openModule]);
+  }, [openModule, openRequestKey]);
 
   // The user menu hides Season Pool and Season Decks while their module is open here, in either pane.
   useEffect(() => {

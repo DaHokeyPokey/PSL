@@ -118,7 +118,7 @@ Authenticated shell behavior:
 
 - The PSL navbar brand routes authenticated users to `/home`.
 - The top bar links `Home`, `Profile`, `Season`, and `Vault / Deck Builder`. `Season` goes to the player's current or upcoming season (its tooltip and accessible name read `Season: <season name>`), is marked current on any page of that season (on that season's workspace instead of `Vault / Deck Builder`), and is left out when there is none.
-- The avatar menu lists `Home`, `Profile`, `Season`, `Season Pool`, `Season Decks`, and `Vault / Deck Builder`, omitting the current section; `Season Pool` and `Season Decks` open the season workspace with `?open=pool` / `?open=decks` and hide only while that module is open. The three season entries are left out when there is no current or upcoming season.
+- The avatar menu lists `Home`, `Profile`, `Season`, `Season Pool`, `Season Decks`, and `Vault / Deck Builder`, omitting the current section; `Season Pool` and `Season Decks` open the season workspace with `?open=pool` / `?open=decks` and hide only while that module is open; with the workspace already open they reopen the module in its free pane, leaving the other pane as it is. The three season entries are left out when there is no current or upcoming season.
 - The shell loads the profile's current season once per sign-in, again after the player accepts a season invite or removes themselves from a season, and on each avatar menu open; the top bar and the menu share it.
 - The current-season card on `/home` is derived from `profile.currentSeason`, pointing at the current or upcoming season route when one is available.
 

@@ -406,6 +406,7 @@ export function SeasonVaultDeckBuilderPage() {
         changedDeckIds={changedDeckIds}
         key={seasonId}
         openModule={openModule}
+        openRequestKey={location.key}
         poolReloadKey={poolReloadKey}
         seasonId={seasonId}
         seasonSets={seasonSets ?? undefined}

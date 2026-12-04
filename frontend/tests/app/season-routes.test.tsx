@@ -1872,6 +1872,21 @@ describe("season routes", () => {
       if (url.startsWith("/api/v1/seasons/season-1/card-pools/user-1")) {
         return jsonResponse(cardPoolEnvelope());
       }
+      if (url === "/api/v1/seasons/season-1/decks/user-1/deck-1") {
+        const [deck] = (seasonDecksEnvelope() as { decks: Record<string, unknown>[] }).decks;
+        return jsonResponse({
+          deck: {
+            ...deck,
+            card_count: 0,
+            matches: [],
+            has_minimum_size_warning: true,
+            minimum_size_shortfall: 40,
+            has_ownership_warnings: false,
+            has_copy_limit_warnings: false,
+            groups: []
+          }
+        });
+      }
       if (url.startsWith("/api/v1/seasons/season-1/decks")) {
         return jsonResponse(seasonDecksEnvelope());
       }
@@ -1942,8 +1957,10 @@ describe("season routes", () => {
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
     await user.click(await screen.findByRole("menuitem", { name: "Season Decks" }));
 
-    expect(await within(leftPane).findByRole("region", { name: "Decks" })).toBeTruthy();
-    expect(within(leftPane).queryByRole("region", { name: "Season Pool" })).toBeNull();
+    // The free right pane takes the decks; the pool stays open on the left.
+    const rightPane = screen.getByRole("region", { name: "Right pane" });
+    expect(await within(rightPane).findByRole("region", { name: "Decks" })).toBeTruthy();
+    expect(within(leftPane).getByRole("region", { name: "Season Pool" })).toBeTruthy();
   });
 
   // Opens the user menu and waits for its season entries, which follow the menu's own profile load here.
@@ -2006,6 +2023,74 @@ describe("season routes", () => {
     await screen.findByRole("region", { name: "Decks" });
 
     expect(await openSeasonMenu(user)).toEqual(["Home", "Profile", "Season", "Logout"]);
+  });
+
+  // Picks an entry from the user menu, waiting for it to follow the menu's own profile load.
+  async function chooseSeasonMenuEntry(user: ReturnType<typeof userEvent.setup>, label: string) {
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: label }));
+  }
+
+  it("reopens the Season Pool from the menu after the player closed it, keeping the open deck", async () => {
+    const paths: string[] = [];
+    const user = userEvent.setup();
+    globalThis.fetch = seasonWorkspaceFetch("active") as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/season-vault-deck-builder?open=pool", (path) => paths.push(path));
+    const leftPane = await screen.findByRole("region", { name: "Left pane" });
+    await within(leftPane).findByRole("region", { name: "Season Pool" });
+    await user.click(screen.getByRole("button", { name: "Open right Season Decks" }));
+    await user.click(await screen.findByRole("button", { name: /^Week One Tempo.*cards/ }));
+    expect(await screen.findByRole("region", { name: "Week One Tempo" })).toBeTruthy();
+    // The player closes the pool by hand; the address still says ?open=pool.
+    await user.click(within(leftPane).getByRole("button", { name: "Left home" }));
+    await within(leftPane).findByRole("button", { name: "Open left Season Pool" });
+
+    await chooseSeasonMenuEntry(user, "Season Pool");
+
+    expect(await within(leftPane).findByRole("region", { name: "Season Pool" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Week One Tempo" })).toBeTruthy();
+    expect(paths.at(-1)).toBe("/seasons/season-1/season-vault-deck-builder?open=pool");
+  });
+
+  it("reopens Season Decks from the menu after the player switched that pane away, keeping the other pane", async () => {
+    const user = userEvent.setup();
+    globalThis.fetch = seasonWorkspaceFetch("active") as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/season-vault-deck-builder?open=decks");
+    const leftPane = await screen.findByRole("region", { name: "Left pane" });
+    await within(leftPane).findByRole("region", { name: "Decks" });
+    // The player switches the left pane to the pool by hand and shows it as a table.
+    await user.click(within(leftPane).getByRole("button", { name: "Season Pool" }));
+    const poolPanel = await within(leftPane).findByRole("region", { name: "Season Pool" });
+    await user.click(within(poolPanel).getByRole("button", { name: "Table view" }));
+
+    await chooseSeasonMenuEntry(user, "Season Decks");
+
+    const rightPane = screen.getByRole("region", { name: "Right pane" });
+    expect(await within(rightPane).findByRole("region", { name: "Decks" })).toBeTruthy();
+    // The workspace stayed mounted: a fresh one would show the pool as a grid again.
+    const keptPool = within(leftPane).getByRole("region", { name: "Season Pool" });
+    expect(within(keptPool).getByRole("button", { name: "Table view" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("opens the menu's module in the free pane so a deck open in the other pane stays open", async () => {
+    const user = userEvent.setup();
+    globalThis.fetch = seasonWorkspaceFetch("active") as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/season-vault-deck-builder?open=pool");
+    const leftPane = await screen.findByRole("region", { name: "Left pane" });
+    await within(leftPane).findByRole("region", { name: "Season Pool" });
+    // The player switches the left pane to the decks and opens one there.
+    await user.click(within(leftPane).getByRole("button", { name: "Season Decks" }));
+    await user.click(await within(leftPane).findByRole("button", { name: /^Week One Tempo.*cards/ }));
+    expect(await within(leftPane).findByRole("region", { name: "Week One Tempo" })).toBeTruthy();
+
+    await chooseSeasonMenuEntry(user, "Season Pool");
+
+    const rightPane = screen.getByRole("region", { name: "Right pane" });
+    expect(await within(rightPane).findByRole("region", { name: "Season Pool" })).toBeTruthy();
+    expect(within(leftPane).getByRole("region", { name: "Week One Tempo" })).toBeTruthy();
   });
 
   // The same fixture for season-2, with its own card or deck name, so one season's data can't pass for the other's.
