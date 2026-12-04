@@ -315,10 +315,11 @@ export function SeasonMatchPage() {
           )}
         </section>
 
-        <MatchDeckUsedPanel matchHasStarted={matchHasStarted} />
-
+        {/* MatchResultPanel puts Deck used above the result, from the result it loads (#490).
+            The key remounts it for another match, so the last match's result and deck pop-up never show under it. */}
         <MatchResultPanel
           allowManagerControls={backToCommissioner}
+          key={`${season.id}:${match.id}`}
           currentUserId={currentUserId}
           isResultEntryLocked={!matchHasStarted}
           match={match}
@@ -410,23 +411,6 @@ function ScheduleDetail({ label, value }: { label: string; value: string }) {
       <p className="heading">{label}</p>
       <p>{value}</p>
     </div>
-  );
-}
-
-function MatchDeckUsedPanel({ matchHasStarted }: { matchHasStarted: boolean }) {
-  return (
-    <section className="box psl-tool-panel" aria-labelledby="match-deck-used-heading">
-      <h2 className="title is-5" id="match-deck-used-heading">
-        Deck used
-      </h2>
-      {matchHasStarted ? (
-        <div className="notification is-light">
-          If you played a season deck, you can choose it when you submit your match result.
-        </div>
-      ) : (
-        <div className="notification is-light">Deck used unlocks after the scheduled match time.</div>
-      )}
-    </section>
   );
 }
 

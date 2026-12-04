@@ -8,7 +8,7 @@ import {
   ShieldCheck,
   XCircle
 } from "lucide-react";
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiClientError } from "../../api/client";
 import { SeasonDeckSummary, loadSeasonDecks } from "../../api/decks";
@@ -19,7 +19,6 @@ import {
   ScheduleMatch,
   SeasonDetail,
   StandingRow,
-  SubmittedDeck,
   cancelMatch,
   forfeitMatch,
   loadMatchResult,
@@ -135,74 +134,186 @@ export function MatchResultPanel({
     }
   }
 
+  // Deck used sits above the result and lists the decks from this same result, so it is loaded once (#490).
+  const deckUsedPanel = (
+    <MatchDeckUsedPanel match={match} matchHasStarted={!isResultEntryLocked} result={result} />
+  );
+
   if (match.isBye) {
     return (
-      <section className="box psl-tool-panel" aria-labelledby="match-result-heading">
-        <h2 className="title is-5" id="match-result-heading">
-          Result
-        </h2>
-        <div className="notification is-light">Byes do not have match results.</div>
-      </section>
+      <>
+        {deckUsedPanel}
+        <section className="box psl-tool-panel" aria-labelledby="match-result-heading">
+          <h2 className="title is-5" id="match-result-heading">
+            Result
+          </h2>
+          <div className="notification is-light">Byes do not have match results.</div>
+        </section>
+      </>
     );
   }
 
   return (
-    <section className="box psl-tool-panel" aria-labelledby="match-result-heading">
-      <div className="psl-section-header">
-        <div>
-          <h2 className="title is-5" id="match-result-heading">
-            Result
-          </h2>
-          <p className="subtitle is-6">{resultStatusLabel(result)}</p>
+    <>
+      {deckUsedPanel}
+      <section className="box psl-tool-panel" aria-labelledby="match-result-heading">
+        <div className="psl-section-header">
+          <div>
+            <h2 className="title is-5" id="match-result-heading">
+              Result
+            </h2>
+            <p className="subtitle is-6">{resultStatusLabel(result)}</p>
+          </div>
+          <ResultStatusTag result={result} />
         </div>
-        <ResultStatusTag result={result} />
-      </div>
 
-      {success ? (
-        <ToastNotification onDismiss={() => setSuccess(null)} tone="success">
-          {success}
-        </ToastNotification>
-      ) : null}
-      {error ? <div className="notification is-warning is-light">{error}</div> : null}
+        {success ? (
+          <ToastNotification onDismiss={() => setSuccess(null)} tone="success">
+            {success}
+          </ToastNotification>
+        ) : null}
+        {error ? <div className="notification is-warning is-light">{error}</div> : null}
 
-      {!isLoading ? (
-        <ResultBody
-          currentUserId={currentUserId}
-          deckLoadError={deckLoadError}
-          isMutating={isMutating}
-          isResultEntryLocked={isResultEntryLocked}
-          match={match}
-          onCancel={() =>
-            mutateResult(() => cancelMatch(season.id, match.id), "Match cancelled.")
-          }
-          onForfeit={(winnerUserId) =>
-            mutateResult(
-              () => forfeitMatch(season.id, match.id, { winnerUserId }),
-              "Forfeit recorded."
-            )
-          }
-          onReset={() =>
-            mutateResult(() => resetMatchResult(season.id, match.id), "Result reset.")
-          }
-          onResolve={(payload) =>
-            mutateResult(
-              () => resolveMatchResult(season.id, match.id, payload),
-              "Result resolved."
-            )
-          }
-          onSubmit={(payload) =>
-            mutateResult(
-              () => submitMatchResult(season.id, match.id, payload),
-              "Result submitted."
-            )
-          }
-          result={result}
-          seasonDecks={seasonDecks}
-          showManagerControls={canManageResults}
-        />
+        {!isLoading ? (
+          <ResultBody
+            currentUserId={currentUserId}
+            deckLoadError={deckLoadError}
+            isMutating={isMutating}
+            isResultEntryLocked={isResultEntryLocked}
+            match={match}
+            onCancel={() =>
+              mutateResult(() => cancelMatch(season.id, match.id), "Match cancelled.")
+            }
+            onForfeit={(winnerUserId) =>
+              mutateResult(
+                () => forfeitMatch(season.id, match.id, { winnerUserId }),
+                "Forfeit recorded."
+              )
+            }
+            onReset={() =>
+              mutateResult(() => resetMatchResult(season.id, match.id), "Result reset.")
+            }
+            onResolve={(payload) =>
+              mutateResult(
+                () => resolveMatchResult(season.id, match.id, payload),
+                "Result resolved."
+              )
+            }
+            onSubmit={(payload) =>
+              mutateResult(
+                () => submitMatchResult(season.id, match.id, payload),
+                "Result submitted."
+              )
+            }
+            result={result}
+            seasonDecks={seasonDecks}
+            showManagerControls={canManageResults}
+          />
+        ) : null}
+      </section>
+    </>
+  );
+}
+
+// The server decides which decks this viewer may see (#452); Deck used shows only what it returns.
+function MatchDeckUsedPanel({
+  match,
+  matchHasStarted,
+  result
+}: {
+  match: ScheduleMatch;
+  matchHasStarted: boolean;
+  result: MatchResult | null;
+}) {
+  const [openDeck, setOpenDeck] = useState<{ playerName: string; submissionId: string } | null>(null);
+  const closeDeck = useCallback(() => setOpenDeck(null), []);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  // A pending result without a submission this viewer may see counts as no result yet, as in ResultSummary.
+  const hasResult = result !== null && (isFinalResult(result) || result.submissions.length > 0);
+  // A forfeit or cancelled match has no deck played, even one a player chose.
+  const submissions =
+    result === null || result.status === "forfeit" || result.status === "cancelled" ? [] : result.submissions;
+  // The pop-up follows its submission in the current result, so a new result listing the same deck keeps it open.
+  const shownDeck = openDeck
+    ? submissions.find((item) => item.id === openDeck.submissionId)?.submittedDeck ?? null
+    : null;
+
+  // A cancel, forfeit or reset took the open deck away: close the pop-up and focus the heading, as its link is gone.
+  useEffect(() => {
+    if (openDeck && !shownDeck) {
+      setOpenDeck(null);
+      headingRef.current?.focus();
+    }
+  }, [openDeck, shownDeck]);
+
+  return (
+    <section className="box psl-tool-panel" aria-labelledby="match-deck-used-heading">
+      <h2 className="title is-5" id="match-deck-used-heading" ref={headingRef} tabIndex={-1}>
+        Deck used
+      </h2>
+      {hasResult ? (
+        <ul>
+          {[match.playerOne, match.playerTwo].map((player) => {
+            if (!player) {
+              return null;
+            }
+            const name = playerName(player);
+            const submission = submissions.find((item) => item.userId === player.id);
+            const deck = submission?.submittedDeck;
+            return (
+              <li key={player.id}>
+                {name}:{" "}
+                {deck && submission ? (
+                  <>
+                    Deck:{" "}
+                    <button
+                      className="psl-result-deck-link"
+                      onClick={(event) => {
+                        // Safari does not focus a clicked button; the pop-up returns focus to the focused element.
+                        event.currentTarget.focus();
+                        setOpenDeck({ playerName: name, submissionId: submission.id });
+                      }}
+                      type="button"
+                    >
+                      {deck.seasonDeckName}
+                    </button>
+                    {/* The deck as it is called now, after a rename (#466); a deck that is gone has no current name. */}
+                    {deck.currentDeckName !== null && deck.currentDeckName !== deck.seasonDeckName ? (
+                      <>
+                        {" "}
+                        <small className="psl-result-note">(now {deck.currentDeckName})</small>
+                      </>
+                    ) : null}
+                  </>
+                ) : (
+                  deckUsedNote(result, submission)
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      ) : matchHasStarted ? (
+        <div className="notification is-light">
+          If you played a season deck, you can choose it when you submit your match result.
+        </div>
+      ) : (
+        <div className="notification is-light">Deck used unlocks after the scheduled match time.</div>
+      )}
+      {openDeck && shownDeck ? (
+        <SubmittedDeckModal deck={shownDeck} onClose={closeDeck} playerName={openDeck.playerName} />
       ) : null}
     </section>
   );
+}
+
+// What Deck used says for a player without a deck this viewer may open.
+function deckUsedNote(result: MatchResult | null, submission: ResultSubmission | undefined): string {
+  if (!submission) {
+    // Only an open result still waits for a player's submission.
+    return isFinalResult(result) ? "No deck submitted" : "Not submitted yet";
+  }
+  // A chosen deck without submittedDeck stays hidden from this viewer until the result is confirmed.
+  return submission.seasonDeckId ? "Shown when the result is confirmed" : "No deck submitted";
 }
 
 export function SeasonStandingsPanel({ season }: { season: SeasonDetail }) {
@@ -356,7 +467,6 @@ function ResultSummary({
       <div className="notification is-light">
         <strong>Cancelled</strong>
         <p>This match was cancelled with no points awarded.</p>
-        <p className="psl-result-note">No deck submitted</p>
       </div>
     );
   }
@@ -384,14 +494,7 @@ function ResultSummary({
           </div>
         </div>
         {result.submissions.length > 0 ? (
-          <SubmissionList
-            currentUserId={currentUserId}
-            match={match}
-            showDecks={result.status !== "forfeit"}
-            submissions={result.submissions}
-          />
-        ) : result.status === "forfeit" ? (
-          <p className="psl-result-note">No deck submitted</p>
+          <SubmissionList currentUserId={currentUserId} match={match} submissions={result.submissions} />
         ) : null}
       </div>
     );
@@ -652,21 +755,16 @@ function ManagerResultControls({
 function SubmissionList({
   currentUserId,
   match,
-  showDecks = true,
   submissions
 }: {
   currentUserId?: string | null;
   match: ScheduleMatch;
-  showDecks?: boolean;
   submissions: ResultSubmission[];
 }) {
-  const [openDeck, setOpenDeck] = useState<{ deck: SubmittedDeck; playerName: string } | null>(null);
-  const closeDeck = useCallback(() => setOpenDeck(null), []);
-
+  // The decks played show in Deck used above, not under each submission (#490).
   return (
     <div className="psl-result-submission-list">
       {submissions.map((submission) => {
-        const { submittedDeck } = submission;
         const ownerName = submissionOwnerName(match, submission);
         return (
           <article className="psl-result-submission" key={submission.id}>
@@ -675,37 +773,9 @@ function SubmissionList({
               <p>{formatSubmissionScore(match, submission)}</p>
             </div>
             {submission.note ? <p className="psl-result-note">{submission.note}</p> : null}
-            {/* A chosen deck without submittedDeck stays hidden from this viewer until the result is confirmed. */}
-            {!showDecks || !submission.seasonDeckId ? (
-              <p className="psl-result-note">No deck submitted</p>
-            ) : submittedDeck ? (
-              <p>
-                Deck:{" "}
-                <button
-                  className="psl-result-deck-link"
-                  onClick={(event) => {
-                    // Safari does not focus a clicked button; the pop-up returns focus to the focused element.
-                    event.currentTarget.focus();
-                    setOpenDeck({ deck: submittedDeck, playerName: ownerName });
-                  }}
-                  type="button"
-                >
-                  {submittedDeck.seasonDeckName}
-                </button>
-                {/* The deck as it is called now, after a rename (#466); a deck that is gone has no current name. */}
-                {submittedDeck.currentDeckName !== null &&
-                submittedDeck.currentDeckName !== submittedDeck.seasonDeckName ? (
-                  <>
-                    {" "}
-                    <small className="psl-result-note">(now {submittedDeck.currentDeckName})</small>
-                  </>
-                ) : null}
-              </p>
-            ) : null}
           </article>
         );
       })}
-      {openDeck ? <SubmittedDeckModal deck={openDeck.deck} onClose={closeDeck} playerName={openDeck.playerName} /> : null}
     </div>
   );
 }
