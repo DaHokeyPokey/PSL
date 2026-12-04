@@ -528,6 +528,8 @@ export interface RegularSeasonSnapshot {
   standings: RegularSeasonSnapshotStanding[];
   leaderboard: RegularSeasonSnapshotSeedPreview[];
   matches: RegularSeasonSnapshotMatch[];
+  // The season's players when the snapshot was taken; match lines look names up here by user id.
+  participants: SeasonUserSummary[];
 }
 
 export interface ScheduleDraftMatchPayload {
@@ -1763,7 +1765,8 @@ function normalizeRegularSeasonSnapshotEnvelope(
     season: normalizeRegularSeasonSnapshotSeason(body.regular_season_snapshot),
     standings: normalizeRegularSeasonSnapshotStandings(body.regular_season_snapshot),
     leaderboard: normalizeRegularSeasonSnapshotLeaderboard(body.regular_season_snapshot),
-    matches: normalizeRegularSeasonSnapshotMatches(body.regular_season_snapshot)
+    matches: normalizeRegularSeasonSnapshotMatches(body.regular_season_snapshot),
+    participants: normalizeRegularSeasonSnapshotParticipants(body.regular_season_snapshot)
   };
 }
 
@@ -1861,6 +1864,18 @@ function normalizeRegularSeasonSnapshotMatches(value: unknown): RegularSeasonSna
       playerOneGameWins: readNullableNumber(match, "player_one_game_wins"),
       playerTwoGameWins: readNullableNumber(match, "player_two_game_wins"),
       resolutionSource: readNullableString(match, "resolution_source")
+    };
+  });
+}
+
+function normalizeRegularSeasonSnapshotParticipants(value: unknown): SeasonUserSummary[] {
+  const snapshot = requireRecord(value, "Invalid regular season snapshot response.");
+  return readArray(snapshot, "participants").map((entry) => {
+    const participant = requireRecord(entry, "Invalid regular season snapshot response.");
+    return {
+      id: readString(participant, "user_id", "Invalid regular season snapshot response."),
+      username: readString(participant, "username", "Invalid regular season snapshot response."),
+      displayName: readNullableString(participant, "display_name")
     };
   });
 }
