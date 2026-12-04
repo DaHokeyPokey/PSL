@@ -8,7 +8,7 @@ import {
   ShieldCheck,
   XCircle
 } from "lucide-react";
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiClientError } from "../../api/client";
 import { SeasonDeckSummary, loadSeasonDecks } from "../../api/decks";
@@ -19,7 +19,6 @@ import {
   ScheduleMatch,
   SeasonDetail,
   StandingRow,
-  SubmittedDeck,
   cancelMatch,
   forfeitMatch,
   loadMatchResult,
@@ -226,17 +225,30 @@ function MatchDeckUsedPanel({
   matchHasStarted: boolean;
   result: MatchResult | null;
 }) {
-  const [openDeck, setOpenDeck] = useState<{ deck: SubmittedDeck; playerName: string } | null>(null);
+  const [openDeck, setOpenDeck] = useState<{ playerName: string; submissionId: string } | null>(null);
   const closeDeck = useCallback(() => setOpenDeck(null), []);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   // A pending result without a submission this viewer may see counts as no result yet, as in ResultSummary.
   const hasResult = result !== null && (isFinalResult(result) || result.submissions.length > 0);
   // A forfeit or cancelled match has no deck played, even one a player chose.
   const submissions =
     result === null || result.status === "forfeit" || result.status === "cancelled" ? [] : result.submissions;
+  // The pop-up follows its submission in the current result, so a new result listing the same deck keeps it open.
+  const shownDeck = openDeck
+    ? submissions.find((item) => item.id === openDeck.submissionId)?.submittedDeck ?? null
+    : null;
+
+  // A cancel, forfeit or reset took the open deck away: close the pop-up and focus the heading, as its link is gone.
+  useEffect(() => {
+    if (openDeck && !shownDeck) {
+      setOpenDeck(null);
+      headingRef.current?.focus();
+    }
+  }, [openDeck, shownDeck]);
 
   return (
     <section className="box psl-tool-panel" aria-labelledby="match-deck-used-heading">
-      <h2 className="title is-5" id="match-deck-used-heading">
+      <h2 className="title is-5" id="match-deck-used-heading" ref={headingRef} tabIndex={-1}>
         Deck used
       </h2>
       {hasResult ? (
@@ -251,7 +263,7 @@ function MatchDeckUsedPanel({
             return (
               <li key={player.id}>
                 {name}:{" "}
-                {deck ? (
+                {deck && submission ? (
                   <>
                     Deck:{" "}
                     <button
@@ -259,7 +271,7 @@ function MatchDeckUsedPanel({
                       onClick={(event) => {
                         // Safari does not focus a clicked button; the pop-up returns focus to the focused element.
                         event.currentTarget.focus();
-                        setOpenDeck({ deck, playerName: name });
+                        setOpenDeck({ playerName: name, submissionId: submission.id });
                       }}
                       type="button"
                     >
@@ -287,7 +299,9 @@ function MatchDeckUsedPanel({
       ) : (
         <div className="notification is-light">Deck used unlocks after the scheduled match time.</div>
       )}
-      {openDeck ? <SubmittedDeckModal deck={openDeck.deck} onClose={closeDeck} playerName={openDeck.playerName} /> : null}
+      {openDeck && shownDeck ? (
+        <SubmittedDeckModal deck={shownDeck} onClose={closeDeck} playerName={openDeck.playerName} />
+      ) : null}
     </section>
   );
 }

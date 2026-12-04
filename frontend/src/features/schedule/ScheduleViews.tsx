@@ -315,9 +315,11 @@ export function SeasonMatchPage() {
           )}
         </section>
 
-        {/* MatchResultPanel puts Deck used above the result, from the result it loads (#490). */}
+        {/* MatchResultPanel puts Deck used above the result, from the result it loads (#490).
+            The key remounts it for another match, so the last match's result and deck pop-up never show under it. */}
         <MatchResultPanel
           allowManagerControls={backToCommissioner}
+          key={`${season.id}:${match.id}`}
           currentUserId={currentUserId}
           isResultEntryLocked={!matchHasStarted}
           match={match}

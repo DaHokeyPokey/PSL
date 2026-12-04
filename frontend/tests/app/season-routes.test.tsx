@@ -3926,15 +3926,22 @@ describe("match page decks played", () => {
       agreedAt = "2026-06-07T20:00:00Z",
       matchStatus = "completed",
       path = "/seasons/season-1/matches/match-1",
+      respond,
       role = "member"
     }: {
       agreedAt?: string;
       matchStatus?: "cancelled" | "completed" | "forfeit" | "scheduled";
       path?: string;
+      // Answers a request first, for a response the test holds back.
+      respond?: (url: string) => Promise<Response> | undefined;
       role?: "commissioner" | "member";
     } = {}
   ) {
-    const responseFor = (url: string): Response => {
+    const responseFor = (url: string): Response | Promise<Response> => {
+      const customResponse = respond?.(url);
+      if (customResponse) {
+        return customResponse;
+      }
       if (url.includes("/matches/match-1/result")) {
         return result === null ? resultNotFoundResponse() : jsonResponse(result);
       }
@@ -4279,6 +4286,132 @@ describe("match page decks played", () => {
     ).toBeTruthy();
     // A bye loads no result and no season decks.
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("drops the previous match's decks and open pop-up while the next match's result loads", async () => {
+    const user = userEvent.setup();
+    let goTo: (path: string) => void = () => undefined;
+    function NavigationHandle() {
+      const navigate = useNavigate();
+      goTo = (path) => void navigate(path);
+      return null;
+    }
+    let releaseMatchTwoResult: () => void = () => undefined;
+    const matchTwoResultHeld = new Promise<void>((resolve) => {
+      releaseMatchTwoResult = resolve;
+    });
+    // Match 2 is the same two players in week 2; only Member's deck shows in its result.
+    const matchTwoResult = matchResultEnvelope("confirmed", [deckSubmission("user-2", "Tempo")]) as {
+      result: Record<string, unknown>;
+    };
+    const responseFor = (url: string): Response | Promise<Response> => {
+      if (url.includes("/matches/match-1/result")) {
+        return jsonResponse(matchResultEnvelope("confirmed", [burnDeck, controlDeck]));
+      }
+      if (url.includes("/matches/match-2/result")) {
+        return matchTwoResultHeld.then(() =>
+          jsonResponse({ result: { ...matchTwoResult.result, id: "result-2", match_id: "match-2" } })
+        );
+      }
+      if (url.includes("/decks/")) {
+        return jsonResponse(seasonDecksEnvelope());
+      }
+      if (url.includes("/schedule")) {
+        return jsonResponse(twoWeekScheduleEnvelope());
+      }
+      if (url.endsWith("/seasons/season-1")) {
+        return jsonResponse(seasonEnvelope("member", "active"));
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockImplementation((url: string) => Promise.resolve().then(() => responseFor(url)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    render(
+      <MemoryRouter initialEntries={["/seasons/season-1/matches/match-1"]}>
+        <NavigationHandle />
+        <AppRoutes />
+      </MemoryRouter>
+    );
+    await openDeck(user, "Burn", "Planeswalker's deck: Burn");
+
+    act(() => goTo("/seasons/season-1/matches/match-2"));
+
+    expect(await screen.findByRole("heading", { name: "Week 2" })).toBeTruthy();
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.map(([url]) => String(url)).some((url) => url.includes("/matches/match-2/result"))).toBe(
+        true
+      );
+    });
+    // Match 1's deck must not show, or open, under match 2.
+    expect(within(deckUsedPanel()).queryByRole("button", { name: "Burn" })).toBeNull();
+    expect(within(deckUsedPanel()).queryByRole("listitem")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    releaseMatchTwoResult();
+
+    expect(await within(deckUsedPanel()).findByRole("button", { name: "Tempo" })).toBeTruthy();
+    expect(await deckUsedLines()).toEqual(["Planeswalker: No deck submitted", "Member: Deck: Tempo"]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  // A manager can open a deck while a change to the result is still saving (#492 review).
+  async function openDeckWhileManagerActionSaves(action: string, endpoint: string, changedResult: unknown) {
+    const user = userEvent.setup();
+    let finishAction: () => void = () => undefined;
+    const actionHeld = new Promise<void>((resolve) => {
+      finishAction = resolve;
+    });
+    renderMatchPage(matchResultEnvelope("confirmed", [burnDeck, controlDeck]), {
+      path: "/seasons/season-1/matches/match-1?from=commissioner",
+      respond: (url) =>
+        url.includes(`/result/${endpoint}`) ? actionHeld.then(() => jsonResponse(changedResult)) : undefined,
+      role: "commissioner"
+    });
+
+    await user.click(await screen.findByRole("button", { name: action }));
+    const { dialog } = await openDeck(user, "Burn", "Planeswalker's deck: Burn");
+    finishAction();
+    return dialog;
+  }
+
+  it("closes the deck pop-up and focuses Deck used when a cancel takes the deck away", async () => {
+    await openDeckWhileManagerActionSaves(
+      "Cancel match",
+      "cancel",
+      matchResultEnvelope("cancelled", [burnDeck, controlDeck])
+    );
+
+    expect(await screen.findByText("This match was cancelled with no points awarded.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await deckUsedLines()).toEqual(["Planeswalker: No deck submitted", "Member: No deck submitted"]);
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Deck used" }));
+  });
+
+  it("closes the deck pop-up and focuses Deck used when a reset leaves no submissions", async () => {
+    await openDeckWhileManagerActionSaves("Reset result", "reset", matchResultEnvelope("pending"));
+
+    expect(await screen.findByText("Result reset.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      within(deckUsedPanel()).getByText("If you played a season deck, you can choose it when you submit your match result.")
+    ).toBeTruthy();
+    expect(within(deckUsedPanel()).queryByRole("listitem")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Deck used" }));
+  });
+
+  it("keeps the deck pop-up open when a saved change still lists the same deck", async () => {
+    const dialog = await openDeckWhileManagerActionSaves(
+      "Save corrected result",
+      "resolve",
+      matchResultEnvelope("confirmed", [burnDeck, controlDeck])
+    );
+
+    expect(await screen.findByText("Result resolved.")).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Planeswalker's deck: Burn" })).toBe(dialog);
   });
 });
 
