@@ -124,6 +124,7 @@ function deckWithCardsAdded(deck: VaultDeck, cardsToAdd: VaultCardSummary[]): Va
 
 export function VaultDeckBuilderPage({
   changedDeckIds = [],
+  openModule,
   poolReloadKey = 0,
   seasonId,
   seasonSets,
@@ -635,6 +636,19 @@ export function VaultDeckBuilderPage({
   // Runs when a card opens, not on every load-state change.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedCard]);
+
+  // A link's module opens in the left pane, or stays in the right pane if it is already open there.
+  useEffect(() => {
+    if (!openModule) {
+      return;
+    }
+    const pane: VaultPane = rightPaneModule === openModule ? "right" : "left";
+    openPaneModule(pane, openModule);
+    // Small screens show only the active pane, so the module's pane becomes it.
+    setMobilePane(pane);
+  // Runs when a link asks for a module, not on every pane change.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openModule]);
 
   function openDeck(deckId: string) {
     setActiveDeckId(deckId);

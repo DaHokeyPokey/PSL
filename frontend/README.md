@@ -108,7 +108,7 @@ Implemented frontend routes currently include:
 - `/admin/scryfall-sync` - legacy-compatible protected Admin sync status/control page behavior now reused inside the Admin portal Scryfall Sync section.
 - `/seasons` - protected compatibility redirect to `/home`.
 - `/seasons/:seasonId` - protected season/playoff surface for the active season module.
-- `/seasons/:seasonId/season-vault-deck-builder` - protected season-scoped Vault / Deck Builder workspace backed by the real season-vault and season-deck APIs.
+- `/seasons/:seasonId/season-vault-deck-builder` - protected season-scoped Vault / Deck Builder workspace (top bar title `Season Pool / Decks`) backed by the real season-vault and season-deck APIs. `?open=pool` opens it with the Season Pool in the first pane and `?open=decks` with the Season Decks library; without `?open` the player picks a module.
 - `/seasons/:seasonId/details` - protected participant/Admin season detail page with selected-set browser, owner card-pool quantity controls, member-visible pool views, permitted season-vault owner targeting, live season deck entry points, and commissioner/Admin settings, participant, and invite controls where permitted.
 - `/season-invites` - protected invite-token accept/decline page.
 
@@ -117,7 +117,9 @@ Session state is kept in React memory and backend auth calls use cookie credenti
 Authenticated shell behavior:
 
 - The PSL navbar brand routes authenticated users to `/home`.
-- The avatar menu swaps between `Home`, `Profile`, `Season / Playoffs`, and `Vault / Deck Builder`, omitting the current section and disabling `Season / Playoffs` when no current/upcoming season link exists.
+- The top bar links `Home`, `Profile`, `Season`, and `Vault / Deck Builder`. `Season` goes to the player's current or upcoming season (its tooltip and accessible name read `Season: <season name>`), is marked current on any page of that season (on that season's workspace instead of `Vault / Deck Builder`), and is left out when there is none.
+- The avatar menu lists `Home`, `Profile`, `Season`, `Season Pool`, `Season Decks`, and `Vault / Deck Builder`, omitting the current section; `Season Pool` and `Season Decks` open the season workspace with `?open=pool` / `?open=decks` and hide only while that module is open. The three season entries are left out when there is no current or upcoming season.
+- The shell loads the profile's current season once per sign-in, again after the player accepts a season invite or removes themselves from a season, and on each avatar menu open; the top bar and the menu share it.
 - The current-season card on `/home` is derived from `profile.currentSeason`, pointing at the current or upcoming season route when one is available.
 
 ## Card Search
@@ -159,7 +161,7 @@ Saved vaults:
 
 - `/vault` loads current-user saved vault data through `GET /api/v1/profile/me/vault`, keeps vault edits draft-local until explicit `Save Vault`, and persists through `PUT /api/v1/profile/me/vault`. Delete removes only personal copies; when running seasons still hold copies, the Vault names them (for example "2 copies are held by Season Alpha and were not removed."). Each save sends the `vault_version` from the last load, save or import; if the Vault changed since (a season ended or was cancelled, intake, another tab's save), the server refuses the save (`409` `profile_vault_stale`) and the Vault reloads and asks the player to make the change again.
 - Season detail supports permitted owner-targeted season-vault reads and writes through `GET /api/v1/seasons/{season_id}/card-pools/{owner_user_id}` and `PUT /api/v1/seasons/{season_id}/card-pool/entries`.
-- The season playoffs surface routes `Season Vault / Decks` into the season details workspace rather than introducing a separate season-vault route.
+- The season page's `Season Pool` and `Season Decks` buttons open the season workspace with that module open (`?open=pool` / `?open=decks`) rather than introducing a separate season-vault route.
 
 Decks:
 

@@ -1782,7 +1782,7 @@ describe("Drops on a deck before it loads", () => {
     await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
     const poolPanel = screen.getByRole("region", { name: "Season Pool" });
     const boltTile = await within(poolPanel).findByRole("article", { name: "Lightning Bolt" });
-    await user.click(screen.getByRole("button", { name: /open right decks/i }));
+    await user.click(screen.getByRole("button", { name: "Open right Season Decks" }));
     const deckTile = await screen.findByRole("article", { name: "Copy Limit Deck deck" });
     await user.click(within(boltTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
     dragSelectedTileToTarget(boltTile, deckTile);

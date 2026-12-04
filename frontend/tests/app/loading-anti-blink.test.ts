@@ -61,7 +61,7 @@ describe("anti-blink loading UX", () => {
     expect(homePage).toContain("seasonName: profile.currentSeason.seasonName");
     expect(homePage).toContain("state={card.state}");
     expect(seasonPage).toContain("routeSeasonName");
-    expect(seasonPage).toContain("navigate(`/seasons/${seasonId}/season-vault-deck-builder`, {");
+    expect(seasonPage).toContain("navigate(`/seasons/${seasonId}/season-vault-deck-builder?open=${open}`, {");
     expect(scheduleViews).toContain("state={{ seasonName: season.name }}");
     expect(seasonVault).toContain("routeSeasonName");
   });

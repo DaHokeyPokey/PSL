@@ -11,9 +11,12 @@ export interface AuthSessionContextValue {
   setSession: (session: AuthSessionState) => void;
   // The Profile page hands over a saved profile, so the user menu shows a new picture at once.
   syncMenuProfile: (profile: MenuProfile) => void;
+  // Joining or leaving a season changes the top bar's Season link and the user menu's season entries.
+  refreshMenuProfile: () => void;
 }
 
 export const AuthSessionContext = createContext<AuthSessionContextValue>({
+  refreshMenuProfile: () => undefined,
   refreshSession: async () => ({ status: "loading" }),
   session: { status: "loading" },
   setSession: () => undefined,
@@ -26,8 +29,8 @@ export function useAuthSession(): AuthSessionState {
 
 export function useAuthSessionActions(): Pick<
   AuthSessionContextValue,
-  "refreshSession" | "setSession" | "syncMenuProfile"
+  "refreshMenuProfile" | "refreshSession" | "setSession" | "syncMenuProfile"
 > {
-  const { refreshSession, setSession, syncMenuProfile } = useContext(AuthSessionContext);
-  return { refreshSession, setSession, syncMenuProfile };
+  const { refreshMenuProfile, refreshSession, setSession, syncMenuProfile } = useContext(AuthSessionContext);
+  return { refreshMenuProfile, refreshSession, setSession, syncMenuProfile };
 }

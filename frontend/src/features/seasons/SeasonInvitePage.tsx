@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 import { acceptSeasonInvite, declineSeasonInvite } from "../../api/seasons";
+import { useAuthSessionActions } from "../../app/AuthSessionContext";
 import { ToastNotification } from "../../components/ToastNotification";
 import { safeSeasonError } from "./seasonErrors";
 
@@ -12,6 +13,7 @@ export function SeasonInvitePage() {
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
+  const { refreshMenuProfile } = useAuthSessionActions();
   const initialToken = useMemo(
     () =>
       new URLSearchParams(location.hash.slice(1)).get("token")?.trim() ??
@@ -41,6 +43,7 @@ export function SeasonInvitePage() {
     try {
       await acceptSeasonInvite(token);
       setActionState("accepted");
+      refreshMenuProfile();
     } catch (caught) {
       setError(safeSeasonError(caught, "We could not accept this invite."));
     } finally {

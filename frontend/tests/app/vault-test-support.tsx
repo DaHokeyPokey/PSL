@@ -860,7 +860,8 @@ export const AVATAR_AANG_CARD: TestCardTarget = {
 };
 
 export async function openPaneModule(user: ReturnType<typeof userEvent.setup>, pane: VaultPane, moduleName: VaultModule) {
-  const trigger = screen.queryByRole("button", { name: new RegExp(`open ${pane} ${moduleName}`, "i") });
+  // The season workspace names its decks module Season Decks.
+  const trigger = screen.queryByRole("button", { name: new RegExp(`open ${pane} (season )?${moduleName}`, "i") });
   if (trigger) {
     await user.click(trigger);
   }

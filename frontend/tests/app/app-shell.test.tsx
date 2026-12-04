@@ -618,7 +618,7 @@ describe("AppShell", () => {
     await user.click(userMenuButton);
     expect(screen.getByRole("menuitem", { name: "Home" })).toBeTruthy();
     expect(screen.queryByRole("menuitem", { name: "Profile" })).toBeNull();
-    expect(screen.getByRole("menuitem", { name: "Season / Playoffs" })).toBeTruthy();
+    expect(await screen.findByRole("menuitem", { name: "Season" })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "Vault / Deck Builder" })).toBeTruthy();
     expect(screen.queryByRole("menuitem", { name: "History" })).toBeNull();
     expect(screen.getByRole("menuitem", { name: "Logout" })).toBeTruthy();
@@ -1595,7 +1595,7 @@ describe("AppShell", () => {
     await waitFor(() => {
       expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/first.png");
     });
-    expect(screen.getByRole("menuitem", { name: "Season / Playoffs" })).toHaveProperty("disabled", true);
+    expect(screen.queryByRole("menuitem", { name: "Season" })).toBeNull();
 
     // The player accepts a season invite and changes their picture, then opens the menu again.
     menuSeason = { state: "current", season_id: "season-2", season_name: "Friday Sealed" };
@@ -1604,7 +1604,7 @@ describe("AppShell", () => {
     await user.click(userMenuButton);
 
     await waitFor(() => {
-      expect(screen.getByRole("menuitem", { name: "Season / Playoffs" })).toHaveProperty("disabled", false);
+      expect(screen.getByRole("menuitem", { name: "Season" })).toBeTruthy();
     });
     expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/second.png");
   });
@@ -1629,7 +1629,7 @@ describe("AppShell", () => {
     const userMenuButton = screen.getByRole("button", { name: "Open user menu" });
     await user.click(userMenuButton);
     await waitFor(() => {
-      expect(screen.getByRole("menuitem", { name: "Season / Playoffs" })).toHaveProperty("disabled", false);
+      expect(screen.getByRole("menuitem", { name: "Season" })).toBeTruthy();
     });
 
     // The next open's profile request fails.
@@ -1642,7 +1642,7 @@ describe("AppShell", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    expect(screen.getByRole("menuitem", { name: "Season / Playoffs" })).toHaveProperty("disabled", false);
+    expect(screen.getByRole("menuitem", { name: "Season" })).toBeTruthy();
     expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/first.png");
   });
 
@@ -1723,7 +1723,7 @@ describe("AppShell", () => {
     });
 
     expect(userMenuButton.querySelector("img")).toBeNull();
-    expect(screen.getByRole("menuitem", { name: "Season / Playoffs" })).toHaveProperty("disabled", true);
+    expect(screen.queryByRole("menuitem", { name: "Season" })).toBeNull();
   });
 
   it("shows the latest menu open's profile when an older open answers last", async () => {
@@ -1755,7 +1755,7 @@ describe("AppShell", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     await waitFor(() => {
-      expect(screen.getByRole("menuitem", { name: "Season / Playoffs" })).toHaveProperty("disabled", false);
+      expect(screen.getByRole("menuitem", { name: "Season" })).toBeTruthy();
     });
     await act(async () => {
       heldProfiles[0]!(
@@ -1767,7 +1767,7 @@ describe("AppShell", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    expect(screen.getByRole("menuitem", { name: "Season / Playoffs" })).toHaveProperty("disabled", false);
+    expect(screen.getByRole("menuitem", { name: "Season" })).toBeTruthy();
     expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/new.png");
   });
 
@@ -2229,5 +2229,348 @@ describe("AppShell", () => {
     });
 
     expect(await screen.findByRole("heading", { name: "planeswalker" })).toBeTruthy();
+  });
+});
+
+// The shell alone on any page, so the top bar and user menu are checked without that page's own requests.
+function renderShellAt(path: string, onPathChange: (path: string) => void = () => undefined) {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route element={<AppShell />}>
+          <Route element={<PathRecorder onPathChange={onPathChange} />} path="*" />
+        </Route>
+      </Routes>
+    </MemoryRouter>
+  );
+}
+
+const UPCOMING_SEASON = { state: "upcoming", season_id: "season-2", season_name: "Friday Sealed" };
+const NO_SEASON = { state: "none", season_id: null, season_name: null };
+
+// The profile names this season; its picture shows once the shell's own profile load lands.
+function mockShellSeason(currentSeason: Record<string, unknown>) {
+  const baseFetch = createProfileRouteFetch();
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input) === "/api/v1/profile/me" && (init?.method ?? "GET") === "GET"
+      ? profileResponse({ avatarUrl: "/avatars/player.png", currentSeason })
+      : baseFetch(input, init)
+  ) as unknown as typeof fetch;
+}
+
+async function waitForShellProfile() {
+  const userMenuButton = await screen.findByRole("button", { name: "Open user menu" });
+  await waitFor(() => {
+    expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/player.png");
+  });
+  return userMenuButton;
+}
+
+function menuLabels(): string[] {
+  return screen.getAllByRole("menuitem").map((item) => item.textContent ?? "");
+}
+
+function seasonDetailsEnvelope(): Record<string, unknown> {
+  return {
+    season: {
+      id: "season-1",
+      name: "Friday Sealed",
+      status: "draft",
+      selected_set: { id: "set-1", code: "fdn", name: "Foundations" },
+      selected_set_id: "set-1",
+      secondary_selected_set: null,
+      secondary_selected_set_id: null,
+      season_start_date: "2026-06-06",
+      week_start_day: "saturday",
+      business_timezone: "America/New_York",
+      season_end_date: "2026-08-29",
+      playoff_start_date: "2026-09-05",
+      playoff_end_date: "2026-09-12",
+      playoff_slots: 4,
+      participant_limit: 8,
+      deck_minimum_size: 40,
+      initial_pack_count: 6,
+      season_pack_count: 15,
+      secondary_season_pack_count: 0,
+      include_commissioner_as_member: true,
+      max_copies_per_card: null,
+      active_participant_count: 1,
+      pending_invite_count: 0,
+      current_user_role: "commissioner",
+      user_is_participant: true,
+      user_has_pending_invite: false,
+      lifecycle_phase: "draft",
+      can_publish: true,
+      publish_blockers: [],
+      can_archive: false,
+      auto_archive_due_at: null
+    }
+  };
+}
+
+describe("Season link and the user menu's season entries", () => {
+  it("shows Season between Profile and Vault / Deck Builder, linking to the current season", async () => {
+    mockShellSeason({ state: "current", season_id: "season-1", season_name: "League Season Alpha" });
+
+    renderShellAt("/profile");
+
+    const primaryNavigation = await screen.findByRole("navigation", { name: "Primary destinations" });
+    const seasonLink = await within(primaryNavigation).findByRole("link", { name: "Season: League Season Alpha" });
+    // The mobile menu is this same list, stacked by app.css, so the order holds there too.
+    expect(within(primaryNavigation).getAllByRole("link").map((link) => link.textContent)).toEqual([
+      "Home",
+      "Profile",
+      "Season",
+      "Vault / Deck Builder"
+    ]);
+    expect(seasonLink.getAttribute("href")).toBe("/seasons/season-1");
+    expect(seasonLink.getAttribute("title")).toBe("Season: League Season Alpha");
+    expect(seasonLink.getAttribute("aria-current")).toBeNull();
+  });
+
+  it("links the Season to an upcoming season", async () => {
+    mockShellSeason(UPCOMING_SEASON);
+
+    renderShellAt("/home");
+
+    const seasonLink = await screen.findByRole("link", { name: "Season: Friday Sealed" });
+    expect(seasonLink.getAttribute("href")).toBe("/seasons/season-2");
+  });
+
+  it.each([
+    ["/seasons/season-2", "page"],
+    ["/seasons/season-2/season-vault-deck-builder", "page"],
+    ["/seasons/season-2/matches/match-1", "page"],
+    ["/seasons/season-20", null],
+    ["/seasons/season-3", null],
+    ["/vault", null]
+  ])("highlights the Season link on %s: %s", async (path, ariaCurrent) => {
+    mockShellSeason(UPCOMING_SEASON);
+
+    renderShellAt(path);
+
+    const seasonLink = await screen.findByRole("link", { name: "Season: Friday Sealed" });
+    expect(seasonLink.getAttribute("aria-current")).toBe(ariaCurrent);
+  });
+
+  it.each([
+    // The current season's workspace belongs to the Season link alone.
+    ["/seasons/season-2/season-vault-deck-builder", "page", null],
+    ["/seasons/season-2/season-vault-deck-builder?open=decks", "page", null],
+    // Another season's workspace keeps today's rule.
+    ["/seasons/season-3/season-vault-deck-builder", null, "page"],
+    ["/vault", null, "page"]
+  ])("marks one top-bar link on %s: Season %s, Vault / Deck Builder %s", async (path, seasonCurrent, vaultCurrent) => {
+    mockShellSeason(UPCOMING_SEASON);
+
+    renderShellAt(path);
+
+    const seasonLink = await screen.findByRole("link", { name: "Season: Friday Sealed" });
+    expect(seasonLink.getAttribute("aria-current")).toBe(seasonCurrent);
+    expect(screen.getByRole("link", { name: "Go to Vault / Deck Builder" }).getAttribute("aria-current")).toBe(
+      vaultCurrent
+    );
+  });
+
+  it("shows no Season link and no season menu entries without a current or upcoming season", async () => {
+    mockShellSeason(NO_SEASON);
+    const user = userEvent.setup();
+
+    renderShellAt("/season-invites");
+    const userMenuButton = await waitForShellProfile();
+
+    expect(screen.queryByRole("link", { name: /Season/ })).toBeNull();
+    await user.click(userMenuButton);
+    expect(menuLabels()).toEqual(["Home", "Profile", "Vault / Deck Builder", "Logout"]);
+  });
+
+  it("lists the season entries on the first open, without waiting for the menu's profile load", async () => {
+    let holdProfiles = false;
+    const baseFetch = createProfileRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      holdProfiles && String(input) === "/api/v1/profile/me"
+        ? new Promise<Response>(() => undefined)
+        : baseFetch(input, init)
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderShellAt("/season-invites");
+    await screen.findByRole("link", { name: "Season: League Season Alpha" });
+    holdProfiles = true;
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+
+    expect(menuLabels()).toEqual([
+      "Home",
+      "Profile",
+      "Season",
+      "Season Pool",
+      "Season Decks",
+      "Vault / Deck Builder",
+      "Logout"
+    ]);
+    expect(screen.queryByRole("menuitem", { name: "Season / Playoffs" })).toBeNull();
+  });
+
+  it.each([
+    ["Season", "/seasons/season-2"],
+    ["Season Pool", "/seasons/season-2/season-vault-deck-builder?open=pool"],
+    ["Season Decks", "/seasons/season-2/season-vault-deck-builder?open=decks"]
+  ])("opens %s from the user menu at %s", async (label, path) => {
+    mockShellSeason(UPCOMING_SEASON);
+    const paths: string[] = [];
+    const user = userEvent.setup();
+
+    renderShellAt("/season-invites", (nextPath) => paths.push(nextPath));
+    await screen.findByRole("link", { name: "Season: Friday Sealed" });
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    await user.click(screen.getByRole("menuitem", { name: label }));
+
+    await waitFor(() => expect(paths.at(-1)).toBe(path));
+    // The season's name goes along, so the top bar names it before the page loads.
+    const mainNavigation = screen.getByRole("navigation", { name: "main navigation" });
+    expect(within(mainNavigation).getByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+  });
+
+  it.each([
+    ["/seasons/season-2", ["Home", "Profile", "Season Pool", "Season Decks", "Vault / Deck Builder", "Logout"]],
+    ["/seasons/season-2/season-vault-deck-builder", ["Home", "Profile", "Season", "Season Pool", "Season Decks", "Logout"]],
+    ["/seasons/season-2/season-vault-deck-builder?open=pool", ["Home", "Profile", "Season", "Season Decks", "Logout"]],
+    ["/seasons/season-2/season-vault-deck-builder?open=decks", ["Home", "Profile", "Season", "Season Pool", "Logout"]]
+  ])("hides each season entry on its own page: %s", async (path, labels) => {
+    mockShellSeason(UPCOMING_SEASON);
+    const user = userEvent.setup();
+
+    renderShellAt(path);
+    await screen.findByRole("link", { name: "Season: Friday Sealed" });
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+
+    expect(menuLabels()).toEqual(labels);
+  });
+
+  it("shows the Season link once the player accepts a season invite", async () => {
+    let currentSeason: Record<string, unknown> = NO_SEASON;
+    const baseFetch = createProfileRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse({ avatarUrl: "/avatars/player.png", currentSeason });
+      }
+      if (url === "/api/v1/seasons/invites/accept" && method === "POST") {
+        currentSeason = UPCOMING_SEASON;
+        return jsonResponse(inviteEnvelope("accepted"));
+      }
+      return baseFetch(input, init);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter initialEntries={["/season-invites#token=invite-token"]}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+    await waitForShellProfile();
+    expect(screen.queryByRole("link", { name: /Season/ })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "Accept invite" }));
+
+    expect(await screen.findByRole("link", { name: "Season: Friday Sealed" })).toBeTruthy();
+  });
+
+  it("shows the Season link once the player accepts an invite from their notifications", async () => {
+    let currentSeason: Record<string, unknown> = NO_SEASON;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse({ avatarUrl: "/avatars/player.png", currentSeason });
+      }
+      if (url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" && method === "GET") {
+        return jsonResponse({
+          items: [seasonInviteNotificationResponse()],
+          pagination: { limit: 25, offset: 0, has_more: false }
+        });
+      }
+      if (url === "/api/v1/seasons/notifications/notification-1/read" && method === "POST") {
+        return jsonResponse({ notification: seasonInviteNotificationResponse("read") });
+      }
+      if (url === "/api/v1/seasons/invites/invite-1/accept" && method === "POST") {
+        currentSeason = UPCOMING_SEASON;
+        return jsonResponse(inviteEnvelope("accepted"));
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await waitForShellProfile();
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await user.click(await screen.findByRole("button", { name: /Friday Sealed – Invite/ }));
+    await user.click(await screen.findByRole("button", { name: "Accept invite" }));
+
+    expect(await screen.findByRole("link", { name: "Season: Friday Sealed" })).toBeTruthy();
+  });
+
+  it("drops the Season link once the player removes themselves from the season", async () => {
+    let currentSeason: Record<string, unknown> = {
+      state: "upcoming",
+      season_id: "season-1",
+      season_name: "Friday Sealed"
+    };
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse({ avatarUrl: "/avatars/player.png", currentSeason });
+      }
+      if (url === "/api/v1/seasons/season-1" && method === "GET") {
+        return jsonResponse(seasonDetailsEnvelope());
+      }
+      if (url.startsWith("/api/v1/seasons/season-1/participants") && method === "GET") {
+        return jsonResponse({
+          items: [
+            {
+              id: "participant-1",
+              user: { id: "user-1", username: "planeswalker", display_name: "Planeswalker" },
+              role: "commissioner",
+              status: "active",
+              joined_via: "commissioner_action",
+              joined_at: "2026-05-25T12:00:00Z",
+              removed_at: null,
+              available_actions: ["remove"]
+            }
+          ],
+          pending_invites: [],
+          capabilities: { can_invite_users: true, can_remove_participants: true },
+          pagination: { limit: 50, offset: 0, has_more: false }
+        });
+      }
+      if (url === "/api/v1/seasons/season-1/participants/user-1" && method === "DELETE") {
+        currentSeason = NO_SEASON;
+        return new Response(null, { status: 204 });
+      }
+      // The page's other panels do not matter here.
+      return jsonResponse({ error: { code: "not_found", message: "Not Found" } }, { status: 404 });
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter initialEntries={["/seasons/season-1/details"]}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+    expect(await screen.findByRole("link", { name: "Season: Friday Sealed" })).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: "Remove Planeswalker" }));
+
+    expect(await screen.findByText("Participant removed.")).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.queryByRole("link", { name: "Season: Friday Sealed" })).toBeNull();
+    });
   });
 });
