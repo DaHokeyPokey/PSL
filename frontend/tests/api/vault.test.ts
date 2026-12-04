@@ -158,21 +158,43 @@ describe("card pool API", () => {
     expect(pool.items[0]?.includedBasicLand).toBe(false);
   });
 
-  it("loads every readable pool's rarity counts in one season request", async () => {
+  it("loads every readable pool's rarity counts and packs as of a week in one season request", async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({
-        players: [{ user_id: "user-1", common: 3, uncommon: 2, rare: 1, mythic: 1, total: 8 }]
+        players: [
+          {
+            user_id: "user-1",
+            common: 3,
+            uncommon: 2,
+            rare: 1,
+            mythic: 1,
+            total: 8,
+            packs_earned: 9,
+            season_pack_count: 16
+          }
+        ]
       })
     );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-    const breakdown = await loadCardPoolBreakdown("season-1");
+    const breakdown = await loadCardPoolBreakdown("season-1", 2);
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/v1/seasons/season-1/card-pool/breakdown",
+      "/api/v1/seasons/season-1/card-pool/breakdown?week=2",
       expect.objectContaining({ credentials: "include" })
     );
-    expect(breakdown).toEqual([{ userId: "user-1", common: 3, uncommon: 2, rare: 1, mythic: 1, total: 8 }]);
+    expect(breakdown).toEqual([
+      {
+        userId: "user-1",
+        common: 3,
+        uncommon: 2,
+        rare: 1,
+        mythic: 1,
+        total: 8,
+        packsEarned: 9,
+        seasonPackCount: 16
+      }
+    ]);
   });
 
   it("marks the season basic lands every pool includes", async () => {

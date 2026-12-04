@@ -4500,6 +4500,94 @@ def test_overlapping_weekly_intakes_for_one_player_cannot_share_one_allowance_in
 
 
 @pytest.mark.usefixtures("postgres_engine")
+def test_card_pool_breakdown_counts_each_pool_as_of_a_week_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # The Season page Card Pool table's week and packs (#499) on PostgreSQL.
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def breakdown() -> tuple[int, dict[int | None, Any]]:
+        world = await _seed_sandbox_week(sessionmaker)
+        card_set = ScryfallSet(
+            id=uuid4(),
+            scryfall_id=uuid4(),
+            code=f"b{uuid4().hex[:8]}",
+            name="Card Pool Week Set",
+            set_type="expansion",
+            is_allowed_for_beta=True,
+        )
+        rare, common = (
+            CardPrinting(
+                id=uuid4(),
+                scryfall_id=uuid4(),
+                set_id=card_set.id,
+                name=f"Week Card {rarity}",
+                search_name=f"week card {rarity}",
+                collector_number=str(number),
+                rarity=rarity,
+                type_line="Creature",
+                finishes=["nonfoil"],
+                color_identity=[],
+                is_allowed_for_beta=True,
+            )
+            for number, rarity in enumerate(("rare", "Common"))
+        )
+
+        def intake(week_number: int, card: CardPrinting, delta: int) -> Any:
+            return SeasonCardPoolWeeklyIntakeEntry(
+                season_id=world.season_id,
+                user_id=world.one_id,
+                week_number=week_number,
+                card_printing_id=card.id,
+                finish=CardFinish.NONFOIL,
+                quantity_delta=delta,
+                entry_type="player_add",
+                created_by_user_id=world.one_id,
+            )
+
+        async with sessionmaker.begin() as session:
+            session.add(card_set)
+            await session.flush()
+            season = await session.get(Season, world.season_id)
+            assert season is not None
+            season.selected_set_id = card_set.id
+            initial_pack_count = season.initial_pack_count
+            session.add_all([rare, common])
+            await session.flush()
+            # Pre-Week 1 and Week 2 add rares; Week 1 adds a common that Week 2 takes out again.
+            session.add_all(
+                [
+                    _pool_entry(world.season_id, world.one_id, rare.id, CardFinish.NONFOIL, 3),
+                    intake(1, rare, 2),
+                    intake(2, common, 1),
+                    intake(3, rare, 1),
+                    intake(3, common, -1),
+                ]
+            )
+        rows: dict[int | None, Any] = {}
+        async with sessionmaker() as session:
+            for week in (1, None):
+                for row in await vault_services.list_card_pool_breakdown(
+                    session,
+                    season_id=world.season_id,
+                    actor_user_id=world.one_id,
+                    week=week,
+                    # Four weeks in, Week 1 is before the current week, so it is as of Week 1.
+                    now=world.now + timedelta(days=28),
+                ):
+                    if row.user_id == world.one_id:
+                        rows[week] = row
+        return initial_pack_count, rows
+
+    initial_pack_count, rows = integration_loop.run_until_complete(breakdown())
+
+    assert [(rows[1].common, rows[1].rare, rows[1].total)] == [(1, 2, 3)]
+    assert [(rows[None].common, rows[None].rare, rows[None].total)] == [(0, 3, 3)]
+    # No final result yet: only the initial packs.
+    assert {rows[1].packs_earned, rows[None].packs_earned} == {initial_pack_count}
+
+
+@pytest.mark.usefixtures("postgres_engine")
 def test_a_sandbox_season_plays_from_publish_to_archive_in_postgres(
     integration_loop: asyncio.AbstractEventLoop,
 ) -> None:

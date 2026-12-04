@@ -350,6 +350,13 @@ class CardPoolBreakdownPlayerResponse(BaseModel):
     rare: int
     mythic: int
     total: int
+    packs_earned: int = Field(
+        description=(
+            "Packs earned through the week: the initial packs, each final result's packs and a "
+            "pack per bye, as the Weekly Add allows them, up to the season's packs."
+        )
+    )
+    season_pack_count: int
 
 
 class CardPoolBreakdownEnvelope(BaseModel):

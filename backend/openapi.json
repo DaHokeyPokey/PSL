@@ -920,8 +920,17 @@
             "title": "Mythic",
             "type": "integer"
           },
+          "packs_earned": {
+            "description": "Packs earned through the week: the initial packs, each final result's packs and a pack per bye, as the Weekly Add allows them, up to the season's packs.",
+            "title": "Packs Earned",
+            "type": "integer"
+          },
           "rare": {
             "title": "Rare",
+            "type": "integer"
+          },
+          "season_pack_count": {
+            "title": "Season Pack Count",
             "type": "integer"
           },
           "total": {
@@ -944,7 +953,9 @@
           "uncommon",
           "rare",
           "mythic",
-          "total"
+          "total",
+          "packs_earned",
+          "season_pack_count"
         ],
         "title": "CardPoolBreakdownPlayerResponse",
         "type": "object"
@@ -18395,6 +18406,24 @@
               "format": "uuid",
               "title": "Season Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "week",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 1000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Week"
             }
           }
         ],

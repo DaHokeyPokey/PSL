@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter, defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from typing import Any, Literal, Protocol, cast
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, func, or_, select, text
+from sqlalchemy import Select, delete, func, or_, select, text
 
 from app.core.security import utc_now
 from app.modules.audit.models import AuditOutcome
@@ -39,7 +40,9 @@ from app.modules.seasons.shared import (
     PACK_SIZE,
     _business_today,
     _catch_up_current_week,
+    _weekly_add_current_week,
     season_pool_row_conditions,
+    season_set_ids,
 )
 from app.modules.users.models import User
 from app.modules.vault.models import (
@@ -93,6 +96,8 @@ class CardPoolBreakdownRow:
     rare: int
     mythic: int
     total: int
+    packs_earned: int
+    season_pack_count: int
 
 
 @dataclass(frozen=True)
@@ -612,20 +617,22 @@ async def weekly_adds_opened_by_result(
     return opened
 
 
-async def _load_post_match_allowance_cards(
-    db: CardPoolDbSession,
-    *,
+def _result_packs(winner_user_id: uuid.UUID | None, owner_user_id: uuid.UUID) -> int:
+    """A final result's packs: one for the winner, two for the loser."""
+    return 1 if winner_user_id == owner_user_id else 2
+
+
+def _final_regular_results(
     season_id: uuid.UUID,
-    owner_user_id: uuid.UUID,
-    week_number: int,
-) -> int:
-    if week_number == 1:
-        return 0
-    result = await db.execute(
+) -> Select[tuple[uuid.UUID | None, uuid.UUID | None, uuid.UUID | None, int]]:
+    """The final (confirmed or forfeit) results of the published regular season, each with its
+    winner, players and round: the results that earn packs."""
+    return (
         select(
             SeasonMatchResult.winner_user_id,
             SeasonMatch.player_one_user_id,
             SeasonMatch.player_two_user_id,
+            SeasonScheduleRound.round_number,
         )
         .join(SeasonMatch, SeasonMatchResult.match_id == SeasonMatch.id)
         .join(SeasonScheduleRound, SeasonMatch.round_id == SeasonScheduleRound.id)
@@ -637,10 +644,74 @@ async def _load_post_match_allowance_cards(
             SeasonMatchResult.schedule_id == SeasonSchedule.id,
             SeasonMatch.schedule_id == SeasonSchedule.id,
             SeasonMatchResult.season_id == season_id,
-            SeasonScheduleRound.round_number == week_number - 1,
             SeasonMatchResult.status.in_(
                 (SeasonMatchResultStatus.CONFIRMED, SeasonMatchResultStatus.FORFEIT)
             ),
+        )
+    )
+
+
+def _regular_byes(season_id: uuid.UUID) -> Select[tuple[uuid.UUID | None, int]]:
+    """The published regular season's byes that are not cancelled, each with its player and
+    round: the byes that earn a pack. A playoff bye earns none."""
+    return (
+        select(SeasonMatch.bye_user_id, SeasonScheduleRound.round_number)
+        .join(SeasonScheduleRound, SeasonMatch.round_id == SeasonScheduleRound.id)
+        .join(SeasonSchedule, SeasonScheduleRound.schedule_id == SeasonSchedule.id)
+        .where(
+            SeasonSchedule.season_id == season_id,
+            SeasonSchedule.kind == SeasonScheduleKind.REGULAR_SEASON,
+            SeasonSchedule.status == SeasonScheduleStatus.PUBLISHED,
+            SeasonMatch.schedule_id == SeasonSchedule.id,
+            SeasonMatch.is_bye.is_(True),
+            SeasonMatch.status != SeasonMatchStatus.CANCELLED,
+        )
+    )
+
+
+async def load_packs_earned(
+    db: CardPoolDbSession,
+    *,
+    season: Season,
+    owner_user_ids: Collection[uuid.UUID],
+    through_round: int | None = None,
+) -> dict[uuid.UUID, int]:
+    """Each player's packs earned through a round (every round without one): the initial packs,
+    a final result's packs and a pack per bye, as the Weekly Add allows them, up to the season's
+    packs (#499)."""
+    earned = dict.fromkeys(owner_user_ids, season.initial_pack_count)
+    results = _final_regular_results(season.id).where(
+        or_(
+            SeasonMatch.player_one_user_id.in_(owner_user_ids),
+            SeasonMatch.player_two_user_id.in_(owner_user_ids),
+        )
+    )
+    byes = _regular_byes(season.id).where(SeasonMatch.bye_user_id.in_(owner_user_ids))
+    if through_round is not None:
+        results = results.where(SeasonScheduleRound.round_number <= through_round)
+        byes = byes.where(SeasonScheduleRound.round_number <= through_round)
+    for winner_user_id, *players, _round_number in (await db.execute(results)).all():
+        for player in players:
+            if player in earned:
+                earned[player] += _result_packs(winner_user_id, player)
+    for bye_user_id, _round_number in (await db.execute(byes)).all():
+        if bye_user_id in earned:
+            earned[bye_user_id] += 1
+    return {owner: min(packs, season.season_pack_count) for owner, packs in earned.items()}
+
+
+async def _load_post_match_allowance_cards(
+    db: CardPoolDbSession,
+    *,
+    season_id: uuid.UUID,
+    owner_user_id: uuid.UUID,
+    week_number: int,
+) -> int:
+    if week_number == 1:
+        return 0
+    result = await db.execute(
+        _final_regular_results(season_id).where(
+            SeasonScheduleRound.round_number == week_number - 1,
             or_(
                 SeasonMatch.player_one_user_id == owner_user_id,
                 SeasonMatch.player_two_user_id == owner_user_id,
@@ -650,8 +721,7 @@ async def _load_post_match_allowance_cards(
     rows = result.all()
     if not rows:
         return 0
-    winner_user_id = rows[0][0]
-    return _PACK_SIZE if winner_user_id == owner_user_id else _PACK_SIZE * 2
+    return _result_packs(rows[0][0], owner_user_id) * _PACK_SIZE
 
 
 async def _has_regular_season_bye(
@@ -662,18 +732,10 @@ async def _has_regular_season_bye(
     round_number: int,
 ) -> bool:
     result = await db.execute(
-        select(SeasonMatch.id)
-        .join(SeasonScheduleRound, SeasonMatch.round_id == SeasonScheduleRound.id)
-        .join(SeasonSchedule, SeasonScheduleRound.schedule_id == SeasonSchedule.id)
+        _regular_byes(season_id)
         .where(
-            SeasonSchedule.season_id == season_id,
-            SeasonSchedule.kind == SeasonScheduleKind.REGULAR_SEASON,
-            SeasonSchedule.status == SeasonScheduleStatus.PUBLISHED,
-            SeasonMatch.schedule_id == SeasonSchedule.id,
             SeasonScheduleRound.round_number == round_number,
-            SeasonMatch.is_bye.is_(True),
             SeasonMatch.bye_user_id == owner_user_id,
-            SeasonMatch.status != SeasonMatchStatus.CANCELLED,
         )
         .limit(1)
     )
@@ -2158,8 +2220,12 @@ async def list_card_pool_breakdown(
     season_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...] = (),
+    week: int | None = None,
+    now: datetime | None = None,
 ) -> list[CardPoolBreakdownRow]:
-    """Each pool's rarity counts, for exactly the owners list_card_pool lets the actor read."""
+    """Each pool's rarity counts and packs earned, for exactly the owners list_card_pool lets
+    the actor read: as of Week `week` (a round number) before the current week, or today from
+    it on and without one (#499)."""
     season = await _load_season(db, season_id=season_id)
     if season is None:
         raise CardPoolNotFoundError()
@@ -2178,20 +2244,65 @@ async def list_card_pool_breakdown(
     owner_ids = owner_result.scalars().all()
     rarity = func.lower(CardPrinting.rarity)
     # The stored rows list_card_pool reads; the included basic lands are never counted (#333).
-    count_rows = await db.execute(
-        select(SeasonCardPoolEntry.user_id, rarity, func.sum(SeasonCardPoolEntry.quantity))
+    pool_rows = await db.execute(
+        select(
+            SeasonCardPoolEntry.user_id,
+            SeasonCardPoolEntry.card_printing_id,
+            rarity,
+            func.sum(SeasonCardPoolEntry.quantity),
+        )
         .join(CardPrinting, SeasonCardPoolEntry.card_printing_id == CardPrinting.id)
         .where(
             *season_pool_row_conditions(season.id),
             SeasonCardPoolEntry.user_id.in_(owner_ids),
         )
-        .group_by(SeasonCardPoolEntry.user_id, rarity)
+        .group_by(SeasonCardPoolEntry.user_id, SeasonCardPoolEntry.card_printing_id, rarity)
     )
+    quantities: Counter[tuple[uuid.UUID, uuid.UUID]] = Counter()
+    rarities: dict[uuid.UUID, str | None] = {}
+    for owner_id, printing_id, printing_rarity, quantity in pool_rows.all():
+        quantities[owner_id, printing_id] += quantity
+        rarities[printing_id] = printing_rarity
+    # From the Weekly Add's current week (stored week W is Week W - 1, #451) on, today's pool,
+    # with any early bye-week adds (AID-391). The season detail sends the same week.
+    if week is not None and week < _weekly_add_current_week(season, _business_today(now)) - 1:
+        # Week N's Weekly Add is stored week N + 1: take back every later week's changes,
+        # by printing, as a finish change keeps a printing's total. A commissioner's direct
+        # edit records no week, so it stays in every week.
+        later_rows = await db.execute(
+            select(
+                SeasonCardPoolWeeklyIntakeEntry.user_id,
+                SeasonCardPoolWeeklyIntakeEntry.card_printing_id,
+                rarity,
+                func.sum(SeasonCardPoolWeeklyIntakeEntry.quantity_delta),
+            )
+            .join(CardPrinting, SeasonCardPoolWeeklyIntakeEntry.card_printing_id == CardPrinting.id)
+            .where(
+                SeasonCardPoolWeeklyIntakeEntry.season_id == season.id,
+                SeasonCardPoolWeeklyIntakeEntry.user_id.in_(owner_ids),
+                SeasonCardPoolWeeklyIntakeEntry.week_number > week + 1,
+                CardPrinting.set_id.in_(season_set_ids(season.id)),
+            )
+            .group_by(
+                SeasonCardPoolWeeklyIntakeEntry.user_id,
+                SeasonCardPoolWeeklyIntakeEntry.card_printing_id,
+                rarity,
+            )
+        )
+        for owner_id, printing_id, printing_rarity, quantity_delta in later_rows.all():
+            quantities[owner_id, printing_id] -= quantity_delta
+            rarities[printing_id] = printing_rarity
     counts: dict[uuid.UUID, Counter[str]] = {owner_id: Counter() for owner_id in owner_ids}
-    for owner_id, owner_rarity, quantity in count_rows.all():
+    for (owner_id, printing_id), quantity in quantities.items():
+        # A later commissioner edit can leave a printing below what its later weeks added.
+        if quantity <= 0:
+            continue
         counts[owner_id]["total"] += quantity
-        if column := _BREAKDOWN_RARITIES.get(owner_rarity or ""):
+        if column := _BREAKDOWN_RARITIES.get(rarities[printing_id] or ""):
             counts[owner_id][column] += quantity
+    packs_earned = await load_packs_earned(
+        db, season=season, owner_user_ids=owner_ids, through_round=week
+    )
     return [
         CardPoolBreakdownRow(
             user_id=owner_id,
@@ -2200,6 +2311,8 @@ async def list_card_pool_breakdown(
             rare=owner_counts["rare"],
             mythic=owner_counts["mythic"],
             total=owner_counts["total"],
+            packs_earned=packs_earned[owner_id],
+            season_pack_count=season.season_pack_count,
         )
         for owner_id, owner_counts in counts.items()
     ]
@@ -2252,6 +2365,7 @@ __all__ = [
     "get_weekly_intake_allowance",
     "list_card_pool",
     "list_card_pool_breakdown",
+    "load_packs_earned",
     "load_season_card_allowance",
     "load_season_pool_card_names",
     "record_commissioner_weekly_adjustment",
