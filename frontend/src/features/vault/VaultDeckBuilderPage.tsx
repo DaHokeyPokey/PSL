@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useContext, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 
 import { searchCards, type CardSearchOrder } from "../../api/cards";
 import {
@@ -19,6 +19,7 @@ import {
 } from "../../api/decks";
 import { loadProfileVault, type ProfileVaultDetail } from "../../api/profile";
 import { changeCardPoolFinish, loadCompleteCardPool, type CardFinish, type CardPoolEntry } from "../../api/vault";
+import { SeasonWorkspaceModulesContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { ChevronLeft, ChevronRight, Save } from "lucide-react";
 import { appendCardsToDraft, buildDeckDraftSummary, saveDeckCardsFromDraft } from "../decks/deckDrafts";
@@ -131,6 +132,7 @@ export function VaultDeckBuilderPage({
   workspaceMode = "profile"
 }: VaultDeckBuilderPageProps) {
   const session = useAuthSession();
+  const reportSeasonWorkspaceModules = useContext(SeasonWorkspaceModulesContext);
   const currentUserId = session.status === "authenticated" ? session.user.id : null;
   const isSeasonWorkspace = workspaceMode === "season";
   const sourceLabel = isSeasonWorkspace ? "Season Pool" : "Vault";
@@ -649,6 +651,20 @@ export function VaultDeckBuilderPage({
   // Runs when a link asks for a module, not on every pane change.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openModule]);
+
+  // The user menu hides Season Pool and Season Decks while their module is open here, in either pane.
+  useEffect(() => {
+    if (!isSeasonWorkspace || !seasonId) {
+      return;
+    }
+    const openModules = [leftPaneModule, rightPaneModule];
+    reportSeasonWorkspaceModules({
+      decks: openModules.includes("Deck"),
+      pool: openModules.includes("Vault"),
+      seasonId
+    });
+    return () => reportSeasonWorkspaceModules(null);
+  }, [isSeasonWorkspace, leftPaneModule, reportSeasonWorkspaceModules, rightPaneModule, seasonId]);
 
   function openDeck(deckId: string) {
     setActiveDeckId(deckId);

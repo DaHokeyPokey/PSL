@@ -401,8 +401,10 @@ export function SeasonVaultDeckBuilderPage() {
           }}
         />
       ) : null}
+      {/* Keyed by season: another season's workspace starts fresh, without this season's pool, decks or loads. */}
       <VaultDeckBuilderPage
         changedDeckIds={changedDeckIds}
+        key={seasonId}
         openModule={openModule}
         poolReloadKey={poolReloadKey}
         seasonId={seasonId}

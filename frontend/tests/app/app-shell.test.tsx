@@ -2434,8 +2434,9 @@ describe("Season link and the user menu's season entries", () => {
   it.each([
     ["/seasons/season-2", ["Home", "Profile", "Season Pool", "Season Decks", "Vault / Deck Builder", "Logout"]],
     ["/seasons/season-2/season-vault-deck-builder", ["Home", "Profile", "Season", "Season Pool", "Season Decks", "Logout"]],
-    ["/seasons/season-2/season-vault-deck-builder?open=pool", ["Home", "Profile", "Season", "Season Decks", "Logout"]],
-    ["/seasons/season-2/season-vault-deck-builder?open=decks", ["Home", "Profile", "Season", "Season Pool", "Logout"]]
+    // The address alone hides neither module entry: the workspace's open panes do (season-routes tests).
+    ["/seasons/season-2/season-vault-deck-builder?open=pool", ["Home", "Profile", "Season", "Season Pool", "Season Decks", "Logout"]],
+    ["/seasons/season-2/season-vault-deck-builder?open=decks", ["Home", "Profile", "Season", "Season Pool", "Season Decks", "Logout"]]
   ])("hides each season entry on its own page: %s", async (path, labels) => {
     mockShellSeason(UPCOMING_SEASON);
     const user = userEvent.setup();

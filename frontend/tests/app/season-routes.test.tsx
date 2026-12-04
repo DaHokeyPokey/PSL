@@ -1946,6 +1946,136 @@ describe("season routes", () => {
     expect(within(leftPane).queryByRole("region", { name: "Season Pool" })).toBeNull();
   });
 
+  // Opens the user menu and waits for its season entries, which follow the menu's own profile load here.
+  async function openSeasonMenu(user: ReturnType<typeof userEvent.setup>): Promise<string[]> {
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    await screen.findByRole("menuitem", { name: "Season" });
+    const labels = screen.getAllByRole("menuitem").map((item) => item.textContent ?? "");
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    return labels;
+  }
+
+  it("hides the menu's season module entries by the panes the player has open, not by ?open", async () => {
+    const user = userEvent.setup();
+    globalThis.fetch = seasonWorkspaceFetch("active") as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/season-vault-deck-builder?open=pool");
+    const leftPane = await screen.findByRole("region", { name: "Left pane" });
+    await within(leftPane).findByRole("region", { name: "Season Pool" });
+    expect(await openSeasonMenu(user)).toEqual(["Home", "Profile", "Season", "Season Decks", "Logout"]);
+
+    // The player switches the pane to Season Decks by hand; ?open=pool stays in the address.
+    await user.click(within(leftPane).getByRole("button", { name: "Season Decks" }));
+    await within(leftPane).findByRole("region", { name: "Decks" });
+    expect(await openSeasonMenu(user)).toEqual(["Home", "Profile", "Season", "Season Pool", "Logout"]);
+
+    // Then closes the pane.
+    await user.click(within(leftPane).getByRole("button", { name: "Left home" }));
+    await within(leftPane).findByRole("button", { name: "Open left Season Pool" });
+    expect(await openSeasonMenu(user)).toEqual(["Home", "Profile", "Season", "Season Pool", "Season Decks", "Logout"]);
+  });
+
+  it("hides the Season Pool entry when the player opens the pool by hand", async () => {
+    const user = userEvent.setup();
+    globalThis.fetch = seasonWorkspaceFetch("active") as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/season-vault-deck-builder");
+    await user.click(await screen.findByRole("button", { name: "Open left Season Pool" }));
+    await screen.findByRole("region", { name: "Season Pool" });
+
+    expect(await openSeasonMenu(user)).toEqual(["Home", "Profile", "Season", "Season Decks", "Logout"]);
+  });
+
+  it("hides the Season Pool entry for an equivalent ?open query", async () => {
+    const user = userEvent.setup();
+    globalThis.fetch = seasonWorkspaceFetch("active") as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/season-vault-deck-builder?open=pool&from=bookmark");
+    await screen.findByRole("region", { name: "Season Pool" });
+
+    expect(await openSeasonMenu(user)).toEqual(["Home", "Profile", "Season", "Season Decks", "Logout"]);
+  });
+
+  it("hides both module entries while both modules are open", async () => {
+    const user = userEvent.setup();
+    globalThis.fetch = seasonWorkspaceFetch("active") as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/season-vault-deck-builder?open=pool");
+    await screen.findByRole("region", { name: "Season Pool" });
+    await user.click(screen.getByRole("button", { name: "Open right Season Decks" }));
+    await screen.findByRole("region", { name: "Decks" });
+
+    expect(await openSeasonMenu(user)).toEqual(["Home", "Profile", "Season", "Logout"]);
+  });
+
+  // The same fixture for season-2, with its own card or deck name, so one season's data can't pass for the other's.
+  function forSeasonTwo(envelope: unknown, name: string, seasonTwoName: string): unknown {
+    return JSON.parse(JSON.stringify(envelope).replaceAll("season-1", "season-2").replaceAll(name, seasonTwoName));
+  }
+
+  it("drops one season's pool and decks when the user menu opens another season's workspace", async () => {
+    let answerSeasonOneDecks: (response: Response) => void = () => undefined;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/v1/auth/me") {
+        return verifiedUserResponse();
+      }
+      // The player's current season, which the menu's Season Decks opens, is season-2.
+      if (url === "/api/v1/profile/me") {
+        return menuProfileResponse("season-2");
+      }
+      if (url === "/api/v1/seasons/season-1") {
+        return jsonResponse(seasonEnvelope("member", "scheduled"));
+      }
+      if (url === "/api/v1/seasons/season-2") {
+        return jsonResponse(forSeasonTwo(seasonEnvelope("member", "scheduled"), "Friday Sealed", "Saturday Sealed"));
+      }
+      if (url.includes("/card-pool/weekly-submission")) {
+        return jsonResponse(weeklySubmissionEnvelope(false));
+      }
+      if (url.startsWith("/api/v1/seasons/season-1/card-pools/user-1")) {
+        return jsonResponse(cardPoolEnvelope());
+      }
+      if (url.startsWith("/api/v1/seasons/season-2/card-pools/user-1")) {
+        return jsonResponse(forSeasonTwo(cardPoolEnvelope(), "Helpful Hunter", "Grizzly Bears"));
+      }
+      // Season-1's deck list answers only after the player has moved on to season-2.
+      if (url.startsWith("/api/v1/seasons/season-1/decks")) {
+        return new Promise<Response>((resolve) => {
+          answerSeasonOneDecks = resolve;
+        });
+      }
+      if (url.startsWith("/api/v1/seasons/season-2/decks")) {
+        return jsonResponse(forSeasonTwo(seasonDecksEnvelope(), "Week One Tempo", "Season Two Midrange"));
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const requested = (prefix: string) => fetchMock.mock.calls.some(([url]) => String(url).startsWith(prefix));
+
+    renderAt("/seasons/season-1/season-vault-deck-builder?open=decks");
+    await waitFor(() => expect(requested("/api/v1/seasons/season-1/decks")).toBe(true));
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Season Decks" }));
+
+    const leftPane = await screen.findByRole("region", { name: "Left pane" });
+    expect(await within(leftPane).findByRole("button", { name: /^Season Two Midrange.*cards/ })).toBeTruthy();
+    expect(requested("/api/v1/seasons/season-2/decks")).toBe(true);
+    expect(requested("/api/v1/seasons/season-2/card-pools/user-1")).toBe(true);
+    await act(async () => {
+      answerSeasonOneDecks(jsonResponse(seasonDecksEnvelope()));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByText("Week One Tempo")).toBeNull();
+    expect(within(leftPane).getByRole("button", { name: /^Season Two Midrange.*cards/ })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Open right Season Pool" }));
+    const poolPanel = await screen.findByRole("region", { name: "Season Pool" });
+    expect(await within(poolPanel).findByRole("article", { name: "Grizzly Bears" })).toBeTruthy();
+    expect(within(poolPanel).queryByRole("article", { name: "Helpful Hunter" })).toBeNull();
+  });
+
   it("renders the dedicated playoff review route for commissioners with approval copy", async () => {
     const fetchMock = vi
       .fn()

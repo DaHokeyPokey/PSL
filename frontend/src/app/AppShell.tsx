@@ -25,6 +25,12 @@ type NavbarPageConfig = {
 
 export const NavbarTitleContext = createContext<(title: string | null) => void>(() => undefined);
 
+// Which modules a season workspace has open, in either pane; the user menu hides their entries.
+export type SeasonWorkspaceModules = { decks: boolean; pool: boolean; seasonId: string };
+export const SeasonWorkspaceModulesContext = createContext<(modules: SeasonWorkspaceModules | null) => void>(
+  () => undefined
+);
+
 export function AppShell() {
   const [session, setSessionState] = useState<AuthSessionState>({ status: "loading" });
   const [isLoggingOut, setIsLoggingOut] = useState(false);
@@ -35,6 +41,7 @@ export function AppShell() {
     title: string;
   } | null>(null);
   const [sandboxStatus, setSandboxStatus] = useState<SandboxStatus | null>(null);
+  const [workspaceModules, setWorkspaceModules] = useState<SeasonWorkspaceModules | null>(null);
   const location = useLocation();
   const navigate = useNavigate();
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
@@ -257,8 +264,12 @@ export function AppShell() {
   const menuItems =
     session.status === "authenticated"
       ? buildUserMenuItems({
-          currentLocation: `${location.pathname}${location.search}`,
           currentPath: location.pathname,
+          // Only the current season's workspace hides that season's module entries.
+          openModules:
+            workspaceModules && workspaceModules.seasonId === menuProfile?.currentSeason.seasonId
+              ? workspaceModules
+              : null,
           seasonPath,
           seasonState
         })
@@ -392,9 +403,11 @@ export function AppShell() {
         <main className={mainClassName}>
           <div className="container">
             <NavbarTitleContext.Provider value={setNavbarTitle}>
-              <Suspense fallback={<RouteLoadingState />}>
-                <Outlet />
-              </Suspense>
+              <SeasonWorkspaceModulesContext.Provider value={setWorkspaceModules}>
+                <Suspense fallback={<RouteLoadingState />}>
+                  <Outlet />
+                </Suspense>
+              </SeasonWorkspaceModulesContext.Provider>
             </NavbarTitleContext.Provider>
           </div>
         </main>
@@ -551,13 +564,13 @@ function currentSeasonState(currentSeason: ProfileCurrentSeason): { seasonName: 
 }
 
 function buildUserMenuItems({
-  currentLocation,
   currentPath,
+  openModules,
   seasonPath,
   seasonState
 }: {
-  currentLocation: string;
   currentPath: string;
+  openModules: SeasonWorkspaceModules | null;
   seasonPath: string | null;
   seasonState?: { seasonName: string | null };
 }) {
@@ -575,15 +588,18 @@ function buildUserMenuItems({
     ...(seasonPath
       ? [
           currentSection === "season" ? null : { label: "Season", path: seasonPath, state: seasonState },
-          { label: "Season Pool", path: `${seasonPath}/season-vault-deck-builder?open=pool`, state: seasonState },
-          { label: "Season Decks", path: `${seasonPath}/season-vault-deck-builder?open=decks`, state: seasonState }
+          openModules?.pool
+            ? null
+            : { label: "Season Pool", path: `${seasonPath}/season-vault-deck-builder?open=pool`, state: seasonState },
+          openModules?.decks
+            ? null
+            : { label: "Season Decks", path: `${seasonPath}/season-vault-deck-builder?open=decks`, state: seasonState }
         ]
       : []),
     currentSection === "vault" ? null : { label: "Vault / Deck Builder", path: "/vault" }
   ];
 
-  // Season Pool and Season Decks hide on the workspace only while it has their module open.
-  return items.filter((item): item is UserMenuItem => item !== null && item.path !== currentLocation);
+  return items.filter((item): item is UserMenuItem => item !== null);
 }
 
 function avatarInitials(value: string): string {
