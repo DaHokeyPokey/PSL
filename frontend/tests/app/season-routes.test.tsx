@@ -2223,6 +2223,89 @@ describe("season routes", () => {
     expect(await screen.findByText("Participant removed.")).toBeTruthy();
   });
 
+  it("lets commissioners change a running season's pack totals down to what the pools allow", async () => {
+    // #459: Season 4 goes from 15 to 16 season packs.
+    const running = (seasonEnvelope("commissioner", "active") as { season: Record<string, unknown> }).season;
+    const draftFavorites = { id: "set-2", code: "dft", name: "Draft Favorites" };
+    const season = {
+      ...running,
+      secondary_selected_set: draftFavorites,
+      secondary_selected_set_id: "set-2",
+      additional_selected_sets: [draftFavorites],
+      additional_selected_set_ids: ["set-2"],
+      secondary_season_pack_count: 2,
+      include_commissioner_as_member: false,
+      min_season_pack_count: 12,
+      min_initial_pack_count: 6,
+      initial_pack_count_locked: true
+    };
+    const belowPool = "Season packs can't go below 12: a player already has 12 packs' worth of cards.";
+    const settingsResponses = [
+      jsonResponse({ error: { code: "season_pack_count_below_pool", message: belowPool } }, { status: 422 }),
+      jsonResponse({ season: { ...season, season_pack_count: 16 } })
+    ];
+    const responseFor = (url: string): Response => {
+      if (url.endsWith("/seasons/season-1/settings")) {
+        return settingsResponses.shift() as Response;
+      }
+      if (url.endsWith("/seasons/season-1")) {
+        return jsonResponse({ season });
+      }
+      if (url.includes("/participants")) {
+        return jsonResponse(participantsResponse());
+      }
+      return jsonResponse({ error: { code: "not_found", message: "Not found." } }, { status: 404 });
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockImplementation((url: string) => Promise.resolve().then(() => responseFor(url)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/details");
+
+    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    const settingsForm = screen.getByRole("button", { name: "Save settings" }).closest("form") as HTMLElement;
+    const seasonPacks = within(settingsForm).getByLabelText("Season packs");
+    const describedBy = (element: HTMLElement) =>
+      (element.getAttribute("aria-describedby") ?? "")
+        .split(" ")
+        .map((id) => document.getElementById(id)?.textContent)
+        .join(" ");
+    expect(describedBy(seasonPacks)).toBe("Include 1 pack per bye week. Lowest allowed now: 12.");
+    const initialPacks = within(settingsForm).getByLabelText("Initial pack count") as HTMLInputElement;
+    expect(initialPacks.readOnly).toBe(true);
+    expect(describedBy(initialPacks)).toBe("Pre-Week 1 has closed.");
+
+    await user.clear(seasonPacks);
+    await user.type(seasonPacks, "11");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+
+    await waitFor(() => {
+      expect(describedBy(seasonPacks)).toBe(`Include 1 pack per bye week. Lowest allowed now: 12. ${belowPool}`);
+    });
+    expect(seasonPacks.getAttribute("aria-invalid")).toBe("true");
+
+    await user.clear(seasonPacks);
+    await user.type(seasonPacks, "16");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+
+    expect(await screen.findByText("Season settings saved.")).toBeTruthy();
+    expect(within(settingsForm).queryByText(belowPool)).toBeNull();
+    expect((within(settingsForm).getByLabelText("Season packs") as HTMLInputElement).value).toBe("16");
+    const saved = fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/settings")).at(-1);
+    // The form has no fields for the sets, Additional season packs or commissioner counting, so
+    // they keep the season's values.
+    expect(JSON.parse(String((saved?.[1] as RequestInit).body))).toMatchObject({
+      additional_selected_set_ids: ["set-2"],
+      include_commissioner_as_member: false,
+      initial_pack_count: 6,
+      season_pack_count: 16,
+      secondary_season_pack_count: 2
+    });
+  });
+
   it("shows invite expiry as a time with its zone and season dates as calendar dates", async () => {
     const season = seasonEnvelope() as { season: Record<string, unknown> };
     const fetchMock = vi

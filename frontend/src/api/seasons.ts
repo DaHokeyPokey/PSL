@@ -143,6 +143,10 @@ export interface SeasonDetail extends SeasonSettingsPayload, SeasonRulesState {
   inCatchUp: boolean;
   // Where the pools' included basic lands come from when none of the season's sets has any.
   includedBasicLandFallbackSet: { code: string; name: string } | null;
+  // The lowest pack counts the saved pools allow now; Initial packs locks once Pre-Week 1 closes.
+  minSeasonPackCount: number;
+  minInitialPackCount: number;
+  initialPackCountLocked: boolean;
 }
 
 // The latest saved rules; all null when the commissioner never saved any.
@@ -1349,6 +1353,9 @@ function normalizeSeasonDetail(value: ApiSchema<"SeasonDetailResponse">): Season
             code: readString(fallbackSet, "code", "Invalid season response."),
             name: readString(fallbackSet, "name", "Invalid season response.")
           },
+    minSeasonPackCount: readNullableNumber(season, "min_season_pack_count") ?? 0,
+    minInitialPackCount: readNullableNumber(season, "min_initial_pack_count") ?? 0,
+    initialPackCountLocked: readBoolean(season, "initial_pack_count_locked"),
     ...normalizeSeasonRules(season)
   };
 }

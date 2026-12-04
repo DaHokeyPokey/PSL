@@ -30,6 +30,7 @@ from app.modules.seasons.models import (
 )
 from app.modules.users.models import User, UserStatus
 from app.modules.vault import services as card_pool_services
+from tests.support.season_api_fixtures import LARGEST_PACK_TOTAL_SQL
 from tests.support.season_api_fixtures import FakeSeasonSession as LenientSeasonSession
 
 
@@ -67,7 +68,8 @@ class FakeSeasonSession:
         self.added.append(value)
 
     async def execute(self, statement: object) -> FakeExecuteResult:
-        del statement
+        if str(statement).startswith(LARGEST_PACK_TOTAL_SQL):
+            return FakeExecuteResult([0])
         return FakeExecuteResult(self.execute_results.pop(0))
 
     async def flush(self) -> None:
@@ -1273,15 +1275,23 @@ def test_an_unset_playoff_start_date_can_be_set_under_a_published_bracket() -> N
 
 
 class CatchUpSettingsSession(ScheduleRoundsSession):
-    """No schedules; answers whether a Weekly Add was saved. Other queries stay in queue order."""
+    """No schedules; answers the largest pool and Pre-Week 1 totals. Other queries stay in queue
+    order."""
 
-    def __init__(self, season: Season, *, weekly_add_saved: bool = False) -> None:
+    def __init__(
+        self, season: Season, *, largest_pool: int = 0, largest_pre_week_one: int = 0
+    ) -> None:
         super().__init__(_save_queue(season), schedules=[], rounds=[])
-        self.weekly_add_saved = weekly_add_saved
+        self.largest_pool = largest_pool
+        self.largest_pre_week_one = largest_pre_week_one
 
     async def execute(self, statement: object) -> FakeExecuteResult:
-        if str(statement).startswith("SELECT season_card_pool_weekly_intake_entries."):
-            return FakeExecuteResult([uuid.uuid4()] if self.weekly_add_saved else [])
+        sql = str(statement)
+        if sql.startswith(LARGEST_PACK_TOTAL_SQL):
+            pre_week_one = "season_card_pool_weekly_intake_entries" in sql
+            return FakeExecuteResult(
+                [self.largest_pre_week_one if pre_week_one else self.largest_pool]
+            )
         return await super().execute(statement)
 
 
@@ -1305,7 +1315,7 @@ def _catch_up_season(*, weeks_ago: int = 3, weeks_long: int = 8, **overrides: ob
         ("week_start_day", "week_start_day_locked"),
         ("include_commissioner_as_member", "commissioner_member_count_locked"),
         ("season_end_date", "regular_season_end_date_locked"),
-        ("initial_pack_count", "pack_settings_locked"),
+        ("initial_pack_count", "initial_pack_count_locked"),
     ],
 )
 @pytest.mark.parametrize("finished", [False, True])
@@ -1339,15 +1349,25 @@ def test_catch_up_lifts_the_date_locks_until_it_is_finished(
         assert db.commit_count == 1
 
 
-def test_catch_up_locks_pack_settings_once_a_weekly_add_is_saved() -> None:
+def test_catch_up_keeps_pack_changes_within_the_saved_pools() -> None:
+    # #459: the same rules as outside catch-up, though Weekly Adds are saved.
     season = _catch_up_season()
-    db = CatchUpSettingsSession(season, weekly_add_saved=True)
+    db = CatchUpSettingsSession(season, largest_pool=168, largest_pre_week_one=84)
 
     with pytest.raises(season_services.SeasonValidationError) as raised:
-        asyncio.run(_save_settings(db, season, season_pack_count=16))
+        asyncio.run(_save_settings(db, season, season_pack_count=11))
+    assert raised.value.code == "season_pack_count_below_pool"
+    db.execute_results = _save_queue(season)
+    with pytest.raises(season_services.SeasonValidationError) as raised:
+        asyncio.run(_save_settings(db, season, initial_pack_count=5))
+    assert raised.value.code == "initial_pack_count_below_saved"
+    assert (season.season_pack_count, season.initial_pack_count) == (15, 6)
 
-    assert raised.value.code == "pack_settings_locked"
-    assert season.season_pack_count == 15
+    db.execute_results = _save_queue(season)
+    asyncio.run(_save_settings(db, season, season_pack_count=16, initial_pack_count=7))
+
+    assert (season.season_pack_count, season.initial_pack_count) == (16, 7)
+    assert db.commit_count == 1
 
 
 def test_catch_up_keeps_the_playoff_lock_once_playoffs_start() -> None:
