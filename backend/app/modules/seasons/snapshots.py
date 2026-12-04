@@ -772,14 +772,33 @@ async def get_weekly_snapshot_standings(
     snapshot = await _load_weekly_snapshot(db, season_id=season.id, week_number=week_number)
     # Nothing in the app captures weekly snapshots, so a missing week is computed from its results.
     if snapshot is None:
-        return await _computed_weekly_standings(db, season=season, week_number=week_number)
-    standings = snapshot.snapshot_json.get("standings")
-    if not isinstance(standings, list):
-        raise SnapshotValidationError(
-            code="invalid_weekly_snapshot",
-            message="Weekly standings snapshot is invalid.",
+        rows = await _computed_weekly_standings(db, season=season, week_number=week_number)
+    else:
+        standings = snapshot.snapshot_json.get("standings")
+        if not isinstance(standings, list):
+            raise SnapshotValidationError(
+                code="invalid_weekly_snapshot",
+                message="Weekly standings snapshot is invalid.",
+            )
+        rows = [cast(dict[str, object], row) for row in standings if isinstance(row, dict)]
+    return await _with_avatar_paths(db, rows)
+
+
+async def _with_avatar_paths(
+    db: SnapshotDbSession, rows: list[dict[str, object]]
+) -> list[dict[str, object]]:
+    # A week's rows keep names, not pictures, so each gets its player's current picture.
+    if not rows:
+        return rows
+    result = await db.execute(
+        select(User.id, User.avatar_path).where(
+            User.id.in_({uuid.UUID(str(row["user_id"])) for row in rows})
         )
-    return [cast(dict[str, object], row) for row in standings if isinstance(row, dict)]
+    )
+    avatar_paths = {user_id: avatar_path for user_id, avatar_path in result.all()}
+    return [
+        {**row, "avatar_path": avatar_paths.get(uuid.UUID(str(row["user_id"])))} for row in rows
+    ]
 
 
 async def capture_final_snapshot(

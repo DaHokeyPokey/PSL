@@ -493,12 +493,14 @@ function playerFromUserId(
   const participant = participants.find((item) => item.user.id === userId);
   if (!participant) {
     return {
+      avatarUrl: null,
       displayName: null,
       id: userId,
       username: "player"
     };
   }
   return {
+    avatarUrl: participant.user.avatarUrl,
     displayName: participant.user.displayName,
     id: participant.user.id,
     username: participant.user.username

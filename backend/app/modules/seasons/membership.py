@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from pathlib import Path
 from typing import cast
 
 from sqlalchemy import func, or_, select
 
+from app.core.config import Settings
 from app.core.security import utc_now
 from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import write_audit_event
 from app.modules.auth.email import build_season_invite_preview
 from app.modules.auth.models import GlobalRole
+from app.modules.profile import avatars
 from app.modules.seasons.models import (
     NotificationType,
     Season,
@@ -37,6 +40,7 @@ from .shared import (
     SeasonInviteMutationResult,
     SeasonInviteNotFoundError,
     SeasonInviteValidationError,
+    SeasonMemberAvatarNotFoundError,
     SeasonNotFoundError,
     SeasonParticipantRemovalWindowError,
     SeasonParticipantResult,
@@ -62,6 +66,7 @@ from .shared import (
     _participant_available_actions,
     _participation_capabilities,
     _require_commissioner_or_admin,
+    _require_season_viewer,
     _season_joining_open,
     _season_removal_open,
 )
@@ -130,6 +135,38 @@ async def list_season_participants(
         offset=offset,
         has_more=len(rows) > limit,
     )
+
+async def get_season_member_avatar_file(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    user_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...] = (),
+    settings: Settings,
+) -> tuple[Path, str]:
+    try:
+        season = await _require_season_viewer(
+            db,
+            season_id=season_id,
+            actor_user_id=actor_user_id,
+            actor_global_roles=actor_global_roles,
+        )
+    except SeasonNotFoundError as exc:
+        raise SeasonMemberAvatarNotFoundError() from exc
+    # Any seat in the season, so a player who left still shows in the schedule they played.
+    result = await db.execute(
+        select(User.avatar_path)
+        .join(SeasonParticipant, SeasonParticipant.user_id == User.id)
+        .where(SeasonParticipant.season_id == season.id, User.id == user_id)
+    )
+    avatar_path = cast(str | None, result.scalars().first())
+    if avatar_path is None:
+        raise SeasonMemberAvatarNotFoundError()
+    try:
+        return avatars.stored_avatar_file(settings=settings, avatar_path=avatar_path)
+    except (FileNotFoundError, ValueError) as exc:
+        raise SeasonMemberAvatarNotFoundError() from exc
 
 async def search_season_invite_candidates(
     db: SeasonDbSession,
@@ -803,6 +840,7 @@ __all__ = [
     "cancel_season_invite",
     "decline_current_user_season_invite",
     "decline_season_invite",
+    "get_season_member_avatar_file",
     "list_season_participants",
     "remove_season_participant",
     "search_season_invite_candidates",

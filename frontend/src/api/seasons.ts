@@ -86,6 +86,11 @@ export interface SeasonUserSummary {
   displayName: string | null;
 }
 
+// A season's own player: participants and standings rows carry their picture.
+export interface SeasonMemberSummary extends SeasonUserSummary {
+  avatarUrl: string | null;
+}
+
 export interface SeasonSettingsPayload {
   selectedSetId: string | null;
   secondarySelectedSetId?: string | null;
@@ -212,7 +217,7 @@ export interface SeasonInviteCandidateSearchRequest extends PagedRequest {
 
 export interface SeasonParticipant {
   id: string;
-  user: SeasonUserSummary;
+  user: SeasonMemberSummary;
   role: SeasonRole;
   status: SeasonParticipantStatus;
   joinedVia: string;
@@ -288,6 +293,7 @@ export interface SchedulePlayer {
   id: string;
   username: string;
   displayName: string | null;
+  avatarUrl: string | null;
 }
 
 export interface ScheduleResultSummary {
@@ -390,7 +396,7 @@ export interface ForfeitMatchPayload {
 
 export interface StandingRow {
   rank: number;
-  member: SeasonUserSummary;
+  member: SeasonMemberSummary;
   matchRecord: string;
   gameWins: number;
   totalPoints: number;
@@ -1396,7 +1402,7 @@ function normalizeSeasonParticipant(value: ApiSchema<"SeasonParticipantResponse"
   const participant = requireRecord(value, "Invalid season participants response.");
   return {
     id: readString(participant, "id", "Invalid season participants response."),
-    user: normalizeUserSummary(participant.user, "Invalid season participants response."),
+    user: normalizeMemberSummary(participant.user, "Invalid season participants response."),
     role: readString(participant, "role", "Invalid season participants response.") as SeasonRole,
     status: readString(
       participant,
@@ -1638,7 +1644,7 @@ function normalizeStandingRow(value: ApiSchema<"StandingRowResponse">): Standing
   const row = requireRecord(value, "Invalid standings response.");
   return {
     rank: readNumber(row, "rank", "Invalid standings response."),
-    member: normalizeUserSummary(row.member, "Invalid standings response."),
+    member: normalizeMemberSummary(row.member, "Invalid standings response."),
     matchRecord: readString(row, "match_record", "Invalid standings response."),
     gameWins: readNumber(row, "game_wins", "Invalid standings response."),
     totalPoints: readNumber(row, "total_points", "Invalid standings response."),
@@ -1859,7 +1865,8 @@ function normalizeNullableSchedulePlayer(
   return {
     id: readString(player, "id", "Invalid schedule response."),
     username: readString(player, "username", "Invalid schedule response."),
-    displayName: readNullableString(player, "display_name")
+    displayName: readNullableString(player, "display_name"),
+    avatarUrl: readNullableString(player, "avatar_url")
   };
 }
 
@@ -1888,6 +1895,17 @@ function normalizeUserSummary(
     id: readString(user, "id", errorMessage),
     username: readString(user, "username", errorMessage),
     displayName: readNullableString(user, "display_name")
+  };
+}
+
+function normalizeMemberSummary(
+  value: ApiSchema<"SeasonMemberSummary"> | ApiSchema<"StandingsMemberResponse">,
+  errorMessage: string
+): SeasonMemberSummary {
+  const user = requireRecord(value, errorMessage);
+  return {
+    ...normalizeUserSummary(user, errorMessage),
+    avatarUrl: readNullableString(user, "avatar_url")
   };
 }
 

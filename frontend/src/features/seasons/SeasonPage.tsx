@@ -446,7 +446,7 @@ export function SeasonPage() {
             className="psl-playoff-leader-avatar"
             role="img"
           >
-            <img alt="" src={buildProfileAvatar(leaderName)} />
+            <img alt="" src={leader?.member.avatarUrl ?? buildProfileAvatar(leaderName)} />
           </div>
           <div className="psl-playoff-leader-copy">
             <h3 className="title is-4">{leaderName}</h3>
@@ -787,7 +787,7 @@ function WeeklyMatchPlayer({
         role="img"
       >
         {standing ? <span className="psl-playoff-matchup-standing-badge">#{standing.rank}</span> : null}
-        <img alt="" src={buildProfileAvatar(username)} />
+        <img alt="" src={player.avatarUrl ?? buildProfileAvatar(username)} />
       </div>
       <div>
         <strong>

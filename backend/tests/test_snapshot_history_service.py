@@ -684,6 +684,8 @@ def test_weekly_standings_are_computed_through_that_week_when_no_snapshot_is_sto
             [*rounds],
             [*matches],
             [*results],
+            # The players' current pictures, in one lookup for the whole table.
+            [(owner.id, f"{owner.id}-0f1e2d3c4b5a6978.png"), (challenger.id, None)],
         ]
     )
 
@@ -697,10 +699,11 @@ def test_weekly_standings_are_computed_through_that_week_when_no_snapshot_is_sto
         )
     )
 
-    assert [(row["username"], row["match_record"]) for row in standings] == [
-        ("owner", "1-0"),
-        ("challenger", "0-1"),
+    assert [(row["username"], row["match_record"], row["avatar_path"]) for row in standings] == [
+        ("owner", "1-0", f"{owner.id}-0f1e2d3c4b5a6978.png"),
+        ("challenger", "0-1", None),
     ]
+    assert db.execute_results == []
 
 
 def test_weekly_snapshot_can_recalculate_existing_week_after_late_result() -> None:

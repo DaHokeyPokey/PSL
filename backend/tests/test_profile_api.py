@@ -5,9 +5,13 @@ import uuid
 from collections.abc import Generator
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
 from app.core.config import Settings, get_settings
 from app.db.session import get_db_session
@@ -16,11 +20,26 @@ from app.modules.auth.dependencies import require_verified_user
 from app.modules.auth.models import GlobalRole
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.profile import avatars as profile_avatars
 from app.modules.profile import dashboard as profile_dashboard
 from app.modules.profile import services as profile_services
+from app.modules.seasons.models import (
+    Season,
+    SeasonParticipant,
+    SeasonParticipantRole,
+    SeasonParticipantStatus,
+    SeasonStatus,
+)
 from app.modules.users.models import User, UserStatus
 from app.modules.vault import models as vault_models
 from app.modules.vault import profile_vault
+from tests.support.season_api_fixtures import (
+    SQLiteSeasonSession,
+    _create_cancel_cleanup_sqlite_tables,
+    _season,
+    _set_record,
+)
+from tests.support.season_api_fixtures import _user as _season_user
 
 
 class FakeDb:
@@ -444,6 +463,115 @@ def test_get_avatar_returns_image_file(
     assert response.headers["content-type"] == "image/png"
     assert response.headers["cache-control"] == "no-store"
     assert response.content == b"png-data"
+
+
+def _season_avatar_world(tmp_path: Path, *, season_status: SeasonStatus) -> SimpleNamespace:
+    users = {
+        name: _season_user(username=name)
+        for name in ("commissioner", "viewer", "pictured", "plain", "outsider", "admin")
+    }
+    for name in ("pictured", "outsider"):
+        user = users[name]
+        user.avatar_path = f"{user.id}-0f1e2d3c4b5a6978.png"
+        (tmp_path / user.avatar_path).write_bytes(f"{name}-png".encode())
+    season = _season(_set_record().id, users["commissioner"].id, status=season_status)
+    seats = [
+        SeasonParticipant(
+            id=uuid.uuid4(),
+            season_id=season.id,
+            user_id=users[name].id,
+            role=(
+                SeasonParticipantRole.COMMISSIONER
+                if name == "commissioner"
+                else SeasonParticipantRole.MEMBER
+            ),
+            status=SeasonParticipantStatus.ACTIVE,
+            joined_via="invite_acceptance",
+        )
+        for name in ("commissioner", "viewer", "pictured", "plain")
+    ]
+    # The test client runs the app on another thread, so the one in-memory database is shared.
+    engine = create_engine(
+        "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
+    )
+    session = Session(engine, expire_on_commit=False)
+    _create_cancel_cleanup_sqlite_tables(session, models=(User, Season, SeasonParticipant))
+    for layer in (list(users.values()), [season], seats):
+        session.add_all(layer)
+        session.flush()
+    session.commit()
+    return SimpleNamespace(db=SQLiteSeasonSession(session), season=season, users=users)
+
+
+@pytest.mark.parametrize(
+    ("season_status", "viewer", "target", "expected_status"),
+    [
+        # Anyone the season page lets in sees its players' pictures (D-123).
+        (SeasonStatus.ACTIVE, "viewer", "pictured", 200),
+        (SeasonStatus.ACTIVE, "commissioner", "pictured", 200),
+        (SeasonStatus.ACTIVE, "admin", "pictured", 200),
+        (SeasonStatus.DRAFT, "commissioner", "pictured", 200),
+        # Nobody else, and nobody's picture outside the season.
+        (SeasonStatus.ACTIVE, "outsider", "pictured", 404),
+        (SeasonStatus.DRAFT, "viewer", "pictured", 404),
+        (SeasonStatus.ACTIVE, "viewer", "outsider", 404),
+        # A player with no picture gets the same 404.
+        (SeasonStatus.ACTIVE, "viewer", "plain", 404),
+    ],
+)
+def test_season_member_avatar_is_served_to_whoever_can_view_the_season(
+    tmp_path: Path,
+    season_status: SeasonStatus,
+    viewer: str,
+    target: str,
+    expected_status: int,
+) -> None:
+    world = _season_avatar_world(tmp_path, season_status=season_status)
+    roles = (GlobalRole.ADMIN,) if viewer == "admin" else ()
+    app.dependency_overrides[get_db_session] = lambda: world.db
+    app.dependency_overrides[get_settings] = lambda: Settings(profile_avatar_storage_dir=tmp_path)
+    app.dependency_overrides[require_verified_user] = lambda: make_context(
+        world.users[viewer], roles=roles
+    )
+    client = TestClient(app)
+    target_user = world.users[target]
+
+    response = client.get(
+        f"/api/v1/seasons/{world.season.id}/members/{target_user.id}/avatar?v=0f1e2d3c4b5a6978"
+    )
+
+    assert response.status_code == expected_status
+    if expected_status == 200:
+        assert response.headers["content-type"] == "image/png"
+        assert response.headers["cache-control"] == "private, max-age=300"
+        assert response.headers["etag"]
+        assert response.content == b"pictured-png"
+        return
+    error = response.json()["error"]
+    # One answer for every refusal, so it never tells whether a player exists or has a picture.
+    assert (error["code"], error["message"]) == (
+        "season_member_avatar_not_found",
+        "Avatar not found.",
+    )
+    assert "details" not in error
+    assert str(tmp_path) not in response.text
+    assert ".png" not in response.text
+
+
+def test_season_member_avatar_url_changes_with_each_new_picture() -> None:
+    season_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+
+    url = profile_avatars.season_member_avatar_url
+
+    first = url(season_id=season_id, user_id=user_id, avatar_path=f"{user_id}-0f1e2d3c4b5a6978.png")
+    second = url(
+        season_id=season_id, user_id=user_id, avatar_path=f"{user_id}-a1b2c3d4e5f60718.webp"
+    )
+
+    assert first == f"/api/v1/seasons/{season_id}/members/{user_id}/avatar?v=0f1e2d3c4b5a6978"
+    assert second == f"/api/v1/seasons/{season_id}/members/{user_id}/avatar?v=a1b2c3d4e5f60718"
+    assert url(season_id=season_id, user_id=user_id, avatar_path=None) is None
 
 
 def test_get_profile_vault_returns_current_user_vault(

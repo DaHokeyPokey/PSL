@@ -1236,6 +1236,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/seasons/{season_id}/members/{user_id}/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Season Member Avatar */
+        get: operations["get_season_member_avatar_api_v1_seasons__season_id__members__user_id__avatar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/seasons/{season_id}/participants": {
         parameters: {
             query?: never;
@@ -3931,6 +3948,8 @@ export interface components {
         };
         /** SchedulePlayerResponse */
         SchedulePlayerResponse: {
+            /** Avatar Url */
+            avatar_url: string | null;
             /** Display Name */
             display_name: string | null;
             /**
@@ -4561,6 +4580,20 @@ export interface components {
          * @enum {string}
          */
         SeasonMatchStatus: "scheduled" | "completed" | "cancelled" | "forfeit";
+        /** SeasonMemberSummary */
+        SeasonMemberSummary: {
+            /** Avatar Url */
+            avatar_url: string | null;
+            /** Display Name */
+            display_name: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Username */
+            username: string;
+        };
         /** SeasonParticipantResponse */
         SeasonParticipantResponse: {
             /** Available Actions */
@@ -4578,7 +4611,7 @@ export interface components {
             removed_at: string | null;
             role: components["schemas"]["SeasonParticipantRole"];
             status: components["schemas"]["SeasonParticipantStatus"];
-            user: components["schemas"]["SeasonUserSummary"];
+            user: components["schemas"]["SeasonMemberSummary"];
         };
         /**
          * SeasonParticipantRole
@@ -4839,6 +4872,8 @@ export interface components {
         };
         /** StandingsMemberResponse */
         StandingsMemberResponse: {
+            /** Avatar Url */
+            avatar_url: string | null;
             /** Display Name */
             display_name: string | null;
             /**
@@ -14837,6 +14872,128 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MatchResultEnvelope"];
+                };
+            };
+            /** @description PSL error envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    get_season_member_avatar_api_v1_seasons__season_id__members__user_id__avatar_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                season_id: string;
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description PSL error envelope. */

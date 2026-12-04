@@ -216,6 +216,7 @@ def test_list_weekly_standings_returns_stored_snapshot(monkeypatch: pytest.Monke
     season_id = uuid.uuid4()
     calls: list[dict[str, object]] = []
     snapshot_user_id = uuid.uuid4()
+    plain_user_id = uuid.uuid4()
 
     async def fake_get_weekly_standings(*args: object, **kwargs: object) -> list[dict[str, object]]:
         calls.append({"args": args, **kwargs})
@@ -229,7 +230,19 @@ def test_list_weekly_standings_returns_stored_snapshot(monkeypatch: pytest.Monke
                 "game_wins": 4,
                 "total_points": 10,
                 "power_ranking": "-",
-            }
+                "avatar_path": f"{snapshot_user_id}-0f1e2d3c4b5a6978.png",
+            },
+            {
+                "rank": 2,
+                "user_id": str(plain_user_id),
+                "username": "bob",
+                "display_name": None,
+                "match_record": "0-2",
+                "game_wins": 0,
+                "total_points": 0,
+                "power_ranking": "-",
+                "avatar_path": None,
+            },
         ]
 
     monkeypatch.setattr(
@@ -258,12 +271,16 @@ def test_list_weekly_standings_returns_stored_snapshot(monkeypatch: pytest.Monke
             "id": str(snapshot_user_id),
             "username": "alice",
             "display_name": "Alice",
+            "avatar_url": (
+                f"/api/v1/seasons/{season_id}/members/{snapshot_user_id}/avatar?v=0f1e2d3c4b5a6978"
+            ),
         },
         "match_record": "2-0",
         "game_wins": 4,
         "total_points": 10,
         "power_ranking": "-",
     }
+    assert response.json()["standings"][1]["member"]["avatar_url"] is None
 
 
 def test_list_standings_returns_member_columns(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -271,6 +288,8 @@ def test_list_standings_returns_member_columns(monkeypatch: pytest.MonkeyPatch) 
     actor = _user(username="viewer")
     season_id = uuid.uuid4()
     alice = _user(username="alice", display_name="Alice")
+    alice.avatar_path = f"{alice.id}-0f1e2d3c4b5a6978.png"
+    bob = _user(username="bob", display_name="Bob")
     row = StandingRow(
         rank=1,
         user=alice,
@@ -280,11 +299,20 @@ def test_list_standings_returns_member_columns(monkeypatch: pytest.MonkeyPatch) 
         total_points=5,
         power_ranking="-",
     )
+    bob_row = StandingRow(
+        rank=2,
+        user=bob,
+        match_wins=0,
+        match_losses=1,
+        game_wins=1,
+        total_points=1,
+        power_ranking="-",
+    )
     calls: list[dict[str, object]] = []
 
     async def fake_get_standings(*args: object, **kwargs: object) -> tuple[StandingRow, ...]:
         calls.append({"args": args, **kwargs})
-        return (row,)
+        return (row, bob_row)
 
     monkeypatch.setattr(result_services, "get_regular_season_standings", fake_get_standings)
     app.dependency_overrides[get_db_session] = lambda: fake_db
@@ -309,12 +337,28 @@ def test_list_standings_returns_member_columns(monkeypatch: pytest.MonkeyPatch) 
                     "id": str(alice.id),
                     "username": "alice",
                     "display_name": "Alice",
+                    "avatar_url": (
+                        f"/api/v1/seasons/{season_id}/members/{alice.id}/avatar?v=0f1e2d3c4b5a6978"
+                    ),
                 },
                 "match_record": "1-0",
                 "game_wins": 2,
                 "total_points": 5,
                 "power_ranking": "-",
-            }
+            },
+            {
+                "rank": 2,
+                "member": {
+                    "id": str(bob.id),
+                    "username": "bob",
+                    "display_name": "Bob",
+                    "avatar_url": None,
+                },
+                "match_record": "0-1",
+                "game_wins": 1,
+                "total_points": 1,
+                "power_ranking": "-",
+            },
         ]
     }
 
