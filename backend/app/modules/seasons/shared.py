@@ -272,6 +272,15 @@ class SeasonNotFoundError(SeasonServiceError):
     def __init__(self) -> None:
         super().__init__(status_code=404, code="season_not_found", message="Season not found.")
 
+class SeasonMemberAvatarNotFoundError(SeasonServiceError):
+    # One answer for every refusal, so it never tells whether a player exists or has a picture.
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=404,
+            code="season_member_avatar_not_found",
+            message="Avatar not found.",
+        )
+
 class SeasonForbiddenError(SeasonServiceError):
     def __init__(self) -> None:
         super().__init__(
@@ -921,6 +930,29 @@ async def _require_commissioner_or_admin(
         raise SeasonForbiddenError()
     return actor_participant
 
+async def _require_season_viewer(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...],
+) -> Season:
+    """The season page's access rule: admins, and active participants; a draft only to its
+    commissioner."""
+    season = await _load_season(db, season_id=season_id)
+    if season is None:
+        raise SeasonNotFoundError()
+    participant = await _load_active_participant(db, season_id=season.id, user_id=actor_user_id)
+    if not _is_admin(actor_global_roles) and (
+        participant is None
+        or (
+            season.status is SeasonStatus.DRAFT
+            and participant.role is not SeasonParticipantRole.COMMISSIONER
+        )
+    ):
+        raise SeasonNotFoundError()
+    return season
+
 def _participant_available_actions(
     *,
     participant: SeasonParticipant,
@@ -1458,6 +1490,7 @@ __all__ = [
     "SeasonInviteValidationError",
     "SeasonLifecycleState",
     "SeasonListPage",
+    "SeasonMemberAvatarNotFoundError",
     "SeasonNotFoundError",
     "SeasonParticipantResult",
     "SeasonParticipantRemovalWindowError",

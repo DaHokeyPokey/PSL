@@ -4205,3 +4205,97 @@ describe("match page decks played", () => {
     expect(within(await submissionCard("Member submitted")).getByRole("button", { name: "Control" })).toBeTruthy();
   });
 });
+
+describe("season page player pictures", () => {
+  const pictureUrl = (userId: string) =>
+    `/api/v1/seasons/season-1/members/${userId}/avatar?v=0f1e2d3c4b5a6978`;
+  // Planeswalker (1st) and Draft Fan (the week-one bye) have pictures; Member has none.
+  const pictured = new Set(["user-1", "user-3"]);
+
+  function withPicture(player: Record<string, unknown> | null): Record<string, unknown> | null {
+    if (!player) {
+      return null;
+    }
+    const id = player.id as string;
+    return { ...player, avatar_url: pictured.has(id) ? pictureUrl(id) : null };
+  }
+
+  function renderSeasonPageWithPictures() {
+    const { schedule } = withWeekOneBye(scheduleEnvelope()) as {
+      schedule: Record<string, unknown> & { matches: Array<Record<string, unknown>> };
+    };
+    const { standings } = standingsEnvelope() as { standings: Array<Record<string, unknown>> };
+    const responseFor = (url: string): unknown => {
+      if (url.includes("/card-pool/breakdown")) {
+        return poolBreakdownEnvelope({ "user-1": 3, "user-2": 4, "user-3": 3 });
+      }
+      if (url.includes("/standings")) {
+        return {
+          standings: standings.map((row) => ({
+            ...row,
+            member: withPicture(row.member as Record<string, unknown>)
+          }))
+        };
+      }
+      if (url.includes("/schedule")) {
+        return {
+          schedule: {
+            ...schedule,
+            matches: schedule.matches.map((match) => ({
+              ...match,
+              player_one: withPicture(match.player_one as Record<string, unknown> | null),
+              player_two: withPicture(match.player_two as Record<string, unknown> | null),
+              bye_player: withPicture(match.bye_player as Record<string, unknown> | null)
+            }))
+          }
+        };
+      }
+      if (url.includes("/playoffs")) {
+        return playoffBracketEnvelope("published");
+      }
+      if (url.endsWith("/seasons/season-1")) {
+        return seasonEnvelope("member", "scheduled");
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    };
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockImplementation((url: string) =>
+        Promise.resolve().then(() => jsonResponse(responseFor(url)))
+      ) as unknown as typeof fetch;
+    renderAt("/seasons/season-1");
+  }
+
+  function pictureSource(container: HTMLElement, name: string): string | null {
+    return within(container)
+      .getByRole("img", { name: `${name} profile picture` })
+      .querySelector("img")
+      ?.getAttribute("src") ?? null;
+  }
+
+  it("shows each weekly match player's picture, or their initials without one, under the rank badge", async () => {
+    renderSeasonPageWithPictures();
+
+    const board = await screen.findByLabelText("Week 1 pairings");
+    const match = within(board).getByRole("article", { name: "Match 1: Planeswalker vs Member" });
+    const bye = within(board).getByRole("article", { name: "Bye: Draft Fan" });
+
+    expect(pictureSource(match, "Planeswalker")).toBe(pictureUrl("user-1"));
+    expect(pictureSource(match, "Member")).toMatch(/^data:image\/svg\+xml/);
+    expect(pictureSource(bye, "Draft Fan")).toBe(pictureUrl("user-3"));
+    expect(
+      within(within(match).getByRole("img", { name: "Planeswalker profile picture" })).getByText("#1")
+    ).toBeTruthy();
+    expect(within(within(match).getByRole("img", { name: "Member profile picture" })).getByText("#2")).toBeTruthy();
+  });
+
+  it("shows the 1st-place player's picture in the sidebar", async () => {
+    renderSeasonPageWithPictures();
+
+    await screen.findByLabelText("Week 1 pairings");
+    const sidebar = document.querySelector(".psl-playoff-leader-sidebar") as HTMLElement;
+
+    expect(pictureSource(sidebar, "Planeswalker")).toBe(pictureUrl("user-1"));
+  });
+});

@@ -213,11 +213,13 @@ def test_generate_schedule_allows_admin_wildcard_permission(
                         "id": str(player_one.id),
                         "username": "player-one",
                         "display_name": "Player One",
+                        "avatar_url": None,
                     },
                     "player_two": {
                         "id": str(player_two.id),
                         "username": "player-two",
                         "display_name": "Player Two",
+                        "avatar_url": None,
                     },
                     "bye_player": None,
                     "agreed_match_time_at": None,
@@ -243,15 +245,85 @@ def test_generate_schedule_allows_admin_wildcard_permission(
                     "id": str(player_one.id),
                     "username": "player-one",
                     "display_name": "Player One",
+                    "avatar_url": None,
                 },
                 {
                     "id": str(player_two.id),
                     "username": "player-two",
                     "display_name": "Player Two",
+                    "avatar_url": None,
                 },
             ],
         }
     }
+
+
+def test_schedule_gives_each_player_with_a_picture_their_season_avatar_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    season_id = uuid.uuid4()
+    result = _schedule_result(season_id)
+    pictured = result.matches[0].player_one
+    assert pictured is not None
+    pictured.avatar_path = f"{pictured.id}-0f1e2d3c4b5a6978.png"
+    bye_player = _user(username="bye-player", display_name="Bye Player")
+    bye_player.avatar_path = f"{bye_player.id}-a1b2c3d4e5f60718.webp"
+    bye_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season_id,
+        schedule_id=result.schedule.id,
+        round_id=result.rounds[0].id,
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=True,
+        bye_user_id=bye_player.id,
+    )
+    result = ScheduleResult(
+        schedule=result.schedule,
+        rounds=result.rounds,
+        matches=(
+            *result.matches,
+            ScheduleMatchResult(
+                match=bye_match,
+                round=result.rounds[0],
+                player_one=None,
+                player_two=None,
+                bye_player=bye_player,
+            ),
+        ),
+        validation=result.validation,
+        warnings=(),
+        participants=(*result.participants, bye_player),
+    )
+
+    async def fake_get_schedule(*args: object, **kwargs: object) -> ScheduleResult:
+        return result
+
+    monkeypatch.setattr(schedule_services, "get_schedule", fake_get_schedule)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("schedule.read",)
+    )
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/seasons/{season_id}/schedule")
+
+    assert response.status_code == 200
+    schedule = response.json()["schedule"]
+    pictured_url = f"/api/v1/seasons/{season_id}/members/{pictured.id}/avatar?v=0f1e2d3c4b5a6978"
+    bye_url = f"/api/v1/seasons/{season_id}/members/{bye_player.id}/avatar?v=a1b2c3d4e5f60718"
+    assert [
+        (
+            match["player_one"] and match["player_one"]["avatar_url"],
+            match["player_two"] and match["player_two"]["avatar_url"],
+            match["bye_player"] and match["bye_player"]["avatar_url"],
+        )
+        for match in schedule["matches"]
+    ] == [(pictured_url, None, None), (None, None, bye_url)]
+    assert [player["avatar_url"] for player in schedule["participants"]] == [
+        pictured_url,
+        None,
+        bye_url,
+    ]
 
 
 def test_commissioner_can_set_match_as_main_table(

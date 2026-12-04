@@ -4,6 +4,7 @@ import uuid
 from typing import Annotated, NoReturn
 
 from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi.responses import FileResponse
 
 from app.core.config import Settings, get_settings
 from app.core.errors import ApiError
@@ -718,6 +719,46 @@ async def list_season_participants(
     return SeasonParticipantsResponse.from_page(page)
 
 
+@router.get(
+    "/{season_id}/members/{user_id}/avatar",
+    response_class=FileResponse,
+    responses={
+        200: {
+            "description": "The player's profile picture.",
+            "content": {
+                media_type: {"schema": {"type": "string", "format": "binary"}}
+                for media_type in ("image/png", "image/jpeg", "image/webp")
+            },
+        }
+    },
+)
+async def get_season_member_avatar(
+    season_id: uuid.UUID,
+    user_id: uuid.UUID,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> FileResponse:
+    try:
+        path, content_type = await season_services.get_season_member_avatar_file(
+            db,
+            season_id=season_id,
+            user_id=user_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            settings=settings,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    # The URL's version changes with each new picture, so a short private cache is safe. A browser
+    # cache is shared by every account signed in to it, so Vary: Cookie keeps it per account.
+    return FileResponse(
+        path,
+        media_type=content_type,
+        headers={"Cache-Control": "private, max-age=300", "Vary": "Cookie"},
+    )
+
+
 @router.get("/{season_id}/invites/search", response_model=SeasonInviteCandidateSearchResponse)
 async def search_season_invite_candidates(
     season_id: uuid.UUID,
@@ -1150,7 +1191,7 @@ async def list_standings(
             )
         except snapshot_services.SnapshotServiceError as exc:
             _raise_snapshot_api_error(exc)
-        return StandingsResponse.from_snapshot_rows(snapshot_rows)
+        return StandingsResponse.from_snapshot_rows(snapshot_rows, season_id=season_id)
     try:
         rows = await result_services.get_regular_season_standings(
             db,
@@ -1160,7 +1201,7 @@ async def list_standings(
         )
     except result_services.ResultServiceError as exc:
         _raise_result_api_error(exc)
-    return StandingsResponse.from_rows(rows)
+    return StandingsResponse.from_rows(rows, season_id=season_id)
 
 
 @router.get("/{season_id}/playoffs", response_model=PlayoffBracketEnvelope)

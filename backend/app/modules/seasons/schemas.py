@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.modules.cards.models import ScryfallSet
 from app.modules.cards.schemas import CardSearchItem
 from app.modules.imports.limits import MAX_DECK_CARDS
+from app.modules.profile.avatars import season_member_avatar_url
 from app.modules.seasons.models import (
     SEASON_RULES_MAX_LENGTH,
     Notification,
@@ -60,6 +61,7 @@ from app.modules.seasons.services import (
 )
 from app.modules.seasons.shared import MAX_PACK_COUNT, MAX_PLAYOFF_PLAYERS, MAX_WEEK_NUMBER
 from app.modules.seasons.standings import StandingRow
+from app.modules.users.models import User
 
 
 class SearchPagination(BaseModel):
@@ -105,6 +107,10 @@ class SeasonUserSummary(BaseModel):
     id: uuid.UUID
     username: str
     display_name: str | None
+
+
+class SeasonMemberSummary(SeasonUserSummary):
+    avatar_url: str | None
 
 
 class SeasonSettingsRequest(BaseModel):
@@ -593,7 +599,7 @@ class SeasonParticipantResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
 
     id: uuid.UUID
-    user: SeasonUserSummary
+    user: SeasonMemberSummary
     role: SeasonParticipantRole
     status: SeasonParticipantStatus
     joined_via: str
@@ -605,10 +611,15 @@ class SeasonParticipantResponse(BaseModel):
     def from_result(cls, result: SeasonParticipantResult) -> Self:
         return cls(
             id=result.participant.id,
-            user=SeasonUserSummary(
+            user=SeasonMemberSummary(
                 id=result.user.id,
                 username=result.user.username,
                 display_name=result.user.display_name,
+                avatar_url=season_member_avatar_url(
+                    season_id=result.participant.season_id,
+                    user_id=result.user.id,
+                    avatar_path=result.user.avatar_path,
+                ),
             ),
             role=result.participant.role,
             status=result.participant.status,
@@ -860,6 +871,18 @@ class SchedulePlayerResponse(BaseModel):
     id: uuid.UUID
     username: str
     display_name: str | None
+    avatar_url: str | None
+
+    @classmethod
+    def from_user(cls, user: User, *, season_id: uuid.UUID) -> Self:
+        return cls(
+            id=user.id,
+            username=user.username,
+            display_name=user.display_name,
+            avatar_url=season_member_avatar_url(
+                season_id=season_id, user_id=user.id, avatar_path=user.avatar_path
+            ),
+        )
 
 
 class ScheduleResultSummaryResponse(BaseModel):
@@ -899,6 +922,7 @@ class ScheduleMatchResponse(BaseModel):
 
     @classmethod
     def from_result(cls, result: ScheduleMatchResult) -> Self:
+        season_id = result.match.season_id
         return cls(
             id=result.match.id,
             round_number=result.round.round_number,
@@ -908,29 +932,17 @@ class ScheduleMatchResponse(BaseModel):
             is_bye=result.match.is_bye,
             is_main_table=bool(result.match.is_main_table),
             player_one=(
-                SchedulePlayerResponse(
-                    id=result.player_one.id,
-                    username=result.player_one.username,
-                    display_name=result.player_one.display_name,
-                )
+                SchedulePlayerResponse.from_user(result.player_one, season_id=season_id)
                 if result.player_one is not None
                 else None
             ),
             player_two=(
-                SchedulePlayerResponse(
-                    id=result.player_two.id,
-                    username=result.player_two.username,
-                    display_name=result.player_two.display_name,
-                )
+                SchedulePlayerResponse.from_user(result.player_two, season_id=season_id)
                 if result.player_two is not None
                 else None
             ),
             bye_player=(
-                SchedulePlayerResponse(
-                    id=result.bye_player.id,
-                    username=result.bye_player.username,
-                    display_name=result.bye_player.display_name,
-                )
+                SchedulePlayerResponse.from_user(result.bye_player, season_id=season_id)
                 if result.bye_player is not None
                 else None
             ),
@@ -980,11 +992,7 @@ class ScheduleResponse(BaseModel):
             validation=ScheduleValidationResponse.from_result(result.validation),
             warnings=list(result.warnings),
             participants=[
-                SchedulePlayerResponse(
-                    id=user.id,
-                    username=user.username,
-                    display_name=user.display_name,
-                )
+                SchedulePlayerResponse.from_user(user, season_id=result.schedule.season_id)
                 for user in result.participants
             ],
         )
@@ -1158,6 +1166,7 @@ class StandingsMemberResponse(BaseModel):
     id: uuid.UUID
     username: str
     display_name: str | None
+    avatar_url: str | None
 
 
 class StandingRowResponse(BaseModel):
@@ -1169,13 +1178,16 @@ class StandingRowResponse(BaseModel):
     power_ranking: str
 
     @classmethod
-    def from_row(cls, row: StandingRow) -> Self:
+    def from_row(cls, row: StandingRow, *, season_id: uuid.UUID) -> Self:
         return cls(
             rank=row.rank,
             member=StandingsMemberResponse(
                 id=row.user.id,
                 username=row.user.username,
                 display_name=row.user.display_name,
+                avatar_url=season_member_avatar_url(
+                    season_id=season_id, user_id=row.user.id, avatar_path=row.user.avatar_path
+                ),
             ),
             match_record=row.match_record,
             game_wins=row.game_wins,
@@ -1184,14 +1196,21 @@ class StandingRowResponse(BaseModel):
         )
 
     @classmethod
-    def from_snapshot(cls, row: dict[str, object]) -> Self:
+    def from_snapshot(cls, row: dict[str, object], *, season_id: uuid.UUID) -> Self:
+        user_id = uuid.UUID(str(row["user_id"]))
+        avatar_path = row.get("avatar_path")
         return cls(
             rank=int(str(row["rank"])),
             member=StandingsMemberResponse(
-                id=uuid.UUID(str(row["user_id"])),
+                id=user_id,
                 username=str(row["username"]),
                 display_name=(
                     str(row["display_name"]) if row.get("display_name") is not None else None
+                ),
+                avatar_url=season_member_avatar_url(
+                    season_id=season_id,
+                    user_id=user_id,
+                    avatar_path=avatar_path if isinstance(avatar_path, str) else None,
                 ),
             ),
             match_record=str(row["match_record"]),
@@ -1205,12 +1224,16 @@ class StandingsResponse(BaseModel):
     standings: list[StandingRowResponse]
 
     @classmethod
-    def from_rows(cls, rows: tuple[StandingRow, ...]) -> Self:
-        return cls(standings=[StandingRowResponse.from_row(row) for row in rows])
+    def from_rows(cls, rows: tuple[StandingRow, ...], *, season_id: uuid.UUID) -> Self:
+        return cls(
+            standings=[StandingRowResponse.from_row(row, season_id=season_id) for row in rows]
+        )
 
     @classmethod
-    def from_snapshot_rows(cls, rows: list[dict[str, object]]) -> Self:
-        return cls(standings=[StandingRowResponse.from_snapshot(row) for row in rows])
+    def from_snapshot_rows(cls, rows: list[dict[str, object]], *, season_id: uuid.UUID) -> Self:
+        return cls(
+            standings=[StandingRowResponse.from_snapshot(row, season_id=season_id) for row in rows]
+        )
 
 
 class PlayoffGenerateRequest(BaseModel):

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 import warnings
 from dataclasses import dataclass, replace
 from io import BytesIO
@@ -65,6 +66,14 @@ def avatar_version(avatar_path: str) -> str:
 def avatar_url(avatar_path: str | None) -> str | None:
     # The version gives each new picture a new URL, so browsers never show a replaced one.
     return f"{PROFILE_AVATAR_URL}?v={avatar_version(avatar_path)}" if avatar_path else None
+
+
+def season_member_avatar_url(
+    *, season_id: uuid.UUID, user_id: uuid.UUID, avatar_path: str | None
+) -> str | None:
+    if not avatar_path:
+        return None
+    return f"/api/v1/seasons/{season_id}/members/{user_id}/avatar?v={avatar_version(avatar_path)}"
 
 
 def avatar_storage_dir(settings: Settings) -> Path:
@@ -459,5 +468,6 @@ __all__ = [
     "ensure_avatar_storage_dir",
     "inspect_avatar_upload",
     "normalize_avatar_upload",
+    "season_member_avatar_url",
     "stored_avatar_file",
 ]

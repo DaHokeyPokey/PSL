@@ -56,6 +56,7 @@ def test_list_participants_returns_capabilities_pending_items_and_actions(
     fake_db = FakeDb()
     commissioner = _user(username="commish")
     member = _user(username="member", display_name="Member")
+    member.avatar_path = f"{member.id}-0f1e2d3c4b5a6978.png"
     set_record = _set_record()
     season = _season(set_record.id, commissioner.id)
     participant = SeasonParticipant(
@@ -66,6 +67,15 @@ def test_list_participants_returns_capabilities_pending_items_and_actions(
         status=SeasonParticipantStatus.ACTIVE,
         joined_via="invite_acceptance",
         joined_at=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+    )
+    commissioner_seat = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=commissioner.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="season_creation",
+        joined_at=datetime(2026, 5, 24, 12, 0, tzinfo=UTC),
     )
     invite = SeasonInvite(
         id=uuid.uuid4(),
@@ -87,7 +97,12 @@ def test_list_participants_returns_capabilities_pending_items_and_actions(
                     participant=participant,
                     user=member,
                     available_actions=("remove",),
-                )
+                ),
+                SeasonParticipantResult(
+                    participant=commissioner_seat,
+                    user=commissioner,
+                    available_actions=(),
+                ),
             ],
             pending_invites=[
                 SeasonInviteMutationResult(
@@ -124,6 +139,9 @@ def test_list_participants_returns_capabilities_pending_items_and_actions(
                     "id": str(member.id),
                     "username": "member",
                     "display_name": "Member",
+                    "avatar_url": (
+                        f"/api/v1/seasons/{season.id}/members/{member.id}/avatar?v=0f1e2d3c4b5a6978"
+                    ),
                 },
                 "role": "member",
                 "status": "active",
@@ -131,7 +149,22 @@ def test_list_participants_returns_capabilities_pending_items_and_actions(
                 "joined_at": "2026-05-25T12:00:00Z",
                 "removed_at": None,
                 "available_actions": ["remove"],
-            }
+            },
+            {
+                "id": str(commissioner_seat.id),
+                "user": {
+                    "id": str(commissioner.id),
+                    "username": "commish",
+                    "display_name": "Player",
+                    "avatar_url": None,
+                },
+                "role": "commissioner",
+                "status": "active",
+                "joined_via": "season_creation",
+                "joined_at": "2026-05-24T12:00:00Z",
+                "removed_at": None,
+                "available_actions": [],
+            },
         ],
         "pending_invites": [
             {

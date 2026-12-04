@@ -118,7 +118,12 @@ function participantResponse(): unknown {
     items: [
       {
         id: "participant-1",
-        user: { id: "user-2", username: "member", display_name: "Member" },
+        user: {
+          id: "user-2",
+          username: "member",
+          display_name: "Member",
+          avatar_url: "/api/v1/seasons/season-1/members/user-2/avatar?v=0f1e2d3c4b5a6978"
+        },
         role: "member",
         status: "active",
         joined_via: "invite_acceptance",
@@ -176,8 +181,13 @@ function scheduleEnvelope(status = "draft"): unknown {
           status: "scheduled",
           is_bye: false,
           is_main_table: false,
-          player_one: { id: "user-1", username: "commish", display_name: "Commissioner" },
-          player_two: { id: "user-2", username: "member", display_name: "Member" },
+          player_one: {
+            id: "user-1",
+            username: "commish",
+            display_name: "Commissioner",
+            avatar_url: "/api/v1/seasons/season-1/members/user-1/avatar?v=0f1e2d3c4b5a6978"
+          },
+          player_two: { id: "user-2", username: "member", display_name: "Member", avatar_url: null },
           bye_player: null,
           agreed_match_time_at: null,
           agreed_match_time_set_by_user_id: null,
@@ -198,8 +208,13 @@ function scheduleEnvelope(status = "draft"): unknown {
       },
       warnings: status === "draft" ? ["existing_draft_replaced"] : [],
       participants: [
-        { id: "user-1", username: "commish", display_name: "Commissioner" },
-        { id: "user-2", username: "member", display_name: "Member" }
+        {
+          id: "user-1",
+          username: "commish",
+          display_name: "Commissioner",
+          avatar_url: "/api/v1/seasons/season-1/members/user-1/avatar?v=0f1e2d3c4b5a6978"
+        },
+        { id: "user-2", username: "member", display_name: "Member", avatar_url: null }
       ]
     }
   };
@@ -280,7 +295,12 @@ function standingsEnvelope(): unknown {
     standings: [
       {
         rank: 1,
-        member: { id: "user-1", username: "commish", display_name: "Commissioner" },
+        member: {
+          id: "user-1",
+          username: "commish",
+          display_name: "Commissioner",
+          avatar_url: "/api/v1/seasons/season-1/members/user-1/avatar?v=0f1e2d3c4b5a6978"
+        },
         match_record: "1-0",
         game_wins: 2,
         total_points: 5,
@@ -840,6 +860,9 @@ describe("season API", () => {
     await removeSeasonParticipant("season-1", "user-2");
 
     expect(participants.items[0].joinedVia).toBe("invite_acceptance");
+    expect(participants.items[0].user.avatarUrl).toBe(
+      "/api/v1/seasons/season-1/members/user-2/avatar?v=0f1e2d3c4b5a6978"
+    );
     expect(participants.items[0].availableActions).toContain("remove");
     expect(participants.pendingInvites[0].invitee.displayName).toBe("Invited");
     expect(participants.capabilities.canInviteUsers).toBe(true);
@@ -1091,14 +1114,23 @@ describe("season API", () => {
     });
 
     expect(published.matches[0]).toMatchObject({
-      playerOne: { displayName: "Commissioner" },
+      playerOne: {
+        displayName: "Commissioner",
+        avatarUrl: "/api/v1/seasons/season-1/members/user-1/avatar?v=0f1e2d3c4b5a6978"
+      },
+      playerTwo: { displayName: "Member", avatarUrl: null },
       roundLabel: "Week 1",
       isMainTable: false,
       status: "scheduled"
     });
     expect(published.participants).toEqual([
-      { id: "user-1", username: "commish", displayName: "Commissioner" },
-      { id: "user-2", username: "member", displayName: "Member" }
+      {
+        id: "user-1",
+        username: "commish",
+        displayName: "Commissioner",
+        avatarUrl: "/api/v1/seasons/season-1/members/user-1/avatar?v=0f1e2d3c4b5a6978"
+      },
+      { id: "user-2", username: "member", displayName: "Member", avatarUrl: null }
     ]);
     expect(validation.isValid).toBe(true);
     expect(match.agreedMatchTimeAt).toBe("2026-06-07T20:00:00Z");
@@ -1197,6 +1229,7 @@ describe("season API", () => {
     expect(standings[0]).toMatchObject({
       gameWins: 2,
       matchRecord: "1-0",
+      member: { avatarUrl: "/api/v1/seasons/season-1/members/user-1/avatar?v=0f1e2d3c4b5a6978" },
       totalPoints: 5
     });
     expect(fetchMock).toHaveBeenCalledWith(

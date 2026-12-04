@@ -89,9 +89,7 @@ from .shared import (
     _count_active_members,
     _date_on_or_after_week_day,
     _has_published_regular_schedule,
-    _is_admin,
     _lifecycle_state,
-    _load_active_participant,
     _load_active_participants,
     _load_additional_sets,
     _load_allowed_set,
@@ -106,6 +104,7 @@ from .shared import (
     _participant_counts_as_member,
     _publish_blockers,
     _require_commissioner_or_admin,
+    _require_season_viewer,
     _rules_state,
     _schedule_rounds_to_redate,
     _season_lifecycle_window,
@@ -441,18 +440,12 @@ async def get_season_detail(
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...] = (),
 ) -> SeasonDetailResult:
-    season = await _load_season(db, season_id=season_id)
-    if season is None:
-        raise SeasonNotFoundError()
-    participant = await _load_active_participant(db, season_id=season.id, user_id=actor_user_id)
-    if not _is_admin(actor_global_roles) and (
-        participant is None
-        or (
-            season.status is SeasonStatus.DRAFT
-            and participant.role is not SeasonParticipantRole.COMMISSIONER
-        )
-    ):
-        raise SeasonNotFoundError()
+    season = await _require_season_viewer(
+        db,
+        season_id=season_id,
+        actor_user_id=actor_user_id,
+        actor_global_roles=actor_global_roles,
+    )
     selected_set = (
         await _load_allowed_set(db, set_id=season.selected_set_id, held=True)
         if season.selected_set_id is not None
