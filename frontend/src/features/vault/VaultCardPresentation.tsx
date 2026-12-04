@@ -468,6 +468,7 @@ export function VaultCardFilterBar({
   emptyRarityMessage,
   expandedSetGroups,
   filterState,
+  hideLandsToggle,
   manaFilterAriaLabel,
   manaOptions,
   manaValueFilterAriaLabel,
@@ -511,6 +512,8 @@ export function VaultCardFilterBar({
   emptyRarityMessage?: string;
   expandedSetGroups: string[];
   filterState: VaultFilterName;
+  // Season Pool lists only (#469).
+  hideLandsToggle?: { checked: boolean; onChange: (hideLands: boolean) => void };
   manaFilterAriaLabel?: string;
   manaOptions: readonly VaultManaFilterOption[];
   manaValueFilterAriaLabel?: string;
@@ -752,6 +755,17 @@ export function VaultCardFilterBar({
           <span>{resetAction.label}</span>
         </button>
       </div>
+
+      {hideLandsToggle ? (
+        <label className="checkbox psl-vault-hide-lands-toggle">
+          <input
+            checked={hideLandsToggle.checked}
+            onChange={(event) => hideLandsToggle.onChange(event.currentTarget.checked)}
+            type="checkbox"
+          />{" "}
+          Hide lands
+        </label>
+      ) : null}
 
       {resultControls}
     </>

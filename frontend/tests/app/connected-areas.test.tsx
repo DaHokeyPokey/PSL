@@ -1,6 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { weeklyAddWeekLabel } from "../../src/features/seasons/weeklyAddWeeks";
 import { AppRoutes } from "../../src/routes/AppRoutes";
@@ -167,6 +168,49 @@ const regularSeasonSnapshot = {
   }
 };
 
+// Every player's Season Pool: a creature, each kind of land (the Plains is the included copy), and a double-faced
+// card whose back is a land. 6 copies count: the Hunter's 2 and one of each other card but the Plains (#469).
+const landPoolCards: [name: string, typeLine: string][] = [
+  ["Helpful Hunter", "Creature — Cat"],
+  ["Forest", "Basic Land — Forest"],
+  ["Plains", "Basic Land — Plains"],
+  ["Evolving Wilds", "Land"],
+  ["Dryad Arbor", "Land Creature — Forest Dryad"],
+  ["Search for Azcanta", "Legendary Enchantment // Legendary Land"]
+];
+
+function landPool(ownerId: string) {
+  const owner = [walker, ember, draftFan].find((user) => user.id === ownerId) ?? walker;
+  return {
+    pool: {
+      season_id: "season-1",
+      owner: { id: owner.id, username: owner.username, display_name: owner.display_name },
+      items: landPoolCards.map(([name, typeLine], index) => ({
+        id: `pool-entry-${index + 1}`,
+        season_id: "season-1",
+        owner_user_id: owner.id,
+        card: {
+          id: `pool-card-${index + 1}`,
+          name,
+          set: { id: "set-1", code: "fdn", name: "Foundations", released_at: "2024-11-15" },
+          collector_number: String(index + 1),
+          rarity: "common",
+          mana_cost: null,
+          cmc: "0",
+          type_line: typeLine,
+          oracle_text: null,
+          image_uris: {}
+        },
+        finish: "nonfoil",
+        quantity: name === "Helpful Hunter" ? 2 : 1,
+        updated_at: "2026-05-25T12:00:00Z",
+        included_basic_land: name === "Plains"
+      })),
+      pagination: { limit: 100, offset: 0, has_more: false }
+    }
+  };
+}
+
 function routeFetch(phase: "regular_season" | "scheduled") {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const path = new URL(String(input), "http://localhost").pathname;
@@ -220,6 +264,10 @@ function routeFetch(phase: "regular_season" | "scheduled") {
     }
     if (path === "/api/v1/seasons/season-1/standings") {
       return jsonResponse({ standings: [] });
+    }
+    const poolOwnerId = /^\/api\/v1\/seasons\/season-1\/card-pools\/(user-\d)$/.exec(path)?.[1];
+    if (poolOwnerId) {
+      return jsonResponse(landPool(poolOwnerId));
     }
     if (path === "/api/v1/seasons/season-1/card-pool/breakdown") {
       return jsonResponse({ players: [] });
@@ -317,6 +365,63 @@ describe("Player names: the same names on every page", () => {
     const results = screen.getByRole("heading", { name: "Frozen match results" }).closest("section") as HTMLElement;
     expect(within(results).getByText("Planeswalker defeated Ember Mage 2-1.")).toBeTruthy();
     expect(within(results).getByText("Draft Fan had a bye.")).toBeTruthy();
+  });
+});
+
+describe("Season Pool Hide lands: the same lands hidden in every Season Pool list", () => {
+  // One stored choice, as another list or an earlier visit left it (#469).
+  beforeEach(() => {
+    window.localStorage.setItem("psl.seasonPool.hideLands", "true");
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    window.localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  // The land creature and every other land are hidden; the card with a land back keeps its non-land front.
+  const shownCards = ["Helpful Hunter", "Search for Azcanta"];
+
+  it("Season Vault Season Pool", async () => {
+    const user = userEvent.setup();
+    routeFetch("regular_season");
+    renderAt("/seasons/season-1/season-vault-deck-builder");
+
+    await user.click(await screen.findByRole("button", { name: "Open left Season Pool" }));
+    const pool = screen.getByRole("region", { name: "Season Pool" });
+    await within(pool).findByRole("article", { name: "Helpful Hunter" });
+    expect(within(pool).getByRole("checkbox", { name: "Hide lands" })).toHaveProperty("checked", true);
+    expect(within(pool).getAllByRole("article").map((card) => card.getAttribute("aria-label"))).toEqual(shownCards);
+    expect(within(pool).getByText("5 printings · 6 copies")).toBeTruthy();
+  });
+
+  it("season page pool pop-up", async () => {
+    const user = userEvent.setup();
+    routeFetch("regular_season");
+    renderAt("/seasons/season-1");
+
+    const board = await screen.findByLabelText("Week 1 pairings");
+    await user.click(within(board).getByRole("button", { name: "View Ember Mage's card pool" }));
+    const dialog = await screen.findByRole("dialog", { name: "Ember Mage's card pool" });
+    await within(dialog).findByRole("article", { name: "Helpful Hunter" });
+    expect(within(dialog).getByRole("checkbox", { name: "Hide lands" })).toHaveProperty("checked", true);
+    expect(within(dialog).getAllByRole("article").map((card) => card.getAttribute("aria-label"))).toEqual(shownCards);
+    expect(within(dialog).getByText("6 cards")).toBeTruthy();
+  });
+
+  it("season details Card pools panel", async () => {
+    const user = userEvent.setup();
+    routeFetch("regular_season");
+    renderAt("/seasons/season-1/details");
+
+    const panel = await screen.findByRole("region", { name: "Card pools" });
+    await within(panel).findByRole("option", { name: "Ember Mage" });
+    await user.selectOptions(within(panel).getByLabelText("Pool owner"), "user-2");
+    await user.click(within(panel).getByRole("button", { name: "View pool" }));
+    await within(panel).findByRole("heading", { name: "Helpful Hunter" });
+    expect(within(panel).getByRole("checkbox", { name: "Hide lands" })).toHaveProperty("checked", true);
+    expect(within(panel).getAllByRole("heading", { level: 4 }).map((card) => card.textContent)).toEqual(shownCards);
   });
 });
 

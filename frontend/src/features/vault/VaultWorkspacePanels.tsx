@@ -290,6 +290,9 @@ export interface VaultWorkspaceRendererModel {
   vaultTotalsText: string;
   showUnownedCards: boolean;
   setShowUnownedCards: (show: boolean) => void;
+  // Season Pool only (#469); always false in the profile Vault.
+  hideLands: boolean;
+  updateHideLands: (hide: boolean) => void;
   // Why unowned cards are not showing yet (no set chosen, loading, or a load error).
   unownedCardsStatus: string | null;
 }
@@ -307,7 +310,7 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
     vaultExpandedSetGroups, vaultOpenFilter, vaultOrder, vaultPageSize, vaultSelectedCardIds,
     vaultSelectedManaColors, vaultSelectedManaValues, vaultSelectedRarities, vaultSelectedSetCodes,
     vaultSetFilterQuery, vaultDropTargetClassName, vaultTotalsText, showUnownedCards, setShowUnownedCards,
-    unownedCardsStatus } = model;
+    hideLands, updateHideLands, unownedCardsStatus } = model;
 
 function renderPaneHome(pane: VaultPane): ReactNode {
     const availableModules = availableModulesForPaneHome(pane);
@@ -487,6 +490,9 @@ function renderPaneHome(pane: VaultPane): ReactNode {
           <VaultCardFilterBar
             expandedSetGroups={expandedSetGroups}
             filterState={openFilter}
+            hideLandsToggle={
+              !isSearchModule && isSeasonWorkspace ? { checked: hideLands, onChange: updateHideLands } : undefined
+            }
             manaOptions={VAULT_MANA_FILTERS}
             manaValueOptions={VAULT_MANA_VALUE_OPTIONS}
             onClearManaColors={() => clearModuleManaColors(module)}
@@ -520,7 +526,9 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                 pageNavLabel={isSeasonWorkspace ? "Season Pool source pages" : undefined}
                 pageSelectAriaLabel={isSeasonWorkspace ? "Season Pool source page" : undefined}
                 pageSize={pageSize}
-                rangeText={pagination.rangeText}
+                rangeText={
+                  !isSearchModule && hideLands ? `${pagination.rangeText} (lands hidden)` : pagination.rangeText
+                }
                 totalCardCountText={!isSearchModule ? vaultTotalsText : undefined}
                 totalPages={pagination.totalPages}
               />

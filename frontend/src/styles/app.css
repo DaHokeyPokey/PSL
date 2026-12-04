@@ -10611,13 +10611,23 @@ textarea.textarea:focus-visible,
   cursor: default;
 }
 
-.psl-vault-unowned-toggle {
+.psl-vault-unowned-toggle,
+.psl-vault-hide-lands-toggle {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
   color: var(--psl-text-muted);
   font-size: 0.85rem;
   white-space: nowrap;
+}
+
+.psl-vault-hide-lands-toggle {
+  justify-self: start;
+}
+
+/* Its own row above the result controls, so the filter columns keep their widths (#469). */
+.psl-vault-search-panel > .psl-vault-hide-lands-toggle {
+  grid-column: 1 / -1;
 }
 
 .psl-vault-unowned-status {
