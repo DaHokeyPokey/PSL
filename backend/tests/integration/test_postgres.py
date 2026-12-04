@@ -7835,7 +7835,99 @@ def test_bye_picks_migration_refuses_a_downgrade_that_would_leave_a_week_below_z
         assert integration_loop.run_until_complete(ledger(world.season_id)) == before
         assert (
             integration_loop.run_until_complete(_current_revision(postgres_engine))
-            == _BYE_PICKS_REVISION
+            == _alembic_head()
         )
     finally:
         integration_loop.run_until_complete(forget_the_season(world.season_id))
+
+
+_NOTIFICATION_TYPES_REVISION = "20261204_0039"
+
+# Every title the app has sent as a system notification, and the type it moves to (#272).
+_SYSTEM_TITLE_TYPES = {
+    "Agreed match time updated": "match_time_updated",
+    "Match result confirmed": "match_result",
+    "Match result resolved": "match_result",
+    "Match result updated": "match_result",
+    "Match result reset": "match_result_reset",
+    "Match cancelled": "match_cancelled",
+    "Playoff bracket generated": "playoffs",
+    "Playoff seeds adjusted": "playoffs",
+    "Playoff bracket published": "playoffs",
+    "Playoffs approved": "playoffs",
+    "Playoff approval reopened": "playoffs",
+    "Season reopened": "playoffs",
+    "Season finalized": "season_finalized",
+    "Pack totals changed": "season_settings_updated",
+}
+
+
+def test_notification_types_migration_relabels_system_notifications_by_title(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # Each system notification the app sent before #272 moves to its own type by its exact
+    # title. Any other title stays system, and a row of another type keeps its type. The
+    # downgrade turns the new types back into system; upgrading again moves them again.
+    sessionmaker = db_session.get_sessionmaker()
+    migration = _alembic_scripts().get_revision(_NOTIFICATION_TYPES_REVISION)
+    assert migration is not None
+    assert migration.down_revision == _BYE_PICKS_REVISION
+    user_id = uuid4()
+    titled = {uuid4(): title for title in _SYSTEM_TITLE_TYPES}
+    unknown_id, invite_id = uuid4(), uuid4()
+
+    async def seed() -> None:
+        async with sessionmaker.begin() as session:
+            await _insert_players(session, user_id)
+            rows = [
+                *((row_id, "system", title) for row_id, title in titled.items()),
+                (unknown_id, "system", "Welcome to the league"),
+                # A season invite that happens to carry a system title keeps its type.
+                (invite_id, "season_invite", "Match cancelled"),
+            ]
+            for row_id, kind, title in rows:
+                await session.execute(
+                    text(
+                        "INSERT INTO notifications (id, user_id, type, title)"
+                        " VALUES (:id, :user_id, CAST(:type AS notification_type), :title)"
+                    ),
+                    {"id": row_id, "user_id": user_id, "type": kind, "title": title},
+                )
+
+    async def types() -> dict[UUID, str]:
+        async with postgres_engine.connect() as connection:
+            rows = await connection.execute(
+                text("SELECT id, type::text FROM notifications WHERE user_id = :user_id"),
+                {"user_id": user_id},
+            )
+            return {row_id: kind for row_id, kind in rows}
+
+    relabeled = {
+        **{row_id: _SYSTEM_TITLE_TYPES[title] for row_id, title in titled.items()},
+        unknown_id: "system",
+        invite_id: "season_invite",
+    }
+    as_before = {
+        **{row_id: "system" for row_id in titled},
+        unknown_id: "system",
+        invite_id: "season_invite",
+    }
+
+    downgraded = _run_alembic("downgrade", _BYE_PICKS_REVISION)
+    assert downgraded.returncode == 0, downgraded.stderr
+    try:
+        integration_loop.run_until_complete(seed())
+    finally:
+        upgraded = _run_alembic("upgrade", "head")
+    assert upgraded.returncode == 0, upgraded.stderr
+    assert integration_loop.run_until_complete(types()) == relabeled
+
+    downgraded = _run_alembic("downgrade", _BYE_PICKS_REVISION)
+    assert downgraded.returncode == 0, downgraded.stderr
+    try:
+        assert integration_loop.run_until_complete(types()) == as_before
+    finally:
+        rerun = _run_alembic("upgrade", "head")
+    assert rerun.returncode == 0, rerun.stderr
+    assert integration_loop.run_until_complete(types()) == relabeled

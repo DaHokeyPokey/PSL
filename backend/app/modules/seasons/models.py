@@ -102,6 +102,14 @@ class NotificationType(StrEnum):
     RESULT_REMINDER = "result_reminder"
     SYSTEM = "system"
     SEASON_RULES_UPDATED = "season_rules_updated"
+    # One type per kind of event, so each shows its own heading and action (#272).
+    MATCH_TIME_UPDATED = "match_time_updated"
+    MATCH_RESULT = "match_result"
+    MATCH_RESULT_RESET = "match_result_reset"
+    MATCH_CANCELLED = "match_cancelled"
+    PLAYOFFS = "playoffs"
+    SEASON_FINALIZED = "season_finalized"
+    SEASON_SETTINGS_UPDATED = "season_settings_updated"
 
 
 class NotificationStatus(StrEnum):

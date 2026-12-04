@@ -2839,6 +2839,8 @@ export interface components {
         };
         /** NotificationResponse */
         NotificationResponse: {
+            /** Actor Name */
+            actor_name: string | null;
             /** Actor User Id */
             actor_user_id: string | null;
             /** Archived At */
@@ -2866,6 +2868,8 @@ export interface components {
             resource_type: string | null;
             /** Season Id */
             season_id: string | null;
+            /** Season Name */
+            season_name: string | null;
             status: components["schemas"]["NotificationStatus"];
             /** Title */
             title: string;
@@ -2886,7 +2890,7 @@ export interface components {
          * NotificationType
          * @enum {string}
          */
-        NotificationType: "season_invite" | "invite_declined" | "invite_capacity_failed" | "match_dispute" | "result_reminder" | "system" | "season_rules_updated";
+        NotificationType: "season_invite" | "invite_declined" | "invite_capacity_failed" | "match_dispute" | "result_reminder" | "system" | "season_rules_updated" | "match_time_updated" | "match_result" | "match_result_reset" | "match_cancelled" | "playoffs" | "season_finalized" | "season_settings_updated";
         /** PasswordChangeRequest */
         PasswordChangeRequest: {
             /** Current Password */

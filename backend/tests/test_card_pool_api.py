@@ -2098,7 +2098,7 @@ def test_raising_a_running_seasons_season_packs_grows_every_players_season_cap()
     )
     notice = next(item for item in world.db.added if isinstance(item, Notification))
     assert (notice.type, notice.season_id, notice.metadata_json["season_name"]) == (
-        NotificationType.SYSTEM,
+        NotificationType.SEASON_SETTINGS_UPDATED,
         world.season.id,
         world.season.name,
     )

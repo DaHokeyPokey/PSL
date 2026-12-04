@@ -748,6 +748,10 @@ class NotificationResponse(BaseModel):
     resource_id: uuid.UUID | None
     # Only the notification list fills this in, and only for season invites.
     invite_actionable: bool | None
+    # Only the notification list fills these in (#272): the season's name, and the sender's
+    # display name, else username; null without a season or sender.
+    season_name: str | None
+    actor_name: str | None
     metadata: dict[str, object]
     read_at: datetime | None
     archived_at: datetime | None
@@ -759,6 +763,8 @@ class NotificationResponse(BaseModel):
         notification: Notification,
         *,
         invite_actionable: bool | None = None,
+        season_name: str | None = None,
+        actor_name: str | None = None,
     ) -> Self:
         return cls(
             id=notification.id,
@@ -771,6 +777,8 @@ class NotificationResponse(BaseModel):
             resource_type=notification.resource_type,
             resource_id=notification.resource_id,
             invite_actionable=invite_actionable,
+            season_name=season_name,
+            actor_name=actor_name,
             metadata=dict(notification.metadata_json),
             read_at=notification.read_at,
             archived_at=notification.archived_at,
@@ -791,6 +799,16 @@ class NotificationsResponse(BaseModel):
                     invite_actionable=(
                         notification.resource_id in page.actionable_invite_ids
                         if notification.type is NotificationType.SEASON_INVITE
+                        else None
+                    ),
+                    season_name=(
+                        page.season_names.get(notification.season_id)
+                        if notification.season_id is not None
+                        else None
+                    ),
+                    actor_name=(
+                        page.actor_names.get(notification.actor_user_id)
+                        if notification.actor_user_id is not None
                         else None
                     ),
                 )
