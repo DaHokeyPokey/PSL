@@ -7,8 +7,9 @@ Create Date: 2026-12-04 00:00:00.000000
 Each kind of notification gets its own type, so the app shows each with its own heading and
 action (#272). The app sent most of them as system before. The upgrade adds the new types and
 moves the system notifications the app sent onto them, matched by their exact titles, the older
-wordings included. A system notification with any other title stays system, and nothing else in
-a row changes.
+wordings included. Rules notices that 20261201_0035's downgrade left as system move back to
+season_rules_updated. A system notification with any other title stays system, and nothing else
+in a row changes.
 
 The downgrade turns the new types back into system ones, so code from before this revision can
 read every inbox. PostgreSQL can't drop an enum value, so the values stay, as 20261201_0035
@@ -42,8 +43,13 @@ _SYSTEM_TITLE_TYPES = {
     "Season reopened": "playoffs",
     "Season finalized": "season_finalized",
     "Pack totals changed": "season_settings_updated",
+    # 20261201_0035's downgrade turned rules notices into system ones. Code from before this
+    # revision already reads season_rules_updated, so the downgrade below leaves it alone.
+    "Season rules updated": "season_rules_updated",
 }
-_NEW_TYPES = tuple(dict.fromkeys(_SYSTEM_TITLE_TYPES.values()))
+_NEW_TYPES = tuple(
+    kind for kind in dict.fromkeys(_SYSTEM_TITLE_TYPES.values()) if kind != "season_rules_updated"
+)
 
 _RELABEL = sa.text(
     "UPDATE notifications SET type = CAST(:new_type AS notification_type)"

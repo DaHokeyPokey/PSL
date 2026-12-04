@@ -7869,13 +7869,15 @@ def test_notification_types_migration_relabels_system_notifications_by_title(
     # Each system notification the app sent before #272 moves to its own type by its exact
     # title. Any other title stays system, and a row of another type keeps its type. The
     # downgrade turns the new types back into system; upgrading again moves them again.
+    # A rules notice that 0035's downgrade left as system moves back to season_rules_updated,
+    # and keeps it on the downgrade, since code at 0038 already reads that type.
     sessionmaker = db_session.get_sessionmaker()
     migration = _alembic_scripts().get_revision(_NOTIFICATION_TYPES_REVISION)
     assert migration is not None
     assert migration.down_revision == _BYE_PICKS_REVISION
     user_id = uuid4()
     titled = {uuid4(): title for title in _SYSTEM_TITLE_TYPES}
-    unknown_id, invite_id = uuid4(), uuid4()
+    unknown_id, invite_id, rules_id = uuid4(), uuid4(), uuid4()
 
     async def seed() -> None:
         async with sessionmaker.begin() as session:
@@ -7885,6 +7887,7 @@ def test_notification_types_migration_relabels_system_notifications_by_title(
                 (unknown_id, "system", "Welcome to the league"),
                 # A season invite that happens to carry a system title keeps its type.
                 (invite_id, "season_invite", "Match cancelled"),
+                (rules_id, "system", "Season rules updated"),
             ]
             for row_id, kind, title in rows:
                 await session.execute(
@@ -7907,11 +7910,13 @@ def test_notification_types_migration_relabels_system_notifications_by_title(
         **{row_id: _SYSTEM_TITLE_TYPES[title] for row_id, title in titled.items()},
         unknown_id: "system",
         invite_id: "season_invite",
+        rules_id: "season_rules_updated",
     }
     as_before = {
         **{row_id: "system" for row_id in titled},
         unknown_id: "system",
         invite_id: "season_invite",
+        rules_id: "season_rules_updated",
     }
 
     downgraded = _run_alembic("downgrade", _BYE_PICKS_REVISION)
