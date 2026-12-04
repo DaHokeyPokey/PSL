@@ -4856,6 +4856,7 @@ export interface components {
         };
         /** SubmittedDeckCardResponse */
         SubmittedDeckCardResponse: {
+            card: components["schemas"]["CardSearchItem"];
             /** Card Name */
             card_name: string;
             /**
@@ -4872,6 +4873,11 @@ export interface components {
         SubmittedDeckResponse: {
             /** Cards */
             cards: components["schemas"]["SubmittedDeckCardResponse"][];
+            /**
+             * Current Deck Name
+             * @description The deck's name now, which a later rename can change; null once the deck is gone.
+             */
+            current_deck_name: string | null;
             /**
              * Season Deck Id
              * Format: uuid

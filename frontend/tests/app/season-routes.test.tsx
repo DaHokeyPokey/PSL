@@ -3820,11 +3820,64 @@ describe("match page decks played", () => {
     globalThis.fetch = originalFetch;
   });
 
-  function deckCard(id: string, name: string, collectorNumber: string): unknown {
-    return { card_printing_id: id, card_name: name, set_code: "clu", collector_number: collectorNumber };
+  // A snapshot card carries its printing's summary, so the deck pop-up needs no card search (#468).
+  function deckCard(
+    id: string,
+    name: string,
+    collectorNumber: string,
+    {
+      colors = ["R"],
+      manaCost = "{R}",
+      manaValue = "1",
+      rarity = "common",
+      typeLine = "Instant"
+    }: { colors?: string[]; manaCost?: string | null; manaValue?: string; rarity?: string; typeLine?: string } = {}
+  ): unknown {
+    return {
+      card_printing_id: id,
+      card_name: name,
+      set_code: "clu",
+      collector_number: collectorNumber,
+      card: {
+        id,
+        name,
+        set: {
+          id: "set-clu",
+          code: "clu",
+          name: "Ravnica: Clue Edition",
+          released_at: "2024-02-23",
+          icon_svg_uri: null,
+          group_code: null,
+          group_name: null
+        },
+        collector_number: collectorNumber,
+        rarity,
+        mana_cost: manaCost,
+        cmc: manaValue,
+        type_line: typeLine,
+        oracle_text: `${name} rules text.`,
+        power: null,
+        toughness: null,
+        colors,
+        color_identity: colors,
+        keywords: [],
+        layout: "normal",
+        image_uris: { small: `https://cards.scryfall.io/small/front/${id}.jpg` },
+        finishes: ["nonfoil"]
+      }
+    };
   }
 
-  function deckSubmission(userId: string, deckName: string | null, cards: unknown[] = []): unknown {
+  function basicLand(id: string, name: string, collectorNumber: string): unknown {
+    return deckCard(id, name, collectorNumber, { colors: [], manaCost: null, manaValue: "0", typeLine: `Basic Land - ${name}` });
+  }
+
+  function deckSubmission(
+    userId: string,
+    deckName: string | null,
+    cards: unknown[] = [],
+    currentDeckName: string | null = deckName
+  ): unknown {
     const deckId = deckName ? `deck-${userId}` : null;
     return {
       id: `submission-${userId}`,
@@ -3835,72 +3888,47 @@ describe("match page decks played", () => {
       note: null,
       season_deck_id: deckId,
       season_deck_name: deckName,
-      submitted_deck: deckName ? { season_deck_id: deckId, season_deck_name: deckName, cards } : null,
+      submitted_deck: deckName
+        ? { season_deck_id: deckId, season_deck_name: deckName, current_deck_name: currentDeckName, cards }
+        : null,
       submitted_at: "2026-06-07T20:30:00Z"
     };
   }
 
-  // Shock sorts first: the list follows the deck builder's collector-number order, not names.
   const burnDeck = deckSubmission("user-1", "Burn", [
-    deckCard("printing-bolt", "Lightning Bolt", "141"),
-    deckCard("printing-mountain", "Mountain", "270"),
-    deckCard("printing-bolt", "Lightning Bolt", "141"),
+    deckCard("printing-bolt", "Lightning Bolt", "141", { rarity: "uncommon" }),
+    basicLand("printing-mountain", "Mountain", "270"),
+    deckCard("printing-bolt", "Lightning Bolt", "141", { rarity: "uncommon" }),
     deckCard("printing-shock", "Shock", "9")
   ]);
-  // Two Island printings group under one name with the highest collector number, as in the deck builder.
+  // Two Island printings stack under one name with the highest collector number, as in the deck builder.
   const controlDeck = deckSubmission("user-2", "Control", [
-    deckCard("printing-island", "Island", "265"),
-    deckCard("printing-counterspell", "Counterspell", "50"),
-    deckCard("printing-island-2", "Island", "266")
+    basicLand("printing-island", "Island", "265"),
+    deckCard("printing-counterspell", "Counterspell", "50", {
+      colors: ["U"],
+      manaCost: "{U}{U}",
+      manaValue: "2",
+      rarity: "uncommon"
+    }),
+    basicLand("printing-island-2", "Island", "266")
   ]);
 
-  function cardSearchResponse(id = "printing-bolt", name = "Lightning Bolt", collectorNumber = "141"): unknown {
-    return {
-      items: [
-        {
-          id,
-          name,
-          set: { id: "set-clu", code: "clu", name: "Ravnica: Clue Edition", released_at: "2024-02-23" },
-          collector_number: collectorNumber,
-          rarity: "uncommon",
-          mana_cost: "{R}",
-          cmc: "1",
-          type_line: "Instant",
-          oracle_text: `${name} deals 3 damage to any target.`,
-          power: null,
-          toughness: null,
-          colors: ["R"],
-          color_identity: ["R"],
-          keywords: [],
-          layout: "normal",
-          image_uris: { small: "https://cards.scryfall.io/small/front/bolt.jpg" },
-          finishes: ["nonfoil"]
-        }
-      ],
-      pagination: { limit: 200, offset: 0, has_more: false }
-    };
-  }
-
+  // No card search route: the deck pop-up must not need one (#468).
   function renderMatchPage(
     result: unknown,
     {
-      cardSearch,
       matchStatus = "completed",
       path = "/seasons/season-1/matches/match-1",
       role = "member"
     }: {
-      cardSearch?: (url: string) => Promise<Response>;
       matchStatus?: "cancelled" | "completed" | "forfeit" | "scheduled";
       path?: string;
       role?: "commissioner" | "member";
     } = {}
   ) {
-    const responseFor = (url: string): Response | Promise<Response> => {
+    const responseFor = (url: string): Response => {
       if (url.includes("/matches/match-1/result")) {
         return jsonResponse(result);
-      }
-      if (url.includes("/cards/search")) {
-        return cardSearch ? cardSearch(url) : jsonResponse(cardSearchResponse());
       }
       if (url.includes("/decks/")) {
         return jsonResponse(seasonDecksEnvelope());
@@ -3932,93 +3960,195 @@ describe("match page decks played", () => {
     return article;
   }
 
-  function deckEntries(container: HTMLElement, deckName: string): string[] {
-    return within(within(container).getByRole("list", { name: `${deckName} cards` }))
-      .getAllByRole("listitem")
-      .map((item) => item.textContent ?? "");
+  async function openDeck(
+    user: ReturnType<typeof userEvent.setup>,
+    heading: string,
+    deckName: string,
+    title: string
+  ): Promise<{ deckButton: HTMLElement; dialog: HTMLElement }> {
+    const deckButton = within(await submissionCard(heading)).getByRole("button", { name: deckName });
+    await user.click(deckButton);
+    return { deckButton, dialog: screen.getByRole("dialog", { name: title }) };
   }
 
-  it("shows both decks played on a confirmed match, grouped like the deck builder's list", async () => {
+  function stackNames(dialog: HTMLElement): string[] {
+    return within(dialog)
+      .getAllByRole("article")
+      .map((stack) => stack.getAttribute("aria-label") ?? "");
+  }
+
+  it("shows each deck played as a link with its name, not a list of its cards", async () => {
     renderMatchPage(matchResultEnvelope("confirmed", [burnDeck, controlDeck]));
 
     const own = await submissionCard("Your submitted result");
-    expect(within(own).getByText("Burn")).toBeTruthy();
-    expect(within(own).getByText("4 cards")).toBeTruthy();
-    expect(deckEntries(own, "Burn")).toEqual(["1 × Shock CLU #9", "2 × Lightning Bolt CLU #141", "1 × Mountain CLU #270"]);
+    expect(within(own).getByText(/^Deck:/).textContent).toBe("Deck: Burn");
+    expect(within(own).getByRole("button", { name: "Burn" })).toBeTruthy();
+    expect(within(own).queryByRole("list")).toBeNull();
+    expect(within(own).queryByText(/Lightning Bolt/)).toBeNull();
 
     const opponent = await submissionCard("Member submitted");
-    expect(within(opponent).getByText("Control")).toBeTruthy();
-    expect(within(opponent).getByText("3 cards")).toBeTruthy();
-    expect(deckEntries(opponent, "Control")).toEqual(["1 × Counterspell CLU #50", "2 × Island CLU #266"]);
+    expect(within(opponent).getByText(/^Deck:/).textContent).toBe("Deck: Control");
+    expect(within(opponent).getByRole("button", { name: "Control" })).toBeTruthy();
+    expect(within(opponent).queryByRole("list")).toBeNull();
+    // The current name equals the submitted one, so no brackets.
+    expect(screen.queryByText(/\(now /)).toBeNull();
   });
 
-  it("opens a played card's pop-up with only the printed card", async () => {
-    const user = userEvent.setup();
-    const fetchMock = renderMatchPage(matchResultEnvelope("confirmed", [burnDeck, controlDeck]));
+  it("shows a deck's current name in small brackets only when it differs from the submitted name", async () => {
+    const renamedBurn = { ...(burnDeck as Record<string, unknown>) };
+    renamedBurn.submitted_deck = { ...(renamedBurn.submitted_deck as Record<string, unknown>), current_deck_name: "Big Burn" };
+    // A deck that is gone has no current name.
+    const goneControl = { ...(controlDeck as Record<string, unknown>) };
+    goneControl.submitted_deck = { ...(goneControl.submitted_deck as Record<string, unknown>), current_deck_name: null };
+    renderMatchPage(matchResultEnvelope("confirmed", [renamedBurn, goneControl]));
 
     const own = await submissionCard("Your submitted result");
-    const cardButton = within(own).getByRole("button", { name: "2 × Lightning Bolt" });
-    await user.click(cardButton);
+    const currentName = within(own).getByText("(now Big Burn)");
+    expect(currentName.tagName).toBe("SMALL");
+    expect(currentName.className).toContain("psl-result-note");
+    expect(within(own).getByRole("button", { name: "Burn" })).toBeTruthy();
 
-    const cardDialog = await screen.findByRole("dialog", { name: "Lightning Bolt details" });
-    expect(within(cardDialog).getByText("Lightning Bolt deals 3 damage to any target.")).toBeTruthy();
+    const opponent = await submissionCard("Member submitted");
+    expect(within(opponent).getByRole("button", { name: "Control" })).toBeTruthy();
+    expect(within(opponent).queryByText(/\(now /)).toBeNull();
+  });
+
+  it("styles the deck name as a link", () => {
+    const css = readFileSync("src/styles/app.css", "utf8");
+    const linkRule = css.match(/\.psl-result-deck-link \{[^}]+\}/)?.[0] ?? "";
+
+    expect(linkRule).toContain("color: var(--psl-blue)");
+    expect(linkRule).toContain("text-decoration: underline");
+    // #452's inline card list is gone.
+    expect(css).not.toContain(".psl-result-deck-cards");
+  });
+
+  it("opens a read-only deck pop-up with the deck info, card count and stacks", async () => {
+    const user = userEvent.setup();
+    renderMatchPage(matchResultEnvelope("confirmed", [burnDeck, controlDeck]));
+
+    const { deckButton, dialog } = await openDeck(user, "Your submitted result", "Burn", "Planeswalker's deck: Burn");
+    expect(within(dialog).getByRole("heading", { name: "Planeswalker's deck: Burn" })).toBeTruthy();
+    // Focus moves in on open, like the pool pop-up.
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close" }));
+    expect(within(dialog).getByText("4 cards")).toBeTruthy();
+
+    // The deck view's info panel, from the snapshot alone: the land stays out of colors and curve.
+    expect(within(dialog).getByText("Deck composition")).toBeTruthy();
+    const colorRows = within(within(dialog).getByRole("list", { name: "Colors" })).getAllByRole("listitem");
+    expect(colorRows.map((row) => row.textContent)).toContain("Red: 3");
+    const curveRows = within(within(dialog).getByRole("list", { name: "Mana value curve" })).getAllByRole("listitem");
+    expect(curveRows.map((row) => row.textContent)).toContain("1: 3");
+
+    // Stacks with quantities, in the card windows' default collector-number order.
+    expect(stackNames(dialog)).toEqual(["Shock", "Lightning Bolt", "Mountain"]);
+    expect(within(within(dialog).getByRole("article", { name: "Lightning Bolt" })).getByText("x2")).toBeTruthy();
+    expect(within(dialog).getByText("1-3 out of 3 cards")).toBeTruthy();
+    expect(within(dialog).getByText("4 total cards")).toBeTruthy();
+
+    // Read-only: no editing, selection, ownership tags, copy, delete or export.
+    expect(within(dialog).queryByRole("checkbox")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /Delete|Copy|Export|Save|Discard/ })).toBeNull();
+    expect(within(dialog).queryByText(/Ownership/)).toBeNull();
+
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(deckButton);
+
+    await user.click(deckButton);
+    await user.click(screen.getByRole("button", { name: "Close Planeswalker's deck: Burn" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(deckButton);
+  });
+
+  it("filters, sorts and switches between grid and table like the deck view", async () => {
+    const user = userEvent.setup();
+    renderMatchPage(matchResultEnvelope("confirmed", [burnDeck, controlDeck]));
+    const { dialog } = await openDeck(user, "Your submitted result", "Burn", "Planeswalker's deck: Burn");
+
+    // The deck view's filters apply as they are chosen and offer only what the deck holds.
+    await user.click(within(dialog).getByRole("button", { name: "Deck mana" }));
+    expect(within(dialog).queryByRole("checkbox", { name: "U" })).toBeNull();
+    await user.click(within(dialog).getByRole("checkbox", { name: "C" }));
+    expect(stackNames(dialog)).toEqual(["Mountain"]);
+    await user.click(within(dialog).getByRole("button", { name: "Reset deck filters" }));
+    expect(stackNames(dialog)).toEqual(["Shock", "Lightning Bolt", "Mountain"]);
+
+    await user.type(within(dialog).getByLabelText("Deck search"), "bolt");
+    expect(stackNames(dialog)).toEqual(["Lightning Bolt"]);
+    expect(within(dialog).getByText("2 total cards")).toBeTruthy();
+    await user.clear(within(dialog).getByLabelText("Deck search"));
+
+    await user.selectOptions(within(dialog).getByLabelText("Order deck cards"), "name_asc");
+    expect(stackNames(dialog)).toEqual(["Lightning Bolt", "Mountain", "Shock"]);
+
+    await user.click(within(dialog).getByRole("button", { name: "Table view" }));
+    expect(within(dialog).queryByRole("article")).toBeNull();
+    const rows = within(within(dialog).getByRole("table", { name: "Burn cards" })).getAllByRole("row").slice(1);
+    expect(rows.map((row) => within(row).getAllByRole("cell").map((cell) => cell.textContent))).toEqual([
+      ["Lightning Bolt", "1", "Instant", "Ravnica: Clue Edition", "Uncommon", "2"],
+      ["Mountain", "0", "Basic Land - Mountain", "Ravnica: Clue Edition", "Common", "1"],
+      ["Shock", "1", "Instant", "Ravnica: Clue Edition", "Common", "1"]
+    ]);
+
+    await user.click(within(dialog).getByRole("button", { name: "Grid view" }));
+    expect(stackNames(dialog)).toEqual(["Lightning Bolt", "Mountain", "Shock"]);
+  });
+
+  it("opens a card's pop-up with details only, without a card search, and Escape closes it first", async () => {
+    const user = userEvent.setup();
+    const fetchMock = renderMatchPage(matchResultEnvelope("confirmed", [burnDeck, controlDeck]));
+    const { deckButton, dialog } = await openDeck(user, "Your submitted result", "Burn", "Planeswalker's deck: Burn");
+
+    const cardButton = within(within(dialog).getByRole("article", { name: "Lightning Bolt" })).getByRole("button", {
+      name: "View details for Lightning Bolt"
+    });
+    await user.click(cardButton);
+    const cardDialog = screen.getByRole("dialog", { name: "Lightning Bolt details" });
+    expect(within(cardDialog).getByText("Lightning Bolt rules text.")).toBeTruthy();
     expect(within(cardDialog).getByText(/\(CLU\) #141/)).toBeTruthy();
-    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/v1/cards/search?"), expect.anything());
-    // Card details only: no owned copies, decks or card record.
+    // Card details only (#328): no owned copies, decks or card record.
     expect(within(cardDialog).queryByText(/You own|Loading your/)).toBeNull();
     expect(within(cardDialog).queryByRole("group", { name: "Printings you own" })).toBeNull();
     expect(within(cardDialog).queryByRole("group", { name: "Card use" })).toBeNull();
     expect(within(cardDialog).queryByText("Card record")).toBeNull();
 
-    await user.click(within(cardDialog).getByRole("button", { name: "Close card details" }));
+    await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Lightning Bolt details" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Planeswalker's deck: Burn" })).toBe(dialog);
     expect(document.activeElement).toBe(cardButton);
-  });
 
-  // Card searches answer only when the test says, keyed by the card name searched.
-  async function clickBoltThenShock(user: ReturnType<typeof userEvent.setup>) {
-    const answers = new Map<string, (response: Response) => void>();
-    renderMatchPage(matchResultEnvelope("confirmed", [burnDeck, controlDeck]), {
-      cardSearch: (url) =>
-        new Promise((resolve) => answers.set(new URL(url, "http://localhost").searchParams.get("q") ?? "", resolve))
-    });
-    const own = await submissionCard("Your submitted result");
-    await user.click(within(own).getByRole("button", { name: "2 × Lightning Bolt" }));
-    await user.click(within(own).getByRole("button", { name: "1 × Shock" }));
-    await waitFor(() => expect(answers.size).toBe(2));
-    const answer = async (name: string, response: unknown) => {
-      await act(async () => answers.get(name)?.(jsonResponse(response)));
-    };
-    await answer("Shock", cardSearchResponse("printing-shock", "Shock", "9"));
-    expect(await screen.findByRole("dialog", { name: "Shock details" })).toBeTruthy();
-    return () => answer("Lightning Bolt", cardSearchResponse());
-  }
-
-  it("keeps the latest clicked card when an earlier card's lookup answers later", async () => {
-    const user = userEvent.setup();
-    const answerBolt = await clickBoltThenShock(user);
-
-    await answerBolt();
+    // A table row opens its card too.
+    await user.click(within(dialog).getByRole("button", { name: "Table view" }));
+    await user.click(within(within(dialog).getByRole("row", { name: /Shock/ })).getByText("Common"));
     expect(screen.getByRole("dialog", { name: "Shock details" })).toBeTruthy();
-    expect(screen.queryByRole("dialog", { name: "Lightning Bolt details" })).toBeNull();
+    await user.keyboard("{Escape}");
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(deckButton);
+    // The match result brought every card: no card search was made.
+    expect(fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("/cards/"))).toEqual([]);
   });
 
-  it("opens no pop-up for an earlier card's lookup that answers after the pop-up closed", async () => {
+  it("stacks a card's printings under the highest collector number, as in the deck builder", async () => {
     const user = userEvent.setup();
-    const answerBolt = await clickBoltThenShock(user);
+    renderMatchPage(matchResultEnvelope("confirmed", [burnDeck, controlDeck]));
+    const { dialog } = await openDeck(user, "Member submitted", "Control", "Member's deck: Control");
 
-    await user.click(within(screen.getByRole("dialog", { name: "Shock details" })).getByRole("button", {
-      name: "Close card details"
-    }));
-    await answerBolt();
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(dialog).getByText("3 cards")).toBeTruthy();
+    expect(stackNames(dialog)).toEqual(["Counterspell", "Island"]);
+    const island = within(dialog).getByRole("article", { name: "Island" });
+    expect(within(island).getByText("x2")).toBeTruthy();
+    await user.click(within(island).getByRole("button", { name: "View details for Island" }));
+    expect(within(screen.getByRole("dialog", { name: "Island details" })).getByText(/\(CLU\) #266/)).toBeTruthy();
   });
 
   it("shows a player only their own deck on a pending result", async () => {
     renderMatchPage(matchResultEnvelope("pending", [burnDeck]), { matchStatus: "scheduled" });
 
     const own = await submissionCard("Your submitted result");
-    expect(deckEntries(own, "Burn")).toHaveLength(3);
+    expect(within(own).getByRole("button", { name: "Burn" })).toBeTruthy();
     expect(screen.queryByText("Member submitted")).toBeNull();
     expect(screen.queryByText("Control")).toBeNull();
   });
@@ -4027,9 +4157,10 @@ describe("match page decks played", () => {
     const hiddenControlDeck = { ...(controlDeck as Record<string, unknown>), submitted_deck: null };
     renderMatchPage(matchResultEnvelope("disputed", [burnDeck, hiddenControlDeck]), { matchStatus: "scheduled" });
 
-    expect(deckEntries(await submissionCard("Your submitted result"), "Burn")).toHaveLength(3);
+    expect(within(await submissionCard("Your submitted result")).getByRole("button", { name: "Burn" })).toBeTruthy();
     const opponent = await submissionCard("Member submitted");
-    expect(within(opponent).queryByRole("list")).toBeNull();
+    expect(within(opponent).queryByRole("button", { name: "Control" })).toBeNull();
+    expect(within(opponent).queryByText(/Deck:/)).toBeNull();
     expect(within(opponent).queryByText("No deck submitted")).toBeNull();
   });
 
@@ -4041,11 +4172,8 @@ describe("match page decks played", () => {
     });
 
     expect(await screen.findByRole("button", { name: "Resolve with Member submission" })).toBeTruthy();
-    expect(deckEntries(await submissionCard("Your submitted result"), "Burn")).toHaveLength(3);
-    expect(deckEntries(await submissionCard("Member submitted"), "Control")).toEqual([
-      "1 × Counterspell CLU #50",
-      "2 × Island CLU #266"
-    ]);
+    expect(within(await submissionCard("Your submitted result")).getByRole("button", { name: "Burn" })).toBeTruthy();
+    expect(within(await submissionCard("Member submitted")).getByRole("button", { name: "Control" })).toBeTruthy();
   });
 
   it("shows No deck submitted on a forfeit, even with the player's own deck", async () => {
@@ -4053,7 +4181,7 @@ describe("match page decks played", () => {
 
     const own = await submissionCard("Your submitted result");
     expect(within(own).getByText("No deck submitted")).toBeTruthy();
-    expect(within(own).queryByRole("list")).toBeNull();
+    expect(within(own).queryByRole("button", { name: "Burn" })).toBeNull();
   });
 
   it("shows No deck submitted for a forfeit recorded without submissions", async () => {
@@ -4074,6 +4202,6 @@ describe("match page decks played", () => {
     renderMatchPage(matchResultEnvelope("confirmed", [deckSubmission("user-1", null), controlDeck]));
 
     expect(within(await submissionCard("Your submitted result")).getByText("No deck submitted")).toBeTruthy();
-    expect(deckEntries(await submissionCard("Member submitted"), "Control")).toHaveLength(2);
+    expect(within(await submissionCard("Member submitted")).getByRole("button", { name: "Control" })).toBeTruthy();
   });
 });

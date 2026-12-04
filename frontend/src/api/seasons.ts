@@ -1,3 +1,4 @@
+import { normalizeCardSearchItem, type CardSearchItem } from "./cards";
 import { apiFetch } from "./client";
 import type { components, paths } from "./generated/openapi";
 
@@ -332,11 +333,15 @@ export interface SubmittedDeckCard {
   cardName: string;
   setCode: string;
   collectorNumber: string;
+  // The printing's summary, so the match page's deck pop-up needs no card search (#468).
+  card: CardSearchItem;
 }
 
 export interface SubmittedDeck {
   seasonDeckId: string;
   seasonDeckName: string;
+  // The deck's name now, which a later rename can change; null once the deck is gone.
+  currentDeckName: string | null;
   cards: SubmittedDeckCard[];
 }
 
@@ -1615,13 +1620,15 @@ function normalizeNullableSubmittedDeck(
   return {
     seasonDeckId: readString(deck, "season_deck_id", "Invalid match result response."),
     seasonDeckName: readString(deck, "season_deck_name", "Invalid match result response."),
+    currentDeckName: readNullableString(deck, "current_deck_name"),
     cards: readArray(deck, "cards").map((cardValue) => {
       const card = requireRecord(cardValue, "Invalid match result response.");
       return {
         cardPrintingId: readString(card, "card_printing_id", "Invalid match result response."),
         cardName: readString(card, "card_name", "Invalid match result response."),
         setCode: readString(card, "set_code", "Invalid match result response."),
-        collectorNumber: readString(card, "collector_number", "Invalid match result response.")
+        collectorNumber: readString(card, "collector_number", "Invalid match result response."),
+        card: normalizeCardSearchItem(card.card)
       };
     })
   };

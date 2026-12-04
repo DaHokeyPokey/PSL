@@ -12,6 +12,7 @@ from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import write_audit_event
 from app.modules.auth.models import GlobalRole, Role, UserRole
 from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.cards.services import CardSearchResult
 from app.modules.decks.models import SeasonDeck, SeasonDeckCard
 from app.modules.seasons.models import (
     Notification,
@@ -62,13 +63,22 @@ class MatchResultScore:
 
 
 @dataclass(frozen=True, kw_only=True)
+class SubmittedDeckCardResult:
+    snapshot: SeasonResultSubmissionDeckCard
+    # The snapshot's printing, so the match page shows the card without a card search (#468).
+    printing: CardSearchResult
+
+
+@dataclass(frozen=True, kw_only=True)
 class MatchResultContext:
     result: SeasonMatchResult
     all_submissions: tuple[SeasonResultSubmission, ...]
     visible_submissions: tuple[SeasonResultSubmission, ...]
-    submitted_deck_cards: dict[
-        uuid.UUID, tuple[SeasonResultSubmissionDeckCard, ...]
-    ] = field(default_factory=dict)
+    submitted_deck_cards: dict[uuid.UUID, tuple[SubmittedDeckCardResult, ...]] = field(
+        default_factory=dict
+    )
+    # The deck's name now, for the same submissions as submitted_deck_cards; None once the deck is gone.
+    current_deck_names: dict[uuid.UUID, str | None] = field(default_factory=dict)
 
 
 class ResultServiceError(Exception):
@@ -259,12 +269,8 @@ async def _load_deck_card_snapshot_rows(
     season_deck_id: uuid.UUID,
 ) -> tuple[Any, ...]:
     result = await db.execute(
-        select(
-            SeasonDeckCard.card_printing_id.label("card_printing_id"),
-            CardPrinting.name.label("card_name"),
-            ScryfallSet.code.label("set_code"),
-            CardPrinting.collector_number.label("collector_number"),
-        )
+        select(CardPrinting, ScryfallSet)
+        .select_from(SeasonDeckCard)
         .join(CardPrinting, CardPrinting.id == SeasonDeckCard.card_printing_id)
         .join(ScryfallSet, ScryfallSet.id == CardPrinting.set_id)
         .where(SeasonDeckCard.season_deck_id == season_deck_id)
@@ -276,22 +282,51 @@ async def _load_submission_deck_cards(
     db: ResultDbSession,
     *,
     submission_ids: tuple[uuid.UUID, ...],
-) -> dict[uuid.UUID, tuple[SeasonResultSubmissionDeckCard, ...]]:
+) -> tuple[
+    dict[uuid.UUID, tuple[SubmittedDeckCardResult, ...]],
+    dict[uuid.UUID, str | None],
+]:
+    """The snapshot cards and each deck's current name, keyed by submission, in one query."""
     if not submission_ids:
-        return {}
+        return {}, {}
     result = await db.execute(
-        select(SeasonResultSubmissionDeckCard).where(
-            SeasonResultSubmissionDeckCard.submission_id.in_(submission_ids)
+        select(
+            SeasonResultSubmission.id,
+            SeasonDeck.name,
+            SeasonResultSubmissionDeckCard,
+            CardPrinting,
+            ScryfallSet,
         )
+        .select_from(SeasonResultSubmission)
+        # Outer joins keep a deck with no cards, and leave the name empty once the deck is gone.
+        .outerjoin(SeasonDeck, SeasonDeck.id == SeasonResultSubmission.season_deck_id)
+        .outerjoin(
+            SeasonResultSubmissionDeckCard,
+            SeasonResultSubmissionDeckCard.submission_id == SeasonResultSubmission.id,
+        )
+        .outerjoin(CardPrinting, CardPrinting.id == SeasonResultSubmissionDeckCard.card_printing_id)
+        .outerjoin(ScryfallSet, ScryfallSet.id == CardPrinting.set_id)
+        .where(SeasonResultSubmission.id.in_(submission_ids))
     )
-    cards_by_submission: dict[uuid.UUID, list[SeasonResultSubmissionDeckCard]] = {}
-    for card in result.scalars().all():
-        cards_by_submission.setdefault(card.submission_id, []).append(card)
+    cards_by_submission: dict[uuid.UUID, list[SubmittedDeckCardResult]] = {}
+    current_deck_names: dict[uuid.UUID, str | None] = {}
+    for submission_id, deck_name, snapshot, card, set_record in result.all():
+        current_deck_names[submission_id] = deck_name
+        if snapshot is not None:
+            cards_by_submission.setdefault(submission_id, []).append(
+                SubmittedDeckCardResult(
+                    snapshot=snapshot,
+                    printing=CardSearchResult(card=card, set_record=set_record),
+                )
+            )
     # One entry per requested submission, so the response shows each of those decks, even one with no rows.
-    return {
-        submission_id: tuple(cards_by_submission.get(submission_id, ()))
-        for submission_id in submission_ids
-    }
+    return (
+        {
+            submission_id: tuple(cards_by_submission.get(submission_id, ()))
+            for submission_id in submission_ids
+        },
+        {submission_id: current_deck_names.get(submission_id) for submission_id in submission_ids},
+    )
 
 
 async def _load_active_participant(
@@ -751,8 +786,8 @@ async def submit_match_result(
             submitted_at=timestamp,
         )
         db.add(submission)
-        submitted_deck_cards: list[SeasonResultSubmissionDeckCard] = []
-        for row in deck_snapshot_rows:
+        submitted_deck_cards: list[SubmittedDeckCardResult] = []
+        for card, set_record in deck_snapshot_rows:
             snapshot_card = SeasonResultSubmissionDeckCard(
                 id=uuid.uuid4(),
                 season_id=season.id,
@@ -760,13 +795,18 @@ async def submit_match_result(
                 match_id=match.id,
                 submission_id=submission.id,
                 season_deck_id=selected_deck.id if selected_deck is not None else season_deck_id,
-                card_printing_id=row.card_printing_id,
-                card_name=row.card_name,
-                set_code=row.set_code,
-                collector_number=row.collector_number,
+                card_printing_id=card.id,
+                card_name=card.name,
+                set_code=set_record.code,
+                collector_number=card.collector_number,
             )
             db.add(snapshot_card)
-            submitted_deck_cards.append(snapshot_card)
+            submitted_deck_cards.append(
+                SubmittedDeckCardResult(
+                    snapshot=snapshot_card,
+                    printing=CardSearchResult(card=card, set_record=set_record),
+                )
+            )
         match.result_activity_started_at = match.result_activity_started_at or timestamp
         all_submissions = tuple((*existing_submissions, submission))
         await db.flush()
@@ -857,21 +897,26 @@ async def submit_match_result(
 
         # The same decks the match page shows this actor: a commissioner or admin who plays sees both in a dispute.
         actor_is_manager = _is_manager(actor_global_roles, actor_participant)
-        submitted_deck_cards_by_submission = {submission.id: tuple(submitted_deck_cards)}
-        submitted_deck_cards_by_submission.update(
-            await _load_submission_deck_cards(
-                db,
-                submission_ids=tuple(
-                    item.id
-                    for item in _deck_visible_submissions(
-                        result=result,
-                        submissions=existing_submissions,
-                        actor_user_id=actor_user_id,
-                        actor_is_manager=actor_is_manager,
-                    )
-                ),
-            )
+        other_deck_cards, other_deck_names = await _load_submission_deck_cards(
+            db,
+            submission_ids=tuple(
+                item.id
+                for item in _deck_visible_submissions(
+                    result=result,
+                    submissions=existing_submissions,
+                    actor_user_id=actor_user_id,
+                    actor_is_manager=actor_is_manager,
+                )
+            ),
         )
+        submitted_deck_cards_by_submission = {
+            submission.id: tuple(submitted_deck_cards),
+            **other_deck_cards,
+        }
+        current_deck_names = {
+            submission.id: selected_deck.name if selected_deck is not None else None,
+            **other_deck_names,
+        }
 
         await db.commit()
         return MatchResultContext(
@@ -884,6 +929,7 @@ async def submit_match_result(
                 actor_is_manager=actor_is_manager,
             ),
             submitted_deck_cards=submitted_deck_cards_by_submission,
+            current_deck_names=current_deck_names,
         )
     except Exception:
         await db.rollback()
@@ -934,7 +980,7 @@ async def get_match_result_context(
         actor_user_id=actor_user_id,
         actor_is_manager=actor_is_manager,
     )
-    submitted_deck_cards = await _load_submission_deck_cards(
+    submitted_deck_cards, current_deck_names = await _load_submission_deck_cards(
         db,
         submission_ids=tuple(submission.id for submission in deck_visible_submissions),
     )
@@ -943,6 +989,7 @@ async def get_match_result_context(
         all_submissions=submissions,
         visible_submissions=visible_submissions,
         submitted_deck_cards=submitted_deck_cards,
+        current_deck_names=current_deck_names,
     )
 
 
@@ -1013,7 +1060,7 @@ async def resolve_match_result(
             attempt_number=result.attempt_number,
         )
         # The result is now confirmed, so the response shows both decks played.
-        submitted_deck_cards = await _load_submission_deck_cards(
+        submitted_deck_cards, current_deck_names = await _load_submission_deck_cards(
             db,
             submission_ids=tuple(submission.id for submission in submissions),
         )
@@ -1055,6 +1102,7 @@ async def resolve_match_result(
             all_submissions=submissions,
             visible_submissions=submissions,
             submitted_deck_cards=submitted_deck_cards,
+            current_deck_names=current_deck_names,
         )
     except Exception:
         await db.rollback()

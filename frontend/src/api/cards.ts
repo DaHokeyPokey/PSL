@@ -260,7 +260,7 @@ function normalizeCardSearchResponse(response: unknown): CardSearchResponse {
   };
 }
 
-function normalizeCardSearchItem(value: unknown): CardSearchItem {
+export function normalizeCardSearchItem(value: unknown): CardSearchItem {
   const item = requireRecord(value);
   const set = requireRecord(item.set);
   return {

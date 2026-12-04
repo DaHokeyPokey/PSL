@@ -8,9 +8,8 @@ import {
   ShieldCheck,
   XCircle
 } from "lucide-react";
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
 
-import { searchCards } from "../../api/cards";
 import { ApiClientError } from "../../api/client";
 import { SeasonDeckSummary, loadSeasonDecks } from "../../api/decks";
 import {
@@ -21,7 +20,6 @@ import {
   SeasonDetail,
   StandingRow,
   SubmittedDeck,
-  SubmittedDeckCard,
   cancelMatch,
   forfeitMatch,
   loadMatchResult,
@@ -34,9 +32,7 @@ import { useAuthSession } from "../../app/AuthSessionContext";
 import { ToastNotification } from "../../components/ToastNotification";
 import { hasPermission } from "../../auth/permissions";
 import { safeSeasonError } from "../seasons/seasonErrors";
-import { VaultCardInspector } from "../vault/VaultCardInspector";
-import { vaultCardFromSearchItem } from "../vault/VaultCardPresentation";
-import type { VaultCardSummary } from "../vault/vaultDeckBuilderTypes";
+import { SubmittedDeckModal } from "./SubmittedDeckModal";
 
 type ScoreChoice = "2-0" | "2-1";
 
@@ -664,127 +660,54 @@ function SubmissionList({
   showDecks?: boolean;
   submissions: ResultSubmission[];
 }) {
-  const [inspectedCard, setInspectedCard] = useState<VaultCardSummary | null>(null);
-  const [cardError, setCardError] = useState<string | null>(null);
-  // A later click or closing the pop-up makes an unanswered card lookup stale.
-  const latestCardLookup = useRef(0);
-
-  // The deck snapshot keeps only each printing's name and number; the card search has the printed card.
-  async function inspectCard(card: SubmittedDeckCard) {
-    const lookup = ++latestCardLookup.current;
-    setCardError(null);
-    try {
-      const { items } = await searchCards({ limit: 200, query: card.cardName, setCodes: [card.setCode] });
-      if (lookup !== latestCardLookup.current) {
-        return;
-      }
-      const printing = items.find((item) => item.id === card.cardPrintingId);
-      if (printing) {
-        setInspectedCard(vaultCardFromSearchItem(printing));
-      } else {
-        setCardError("We could not load this card.");
-      }
-    } catch {
-      if (lookup === latestCardLookup.current) {
-        setCardError("We could not load this card.");
-      }
-    }
-  }
-
-  function closeCard() {
-    latestCardLookup.current += 1;
-    setInspectedCard(null);
-  }
+  const [openDeck, setOpenDeck] = useState<{ deck: SubmittedDeck; playerName: string } | null>(null);
+  const closeDeck = useCallback(() => setOpenDeck(null), []);
 
   return (
     <div className="psl-result-submission-list">
-      {cardError ? <div className="notification is-warning is-light">{cardError}</div> : null}
-      {submissions.map((submission) => (
-        <article className="psl-result-submission" key={submission.id}>
-          <div>
-            <h4>
-              {submission.userId === currentUserId
-                ? "Your submitted result"
-                : `${submissionOwnerName(match, submission)} submitted`}
-            </h4>
-            <p>{formatSubmissionScore(match, submission)}</p>
-          </div>
-          {submission.note ? <p className="psl-result-note">{submission.note}</p> : null}
-          {/* A chosen deck without submittedDeck stays hidden from this viewer until the result is confirmed. */}
-          {!showDecks || !submission.seasonDeckId ? (
-            <p className="psl-result-note">No deck submitted</p>
-          ) : submission.submittedDeck ? (
-            <SubmittedDeckList deck={submission.submittedDeck} onInspectCard={inspectCard} />
-          ) : null}
-        </article>
-      ))}
-      {inspectedCard ? <VaultCardInspector card={inspectedCard} onClose={closeCard} /> : null}
+      {submissions.map((submission) => {
+        const { submittedDeck } = submission;
+        const ownerName = submissionOwnerName(match, submission);
+        return (
+          <article className="psl-result-submission" key={submission.id}>
+            <div>
+              <h4>{submission.userId === currentUserId ? "Your submitted result" : `${ownerName} submitted`}</h4>
+              <p>{formatSubmissionScore(match, submission)}</p>
+            </div>
+            {submission.note ? <p className="psl-result-note">{submission.note}</p> : null}
+            {/* A chosen deck without submittedDeck stays hidden from this viewer until the result is confirmed. */}
+            {!showDecks || !submission.seasonDeckId ? (
+              <p className="psl-result-note">No deck submitted</p>
+            ) : submittedDeck ? (
+              <p>
+                Deck:{" "}
+                <button
+                  className="psl-result-deck-link"
+                  onClick={(event) => {
+                    // Safari does not focus a clicked button; the pop-up returns focus to the focused element.
+                    event.currentTarget.focus();
+                    setOpenDeck({ deck: submittedDeck, playerName: ownerName });
+                  }}
+                  type="button"
+                >
+                  {submittedDeck.seasonDeckName}
+                </button>
+                {/* The deck as it is called now, after a rename (#466); a deck that is gone has no current name. */}
+                {submittedDeck.currentDeckName !== null &&
+                submittedDeck.currentDeckName !== submittedDeck.seasonDeckName ? (
+                  <>
+                    {" "}
+                    <small className="psl-result-note">(now {submittedDeck.currentDeckName})</small>
+                  </>
+                ) : null}
+              </p>
+            ) : null}
+          </article>
+        );
+      })}
+      {openDeck ? <SubmittedDeckModal deck={openDeck.deck} onClose={closeDeck} playerName={openDeck.playerName} /> : null}
     </div>
   );
-}
-
-function SubmittedDeckList({
-  deck,
-  onInspectCard
-}: {
-  deck: SubmittedDeck;
-  onInspectCard: (card: SubmittedDeckCard) => void;
-}) {
-  return (
-    <div>
-      <p>
-        <strong>{deck.seasonDeckName}</strong>{" "}
-        <span className="psl-result-note">{deck.cards.length === 1 ? "1 card" : `${deck.cards.length} cards`}</span>
-      </p>
-      <ul aria-label={`${deck.seasonDeckName} cards`} className="psl-result-deck-cards">
-        {submittedDeckEntries(deck.cards).map(({ card, quantity }) => (
-          <li key={card.cardPrintingId}>
-            <button
-              className="psl-result-deck-card-button"
-              onClick={(event) => {
-                // Safari does not focus a clicked button, and the card pop-up returns focus to the focused element.
-                event.currentTarget.focus();
-                onInspectCard(card);
-              }}
-              type="button"
-            >
-              {quantity} × {card.cardName}
-            </button>{" "}
-            <span className="psl-result-note">
-              {card.setCode.toUpperCase()} #{card.collectorNumber}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-// Grouped by name like the deck builder's list, in its default order: collector number, then name.
-// A name with several printings shows its highest collector number, as the deck builder does for owned cards.
-function submittedDeckEntries(cards: SubmittedDeckCard[]): Array<{ card: SubmittedDeckCard; quantity: number }> {
-  const entries = new Map<string, { card: SubmittedDeckCard; quantity: number }>();
-  for (const card of cards) {
-    const key = card.cardName.trim().toLowerCase();
-    const entry = entries.get(key);
-    if (!entry) {
-      entries.set(key, { card, quantity: 1 });
-      continue;
-    }
-    entry.quantity += 1;
-    if (compareCollectorNumbers(card.collectorNumber, entry.card.collectorNumber) > 0) {
-      entry.card = card;
-    }
-  }
-  return [...entries.values()].sort(
-    (first, second) =>
-      compareCollectorNumbers(first.card.collectorNumber, second.card.collectorNumber) ||
-      first.card.cardName.localeCompare(second.card.cardName, undefined, { sensitivity: "base" })
-  );
-}
-
-function compareCollectorNumbers(first: string, second: string): number {
-  return first.localeCompare(second, undefined, { numeric: true, sensitivity: "base" });
 }
 
 function StandingsTable({ standings }: { standings: StandingRow[] }) {

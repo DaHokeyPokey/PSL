@@ -7,6 +7,7 @@ from typing import Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.modules.cards.models import ScryfallSet
+from app.modules.cards.schemas import CardSearchItem
 from app.modules.imports.limits import MAX_DECK_CARDS
 from app.modules.seasons.models import (
     SEASON_RULES_MAX_LENGTH,
@@ -1057,11 +1058,16 @@ class SubmittedDeckCardResponse(BaseModel):
     card_name: str
     set_code: str
     collector_number: str
+    # The printing's summary, so the match page's deck pop-up needs no card search (#468).
+    card: CardSearchItem
 
 
 class SubmittedDeckResponse(BaseModel):
     season_deck_id: uuid.UUID
     season_deck_name: str
+    current_deck_name: str | None = Field(
+        description="The deck's name now, which a later rename can change; null once the deck is gone."
+    )
     cards: list[SubmittedDeckCardResponse]
 
 
@@ -1115,12 +1121,14 @@ class MatchResultResponse(BaseModel):
                         SubmittedDeckResponse(
                             season_deck_id=submission.season_deck_id,
                             season_deck_name=submission.season_deck_name,
+                            current_deck_name=context.current_deck_names.get(submission.id),
                             cards=[
                                 SubmittedDeckCardResponse(
-                                    card_printing_id=card.card_printing_id,
-                                    card_name=card.card_name,
-                                    set_code=card.set_code,
-                                    collector_number=card.collector_number,
+                                    card_printing_id=card.snapshot.card_printing_id,
+                                    card_name=card.snapshot.card_name,
+                                    set_code=card.snapshot.set_code,
+                                    collector_number=card.snapshot.collector_number,
+                                    card=CardSearchItem.from_result(card.printing),
                                 )
                                 for card in context.submitted_deck_cards[submission.id]
                             ],

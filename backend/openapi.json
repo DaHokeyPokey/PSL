@@ -8332,6 +8332,9 @@
       },
       "SubmittedDeckCardResponse": {
         "properties": {
+          "card": {
+            "$ref": "#/components/schemas/CardSearchItem"
+          },
           "card_name": {
             "title": "Card Name",
             "type": "string"
@@ -8354,7 +8357,8 @@
           "card_printing_id",
           "card_name",
           "set_code",
-          "collector_number"
+          "collector_number",
+          "card"
         ],
         "title": "SubmittedDeckCardResponse",
         "type": "object"
@@ -8367,6 +8371,18 @@
             },
             "title": "Cards",
             "type": "array"
+          },
+          "current_deck_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The deck's name now, which a later rename can change; null once the deck is gone.",
+            "title": "Current Deck Name"
           },
           "season_deck_id": {
             "format": "uuid",
@@ -8381,6 +8397,7 @@
         "required": [
           "season_deck_id",
           "season_deck_name",
+          "current_deck_name",
           "cards"
         ],
         "title": "SubmittedDeckResponse",
