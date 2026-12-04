@@ -32,9 +32,11 @@ from app.modules.seasons.models import (
 )
 from app.modules.seasons.shared import (
     _business_today,
+    _load_match_notice,
     _load_pending_invites,
     _notify_user,
     _participant_counts_as_member,
+    format_match_time,
 )
 from app.modules.users.models import User, UserStatus
 
@@ -1563,6 +1565,7 @@ async def _notify_agreed_time_recipients(
     db: ScheduleDbSession,
     *,
     season: Season,
+    schedule: SeasonSchedule,
     match: SeasonMatch,
     actor_user_id: uuid.UUID,
     actor_is_admin: bool,
@@ -1584,20 +1587,36 @@ async def _notify_agreed_time_recipients(
 
     recipient_user_ids.update(await _load_active_manager_user_ids(db, season_id=season.id))
     recipient_user_ids.discard(actor_user_id)
-    agreed_time = (
-        match.agreed_match_time_at.isoformat()
-        if match.agreed_match_time_at is not None
-        else None
+    # Each reader's own profile timezone sets how the time reads (#272).
+    notice = await _load_match_notice(
+        db,
+        match=match,
+        players=(match.player_one_user_id, match.player_two_user_id),
+        schedule_kind=schedule.kind,
+        user_ids=recipient_user_ids,
     )
+    agreed_at = match.agreed_match_time_at
+    agreed_time = agreed_at.isoformat() if agreed_at is not None else None
     for recipient_user_id in sorted(recipient_user_ids, key=str):
+        body = (
+            notice.describe(
+                "{Match} is now set for {time}.",
+                recipient_user_id=recipient_user_id,
+                time=format_match_time(agreed_at, notice.users[recipient_user_id].timezone),
+            )
+            if agreed_at is not None
+            else notice.describe(
+                "{Match} no longer has an agreed time.", recipient_user_id=recipient_user_id
+            )
+        )
         await _notify_user(
             db,
             user_id=recipient_user_id,
             season_id=season.id,
             actor_user_id=actor_user_id,
-            notification_type=NotificationType.SYSTEM,
+            notification_type=NotificationType.MATCH_TIME_UPDATED,
             title="Agreed match time updated",
-            body=f"An agreed match time was updated for {season.name}.",
+            body=body,
             resource_type="season_match",
             resource_id=match.id,
             metadata={
@@ -1734,6 +1753,7 @@ async def set_agreed_match_time(
         await _notify_agreed_time_recipients(
             db,
             season=season,
+            schedule=schedule,
             match=match,
             actor_user_id=actor_user_id,
             actor_is_admin=actor_is_admin,

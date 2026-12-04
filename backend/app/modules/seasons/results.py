@@ -31,7 +31,7 @@ from app.modules.seasons.models import (
     SeasonScheduleStatus,
     SeasonStatus,
 )
-from app.modules.seasons.shared import _notify_user
+from app.modules.seasons.shared import MatchNotice, _load_match_notice, _notify_user
 from app.modules.seasons.standings import StandingRow, build_regular_season_standings
 from app.modules.users.models import User, UserStatus
 from app.modules.vault.services import weekly_adds_opened_by_result
@@ -503,15 +503,24 @@ async def _notify_match_recipients(
     title: str,
     body: str,
     metadata: dict[str, object],
+    result: SeasonMatchResult | None = None,
     final_result_at: datetime | None = None,
 ) -> None:
-    """final_result_at: when the match got a final result, which opens Weekly Adds (#451)."""
+    """body: a MatchNotice.describe template; {outcome} reads the result's winner and score.
+    final_result_at: when the match got a final result, which opens Weekly Adds (#451)."""
     if match.player_one_user_id is None or match.player_two_user_id is None:
         raise ResultValidationError(("match_players_required",))
     if season.in_catch_up and schedule.kind is not SeasonScheduleKind.PLAYOFF:
         # Catch-up regular-season results are silent; disputes still show on the dashboard and
         # audits are written. Playoff results notify as always.
         return
+    notice = await _load_match_notice(
+        db,
+        match=match,
+        players=(match.player_one_user_id, match.player_two_user_id),
+        schedule_kind=schedule.kind,
+    )
+    outcome = _result_outcome(notice, result) if result is not None else ""
     recipient_user_ids = {match.player_one_user_id, match.player_two_user_id}
     recipient_user_ids.update(await _load_active_manager_user_ids(db, season_id=season.id))
     recipient_user_ids.discard(actor_user_id)
@@ -527,6 +536,7 @@ async def _notify_match_recipients(
         # opened for them (AID-334).
         recipient_user_ids.add(actor_user_id)
     for user_id in sorted(recipient_user_ids, key=str):
+        text = notice.describe(body, recipient_user_id=user_id, outcome=outcome)
         weeks = opened_weeks.get(user_id)
         await _notify_user(
             db,
@@ -535,11 +545,20 @@ async def _notify_match_recipients(
             actor_user_id=actor_user_id,
             notification_type=notification_type,
             title=title,
-            body=body if weeks is None else f"{body} {_weekly_adds_open_line(weeks)}",
+            body=text if weeks is None else f"{text} {_weekly_adds_open_line(weeks)}",
             resource_type="season_match",
             resource_id=match.id,
             metadata=metadata,
         )
+
+
+def _result_outcome(notice: MatchNotice, result: SeasonMatchResult) -> str:
+    # "Bea won 2-1", or "Bea won by forfeit": a final result always has a winner.
+    winner = notice.name(cast(uuid.UUID, result.winner_user_id))
+    if result.status is SeasonMatchResultStatus.FORFEIT:
+        return f"{winner} won by forfeit"
+    games = sorted((result.player_one_game_wins or 0, result.player_two_game_wins or 0))
+    return f"{winner} won {games[1]}-{games[0]}"
 
 
 def _weekly_adds_open_line(weeks: tuple[int, ...]) -> str:
@@ -814,10 +833,11 @@ async def submit_match_result(
                     schedule=schedule,
                     match=match,
                     actor_user_id=actor_user_id,
-                    notification_type=NotificationType.SYSTEM,
+                    notification_type=NotificationType.MATCH_RESULT,
                     title="Match result confirmed",
-                    body=f"A match result was confirmed for {season.name}.",
+                    body="The result of {match} is confirmed: {outcome}.",
                     metadata={"match_id": str(match.id), "result_status": "confirmed"},
+                    result=result,
                     final_result_at=timestamp,
                 )
                 await write_audit_event(
@@ -850,7 +870,7 @@ async def submit_match_result(
                     actor_user_id=actor_user_id,
                     notification_type=NotificationType.MATCH_DISPUTE,
                     title="Match result dispute",
-                    body=f"A match result dispute needs review for {season.name}.",
+                    body="The results reported for {match} disagree and need review.",
                     metadata={"match_id": str(match.id), "result_status": "disputed"},
                 )
                 await write_audit_event(
@@ -1041,10 +1061,11 @@ async def resolve_match_result(
             schedule=schedule,
             match=match,
             actor_user_id=actor_user_id,
-            notification_type=NotificationType.SYSTEM,
+            notification_type=NotificationType.MATCH_RESULT,
             title="Match result resolved",
-            body=f"A match result was resolved for {season.name}.",
+            body="The result of {match} was resolved: {outcome}.",
             metadata={"match_id": str(match.id), "result_status": result.status.value},
+            result=result,
             final_result_at=timestamp,
         )
         await write_audit_event(
@@ -1129,9 +1150,9 @@ async def reset_match_result(
             schedule=schedule,
             match=match,
             actor_user_id=actor_user_id,
-            notification_type=NotificationType.SYSTEM,
+            notification_type=NotificationType.MATCH_RESULT_RESET,
             title="Match result reset",
-            body=f"A match result was reset for {season.name}.",
+            body="The result of {match} was reset. It can be reported again.",
             metadata={"match_id": str(match.id), "result_status": "pending"},
         )
         await write_audit_event(
@@ -1270,9 +1291,9 @@ async def cancel_match(
             schedule=schedule,
             match=match,
             actor_user_id=actor_user_id,
-            notification_type=NotificationType.SYSTEM,
+            notification_type=NotificationType.MATCH_CANCELLED,
             title="Match cancelled",
-            body=f"A match was cancelled for {season.name}.",
+            body="{Match} was cancelled.",
             metadata={"match_id": str(match.id), "result_status": "cancelled"},
         )
         await write_audit_event(
@@ -1345,10 +1366,11 @@ async def _resolve_without_submission(
             schedule=schedule,
             match=match,
             actor_user_id=actor_user_id,
-            notification_type=NotificationType.SYSTEM,
+            notification_type=NotificationType.MATCH_RESULT,
             title="Match result updated",
-            body=f"A match result was updated for {season.name}.",
+            body="The result of {match} was updated: {outcome}.",
             metadata={"match_id": str(match.id), "result_status": result.status.value},
+            result=result,
             final_result_at=timestamp,
         )
         await write_audit_event(

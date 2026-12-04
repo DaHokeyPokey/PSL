@@ -137,6 +137,8 @@ function seasonInviteNotificationResponse(
     resource_type: "season_invite",
     resource_id: "invite-1",
     invite_actionable: inviteActionable,
+    season_name: "Friday Sealed",
+    actor_name: "Commander",
     metadata: {
       invited_by_display_name: "Commander",
       invited_by_username: "commish",
@@ -986,7 +988,7 @@ describe("AppShell", () => {
 
     await screen.findByRole("heading", { name: "planeswalker" });
     await user.click(screen.getByRole("button", { name: "Notifications" }));
-    const message = await screen.findByRole("button", { name: /Friday Sealed - Invite/i });
+    const message = await screen.findByRole("button", { name: /Friday Sealed – Invite/ });
     expect(within(message).getByText("From Commander")).toBeTruthy();
 
     await user.click(message);
@@ -994,7 +996,7 @@ describe("AppShell", () => {
     await waitFor(() => {
       expect(screen.getByText("No unread messages.")).toBeTruthy();
     });
-    expect(screen.getByRole("heading", { name: "Friday Sealed - Invite" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Friday Sealed – Invite" })).toBeTruthy();
     expect(
       screen.getByText("You have been invited to accept or decline this season invite.")
     ).toBeTruthy();
@@ -1061,7 +1063,7 @@ describe("AppShell", () => {
 
     await screen.findByRole("heading", { name: "planeswalker" });
     await user.click(screen.getByRole("button", { name: "Notifications" }));
-    const message = await screen.findByRole("button", { name: /Season rules updated/ });
+    const message = await screen.findByRole("button", { name: /Friday Sealed – Rules updated/ });
     expect(within(message).getByText("From Commander")).toBeTruthy();
 
     await user.click(message);
@@ -1073,6 +1075,203 @@ describe("AppShell", () => {
       "/api/v1/seasons/notifications/notification-1/read",
       expect.objectContaining({ method: "POST" })
     );
+  });
+
+  it("shows each notification type with its own heading, sender, message and action", async () => {
+    // Every kind of notification reads as itself, never as a season invite (#272).
+    const notice = (id: string, fields: Record<string, unknown>) => ({
+      id,
+      season_id: "season-1",
+      actor_user_id: "user-2",
+      type: "system",
+      status: "unread",
+      title: "Notice",
+      body: null,
+      resource_type: null,
+      resource_id: null,
+      invite_actionable: null,
+      season_name: "Friday Sealed",
+      actor_name: "Commander",
+      metadata: {},
+      read_at: null,
+      archived_at: null,
+      created_at: "2026-06-25T12:00:00Z",
+      ...fields
+    });
+    const onMatch = { resource_type: "season_match", resource_id: "match-1" };
+    const onBracket = { resource_type: "season_playoff_bracket", resource_id: "bracket-1" };
+    const openMatch = { label: "Open match", href: "/seasons/season-1/matches/match-1" };
+    const viewSeason = { label: "View season", href: "/seasons/season-1" };
+    const cases = [
+      {
+        item: notice("time", {
+          ...onMatch,
+          type: "match_time_updated",
+          title: "Agreed match time updated",
+          actor_name: "PSL Test Member 08",
+          body: "Your Week 1 match vs PSL Test Member 08 is now set for Wed, Dec 2, 9:00 PM EST."
+        }),
+        heading: "Friday Sealed – Match time",
+        sender: "PSL Test Member 08",
+        action: openMatch
+      },
+      {
+        item: notice("result", {
+          ...onMatch,
+          type: "match_result",
+          body: "The result of your Week 1 match vs Bea is confirmed: Bea won 2-1."
+        }),
+        heading: "Friday Sealed – Match result",
+        sender: "Commander",
+        action: openMatch
+      },
+      {
+        item: notice("dispute", {
+          ...onMatch,
+          type: "match_dispute",
+          body: "The results reported for your Week 1 match vs Bea disagree and need review."
+        }),
+        heading: "Friday Sealed – Result disputed",
+        sender: "Commander",
+        action: openMatch
+      },
+      {
+        item: notice("reset", {
+          ...onMatch,
+          type: "match_result_reset",
+          body: "The result of your Week 1 match vs Bea was reset. It can be reported again."
+        }),
+        heading: "Friday Sealed – Result reset",
+        sender: "Commander",
+        action: openMatch
+      },
+      {
+        item: notice("cancel", {
+          ...onMatch,
+          type: "match_cancelled",
+          body: "Your Week 1 match vs Bea was cancelled."
+        }),
+        heading: "Friday Sealed – Match cancelled",
+        sender: "Commander",
+        action: openMatch
+      },
+      {
+        item: notice("playoffs", {
+          ...onBracket,
+          type: "playoffs",
+          body: "A playoff bracket was generated for Friday Sealed."
+        }),
+        heading: "Friday Sealed – Playoffs",
+        sender: "Commander",
+        action: { label: "View bracket", href: "/seasons/season-1/playoffs/bracket-1" }
+      },
+      {
+        item: notice("finalized", {
+          ...onBracket,
+          type: "season_finalized",
+          body: "The playoffs for Friday Sealed were finalized."
+        }),
+        heading: "Friday Sealed – Season complete",
+        sender: "Commander",
+        action: viewSeason
+      },
+      {
+        item: notice("settings", {
+          type: "season_settings_updated",
+          resource_type: "season",
+          resource_id: "season-1",
+          body: "Season packs changed from 15 to 16."
+        }),
+        heading: "Friday Sealed – Season settings",
+        sender: "Commander",
+        action: viewSeason
+      },
+      {
+        item: notice("declined", {
+          type: "invite_declined",
+          resource_type: "season_invite",
+          resource_id: "invite-2",
+          body: "Bea declined the invite."
+        }),
+        heading: "Friday Sealed – Invite declined",
+        sender: "Commander",
+        action: null
+      },
+      {
+        // An app-wide notice no one sent.
+        item: notice("system", {
+          season_id: null,
+          season_name: null,
+          actor_user_id: null,
+          actor_name: null,
+          body: "Welcome to the league."
+        }),
+        heading: "PSL",
+        sender: "PSL",
+        action: null
+      }
+    ];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse();
+      }
+      if (
+        url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" &&
+        method === "GET"
+      ) {
+        return jsonResponse({
+          items: cases.map(({ item }) => item),
+          pagination: { limit: 25, offset: 0, has_more: false }
+        });
+      }
+      const read = cases.find(
+        ({ item }) => url === `/api/v1/seasons/notifications/${item.id}/read` && method === "POST"
+      );
+      if (read) {
+        // The read reply names no season or sender: the panel keeps the list's.
+        return jsonResponse({
+          notification: { ...read.item, status: "read", season_name: null, actor_name: null }
+        });
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    for (const { item, heading, sender, action } of cases) {
+      const message = await screen.findByRole("button", { name: new RegExp(`^${heading} `) });
+      expect(within(message).getByText(`From ${sender}`)).toBeTruthy();
+
+      await user.click(message);
+
+      await waitFor(() => {
+        expect(screen.queryByRole("button", { name: new RegExp(`^${heading} `) })).toBeNull();
+      });
+      const detail = screen.getByRole("article");
+      expect(within(detail).getByRole("heading", { name: heading })).toBeTruthy();
+      expect(within(detail).getByText(`From ${sender}`)).toBeTruthy();
+      expect(within(detail).getByText(String(item.body))).toBeTruthy();
+      expect(within(detail).queryByText(/invited to accept or decline/)).toBeNull();
+      expect(within(detail).queryByText(/Unknown sender/)).toBeNull();
+      expect(within(detail).queryByRole("button", { name: "Accept invite" })).toBeNull();
+      expect(within(detail).queryByRole("button", { name: "Decline invite" })).toBeNull();
+      if (action) {
+        expect(within(detail).getByRole("link", { name: action.label }).getAttribute("href")).toBe(
+          action.href
+        );
+      } else {
+        expect(within(detail).queryByRole("link")).toBeNull();
+      }
+    }
   });
 
   it("shows declined invite state after declining from the profile notification detail", async () => {
@@ -1115,7 +1314,7 @@ describe("AppShell", () => {
 
     await screen.findByRole("heading", { name: "planeswalker" });
     await user.click(screen.getByRole("button", { name: "Notifications" }));
-    await user.click(await screen.findByRole("button", { name: /Friday Sealed - Invite/i }));
+    await user.click(await screen.findByRole("button", { name: /Friday Sealed – Invite/ }));
 
     await user.click(screen.getByRole("button", { name: "Decline invite" }));
 
@@ -1165,7 +1364,7 @@ describe("AppShell", () => {
 
     await screen.findByRole("heading", { name: "planeswalker" });
     await user.click(screen.getByRole("button", { name: "Notifications" }));
-    await user.click(await screen.findByRole("button", { name: /Friday Sealed - Invite/i }));
+    await user.click(await screen.findByRole("button", { name: /Friday Sealed – Invite/ }));
     await screen.findByText("No unread messages.");
 
     expect(screen.getByText("This invite is no longer available.")).toBeTruthy();

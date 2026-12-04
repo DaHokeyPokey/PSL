@@ -13,6 +13,7 @@ from app.modules.audit.models import AuditLog
 from app.modules.seasons import schedules as schedule_services
 from app.modules.seasons.models import (
     Notification,
+    NotificationType,
     Season,
     SeasonInvite,
     SeasonInviteStatus,
@@ -1301,15 +1302,17 @@ def test_get_schedule_lists_the_saved_roster_including_a_player_with_no_fixtures
     assert [player.id for player in ScheduleResponse.from_result(result).participants] == roster
 
 
+@pytest.mark.parametrize("cleared", [False, True])
 @pytest.mark.parametrize("in_catch_up", [False, True])
 @pytest.mark.parametrize("kind", [SeasonScheduleKind.REGULAR_SEASON, SeasonScheduleKind.PLAYOFF])
 def test_set_agreed_match_time_notifies_opponent_managers_and_audits(
-    in_catch_up: bool, kind: SeasonScheduleKind
+    in_catch_up: bool, kind: SeasonScheduleKind, cleared: bool
 ) -> None:
-    actor = _user(username="player-one")
-    opponent = _user(username="player-two", display_name="Player Two")
+    # Each reader sees the time in their profile timezone, else the league's (#272).
+    actor = _user(username="player-one", display_name="Player One")
+    opponent = _user(username="player-two", display_name="Player Two", timezone="America/Chicago")
     commissioner = _user(username="commish", display_name="Commissioner")
-    admin = _user(username="admin", display_name="Admin")
+    admin = _user(username="admin", display_name="Admin", timezone="America/Los_Angeles")
     season = _season(actor.id, status=SeasonStatus.SCHEDULED, catch_up=in_catch_up)
     actor_participant = _participant(season.id, actor.id, 1)
     opponent_participant = _participant(season.id, opponent.id, 2)
@@ -1340,8 +1343,11 @@ def test_set_agreed_match_time_notifies_opponent_managers_and_audits(
         player_one_user_id=actor.id,
         player_two_user_id=opponent.id,
     )
-    agreed_time = datetime(2099, 6, 2, 23, 0, tzinfo=UTC)
-    # Catch-up sends no notifications, so it never looks up the managers to notify.
+    agreed_time = None if cleared else datetime(2099, 6, 2, 23, 0, tzinfo=UTC)
+    # Catch-up sends no notifications, so it never looks up the managers or the match's names.
+    notice: list[list[object]] = (
+        [] if in_catch_up else [[round_record], [opponent, actor, commissioner, admin]]
+    )
     managers: list[list[object]] = (
         []
         if in_catch_up
@@ -1354,6 +1360,7 @@ def test_set_agreed_match_time_notifies_opponent_managers_and_audits(
             [match],
             [schedule],
             *managers,
+            *notice,
             [round_record],
             [opponent, actor],
         ]
@@ -1378,6 +1385,25 @@ def test_set_agreed_match_time_notifies_opponent_managers_and_audits(
         set() if in_catch_up else {opponent.id, commissioner.id, admin.id}
     )
     assert all(notification.resource_id == match.id for notification in notifications)
+    assert {notification.type for notification in notifications} == (
+        set() if in_catch_up else {NotificationType.MATCH_TIME_UPDATED}
+    )
+    week = "Week 1" if kind is SeasonScheduleKind.REGULAR_SEASON else "Round 1"
+
+    def change(time: str) -> str:
+        return "no longer has an agreed time." if cleared else f"is now set for {time}."
+
+    assert {notification.user_id: notification.body for notification in notifications} == (
+        {}
+        if in_catch_up
+        else {
+            opponent.id: f"Your {week} match vs Player One {change('Tue, Jun 2, 6:00 PM CDT')}",
+            commissioner.id: (
+                f"The {week} match Player One vs Player Two {change('Tue, Jun 2, 7:00 PM EDT')}"
+            ),
+            admin.id: f"The {week} match Player One vs Player Two {change('Tue, Jun 2, 4:00 PM PDT')}",
+        }
+    )
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert audit_logs[0].action == "schedule.agreed_time_change"
     assert audit_logs[0].season_id == season.id

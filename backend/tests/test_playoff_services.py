@@ -13,6 +13,7 @@ from app.modules.auth.models import GlobalRole
 from app.modules.seasons import results as result_services
 from app.modules.seasons.models import (
     Notification,
+    NotificationType,
     Season,
     SeasonMatch,
     SeasonMatchResult,
@@ -257,7 +258,9 @@ def test_generate_six_player_playoff_bracket_creates_byes_and_placement_placehol
     assert matches_by_label["5th Place"].loser_place == 6
     assert len([item for item in db.added if isinstance(item, SeasonMatch)]) == 2
     notifications = [item for item in db.added if isinstance(item, Notification)]
-    assert {notification.user_id for notification in notifications} == {actor.id}
+    assert [(notification.user_id, notification.type) for notification in notifications] == [
+        (actor.id, NotificationType.PLAYOFFS)
+    ]
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [audit.action for audit in audit_logs] == ["season.playoff_generate"]
     assert audit_logs[0].request_id == "request-123"
@@ -785,6 +788,10 @@ def test_publish_playoff_bracket_approves_regular_season_captures_snapshot_and_k
             },
         }
     ]
+    notifications = [item for item in db.added if isinstance(item, Notification)]
+    assert [(notification.user_id, notification.type) for notification in notifications] == [
+        (actor.id, NotificationType.PLAYOFFS)
+    ]
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [audit.action for audit in audit_logs] == ["season.playoff_publish"]
     assert db.commit_count == 1
@@ -1149,6 +1156,10 @@ def test_adjust_draft_playoff_seeds_updates_slots_schedule_matches_and_audits() 
     response_match = PlayoffBracketResponse.from_result(result).matches[0]
     assert response_match.agreed_match_time_at is None
     assert response_match.agreed_match_time_set_by_user_id is None
+    notifications = [item for item in db.added if isinstance(item, Notification)]
+    assert [(notification.user_id, notification.type) for notification in notifications] == [
+        (actor.id, NotificationType.PLAYOFFS)
+    ]
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [audit.action for audit in audit_logs] == ["season.playoff_adjust"]
     assert db.commit_count == 1
@@ -1817,7 +1828,9 @@ def test_finalize_playoff_bracket_records_playoff_completion_outputs_and_audits(
     assert seeds[1].final_label == "Runner-up"
     assert finalized.season_matches == (championship_match,)
     notifications = [item for item in db.added if isinstance(item, Notification)]
-    assert len(notifications) == 1
+    assert [(notification.user_id, notification.type) for notification in notifications] == [
+        (actor.id, NotificationType.SEASON_FINALIZED)
+    ]
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [audit.action for audit in audit_logs] == ["season.playoff_finalize"]
 
@@ -1943,6 +1956,10 @@ def test_reopen_playoff_bracket_reverts_approval_state_before_playoff_result_act
     assert season.regular_season_finalized_at is None
     assert season.regular_season_finalized_by_user_id is None
     assert reopened.season_matches == (playoff_match,)
+    notifications = [item for item in db.added if isinstance(item, Notification)]
+    assert [(notification.user_id, notification.type) for notification in notifications] == [
+        (actor.id, NotificationType.PLAYOFFS)
+    ]
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [audit.action for audit in audit_logs] == ["season.playoff_reopen"]
 

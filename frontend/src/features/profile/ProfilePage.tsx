@@ -8,7 +8,7 @@ import {
   useRef,
   useState
 } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { changePassword } from "../../api/auth";
 import { ApiClientError } from "../../api/client";
@@ -17,6 +17,7 @@ import {
   declineSeasonInviteById,
   listNotifications,
   markNotificationRead,
+  type NotificationType,
   type SeasonInviteStatus,
   type SeasonNotification
 } from "../../api/seasons";
@@ -49,6 +50,24 @@ const PROFILE_TITLE_PLACEHOLDER = "Title";
 type ProfileView = "dashboard" | "notifications" | "settings";
 type InviteAction = "accept" | "decline";
 type ResolvedInviteActionStatus = Extract<SeasonInviteStatus, "accepted" | "declined">;
+
+// What follows the season's name in each notification's heading (#272).
+const NOTIFICATION_HEADINGS: Record<NotificationType, string> = {
+  invite_capacity_failed: "Season full",
+  invite_declined: "Invite declined",
+  match_cancelled: "Match cancelled",
+  match_dispute: "Result disputed",
+  match_result: "Match result",
+  match_result_reset: "Result reset",
+  match_time_updated: "Match time",
+  playoffs: "Playoffs",
+  result_reminder: "Result reminder",
+  season_finalized: "Season complete",
+  season_invite: "Invite",
+  season_rules_updated: "Rules updated",
+  season_settings_updated: "Season settings",
+  system: "PSL"
+};
 
 // US zones first, then every other zone this browser knows.
 const US_TIME_ZONES = [
@@ -960,12 +979,17 @@ function ProfileNotificationsPanel({
                   {`From ${notificationSender(selectedNotification)}`}
                 </p>
                 <h3>{notificationSubject(selectedNotification)}</h3>
-                <p>
-                  {selectedNotification.inviteClosed
-                    ? "This invite is no longer available."
-                    : "You have been invited to accept or decline this season invite."}
-                </p>
+                {selectedNotification.type === "season_invite" ? (
+                  <p>
+                    {selectedNotification.inviteClosed
+                      ? "This invite is no longer available."
+                      : "You have been invited to accept or decline this season invite."}
+                  </p>
+                ) : selectedNotification.body ? (
+                  <p>{selectedNotification.body}</p>
+                ) : null}
               </div>
+              <NotificationActionLink notification={selectedNotification} />
               {isSeasonInviteNotification(selectedNotification) &&
               !selectedNotification.inviteClosed ? (
                 selectedInviteActionStatus ? (
@@ -1189,42 +1213,45 @@ function isSeasonInviteNotification(notification: SeasonNotification): boolean {
   );
 }
 
+// "Friday Sealed – Match time"; an app-wide notice is just "PSL".
 function notificationSubject(notification: SeasonNotification): string {
-  if (notification.type === "season_invite") {
-    return `${notificationSeasonName(notification)} - Invite`;
-  }
-  return notification.title;
+  // A type newer than this page keeps its own title.
+  const heading = NOTIFICATION_HEADINGS[notification.type] ?? notification.title;
+  return notification.type === "system" ? heading : `${notification.seasonName ?? "PSL"} – ${heading}`;
 }
 
-function notificationSeasonName(notification: SeasonNotification): string {
-  const metadataSeasonName = notificationMetadataString(notification, "seasonName");
-  if (metadataSeasonName) {
-    return metadataSeasonName;
-  }
-
-  const titlePrefix = "Season invite: ";
-  if (notification.title.startsWith(titlePrefix)) {
-    return notification.title.slice(titlePrefix.length);
-  }
-
-  return "Season";
-}
-
+// The sender's display name, else username, as the server names them; PSL when no one sent it.
 function notificationSender(notification: SeasonNotification): string {
-  return (
-    notificationMetadataString(notification, "invitedByDisplayName") ??
-    notificationMetadataString(notification, "invitedByUsername") ??
-    notificationMetadataString(notification, "updatedByDisplayName") ??
-    "Unknown sender"
-  );
+  return notification.actorName ?? "PSL";
 }
 
-function notificationMetadataString(
-  notification: SeasonNotification,
-  key: string
-): string | null {
-  const value = notification.metadata[key];
-  return typeof value === "string" && value.trim() ? value : null;
+// The page a notification is about: its match, its bracket, or its season.
+function NotificationActionLink({ notification }: { notification: SeasonNotification }) {
+  if (!notification.seasonId) {
+    return null;
+  }
+  const season = `/seasons/${encodeURIComponent(notification.seasonId)}`;
+  const resource = notification.resourceId ? encodeURIComponent(notification.resourceId) : null;
+  let action: { label: string; to: string } | null = null;
+  if (notification.resourceType === "season_match" && resource) {
+    action = { label: "Open match", to: `${season}/matches/${resource}` };
+  } else if (notification.type === "playoffs" && resource) {
+    action = { label: "View bracket", to: `${season}/playoffs/${resource}` };
+  } else if (notification.type === "season_rules_updated") {
+    action = { label: "View season", to: `${season}?rules=open` };
+  } else if (
+    notification.type === "season_finalized" ||
+    notification.type === "season_settings_updated"
+  ) {
+    action = { label: "View season", to: season };
+  }
+  return action ? (
+    <div className="psl-profile-notification-actions">
+      <Link className="button psl-vault-action-button" to={action.to}>
+        {action.label}
+      </Link>
+    </div>
+  ) : null;
 }
 
 function inviteActionMessage(status: SeasonInviteStatus): string {

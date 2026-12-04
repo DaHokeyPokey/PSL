@@ -106,6 +106,14 @@ def test_season_enums_match_approved_beta_states() -> None:
         "result_reminder",
         "system",
         "season_rules_updated",
+        # One type per kind of event (#272).
+        "match_time_updated",
+        "match_result",
+        "match_result_reset",
+        "match_cancelled",
+        "playoffs",
+        "season_finalized",
+        "season_settings_updated",
     }
     assert {status.value for status in NotificationStatus} == {"unread", "read", "archived"}
     assert {status.value for status in SeasonScheduleStatus} == {

@@ -1057,7 +1057,7 @@ async def update_season_settings(
                     user_id=participant.user_id,
                     season_id=season.id,
                     actor_user_id=actor_user_id,
-                    notification_type=NotificationType.SYSTEM,
+                    notification_type=NotificationType.SEASON_SETTINGS_UPDATED,
                     title="Pack totals changed",
                     body=body,
                     resource_type="season",

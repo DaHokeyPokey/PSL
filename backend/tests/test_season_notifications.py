@@ -10,10 +10,12 @@ from app.modules.seasons.models import (
     Notification,
     NotificationStatus,
     NotificationType,
+    Season,
     SeasonInvite,
     SeasonInviteStatus,
 )
 from app.modules.seasons.schemas import NotificationsResponse
+from app.modules.users.models import User
 from tests.support.db_fakes import FakeExecuteResult
 
 
@@ -124,3 +126,37 @@ def test_list_notifications_reports_which_invites_can_still_be_answered() -> Non
     assert [
         item.invite_actionable for item in NotificationsResponse.from_page(page).items
     ] == [True, False, False, None]
+
+
+def test_list_notifications_names_each_season_and_sender() -> None:
+    # The panel heads each notification with its season's name and shows who sent it: the
+    # display name, else the username; none for a notification no one sent (#272).
+    user_id = uuid.uuid4()
+    season = Season(id=uuid.uuid4(), name="Friday Sealed")
+    named = User(id=uuid.uuid4(), username="commish", display_name="Commander")
+    unnamed = User(id=uuid.uuid4(), username="bea", display_name=None)
+    from_named, from_unnamed, from_no_one = (make_notification(user_id) for _ in range(3))
+    for notification, actor in ((from_named, named), (from_unnamed, unnamed)):
+        notification.season_id = season.id
+        notification.actor_user_id = actor.id
+    db = FakeNotificationSession(
+        [
+            [from_named, from_unnamed, from_no_one],
+            [(season.id, season.name)],
+            [(named.id, named.display_name, named.username), (unnamed.id, None, unnamed.username)],
+        ]
+    )
+
+    page = asyncio.run(
+        season_notifications.list_notifications(
+            db,
+            actor_user_id=user_id,
+            status_filter=None,
+            limit=20,
+            offset=0,
+        )
+    )
+
+    assert [
+        (item.season_name, item.actor_name) for item in NotificationsResponse.from_page(page).items
+    ] == [("Friday Sealed", "Commander"), ("Friday Sealed", "bea"), (None, None)]

@@ -29,6 +29,7 @@ from app.modules.seasons.models import (
     SeasonResultSubmissionDeckCard,
     SeasonSchedule,
     SeasonScheduleKind,
+    SeasonScheduleRound,
     SeasonScheduleStatus,
     SeasonStatus,
     WeekDay,
@@ -36,8 +37,10 @@ from app.modules.seasons.models import (
 from app.modules.seasons.results import (
     MatchResultScore,
     SubmittedDeckCardResult,
+    cancel_match,
     forfeit_match,
     get_match_result_context,
+    reset_match_result,
     resolve_match_result,
     submit_match_result,
 )
@@ -155,6 +158,27 @@ def _match(
         player_one_user_id=player_one.user_id,
         player_two_user_id=player_two.user_id,
     )
+
+
+def _round(
+    match: SeasonMatch, kind: SeasonScheduleKind, round_number: int = 1
+) -> SeasonScheduleRound:
+    # A notification names round N Week N, or by its label in the playoffs (#272).
+    return SeasonScheduleRound(
+        id=match.round_id,
+        schedule_id=match.schedule_id,
+        round_number=round_number,
+        label=(
+            f"Round {round_number}"
+            if kind is SeasonScheduleKind.REGULAR_SEASON
+            else f"Playoff Round {round_number}"
+        ),
+        round_start_date=date(2099, 6, 1),
+    )
+
+
+def _week(kind: SeasonScheduleKind) -> str:
+    return "Week 1" if kind is SeasonScheduleKind.REGULAR_SEASON else "Playoff Round 1"
 
 
 def _submission(
@@ -713,8 +737,9 @@ def test_matching_second_submission_auto_confirms_and_notifies(
     catch_up_state: str, kind: SeasonScheduleKind, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _skip_playoff_advance(monkeypatch)
-    actor = _user(username="player-two")
-    opponent = _user(username="player-one")
+    # A player without a display name is named by username.
+    actor = _user(username="player-two", display_name="Player Two")
+    opponent = _user(username="player-one", display_name=None)
     commissioner = _user(username="commish")
     admin = _user(username="admin")
     season = _season_in_state(actor.id, catch_up_state)
@@ -753,7 +778,8 @@ def test_matching_second_submission_auto_confirms_and_notifies(
     # The opponent named a deck and this side names none: the score alone confirms.
     first_submission.season_deck_id = uuid.uuid4()
     first_submission.season_deck_name = "Week One Tempo"
-    # Catch-up sends no notifications, so it never looks up the managers to notify.
+    # Catch-up sends no notifications, so it never looks up the match or managers to notify.
+    notice_lookups: list[list[object]] = [] if silent else [[_round(match, kind)], [opponent, actor]]
     manager_lookups: list[list[object]] = (
         [] if silent else [[actor_participant, opponent_participant, commissioner_participant], [admin]]
     )
@@ -780,6 +806,7 @@ def test_matching_second_submission_auto_confirms_and_notifies(
             [existing_result],
             [],
             [first_submission],
+            *notice_lookups,
             *manager_lookups,
             *weekly_add_lookups,
             [],
@@ -815,9 +842,15 @@ def test_matching_second_submission_auto_confirms_and_notifies(
     } == {actor.id: None, opponent.id: first_submission.season_deck_id}
     notifications = [item for item in db.added if isinstance(item, Notification)]
     assert {notification.type for notification in notifications} == (
-        set() if silent else {NotificationType.SYSTEM}
+        set() if silent else {NotificationType.MATCH_RESULT}
     )
-    confirmed = "A match result was confirmed for Season One."
+    # Each player reads their own match and opponent; the managers read both players (#272).
+    week = _week(kind)
+    for_opponent = f"The result of your {week} match vs Player Two is confirmed: player-one won 2-1."
+    for_actor = f"The result of your {week} match vs player-one is confirmed: player-one won 2-1."
+    for_managers = (
+        f"The result of the {week} match player-one vs Player Two is confirmed: player-one won 2-1."
+    )
     # The result opens the opponent's Week 1, and their round 2 bye week with it (#451).
     # The submitting player hears about their own Week 1 too (AID-334); a playoff result
     # opens no Weekly Add, so they get no notice of their own submission.
@@ -825,13 +858,13 @@ def test_matching_second_submission_auto_confirms_and_notifies(
         {}
         if silent
         else {
-            opponent.id: f"{confirmed} Your Week 1 and Week 2 Weekly Adds are open.",
-            actor.id: f"{confirmed} Your Week 1 Weekly Add is open.",
-            commissioner.id: confirmed,
-            admin.id: confirmed,
+            opponent.id: f"{for_opponent} Your Week 1 and Week 2 Weekly Adds are open.",
+            actor.id: f"{for_actor} Your Week 1 Weekly Add is open.",
+            commissioner.id: for_managers,
+            admin.id: for_managers,
         }
         if regular
-        else {opponent.id: confirmed, commissioner.id: confirmed, admin.id: confirmed}
+        else {opponent.id: for_opponent, commissioner.id: for_managers, admin.id: for_managers}
     )
     assert {
         notification.user_id: notification.body for notification in notifications
@@ -848,8 +881,8 @@ def test_matching_second_submission_auto_confirms_and_notifies(
 def test_mismatched_second_submission_creates_visible_dispute(
     catch_up_state: str, kind: SeasonScheduleKind
 ) -> None:
-    actor = _user(username="player-two")
-    opponent = _user(username="player-one")
+    actor = _user(username="player-two", display_name="Player Two")
+    opponent = _user(username="player-one", display_name="Player One")
     commissioner = _user(username="commish")
     season = _season_in_state(actor.id, catch_up_state)
     silent = catch_up_state == "in_catch_up" and kind is SeasonScheduleKind.REGULAR_SEASON
@@ -885,6 +918,7 @@ def test_mismatched_second_submission_creates_visible_dispute(
         player_two_game_wins=0,
         note="I won.",
     )
+    notice_lookups: list[list[object]] = [] if silent else [[_round(match, kind)], [opponent, actor]]
     manager_lookups: list[list[object]] = (
         [] if silent else [[actor_participant, opponent_participant, commissioner_participant]]
     )
@@ -897,6 +931,7 @@ def test_mismatched_second_submission_creates_visible_dispute(
             [existing_result],
             [],
             [first_submission],
+            *notice_lookups,
             *manager_lookups,
             [],
         ]
@@ -933,6 +968,20 @@ def test_mismatched_second_submission_creates_visible_dispute(
     )
     assert {notification.type for notification in notifications} == (
         set() if silent else {NotificationType.MATCH_DISPUTE}
+    )
+    week = _week(kind)
+    assert {notification.user_id: notification.body for notification in notifications} == (
+        {}
+        if silent
+        else {
+            opponent.id: (
+                f"The results reported for your {week} match vs Player Two disagree and need review."
+            ),
+            commissioner.id: (
+                f"The results reported for the {week} match Player One vs Player Two disagree and"
+                " need review."
+            ),
+        }
     )
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [audit.action for audit in audit_logs] == ["match.result_submit", "dispute.create"]
@@ -1167,8 +1216,8 @@ def test_commissioner_resolution_notifies_unless_a_regular_catch_up_match(
     catch_up_state: str, kind: SeasonScheduleKind, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _skip_playoff_advance(monkeypatch)
-    one = _user(username="player-one")
-    two = _user(username="player-two")
+    one = _user(username="player-one", display_name="Player One")
+    two = _user(username="player-two", display_name="Player Two")
     commissioner = _user(username="commish")
     season = _season_in_state(commissioner.id, catch_up_state)
     silent = catch_up_state == "in_catch_up" and kind is SeasonScheduleKind.REGULAR_SEASON
@@ -1191,6 +1240,7 @@ def test_commissioner_resolution_notifies_unless_a_regular_catch_up_match(
         status=SeasonMatchResultStatus.DISPUTED,
         attempt_number=1,
     )
+    notice_lookups: list[list[object]] = [] if silent else [[_round(match, kind)], [one, two]]
     manager_lookups: list[list[object]] = (
         [] if silent else [[one_participant, two_participant, commissioner_participant], []]
     )
@@ -1209,6 +1259,7 @@ def test_commissioner_resolution_notifies_unless_a_regular_catch_up_match(
             [commissioner_participant],
             [disputed_result],
             [],
+            *notice_lookups,
             *manager_lookups,
             *weekly_add_lookups,
         ]
@@ -1234,11 +1285,25 @@ def test_commissioner_resolution_notifies_unless_a_regular_catch_up_match(
     assert {notification.user_id for notification in notifications} == (
         set() if silent else {one.id, two.id}
     )
-    resolved = "A match result was resolved for Season One."
+    assert {notification.type for notification in notifications} == (
+        set() if silent else {NotificationType.MATCH_RESULT}
+    )
+    week = _week(kind)
+    weekly_add = " Your Week 1 Weekly Add is open." if regular else ""
     # A resolved result opens both players' Week 1 Weekly Add (#451).
-    player_body = f"{resolved} Your Week 1 Weekly Add is open." if regular else resolved
     assert {notification.user_id: notification.body for notification in notifications} == (
-        {} if silent else {one.id: player_body, two.id: player_body}
+        {}
+        if silent
+        else {
+            one.id: (
+                f"The result of your {week} match vs Player Two was resolved: Player One won 2-1."
+                f"{weekly_add}"
+            ),
+            two.id: (
+                f"The result of your {week} match vs Player One was resolved: Player One won 2-1."
+                f"{weekly_add}"
+            ),
+        }
     )
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [audit.action for audit in audit_logs] == ["match.result_correct"]
@@ -1267,8 +1332,8 @@ def test_a_forfeit_names_the_weekly_adds_it_opens_while_they_are_open(
     now: datetime, one_line: str, two_line: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _skip_playoff_advance(monkeypatch)
-    one = _user(username="player-one")
-    two = _user(username="player-two")
+    one = _user(username="player-one", display_name="Player One")
+    two = _user(username="player-two", display_name="Player Two")
     commissioner = _user(username="commish")
     season = _season(commissioner.id)
     schedule = _published_schedule(season.id)
@@ -1289,6 +1354,8 @@ def test_a_forfeit_names_the_weekly_adds_it_opens_while_they_are_open(
             [commissioner_participant],
             [],
             [],
+            [_round(match, SeasonScheduleKind.REGULAR_SEASON, round_number=3)],
+            [one, two],
             [one_participant, two_participant, commissioner_participant],
             [],
             # The players' rounds: this round 3 match; player one has no round 4 match, a round 5
@@ -1314,11 +1381,17 @@ def test_a_forfeit_names_the_weekly_adds_it_opens_while_they_are_open(
         )
     )
 
-    updated = "A match result was updated for Season One."
     notifications = [item for item in db.added if isinstance(item, Notification)]
+    assert {notification.type for notification in notifications} == {NotificationType.MATCH_RESULT}
     assert {notification.user_id: notification.body for notification in notifications} == {
-        one.id: f"{updated}{one_line}",
-        two.id: f"{updated}{two_line}",
+        one.id: (
+            "The result of your Week 3 match vs Player Two was updated: Player One won by forfeit."
+            f"{one_line}"
+        ),
+        two.id: (
+            "The result of your Week 3 match vs Player One was updated: Player One won by forfeit."
+            f"{two_line}"
+        ),
     }
 
 
@@ -1413,3 +1486,85 @@ def test_commissioner_resolution_returns_both_submitted_decks(
         }
         for submission, (_, _, snapshot, _, _) in zip(submissions, deck_cards, strict=True)
     ]
+
+
+@pytest.mark.parametrize(
+    ("action", "kind", "expected_type", "body"),
+    [
+        (
+            reset_match_result,
+            SeasonScheduleKind.REGULAR_SEASON,
+            NotificationType.MATCH_RESULT_RESET,
+            "The result of your Week 1 match vs {opponent} was reset. It can be reported again.",
+        ),
+        (
+            cancel_match,
+            SeasonScheduleKind.REGULAR_SEASON,
+            NotificationType.MATCH_CANCELLED,
+            "Your Week 1 match vs {opponent} was cancelled.",
+        ),
+    ],
+    ids=["reset", "cancel"],
+)
+def test_a_reset_or_cancelled_match_tells_each_player_which_match(
+    action: object, kind: SeasonScheduleKind, expected_type: NotificationType, body: str
+) -> None:
+    # Each outcome has its own type and names the match and opponent (#272).
+    one = _user(username="player-one", display_name="Player One")
+    two = _user(username="player-two", display_name=None)
+    commissioner = _user(username="commish")
+    season = _season(commissioner.id)
+    schedule = _published_schedule(season.id, kind)
+    one_participant = _participant(season_id=season.id, user_id=one.id)
+    two_participant = _participant(season_id=season.id, user_id=two.id)
+    commissioner_participant = _participant(
+        season_id=season.id, user_id=commissioner.id, role=SeasonParticipantRole.COMMISSIONER
+    )
+    match = _match(
+        season=season, schedule=schedule, player_one=one_participant, player_two=two_participant
+    )
+    confirmed = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        match_id=match.id,
+        status=SeasonMatchResultStatus.CONFIRMED,
+        attempt_number=1,
+        winner_user_id=one.id,
+        player_one_game_wins=2,
+        player_two_game_wins=0,
+    )
+    # A cancel reads the attempt's submissions before it notifies; a reset does not.
+    submissions: list[list[object]] = [[]] if action is cancel_match else []
+    db = FakeResultsSession(
+        execute_results=[
+            [season],
+            [match],
+            [schedule],
+            [commissioner_participant],
+            [confirmed],
+            *submissions,
+            [_round(match, kind)],
+            [one, two],
+            [one_participant, two_participant, commissioner_participant],
+            [],
+        ]
+    )
+
+    asyncio.run(
+        action(  # type: ignore[operator]
+            db,
+            season_id=season.id,
+            match_id=match.id,
+            actor_user_id=commissioner.id,
+            actor_global_roles=(),
+            now=datetime(2099, 6, 2, 15, 0, tzinfo=UTC),
+        )
+    )
+
+    notifications = [item for item in db.added if isinstance(item, Notification)]
+    assert {notification.type for notification in notifications} == {expected_type}
+    assert {notification.user_id: notification.body for notification in notifications} == {
+        one.id: body.format(opponent="player-two"),
+        two.id: body.format(opponent="Player One"),
+    }

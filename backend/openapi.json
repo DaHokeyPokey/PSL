@@ -2481,6 +2481,17 @@
       },
       "NotificationResponse": {
         "properties": {
+          "actor_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Name"
+          },
           "actor_user_id": {
             "anyOf": [
               {
@@ -2596,6 +2607,17 @@
             ],
             "title": "Season Id"
           },
+          "season_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Season Name"
+          },
           "status": {
             "$ref": "#/components/schemas/NotificationStatus"
           },
@@ -2618,6 +2640,8 @@
           "resource_type",
           "resource_id",
           "invite_actionable",
+          "season_name",
+          "actor_name",
           "metadata",
           "read_at",
           "archived_at",
@@ -2643,7 +2667,14 @@
           "match_dispute",
           "result_reminder",
           "system",
-          "season_rules_updated"
+          "season_rules_updated",
+          "match_time_updated",
+          "match_result",
+          "match_result_reset",
+          "match_cancelled",
+          "playoffs",
+          "season_finalized",
+          "season_settings_updated"
         ],
         "title": "NotificationType",
         "type": "string"

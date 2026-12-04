@@ -50,12 +50,7 @@ export type SeasonScheduleKind = "playoff" | "regular_season";
 export type PlayoffBracketStatus = "draft" | "finalized" | "published";
 export type CommissionerSeasonFocusKind = "current" | "upcoming" | "latest_completed" | "none";
 export type SeasonInviteCandidateStatus = "accepted" | "declined" | "inviteable" | "pending";
-export type NotificationType =
-  | "invite_capacity_failed"
-  | "invite_declined"
-  | "season_invite"
-  | "season_rules_updated"
-  | string;
+export type NotificationType = ApiSchema<"NotificationType">;
 export type WeekDay =
   | "friday"
   | "monday"
@@ -270,6 +265,9 @@ export interface SeasonNotification {
   resourceType: string | null;
   resourceId: string | null;
   inviteClosed: boolean;
+  // The season's name and the sender's name (display name, else username), from the list (#272).
+  seasonName: string | null;
+  actorName: string | null;
   metadata: Record<string, unknown>;
   readAt: string | null;
   archivedAt: string | null;
@@ -1491,13 +1489,15 @@ function normalizeNotification(value: ApiSchema<"NotificationResponse">): Season
     id: readString(notification, "id", "Invalid notification response."),
     seasonId: readNullableString(notification, "season_id"),
     actorUserId: readNullableString(notification, "actor_user_id"),
-    type: readString(notification, "type", "Invalid notification response."),
+    type: readString(notification, "type", "Invalid notification response.") as NotificationType,
     status: readString(notification, "status", "Invalid notification response.") as NotificationStatus,
     title: readString(notification, "title", "Invalid notification response."),
     body: readNullableString(notification, "body"),
     resourceType: readNullableString(notification, "resource_type"),
     resourceId: readNullableString(notification, "resource_id"),
     inviteClosed: notification.invite_actionable === false,
+    seasonName: readNullableString(notification, "season_name"),
+    actorName: readNullableString(notification, "actor_name"),
     metadata: normalizeMetadata(notification.metadata),
     readAt: readNullableString(notification, "read_at"),
     archivedAt: readNullableString(notification, "archived_at"),

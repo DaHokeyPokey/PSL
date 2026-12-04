@@ -1564,4 +1564,39 @@ describe("season API", () => {
     expect(result.items[0].title).toBe("Season invite: Friday Sealed");
     expect(result.items[0].metadata).toEqual({ seasonName: "Friday Sealed" });
   });
+
+  it("reads each notification's season name and sender name", async () => {
+    // The list names the season and the sender (#272); a notice no one sent has no sender.
+    const notification = {
+      id: "notification-1",
+      season_id: "season-1",
+      actor_user_id: null,
+      type: "match_time_updated",
+      status: "unread",
+      title: "Agreed match time updated",
+      body: "Your Week 1 match vs Bea is now set for Wed, Dec 2, 9:00 PM EST.",
+      resource_type: "season_match",
+      resource_id: "match-1",
+      invite_actionable: null,
+      season_name: "Friday Sealed",
+      actor_name: null,
+      metadata: {},
+      read_at: null,
+      archived_at: null,
+      created_at: "2026-05-25T12:00:00Z"
+    };
+    globalThis.fetch = vi.fn().mockResolvedValueOnce(
+      jsonResponse({
+        items: [notification, { ...notification, id: "notification-2", actor_name: "Commander" }],
+        pagination: { limit: 25, offset: 0, has_more: false }
+      })
+    ) as unknown as typeof fetch;
+
+    const result = await listNotifications({ status: "unread" });
+
+    expect(result.items.map(({ seasonName, actorName }) => ({ seasonName, actorName }))).toEqual([
+      { seasonName: "Friday Sealed", actorName: null },
+      { seasonName: "Friday Sealed", actorName: "Commander" }
+    ]);
+  });
 });

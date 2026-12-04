@@ -13,8 +13,6 @@ from app.modules.audit.service import write_audit_event
 from app.modules.auth.models import GlobalRole
 from app.modules.seasons.lifecycle import _load_season_lifecycle_conflict
 from app.modules.seasons.models import (
-    Notification,
-    NotificationStatus,
     NotificationType,
     Season,
     SeasonFinalSnapshot,
@@ -40,6 +38,7 @@ from app.modules.seasons.shared import (
     ARCHIVE_GRACE_PERIOD,
     ENDED_SEASON_STATUSES,
     MAX_PLAYOFF_PLAYERS,
+    _notify_user,
     derive_playoff_end_date,
     format_display_date,
 )
@@ -708,25 +707,23 @@ async def _notify_actor(
     *,
     season: Season,
     actor_user_id: uuid.UUID,
+    notification_type: NotificationType,
     title: str,
     body: str,
     resource_id: uuid.UUID,
     metadata: dict[str, object],
 ) -> None:
-    db.add(
-        Notification(
-            id=uuid.uuid4(),
-            user_id=actor_user_id,
-            season_id=season.id,
-            actor_user_id=actor_user_id,
-            type=NotificationType.SYSTEM,
-            status=NotificationStatus.UNREAD,
-            title=title,
-            body=body,
-            resource_type="season_playoff_bracket",
-            resource_id=resource_id,
-            metadata_json=metadata,
-        )
+    await _notify_user(
+        db,
+        user_id=actor_user_id,
+        season_id=season.id,
+        actor_user_id=actor_user_id,
+        notification_type=notification_type,
+        title=title,
+        body=body,
+        resource_type="season_playoff_bracket",
+        resource_id=resource_id,
+        metadata=metadata,
     )
 
 
@@ -1020,6 +1017,7 @@ async def generate_playoff_bracket(
             db,
             season=season,
             actor_user_id=actor_user_id,
+            notification_type=NotificationType.PLAYOFFS,
             title="Playoff bracket generated",
             body=f"A playoff bracket was generated for {season.name}.",
             resource_id=bracket.id,
@@ -1236,6 +1234,7 @@ async def adjust_draft_playoff_seeds(
             db,
             season=season,
             actor_user_id=actor_user_id,
+            notification_type=NotificationType.PLAYOFFS,
             title="Playoff seeds adjusted",
             body=f"The draft playoff seeds for {season.name} were adjusted.",
             resource_id=bracket.id,
@@ -1346,6 +1345,7 @@ async def publish_playoff_bracket(
             db,
             season=season,
             actor_user_id=actor_user_id,
+            notification_type=NotificationType.PLAYOFFS,
             title="Playoffs approved",
             body=f"The regular season for {season.name} was finalized and the playoff bracket was published.",
             resource_id=bracket.id,
@@ -1624,6 +1624,7 @@ async def finalize_playoff_bracket(
             db,
             season=season,
             actor_user_id=actor_user_id,
+            notification_type=NotificationType.SEASON_FINALIZED,
             title="Season finalized",
             body=f"The playoffs for {season.name} were finalized.",
             resource_id=bracket.id,
@@ -1715,6 +1716,7 @@ async def reopen_playoff_bracket(
             db,
             season=season,
             actor_user_id=actor_user_id,
+            notification_type=NotificationType.PLAYOFFS,
             title="Playoff approval reopened",
             body=f"The regular-season approval for {season.name} was reopened and the bracket returned to draft review.",
             resource_id=bracket.id,

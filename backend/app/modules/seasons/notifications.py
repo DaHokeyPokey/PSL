@@ -13,14 +13,17 @@ from app.modules.seasons.models import (
     Notification,
     NotificationStatus,
     NotificationType,
+    Season,
     SeasonInvite,
     SeasonInviteStatus,
 )
+from app.modules.users.models import User
 
 from .shared import (
     NotificationNotFoundError,
     NotificationPage,
     SeasonDbSession,
+    _user_name,
 )
 
 
@@ -50,7 +53,36 @@ async def list_notifications(
         offset=offset,
         has_more=len(rows) > limit,
         actionable_invite_ids=await _load_actionable_invite_ids(db, notifications),
+        season_names=await _load_season_names(db, notifications),
+        actor_names=await _load_actor_names(db, notifications),
     )
+
+
+async def _load_season_names(
+    db: SeasonDbSession,
+    notifications: list[Notification],
+) -> dict[uuid.UUID, str]:
+    season_ids = {item.season_id for item in notifications if item.season_id is not None}
+    if not season_ids:
+        return {}
+    result = await db.execute(select(Season.id, Season.name).where(Season.id.in_(season_ids)))
+    return {season_id: name for season_id, name in result.all()}
+
+
+async def _load_actor_names(
+    db: SeasonDbSession,
+    notifications: list[Notification],
+) -> dict[uuid.UUID, str]:
+    actor_ids = {item.actor_user_id for item in notifications if item.actor_user_id is not None}
+    if not actor_ids:
+        return {}
+    result = await db.execute(
+        select(User.id, User.display_name, User.username).where(User.id.in_(actor_ids))
+    )
+    return {
+        user_id: _user_name(display_name, username)
+        for user_id, display_name, username in result.all()
+    }
 
 async def _load_actionable_invite_ids(
     db: SeasonDbSession,

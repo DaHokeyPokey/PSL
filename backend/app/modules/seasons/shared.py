@@ -27,6 +27,7 @@ from app.modules.seasons.models import (
     SeasonAdditionalSet,
     SeasonInvite,
     SeasonInviteStatus,
+    SeasonMatch,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
@@ -247,6 +248,9 @@ class NotificationPage:
     offset: int
     has_more: bool
     actionable_invite_ids: frozenset[uuid.UUID]
+    # The page's season names and sender names (display name, else username) by id (#272).
+    season_names: dict[uuid.UUID, str] = field(default_factory=dict)
+    actor_names: dict[uuid.UUID, str] = field(default_factory=dict)
 
 @dataclass(frozen=True)
 class SeasonCatchUpMissingResult:
@@ -334,6 +338,15 @@ class SeasonInCatchUpError(SeasonServiceError):
 def format_display_date(value: date) -> str:
     # The app's full date format for messages people read, "Sat, Jun 6, 2026", not ISO.
     return f"{value:%a}, {value:%b} {value.day}, {value.year}"
+
+
+def format_match_time(moment: datetime, timezone: str | None) -> str:
+    # The app's match time (formatMatchTime), "Wed, Dec 2, 9:00 PM EST", in the reader's profile
+    # timezone, else the league's. Built by hand because %-d and %-I fail on Windows.
+    local = moment.astimezone(ZoneInfo(timezone or BUSINESS_TIMEZONE))
+    hour = local.hour % 12 or 12
+    return f"{local:%a}, {local:%b} {local.day}, {hour}:{local:%M} {local:%p} {local.tzname()}"
+
 
 class PlayoffEndBeforeBracketError(SeasonServiceError):
     def __init__(self, bracket_end_date: date) -> None:
@@ -1070,6 +1083,57 @@ async def _notify_active_commissioners(
             resource_id=resource_id,
             metadata=metadata,
         )
+
+
+@dataclass(frozen=True)
+class MatchNotice:
+    """A match as a notification names it (#272): its week, or its playoff round, and players."""
+
+    label: str
+    players: tuple[uuid.UUID, uuid.UUID]
+    users: dict[uuid.UUID, User]
+
+    def name(self, user_id: uuid.UUID) -> str:
+        user = self.users[user_id]
+        return _user_name(user.display_name, user.username)
+
+    def describe(self, template: str, *, recipient_user_id: uuid.UUID, **values: str) -> str:
+        """Fills {match} with "your Week 1 match vs Bea" for a player in it and "the Week 1 match
+        Al vs Bea" for anyone else ({Match} starts a sentence), and the other values as given."""
+        one, two = self.players
+        if recipient_user_id in self.players:
+            opponent = two if recipient_user_id == one else one
+            phrase = f"your {self.label} match vs {self.name(opponent)}"
+        else:
+            phrase = f"the {self.label} match {self.name(one)} vs {self.name(two)}"
+        return template.format(match=phrase, Match=phrase[0].upper() + phrase[1:], **values)
+
+
+async def _load_match_notice(
+    db: SeasonDbSession,
+    *,
+    match: SeasonMatch,
+    players: tuple[uuid.UUID, uuid.UUID],
+    schedule_kind: SeasonScheduleKind,
+    user_ids: Iterable[uuid.UUID] = (),
+) -> MatchNotice:
+    """The match's names, and the users in user_ids too (their profile timezones, say)."""
+    round_result = await db.execute(
+        select(SeasonScheduleRound).where(SeasonScheduleRound.id == match.round_id)
+    )
+    # The round is the match's foreign key, so it is always there.
+    round_record = cast(SeasonScheduleRound, round_result.scalars().first())
+    users_result = await db.execute(select(User).where(User.id.in_({*players, *user_ids})))
+    return MatchNotice(
+        label=(
+            f"Week {round_record.round_number}"
+            if schedule_kind is SeasonScheduleKind.REGULAR_SEASON
+            else round_record.label
+        ),
+        players=players,
+        users={user.id: user for user in cast(list[User], users_result.scalars().all())},
+    )
+
 
 async def _build_detail_result(
     db: SeasonDbSession,

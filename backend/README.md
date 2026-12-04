@@ -349,7 +349,7 @@ Season routes under the configured API prefix, currently `/api/v1`:
 - `POST /api/v1/seasons/invites/decline` - declines an authenticated invitee request-body token.
 - `POST /api/v1/seasons/invites/{invite_id}/accept` - accepts a pending invite for the authenticated invitee without a token body.
 - `POST /api/v1/seasons/invites/{invite_id}/decline` - declines a pending invite for the authenticated invitee without a token body.
-- `GET /api/v1/seasons/notifications` - returns the current user's notifications. Season invite notifications include `invite_actionable`, which is false once the invite has expired or closed.
+- `GET /api/v1/seasons/notifications` - returns the current user's notifications. Season invite notifications include `invite_actionable`, which is false once the invite has expired or closed. Each notification carries its own `type` (invite, invite declined, season full, match time, match result, dispute, result reset, match cancelled, playoffs, season finalized, result reminder, season settings, rules updated, or app-wide `system`), plus `season_name` and `actor_name` (the sender's display name, else username; null when no one sent it).
 - `POST /api/v1/seasons/notifications/{notification_id}/read` - marks one current-user notification read.
 - `POST /api/v1/seasons/notifications/{notification_id}/archive` - archives one current-user notification.
 
