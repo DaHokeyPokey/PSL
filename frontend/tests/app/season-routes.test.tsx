@@ -838,7 +838,7 @@ function cardPoolEntryEnvelope(quantity = 3): unknown {
   return { entry: pool.pool.items[0] };
 }
 
-// Each player's pool as cardPoolEnvelope builds it: `quantity` commons.
+// Each player's pool as cardPoolEnvelope builds it: `quantity` commons, and 7 of 16 packs earned.
 function poolBreakdownEnvelope(quantities: Record<string, number> = { "user-1": 3, "user-2": 4 }): unknown {
   return {
     players: Object.entries(quantities).map(([userId, quantity]) => ({
@@ -847,12 +847,15 @@ function poolBreakdownEnvelope(quantities: Record<string, number> = { "user-1": 
       uncommon: 0,
       rare: 0,
       mythic: 0,
-      total: quantity
+      total: quantity,
+      packs_earned: 7,
+      season_pack_count: 16
     }))
   };
 }
 
-const POOL_BREAKDOWN_URL = "/api/v1/seasons/season-1/card-pool/breakdown";
+// The Card Pool table starts on Week 1, like the other season tables.
+const POOL_BREAKDOWN_URL = "/api/v1/seasons/season-1/card-pool/breakdown?week=1";
 
 function inviteEnvelope(status = "pending"): unknown {
   return {
@@ -993,8 +996,26 @@ describe("season routes", () => {
       .mockResolvedValueOnce(
         jsonResponse({
           players: [
-            { user_id: "user-2", common: 5, uncommon: 4, rare: 2, mythic: 1, total: 13 },
-            { user_id: "user-1", common: 3, uncommon: 0, rare: 1, mythic: 0, total: 5 }
+            {
+              user_id: "user-2",
+              common: 5,
+              uncommon: 4,
+              rare: 2,
+              mythic: 1,
+              total: 13,
+              packs_earned: 8,
+              season_pack_count: 16
+            },
+            {
+              user_id: "user-1",
+              common: 3,
+              uncommon: 0,
+              rare: 1,
+              mythic: 0,
+              total: 5,
+              packs_earned: 9,
+              season_pack_count: 16
+            }
           ]
         })
       );
@@ -1004,7 +1025,7 @@ describe("season routes", () => {
 
     const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
     const breakdown = within(poolRegion).getByRole("table", { name: "Pool rarity breakdown" });
-    // Packs, Common, Uncommon, Rare, Mythic, Total, in the week's player order.
+    // Packs earned of the season's, Common, Uncommon, Rare, Mythic, Total, in League Table order.
     expect(
       within(breakdown)
         .getAllByRole("row")
@@ -1016,8 +1037,8 @@ describe("season routes", () => {
             .map((cell) => cell.textContent)
         ])
     ).toEqual([
-      ["Planeswalker", "TBD", "3", "0", "1", "0", "5"],
-      ["Member", "TBD", "5", "4", "2", "1", "13"]
+      ["Planeswalker", "9 / 16", "3", "0", "1", "0", "5"],
+      ["Member", "8 / 16", "5", "4", "2", "1", "13"]
     ]);
     const requestedUrls = fetchMock.mock.calls.map(([url]) => url as string);
     expect(requestedUrls.filter((url) => url.includes("/card-pool"))).toEqual([POOL_BREAKDOWN_URL]);
@@ -1190,10 +1211,13 @@ describe("season routes", () => {
   });
 
   it("gives each season table its own week dropdown instead of a shared week box", async () => {
+    const season = seasonEnvelope("member", "scheduled") as { season: Record<string, unknown> };
+    // The Weekly Add is on stored week 3, Week 2 (#451): the Card Pool opens there (AID-391).
+    season.season.weekly_add_current_week = 3;
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(season))
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
@@ -1221,10 +1245,17 @@ describe("season routes", () => {
     expect(screen.queryByRole("heading", { name: /^Week \d/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Ask the Commissioner" })).toBeNull();
     expect(screen.getAllByRole("combobox")).toHaveLength(3);
-    for (const weekSelect of [leagueTableWeek, matchWeek, poolWeek]) {
+    for (const weekSelect of [leagueTableWeek, matchWeek]) {
       expect(weekSelect.value).toBe("round-1");
+    }
+    expect(poolWeek.value).toBe("round-2");
+    for (const weekSelect of [leagueTableWeek, matchWeek, poolWeek]) {
       expect(weekSelect.closest(".psl-season-match-header")).toBeTruthy();
     }
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/card-pool/breakdown?week=2",
+      expect.objectContaining({ credentials: "include" })
+    );
     const cardPoolRequestsBefore = cardPoolRequests();
 
     await userEvent.selectOptions(leagueTableWeek, "round-2");
@@ -1238,9 +1269,9 @@ describe("season routes", () => {
     expect(await within(leagueTableRegion).findByText("2-0")).toBeTruthy();
     expect(within(leagueTableRegion).getByText("Jun 13 – Jun 19")).toBeTruthy();
     expect(matchWeek.value).toBe("round-1");
-    expect(poolWeek.value).toBe("round-1");
+    expect(poolWeek.value).toBe("round-2");
     expect(within(matchRegion).getByText("Jun 6 – Jun 12")).toBeTruthy();
-    expect(within(poolRegion).getByText("Jun 6 – Jun 12")).toBeTruthy();
+    expect(within(poolRegion).getByText("Jun 13 – Jun 19")).toBeTruthy();
     expect(cardPoolRequests()).toBe(cardPoolRequestsBefore);
 
     await userEvent.selectOptions(leagueTableWeek, "round-1");
@@ -1299,10 +1330,166 @@ describe("season routes", () => {
         within(within(poolRegion).getByRole("row", { name: /Planeswalker/ })).getAllByText("5").length
       ).toBeGreaterThan(0);
     });
+    // Each week asks for that week's pools (#499).
+    expect(
+      fetchMock.mock.calls.map(([url]) => url as string).filter((url) => url.includes("/card-pool"))
+    ).toEqual([POOL_BREAKDOWN_URL, "/api/v1/seasons/season-1/card-pool/breakdown?week=2"]);
     expect(within(poolRegion).getByText("Jun 13 – Jun 19")).toBeTruthy();
     expect((screen.getByRole("combobox", { name: "League Table week" }) as HTMLSelectElement).value).toBe("round-1");
     expect((screen.getByRole("combobox", { name: "Weekly Matches week" }) as HTMLSelectElement).value).toBe("round-1");
     expect(fetchMock.mock.calls.some(([url]) => (url as string).includes("/standings?week="))).toBe(false);
+  });
+
+  it("lists every League Table player in every Card Pool week, in League Table order", async () => {
+    const standings = standingsEnvelope() as { standings: Array<Record<string, unknown>> };
+    // Draft Fan leads the table and has no match in Week 1.
+    standings.standings.unshift({
+      rank: 1,
+      member: { id: "user-3", username: "draft-fan", display_name: "Draft Fan" },
+      match_record: "2-0",
+      game_wins: 4,
+      total_points: 10,
+      power_ranking: "-"
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(standings))
+      .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValue(jsonResponse(poolBreakdownEnvelope({ "user-1": 3, "user-2": 4, "user-3": 5 })));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
+    const playerNames = () =>
+      within(within(poolRegion).getByRole("table", { name: "Pool rarity breakdown" }))
+        .queryAllByRole("rowheader")
+        .map((cell) => cell.textContent);
+    expect(playerNames()).toEqual(["Draft Fan", "Planeswalker", "Member"]);
+
+    await userEvent.selectOptions(within(poolRegion).getByRole("combobox", { name: "Card Pool week" }), "round-2");
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/card-pool/breakdown?week=2",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+    expect(playerNames()).toEqual(["Draft Fan", "Planeswalker", "Member"]);
+  });
+
+  it("reloads the Card Pool table when the Season page regains focus", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope({ "user-1": 17, "user-2": 4 })));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const poolRequests = () =>
+      fetchMock.mock.calls.map(([url]) => url as string).filter((url) => url.includes("/card-pool"));
+
+    renderAt("/seasons/season-1");
+
+    const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
+    const planeswalkerRow = () => within(poolRegion).getByRole("row", { name: /Planeswalker/ });
+    expect(within(planeswalkerRow()).getAllByText("3").length).toBeGreaterThan(0);
+
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    await waitFor(() => {
+      expect(within(planeswalkerRow()).getAllByText("17").length).toBeGreaterThan(0);
+    });
+    expect(poolRequests()).toEqual([POOL_BREAKDOWN_URL, POOL_BREAKDOWN_URL]);
+  });
+
+  it("opens the Card Pool on the schedule's last week once the Weekly Add is past it", async () => {
+    const season = seasonEnvelope("member", "scheduled") as { season: Record<string, unknown> };
+    // Stored week 9 is Week 8; the schedule has two weeks.
+    season.season.weekly_add_current_week = 9;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(season))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
+    const poolWeek = within(poolRegion).getByRole("combobox", { name: "Card Pool week" }) as HTMLSelectElement;
+    expect(poolWeek.value).toBe("round-2");
+    expect(
+      (screen.getByRole("combobox", { name: "League Table week" }) as HTMLSelectElement).value
+    ).toBe("round-1");
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/card-pool/breakdown?week=2",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+  });
+
+  it("shows a Weekly Add saved elsewhere when the player comes back to the Season page", async () => {
+    let poolLoads = 0;
+    const responseFor = (url: string): unknown => {
+      if (url.endsWith("/auth/me")) {
+        return {
+          user: {
+            id: "user-1",
+            email: "player@example.test",
+            username: "planeswalker",
+            display_name: "Planeswalker",
+            email_verified: true,
+            disabled: false,
+            global_roles: ["user"],
+            timezone: null
+          }
+        };
+      }
+      if (url.includes("/card-pool/breakdown")) {
+        poolLoads += 1;
+        // The second visit comes after a 14-card Weekly Add.
+        return poolBreakdownEnvelope({ "user-1": poolLoads === 1 ? 3 : 17, "user-2": 4 });
+      }
+      if (url.includes("/standings")) {
+        return standingsEnvelope();
+      }
+      if (url.includes("/schedule")) {
+        return scheduleEnvelope();
+      }
+      if (url.includes("/playoffs")) {
+        return playoffBracketEnvelope("published");
+      }
+      if (url.endsWith("/seasons/season-1")) {
+        return seasonEnvelope("member", "scheduled");
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    };
+    globalThis.fetch = vi.fn((url: string) =>
+      Promise.resolve().then(() => jsonResponse(responseFor(url)))
+    ) as unknown as typeof fetch;
+    const planeswalkerRow = async () =>
+      within(await screen.findByRole("region", { name: "Card Pool" })).getByRole("row", { name: /Planeswalker/ });
+
+    const firstVisit = renderAt("/seasons/season-1");
+    expect(within(await planeswalkerRow()).getAllByText("3").length).toBeGreaterThan(0);
+    firstVisit.unmount();
+
+    renderAt("/seasons/season-1");
+
+    expect(within(await planeswalkerRow()).getAllByText("17").length).toBeGreaterThan(0);
   });
 
   it("keeps usable pool data when a later week cannot load", async () => {
@@ -1438,7 +1625,7 @@ describe("season routes", () => {
     }
   );
 
-  it("starts all three season tables on the next season's first week after a season switch", async () => {
+  it("starts the next season's League Table and Weekly Matches on Week 1 and its Card Pool on its current week after a season switch", async () => {
     let goTo: (path: string) => void = () => undefined;
     function NavigationHandle() {
       const navigate = useNavigate();
@@ -1446,6 +1633,8 @@ describe("season routes", () => {
       return null;
     }
     const seasonTwo = seasonEnvelope("member", "scheduled") as { season: Record<string, unknown> };
+    // Season 2's Weekly Add is on stored week 3, Week 2 (#451).
+    seasonTwo.season.weekly_add_current_week = 3;
     // Season 2 shares the `round-N` week ids but has different week-2 players.
     const seasonTwoSchedule = twoWeekScheduleEnvelope() as {
       schedule: { matches: Array<Record<string, unknown>> };
@@ -1498,19 +1687,23 @@ describe("season routes", () => {
       </MemoryRouter>
     );
     await screen.findByRole("region", { name: "Card Pool" });
-    for (const weekSelect of weekSelects()) {
+    // Season 1's Card Pool opens on its current week, Week 1; the other two tables move to Week 2.
+    for (const weekSelect of weekSelects().slice(0, 2)) {
       await userEvent.selectOptions(weekSelect, "round-2");
     }
     await waitFor(() => {
       expect(within(screen.getByRole("table", { name: "Current standings" })).getByText("2-0")).toBeTruthy();
     });
-    expect(weekSelects().map((weekSelect) => weekSelect.value)).toEqual(["round-2", "round-2", "round-2"]);
+    expect(weekSelects().map((weekSelect) => weekSelect.value)).toEqual(["round-2", "round-2", "round-1"]);
 
     act(() => goTo("/seasons/season-2"));
 
     await waitFor(() => {
-      expect(weekSelects().map((weekSelect) => weekSelect.value)).toEqual(["round-1", "round-1", "round-1"]);
+      expect(weekSelects().map((weekSelect) => weekSelect.value)).toEqual(["round-1", "round-1", "round-2"]);
     });
+    expect(
+      fetchMock.mock.calls.map(([url]) => url as string).filter((url) => url.includes("/seasons/season-2/card-pool"))
+    ).toEqual(["/api/v1/seasons/season-2/card-pool/breakdown?week=2"]);
     const leagueTableRegion = screen.getByRole("heading", { name: "League Table" }).closest("section") as HTMLElement;
     const matchRegion = screen.getByRole("region", { name: "Weekly Matches" });
     const poolRegion = screen.getByRole("region", { name: "Card Pool" });
@@ -3362,6 +3555,24 @@ describe("season page player card pool pop-up", () => {
     };
   }
 
+  // Draft Fan, with the Week 1 bye, is on the League Table like every player.
+  function byeWeekStandingsEnvelope(): unknown {
+    const envelope = standingsEnvelope() as { standings: unknown[] };
+    return {
+      standings: [
+        ...envelope.standings,
+        {
+          rank: 3,
+          member: { id: "user-3", username: "draft-fan", display_name: "Draft Fan" },
+          match_record: "0-0",
+          game_wins: 0,
+          total_points: 0,
+          power_ranking: "-"
+        }
+      ]
+    };
+  }
+
   function defaultPool(ownerId: string): Promise<Response> {
     return Promise.resolve(
       jsonResponse(
@@ -3381,7 +3592,7 @@ describe("season page player card pool pop-up", () => {
         return poolBreakdownEnvelope({ "user-1": 3, "user-2": 61, "user-3": 3 });
       }
       if (url.includes("/standings")) {
-        return standingsEnvelope();
+        return byeWeekStandingsEnvelope();
       }
       if (url.includes("/schedule")) {
         return byeWeekScheduleEnvelope();
@@ -3442,7 +3653,7 @@ describe("season page player card pool pop-up", () => {
       expect(document.activeElement).toBe(nameButton);
     }
 
-    // Draft Fan's bye week puts them in the pool breakdown.
+    // Draft Fan, on the League Table, is in the pool breakdown too.
     await user.click(within(poolRegion).getByRole("button", { name: "View Draft Fan's card pool" }));
     expect(await screen.findByRole("dialog", { name: "Draft Fan's card pool" })).toBeTruthy();
 

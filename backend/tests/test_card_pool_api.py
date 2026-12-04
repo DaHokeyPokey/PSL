@@ -2375,9 +2375,11 @@ def _bye_world(
     a_pool_cards: int = 0,
     a_week_cards: dict[int, int] | None = None,
     round_one_result: SeasonMatchResultStatus | None = SeasonMatchResultStatus.CONFIRMED,
+    a_round_three_bye: bool = False,
 ) -> SimpleNamespace:
     """Round 1 (Jun 1-7): A loses to B, unless that result is still missing or not final, and
-    C has the bye. Round 2 (Jun 8-14): A has the bye. The regular season ends there.
+    C has the bye. Round 2 (Jun 8-14): A has the bye. The regular season ends there, unless
+    a_round_three_bye gives A a second bye in round 3 (Jun 15-21).
 
     A published playoff schedule gives B a round 3 bye, which earns no pack.
     """
@@ -2414,7 +2416,12 @@ def _bye_world(
             label=f"Week {round_number}",
             round_start_date=season.season_start_date,
         )
-        for schedule, round_number in ((regular, 1), (regular, 2), (playoff, 3))
+        for schedule, round_number in (
+            (regular, 1),
+            (regular, 2),
+            (playoff, 3),
+            *([(regular, 3)] if a_round_three_bye else []),
+        )
     ]
     round_one_match = SeasonMatch(
         id=uuid.uuid4(),
@@ -2440,7 +2447,9 @@ def _bye_world(
             bye_participant_id=participants[name].id,
             bye_user_id=players[name],
         )
-        for round_record, name in zip(rounds, ("c", "a", "b"), strict=True)
+        for round_record, name in zip(
+            rounds, ("c", "a", "b", *(["a"] if a_round_three_bye else [])), strict=True
+        )
     ]
     rows: list[object] = []
     if round_one_result is not None:
@@ -3622,6 +3631,7 @@ def _read_breakdown(
     actor: User,
     roles: tuple[GlobalRole, ...] = (),
     season_id: uuid.UUID | None = None,
+    week: int | None = None,
 ) -> dict[uuid.UUID, dict[str, int]]:
     rows = asyncio.run(
         card_pool_services.list_card_pool_breakdown(
@@ -3629,6 +3639,7 @@ def _read_breakdown(
             season_id=season_id or world.season.id,
             actor_user_id=actor.id,
             actor_global_roles=roles,
+            week=week,
         )
     )
     return {
@@ -3698,13 +3709,15 @@ def test_card_pool_breakdown_lists_exactly_the_pools_the_card_pool_read_allows(
         readable_through_card_pool_read.add(name)
     assert readable_through_card_pool_read == readable_names
 
-    if not readable_names:
-        # The card-pool read refuses this viewer for the whole season; so does the breakdown.
-        with pytest.raises(CardPoolNotFoundError):
-            _read_breakdown(world, actor=viewer, roles=roles)
-        return
-    breakdown = _read_breakdown(world, actor=viewer, roles=roles)
-    assert set(breakdown) == {players[name] for name in readable_names}
+    # A week changes the counts, never whose pools show (#499).
+    for week in (None, 1):
+        if not readable_names:
+            # The card-pool read refuses this viewer for the whole season; so does the breakdown.
+            with pytest.raises(CardPoolNotFoundError):
+                _read_breakdown(world, actor=viewer, roles=roles, week=week)
+            continue
+        breakdown = _read_breakdown(world, actor=viewer, roles=roles, week=week)
+        assert set(breakdown) == {players[name] for name in readable_names}
 
 
 def test_card_pool_breakdown_refuses_an_unknown_season_like_the_card_pool_read() -> None:
@@ -3714,8 +3727,257 @@ def test_card_pool_breakdown_refuses_an_unknown_season_like_the_card_pool_read()
         _read_breakdown(world, actor=world.viewer, season_id=uuid.uuid4())
 
 
+def _weekly_breakdown_world(*, early_bye_add: bool = False) -> SimpleNamespace:
+    """_bye_world, with A's pool built over three Weekly Add weeks and one commissioner edit.
+
+    Pre-Week 1 (stored week 1) adds two rares, Week 1 (stored 2) a common, and Week 2 (stored 3)
+    a third rare and takes the common out again. The commissioner's direct edit added the mythic,
+    which records no week.
+
+    With early_bye_add, A also has a round 3 bye, and its week (Week 3, stored 4) opened with
+    Week 2's (#451): A has added an uncommon there already.
+    """
+    world = _bye_world(a_round_three_bye=early_bye_add)
+    a = world.players["a"]
+    common = _card_record(world.card.set_id, collector_number="43", rarity="common", cmc=None)
+    mythic = _card_record(world.card.set_id, collector_number="44", rarity="mythic", cmc=None)
+    uncommon = _card_record(world.card.set_id, collector_number="45", rarity="uncommon", cmc=None)
+
+    def intake(
+        week_number: int, card: CardPrinting, quantity_delta: int
+    ) -> SeasonCardPoolWeeklyIntakeEntry:
+        return SeasonCardPoolWeeklyIntakeEntry(
+            id=uuid.uuid4(),
+            season_id=world.season.id,
+            user_id=a,
+            week_number=week_number,
+            card_printing_id=card.id,
+            finish=CardFinish.NONFOIL,
+            quantity_delta=quantity_delta,
+            entry_type="player_add",
+            created_by_user_id=a,
+            created_at=datetime(2026, 6, 9, 12, 0, tzinfo=UTC),
+        )
+
+    def pool_entry(card: CardPrinting, quantity: int) -> SeasonCardPoolEntry:
+        return _pool_entry(
+            season_id=world.season.id, user_id=a, card_printing_id=card.id, quantity=quantity
+        )
+
+    session = world.db.session
+    session.add_all([common, mythic, uncommon])
+    session.flush()
+    session.add_all(
+        [
+            pool_entry(world.card, 3),
+            pool_entry(mythic, 1),
+            intake(1, world.card, 2),
+            intake(2, common, 1),
+            intake(3, world.card, 1),
+            intake(3, common, -1),
+        ]
+    )
+    if early_bye_add:
+        session.add_all([pool_entry(uncommon, 1), intake(4, uncommon, 1)])
+    session.commit()
+    return world
+
+
+def _read_breakdown_rows(
+    world: SimpleNamespace,
+    *,
+    week: int | None,
+    # Stored week 5 is the Weekly Add's current week: Week 4 and on count today's pool.
+    now: datetime = datetime(2026, 7, 1, 16, 0, tzinfo=UTC),
+) -> dict[str, card_pool_services.CardPoolBreakdownRow]:
+    rows = asyncio.run(
+        card_pool_services.list_card_pool_breakdown(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=world.players["a"],
+            week=week,
+            now=now,
+        )
+    )
+    names = {user_id: name for name, user_id in world.players.items()}
+    return {names[row.user_id]: row for row in rows}
+
+
+@pytest.mark.parametrize(
+    ("week", "expected"),
+    [
+        # Week 1 counts stored weeks 1 and 2: Week 2's rare is not in yet, its removed common is.
+        (1, {"common": 1, "uncommon": 0, "rare": 2, "mythic": 1, "total": 4}),
+        # The last week with a Weekly Add, and any week after it, is today's pool.
+        (2, {"common": 0, "uncommon": 0, "rare": 3, "mythic": 1, "total": 4}),
+        (5, {"common": 0, "uncommon": 0, "rare": 3, "mythic": 1, "total": 4}),
+        # Without a week, today's pool, as before #499.
+        (None, {"common": 0, "uncommon": 0, "rare": 3, "mythic": 1, "total": 4}),
+    ],
+)
+def test_card_pool_breakdown_counts_each_pool_as_of_the_week(
+    week: int | None, expected: dict[str, int]
+) -> None:
+    world = _weekly_breakdown_world()
+
+    rows = _read_breakdown_rows(world, week=week)
+
+    a_row = rows["a"]
+    assert {
+        "common": a_row.common,
+        "uncommon": a_row.uncommon,
+        "rare": a_row.rare,
+        "mythic": a_row.mythic,
+        "total": a_row.total,
+    } == expected
+    # Every active player has a row in every week, empty pools too.
+    assert set(rows) == {"a", "b", "c"}
+    assert rows["b"].total == rows["c"].total == 0
+
+
+# Round 3's dates (Jun 15-21): the Weekly Add's current week is stored week 3, Week 2.
+_IN_ROUND_THREE = datetime(2026, 6, 16, 16, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("week", "expected"),
+    [
+        # Before the current week, as of that week: no Week 2 rare, no early Week 3 uncommon.
+        (1, {"common": 1, "uncommon": 0, "rare": 2, "mythic": 1, "total": 4}),
+        # From the current week on, today's pool, the early bye-week add too (AID-391).
+        (2, {"common": 0, "uncommon": 1, "rare": 3, "mythic": 1, "total": 5}),
+        (3, {"common": 0, "uncommon": 1, "rare": 3, "mythic": 1, "total": 5}),
+    ],
+)
+def test_card_pool_breakdown_counts_today_from_the_current_week_on(
+    week: int, expected: dict[str, int]
+) -> None:
+    world = _weekly_breakdown_world(early_bye_add=True)
+
+    a_row = _read_breakdown_rows(world, week=week, now=_IN_ROUND_THREE)["a"]
+
+    assert {
+        "common": a_row.common,
+        "uncommon": a_row.uncommon,
+        "rare": a_row.rare,
+        "mythic": a_row.mythic,
+        "total": a_row.total,
+    } == expected
+
+
+def test_card_pool_breakdown_current_week_is_the_season_pool() -> None:
+    world = _weekly_breakdown_world(early_bye_add=True)
+    a = world.players["a"]
+    pool = asyncio.run(
+        list_card_pool(
+            world.db,
+            season_id=world.season.id,
+            owner_user_id=a,
+            actor_user_id=a,
+            actor_global_roles=(),
+            limit=100,
+            offset=0,
+        )
+    )
+    # The Season Pool's copies by rarity, its included basic lands left out (#333).
+    season_pool: Counter[str] = Counter()
+    for item in pool.results:
+        if not item.included_basic_land:
+            season_pool[item.card.rarity or ""] += item.entry.quantity
+            season_pool["total"] += item.entry.quantity
+
+    a_row = _read_breakdown_rows(world, week=2, now=_IN_ROUND_THREE)["a"]
+
+    assert {
+        "common": a_row.common,
+        "uncommon": a_row.uncommon,
+        "rare": a_row.rare,
+        "mythic": a_row.mythic,
+        "total": a_row.total,
+    } == {name: season_pool[name] for name in ("common", "uncommon", "rare", "mythic", "total")}
+
+
+@pytest.mark.parametrize(
+    ("week", "packs"),
+    [
+        # 6 initial packs. Round 1: A loses to B (2 packs, 1 for B), C has the bye (1).
+        (1, {"a": 8, "b": 7, "c": 7}),
+        # Round 2: A has the bye (1). B's playoff bye earns nothing.
+        (2, {"a": 9, "b": 7, "c": 7}),
+        # Without a week, every final result and bye so far (AID-387).
+        (None, {"a": 9, "b": 7, "c": 7}),
+    ],
+)
+def test_card_pool_breakdown_counts_the_packs_earned_through_the_week(
+    week: int | None, packs: dict[str, int]
+) -> None:
+    world = _bye_world()
+
+    rows = _read_breakdown_rows(world, week=week)
+
+    assert {name: row.packs_earned for name, row in rows.items()} == packs
+    assert {row.season_pack_count for row in rows.values()} == {15}
+
+
+@pytest.mark.parametrize(
+    ("round_one_result", "packs"),
+    [
+        # A cancelled match, or one without a final result yet, earns no pack.
+        (SeasonMatchResultStatus.CANCELLED, {"a": 7, "b": 6, "c": 7}),
+        (None, {"a": 7, "b": 6, "c": 7}),
+        # A forfeit is a final result, like a confirmed one.
+        (SeasonMatchResultStatus.FORFEIT, {"a": 9, "b": 7, "c": 7}),
+    ],
+)
+def test_card_pool_breakdown_packs_count_only_final_results(
+    round_one_result: SeasonMatchResultStatus | None, packs: dict[str, int]
+) -> None:
+    world = _bye_world(round_one_result=round_one_result)
+
+    rows = _read_breakdown_rows(world, week=None)
+
+    assert {name: row.packs_earned for name, row in rows.items()} == packs
+
+
+def test_card_pool_breakdown_packs_stop_at_the_season_packs() -> None:
+    world = _bye_world()
+    world.season.season_pack_count = 8
+    world.db.session.commit()
+
+    rows = _read_breakdown_rows(world, week=None)
+
+    assert {name: (row.packs_earned, row.season_pack_count) for name, row in rows.items()} == {
+        "a": (8, 8),
+        "b": (7, 8),
+        "c": (7, 8),
+    }
+
+
+@pytest.mark.parametrize("player", ["a", "b", "c"])
+@pytest.mark.parametrize("week", [1, 2])
+def test_card_pool_breakdown_packs_match_the_weekly_add_allowances(player: str, week: int) -> None:
+    # Through Week N the Weekly Add allows stored weeks 1 to N + 1; their packs are the packs earned.
+    world = _bye_world()
+    allowance_cards = sum(
+        asyncio.run(
+            get_weekly_intake_allowance(
+                world.db,
+                season_id=world.season.id,
+                actor_user_id=world.players[player],
+                week_number=week_number,
+            )
+        ).allowance_cards
+        for week_number in range(1, week + 2)
+    )
+
+    rows = _read_breakdown_rows(world, week=week)
+
+    assert rows[player].packs_earned * 14 == allowance_cards
+
+
+@pytest.mark.parametrize(("query", "week"), [("", None), ("?week=2", 2)])
 def test_card_pool_breakdown_route_returns_each_players_counts(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, query: str, week: int | None
 ) -> None:
     fake_db = FakeDb()
     actor = _user()
@@ -3728,10 +3990,18 @@ def test_card_pool_breakdown_route_returns_each_players_counts(
             "season_id": season_id,
             "actor_user_id": actor.id,
             "actor_global_roles": (),
+            "week": week,
         }
         return [
             card_pool_services.CardPoolBreakdownRow(
-                user_id=owner_id, common=3, uncommon=2, rare=1, mythic=1, total=8
+                user_id=owner_id,
+                common=3,
+                uncommon=2,
+                rare=1,
+                mythic=1,
+                total=8,
+                packs_earned=9,
+                season_pack_count=16,
             )
         ]
 
@@ -3742,7 +4012,7 @@ def test_card_pool_breakdown_route_returns_each_players_counts(
     app.dependency_overrides[require_verified_user] = lambda: _verified_context(user=actor)
     client = TestClient(app)
 
-    response = client.get(f"/api/v1/seasons/{season_id}/card-pool/breakdown")
+    response = client.get(f"/api/v1/seasons/{season_id}/card-pool/breakdown{query}")
 
     assert response.status_code == 200
     assert response.json() == {
@@ -3754,6 +4024,8 @@ def test_card_pool_breakdown_route_returns_each_players_counts(
                 "rare": 1,
                 "mythic": 1,
                 "total": 8,
+                "packs_earned": 9,
+                "season_pack_count": 16,
             }
         ]
     }
@@ -4931,6 +5203,16 @@ _CARD_REQUEST = {"card_printing_id": str(uuid.uuid4()), "owner_user_id": str(uui
             "card-pool/weekly-submission",
             "query",
             "week_number",
+            None,
+            1_000,
+            1_001,
+        ),
+        (
+            "list_card_pool_breakdown",
+            "GET",
+            "card-pool/breakdown",
+            "query",
+            "week",
             None,
             1_000,
             1_001,

@@ -2301,8 +2301,15 @@ export interface components {
             common: number;
             /** Mythic */
             mythic: number;
+            /**
+             * Packs Earned
+             * @description Packs earned through the week: the initial packs, each final result's packs and a pack per bye, as the Weekly Add allows them, up to the season's packs.
+             */
+            packs_earned: number;
             /** Rare */
             rare: number;
+            /** Season Pack Count */
+            season_pack_count: number;
             /** Total */
             total: number;
             /** Uncommon */
@@ -11504,7 +11511,9 @@ export interface operations {
     };
     list_card_pool_breakdown_api_v1_seasons__season_id__card_pool_breakdown_get: {
         parameters: {
-            query?: never;
+            query?: {
+                week?: number | null;
+            };
             header?: never;
             path: {
                 season_id: string;

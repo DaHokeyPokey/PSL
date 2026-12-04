@@ -58,6 +58,8 @@ export interface CardPoolBreakdownRow {
   rare: number;
   mythic: number;
   total: number;
+  packsEarned: number;
+  seasonPackCount: number;
 }
 
 export interface LoadCardPoolRequest {
@@ -212,10 +214,11 @@ export async function loadCompleteCardPool(
   return entries;
 }
 
-// Each pool's rarity counts, for the players whose pools the viewer may read (#424).
-export async function loadCardPoolBreakdown(seasonId: string): Promise<CardPoolBreakdownRow[]> {
+// Each pool's rarity counts as of a week (a round number), and the packs earned through it, for the
+// players whose pools the viewer may read (#424, #499).
+export async function loadCardPoolBreakdown(seasonId: string, week: number): Promise<CardPoolBreakdownRow[]> {
   const response = await apiFetch<unknown>(
-    `/seasons/${encodeURIComponent(readSeasonId(seasonId))}/card-pool/breakdown`
+    `/seasons/${encodeURIComponent(readSeasonId(seasonId))}/card-pool/breakdown?week=${encodeURIComponent(String(week))}`
   );
   const body = requireRecord(response, "Invalid card pool breakdown response.");
   return readArray(body, "players").map((value) => {
@@ -227,7 +230,9 @@ export async function loadCardPoolBreakdown(seasonId: string): Promise<CardPoolB
       uncommon: count("uncommon"),
       rare: count("rare"),
       mythic: count("mythic"),
-      total: count("total")
+      total: count("total"),
+      packsEarned: count("packs_earned"),
+      seasonPackCount: count("season_pack_count")
     };
   });
 }

@@ -231,6 +231,8 @@ async def record_commissioner_weekly_adjustment(
 @router.get("/{season_id}/card-pool/breakdown", response_model=CardPoolBreakdownEnvelope)
 async def list_card_pool_breakdown(
     season_id: uuid.UUID,
+    # A round number: each pool as of that week's Weekly Add. Without it, today's pools.
+    week: Annotated[int | None, Query(ge=1, le=MAX_WEEK_NUMBER)] = None,
     context: AuthenticatedSessionContext = Depends(require_permission("season_vault.read")),
     db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
 ) -> CardPoolBreakdownEnvelope:
@@ -241,6 +243,7 @@ async def list_card_pool_breakdown(
             season_id=season_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            week=week,
         )
     except card_pool_services.CardPoolServiceError as exc:
         _raise_api_error(exc)

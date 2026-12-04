@@ -10,7 +10,7 @@ from typing import Any, Literal, Protocol, cast
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import CompoundSelect, func, select
 from sqlalchemy.orm import aliased
 
 from app.core.security import generate_urlsafe_token, hash_secret, secrets_match, utc_now
@@ -1189,6 +1189,15 @@ async def _build_detail_result(
     )
 
 
+def season_set_ids(season_id: uuid.UUID) -> CompoundSelect[tuple[uuid.UUID]]:
+    """The season's selected and additional sets, the sets its pools count (a subquery)."""
+    return (
+        select(SeasonAdditionalSet.set_id)
+        .where(SeasonAdditionalSet.season_id == season_id)
+        .union_all(select(Season.selected_set_id).where(Season.id == season_id))
+    )
+
+
 def season_pool_row_conditions(season_id: uuid.UUID) -> tuple[Any, ...]:
     """The stored pool rows a Season Pool shows: copies left (#335), in the season's sets.
 
@@ -1198,11 +1207,7 @@ def season_pool_row_conditions(season_id: uuid.UUID) -> tuple[Any, ...]:
     return (
         SeasonCardPoolEntry.season_id == season_id,
         SeasonCardPoolEntry.quantity > 0,
-        CardPrinting.set_id.in_(
-            select(SeasonAdditionalSet.set_id)
-            .where(SeasonAdditionalSet.season_id == season_id)
-            .union_all(select(Season.selected_set_id).where(Season.id == season_id))
-        ),
+        CardPrinting.set_id.in_(season_set_ids(season_id)),
     )
 
 

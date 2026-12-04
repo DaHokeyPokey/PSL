@@ -2733,6 +2733,52 @@ def test_packs_remaining_matches_the_weekly_add_season_line_after_a_win_a_loss_a
     assert summary.packs_remaining == "5 packs (70 cards) left of 15"
 
 
+# The Season page Card Pool table's Packs (#499) counts by the Weekly Add's own pack rules, out of
+# the season packs that Packs Remaining counts down from (#461).
+def test_card_pool_table_packs_match_the_weekly_add_and_packs_remaining() -> None:
+    world = _season_progress_world()
+    me, weeks = world.me, world.weeks
+    win = _world_match(world, weeks[0], world.ash)
+    loss = _world_match(world, weeks[1], world.bree)
+    bye = _world_bye(world, weeks[2])
+    _store_rows(world, win, loss, bye)
+    _store_rows(
+        world,
+        _world_result(world, win, winner=me, games=(2, 0)),
+        _world_result(world, loss, winner=world.bree, games=(0, 2)),
+    )
+    # Every earned card is in the pool: 140 with the world's 4.
+    _store_pool_cards(world, 136)
+    now = datetime(2026, 6, 29, 12, 0, tzinfo=UTC)
+    db = cast(vault_services.CardPoolDbSession, world.db)
+
+    summary = _build_world_current_season(world, now=now)
+    breakdown = asyncio.run(
+        vault_services.list_card_pool_breakdown(db, season_id=world.season.id, actor_user_id=me.id)
+    )
+    weekly_add_cards = sum(
+        asyncio.run(
+            vault_services.get_weekly_intake_allowance(
+                db,
+                season_id=world.season.id,
+                actor_user_id=me.id,
+                week_number=week_number,
+                now=now,
+            )
+        ).allowance_cards
+        for week_number in range(1, 5)
+    )
+
+    row = next(row for row in breakdown if row.user_id == me.id)
+    # Six initial packs, one after the win, two after the loss and the bye pack.
+    assert row.packs_earned == 10
+    assert row.packs_earned * 14 == weekly_add_cards
+    assert summary.packs_remaining == (
+        f"{row.season_pack_count - row.packs_earned} packs (70 cards) "
+        f"left of {row.season_pack_count}"
+    )
+
+
 def test_packs_remaining_follows_the_season_packs_setting() -> None:
     world = _season_progress_world()
     now = datetime(2026, 6, 8, 12, 0, tzinfo=UTC)
@@ -2807,6 +2853,19 @@ def test_one_season_pool_reads_the_same_on_every_page() -> None:
             finish=CardFinish.FOIL,
             quantity=1,
         ),
+        # That foil came in Week 2's Weekly Add, stored week 3 (#451).
+        vault_models.SeasonCardPoolWeeklyIntakeEntry(
+            id=uuid.uuid4(),
+            season_id=world.season.id,
+            user_id=me.id,
+            week_number=3,
+            card_printing_id=world.bolt.id,
+            finish=CardFinish.FOIL,
+            quantity_delta=1,
+            entry_type="player_add",
+            created_by_user_id=me.id,
+            created_at=datetime(2026, 6, 20, 12, 0, tzinfo=UTC),
+        ),
     )
     now = datetime(2026, 6, 8, 12, 0, tzinfo=UTC)
     db = cast(vault_services.CardPoolDbSession, world.db)
@@ -2824,6 +2883,23 @@ def test_one_season_pool_reads_the_same_on_every_page() -> None:
     breakdown = asyncio.run(
         vault_services.list_card_pool_breakdown(db, season_id=world.season.id, actor_user_id=me.id)
     )
+    week_totals = {
+        week: next(
+            row.total
+            for row in asyncio.run(
+                vault_services.list_card_pool_breakdown(
+                    db,
+                    season_id=world.season.id,
+                    actor_user_id=me.id,
+                    week=week,
+                    # Round 3's dates: the Weekly Add's current week is Week 2 (stored 3).
+                    now=datetime(2026, 6, 20, 12, 0, tzinfo=UTC),
+                )
+            )
+            if row.user_id == me.id
+        )
+        for week in (1, 2)
+    }
     dashboard_counts = asyncio.run(
         seasons_dashboard._load_season_card_pool_counts(world.db, season_id=world.season.id)
     )
@@ -2848,6 +2924,9 @@ def test_one_season_pool_reads_the_same_on_every_page() -> None:
     assert pool_copies == 5
     assert _weekly_add_season_line(world, week_number=1, now=now)[0] == pool_copies
     assert next(row.total for row in breakdown if row.user_id == me.id) == pool_copies
+    # The Card Pool table's current week, Week 2, is the Season Pool; Week 1 leaves out Week 2's
+    # foil.
+    assert week_totals == {1: pool_copies - 1, 2: pool_copies}
     assert dashboard_counts[me.id] == pool_copies
     assert sorted(
         (card.name, entry.finish.value, entry.quantity)

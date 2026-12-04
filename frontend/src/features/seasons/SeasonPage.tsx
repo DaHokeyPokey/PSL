@@ -56,7 +56,9 @@ interface PoolBreakdownRow {
   common: number;
   mythic: number;
   name: string;
+  packsEarned: number;
   rare: number;
+  seasonPackCount: number;
   total: number;
   uncommon: number;
   userId: string;
@@ -97,6 +99,8 @@ export function SeasonPage() {
   const [poolRows, setPoolRows] = useState<PoolBreakdownRow[]>([]);
   const [poolError, setPoolError] = useState<string | null>(null);
   const [isPoolLoading, setIsPoolLoading] = useState(false);
+  // Bumped when the page regains focus, so the pools reload.
+  const [poolRefreshKey, setPoolRefreshKey] = useState(0);
   // The season whose first pool load settled; a stale load can only name the season left behind.
   const [firstPoolSeasonId, setFirstPoolSeasonId] = useState<string | null>(null);
   const [leagueTableStandings, setLeagueTableStandings] = useState<StandingRow[]>([]);
@@ -177,7 +181,14 @@ export function SeasonPage() {
     matchWeeks.find((week) => week.id === weekId) ?? matchWeeks[0] ?? null;
   const leagueTableWeek = weekById(leagueTableWeekId);
   const matchWeek = weekById(matchWeekId);
-  const poolWeek = weekById(poolWeekId);
+  // The Card Pool opens on the Weekly Add's current week, stored week W being Week W - 1 (#451),
+  // within the schedule's weeks (AID-391).
+  const currentRound = (data?.season.weeklyAddCurrentWeek ?? 1) - 1;
+  const poolWeek =
+    matchWeeks.find((week) => week.id === poolWeekId) ??
+    matchWeeks.filter((week) => week.roundNumber <= currentRound).at(-1) ??
+    matchWeeks[0] ??
+    null;
   const currentUserId = session.status === "authenticated" ? session.user.id : null;
   // Another player's name opens their card pool (#298); the signed-in player's own name stays plain text.
   const renderPlayerName = (userId: string, name: string): ReactNode =>
@@ -197,10 +208,12 @@ export function SeasonPage() {
         {name}
       </button>
     );
-  const selectedMatchPlayers = useMemo(
-    () => (isUpcomingPage ? [] : playersForWeek(poolWeek)),
-    [isUpcomingPage, poolWeek]
+  // Every League Table player in every Card Pool week, in League Table order (#499).
+  const poolPlayers = useMemo(
+    () => (isUpcomingPage || matchWeeks.length === 0 ? [] : (data?.standings ?? []).map((row) => row.member)),
+    [data?.standings, isUpcomingPage, matchWeeks.length]
   );
+  const poolRoundNumber = poolWeek?.roundNumber ?? null;
 
   useEffect(() => {
     if (
@@ -294,7 +307,21 @@ export function SeasonPage() {
   // old roster is still in `data` for one render.
   const poolSeasonId = data?.season.id;
   useEffect(() => {
-    if (!poolSeasonId || selectedMatchPlayers.length === 0) {
+    if (!poolSeasonId || isUpcomingPage) {
+      return;
+    }
+
+    // Like the schedule's refresh: a Weekly Add saved in another tab shows on return.
+    const refreshPools = () => setPoolRefreshKey((key) => key + 1);
+    window.addEventListener("focus", refreshPools);
+
+    return () => {
+      window.removeEventListener("focus", refreshPools);
+    };
+  }, [isUpcomingPage, poolSeasonId]);
+
+  useEffect(() => {
+    if (!poolSeasonId || poolRoundNumber === null || poolPlayers.length === 0) {
       setPoolRows([]);
       setPoolError(null);
       setIsPoolLoading(false);
@@ -305,13 +332,13 @@ export function SeasonPage() {
     setIsPoolLoading(true);
     setPoolError(null);
 
-    void loadCardPoolBreakdown(poolSeasonId)
+    void loadCardPoolBreakdown(poolSeasonId, poolRoundNumber)
       .then((breakdown) => {
         if (isMounted) {
           const countsByUserId = new Map(breakdown.map((counts) => [counts.userId, counts]));
           // The breakdown leaves out a pool the viewer may not read, so its player is left out too.
           setPoolRows(
-            selectedMatchPlayers.flatMap((player) => {
+            poolPlayers.flatMap((player) => {
               const counts = countsByUserId.get(player.id);
               return counts ? [{ ...counts, name: playerName(player) }] : [];
             })
@@ -333,14 +360,14 @@ export function SeasonPage() {
     return () => {
       isMounted = false;
     };
-  }, [currentUserId, poolSeasonId, selectedMatchPlayers]);
+  }, [currentUserId, poolPlayers, poolRefreshKey, poolRoundNumber, poolSeasonId]);
 
   if (!data && !error) {
     return null;
   }
 
   // Stay blank until week one's pools settle, so the panels paint together.
-  if (data && !isUpcomingPage && selectedMatchPlayers.length > 0 && firstPoolSeasonId !== data.season.id) {
+  if (data && !isUpcomingPage && poolPlayers.length > 0 && firstPoolSeasonId !== data.season.id) {
     return null;
   }
 
@@ -554,7 +581,7 @@ export function SeasonPage() {
           </div>
 
           {poolError ? <div className="notification is-warning is-light">{poolError}</div> : null}
-          {!isPoolLoading && !poolError && selectedMatchPlayers.length === 0 ? (
+          {!isPoolLoading && !poolError && poolPlayers.length === 0 ? (
             <div className="notification is-light">Select a match week to compare season pools.</div>
           ) : null}
           {!poolError || poolRows.length > 0 ? (
@@ -886,8 +913,9 @@ function PoolBreakdownTable({
             rows.map((row) => (
               <tr key={row.userId}>
                 <th scope="row">{renderPlayerName(row.userId, row.name)}</th>
-                {/* Backend follow-up: replace TBD with weekly pack count when card-pool pack data is available. */}
-                <td>TBD</td>
+                <td>
+                  {row.packsEarned} / {row.seasonPackCount}
+                </td>
                 <td>{row.common}</td>
                 <td>{row.uncommon}</td>
                 <td>{row.rare}</td>
@@ -1180,22 +1208,6 @@ function buildMatchWeeks(schedule: SeasonSchedule | null): MatchWeekView[] {
   }
 
   return [...rounds.values()].sort((first, second) => first.roundNumber - second.roundNumber);
-}
-
-function playersForWeek(week: MatchWeekView | null): SchedulePlayer[] {
-  if (!week) {
-    return [];
-  }
-
-  const players = new Map<string, SchedulePlayer>();
-  for (const match of week.matches) {
-    for (const player of [match.playerOne, match.playerTwo, match.byePlayer]) {
-      if (player) {
-        players.set(player.id, player);
-      }
-    }
-  }
-  return [...players.values()];
 }
 
 function matchupLabel(match: ScheduleMatch, matchNumber: number): string {

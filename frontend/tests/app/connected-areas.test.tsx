@@ -335,6 +335,74 @@ describe("Weekly Add weeks: the same names on every page", () => {
   });
 });
 
+// Season Pool contents and totals (map row 1, #499): the Season page Card Pool table's Week N is round N,
+// which the server counts through the Weekly Add's stored week N + 1, so its name is the Weekly Add's.
+describe("Card Pool table weeks and packs: the Weekly Add's weeks, every League Table player", () => {
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it("season page Card Pool table", async () => {
+    routeFetch("regular_season");
+    const routed = globalThis.fetch;
+    const players = [walker, ember, draftFan];
+    // The Weekly Add's current week, stored week 2: Week 1 (#451).
+    const weeklyAddCurrentWeek = 2;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/v1/seasons/season-1") {
+        return jsonResponse({
+          season: { ...season("regular_season"), weekly_add_current_week: weeklyAddCurrentWeek }
+        });
+      }
+      if (path === "/api/v1/seasons/season-1/standings") {
+        return jsonResponse({
+          standings: players.map((member, index) => ({
+            rank: index + 1,
+            member,
+            match_record: "0-0",
+            game_wins: 0,
+            total_points: 0,
+            power_ranking: "-"
+          }))
+        });
+      }
+      if (path === "/api/v1/seasons/season-1/card-pool/breakdown") {
+        return jsonResponse({
+          players: players.map((user) => ({
+            user_id: user.id,
+            common: 84,
+            uncommon: 0,
+            rare: 0,
+            mythic: 0,
+            total: 84,
+            packs_earned: 6,
+            season_pack_count: 15
+          }))
+        });
+      }
+      return routed(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    renderAt("/seasons/season-1");
+
+    const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
+    const week = within(poolRegion).getByRole("combobox", { name: "Card Pool week" }) as HTMLSelectElement;
+    // It opens on the Weekly Add's current week, by the Weekly Add's name, and asks for that round.
+    expect(week.selectedOptions[0]?.textContent).toBe(weeklyAddWeekLabel(weeklyAddCurrentWeek));
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/v1/seasons/season-1/card-pool/breakdown?week=${weeklyAddCurrentWeek - 1}`,
+      expect.objectContaining({ credentials: "include" })
+    );
+    // Draft Fan's bye does not take them off the table.
+    const table = within(poolRegion).getByRole("table", { name: "Pool rarity breakdown" });
+    for (const name of ["Planeswalker", "Ember Mage", "Draft Fan"]) {
+      expect(within(within(table).getByRole("row", { name: new RegExp(name) })).getByText("6 / 15")).toBeTruthy();
+    }
+  });
+});
+
 // Deck contents and ownership (map row 8, #495): the fixture of backend/tests/test_connected_areas.py.
 // One season deck against a copy limit of 2. The server works out ownership and copy limits; the saved
 // deck and the builder's check answer with these groups, and the builder shows them as they are.
