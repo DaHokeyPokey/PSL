@@ -13,7 +13,6 @@ interface ActiveDeckListProps {
   onMouseDown: (event: MouseEvent<HTMLElement>, stack: DeckCardStack) => void;
   onSelect: (card: VaultCardSummary) => void;
   onSelectionChange: (stack: DeckCardStack, isSelected: boolean) => void;
-  showOwnershipWarnings: boolean;
   stacks: readonly DeckCardStack[];
 }
 
@@ -36,7 +35,6 @@ export function ActiveDeckList({
   onMouseDown,
   onSelect,
   onSelectionChange,
-  showOwnershipWarnings,
   stacks
 }: ActiveDeckListProps) {
   const headingIdPrefix = useId();
@@ -92,7 +90,7 @@ export function ActiveDeckList({
                     </button>
                     <ManaCost manaCost={card.manaCost} />
                     {stack.hasCopyLimitWarning ? <DeckListWarning label="Copy limit" /> : null}
-                    {showOwnershipWarnings && stack.hasOwnershipWarning ? <DeckListWarning label="Ownership" /> : null}
+                    {stack.hasOwnershipWarning ? <DeckListWarning label="Ownership" /> : null}
                     <button
                       aria-label={`Delete ${card.name}`}
                       className="button psl-vault-toolbar-button psl-deck-home-action-button"

@@ -1725,15 +1725,6 @@ export function removeOneDeckCardPerStack(cards: DeckCard[], stackKeys: string[]
   });
 }
 
-export function buildOwnedQuantityByCardIdMap(cards: OwnedVaultCard[]): Map<string, number> {
-  const quantities = new Map<string, number>();
-  // Season Pool entries are per finish, so a printing can appear more than once.
-  for (const card of cards) {
-    quantities.set(card.cardId, (quantities.get(card.cardId) ?? 0) + card.quantity);
-  }
-  return quantities;
-}
-
 export function mergeProfileDeckSummaries(currentDecks: VaultDeck[], summaries: ProfileDeckSummary[]): VaultDeck[] {
   const mergedDecks = summaries.map((summary) => {
     const existingDeck = currentDecks.find((deck) => deck.deckId === summary.id);

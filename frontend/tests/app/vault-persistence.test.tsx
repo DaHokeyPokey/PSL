@@ -29,6 +29,8 @@ import {
   dragSelectedTileToTarget,
   holdSave,
   normalizedAppStyles,
+  ownershipCheckBody,
+  ownershipCheckGroup,
   paneContent,
   submitPaneSearch
 
@@ -3007,6 +3009,14 @@ describe("Vault and season persistence", () => {
           }
         });
       }
+      if (url.pathname.endsWith("/seasons/season-1/decks/ownership-check")) {
+        // The server's answer for 3 Lightning Bolt against a copy limit of 2 (#495).
+        return jsonResponse(
+          ownershipCheckBody([
+            ownershipCheckGroup(cardSummary.id, cardSummary.name, { allowed: 2, excess: 1, total: 3 })
+          ])
+        );
+      }
       if (url.pathname.endsWith("/cards/sets/search")) {
         return setSearchResponse(url);
       }
@@ -3065,7 +3075,7 @@ describe("Vault and season persistence", () => {
 
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
     expect(
-      within(deckPanel).getByText("This deck exceeds the configured copy limit for at least one card.")
+      await within(deckPanel).findByText("This deck exceeds the configured copy limit for at least one card.")
     ).toBeTruthy();
   });
 

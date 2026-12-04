@@ -147,6 +147,19 @@ export interface SaveDeckCardInput {
   cardPrintingId: string;
 }
 
+// A deck-builder draft's printing and its copies.
+export interface DeckOwnershipCheckCard {
+  cardPrintingId: string;
+  quantity: number;
+}
+
+// The server's ownership and copy-limit answer for a draft, as for a saved deck with the same cards (#495).
+export interface DeckOwnershipCheck {
+  hasOwnershipWarnings: boolean;
+  hasCopyLimitWarnings: boolean;
+  groups: SeasonDeckCardGroup[];
+}
+
 export async function loadProfileDecks(): Promise<ProfileDeckSummary[]> {
   const response = await apiFetch<unknown>("/profile/me/decks");
   const body = requireRecord(response, INVALID_DECK_RESPONSE);
@@ -318,6 +331,40 @@ export async function deleteSeasonDeck(seasonId: string, deckId: string): Promis
     `/seasons/${encodeURIComponent(seasonId)}/decks/${encodeURIComponent(deckId)}`,
     { method: "DELETE" }
   );
+}
+
+// Checks against the current user's own Vault.
+export async function checkProfileDeckOwnership(cards: DeckOwnershipCheckCard[]): Promise<DeckOwnershipCheck> {
+  const response = await apiFetch<unknown>("/profile/me/decks/ownership-check", {
+    body: { cards: cards.map(ownershipCheckCardRequestBody) },
+    method: "POST"
+  });
+  return normalizeDeckOwnershipCheck(response);
+}
+
+// Checks against the current user's own Season Pool.
+export async function checkSeasonDeckOwnership(
+  seasonId: string,
+  cards: DeckOwnershipCheckCard[]
+): Promise<DeckOwnershipCheck> {
+  const response = await apiFetch<unknown>(`/seasons/${encodeURIComponent(seasonId)}/decks/ownership-check`, {
+    body: { cards: cards.map(ownershipCheckCardRequestBody) },
+    method: "POST"
+  });
+  return normalizeDeckOwnershipCheck(response);
+}
+
+function ownershipCheckCardRequestBody(card: DeckOwnershipCheckCard): Record<string, unknown> {
+  return { card_printing_id: card.cardPrintingId, quantity: card.quantity };
+}
+
+function normalizeDeckOwnershipCheck(response: unknown): DeckOwnershipCheck {
+  const body = requireRecord(response, INVALID_DECK_RESPONSE);
+  return {
+    hasOwnershipWarnings: readBoolean(body, "has_ownership_warnings"),
+    hasCopyLimitWarnings: readBoolean(body, "has_copy_limit_warnings"),
+    groups: readArray(body, "groups").map(normalizeSeasonDeckCardGroup)
+  };
 }
 
 function saveDeckCardRequestBody(card: SaveDeckCardInput): Record<string, unknown> {

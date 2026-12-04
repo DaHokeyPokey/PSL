@@ -23,6 +23,8 @@ from app.modules.cards.schemas import CardSearchResponse
 from app.modules.decks import services as deck_services
 from app.modules.decks.schemas import (
     CreateSeasonDeckRequest,
+    DeckOwnershipCheckRequest,
+    DeckOwnershipCheckResponse,
     ProfileDeckEnvelope,
     ReorderSeasonDecksRequest,
     SaveSeasonDeckCardsRequest,
@@ -533,6 +535,27 @@ async def reorder_season_decks(
     except deck_services.SeasonDeckServiceError as exc:
         _raise_deck_api_error(exc)
     return SeasonDeckListEnvelope.from_results(results)
+
+
+# Saves nothing; it takes the deck save's permission and member check, and reads only the
+# caller's own pool, because only the deck builder asks (#495).
+@router.post("/{season_id}/decks/ownership-check", response_model=DeckOwnershipCheckResponse)
+async def check_season_deck_ownership(
+    season_id: uuid.UUID,
+    payload: DeckOwnershipCheckRequest,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_decks.write")),
+    db: deck_services.DeckDbSession = Depends(get_db_session),
+) -> DeckOwnershipCheckResponse:
+    try:
+        result = await deck_services.check_season_deck_ownership(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            quantities=payload.to_quantities(),
+        )
+    except deck_services.SeasonDeckServiceError as exc:
+        _raise_deck_api_error(exc)
+    return DeckOwnershipCheckResponse.from_result(result)
 
 
 @router.get("/{season_id}/decks/{owner_user_id}", response_model=SeasonDeckListEnvelope)

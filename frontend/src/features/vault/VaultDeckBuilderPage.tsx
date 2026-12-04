@@ -21,12 +21,8 @@ import { loadProfileVault, type ProfileVaultDetail } from "../../api/profile";
 import { changeCardPoolFinish, loadCompleteCardPool, type CardFinish, type CardPoolEntry } from "../../api/vault";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { ChevronLeft, ChevronRight, Save } from "lucide-react";
-import {
-  appendCardsToDraft,
-  buildProfileDeckDraftSummary,
-  buildSeasonDeckDraftSummary,
-  saveDeckCardsFromDraft
-} from "../decks/deckDrafts";
+import { appendCardsToDraft, buildDeckDraftSummary, saveDeckCardsFromDraft } from "../decks/deckDrafts";
+import { useDeckOwnershipCheck } from "../decks/useDeckOwnershipCheck";
 import {
   cloneDeckCards,
   deckCardsMatch,
@@ -42,7 +38,6 @@ import { VaultCardInspector } from "./VaultCardInspector";
 import { createVaultCardInteractions } from "./VaultCardInteractions";
 import {
   VaultConfirmationDialog,
-  buildOwnedQuantityByCardIdMap,
   cardMatchesManaColor,
   cardMatchesManaValue,
   cardMatchesVaultFilters,
@@ -309,22 +304,16 @@ export function VaultDeckBuilderPage({
   const activeDeck = activeDeckId ? decks.find((deck) => deck.deckId === activeDeckId) ?? null : null;
   const activeDeckCards = activeDeck?.cards ?? [];
   const activeDeckIdOrFallback = activeDeck?.deckId ?? "";
-  const savedOwnedQuantityByCardId = buildOwnedQuantityByCardIdMap(
-    isSeasonWorkspace ? ownedCards : savedOwnedCards
-  );
+  const activeDeckDraftCards = activeDeckCards.map(deckDraftCardFromDeckCard);
+  // The server works out ownership and copy limits (#495); a season deck needs its season to ask.
+  const ownershipCheck = useDeckOwnershipCheck({
+    cards: activeDeck?.isLoaded && (!isSeasonWorkspace || seasonId) ? activeDeckDraftCards : null,
+    deckId: activeDeck?.deckId ?? null,
+    ownershipSource: savedOwnedCards,
+    seasonId: isSeasonWorkspace ? (seasonId ?? null) : null
+  });
   const activeDeckSummary = activeDeck
-    ? isSeasonWorkspace
-      ? buildSeasonDeckDraftSummary(
-          activeDeckCards.map(deckDraftCardFromDeckCard),
-          activeDeck.deckSize,
-          savedOwnedQuantityByCardId,
-          activeDeck.maxCopiesPerCard
-        )
-      : buildProfileDeckDraftSummary(
-          activeDeckCards.map(deckDraftCardFromDeckCard),
-          activeDeck.deckSize,
-          savedOwnedQuantityByCardId
-        )
+    ? buildDeckDraftSummary(activeDeckDraftCards, ownershipCheck.answer, ownershipCheck.status)
     : null;
   const activeDeckStacks = activeDeckSummary ? activeDeckSummary.groups.map(deckCardStackFromGroup) : [];
   const searchSetFilterItems = groupSetFilterItems(filterSetsForQuery(availableSets, searchSetFilterQuery));
@@ -1591,7 +1580,6 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     isSavingProfileVault,
     isSearchingSourceCards,
     isSeasonWorkspace,
-    isWorkspaceVaultLoaded,
     seasonId: seasonId ?? null,
     libraryDensity,
     setLibraryDensity,

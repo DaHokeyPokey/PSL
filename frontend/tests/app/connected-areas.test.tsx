@@ -1,9 +1,11 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { weeklyAddWeekLabel } from "../../src/features/seasons/weeklyAddWeeks";
 import { AppRoutes } from "../../src/routes/AppRoutes";
+import { openDeckFromHome } from "./vault-test-support";
 
 // Cross-page checks from .lazytrails/maps/connected-areas-test-map.md (#461): one fixture, and every
 // page that shows the value shows the same one.
@@ -330,5 +332,150 @@ describe("Weekly Add weeks: the same names on every page", () => {
     [3, "Week 2"]
   ])("stored week %i is %s", (storedWeek, name) => {
     expect(weeklyAddWeekLabel(storedWeek)).toBe(name);
+  });
+});
+
+// Deck contents and ownership (map row 8, #495): the fixture of backend/tests/test_connected_areas.py.
+// One season deck against a copy limit of 2. The server works out ownership and copy limits; the saved
+// deck and the builder's check answer with these groups, and the builder shows them as they are.
+const deckRows = [
+  // Two of three copies owned, one over the limit.
+  { id: "bolt", name: "Lightning Bolt", typeLine: "Instant", total: 3, uncovered: 1, allowed: 2 },
+  // Owned only in a set outside the season, which the Season Pool does not show.
+  { id: "elves", name: "Llanowar Elves", typeLine: "Creature — Elf Druid", total: 1, uncovered: 1, allowed: 2 },
+  // Basic lands are always owned and have no copy limit (#333).
+  { id: "plains", name: "Plains", typeLine: "Basic Land — Plains", total: 5, uncovered: 0, allowed: null },
+  { id: "shock", name: "Shock", typeLine: "Instant", total: 1, uncovered: 0, allowed: 2 },
+  // Snow basics are not exempt: one copy owned, three played.
+  { id: "snow-plains", name: "Snow-Covered Plains", typeLine: "Basic Snow Land — Plains", total: 3, uncovered: 2, allowed: 2 }
+];
+
+function deckCard(row: (typeof deckRows)[number]): Record<string, unknown> {
+  return {
+    id: row.id,
+    name: row.name,
+    set: { id: "set-1", code: "fdn", name: "Foundations", released_at: null },
+    collector_number: "1",
+    rarity: "common",
+    mana_cost: null,
+    cmc: "1",
+    type_line: row.typeLine,
+    oracle_text: null,
+    image_uris: {}
+  };
+}
+
+const deckGroups = deckRows.map((row) => {
+  const excess = row.allowed === null ? 0 : Math.max(0, row.total - row.allowed);
+  return {
+    name: row.name,
+    representative_card: deckCard(row),
+    total_quantity: row.total,
+    owned_quantity: row.total - row.uncovered,
+    uncovered_quantity: row.uncovered,
+    has_ownership_warning: row.uncovered > 0,
+    allowed_quantity: row.allowed,
+    excess_quantity: excess,
+    has_copy_limit_warning: excess > 0,
+    selected_cards: Array.from({ length: row.total }, (_, index) => ({
+      selected_card_id: `${row.id}-${index + 1}`,
+      is_owned: index >= row.uncovered,
+      has_ownership_warning: index < row.uncovered,
+      card: deckCard(row)
+    }))
+  };
+});
+
+const fixtureDeck = {
+  id: "season-deck-1",
+  season_id: "season-1",
+  owner_user_id: walker.id,
+  name: "Fixture Deck",
+  minimum_legal_card_count: 40,
+  max_copies_per_card: 2,
+  card_count: 13,
+  position: 0,
+  created_at: "2026-06-05T12:00:00Z",
+  updated_at: "2026-06-05T12:00:00Z"
+};
+
+// Records the body of every ownership check the builder sends.
+function deckFetch(checks: unknown[]) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), "http://localhost");
+    const path = url.pathname;
+    if (path === "/api/v1/auth/me") {
+      return jsonResponse({
+        user: { ...walker, email: "walker@example.test", email_verified: true, disabled: false, roles: ["member"], permissions: [] }
+      });
+    }
+    if (path === "/api/v1/seasons/season-1") {
+      return jsonResponse({ season: { ...season("regular_season"), status: "active", max_copies_per_card: 2 } });
+    }
+    if (path === "/api/v1/seasons/season-1/card-pools/user-1") {
+      return jsonResponse({
+        pool: {
+          season_id: "season-1",
+          owner: walker,
+          items: [],
+          pagination: { limit: Number(url.searchParams.get("limit")), offset: 0, has_more: false }
+        }
+      });
+    }
+    if (path === "/api/v1/seasons/season-1/decks/ownership-check" && init?.method === "POST") {
+      checks.push(JSON.parse(String(init.body)));
+      return jsonResponse({ has_ownership_warnings: true, has_copy_limit_warnings: true, groups: deckGroups });
+    }
+    if (path === "/api/v1/seasons/season-1/decks/user-1") {
+      return jsonResponse({ decks: [fixtureDeck] });
+    }
+    if (path === "/api/v1/seasons/season-1/decks/user-1/season-deck-1") {
+      return jsonResponse({
+        deck: {
+          ...fixtureDeck,
+          matches: [],
+          has_minimum_size_warning: true,
+          minimum_size_shortfall: 27,
+          has_ownership_warnings: true,
+          has_copy_limit_warnings: true,
+          groups: deckGroups
+        }
+      });
+    }
+    return jsonResponse({ error: { code: "not_found", message: "Not found." } }, { status: 404 });
+  });
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+}
+
+describe("Deck contents and ownership: the server's answer on every page", () => {
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it("season deck builder tags", async () => {
+    const checks: unknown[] = [];
+    deckFetch(checks);
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/season-vault-deck-builder");
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const deckPanel = await openDeckFromHome(user, "Fixture Deck");
+    await user.click(within(deckPanel).getByRole("button", { name: "List view" }));
+
+    const status = within(deckPanel).getByRole("list", { name: "Deck status" });
+    expect(await within(status).findByText("Ownership warning")).toBeTruthy();
+    expect(within(status).getByText("Copy-limit warning")).toBeTruthy();
+    for (const group of deckGroups) {
+      const row = within(deckPanel)
+        .getByRole("button", { name: `View details for ${group.name}` })
+        .closest("li") as HTMLElement;
+      expect([group.name, within(row).queryByText("Ownership") !== null]).toEqual([group.name, group.has_ownership_warning]);
+      expect([group.name, within(row).queryByText("Copy limit") !== null]).toEqual([group.name, group.has_copy_limit_warning]);
+    }
+    // The builder asked about exactly the saved deck.
+    expect(checks.at(-1)).toEqual({
+      cards: deckRows.map((row) => ({ card_printing_id: row.id, quantity: row.total }))
+    });
   });
 });

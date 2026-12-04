@@ -122,6 +122,15 @@ class ProfileDeckResult:
 
 
 @dataclass(frozen=True)
+class DeckOwnershipCheckResult:
+    """A deck-builder draft's groups and warnings, worked out as for a saved deck (#495)."""
+
+    groups: tuple[ProfileDeckCardGroupResult, ...] = ()
+    has_ownership_warnings: bool = False
+    has_copy_limit_warnings: bool = False
+
+
+@dataclass(frozen=True)
 class DeckCardUsage:
     """One deck holding a card, all printings counted together (the card pop-up's deck tags)."""
 
@@ -585,19 +594,19 @@ def _results_from_decks(
     ]
 
 
+def _profile_vault_quantities(vault_entries: list[ProfileVaultEntry]) -> dict[uuid.UUID, int]:
+    return {entry.card_printing_id: _profile_vault_total_quantity(entry) for entry in vault_entries}
+
+
 def _build_profile_deck_result(
     deck: ProfileDeck,
     *,
     detail_rows: list[tuple[ProfileDeckCard, CardPrinting, ScryfallSet]],
     vault_entries: list[ProfileVaultEntry],
 ) -> ProfileDeckResult:
-    vault_quantity_by_printing_id = {
-        entry.card_printing_id: _profile_vault_total_quantity(entry)
-        for entry in vault_entries
-    }
     groups, has_ownership_warnings, _ = _build_group_results(
         cast(list[tuple[object, CardPrinting, ScryfallSet]], detail_rows),
-        owned_quantity_by_printing_id=vault_quantity_by_printing_id,
+        owned_quantity_by_printing_id=_profile_vault_quantities(vault_entries),
     )
     summary_metadata = _summary_metadata_from_cards(
         [(card, set_record) for _, card, set_record in detail_rows]
@@ -612,6 +621,81 @@ def _build_profile_deck_result(
         color_identity=summary_metadata.color_identity,
         key_cards=summary_metadata.key_cards,
         mana_curve=summary_metadata.mana_curve,
+    )
+
+
+@dataclass(frozen=True)
+class _DraftDeckCard:
+    """Stands in for a saved deck card row: a draft check saves nothing (#495)."""
+
+    id: uuid.UUID
+
+
+async def _load_draft_detail_rows(
+    db: DeckDbSession,
+    *,
+    quantities: dict[uuid.UUID, int],
+) -> list[tuple[object, CardPrinting, ScryfallSet]] | None:
+    """One row per copy, as a saved deck holds them; None when a printing does not exist."""
+    if not quantities:
+        return []
+    # No beta rule, unlike adding a card: a saved deck can keep a printing that lost beta
+    # permission, and the builder still needs its tags (AID-383).
+    result = await db.execute(
+        select(CardPrinting, ScryfallSet)
+        .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
+        .where(CardPrinting.id.in_(quantities))
+    )
+    rows = cast(list[tuple[CardPrinting, ScryfallSet]], result.all())
+    loaded = {card.id: (card, set_record) for card, set_record in rows}
+    if loaded.keys() != quantities.keys():
+        return None
+    return [
+        (_DraftDeckCard(id=uuid.uuid4()), *loaded[card_printing_id])
+        for card_printing_id, quantity in quantities.items()
+        for _ in range(quantity)
+    ]
+
+
+def _draft_check_result(
+    detail_rows: list[tuple[object, CardPrinting, ScryfallSet]],
+    *,
+    owned_quantity_by_printing_id: dict[uuid.UUID, int],
+    max_copies_per_card: int | None = None,
+) -> DeckOwnershipCheckResult:
+    groups, has_ownership_warnings, has_copy_limit_warnings = _build_group_results(
+        detail_rows,
+        owned_quantity_by_printing_id=owned_quantity_by_printing_id,
+        max_copies_per_card=max_copies_per_card,
+    )
+    return DeckOwnershipCheckResult(
+        groups=groups,
+        has_ownership_warnings=has_ownership_warnings,
+        has_copy_limit_warnings=has_copy_limit_warnings,
+    )
+
+
+async def check_profile_deck_ownership(
+    db: DeckDbSession,
+    *,
+    user_id: uuid.UUID,
+    quantities: dict[uuid.UUID, int],
+) -> DeckOwnershipCheckResult:
+    """A deck-builder draft's groups against the user's own Vault, as a saved deck reads them."""
+    detail_rows = await _load_draft_detail_rows(db, quantities=quantities)
+    if detail_rows is None:
+        raise ProfileDeckValidationError(
+            code="card_printing_not_available",
+            message="Card printing is not available.",
+        )
+    vault_entries = await _load_profile_vault_entries(
+        db,
+        user_id=user_id,
+        card_printing_ids=set(quantities),
+    )
+    return _draft_check_result(
+        detail_rows,
+        owned_quantity_by_printing_id=_profile_vault_quantities(vault_entries),
     )
 
 
@@ -1217,6 +1301,7 @@ async def reorder_profile_decks(
 __all__ = [
     "DeckCardUsage",
     "DeckDbSession",
+    "DeckOwnershipCheckResult",
     "ProfileDeckCardGroupResult",
     "ProfileDeckCardResult",
     "ProfileDeckDbSession",
@@ -1227,6 +1312,7 @@ __all__ = [
     "ProfileDeckServiceError",
     "ProfileDeckValidationError",
     "check_import_row_count",
+    "check_profile_deck_ownership",
     "copy_profile_deck",
     "create_profile_deck",
     "delete_profile_deck",

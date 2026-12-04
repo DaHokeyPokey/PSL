@@ -567,3 +567,179 @@ def test_save_profile_deck_cards_takes_the_largest_real_deck(
     assert response.status_code == 200, response.text
     saved = seen["cards"]
     assert isinstance(saved, list) and len(saved) == len(cards)
+
+
+def make_check_result(card: CardPrinting, set_record: ScryfallSet) -> deck_services.DeckOwnershipCheckResult:
+    selected_cards = tuple(
+        ProfileDeckCardResult(
+            selected_card_id=uuid.uuid4(),
+            card=card,
+            set_record=set_record,
+            is_owned=owned,
+            has_ownership_warning=not owned,
+        )
+        for owned in (False, True, True)
+    )
+    return deck_services.DeckOwnershipCheckResult(
+        groups=(
+            ProfileDeckCardGroupResult(
+                name=card.name,
+                representative_card=card,
+                representative_set=set_record,
+                total_quantity=3,
+                owned_quantity=2,
+                uncovered_quantity=1,
+                has_ownership_warning=True,
+                selected_cards=selected_cards,
+            ),
+        ),
+        has_ownership_warnings=True,
+    )
+
+
+def test_profile_deck_ownership_check_route_checks_the_current_users_vault(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+    set_record = make_set()
+    card = make_card(set_record.id)
+    other_card_id = uuid.uuid4()
+    seen: list[dict[str, object]] = []
+
+    async def fake_check(*args: object, **kwargs: object) -> deck_services.DeckOwnershipCheckResult:
+        seen.append(kwargs)
+        return make_check_result(card, set_record)
+
+    monkeypatch.setattr(deck_services, "check_profile_deck_ownership", fake_check, raising=False)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+
+    response = TestClient(app).post(
+        "/api/v1/profile/me/decks/ownership-check",
+        json={
+            "cards": [
+                {"card_printing_id": str(card.id), "quantity": 2},
+                {"card_printing_id": str(other_card_id), "quantity": 1},
+                {"card_printing_id": str(card.id), "quantity": 1},
+            ]
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    # The user's own Vault, with a printing sent twice counted once.
+    assert seen == [{"user_id": user.id, "quantities": {card.id: 3, other_card_id: 1}}]
+    body = response.json()
+    assert (body["has_ownership_warnings"], body["has_copy_limit_warnings"]) == (True, False)
+    (group,) = body["groups"]
+    assert group["name"] == "Lightning Bolt"
+    assert group["representative_card"]["id"] == str(card.id)
+    assert (group["total_quantity"], group["owned_quantity"], group["uncovered_quantity"]) == (3, 2, 1)
+    assert group["has_ownership_warning"] is True
+    assert (group["allowed_quantity"], group["excess_quantity"], group["has_copy_limit_warning"]) == (
+        None,
+        0,
+        False,
+    )
+    assert sorted(selected["is_owned"] for selected in group["selected_cards"]) == [False, True, True]
+
+
+def test_profile_deck_ownership_check_requires_authentication() -> None:
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+
+    response = TestClient(app).post("/api/v1/profile/me/decks/ownership-check", json={"cards": []})
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "unauthenticated"
+
+
+def test_profile_deck_ownership_check_needs_the_deck_save_permission() -> None:
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(
+        permissions=("profile_decks.read",)
+    )
+
+    response = TestClient(app).post("/api/v1/profile/me/decks/ownership-check", json={"cards": []})
+
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "cards",
+    [
+        [{"card_printing_id": "00000000-0000-0000-0000-000000000001", "quantity": 0}],
+        [
+            {
+                "card_printing_id": "00000000-0000-0000-0000-000000000001",
+                "quantity": limits.MAX_DECK_CARDS + 1,
+            }
+        ],
+        # Each row fits, the deck does not.
+        [
+            {"card_printing_id": "00000000-0000-0000-0000-000000000001", "quantity": 6_000},
+            {"card_printing_id": "00000000-0000-0000-0000-000000000002", "quantity": 5_000},
+        ],
+        [{"card_printing_id": "not-a-uuid", "quantity": 1}],
+        None,
+    ],
+    ids=["no-copies", "row-over-limit", "deck-over-limit", "bad-printing-id", "no-cards"],
+)
+def test_profile_deck_ownership_check_rejects_a_draft_outside_the_deck_limits(
+    monkeypatch: pytest.MonkeyPatch, cards: list[dict[str, object]] | None
+) -> None:
+    async def fake_check(*args: object, **kwargs: object) -> deck_services.DeckOwnershipCheckResult:
+        raise AssertionError("An invalid draft must not reach the service.")
+
+    monkeypatch.setattr(deck_services, "check_profile_deck_ownership", fake_check, raising=False)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: make_context()
+
+    response = TestClient(app).post(
+        "/api/v1/profile/me/decks/ownership-check", json={} if cards is None else {"cards": cards}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+def test_profile_deck_ownership_check_takes_a_deck_at_the_card_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, object] = {}
+
+    async def fake_check(*args: object, **kwargs: object) -> deck_services.DeckOwnershipCheckResult:
+        seen.update(kwargs)
+        return deck_services.DeckOwnershipCheckResult()
+
+    monkeypatch.setattr(deck_services, "check_profile_deck_ownership", fake_check, raising=False)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: make_context()
+    card_id = uuid.uuid4()
+
+    response = TestClient(app).post(
+        "/api/v1/profile/me/decks/ownership-check",
+        json={"cards": [{"card_printing_id": str(card_id), "quantity": limits.MAX_DECK_CARDS}]},
+    )
+
+    assert response.status_code == 200, response.text
+    assert seen["quantities"] == {card_id: limits.MAX_DECK_CARDS}
+
+
+def test_profile_deck_ownership_check_returns_the_service_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_check(*args: object, **kwargs: object) -> deck_services.DeckOwnershipCheckResult:
+        raise deck_services.ProfileDeckValidationError(
+            code="card_printing_not_available", message="Card printing is not available."
+        )
+
+    monkeypatch.setattr(deck_services, "check_profile_deck_ownership", fake_check, raising=False)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: make_context()
+
+    response = TestClient(app).post(
+        "/api/v1/profile/me/decks/ownership-check",
+        json={"cards": [{"card_printing_id": str(uuid.uuid4()), "quantity": 1}]},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "card_printing_not_available"

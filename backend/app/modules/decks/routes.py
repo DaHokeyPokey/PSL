@@ -12,6 +12,8 @@ from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.decks import services as deck_services
 from app.modules.decks.schemas import (
     CreateProfileDeckRequest,
+    DeckOwnershipCheckRequest,
+    DeckOwnershipCheckResponse,
     ProfileDeckCardUsageEnvelope,
     ProfileDeckDetailEnvelope,
     ProfileDeckEnvelope,
@@ -82,6 +84,24 @@ async def reorder_profile_decks(
     except deck_services.ProfileDeckServiceError as exc:
         _raise_api_error(exc)
     return ProfileDeckListEnvelope.from_results(results)
+
+
+# Saves nothing; it takes the deck save permission because only the deck builder asks (#495).
+@router.post("/ownership-check", response_model=DeckOwnershipCheckResponse)
+async def check_profile_deck_ownership(
+    payload: DeckOwnershipCheckRequest,
+    context: AuthenticatedSessionContext = Depends(require_permission("profile_decks.write")),
+    db: deck_services.ProfileDeckDbSession = Depends(get_db_session),
+) -> DeckOwnershipCheckResponse:
+    try:
+        result = await deck_services.check_profile_deck_ownership(
+            db,
+            user_id=context.user.id,
+            quantities=payload.to_quantities(),
+        )
+    except deck_services.ProfileDeckServiceError as exc:
+        _raise_api_error(exc)
+    return DeckOwnershipCheckResponse.from_result(result)
 
 
 @router.post(

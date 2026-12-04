@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 import uuid
+from collections import Counter
 from datetime import datetime
 from decimal import Decimal
 from typing import Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.cards.schemas import CardSetSummary
 from app.modules.decks.services import (
     DeckCardUsage,
+    DeckOwnershipCheckResult,
     ProfileDeckCardGroupResult,
     ProfileDeckCardResult,
     ProfileDeckResult,
@@ -475,9 +477,55 @@ class ReorderSeasonDecksRequest(BaseModel):
     deck_ids: list[uuid.UUID]
 
 
+class DeckOwnershipCheckCardRequest(BaseModel):
+    card_printing_id: uuid.UUID
+    quantity: int = Field(ge=1, le=MAX_DECK_CARDS)
+
+
+class DeckOwnershipCheckRequest(BaseModel):
+    """A deck-builder draft: each printing with its copies."""
+
+    cards: list[DeckOwnershipCheckCardRequest] = Field(max_length=MAX_DECK_CARDS)
+
+    @model_validator(mode="after")
+    def _fits_the_deck_card_limit(self) -> Self:
+        if sum(card.quantity for card in self.cards) > MAX_DECK_CARDS:
+            raise ValueError(f"The deck must have {MAX_DECK_CARDS:,} cards or fewer.")
+        return self
+
+    def to_quantities(self) -> dict[uuid.UUID, int]:
+        quantities: Counter[uuid.UUID] = Counter()
+        for card in self.cards:
+            quantities[card.card_printing_id] += card.quantity
+        return dict(quantities)
+
+
+class DeckOwnershipCheckResponse(BaseModel):
+    """The draft's groups as a saved deck with the same cards reports them (#495).
+
+    A draft is not saved, so each selected_card_id names a copy for this answer only.
+    Profile decks have no copy limit.
+    """
+
+    has_ownership_warnings: bool
+    has_copy_limit_warnings: bool
+    groups: list[SeasonDeckCardGroupResponse]
+
+    @classmethod
+    def from_result(cls, result: DeckOwnershipCheckResult) -> Self:
+        return cls(
+            has_ownership_warnings=result.has_ownership_warnings,
+            has_copy_limit_warnings=result.has_copy_limit_warnings,
+            groups=[SeasonDeckCardGroupResponse.from_result(group) for group in result.groups],
+        )
+
+
 __all__ = [
     "CreateProfileDeckRequest",
     "DeckCardUsageResponse",
+    "DeckOwnershipCheckCardRequest",
+    "DeckOwnershipCheckRequest",
+    "DeckOwnershipCheckResponse",
     "ProfileDeckCardGroupResponse",
     "ProfileDeckCardSummaryResponse",
     "ProfileDeckCardUsageEnvelope",

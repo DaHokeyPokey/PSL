@@ -510,10 +510,66 @@ export function profileDeckDetailEnvelope({
   };
 }
 
+// One group of the server's answer to a deck draft's ownership check (#495).
+export function ownershipCheckGroup(
+  cardId: string,
+  name: string,
+  {
+    allowed = null,
+    excess = 0,
+    total,
+    uncovered = 0
+  }: { allowed?: number | null; excess?: number; total: number; uncovered?: number }
+): Record<string, unknown> {
+  return {
+    name,
+    representative_card: {
+      id: cardId,
+      name,
+      set: { id: "set-check", code: "chk", name: "Check Set", released_at: null },
+      collector_number: "1",
+      rarity: "common",
+      mana_cost: null,
+      cmc: null,
+      type_line: null,
+      oracle_text: null,
+      image_uris: {}
+    },
+    total_quantity: total,
+    owned_quantity: total - uncovered,
+    uncovered_quantity: uncovered,
+    has_ownership_warning: uncovered > 0,
+    allowed_quantity: allowed,
+    excess_quantity: excess,
+    has_copy_limit_warning: excess > 0,
+    selected_cards: []
+  };
+}
+
+export function ownershipCheckBody(groups: Array<Record<string, unknown>>): unknown {
+  return {
+    has_ownership_warnings: groups.some((group) => group.has_ownership_warning === true),
+    has_copy_limit_warnings: groups.some((group) => group.has_copy_limit_warning === true),
+    groups
+  };
+}
+
+// The draft an ownership check sent: printing id to copies.
+export function ownershipCheckDraft(init?: RequestInit): Map<string, number> {
+  const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+    cards?: Array<{ card_printing_id: string; quantity: number }>;
+  };
+  return new Map((body.cards ?? []).map((card) => [card.card_printing_id, card.quantity]));
+}
+
 export function vaultRouteFetch() {
   let createdDeckCount = 0;
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
+    // An all-clear answer; a test that needs warnings answers the check itself.
+    if (url.pathname.endsWith("/ownership-check")) {
+      return jsonResponse(ownershipCheckBody([]));
+    }
     if (url.pathname.endsWith("/profile/me/vault")) {
       return jsonResponse({ vault: { owner: { id: "user-1", username: "planeswalker", display_name: "Planeswalker" }, items: [] } });
     }
