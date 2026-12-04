@@ -36,6 +36,7 @@ from app.modules.seasons.models import (
 from app.modules.seasons.shared import (
     BUSINESS_TIMEZONE,
     ENDED_SEASON_STATUSES,
+    PACK_SIZE,
     _business_today,
     _catch_up_current_week,
 )
@@ -180,7 +181,7 @@ class WeeklySubmission:
     deck_changes: tuple[SeasonDeckChange, ...] = ()
 
 
-_PACK_SIZE = 14
+_PACK_SIZE = PACK_SIZE
 # Held until commit or rollback, one key per season and owner. Pool writes take it after the
 # Season and before any Vault, pool or deck row; season deck writes take it before any lock.
 # So it cannot wait in a cycle with the row locks other paths take.

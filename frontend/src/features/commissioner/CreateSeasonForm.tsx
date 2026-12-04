@@ -90,7 +90,7 @@ const MAX_COPIES_OPTIONS = [
   { label: "4", value: "4" }
 ];
 const INITIAL_PACK_OPTIONS = range(6, 10);
-const SEASON_PACK_OPTIONS = range(0, 15);
+const SEASON_PACK_OPTIONS = range(0, 20);
 const WEEK_DAY_OPTIONS: WeekDay[] = [
   "saturday",
   "sunday",

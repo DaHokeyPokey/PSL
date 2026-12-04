@@ -9,6 +9,7 @@ import {
   searchSelectedSetCards,
   searchSets
 } from "../../api/cards";
+import { ApiClientError } from "../../api/client";
 import {
   SeasonDetail,
   SeasonInvite,
@@ -37,6 +38,20 @@ import { SeasonStandingsPanel } from "../results/ResultsViews";
 import { MemberSchedulePanel } from "../schedule/ScheduleViews";
 import { SelectedSetQuantityControls } from "../vault/CardPoolPanel";
 import { safeSeasonError } from "./seasonErrors";
+
+type PackField = "initialPackCount" | "seasonPackCount";
+
+interface PackError {
+  field: PackField;
+  message: string;
+}
+
+// Why the server refused a pack total; its message shows next to that field (#459).
+const PACK_ERROR_FIELDS: Partial<Record<string, PackField>> = {
+  initial_pack_count_below_saved: "initialPackCount",
+  initial_pack_count_locked: "initialPackCount",
+  season_pack_count_below_pool: "seasonPackCount"
+};
 
 interface SeasonSettingsForm {
   selectedSetId: string;
@@ -69,6 +84,7 @@ export function SeasonDetailPage() {
   const [poolReloadKey, setPoolReloadKey] = useState(0);
   const [inviteeUserId, setInviteeUserId] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [packError, setPackError] = useState<PackError | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
@@ -156,13 +172,17 @@ export function SeasonDetailPage() {
     }
 
     setError(null);
+    setPackError(null);
     setSuccess(null);
     setIsSavingSettings(true);
     try {
-      const updatedSeason = await updateSeasonSettings(
-        seasonId,
-        toSettingsPayload(settingsForm)
-      );
+      const updatedSeason = await updateSeasonSettings(seasonId, {
+        ...toSettingsPayload(settingsForm),
+        // The form has no fields for these, so they keep the season's values.
+        additionalSelectedSetIds: season.additionalSelectedSetIds,
+        includeCommissionerAsMember: season.includeCommissionerAsMember,
+        secondarySeasonPackCount: season.secondarySeasonPackCount
+      });
       setSeason(updatedSeason);
       setSettingsForm(formFromSeason(updatedSeason));
       setSelectedSetResults(null);
@@ -170,7 +190,13 @@ export function SeasonDetailPage() {
       setSetSearchResults(null);
       setSuccess("Season settings saved.");
     } catch (caught) {
-      setError(safeSeasonError(caught, "We could not save season settings."));
+      const packField = caught instanceof ApiClientError ? PACK_ERROR_FIELDS[caught.code ?? ""] : undefined;
+      const packMessage = caught instanceof ApiClientError ? caught.error?.message.trim() : "";
+      if (packField && packMessage) {
+        setPackError({ field: packField, message: packMessage });
+      } else {
+        setError(safeSeasonError(caught, "We could not save season settings."));
+      }
     } finally {
       setIsSavingSettings(false);
     }
@@ -449,9 +475,11 @@ export function SeasonDetailPage() {
             onSearchSets={handleSetSearch}
             onSelectSet={handleSelectSet}
             onSetSearchQueryChange={setSetSearchQuery}
+            packError={packError}
             playoffFormat={playoffFormatSummary(
               playoffPlayerCount(season, numberField(settingsForm.participantLimit, 8))
             )}
+            season={season}
             setSearchQuery={setSearchQuery}
             setSearchResults={setSearchResults}
           />
@@ -890,7 +918,9 @@ function SeasonSettingsFields({
   onSearchSets,
   onSelectSet,
   onSetSearchQueryChange,
+  packError,
   playoffFormat,
+  season,
   setSearchQuery,
   setSearchResults
 }: {
@@ -900,7 +930,9 @@ function SeasonSettingsFields({
   onSearchSets: () => void;
   onSelectSet: (set: SetSearchItem) => void;
   onSetSearchQueryChange: (query: string) => void;
+  packError: PackError | null;
   playoffFormat: string;
+  season: SeasonDetail;
   setSearchQuery: string;
   setSearchResults: SetSearchResponse | null;
 }) {
@@ -910,6 +942,17 @@ function SeasonSettingsFields({
   ) {
     onChange({ ...form, [field]: value });
   }
+
+  const initialPackHelp = season.initialPackCountLocked
+    ? "Pre-Week 1 has closed."
+    : season.minInitialPackCount > 0
+      ? `Lowest allowed now: ${season.minInitialPackCount}.`
+      : "";
+  const seasonPackHelp = `Include 1 pack per bye week.${
+    season.minSeasonPackCount > 0 ? ` Lowest allowed now: ${season.minSeasonPackCount}.` : ""
+  }`;
+  const initialPackError = packError?.field === "initialPackCount" ? packError.message : null;
+  const seasonPackError = packError?.field === "seasonPackCount" ? packError.message : null;
 
   return (
     <>
@@ -1048,20 +1091,40 @@ function SeasonSettingsFields({
             Initial pack count
           </label>
           <input
+            aria-describedby={
+              [initialPackHelp && "initial-pack-count-help", initialPackError && "initial-pack-count-error"]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
+            aria-invalid={initialPackError ? true : undefined}
             className="input"
             id="initial-pack-count"
             min={0}
             onChange={(event) => update("initialPackCount", event.target.value)}
+            readOnly={season.initialPackCountLocked}
             type="number"
             value={form.initialPackCount}
           />
+          {initialPackHelp ? (
+            <p className="help" id="initial-pack-count-help">
+              {initialPackHelp}
+            </p>
+          ) : null}
+          {initialPackError ? (
+            <p className="help is-danger" id="initial-pack-count-error">
+              {initialPackError}
+            </p>
+          ) : null}
         </div>
         <div className="column">
           <label className="label" htmlFor="season-pack-count">
             Season packs
           </label>
           <input
-            aria-describedby="season-pack-count-help"
+            aria-describedby={
+              seasonPackError ? "season-pack-count-help season-pack-count-error" : "season-pack-count-help"
+            }
+            aria-invalid={seasonPackError ? true : undefined}
             className="input"
             id="season-pack-count"
             min={0}
@@ -1070,8 +1133,13 @@ function SeasonSettingsFields({
             value={form.seasonPackCount}
           />
           <p className="help" id="season-pack-count-help">
-            Include 1 pack per bye week.
+            {seasonPackHelp}
           </p>
+          {seasonPackError ? (
+            <p className="help is-danger" id="season-pack-count-error">
+              {seasonPackError}
+            </p>
+          ) : null}
         </div>
         <div className="column">
           <label className="label" htmlFor="max-copies-per-card">

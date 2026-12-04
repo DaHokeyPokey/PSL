@@ -160,6 +160,9 @@ def test_season_create_returns_participant_detail_and_safe_fields(
             "rules_text": None,
             "rules_updated_at": None,
             "rules_updated_by_name": None,
+            "min_season_pack_count": 0,
+            "min_initial_pack_count": 0,
+            "initial_pack_count_locked": False,
         }
     }
     assert "token" not in response.text

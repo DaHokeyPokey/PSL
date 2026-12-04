@@ -37,6 +37,7 @@ from app.modules.seasons.services import (
     SeasonLifecycleState,
 )
 from tests.support.season_api_fixtures import (
+    LARGEST_PACK_TOTAL_SQL,
     FakeDb,
     FakeExecuteResult,
     FakeSeasonSession,
@@ -1210,7 +1211,9 @@ def test_commissioner_dashboard_auto_publishes_current_draft_schedule(
         async def execute(self, statement: object) -> FakeExecuteResult:
             self.executed_statements.append(statement)
             statement_text = str(statement)
-            # First: the pool counts' season set filter reads seasons too.
+            # First: the largest pack total and the pool counts read pool rows and seasons too.
+            if statement_text.startswith(LARGEST_PACK_TOTAL_SQL):
+                return FakeExecuteResult([0])
             if "FROM season_card_pool_entries" in statement_text:
                 return FakeExecuteResult([(commissioner.id, 52), (member.id, 48)])
             if "FROM seasons" in statement_text:

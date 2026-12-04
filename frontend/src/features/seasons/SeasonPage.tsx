@@ -704,9 +704,12 @@ function WeeklyMatchRow({
   standings: StandingRow[];
 }) {
   const label = matchupLabel(match, matchNumber);
-  const canOpenMatchDetails = Boolean(
-    currentUserId && !match.isBye && (match.playerOne?.id === currentUserId || match.playerTwo?.id === currentUserId)
+  const isOwnMatch = Boolean(
+    currentUserId && (match.playerOne?.id === currentUserId || match.playerTwo?.id === currentUserId)
   );
+  // Any member may open a final result: its decks show once confirmed (#494).
+  const hasFinalResult = ["confirmed", "forfeit", "cancelled"].includes(match.resultSummary?.status ?? "");
+  const canOpenMatchDetails = !match.isBye && (isOwnMatch || hasFinalResult);
   const matchTimeLabel = displayMatchTime(match);
 
   return (

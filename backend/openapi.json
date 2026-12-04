@@ -7007,6 +7007,10 @@
             "title": "Initial Pack Count",
             "type": "integer"
           },
+          "initial_pack_count_locked": {
+            "title": "Initial Pack Count Locked",
+            "type": "boolean"
+          },
           "lifecycle_phase": {
             "title": "Lifecycle Phase",
             "type": "string"
@@ -7021,6 +7025,14 @@
               }
             ],
             "title": "Max Copies Per Card"
+          },
+          "min_initial_pack_count": {
+            "title": "Min Initial Pack Count",
+            "type": "integer"
+          },
+          "min_season_pack_count": {
+            "title": "Min Season Pack Count",
+            "type": "integer"
           },
           "name": {
             "title": "Name",
@@ -7234,7 +7246,10 @@
           "included_basic_land_fallback_set",
           "rules_text",
           "rules_updated_at",
-          "rules_updated_by_name"
+          "rules_updated_by_name",
+          "min_season_pack_count",
+          "min_initial_pack_count",
+          "initial_pack_count_locked"
         ],
         "title": "SeasonDetailResponse",
         "type": "object"

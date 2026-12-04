@@ -39,6 +39,7 @@ from app.modules.seasons.models import (
     WeekDay,
 )
 from app.modules.users.models import User
+from app.modules.vault.models import SeasonCardPoolEntry, SeasonCardPoolWeeklyIntakeEntry
 
 INVITE_TOKEN_TTL = timedelta(days=7)
 
@@ -55,6 +56,8 @@ MAX_PLAYOFF_PLAYERS = 17
 # INTEGER column or a timedelta. A Weekly Add allowance is pack count x 14, so the pack
 # cap also keeps it below the Vault quantity limit.
 MAX_PACK_COUNT = 100
+# A pack's cards: allowances and the season cap count in packs of this size.
+PACK_SIZE = 14
 # A week or round number.
 MAX_WEEK_NUMBER = 1_000
 
@@ -141,6 +144,10 @@ class SeasonDetailResult:
     additional_selected_sets: tuple[ScryfallSet, ...] = ()
     included_basic_land_fallback_set: ScryfallSet | None = None
     rules: SeasonRulesState | None = None
+    # The lowest pack counts the saved pools allow now, and whether Pre-Week 1 has closed (#459).
+    min_season_pack_count: int = 0
+    min_initial_pack_count: int = 0
+    initial_pack_count_locked: bool = False
 
 @dataclass(frozen=True)
 class CreatedSeasonResult:
@@ -1080,6 +1087,13 @@ async def _build_detail_result(
         ),
         None,
     )
+    included_basic_land_fallback_set = await _load_included_basic_land_fallback_set(
+        db,
+        selected_set=selected_set,
+        additional_selected_sets=additional_selected_sets,
+    )
+    rules = await _load_current_rules(db, season_id=season.id)
+    largest_pool, largest_pre_week_one = await _load_largest_pack_totals(db, season_id=season.id)
     return SeasonDetailResult(
         season=season,
         selected_set=selected_set,
@@ -1093,12 +1107,53 @@ async def _build_detail_result(
             invite.invitee_user_id == actor_user_id for invite in pending_invites
         ),
         lifecycle=_lifecycle_state(season),
-        included_basic_land_fallback_set=await _load_included_basic_land_fallback_set(
-            db,
-            selected_set=selected_set,
-            additional_selected_sets=additional_selected_sets,
-        ),
-        rules=await _load_current_rules(db, season_id=season.id),
+        included_basic_land_fallback_set=included_basic_land_fallback_set,
+        rules=rules,
+        min_season_pack_count=_pack_count_floor(largest_pool, season.season_pack_count),
+        min_initial_pack_count=_pack_count_floor(largest_pre_week_one, season.initial_pack_count),
+        initial_pack_count_locked=_initial_pack_count_locked(season, _business_today()),
+    )
+
+
+async def _load_largest_pack_totals(
+    db: SeasonDbSession, *, season_id: uuid.UUID
+) -> tuple[int, int]:
+    """The most cards any one player holds in the season pool, and has added in Pre-Week 1."""
+    pool_totals = (
+        select(func.sum(SeasonCardPoolEntry.quantity).label("cards"))
+        .where(SeasonCardPoolEntry.season_id == season_id)
+        .group_by(SeasonCardPoolEntry.user_id)
+        .subquery()
+    )
+    pre_week_one_totals = (
+        select(func.sum(SeasonCardPoolWeeklyIntakeEntry.quantity_delta).label("cards"))
+        .where(
+            SeasonCardPoolWeeklyIntakeEntry.season_id == season_id,
+            SeasonCardPoolWeeklyIntakeEntry.week_number == 1,
+            SeasonCardPoolWeeklyIntakeEntry.entry_type == "player_add",
+        )
+        .group_by(SeasonCardPoolWeeklyIntakeEntry.user_id)
+        .subquery()
+    )
+    largest_pool = (await db.execute(select(func.max(pool_totals.c.cards)))).scalars().first()
+    largest_pre_week_one = (
+        (await db.execute(select(func.max(pre_week_one_totals.c.cards)))).scalars().first()
+    )
+    return int(largest_pool or 0), int(largest_pre_week_one or 0)
+
+
+def _pack_count_floor(cards: int, pack_count: int) -> int:
+    """The fewest packs that still hold `cards`; never above the count the season has now."""
+    return min(pack_count, -(-cards // PACK_SIZE))
+
+
+def _initial_pack_count_locked(season: Season, today: date) -> bool:
+    """Pre-Week 1 closes when round 1 ends; catch-up keeps it open (#459)."""
+    return (
+        season.status is not SeasonStatus.DRAFT
+        and not season.in_catch_up
+        and season.season_start_date is not None
+        and today >= season.season_start_date + timedelta(weeks=1)
     )
 
 
@@ -1284,12 +1339,12 @@ def _validate_settings_mutability(
     include_commissioner_as_member: bool,
     initial_pack_count: int,
     season_pack_count: int,
-    secondary_season_pack_count: int,
     season_end_date: date | None,
     playoff_start_date: date | None,
     playoff_end_date: date | None,
     playoff_slots: int,
-    weekly_add_saved: bool = False,
+    largest_pool_cards: int,
+    largest_pre_week_one_cards: int,
 ) -> None:
     if season.status is SeasonStatus.ARCHIVED:
         raise SeasonValidationError(
@@ -1316,14 +1371,12 @@ def _validate_settings_mutability(
             code="additional_selected_sets_locked",
             message="Additional sets cannot be changed after publish.",
         )
-    # Catch-up lifts the date locks; pack settings then hold only until a Weekly Add is saved,
-    # so no one ends up over their allowance.
+    # Catch-up lifts the date locks.
     started = (
         season.season_start_date is not None
         and today > season.season_start_date
         and not season.in_catch_up
     )
-    packs_locked = weekly_add_saved if season.in_catch_up else started
     if started and season_start_date != season.season_start_date:
         raise SeasonValidationError(
             code="season_start_date_locked",
@@ -1342,17 +1395,33 @@ def _validate_settings_mutability(
                 "has passed."
             ),
         )
-    if packs_locked and (
-        initial_pack_count != season.initial_pack_count
-        or season_pack_count != season.season_pack_count
-        or secondary_season_pack_count != season.secondary_season_pack_count
+    # Pack totals change until archived (#459), but never below what a player already has, so no
+    # one ends up over their allowance.
+    lowest_season_pack_count = _pack_count_floor(largest_pool_cards, season.season_pack_count)
+    if season_pack_count < lowest_season_pack_count:
+        raise SeasonValidationError(
+            code="season_pack_count_below_pool",
+            message=(
+                f"Season packs can't go below {lowest_season_pack_count}: a player already has "
+                f"{lowest_season_pack_count} packs' worth of cards."
+            ),
+        )
+    if initial_pack_count != season.initial_pack_count and _initial_pack_count_locked(
+        season, today
     ):
         raise SeasonValidationError(
-            code="pack_settings_locked",
+            code="initial_pack_count_locked",
+            message="Initial packs cannot be changed after Pre-Week 1 closes.",
+        )
+    lowest_initial_pack_count = _pack_count_floor(
+        largest_pre_week_one_cards, season.initial_pack_count
+    )
+    if initial_pack_count < lowest_initial_pack_count:
+        raise SeasonValidationError(
+            code="initial_pack_count_below_saved",
             message=(
-                "Pack settings cannot be changed once a player has saved a Weekly Add."
-                if season.in_catch_up
-                else "Pack settings cannot be changed after the season start date has passed."
+                f"Initial packs can't go below {lowest_initial_pack_count}: a player already "
+                f"saved {lowest_initial_pack_count} packs' worth of cards in Pre-Week 1."
             ),
         )
     if (
