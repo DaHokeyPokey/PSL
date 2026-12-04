@@ -30,6 +30,7 @@ import {
   holdSave,
   normalizedAppStyles,
   ownershipCheckBody,
+  ownershipCheckDraft,
   ownershipCheckGroup,
   paneContent,
   submitPaneSearch
@@ -1901,6 +1902,52 @@ describe("Vault and season persistence", () => {
     expect(screen.getByRole("region", { name: "Decks" })).toBe(decksPanel);
   });
 
+  it("rechecks season ownership after a pool change when the pool list is unavailable", async () => {
+    const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    let isBoltOwned = false;
+    const checks: Array<Map<string, number>> = [];
+    const { dialog, user } = await openWeeklyAddVault({
+      deck: { copies: 1 },
+      ownershipCheck: (init) => {
+        checks.push(ownershipCheckDraft(init));
+        return jsonResponse(
+          ownershipCheckBody([
+            ownershipCheckGroup(boltCard.id, boltCard.name, { total: 1, uncovered: isBoltOwned ? 0 : 1 })
+          ])
+        );
+      },
+      // The Season Pool list fails to load; the server's ownership check still answers.
+      pool: {
+        quantity: 0,
+        hold: async () => jsonResponse({ error: { code: "server_error", message: "Pool unavailable." } }, { status: 500 })
+      },
+      putResponse: () => {
+        isBoltOwned = true;
+        return jsonResponse(
+          weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 1 }], {
+            ...EMPTY_WEEK_ALLOWANCE,
+            submitted_cards: 1,
+            remaining_cards: 5
+          })
+        );
+      },
+      submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
+    });
+    expect(await screen.findByText("Ownership warning")).toBeTruthy();
+    const checksBeforeSave = checks.length;
+
+    // The save changes the pool but not the draft, and moves no deck copies.
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    expect(await screen.findByText(/^Weekly Add saved/)).toBeTruthy();
+
+    await waitFor(() => {
+      expect(screen.queryByText("Ownership warning")).toBeNull();
+    });
+    expect(checks.length).toBeGreaterThan(checksBeforeSave);
+    expect(checks.at(-1)).toEqual(checks[0]);
+  });
+
   it.each([
     {
       change: "lowers",
@@ -3383,6 +3430,7 @@ async function openWeeklyAddVault({
   additionalSets = [],
   deck,
   importPreview,
+  ownershipCheck,
   pool,
   putResponse,
   submission,
@@ -3392,6 +3440,8 @@ async function openWeeklyAddVault({
   // With pool: serves season deck "Deck X" holding this many Lightning Bolts and opens it in the Decks pane.
   deck?: SeasonDeckFixture;
   importPreview?: () => Response;
+  // Answers the deck builder's ownership checks (#495); without it every check answers no warnings.
+  ownershipCheck?: (init?: RequestInit) => Response;
   // Serves this many Lightning Bolts as the Season Pool and opens it beside Decks behind Weekly Add.
   pool?: SeasonPoolFixture;
   putResponse?: (body: WeeklyPutBody) => Response | Promise<Response>;
@@ -3404,6 +3454,9 @@ async function openWeeklyAddVault({
     const url = requestUrl(input);
     if (url.pathname.endsWith("/imports/preview") && importPreview) {
       return importPreview();
+    }
+    if (url.pathname.endsWith("/seasons/season-1/decks/ownership-check") && ownershipCheck) {
+      return ownershipCheck(init);
     }
     if (pool && url.pathname.endsWith("/seasons/season-1/card-pools/user-1")) {
       const response = jsonResponse(seasonPoolEnvelope(pool.quantity));

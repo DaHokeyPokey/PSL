@@ -23,6 +23,8 @@ interface UseDeckOwnershipCheckOptions {
   deckId: string | null;
   /** Changes when the saved Vault or Season Pool changes, so the server's answer may too. */
   ownershipSource: unknown;
+  /** Goes up when the pool changed on the server, even if its list here could not load. */
+  reloadKey: number;
   /** The season of a season deck; null checks a profile deck. */
   seasonId: string | null;
 }
@@ -36,6 +38,7 @@ export function useDeckOwnershipCheck({
   cards,
   deckId,
   ownershipSource,
+  reloadKey,
   seasonId
 }: UseDeckOwnershipCheckOptions): { answer: DeckOwnershipCheck | null; status: DeckOwnershipCheckStatus } {
   const [check, setCheck] = useState<OwnershipCheckState>({ answer: null, deckId: null, status: null });
@@ -70,7 +73,7 @@ export function useDeckOwnershipCheck({
       );
     }, OWNERSHIP_CHECK_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [deckId, draftKey, ownershipSource, seasonId]);
+  }, [deckId, draftKey, ownershipSource, reloadKey, seasonId]);
 
   return check.deckId === deckId ? check : { answer: null, status: deckId === null ? null : "checking" };
 }

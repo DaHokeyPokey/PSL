@@ -310,6 +310,7 @@ export function VaultDeckBuilderPage({
     cards: activeDeck?.isLoaded && (!isSeasonWorkspace || seasonId) ? activeDeckDraftCards : null,
     deckId: activeDeck?.deckId ?? null,
     ownershipSource: savedOwnedCards,
+    reloadKey: poolReloadKey,
     seasonId: isSeasonWorkspace ? (seasonId ?? null) : null
   });
   const activeDeckSummary = activeDeck
