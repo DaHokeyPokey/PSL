@@ -38,7 +38,11 @@ from app.modules.seasons.models import (
     SeasonScheduleStatus,
     SeasonStatus,
 )
-from app.modules.seasons.results import MatchResultScore, submit_match_result
+from app.modules.seasons.results import (
+    MatchResultScore,
+    get_match_result_context,
+    submit_match_result,
+)
 from app.modules.users.models import User, UserStatus
 from tests.support.season_api_fixtures import (
     SQLITE_CANCEL_MODELS,
@@ -365,6 +369,34 @@ def test_both_players_submit_the_same_score_and_it_confirms_with_deck_snapshots(
             )
         ).all()
         assert [(card.card_name, card.set_code) for card in snapshot] == [("Lightning Bolt", "clu")]
+
+
+def test_the_confirmed_match_shows_both_decks_with_their_current_names_and_printings(
+    db: Session,
+) -> None:
+    world = _regular_week(db)
+    both = world.match["both"]
+    _report_week_two(db, world)
+
+    # The real outer-join query behind the match page's deck pop-up (#468).
+    context = asyncio.run(
+        get_match_result_context(
+            SyncBackedSession(db),
+            season_id=world.season.id,
+            match_id=both.id,
+            actor_user_id=both.player_one_user_id,
+            actor_global_roles=(),
+        )
+    )
+
+    assert len(context.visible_submissions) == 2
+    for submission in context.visible_submissions:
+        assert context.current_deck_names[submission.id] == f"Deck {submission.user_id.int}"
+        cards = context.submitted_deck_cards[submission.id]
+        assert [(card.snapshot.card_name, card.printing.card.name) for card in cards] == [
+            ("Lightning Bolt", "Lightning Bolt")
+        ]
+        assert [card.printing.set_record.code for card in cards] == ["clu"]
 
 
 def test_an_excluded_testers_match_stays_open_with_only_the_side_they_reported(

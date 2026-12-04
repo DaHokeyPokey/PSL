@@ -3,12 +3,15 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import UTC, date, datetime
-from types import SimpleNamespace
+from decimal import Decimal
+from unittest.mock import ANY
 
 import pytest
 
 from app.modules.audit.models import AuditLog
 from app.modules.auth.models import GlobalRole
+from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.cards.services import CardSearchResult
 from app.modules.decks.models import SeasonDeck
 from app.modules.seasons import playoffs as playoff_services
 from app.modules.seasons.models import (
@@ -32,6 +35,7 @@ from app.modules.seasons.models import (
 )
 from app.modules.seasons.results import (
     MatchResultScore,
+    SubmittedDeckCardResult,
     forfeit_match,
     get_match_result_context,
     resolve_match_result,
@@ -179,6 +183,64 @@ def _submission(
     )
 
 
+def _printing(
+    name: str = "Lightning Bolt", collector_number: str = "141"
+) -> tuple[CardPrinting, ScryfallSet]:
+    card_set = ScryfallSet(
+        id=uuid.uuid4(),
+        scryfall_id=uuid.uuid4(),
+        code="clu",
+        name="Ravnica: Clue Edition",
+        set_type="draft_innovation",
+        released_at=date(2024, 2, 23),
+        icon_svg_uri="https://svgs.scryfall.io/sets/clu.svg",
+        group_code=None,
+        group_name=None,
+    )
+    card = CardPrinting(
+        id=uuid.uuid4(),
+        scryfall_id=uuid.uuid4(),
+        set_id=card_set.id,
+        name=name,
+        search_name=name.lower(),
+        collector_number=collector_number,
+        rarity="uncommon",
+        mana_cost="{R}",
+        cmc=Decimal("1"),
+        type_line="Instant",
+        oracle_text=f"{name} deals 3 damage to any target.",
+        power=None,
+        toughness=None,
+        colors=["R"],
+        color_identity=["R"],
+        keywords=[],
+        layout="normal",
+        image_uris={"small": "https://cards.scryfall.io/small/front/bolt.jpg"},
+        finishes=["nonfoil", "foil"],
+    )
+    return card, card_set
+
+
+# A row as the submitted deck query returns it: the submission, its deck's current name (None once
+# the deck is gone), and one snapshot card with its printing and set.
+def _deck_card_row(
+    submission_id: uuid.UUID,
+    deck_name: str | None,
+    name: str = "Lightning Bolt",
+    collector_number: str = "141",
+) -> tuple[uuid.UUID, str | None, SeasonResultSubmissionDeckCard, CardPrinting, ScryfallSet]:
+    card, card_set = _printing(name, collector_number)
+    snapshot = SeasonResultSubmissionDeckCard(
+        id=uuid.uuid4(),
+        submission_id=submission_id,
+        card_printing_id=card.id,
+        card_name=name,
+        set_code=card_set.code,
+        collector_number=collector_number,
+    )
+    return submission_id, deck_name, snapshot, card, card_set
+
+
 def test_first_result_submission_stays_private_and_does_not_complete_match() -> None:
     actor = _user(username="player-one")
     opponent = _user(username="player-two")
@@ -263,7 +325,8 @@ def test_result_submission_snapshots_selected_season_deck_cards(in_catch_up: boo
         name="Week One Tempo",
         sort_order=0,
     )
-    card_printing_id = uuid.uuid4()
+    card, card_set = _printing()
+    card_printing_id = card.id
     db = FakeResultsSession(
         execute_results=[
             [season],
@@ -274,14 +337,7 @@ def test_result_submission_snapshots_selected_season_deck_cards(in_catch_up: boo
             [],
             [],
             [deck],
-            [
-                SimpleNamespace(
-                    card_printing_id=card_printing_id,
-                    card_name="Lightning Bolt",
-                    set_code="clu",
-                    collector_number="141",
-                )
-            ],
+            [(card, card_set)],
         ]
     )
 
@@ -313,7 +369,13 @@ def test_result_submission_snapshots_selected_season_deck_cards(in_catch_up: boo
     assert snapshot.card_name == "Lightning Bolt"
     assert snapshot.set_code == "clu"
     assert snapshot.collector_number == "141"
-    assert result.submitted_deck_cards[submission.id] == (snapshot,)
+    assert result.submitted_deck_cards[submission.id] == (
+        SubmittedDeckCardResult(
+            snapshot=snapshot, printing=CardSearchResult(card=card, set_record=card_set)
+        ),
+    )
+    response = MatchResultResponse.from_context(result).model_dump(mode="json")
+    assert response["submissions"][0]["submitted_deck"]["current_deck_name"] == "Week One Tempo"
 
 
 @pytest.mark.parametrize(
@@ -381,13 +443,7 @@ def test_match_result_shows_submitted_decks_only_to_allowed_viewers(
         submissions[name] = submission
     # The fake session answers with every snapshot row; the service must keep only the ones it may show.
     deck_cards = [
-        SimpleNamespace(
-            submission_id=submission.id,
-            card_printing_id=uuid.uuid4(),
-            card_name=f"Card of {name}",
-            set_code="clu",
-            collector_number="141",
-        )
+        _deck_card_row(submission.id, f"Deck {name}", f"Card of {name}")
         for name, submission in submissions.items()
     ]
     db = FakeResultsSession(
@@ -422,19 +478,203 @@ def test_match_result_shows_submitted_decks_only_to_allowed_viewers(
         name for name, submission in by_submitter.items() if submission["submitted_deck"] is not None
     } == shown_decks
     for name in shown_decks:
-        card = next(card for card in deck_cards if card.submission_id == submissions[name].id)
+        _, _, snapshot, card, _ = next(row for row in deck_cards if row[0] == submissions[name].id)
         assert by_submitter[name]["submitted_deck"] == {
             "season_deck_id": str(submissions[name].season_deck_id),
             "season_deck_name": f"Deck {name}",
+            "current_deck_name": f"Deck {name}",
             "cards": [
                 {
-                    "card_printing_id": str(card.card_printing_id),
+                    "card_printing_id": str(snapshot.card_printing_id),
                     "card_name": f"Card of {name}",
                     "set_code": "clu",
                     "collector_number": "141",
+                    # test_confirmed_result_deck_cards_include_each_printing_summary checks the summary itself.
+                    "card": ANY,
                 }
             ],
         }
+        assert by_submitter[name]["submitted_deck"]["cards"][0]["card"]["id"] == str(card.id)
+
+
+def test_confirmed_result_deck_cards_include_each_printing_summary() -> None:
+    users = {name: _user(username=name) for name in ("one", "two", "member")}
+    season = _season(users["one"].id)
+    schedule = _published_schedule(season.id)
+    participants = {
+        name: _participant(season_id=season.id, user_id=user.id) for name, user in users.items()
+    }
+    match = _match(
+        season=season,
+        schedule=schedule,
+        player_one=participants["one"],
+        player_two=participants["two"],
+    )
+    result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        match_id=match.id,
+        status=SeasonMatchResultStatus.CONFIRMED,
+        attempt_number=1,
+    )
+    submission = _submission(
+        season=season,
+        schedule=schedule,
+        match=match,
+        user_id=users["one"].id,
+        winner_user_id=users["one"].id,
+        player_one_game_wins=2,
+        player_two_game_wins=1,
+    )
+    submission.season_deck_id = uuid.uuid4()
+    submission.season_deck_name = "Burn"
+    row = _deck_card_row(submission.id, "Burn")
+    _, _, _, card, card_set = row
+    db = FakeResultsSession(
+        execute_results=[
+            [season],
+            [match],
+            [schedule],
+            [participants["member"]],
+            [result],
+            [submission],
+            [row],
+        ]
+    )
+
+    context = asyncio.run(
+        get_match_result_context(
+            db,
+            season_id=season.id,
+            match_id=match.id,
+            actor_user_id=users["member"].id,
+            actor_global_roles=(),
+        )
+    )
+    response = MatchResultResponse.from_context(context).model_dump(mode="json")
+
+    # The deck pop-up needs no card search: each snapshot card carries its printing's summary (#468).
+    assert response["submissions"][0]["submitted_deck"]["cards"] == [
+        {
+            "card_printing_id": str(card.id),
+            "card_name": "Lightning Bolt",
+            "set_code": "clu",
+            "collector_number": "141",
+            "card": {
+                "id": str(card.id),
+                "name": "Lightning Bolt",
+                "set": {
+                    "id": str(card_set.id),
+                    "code": "clu",
+                    "name": "Ravnica: Clue Edition",
+                    "released_at": "2024-02-23",
+                    "icon_svg_uri": "https://svgs.scryfall.io/sets/clu.svg",
+                    "group_code": None,
+                    "group_name": None,
+                },
+                "collector_number": "141",
+                "rarity": "uncommon",
+                "mana_cost": "{R}",
+                "cmc": "1",
+                "type_line": "Instant",
+                "oracle_text": "Lightning Bolt deals 3 damage to any target.",
+                "power": None,
+                "toughness": None,
+                "colors": ["R"],
+                "color_identity": ["R"],
+                "keywords": [],
+                "layout": "normal",
+                "image_uris": {"small": "https://cards.scryfall.io/small/front/bolt.jpg"},
+                "finishes": ["nonfoil", "foil"],
+            },
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("stored_deck_name", "has_cards", "current_deck_name"),
+    [
+        # Renames come with #466; the stored name stands in for one. The page compares the two names.
+        ("Big Burn", True, "Big Burn"),
+        ("Burn", True, "Burn"),
+        # A deck submitted with no cards still names its deck.
+        ("Big Burn", False, "Big Burn"),
+        # The deck is gone: the outer join finds no deck.
+        (None, True, None),
+    ],
+)
+def test_submitted_deck_carries_the_deck_current_name(
+    stored_deck_name: str | None, has_cards: bool, current_deck_name: str | None
+) -> None:
+    users = {name: _user(username=name) for name in ("one", "two", "member")}
+    season = _season(users["one"].id)
+    schedule = _published_schedule(season.id)
+    participants = {
+        name: _participant(season_id=season.id, user_id=user.id) for name, user in users.items()
+    }
+    match = _match(
+        season=season,
+        schedule=schedule,
+        player_one=participants["one"],
+        player_two=participants["two"],
+    )
+    result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        match_id=match.id,
+        status=SeasonMatchResultStatus.CONFIRMED,
+        attempt_number=1,
+    )
+    with_deck, without_deck = (
+        _submission(
+            season=season,
+            schedule=schedule,
+            match=match,
+            user_id=users[name].id,
+            winner_user_id=users["one"].id,
+            player_one_game_wins=2,
+            player_two_game_wins=1,
+        )
+        for name in ("one", "two")
+    )
+    with_deck.season_deck_id = uuid.uuid4()
+    with_deck.season_deck_name = "Burn"
+    row = _deck_card_row(with_deck.id, stored_deck_name)
+    # The outer join answers a deck with no cards with one row and no snapshot card.
+    rows = [row if has_cards else (with_deck.id, stored_deck_name, None, None, None)]
+    db = FakeResultsSession(
+        execute_results=[
+            [season],
+            [match],
+            [schedule],
+            [participants["member"]],
+            [result],
+            [with_deck, without_deck],
+            [*rows, (without_deck.id, None, None, None, None)],
+        ]
+    )
+
+    context = asyncio.run(
+        get_match_result_context(
+            db,
+            season_id=season.id,
+            match_id=match.id,
+            actor_user_id=users["member"].id,
+            actor_global_roles=(),
+        )
+    )
+    response = MatchResultResponse.from_context(context).model_dump(mode="json")
+
+    decks = {
+        submission["id"]: submission["submitted_deck"] for submission in response["submissions"]
+    }
+    assert decks[str(with_deck.id)]["season_deck_name"] == "Burn"
+    assert decks[str(with_deck.id)]["current_deck_name"] == current_deck_name
+    assert len(decks[str(with_deck.id)]["cards"]) == (1 if has_cards else 0)
+    # No deck submitted: no deck, so no name either.
+    assert decks[str(without_deck.id)] is None
 
 
 # Catch-up silences only regular-season results; playoff results notify as always.
@@ -745,16 +985,7 @@ def test_conflicting_submission_response_shows_decks_like_the_match_page(
     actor_deck = SeasonDeck(
         id=uuid.uuid4(), season_id=season.id, user_id=actor.id, name="Actor deck", sort_order=0
     )
-    snapshot_row = SimpleNamespace(
-        card_printing_id=uuid.uuid4(), card_name="Shock", set_code="clu", collector_number="9"
-    )
-    opponent_card = SimpleNamespace(
-        submission_id=first_submission.id,
-        card_printing_id=uuid.uuid4(),
-        card_name="Lightning Bolt",
-        set_code="clu",
-        collector_number="141",
-    )
+    opponent_card = _deck_card_row(first_submission.id, "Opponent deck")
     db = FakeResultsSession(
         execute_results=[
             [season],
@@ -765,7 +996,7 @@ def test_conflicting_submission_response_shows_decks_like_the_match_page(
             [],
             [first_submission],
             [actor_deck],
-            [snapshot_row],
+            [_printing("Shock", "9")],
             [opponent_card],
         ]
     )
@@ -795,16 +1026,19 @@ def test_conflicting_submission_response_shows_decks_like_the_match_page(
     }
     assert decks_by_user[str(actor.id)]["season_deck_name"] == "Actor deck"
     assert decks_by_user[str(actor.id)]["cards"][0]["card_name"] == "Shock"
+    assert decks_by_user[str(actor.id)]["cards"][0]["card"]["name"] == "Shock"
     if shows_opponent_deck:
         assert decks_by_user[str(opponent.id)] == {
             "season_deck_id": str(first_submission.season_deck_id),
             "season_deck_name": "Opponent deck",
+            "current_deck_name": "Opponent deck",
             "cards": [
                 {
-                    "card_printing_id": str(opponent_card.card_printing_id),
+                    "card_printing_id": str(opponent_card[3].id),
                     "card_name": "Lightning Bolt",
                     "set_code": "clu",
                     "collector_number": "141",
+                    "card": ANY,
                 }
             ],
         }
@@ -1127,14 +1361,7 @@ def test_commissioner_resolution_returns_both_submitted_decks(
         submission.season_deck_name = f"Deck of {user.username}"
         submissions.append(submission)
     deck_cards = [
-        SimpleNamespace(
-            submission_id=submission.id,
-            card_printing_id=uuid.uuid4(),
-            card_name="Lightning Bolt",
-            set_code="clu",
-            collector_number="141",
-        )
-        for submission in submissions
+        _deck_card_row(submission.id, submission.season_deck_name) for submission in submissions
     ]
     db = FakeResultsSession(
         execute_results=[
@@ -1169,14 +1396,16 @@ def test_commissioner_resolution_returns_both_submitted_decks(
         {
             "season_deck_id": str(submission.season_deck_id),
             "season_deck_name": submission.season_deck_name,
+            "current_deck_name": submission.season_deck_name,
             "cards": [
                 {
-                    "card_printing_id": str(card.card_printing_id),
+                    "card_printing_id": str(snapshot.card_printing_id),
                     "card_name": "Lightning Bolt",
                     "set_code": "clu",
                     "collector_number": "141",
+                    "card": ANY,
                 }
             ],
         }
-        for submission, card in zip(submissions, deck_cards, strict=True)
+        for submission, (_, _, snapshot, _, _) in zip(submissions, deck_cards, strict=True)
     ]

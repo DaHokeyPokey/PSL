@@ -230,12 +230,40 @@ function matchResultEnvelope(status = "pending"): unknown {
               ? {
                   season_deck_id: "deck-1",
                   season_deck_name: "Week One Tempo",
+                  current_deck_name: "Tempo Two",
                   cards: [
                     {
                       card_printing_id: "card-1",
                       card_name: "Lightning Bolt",
                       set_code: "clu",
-                      collector_number: "141"
+                      collector_number: "141",
+                      card: {
+                        id: "card-1",
+                        name: "Lightning Bolt",
+                        set: {
+                          id: "set-clu",
+                          code: "clu",
+                          name: "Ravnica: Clue Edition",
+                          released_at: "2024-02-23",
+                          icon_svg_uri: null,
+                          group_code: null,
+                          group_name: null
+                        },
+                        collector_number: "141",
+                        rarity: "uncommon",
+                        mana_cost: "{R}",
+                        cmc: "1",
+                        type_line: "Instant",
+                        oracle_text: "Lightning Bolt deals 3 damage to any target.",
+                        power: null,
+                        toughness: null,
+                        colors: ["R"],
+                        color_identity: ["R"],
+                        keywords: [],
+                        layout: "normal",
+                        image_uris: { small: "https://cards.scryfall.io/small/front/bolt.jpg" },
+                        finishes: ["nonfoil", "foil"]
+                      }
                     }
                   ]
                 }
@@ -1210,9 +1238,24 @@ describe("season API", () => {
       userId: "user-1"
     });
     expect(submitted.status).toBe("pending");
+    expect(resolved.submissions[0].submittedDeck).toMatchObject({
+      seasonDeckName: "Week One Tempo",
+      currentDeckName: "Tempo Two"
+    });
     expect(resolved.submissions[0].submittedDeck?.cards[0]).toMatchObject({
       cardName: "Lightning Bolt",
-      setCode: "clu"
+      setCode: "clu",
+      // The printing's summary rides along, so the deck pop-up needs no card search (#468).
+      card: {
+        id: "card-1",
+        cmc: "1",
+        colorIdentity: ["R"],
+        colors: ["R"],
+        finishes: ["nonfoil", "foil"],
+        manaCost: "{R}",
+        set: { code: "clu", name: "Ravnica: Clue Edition" },
+        typeLine: "Instant"
+      }
     });
     expect(cancelled.status).toBe("cancelled");
     expect(standings[0]).toMatchObject({

@@ -4135,29 +4135,21 @@ h3,
   color: var(--psl-text-muted);
 }
 
-.psl-result-deck-cards {
-  display: grid;
-  gap: 0.15rem;
-  margin: 0.25rem 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-/* A played card opens its pop-up (#452): like a player's name button, it looks like text until hover or focus. */
-.psl-result-deck-card-button {
+/* A played deck's name is a link-styled button that opens its deck pop-up (#468). */
+.psl-result-deck-link {
   padding: 0;
   border: 0;
   background: transparent;
-  color: inherit;
+  color: var(--psl-blue);
   cursor: pointer;
   font: inherit;
   text-align: inherit;
+  text-decoration: underline;
 }
 
-.psl-result-deck-card-button:hover,
-.psl-result-deck-card-button:focus-visible {
-  color: var(--psl-blue);
-  text-decoration: underline;
+.psl-result-deck-link:hover,
+.psl-result-deck-link:focus-visible {
+  text-decoration-thickness: 2px;
 }
 
 .psl-result-manager {
@@ -4506,7 +4498,7 @@ h3,
   text-decoration: underline;
 }
 
-/* The pool pop-up holds the Vault filter bar and a card grid, like the Weekly Add dialog. */
+/* The pool pop-up and the match page's deck pop-up hold the Vault filter bar and a card grid, like the Weekly Add dialog. */
 .psl-season-player-pool-modal {
   /* Like .psl-card-modal: the corner Close button sits partly outside; the body still scrolls. */
   position: relative;
