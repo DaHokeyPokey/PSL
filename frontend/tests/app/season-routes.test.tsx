@@ -3903,6 +3903,153 @@ describe("season page player card pool pop-up", () => {
   });
 });
 
+describe("season page weekly board match details", () => {
+  // The signed-in viewer is Planeswalker (user-1).
+  const userIds: Record<string, string> = { Planeswalker: "user-1", Member: "user-2" };
+
+  function boardPlayer(name: string) {
+    return { id: userIds[name] ?? `user-${name.toLowerCase()}`, username: name.toLowerCase(), display_name: name };
+  }
+
+  function boardMatch(
+    id: string,
+    week: 1 | 2,
+    [playerOne, playerTwo]: [string, string],
+    matchStatus: "cancelled" | "completed" | "forfeit" | "scheduled",
+    summaryStatus: "cancelled" | "confirmed" | "dispute" | "forfeit" | "tbd"
+  ): Record<string, unknown> {
+    const hasWinner = summaryStatus === "confirmed" || summaryStatus === "forfeit";
+    return {
+      id,
+      round_number: week,
+      round_label: `Week ${week}`,
+      round_start_date: week === 1 ? "2026-06-06" : "2026-06-13",
+      status: matchStatus,
+      is_bye: false,
+      is_main_table: false,
+      player_one: boardPlayer(playerOne),
+      player_two: boardPlayer(playerTwo),
+      bye_player: null,
+      agreed_match_time_at: null,
+      agreed_match_time_set_by_user_id: null,
+      result_summary: {
+        status: summaryStatus,
+        winner_user_id: hasWinner ? boardPlayer(playerOne).id : null,
+        player_one_game_wins: hasWinner ? 2 : null,
+        player_two_game_wins: hasWinner ? (summaryStatus === "forfeit" ? 0 : 1) : null,
+        display_text: "TBD"
+      }
+    };
+  }
+
+  function boardScheduleEnvelope(): unknown {
+    const envelope = scheduleEnvelope() as { schedule: Record<string, unknown> & { rounds: unknown[] } };
+    return {
+      schedule: {
+        ...envelope.schedule,
+        rounds: [
+          ...envelope.schedule.rounds,
+          { id: "round-2", round_number: 2, label: "Week 2", round_start_date: "2026-06-13" }
+        ],
+        matches: [
+          boardMatch("match-own", 1, ["Planeswalker", "Member"], "scheduled", "tbd"),
+          boardMatch("match-confirmed", 1, ["Ana", "Ben"], "completed", "confirmed"),
+          boardMatch("match-forfeit", 1, ["Cal", "Dee"], "forfeit", "forfeit"),
+          boardMatch("match-cancelled", 1, ["Eve", "Fay"], "cancelled", "cancelled"),
+          // A match still to play and one waiting on the second submission both read "tbd".
+          boardMatch("match-pending", 1, ["Gus", "Hal"], "scheduled", "tbd"),
+          boardMatch("match-disputed", 1, ["Ivy", "Jon"], "scheduled", "dispute"),
+          byeMatchFixture("match-bye", boardPlayer("Kim")),
+          boardMatch("match-own-disputed", 2, ["Member", "Planeswalker"], "scheduled", "dispute"),
+          boardMatch("match-week-2-confirmed", 2, ["Cal", "Ana"], "completed", "confirmed"),
+          boardMatch("match-week-2-pending", 2, ["Ben", "Dee"], "scheduled", "tbd"),
+          boardMatch("match-week-2-disputed", 2, ["Eve", "Fay"], "scheduled", "dispute"),
+          {
+            ...byeMatchFixture("match-bye-2", boardPlayer("Gus")),
+            round_number: 2,
+            round_label: "Week 2",
+            round_start_date: "2026-06-13"
+          }
+        ]
+      }
+    };
+  }
+
+  function renderBoard() {
+    const responseFor = (url: string): unknown => {
+      if (url.includes("/card-pool/breakdown")) {
+        return poolBreakdownEnvelope();
+      }
+      if (url.includes("/standings")) {
+        return standingsEnvelope();
+      }
+      if (url.includes("/schedule")) {
+        return boardScheduleEnvelope();
+      }
+      if (url.includes("/playoffs")) {
+        return playoffBracketEnvelope("published");
+      }
+      if (url.endsWith("/seasons/season-1")) {
+        return seasonEnvelope("member", "scheduled");
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    };
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockImplementation((url: string) =>
+        Promise.resolve().then(() => jsonResponse(responseFor(url)))
+      ) as unknown as typeof fetch;
+    renderAt("/seasons/season-1");
+  }
+
+  // matchId null: the row has no Match details link.
+  function expectMatchDetails(board: HTMLElement, pairing: string, matchId: string | null) {
+    const row = within(board).getByRole("article", { name: new RegExp(`: ${pairing}$`) });
+    const link = within(row).queryByRole("link", { name: `Match details for ${pairing}` });
+    if (matchId === null) {
+      expect(link).toBeNull();
+      return;
+    }
+    expect(link?.textContent).toBe("Match details");
+    expect(link?.getAttribute("href")).toBe(`/seasons/season-1/matches/${matchId}`);
+  }
+
+  function expectWeekOneRule(board: HTMLElement) {
+    expectMatchDetails(board, "Planeswalker vs Member", "match-own");
+    expectMatchDetails(board, "Ana vs Ben", "match-confirmed");
+    expectMatchDetails(board, "Cal vs Dee", "match-forfeit");
+    expectMatchDetails(board, "Eve vs Fay", "match-cancelled");
+    expectMatchDetails(board, "Gus vs Hal", null);
+    expectMatchDetails(board, "Ivy vs Jon", null);
+    expect(within(within(board).getByRole("article", { name: "Bye: Kim" })).queryByRole("link")).toBeNull();
+  }
+
+  it("shows Match details on the viewer's own match and on other pairs' confirmed, forfeit and cancelled matches", async () => {
+    renderBoard();
+
+    expectWeekOneRule(await screen.findByLabelText("Week 1 pairings"));
+  });
+
+  it("applies the same rule to every week in the week picker", async () => {
+    const user = userEvent.setup();
+    renderBoard();
+
+    const matchRegion = await screen.findByRole("region", { name: "Weekly Matches" });
+    const weekPicker = within(matchRegion).getByRole("combobox", { name: "Weekly Matches week" });
+
+    await user.selectOptions(weekPicker, "round-2");
+    const weekTwo = within(matchRegion).getByLabelText("Week 2 pairings");
+    expectMatchDetails(weekTwo, "Member vs Planeswalker", "match-own-disputed");
+    expectMatchDetails(weekTwo, "Cal vs Ana", "match-week-2-confirmed");
+    expectMatchDetails(weekTwo, "Ben vs Dee", null);
+    expectMatchDetails(weekTwo, "Eve vs Fay", null);
+    expect(within(within(weekTwo).getByRole("article", { name: "Bye: Gus" })).queryByRole("link")).toBeNull();
+
+    await user.selectOptions(weekPicker, "round-1");
+    expectWeekOneRule(within(matchRegion).getByLabelText("Week 1 pairings"));
+  });
+});
 
 describe("match page decks played", () => {
   afterEach(() => {

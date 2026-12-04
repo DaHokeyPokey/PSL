@@ -385,11 +385,15 @@ def test_result_submission_snapshots_selected_season_deck_cards(in_catch_up: boo
         (SeasonMatchResultStatus.CONFIRMED, "member", {"one", "two"}, {"one", "two"}),
         # Before that, a player sees their own deck, never the opponent's submission (D-115).
         (SeasonMatchResultStatus.PENDING, "one", {"one"}, {"one"}),
+        # A member who isn't playing sees nothing yet (#494).
+        (SeasonMatchResultStatus.PENDING, "member", set(), set()),
         # A dispute shows managers both decks and each player only their own (D-115).
         (SeasonMatchResultStatus.DISPUTED, "commissioner", {"one", "two"}, {"one", "two"}),
         (SeasonMatchResultStatus.DISPUTED, "admin", {"one", "two"}, {"one", "two"}),
         (SeasonMatchResultStatus.DISPUTED, "one", {"one", "two"}, {"one"}),
         (SeasonMatchResultStatus.DISPUTED, "two", {"one", "two"}, {"two"}),
+        # A member who isn't playing sees the disputed scores but no decks (#494).
+        (SeasonMatchResultStatus.DISPUTED, "member", {"one", "two"}, set()),
     ],
 )
 def test_match_result_shows_submitted_decks_only_to_allowed_viewers(
