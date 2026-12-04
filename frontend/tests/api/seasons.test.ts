@@ -451,6 +451,24 @@ function regularSeasonSnapshotEnvelope(): unknown {
           player_two_game_wins: 1,
           resolution_source: "player_agreement"
         }
+      ],
+      participants: [
+        {
+          user_id: "user-1",
+          username: "commish",
+          display_name: "Commissioner",
+          role: "commissioner",
+          status: "active",
+          joined_at: "2026-05-25T12:00:00Z"
+        },
+        {
+          user_id: "user-2",
+          username: "member",
+          display_name: null,
+          role: "member",
+          status: "active",
+          joined_at: "2026-05-25T12:00:00Z"
+        }
       ]
     },
     captured_at: "2026-09-05T12:05:00Z"
@@ -1419,6 +1437,11 @@ describe("season API", () => {
       resultStatus: "confirmed",
       roundLabel: "Week 1"
     });
+    // The snapshot's stored players, so its match lines can show display names (#496).
+    expect(snapshot.participants).toEqual([
+      { id: "user-1", username: "commish", displayName: "Commissioner" },
+      { id: "user-2", username: "member", displayName: null }
+    ]);
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
       "/api/v1/seasons/season-1/playoffs/bracket-1",

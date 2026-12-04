@@ -100,6 +100,73 @@ const schedule = {
   warnings: []
 };
 
+// The frozen regular season: Planeswalker beat Ember Mage 2-1, and Draft Fan had the bye.
+const snapshotPlayers = [walker, ember, draftFan].map((user) => ({
+  user_id: user.id,
+  username: user.username,
+  display_name: user.display_name
+}));
+const snapshotMatch = {
+  round_number: 1,
+  round_label: "Week 1",
+  agreed_match_time_at: null,
+  result_activity_started_at: null,
+  resolution_source: null
+};
+const regularSeasonSnapshot = {
+  captured_at: "2026-09-05T12:05:00Z",
+  regular_season_snapshot: {
+    season: {
+      id: "season-1",
+      name: "Friday Sealed",
+      status: "active",
+      week_start_day: "saturday",
+      business_timezone: "America/New_York"
+    },
+    standings: snapshotPlayers.map((player, index) => ({
+      ...player,
+      rank: index + 1,
+      match_record: "0-0",
+      game_wins: 0,
+      total_points: 0,
+      power_ranking: "-"
+    })),
+    leaderboard: snapshotPlayers.map((player, index) => ({
+      ...player,
+      seed_number: index + 1,
+      match_record: "0-0",
+      total_points: 0,
+      power_ranking: "-"
+    })),
+    matches: [
+      {
+        ...snapshotMatch,
+        id: "match-1",
+        status: "completed",
+        is_bye: false,
+        player_one_user_id: walker.id,
+        player_one_username: walker.username,
+        player_two_user_id: ember.id,
+        player_two_username: ember.username,
+        result_status: "confirmed",
+        winner_user_id: walker.id,
+        winner_username: walker.username,
+        player_one_game_wins: 2,
+        player_two_game_wins: 1
+      },
+      {
+        ...snapshotMatch,
+        id: "match-bye",
+        status: "completed",
+        is_bye: true,
+        bye_user_id: draftFan.id,
+        bye_username: draftFan.username
+      }
+    ],
+    participants: snapshotPlayers
+  }
+};
+
 function routeFetch(phase: "regular_season" | "scheduled") {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const path = new URL(String(input), "http://localhost").pathname;
@@ -156,6 +223,9 @@ function routeFetch(phase: "regular_season" | "scheduled") {
     }
     if (path === "/api/v1/seasons/season-1/card-pool/breakdown") {
       return jsonResponse({ players: [] });
+    }
+    if (path === "/api/v1/seasons/season-1/playoffs/bracket-1/regular-season") {
+      return jsonResponse(regularSeasonSnapshot);
     }
     if (path === "/api/v1/seasons/season-1/playoffs") {
       return jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 });
@@ -225,6 +295,28 @@ describe("Schedule and byes: the same players on every page", () => {
     const dashboardSchedule = await screen.findByLabelText("Current season schedule");
     expect(await within(dashboardSchedule).findByRole("rowheader", { name: "Planeswalker vs Ember Mage" })).toBeTruthy();
     expect(within(dashboardSchedule).getByRole("rowheader", { name: "Draft Fan has a bye" })).toBeTruthy();
+  });
+});
+
+describe("Player names: the same names on every page", () => {
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it("regular-season snapshot seed list, standings and match lines", async () => {
+    routeFetch("regular_season");
+    renderAt("/seasons/season-1/playoffs/bracket-1/regular-season");
+
+    for (const heading of ["Seed preview", "Final standings"]) {
+      const section = (await screen.findByRole("heading", { name: heading })).closest("section") as HTMLElement;
+      for (const name of ["Planeswalker", "Ember Mage", "Draft Fan"]) {
+        expect(within(section).getByText(name)).toBeTruthy();
+      }
+    }
+    const results = screen.getByRole("heading", { name: "Frozen match results" }).closest("section") as HTMLElement;
+    expect(within(results).getByText("Planeswalker defeated Ember Mage 2-1.")).toBeTruthy();
+    expect(within(results).getByText("Draft Fan had a bye.")).toBeTruthy();
   });
 });
 
