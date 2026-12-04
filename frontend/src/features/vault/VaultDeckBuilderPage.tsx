@@ -32,6 +32,7 @@ import {
 import { useVaultCardFilters, type VaultCardFilterState } from "./useVaultCardFilters";
 import type { LibraryDensity, LibraryView } from "./LibraryPrimitives";
 import { useDeckLibraryDensity } from "./useDeckLibraryView";
+import { isLandCard, useHideLands } from "./useHideLands";
 import { createVaultWorkspaceRenderers, vaultModuleLabel, vaultPaneHomeLabel } from "./VaultWorkspacePanels";
 import { ImportWizardDialog } from "./ImportWizardDialog";
 import { VaultCardInspector } from "./VaultCardInspector";
@@ -216,6 +217,9 @@ export function VaultDeckBuilderPage({
   const [ownedCards, setOwnedCards] = useState<OwnedVaultCard[]>([]);
   // Off on every load; unowned printings stay a separate list and never join ownedCards (AID-167).
   const [showUnownedCards, setShowUnownedCards] = useState(false);
+  const [storedHideLands, setStoredHideLands] = useHideLands();
+  // Only the Season Pool hides lands (#469); the profile Vault always shows them.
+  const hideLands = isSeasonWorkspace && storedHideLands;
   const [unownedSetCards, setUnownedSetCards] = useState<{ cards: VaultCardSummary[]; setKey: string } | null>(null);
   const [unownedCardsError, setUnownedCardsError] = useState<string | null>(null);
   const [isLoadingProfileVault, setIsLoadingProfileVault] = useState(false);
@@ -389,7 +393,11 @@ export function VaultDeckBuilderPage({
   );
   const paginatedSearchCards = searchResults?.items ?? [];
   const searchPagination = vaultSearchPagination(searchResults, searchPageSize, searchPage);
-  const sortedVaultCards = orderVaultCards([...filteredOwnedCards, ...filteredUnownedCards], vaultOrder);
+  // After the totals, so hidden lands still count in them.
+  const sortedVaultCards = orderVaultCards(
+    [...filteredOwnedCards, ...filteredUnownedCards].filter((card) => !(hideLands && isLandCard(card.typeLine))),
+    vaultOrder
+  );
   const vaultPaginationState = vaultPagination(sortedVaultCards.length, vaultPageSize, vaultPage);
   const paginatedVaultCards = paginateVaultCards(sortedVaultCards, vaultPaginationState);
   // Selection, select-all, and drags only ever see owned cards.
@@ -1400,6 +1408,13 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     setSubmittedVaultFilters(NO_VAULT_FILTERS);
   }
 
+  // Like a new search: a selected land must not stay selected once hidden.
+  function updateHideLands(next: boolean) {
+    setVaultSelectedCardIds([]);
+    setStoredHideLands(next);
+    setVaultPage(1);
+  }
+
   function resetDeckFilters() {
     setDeckSelectedCardIds([]);
     deckFilters.resetFilters();
@@ -1695,6 +1710,8 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     vaultTotalsText,
     showUnownedCards,
     setShowUnownedCards,
+    hideLands,
+    updateHideLands,
     unownedCardsStatus,
   });
 

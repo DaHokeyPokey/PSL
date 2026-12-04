@@ -3230,6 +3230,54 @@ describe("season details card pools panel", () => {
     expect(within(hunter).queryByText("Included")).toBeNull();
   });
 
+  // #469: the choice is shared with the Season Vault and the season page pop-up, and kept after a reload.
+  it("hides every land with Hide lands, starting from the choice remembered in this browser", async () => {
+    window.localStorage.setItem("psl.seasonPool.hideLands", "true");
+    const user = userEvent.setup();
+    renderDetailsPage((_url, ownerId) => {
+      const envelope = cardPoolEnvelope(ownerId, "Member") as {
+        pool: Record<string, unknown> & { items: Array<Record<string, unknown>> };
+      };
+      const [hunter] = envelope.pool.items;
+      const entry = (name: string, typeLine: string, extra: Record<string, unknown> = {}) => ({
+        ...hunter,
+        card: { ...(hunter.card as Record<string, unknown>), id: `card-${name}`, name, type_line: typeLine },
+        id: `entry-${name}`,
+        ...extra
+      });
+      const items = [
+        hunter,
+        entry("Forest", "Basic Land — Forest"),
+        entry("Plains", "Basic Land — Plains", { included_basic_land: true }),
+        entry("Evolving Wilds", "Land"),
+        entry("Dryad Arbor", "Land Creature — Forest Dryad"),
+        entry("Search for Azcanta", "Legendary Enchantment // Legendary Land")
+      ];
+      return Promise.resolve(jsonResponse({ pool: { ...envelope.pool, items } }));
+    });
+    const panel = await viewPool(user, "user-2");
+    const shownCards = () =>
+      within(panel)
+        .queryAllByRole("heading", { level: 4 })
+        .map((heading) => heading.textContent);
+
+    await within(panel).findByRole("heading", { name: "Helpful Hunter" });
+    const hideLands = within(panel).getByRole("checkbox", { name: "Hide lands" });
+    expect(hideLands).toHaveProperty("checked", true);
+    expect(shownCards()).toEqual(["Helpful Hunter", "Search for Azcanta"]);
+
+    await user.click(hideLands);
+    expect(shownCards()).toEqual([
+      "Helpful Hunter",
+      "Forest",
+      "Plains",
+      "Evolving Wilds",
+      "Dryad Arbor",
+      "Search for Azcanta"
+    ]);
+    expect(window.localStorage.getItem("psl.seasonPool.hideLands")).toBe("false");
+  });
+
   it("loads the newly chosen participant's whole pool when switching owners", async () => {
     const user = userEvent.setup();
     renderDetailsPage();
@@ -3298,7 +3346,15 @@ describe("season details card pools panel", () => {
 });
 
 describe("season page player card pool pop-up", () => {
-  type PoolCard = { finish: string; name: string; quantity: number; rarity: string };
+  type PoolCard = {
+    finish: string;
+    included?: boolean;
+    name: string;
+    quantity: number;
+    rarity: string;
+    set?: Record<string, unknown>;
+    typeLine?: string;
+  };
 
   const memberPool: PoolCard[] = Array.from({ length: 30 }, (_, index) => ({
     finish: index === 0 ? "foil" : "nonfoil",
@@ -3324,10 +3380,13 @@ describe("season page player card pool pop-up", () => {
             collector_number: String(index + 1),
             id: `card-${index + 1}`,
             name: card.name,
-            rarity: card.rarity
+            rarity: card.rarity,
+            ...(card.set ? { set: card.set } : {}),
+            ...(card.typeLine ? { type_line: card.typeLine } : {})
           },
           finish: card.finish,
           id: `entry-${ownerId}-${index + 1}`,
+          ...(card.included ? { included_basic_land: true } : {}),
           quantity: card.quantity
         }))
       }
@@ -3537,9 +3596,11 @@ describe("season page player card pool pop-up", () => {
     expect(within(secondCard).getByText("x2")).toBeTruthy();
     expect(within(secondCard).getByText("Nonfoil")).toBeTruthy();
 
-    // Read-only: no selection, drag, quantity, import or delete controls.
+    // Read-only: no selection, drag, quantity, import or delete controls. The one checkbox is Hide lands (#469).
     const readOnlyChecks = () => {
-      expect(within(dialog).queryByRole("checkbox")).toBeNull();
+      expect(within(dialog).getAllByRole("checkbox")).toEqual([
+        within(dialog).getByRole("checkbox", { name: "Hide lands" })
+      ]);
       expect(
         within(dialog).queryByRole("button", { name: /^(Delete|Bulk Delete|Add one|Remove one|Import|Save|Select)/ })
       ).toBeNull();
@@ -3762,6 +3823,90 @@ describe("season page player card pool pop-up", () => {
 
     // Filtering happens in the browser: no new requests.
     expect(fetchMock.mock.calls.length).toBe(requestsAfterLoad);
+  });
+
+  // #469: a land is any card whose front face is a land; a double-faced card with a land back stays.
+  it("hides every land with Hide lands, together with the other filters, and remembers the choice", async () => {
+    const user = userEvent.setup();
+    const ixalan = { id: "set-2", code: "xln", name: "Ixalan", released_at: "2017-09-29" };
+    const landPool: PoolCard[] = [
+      { finish: "nonfoil", name: "Helpful Hunter", quantity: 2, rarity: "common" },
+      { finish: "nonfoil", name: "Forest", quantity: 2, rarity: "common", typeLine: "Basic Land — Forest" },
+      { finish: "nonfoil", included: true, name: "Plains", quantity: 1, rarity: "common", typeLine: "Basic Land — Plains" },
+      { finish: "nonfoil", name: "Evolving Wilds", quantity: 1, rarity: "common", typeLine: "Land" },
+      {
+        finish: "nonfoil",
+        name: "Dryad Arbor",
+        quantity: 1,
+        rarity: "uncommon",
+        set: ixalan,
+        typeLine: "Land Creature — Forest Dryad"
+      },
+      {
+        finish: "nonfoil",
+        name: "Search for Azcanta",
+        quantity: 1,
+        rarity: "rare",
+        set: ixalan,
+        typeLine: "Legendary Enchantment // Legendary Land"
+      },
+      { finish: "nonfoil", name: "Glacial Fortress", quantity: 1, rarity: "rare", set: ixalan, typeLine: "Land" }
+    ];
+    renderSeasonPage((ownerId) =>
+      ownerId === "user-2"
+        ? Promise.resolve(jsonResponse(playerPoolEnvelope("user-2", "Member", landPool)))
+        : defaultPool(ownerId)
+    );
+    const shownCards = (dialog: HTMLElement) =>
+      within(dialog)
+        .queryAllByRole("article")
+        .map((article) => article.getAttribute("aria-label"))
+        .sort();
+    const searchWith = async (dialog: HTMLElement, choose: () => Promise<void>) => {
+      await user.click(within(dialog).getByRole("button", { name: "Reset" }));
+      await choose();
+      await user.click(within(dialog).getByRole("button", { name: "Search" }));
+    };
+
+    let { dialog } = await openMemberPool(user);
+    expect(await within(dialog).findByText("1-7 out of 7 cards")).toBeTruthy();
+    const hideLands = within(dialog).getByRole("checkbox", { name: "Hide lands" });
+    expect(hideLands).toHaveProperty("checked", false);
+
+    await user.click(hideLands);
+    expect(shownCards(dialog)).toEqual(["Helpful Hunter", "Search for Azcanta"]);
+    expect(within(dialog).getByText("1-2 out of 2 cards (lands hidden)")).toBeTruthy();
+    // The header keeps the pool's full count: every copy but the included Plains.
+    expect(within(dialog).getByText("8 cards")).toBeTruthy();
+    expect(window.localStorage.getItem("psl.seasonPool.hideLands")).toBe("true");
+
+    await searchWith(dialog, async () => {
+      await user.click(within(dialog).getByRole("button", { name: "Rarity" }));
+      await user.click(within(dialog).getByRole("checkbox", { name: "Rare" }));
+    });
+    expect(shownCards(dialog)).toEqual(["Search for Azcanta"]);
+    expect(within(dialog).getByText("1 out of 1 card (lands hidden)")).toBeTruthy();
+
+    await searchWith(dialog, async () => {
+      await user.click(within(dialog).getByRole("button", { name: "Set" }));
+      await user.click(within(dialog).getByRole("checkbox", { name: "Foundations (FDN)" }));
+    });
+    expect(shownCards(dialog)).toEqual(["Helpful Hunter"]);
+
+    // The search matches every land's type line, and the double-faced card's land back.
+    await searchWith(dialog, () => user.type(within(dialog).getByLabelText("Card search"), "land"));
+    expect(shownCards(dialog)).toEqual(["Search for Azcanta"]);
+    // Reset clears the filters, not the remembered Hide lands.
+    expect(within(dialog).getByRole("checkbox", { name: "Hide lands" })).toHaveProperty("checked", true);
+
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    ({ dialog } = await openMemberPool(user));
+    expect(await within(dialog).findByText("1-2 out of 2 cards (lands hidden)")).toBeTruthy();
+    expect(within(dialog).getByRole("checkbox", { name: "Hide lands" })).toHaveProperty("checked", true);
+
+    await user.click(within(dialog).getByRole("checkbox", { name: "Hide lands" }));
+    expect(within(dialog).getByText("1-7 out of 7 cards")).toBeTruthy();
+    expect(window.localStorage.getItem("psl.seasonPool.hideLands")).toBe("false");
   });
 
   it("shows the loading, empty and error states", async () => {

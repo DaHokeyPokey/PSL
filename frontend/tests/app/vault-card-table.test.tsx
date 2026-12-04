@@ -456,6 +456,8 @@ describe("Vault card table sorting, columns, and unowned cards", () => {
     const deckPanel = await createDeckFromHome(user, "Unowned Deck");
     const unownedToggle = within(vaultPanel).getByRole("checkbox", { name: "Show unowned cards" });
     expect(unownedToggle).toHaveProperty("checked", false);
+    // Hide lands is for Season Pool lists only (#469).
+    expect(within(vaultPanel).queryByRole("checkbox", { name: "Hide lands" })).toBeNull();
 
     // With no set chosen, the Vault asks for one instead of loading every card.
     await user.click(unownedToggle);

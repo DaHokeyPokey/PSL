@@ -17,6 +17,7 @@ import {
 } from "../vault/VaultCardPresentation";
 import { VaultCardInspector } from "../vault/VaultCardInspector";
 import { VaultCardResultSurface } from "../vault/VaultCardResultSurface";
+import { isLandCard, useHideLands } from "../vault/useHideLands";
 import { useVaultCardFilters, type VaultCardFilterSnapshot } from "../vault/useVaultCardFilters";
 import {
   VAULT_MANA_FILTERS,
@@ -43,6 +44,7 @@ export function SeasonPlayerPoolModal({
 }) {
   const title = `${playerName}'s card pool`;
   const filters = useVaultCardFilters();
+  const [hideLands, setHideLands] = useHideLands();
   const [submittedFilters, setSubmittedFilters] = useState<VaultCardFilterSnapshot>(NO_FILTERS);
   const [cards, setCards] = useState<OwnedVaultCard[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -93,7 +95,9 @@ export function SeasonPlayerPoolModal({
   // The included basic land copies are not part of the pool's count (#333).
   const copyCount = poolCards.reduce((total, card) => total + (card.isIncluded ? 0 : card.quantity), 0);
   const sortedCards = orderVaultCards(
-    poolCards.filter((card) => cardMatchesVaultFilters(card, submittedFilters)),
+    poolCards.filter(
+      (card) => cardMatchesVaultFilters(card, submittedFilters) && !(hideLands && isLandCard(card.typeLine))
+    ),
     filters.order
   );
   const pagination = vaultPagination(sortedCards.length, filters.pageSize, filters.page);
@@ -172,6 +176,13 @@ export function SeasonPlayerPoolModal({
             <VaultCardFilterBar
               expandedSetGroups={filters.expandedSetGroups}
               filterState={filters.openFilter}
+              hideLandsToggle={{
+                checked: hideLands,
+                onChange: (next) => {
+                  setHideLands(next);
+                  filters.setPage(1);
+                }
+              }}
               manaOptions={VAULT_MANA_FILTERS}
               manaValueOptions={VAULT_MANA_VALUE_OPTIONS}
               onClearManaColors={filters.clearManaColors}
@@ -213,7 +224,7 @@ export function SeasonPlayerPoolModal({
                   pageNavLabel="Card pool pages"
                   pageSelectAriaLabel="Card pool page"
                   pageSize={filters.pageSize}
-                  rangeText={pagination.rangeText}
+                  rangeText={hideLands ? `${pagination.rangeText} (lands hidden)` : pagination.rangeText}
                   totalPages={pagination.totalPages}
                 />
               }

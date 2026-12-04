@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -1208,8 +1208,8 @@ describe("Card pop-up usage", () => {
 
 describe("Season Pool ownership", () => {
 
-  // A Season Pool holding 3 stored Lightning Bolt and the included Plains.
-  function includedPlainsPoolFetch() {
+  // A Season Pool holding 3 stored Lightning Bolt and the included Plains, then one stored copy of each extra card.
+  function includedPlainsPoolFetch(extraCards: { name: string; type_line: string }[] = []) {
     const plains = {
       ...SEASON_BOLT_SUMMARY,
       id: "plains-fdn-272",
@@ -1241,15 +1241,27 @@ describe("Season Pool ownership", () => {
         pool: {
           season_id: "season-1",
           owner: { id: "user-1", username: "planeswalker", display_name: "Planeswalker" },
-          items: [boltEntry, includedPlains],
+          items: [
+            boltEntry,
+            includedPlains,
+            ...extraCards.map((card, index) => ({
+              ...boltEntry,
+              id: `season-entry-extra-${index + 1}`,
+              card: { ...SEASON_BOLT_SUMMARY, ...card, id: `extra-card-${index + 1}`, mana_cost: null, cmc: "0" },
+              quantity: 1
+            }))
+          ],
           pagination: { limit: 100, offset: 0, has_more: false }
         }
       })
     );
   }
 
-  async function openIncludedPlainsPool(user: ReturnType<typeof userEvent.setup>) {
-    globalThis.fetch = includedPlainsPoolFetch() as unknown as typeof fetch;
+  async function openIncludedPlainsPool(
+    user: ReturnType<typeof userEvent.setup>,
+    extraCards: { name: string; type_line: string }[] = []
+  ) {
+    globalThis.fetch = includedPlainsPoolFetch(extraCards) as unknown as typeof fetch;
     renderSeasonVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
     await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
@@ -1324,6 +1336,39 @@ describe("Season Pool ownership", () => {
     expect(within(keptPlains).getByText("Included")).toBeTruthy();
     expect(within(keptPlains).getByRole("checkbox", { name: "Select Plains" })).toHaveProperty("checked", false);
     expect(within(keptPlains).queryByLabelText(/Plains stack/)).toBeNull();
+  });
+
+  // #469: a hidden land leaves the deck builder's source, so it can't be dragged; the deck keeps the lands it plays.
+  it("hides every land from the Season Pool source with Hide lands and keeps the deck's lands and the pool total", async () => {
+    onTestFinished(() => window.localStorage.clear());
+    const user = userEvent.setup();
+    const poolPanel = await openIncludedPlainsPool(user, [
+      { name: "Forest", type_line: "Basic Land — Forest" },
+      { name: "Evolving Wilds", type_line: "Land" },
+      { name: "Dryad Arbor", type_line: "Land Creature — Forest Dryad" },
+      { name: "Search for Azcanta", type_line: "Legendary Enchantment // Legendary Land" }
+    ]);
+    const shownCards = () =>
+      within(poolPanel)
+        .queryAllByRole("article")
+        .map((article) => article.getAttribute("aria-label"))
+        .sort();
+    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+    await addVaultCardToDeck(user, poolPanel, deckPanel, { name: "Plains", query: "Plains" });
+    await user.click(within(poolPanel).getByRole("button", { name: "Reset" }));
+    expect(within(poolPanel).getByText("1-6 out of 6 cards")).toBeTruthy();
+    expect(within(poolPanel).getByText("5 printings · 7 copies")).toBeTruthy();
+
+    await user.click(within(poolPanel).getByRole("checkbox", { name: "Hide lands" }));
+
+    expect(shownCards()).toEqual(["Lightning Bolt", "Search for Azcanta"]);
+    expect(within(poolPanel).getByText("1-2 out of 2 cards (lands hidden)")).toBeTruthy();
+    expect(within(poolPanel).getByText("5 printings · 7 copies")).toBeTruthy();
+    expect(within(deckPanel).getByRole("article", { name: "Plains" })).toBeTruthy();
+    expect(window.localStorage.getItem("psl.seasonPool.hideLands")).toBe("true");
+
+    await searchPaneCards(user, poolPanel, "land");
+    expect(shownCards()).toEqual(["Search for Azcanta"]);
   });
 
   it("stops + at 20 copies of the included Plains, in the grid and the table", async () => {

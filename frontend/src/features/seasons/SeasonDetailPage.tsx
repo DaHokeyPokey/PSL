@@ -37,6 +37,7 @@ import { MemberPlayoffPanel } from "../playoffs/PlayoffViews";
 import { SeasonStandingsPanel } from "../results/ResultsViews";
 import { MemberSchedulePanel } from "../schedule/ScheduleViews";
 import { SelectedSetQuantityControls } from "../vault/CardPoolPanel";
+import { isLandCard, useHideLands } from "../vault/useHideLands";
 import { safeSeasonError } from "./seasonErrors";
 
 type PackField = "initialPackCount" | "seasonPackCount";
@@ -1308,6 +1309,8 @@ function SeasonCardPoolPanel({
 }
 
 function CardPoolResults({ entries, ownerLabel }: { entries: CardPoolEntry[] | null; ownerLabel: string }) {
+  const [hideLands, setHideLands] = useHideLands();
+
   if (entries === null) {
     return <p className="has-text-grey">Select a season participant to view their pool.</p>;
   }
@@ -1324,21 +1327,28 @@ function CardPoolResults({ entries, ownerLabel }: { entries: CardPoolEntry[] | n
   return (
     <div className="psl-card-pool-list">
       <h3 className="title is-6">{ownerLabel} pool</h3>
-      {entries.map((entry) => (
-        <SeasonCardSummary
-          card={entry.card}
-          headingLevel="h4"
-          key={entry.id}
-          tagChildren={
-            <>
-              <span className="tag is-success is-light">
-                {entry.finish} x{entry.quantity}
-              </span>
-              {entry.includedBasicLand ? <span className="tag is-success psl-included-tag">Included</span> : null}
-            </>
-          }
-        />
-      ))}
+      {/* This list has no other filters, so the toggle stands alone (#469). */}
+      <label className="checkbox psl-vault-hide-lands-toggle">
+        <input checked={hideLands} onChange={(event) => setHideLands(event.currentTarget.checked)} type="checkbox" />{" "}
+        Hide lands
+      </label>
+      {entries
+        .filter((entry) => !(hideLands && isLandCard(entry.card.typeLine)))
+        .map((entry) => (
+          <SeasonCardSummary
+            card={entry.card}
+            headingLevel="h4"
+            key={entry.id}
+            tagChildren={
+              <>
+                <span className="tag is-success is-light">
+                  {entry.finish} x{entry.quantity}
+                </span>
+                {entry.includedBasicLand ? <span className="tag is-success psl-included-tag">Included</span> : null}
+              </>
+            }
+          />
+        ))}
     </div>
   );
 }
