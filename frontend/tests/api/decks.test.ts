@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  checkProfileDeckOwnership,
+  checkSeasonDeckOwnership,
   copyProfileDeck,
   copySeasonDeck,
   createProfileDeck,
@@ -651,5 +653,58 @@ describe("deck API", () => {
       "/api/v1/seasons/season-1/decks/season-deck-1",
       expect.objectContaining({ method: "DELETE" })
     );
+  });
+});
+
+describe("deck ownership checks", () => {
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  function checkResponse(): unknown {
+    const detail = (seasonDeckDetailEnvelope() as { deck: Record<string, unknown> }).deck;
+    return {
+      has_ownership_warnings: true,
+      has_copy_limit_warnings: true,
+      groups: detail.groups
+    };
+  }
+
+  it.each([
+    {
+      check: () => checkProfileDeckOwnership([{ cardPrintingId: "card-1", quantity: 3 }]),
+      path: "/api/v1/profile/me/decks/ownership-check"
+    },
+    {
+      check: () => checkSeasonDeckOwnership("season-1", [{ cardPrintingId: "card-1", quantity: 3 }]),
+      path: "/api/v1/seasons/season-1/decks/ownership-check"
+    }
+  ])("posts the draft's printings and copies to $path and reads the server's groups", async ({ check, path }) => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(checkResponse()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const answer = await check();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      path,
+      expect.objectContaining({
+        body: JSON.stringify({ cards: [{ card_printing_id: "card-1", quantity: 3 }] }),
+        method: "POST"
+      })
+    );
+    expect(answer.hasOwnershipWarnings).toBe(true);
+    expect(answer.hasCopyLimitWarnings).toBe(true);
+    expect(answer.groups).toHaveLength(1);
+    expect(answer.groups[0]).toMatchObject({
+      name: "Helpful Hunter",
+      representativeCard: { id: "card-1" },
+      totalQuantity: 3,
+      ownedQuantity: 2,
+      uncoveredQuantity: 1,
+      hasOwnershipWarning: true,
+      allowedQuantity: 1,
+      excessQuantity: 2,
+      hasCopyLimitWarning: true
+    });
   });
 });

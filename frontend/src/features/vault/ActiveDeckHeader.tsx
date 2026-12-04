@@ -1,6 +1,8 @@
 import { RotateCcw, Save, Upload } from "lucide-react";
 import type { ReactNode } from "react";
 
+import type { DeckOwnershipCheckStatus } from "../decks/deckDrafts";
+
 export interface ActiveDeckHeaderDeck {
   cardCount: number;
   minimumCardCount: number;
@@ -20,6 +22,8 @@ export interface ActiveDeckHeaderProps {
   /** Season decks only; profile decks have nothing to export to. */
   onExport: (() => void) | null;
   onSave: () => void;
+  /** The server's ownership check of the draft: still out, or failed (#495). */
+  ownershipCheckStatus: DeckOwnershipCheckStatus;
   selectionActions: ReactNode;
 }
 
@@ -34,6 +38,7 @@ export function ActiveDeckHeader({
   onDiscard,
   onExport,
   onSave,
+  ownershipCheckStatus,
   selectionActions
 }: ActiveDeckHeaderProps) {
   return (
@@ -53,6 +58,10 @@ export function ActiveDeckHeader({
             ) : null}
             {hasOwnershipWarning ? (
               <li className="psl-active-deck-chip psl-active-deck-chip-warning">Ownership warning</li>
+            ) : null}
+            {ownershipCheckStatus === "checking" ? <li className="psl-active-deck-chip">Checking ownership</li> : null}
+            {ownershipCheckStatus === "failed" ? (
+              <li className="psl-active-deck-chip psl-active-deck-chip-warning">Ownership check failed</li>
             ) : null}
           </ul>
         ) : null}

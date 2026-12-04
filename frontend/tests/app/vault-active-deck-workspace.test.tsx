@@ -20,6 +20,9 @@ import {
   holdSave,
   jsonResponse,
   normalizedAppStyles,
+  ownershipCheckBody,
+  ownershipCheckDraft,
+  ownershipCheckGroup,
   openDeckFromHome,
   openSourceFromHome,
   profileDeckDetailEnvelope,
@@ -33,19 +36,32 @@ import {
   vaultRouteFetch,
   verifiedUserResponse
 } from "./vault-test-support";
-import type { CardPoolEntry } from "../../src/api/vault";
-import { buildSeasonDeckDraftSummary } from "../../src/features/decks/deckDrafts";
-import {
-  buildOwnedQuantityByCardIdMap,
-  deckCardSummaryFromVaultCard,
-  ownedVaultCardFromSeasonCardPoolEntry
-} from "../../src/features/vault/VaultCardPresentation";
 
 type VaultResponse = "owned-bolt" | "empty" | "error";
+
+// The server's ownership answer (#495) for a Vault that owns Lightning Bolt only.
+function boltOwnedCheck(draft: Map<string, number>): Response {
+  const groups = new Map<string, { cardId: string; total: number }>();
+  for (const [cardId, quantity] of draft) {
+    const name = BASE_SEARCH_CARDS.find((card) => card.id === cardId)?.name ?? cardId;
+    const group = groups.get(name);
+    groups.set(name, { cardId: group?.cardId ?? cardId, total: (group?.total ?? 0) + quantity });
+  }
+  return jsonResponse(
+    ownershipCheckBody(
+      [...groups].map(([name, { cardId, total }]) =>
+        ownershipCheckGroup(cardId, name, { total, uncovered: name === "Lightning Bolt" ? 0 : total })
+      )
+    )
+  );
+}
 
 function profileFetch(vault: VaultResponse) {
   const baseFetch = vaultRouteFetch();
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (requestUrl(input).pathname.endsWith("/profile/me/decks/ownership-check")) {
+      return boltOwnedCheck(ownershipCheckDraft(init));
+    }
     if (requestUrl(input).pathname.endsWith("/profile/me/vault")) {
       if (init?.method === "PUT") {
         return jsonResponse(profileVaultEnvelope());
@@ -118,6 +134,24 @@ function seasonFetch({
   const deckSummary = stats ? { ...SEASON_DECK_SUMMARY, stats } : SEASON_DECK_SUMMARY;
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
+    // The server's answer for this pool: 3 Lightning Bolt owned, copy limit 2.
+    if (url.pathname.endsWith("/seasons/season-1/decks/ownership-check")) {
+      const copies = ownershipCheckDraft(init).get(SEASON_BOLT_SUMMARY.id) ?? 0;
+      return jsonResponse(
+        ownershipCheckBody(
+          copies > 0
+            ? [
+                ownershipCheckGroup(SEASON_BOLT_SUMMARY.id, "Lightning Bolt", {
+                  allowed: 2,
+                  excess: Math.max(0, copies - 2),
+                  total: copies,
+                  uncovered: Math.max(0, copies - 3)
+                })
+              ]
+            : []
+        )
+      );
+    }
     if (url.pathname.endsWith("/seasons/season-1")) {
       return jsonResponse({
         season: {
@@ -355,10 +389,8 @@ describe("Active deck workspace", () => {
     expect(await screen.findByRole("button", { name: /^Burn.*cards/ })).toBeTruthy();
   });
 
-  it.each([
-    { vault: "empty" as const, shown: true },
-    { vault: "error" as const, shown: false }
-  ])("shows the ownership warning only from a loaded Vault ($vault)", async ({ vault, shown }) => {
+  // The server checks the saved Vault, so a Vault that failed to load here changes nothing (#495).
+  it.each(["empty", "error"] as const)("shows the server's ownership warning when the Vault load is %s", async (vault) => {
     globalThis.fetch = profileFetch(vault) as unknown as typeof fetch;
     const user = userEvent.setup();
 
@@ -368,10 +400,8 @@ describe("Active deck workspace", () => {
     const deckPanel = await createDeckFromHome(user, "Control");
     await addSearchCardToDeck(user, searchPanel, deckPanel, COUNTERSPELL_CARD);
 
-    await waitFor(() => {
-      expect(within(deckStatus(deckPanel)).getByText("1 / 60 cards")).toBeTruthy();
-    });
-    expect(within(deckStatus(deckPanel)).queryByText("Ownership warning") !== null).toBe(shown);
+    expect(within(deckStatus(deckPanel)).getByText("1 / 60 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText("Ownership warning")).toBeTruthy();
   });
 
   it("surfaces the season copy-limit warning and keeps Export to Profile with the deck actions", async () => {
@@ -385,7 +415,7 @@ describe("Active deck workspace", () => {
     expect(within(deckPanel).getByRole("heading", { name: "Copy Limit Deck" })).toBeTruthy();
     const status = deckStatus(deckPanel);
     expect(within(status).getByText("3 / 40 cards")).toBeTruthy();
-    expect(within(status).getByText("Copy-limit warning")).toBeTruthy();
+    expect(await within(status).findByText("Copy-limit warning")).toBeTruthy();
     expect(within(status).queryByText("Ownership warning")).toBeNull();
     expect(status.textContent).not.toMatch(/legal/i);
 
@@ -459,31 +489,49 @@ describe("Active deck workspace", () => {
     expect(buttons.map((button) => button.textContent)).toEqual(["1Left home", `2${source}`]);
   });
 
-  it("shows the ownership warning once a Vault save succeeds after a failed load", async () => {
-    globalThis.fetch = profileFetch("error") as unknown as typeof fetch;
+  it("checks the open deck again once a Vault save changes what the user owns", async () => {
+    let isCounterspellSaved = false;
+    let checksAfterSave = 0;
+    const baseFetch = profileFetch("empty");
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const { pathname } = requestUrl(input);
+      if (pathname.endsWith("/profile/me/vault") && init?.method === "PUT") {
+        isCounterspellSaved = true;
+      }
+      if (pathname.endsWith("/profile/me/decks/ownership-check") && isCounterspellSaved) {
+        checksAfterSave += 1;
+        return jsonResponse(ownershipCheckBody([]));
+      }
+      return baseFetch(input, init);
+    }) as unknown as typeof fetch;
     const user = userEvent.setup();
 
     renderVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
     const searchPanel = await openSourceFromHome(user, "Card Search");
-    const vaultPanel = await openSourceFromHome(user, "Vault", "right");
-    await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query ?? "");
-    const tile = await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
-    await user.click(within(tile).getByRole("checkbox", { name: `Select ${BASE_LIGHTNING_BOLT_CARD.name}` }));
-    dragSelectedTileToTarget(tile, vaultPanel);
+    const deckPanel = await createDeckFromHome(user, "Control");
+    await addSearchCardToDeck(user, searchPanel, deckPanel, COUNTERSPELL_CARD);
+    expect(await within(deckStatus(deckPanel)).findByText("Ownership warning")).toBeTruthy();
 
+    await user.click(within(deckPanel).getByRole("button", { name: "Vault" }));
+    const vaultPanel = screen.getByRole("region", { name: "Vault" });
+    await addSearchCardToVault(user, searchPanel, vaultPanel, COUNTERSPELL_CARD);
     const saveVault = screen.getByRole("button", { name: "Save Vault" });
     await waitFor(() => {
       expect(saveVault).toHaveProperty("disabled", false);
     });
     await user.click(saveVault);
-    await within(vaultPanel).findByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name });
+    // The save alone sends the deck's draft to be checked again.
+    await waitFor(() => {
+      expect(checksAfterSave).toBe(1);
+    });
 
     await user.click(within(vaultPanel).getByRole("button", { name: "Decks" }));
-    const deckPanel = await createDeckFromHome(user, "Control", "right");
-    await addSearchCardToDeck(user, searchPanel, deckPanel, COUNTERSPELL_CARD);
-
-    expect(within(deckStatus(deckPanel)).getByText("Ownership warning")).toBeTruthy();
+    const reopenedDeckPanel = await openDeckFromHome(user, "Control");
+    await waitFor(() => {
+      expect(within(deckStatus(reopenedDeckPanel)).queryByText("Ownership warning")).toBeNull();
+    });
+    expect(within(deckStatus(reopenedDeckPanel)).queryByText("Checking ownership")).toBeNull();
   });
 
   it("keeps every header toolbar button compact, including at 768px", () => {
@@ -511,7 +559,7 @@ describe("Active deck workspace", () => {
     expect(within(row).getByText("3")).toBeTruthy();
     expect(within(row).getByLabelText(/^Mana cost/)).toBeTruthy();
     // Warnings are told apart by visible text, not by hover; Safari needs the explicit list role.
-    expect(within(row).getByText("Copy limit").closest(".is-sr-only")).toBeNull();
+    expect((await within(row).findByText("Copy limit")).closest(".is-sr-only")).toBeNull();
     expect(row.textContent).toContain("Copy limit warning");
     expect(within(row).queryByText("Ownership")).toBeNull();
     expect(row.closest("ul")?.getAttribute("role")).toBe("list");
@@ -540,7 +588,7 @@ describe("Active deck workspace", () => {
 
     expect(deckListGroupNames(deckPanel)).toEqual(["Creatures", "Instants"]);
     // The test Vault owns Lightning Bolt only.
-    expect(within(deckListRow(deckPanel, "Counterspell")).getByText("Ownership")).toBeTruthy();
+    expect(await within(deckListRow(deckPanel, "Counterspell")).findByText("Ownership")).toBeTruthy();
     expect(within(deckListRow(deckPanel, "Lightning Bolt")).queryByText("Ownership")).toBeNull();
 
     await user.click(within(deckListRow(deckPanel, "Serra Angel")).getByRole("button", { name: "View details for Serra Angel" }));
@@ -1159,38 +1207,6 @@ describe("Card pop-up usage", () => {
 });
 
 describe("Season Pool ownership", () => {
-  function boltPoolEntry(finish: CardPoolEntry["finish"]): CardPoolEntry {
-    return {
-      id: `season-entry-lightning-bolt-${finish}`,
-      seasonId: "season-1",
-      ownerUserId: "user-1",
-      card: {
-        id: "lightning-bolt-m10-146",
-        name: "Lightning Bolt",
-        set: {
-          id: "set-m10",
-          code: "m10",
-          name: "Magic 2010",
-          releasedAt: null,
-          iconSvgUri: null,
-          groupCode: null,
-          groupName: null
-        },
-        collectorNumber: "146",
-        rarity: "common",
-        manaCost: "{R}",
-        cmc: "1",
-        typeLine: "Instant",
-        oracleText: null,
-        imageUris: {},
-        finishes: ["nonfoil", "foil"]
-      },
-      finish,
-      quantity: 1,
-      updatedAt: "2026-06-05T12:00:00Z",
-      includedBasicLand: false
-    };
-  }
 
   // A Season Pool holding 3 stored Lightning Bolt and the included Plains.
   function includedPlainsPoolFetch() {
@@ -1434,42 +1450,8 @@ describe("Season Pool ownership", () => {
 
     expect(within(boltTile).getByLabelText("3 selected Lightning Bolt cards").textContent).toBe("x3");
   });
-
-  it.each([
-    { copies: 2, warned: false },
-    { copies: 3, warned: true }
-  ])("counts every finish of a printing toward ownership ($copies copies, 1 nonfoil + 1 foil held)", ({ copies, warned }) => {
-    // The Season Pool keeps one entry per finish; the backend sums them per printing.
-    const nonfoil = ownedVaultCardFromSeasonCardPoolEntry(boltPoolEntry("nonfoil"));
-    const foil = ownedVaultCardFromSeasonCardPoolEntry(boltPoolEntry("foil"));
-    const ownedQuantityByCardId = buildOwnedQuantityByCardIdMap([nonfoil, foil]);
-    expect(ownedQuantityByCardId).toEqual(new Map([["lightning-bolt-m10-146", 2]]));
-
-    const deckCards = Array.from({ length: copies }, () => ({
-      card: deckCardSummaryFromVaultCard(nonfoil),
-      selectedCardId: null
-    }));
-    const summary = buildSeasonDeckDraftSummary(deckCards, 40, ownedQuantityByCardId, null);
-    expect(summary.hasOwnershipWarnings).toBe(warned);
-  });
-
-  it("keeps the ownership and copy-limit warnings on snow basics, which no pool includes", () => {
-    const entry = boltPoolEntry("nonfoil");
-    const snowPlains = ownedVaultCardFromSeasonCardPoolEntry({
-      ...entry,
-      card: { ...entry.card, id: "snow-covered-plains-khm-276", name: "Snow-Covered Plains", typeLine: "Basic Snow Land — Plains" }
-    });
-    const deckCards = Array.from({ length: 3 }, () => ({
-      card: deckCardSummaryFromVaultCard(snowPlains),
-      selectedCardId: null
-    }));
-
-    // One copy owned, copy limit two.
-    const summary = buildSeasonDeckDraftSummary(deckCards, 40, buildOwnedQuantityByCardIdMap([snowPlains]), 2);
-
-    expect(summary.hasOwnershipWarnings).toBe(true);
-    expect(summary.hasCopyLimitWarnings).toBe(true);
-  });
+  // Every finish counting toward ownership, and snow basics keeping both warnings, are the
+  // server's rules now (#495): backend/tests/test_connected_areas.py checks them.
 });
 
 describe("Edits made while a save runs", () => {
@@ -1773,5 +1755,158 @@ describe("Drops on a deck before it loads", () => {
         { card_printing_id: SEASON_BOLT_SUMMARY.id }
       ])
     );
+  });
+});
+
+describe("Ownership tags from the server's check (#495)", () => {
+  const BOLT_ID = "lightning-bolt-m10-146";
+  const COUNTERSPELL_ID = "counterspell-mh2-267";
+  const CHECK_PATH = "/profile/me/decks/ownership-check";
+
+  type HeldCheck = { draft: Map<string, number>; answer: (response: Response) => void };
+
+  // The test Vault is empty; the server's answer, not the browser, decides what is owned.
+  function checkFetch(answer: (draft: Map<string, number>) => Response | null, held: HeldCheck[] = []) {
+    const baseFetch = vaultRouteFetch();
+    return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (requestUrl(input).pathname.endsWith(CHECK_PATH)) {
+        const draft = ownershipCheckDraft(init);
+        return (
+          answer(draft) ??
+          new Promise<Response>((resolve) => {
+            held.push({ draft, answer: resolve });
+          })
+        );
+      }
+      return baseFetch(input, init);
+    });
+  }
+
+  async function openBuilder(user: ReturnType<typeof userEvent.setup>) {
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const deckPanel = await createDeckFromHome(user, "Control");
+    return { deckPanel, searchPanel };
+  }
+
+  it("shows the server's answer for the draft after an edit", async () => {
+    const fetchMock = checkFetch(boltOwnedCheck);
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const { deckPanel, searchPanel } = await openBuilder(user);
+
+    await addSearchCardToDeck(user, searchPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD, 2);
+    await addSearchCardToDeck(user, searchPanel, deckPanel, COUNTERSPELL_CARD);
+    await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
+
+    await waitFor(() => {
+      expect(within(deckListRow(deckPanel, "Counterspell")).getByText("Ownership")).toBeTruthy();
+    });
+    expect(within(deckListRow(deckPanel, "Lightning Bolt")).queryByText("Ownership")).toBeNull();
+    expect(within(deckStatus(deckPanel)).getByText("Ownership warning")).toBeTruthy();
+    const checks = fetchMock.mock.calls.filter(([input]) => requestUrl(input).pathname.endsWith(CHECK_PATH));
+    expect(ownershipCheckDraft(checks.at(-1)?.[1])).toEqual(
+      new Map([
+        [BOLT_ID, 2],
+        [COUNTERSPELL_ID, 1]
+      ])
+    );
+  });
+
+  it("shows that a check is out, then the answer", async () => {
+    const held: HeldCheck[] = [];
+    globalThis.fetch = checkFetch(() => null, held) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const { deckPanel, searchPanel } = await openBuilder(user);
+    await waitFor(() => expect(held).toHaveLength(1));
+    held[0]?.answer(boltOwnedCheck(held[0].draft));
+
+    await addSearchCardToDeck(user, searchPanel, deckPanel, COUNTERSPELL_CARD);
+
+    expect(await within(deckStatus(deckPanel)).findByText("Checking ownership")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).queryByText("Ownership warning")).toBeNull();
+    await waitFor(() => expect(held).toHaveLength(2));
+    held[1]?.answer(boltOwnedCheck(held[1].draft));
+    expect(await within(deckStatus(deckPanel)).findByText("Ownership warning")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).queryByText("Checking ownership")).toBeNull();
+  });
+
+  it("shows a failed check instead of ownership tags", async () => {
+    globalThis.fetch = checkFetch(() =>
+      jsonResponse({ error: { code: "server_error", message: "Check unavailable." } }, { status: 500 })
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const { deckPanel, searchPanel } = await openBuilder(user);
+
+    await addSearchCardToDeck(user, searchPanel, deckPanel, COUNTERSPELL_CARD);
+
+    expect(await within(deckStatus(deckPanel)).findByText("Ownership check failed")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).queryByText("Ownership warning")).toBeNull();
+    await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
+    expect(within(deckListRow(deckPanel, "Counterspell")).queryByText("Ownership")).toBeNull();
+  });
+
+  it("never lets an older answer replace a newer draft's answer", async () => {
+    const held: HeldCheck[] = [];
+    // Answers only the draft that holds Lightning Bolt; holds the others.
+    globalThis.fetch = checkFetch(
+      (draft) => (draft.has(BOLT_ID) ? jsonResponse(ownershipCheckBody([])) : null),
+      held
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const { deckPanel, searchPanel } = await openBuilder(user);
+
+    await addSearchCardToDeck(user, searchPanel, deckPanel, COUNTERSPELL_CARD);
+    await waitFor(() => expect(held.some((check) => check.draft.has(COUNTERSPELL_ID))).toBe(true));
+    await addSearchCardToDeck(user, searchPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD);
+    await waitFor(() => expect(within(deckStatus(deckPanel)).queryByText("Checking ownership")).toBeNull());
+
+    // The Counterspell-only draft's answer lands last.
+    for (const check of held) {
+      check.answer(
+        jsonResponse(
+          ownershipCheckBody([ownershipCheckGroup(COUNTERSPELL_ID, "Counterspell", { total: 1, uncovered: 1 })])
+        )
+      );
+    }
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(within(deckStatus(deckPanel)).queryByText("Ownership warning")).toBeNull();
+    await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
+    expect(within(deckListRow(deckPanel, "Counterspell")).queryByText("Ownership")).toBeNull();
+  });
+
+  it("takes a season deck's copy-limit and ownership tags from the season check", async () => {
+    const baseFetch = seasonFetch();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      requestUrl(input).pathname.endsWith("/seasons/season-1/decks/ownership-check")
+        ? jsonResponse(
+            ownershipCheckBody([
+              ownershipCheckGroup(BOLT_ID, "Lightning Bolt", { total: 3, uncovered: 1, allowed: 2, excess: 1 })
+            ])
+          )
+        : baseFetch(input, init)
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+    await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
+
+    await waitFor(() => {
+      expect(within(deckListRow(deckPanel, "Lightning Bolt")).getByText("Ownership")).toBeTruthy();
+    });
+    expect(within(deckListRow(deckPanel, "Lightning Bolt")).getByText("Copy limit")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText("Ownership warning")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText("Copy-limit warning")).toBeTruthy();
+    const check = fetchMock.mock.calls.find(([input]) =>
+      requestUrl(input).pathname.endsWith("/seasons/season-1/decks/ownership-check")
+    );
+    expect(ownershipCheckDraft(check?.[1])).toEqual(new Map([[BOLT_ID, 3]]));
   });
 });

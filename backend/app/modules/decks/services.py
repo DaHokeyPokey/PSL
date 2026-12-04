@@ -27,6 +27,7 @@ from app.modules.decks.profile_decks import (
     PROFILE_DECK_COPY_SUFFIX,
     DeckCardUsage,
     DeckDbSession,
+    DeckOwnershipCheckResult,
     DeckSummaryMetadata,
     ProfileDeckCardGroupResult,
     ProfileDeckCardResult,
@@ -38,11 +39,14 @@ from app.modules.decks.profile_decks import (
     ProfileDeckValidationError,
     _build_group_results,
     _copy_name,
+    _draft_check_result,
     _is_basic_land,
     _load_card_printings,
+    _load_draft_detail_rows,
     _load_profile_decks,
     _summary_metadata_from_cards,
     _summary_result,
+    check_profile_deck_ownership,
     copy_profile_deck,
     create_profile_deck,
     delete_profile_deck,
@@ -67,6 +71,7 @@ from app.modules.seasons.models import (
     SeasonScheduleRound,
     SeasonScheduleStatus,
 )
+from app.modules.seasons.shared import season_pool_row_conditions
 from app.modules.seasons.standings import read_finished_match
 from app.modules.users.models import User
 from app.modules.vault.models import SeasonCardPoolEntry
@@ -500,12 +505,14 @@ async def _load_season_card_pool_entries(
 ) -> list[SeasonCardPoolEntry]:
     if not card_printing_ids:
         return []
+    # Only the rows the Season Pool shows count toward ownership (#461, #495).
     result = await db.execute(
-        select(SeasonCardPoolEntry).where(
-            SeasonCardPoolEntry.season_id == season_id,
+        select(SeasonCardPoolEntry)
+        .join(CardPrinting, SeasonCardPoolEntry.card_printing_id == CardPrinting.id)
+        .where(
+            *season_pool_row_conditions(season_id),
             SeasonCardPoolEntry.user_id == user_id,
             SeasonCardPoolEntry.card_printing_id.in_(card_printing_ids),
-            SeasonCardPoolEntry.quantity > 0,
         )
     )
     return cast(list[SeasonCardPoolEntry], result.scalars().all())
@@ -575,6 +582,14 @@ def _season_results_from_decks(
         for deck in decks
     ]
 
+def _season_pool_quantities(season_pool_entries: list[SeasonCardPoolEntry]) -> dict[uuid.UUID, int]:
+    # A printing has one pool row per finish; every finish counts toward ownership (#334).
+    owned_quantity_by_printing_id: dict[uuid.UUID, int] = defaultdict(int)
+    for entry in season_pool_entries:
+        owned_quantity_by_printing_id[entry.card_printing_id] += entry.quantity
+    return dict(owned_quantity_by_printing_id)
+
+
 def _build_season_deck_result(
     deck: SeasonDeck,
     *,
@@ -583,12 +598,9 @@ def _build_season_deck_result(
     season_pool_entries: list[SeasonCardPoolEntry],
     matches: list[SeasonDeckMatch],
 ) -> SeasonDeckResult:
-    owned_quantity_by_printing_id: dict[uuid.UUID, int] = defaultdict(int)
-    for entry in season_pool_entries:
-        owned_quantity_by_printing_id[entry.card_printing_id] += entry.quantity
     groups, has_ownership_warnings, has_copy_limit_warnings = _build_group_results(
         cast(list[tuple[object, CardPrinting, ScryfallSet]], detail_rows),
-        owned_quantity_by_printing_id=dict(owned_quantity_by_printing_id),
+        owned_quantity_by_printing_id=_season_pool_quantities(season_pool_entries),
         max_copies_per_card=season.max_copies_per_card,
     )
     minimum_legal_card_count = season.deck_minimum_size
@@ -1105,6 +1117,41 @@ async def save_season_deck_cards(
         raise
 
 
+async def check_season_deck_ownership(
+    db: DeckDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    quantities: dict[uuid.UUID, int],
+) -> DeckOwnershipCheckResult:
+    """A deck-builder draft's groups against the actor's own Season Pool, as a saved deck reads them.
+
+    The same access check as a season deck save: only an active member, for their own pool.
+    """
+    season, _ = await _require_season_write_participant(
+        db,
+        season_id=season_id,
+        actor_user_id=actor_user_id,
+    )
+    detail_rows = await _load_draft_detail_rows(db, quantities=quantities)
+    if detail_rows is None:
+        raise SeasonDeckValidationError(
+            code="card_printing_not_available",
+            message="Card printing is not available.",
+        )
+    season_pool_entries = await _load_season_card_pool_entries(
+        db,
+        season_id=season.id,
+        user_id=actor_user_id,
+        card_printing_ids=set(quantities),
+    )
+    return _draft_check_result(
+        detail_rows,
+        owned_quantity_by_printing_id=_season_pool_quantities(season_pool_entries),
+        max_copies_per_card=season.max_copies_per_card,
+    )
+
+
 async def copy_season_deck(
     db: DeckDbSession,
     *,
@@ -1393,6 +1440,7 @@ async def export_season_deck_to_profile(
 __all__ = [
     "DeckCardUsage",
     "DeckDbSession",
+    "DeckOwnershipCheckResult",
     "ProfileDeckCardGroupResult",
     "ProfileDeckCardResult",
     "ProfileDeckDbSession",
@@ -1408,6 +1456,8 @@ __all__ = [
     "SeasonDeckServiceError",
     "SeasonDeckStats",
     "SeasonDeckValidationError",
+    "check_profile_deck_ownership",
+    "check_season_deck_ownership",
     "copy_profile_deck",
     "copy_season_deck",
     "create_profile_deck",

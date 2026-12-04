@@ -6,15 +6,21 @@ The places are listed in .lazytrails/maps/connected-areas-test-map.md.
 from __future__ import annotations
 
 import asyncio
+import uuid
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import cast
 
 import pytest
-from sqlalchemy import Table
+from sqlalchemy import Table, select
 
+from app.modules.audit.models import AuditLog
+from app.modules.cards.enums import CardFinish
+from app.modules.cards.models import CardPrinting
 from app.modules.decks import services as deck_services
-from app.modules.decks.models import SeasonDeckCard
+from app.modules.decks.models import ProfileDeck, ProfileDeckCard, SeasonDeckCard
+from app.modules.decks.services import ProfileDeckCardGroupResult
 from app.modules.profile import dashboard as profile_dashboard
 from app.modules.profile import services as profile_services
 from app.modules.profile.schemas import (
@@ -30,10 +36,17 @@ from app.modules.seasons.models import (
     SeasonResultSubmissionDeckCard,
 )
 from app.modules.seasons.schemas import SeasonDetailResponse
+from app.modules.vault import models as vault_models
 from app.modules.vault import services as vault_services
-from tests.support.season_api_fixtures import _season_deck
+from app.modules.vault.models import ProfileVaultEntry
+from tests.support.season_api_fixtures import (
+    _create_cancel_cleanup_sqlite_tables,
+    _season,
+    _season_deck,
+)
 from tests.test_profile_services import (
     _build_world_current_season,
+    _pool_card,
     _season_progress_world,
     _store_rows,
     _world_bye,
@@ -294,3 +307,304 @@ def test_career_record_and_longest_win_streak_count_the_same_matches() -> None:
     assert (stats.career_wins, stats.career_losses, stats.longest_win_streak) == (2, 0, 2)
     assert (stats.career_win_rate, stats.most_wins_in_a_season) == ("100%", 2)
     assert stats.best_regular_season_finish is not None
+
+
+# Deck contents and ownership (map row 8).
+
+
+def _world_cards(world: SimpleNamespace) -> dict[str, CardPrinting]:
+    return {card.name: card for card in world.db.session.scalars(select(CardPrinting))}
+
+
+def test_season_deck_ownership_counts_only_the_rows_the_season_pool_shows() -> None:
+    world = _season_progress_world()
+    cast(Table, SeasonDeckCard.__table__).create(world.db.session.get_bind())
+    cards = _world_cards(world)
+    deck = _season_deck(season_id=world.season.id, user_id=world.me.id, name="Pool Check")
+    _store_rows(world, deck)
+    _store_rows(
+        world,
+        *(
+            SeasonDeckCard(id=uuid.uuid4(), season_deck_id=deck.id, card_printing_id=cards[name].id)
+            for name in ("Giant Growth", "Llanowar Elves", "Shock")
+        ),
+    )
+
+    result = asyncio.run(
+        deck_services.get_season_deck(
+            world.db,
+            season_id=world.season.id,
+            owner_user_id=world.me.id,
+            actor_user_id=world.me.id,
+            deck_id=deck.id,
+        )
+    )
+
+    # The pool holds a 0-copy Giant Growth and 3 Llanowar Elves outside the season's sets;
+    # the Season Pool shows neither, so the deck owns neither (#461, #495).
+    assert {group.name: group.owned_quantity for group in result.groups} == {
+        "Giant Growth": 0,
+        "Llanowar Elves": 0,
+        "Shock": 1,
+    }
+
+
+def _group_view(groups: Iterable[ProfileDeckCardGroupResult]) -> list[tuple[object, ...]]:
+    """What the API sends of each group, with each copy as (printing, owned)."""
+    return [
+        (
+            group.name,
+            group.representative_card.id,
+            group.total_quantity,
+            group.owned_quantity,
+            group.uncovered_quantity,
+            group.has_ownership_warning,
+            group.allowed_quantity,
+            group.excess_quantity,
+            group.has_copy_limit_warning,
+            sorted((str(card.card.id), card.is_owned) for card in group.selected_cards),
+        )
+        for group in groups
+    ]
+
+
+def _ownership_fixture_cards(world: SimpleNamespace) -> dict[str, CardPrinting]:
+    """The world's cards plus a basic land and a snow basic in the season's main set."""
+    plains = _pool_card(world.main_set, "Plains", "250")
+    plains.type_line = "Basic Land — Plains"
+    snow_plains = _pool_card(world.main_set, "Snow-Covered Plains", "251")
+    # Not a basic land to the rules: a pool must hold every copy, and the copy limit counts it.
+    snow_plains.type_line = "Basic Snow Land — Plains"
+    _store_rows(world, plains, snow_plains)
+    return _world_cards(world)
+
+
+def test_the_builder_check_and_the_saved_season_deck_give_the_same_ownership() -> None:
+    world = _season_progress_world()
+    cast(Table, SeasonDeckCard.__table__).create(world.db.session.get_bind())
+    world.season.max_copies_per_card = 2
+    cards = _ownership_fixture_cards(world)
+    _store_rows(
+        world,
+        world.season,
+        vault_models.SeasonCardPoolEntry(
+            id=uuid.uuid4(),
+            season_id=world.season.id,
+            user_id=world.me.id,
+            card_printing_id=cards["Snow-Covered Plains"].id,
+            quantity=1,
+        ),
+    )
+    deck = _season_deck(season_id=world.season.id, user_id=world.me.id, name="Ownership Check")
+    _store_rows(world, deck)
+    bolt_variant = next(
+        card for card in cards.values() if card.name == "Lightning Bolt" and card.id != world.bolt.id
+    )
+    # Bolt: 1 of 2 base printings and the 1 variant owned, over the limit of 2. Plains: basic,
+    # any number. Snow basic: 1 owned of 3, over the limit. Llanowar Elves: outside the sets.
+    quantities = {
+        world.bolt.id: 2,
+        bolt_variant.id: 1,
+        cards["Plains"].id: 5,
+        cards["Snow-Covered Plains"].id: 3,
+        cards["Llanowar Elves"].id: 1,
+        cards["Shock"].id: 1,
+    }
+    _store_rows(
+        world,
+        *(
+            SeasonDeckCard(id=uuid.uuid4(), season_deck_id=deck.id, card_printing_id=card_id)
+            for card_id, quantity in quantities.items()
+            for _ in range(quantity)
+        ),
+    )
+
+    saved = asyncio.run(
+        deck_services.get_season_deck(
+            world.db,
+            season_id=world.season.id,
+            owner_user_id=world.me.id,
+            actor_user_id=world.me.id,
+            deck_id=deck.id,
+        )
+    )
+    checked = asyncio.run(
+        deck_services.check_season_deck_ownership(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=world.me.id,
+            quantities=quantities,
+        )
+    )
+
+    assert _group_view(checked.groups) == _group_view(saved.groups)
+    assert (checked.has_ownership_warnings, checked.has_copy_limit_warnings) == (
+        saved.has_ownership_warnings,
+        saved.has_copy_limit_warnings,
+    )
+    assert {
+        group.name: (group.owned_quantity, group.total_quantity, group.has_copy_limit_warning)
+        for group in checked.groups
+    } == {
+        "Lightning Bolt": (2, 3, True),
+        "Llanowar Elves": (0, 1, False),
+        "Plains": (5, 5, False),
+        "Shock": (1, 1, False),
+        "Snow-Covered Plains": (1, 3, True),
+    }
+
+
+def test_season_deck_ownership_counts_every_finish_of_a_printing() -> None:
+    # The Season Pool keeps one row per finish and ownership counts them together (#334); the
+    # browser checked this until ownership moved to the server (#495).
+    world = _season_progress_world()
+    cast(Table, SeasonDeckCard.__table__).create(world.db.session.get_bind())
+    deck = _season_deck(season_id=world.season.id, user_id=world.me.id, name="Finishes")
+    _store_rows(
+        world,
+        vault_models.SeasonCardPoolEntry(
+            id=uuid.uuid4(),
+            season_id=world.season.id,
+            user_id=world.me.id,
+            card_printing_id=world.bolt.id,
+            finish=CardFinish.FOIL,
+            quantity=1,
+        ),
+        deck,
+        *(
+            SeasonDeckCard(id=uuid.uuid4(), season_deck_id=deck.id, card_printing_id=world.bolt.id)
+            for _ in range(3)
+        ),
+    )
+
+    saved = asyncio.run(
+        deck_services.get_season_deck(
+            world.db,
+            season_id=world.season.id,
+            owner_user_id=world.me.id,
+            actor_user_id=world.me.id,
+            deck_id=deck.id,
+        )
+    )
+    checked = asyncio.run(
+        deck_services.check_season_deck_ownership(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=world.me.id,
+            quantities={world.bolt.id: 3},
+        )
+    )
+
+    # The pool holds 1 nonfoil and 1 foil of the 3 the deck plays.
+    assert [(group.owned_quantity, group.total_quantity) for group in checked.groups] == [(2, 3)]
+    assert _group_view(checked.groups) == _group_view(saved.groups)
+
+
+def test_the_builder_check_and_the_saved_profile_deck_give_the_same_ownership() -> None:
+    world = _season_progress_world()
+    _create_cancel_cleanup_sqlite_tables(
+        world.db.session, models=(ProfileDeck, ProfileDeckCard, ProfileVaultEntry)
+    )
+    cards = _ownership_fixture_cards(world)
+    me = world.me
+
+    def vault_row(card: CardPrinting, personal: int, floor: int = 0) -> ProfileVaultEntry:
+        return ProfileVaultEntry(
+            id=uuid.uuid4(),
+            user_id=me.id,
+            card_printing_id=card.id,
+            personal_quantity=personal,
+            season_floor_quantity=floor,
+        )
+
+    deck = ProfileDeck(
+        id=uuid.uuid4(),
+        user_id=me.id,
+        name="Ownership Check",
+        minimum_legal_card_count=40,
+        sort_order=0,
+        created_at=datetime(2026, 6, 5, 12, tzinfo=UTC),
+        updated_at=datetime(2026, 6, 5, 12, tzinfo=UTC),
+    )
+    # Bolt: 1 personal + 1 held by a season, of 3 played. Giant Growth: a row with no copies.
+    _store_rows(
+        world,
+        deck,
+        vault_row(world.bolt, 1, 1),
+        vault_row(cards["Snow-Covered Plains"], 1),
+        vault_row(cards["Giant Growth"], 0),
+        vault_row(cards["Shock"], 2),
+    )
+    quantities = {
+        world.bolt.id: 3,
+        cards["Plains"].id: 4,
+        cards["Snow-Covered Plains"].id: 2,
+        cards["Giant Growth"].id: 1,
+        cards["Shock"].id: 1,
+    }
+    _store_rows(
+        world,
+        *(
+            ProfileDeckCard(
+                id=uuid.uuid4(),
+                profile_deck_id=deck.id,
+                card_printing_id=card_id,
+                created_at=datetime(2026, 6, 5, 12, tzinfo=UTC),
+            )
+            for card_id, quantity in quantities.items()
+            for _ in range(quantity)
+        ),
+    )
+
+    saved = asyncio.run(deck_services.get_profile_deck(world.db, user_id=me.id, deck_id=deck.id))
+    checked = asyncio.run(
+        deck_services.check_profile_deck_ownership(world.db, user_id=me.id, quantities=quantities)
+    )
+
+    assert _group_view(checked.groups) == _group_view(saved.groups)
+    assert checked.has_ownership_warnings is saved.has_ownership_warnings is True
+    # Profile decks have no copy limit.
+    assert checked.has_copy_limit_warnings is False
+    assert {group.name: (group.owned_quantity, group.total_quantity) for group in checked.groups} == {
+        "Giant Growth": (0, 1),
+        "Lightning Bolt": (2, 3),
+        "Plains": (4, 4),
+        "Shock": (1, 1),
+        "Snow-Covered Plains": (1, 2),
+    }
+
+
+@pytest.mark.parametrize("caller", ["removed player", "player of another season"])
+def test_the_builder_check_refuses_whom_the_season_deck_save_refuses(caller: str) -> None:
+    world = _season_progress_world()
+    _create_cancel_cleanup_sqlite_tables(world.db.session, models=(AuditLog,))
+    actor = world.bree if caller == "removed player" else world.ash
+    season_id = world.season.id
+    if caller == "removed player":
+        world.seats[actor.id].status = SeasonParticipantStatus.REMOVED
+        _store_rows(world, world.seats[actor.id])
+    else:
+        other_season = _season(world.main_set.id, world.me.id)
+        _store_rows(world, other_season)
+        season_id = other_season.id
+
+    with pytest.raises(deck_services.SeasonDeckServiceError) as save_refusal:
+        asyncio.run(
+            deck_services.save_season_deck_cards(
+                world.db, season_id=season_id, actor_user_id=actor.id, deck_id=uuid.uuid4(), cards=[]
+            )
+        )
+    with pytest.raises(deck_services.SeasonDeckServiceError) as check_refusal:
+        asyncio.run(
+            deck_services.check_season_deck_ownership(
+                world.db,
+                season_id=season_id,
+                actor_user_id=actor.id,
+                quantities={world.bolt.id: 1},
+            )
+        )
+
+    assert (check_refusal.value.status_code, check_refusal.value.code) == (
+        save_refusal.value.status_code,
+        save_refusal.value.code,
+    ) == (404, "season_deck_not_found")

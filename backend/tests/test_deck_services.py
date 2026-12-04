@@ -28,8 +28,10 @@ from app.modules.seasons.models import (
     SeasonStatus,
     WeekDay,
 )
-from app.modules.vault.models import SeasonCardPoolEntry
+from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
 from tests.support.db_fakes import FakeExecuteResult
+from tests.support.season_api_fixtures import _create_cancel_cleanup_sqlite_tables
+from tests.test_profile_services import _season_progress_world, _store_rows
 
 
 class FakeDeckSession:
@@ -1443,3 +1445,50 @@ def test_get_season_card_usage_hides_seasons_the_player_is_not_in() -> None:
 
     # Nothing about the season's decks or matches is read.
     assert len(db.executed_statements) == 2
+
+
+def test_ownership_checks_answer_a_printing_that_lost_beta_permission_and_refuse_an_unknown_one() -> None:
+    # A saved deck can keep a printing that lost beta permission and the builder still needs its
+    # tags, so the checks refuse only a printing that does not exist (AID-383).
+    world = _season_progress_world()
+    _create_cancel_cleanup_sqlite_tables(world.db.session, models=(ProfileVaultEntry,))
+    world.bolt.is_allowed_for_beta = False
+    _store_rows(
+        world,
+        world.bolt,
+        ProfileVaultEntry(
+            id=uuid.uuid4(),
+            user_id=world.me.id,
+            card_printing_id=world.bolt.id,
+            personal_quantity=1,
+            season_floor_quantity=0,
+        ),
+    )
+
+    def check_profile(quantities: dict[uuid.UUID, int]) -> deck_services.DeckOwnershipCheckResult:
+        return asyncio.run(
+            deck_services.check_profile_deck_ownership(
+                world.db, user_id=world.me.id, quantities=quantities
+            )
+        )
+
+    def check_season(quantities: dict[uuid.UUID, int]) -> deck_services.DeckOwnershipCheckResult:
+        return asyncio.run(
+            deck_services.check_season_deck_ownership(
+                world.db, season_id=world.season.id, actor_user_id=world.me.id, quantities=quantities
+            )
+        )
+
+    # The Vault and the Season Pool each hold 1 of the 2 copies played.
+    for check in (check_profile, check_season):
+        answer = check({world.bolt.id: 2})
+        assert [(group.name, group.owned_quantity, group.total_quantity) for group in answer.groups] == [
+            ("Lightning Bolt", 1, 2)
+        ]
+
+    with pytest.raises(deck_services.ProfileDeckValidationError) as profile_refusal:
+        check_profile({uuid.uuid4(): 1})
+    with pytest.raises(deck_services.SeasonDeckValidationError) as season_refusal:
+        check_season({uuid.uuid4(): 1})
+    assert profile_refusal.value.code == season_refusal.value.code == "card_printing_not_available"
+    assert profile_refusal.value.status_code == season_refusal.value.status_code == 422
