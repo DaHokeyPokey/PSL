@@ -96,7 +96,12 @@ export function SeasonPage() {
   const [matchWeekId, setMatchWeekId] = useState("");
   const [poolWeekId, setPoolWeekId] = useState("");
   const [upcomingSchedulePageIndex, setUpcomingSchedulePageIndex] = useState(0);
-  const [poolRows, setPoolRows] = useState<PoolBreakdownRow[]>([]);
+  // Rows remember the season and round they were loaded for, so no week shows another's numbers.
+  const [poolBreakdown, setPoolBreakdown] = useState<{
+    round: number;
+    rows: PoolBreakdownRow[];
+    seasonId: string;
+  } | null>(null);
   const [poolError, setPoolError] = useState<string | null>(null);
   const [isPoolLoading, setIsPoolLoading] = useState(false);
   // Bumped when the page regains focus, so the pools reload.
@@ -214,6 +219,10 @@ export function SeasonPage() {
     [data?.standings, isUpcomingPage, matchWeeks.length]
   );
   const poolRoundNumber = poolWeek?.roundNumber ?? null;
+  const poolRows =
+    poolBreakdown?.seasonId === data?.season.id && poolBreakdown?.round === poolRoundNumber
+      ? poolBreakdown.rows
+      : null;
 
   useEffect(() => {
     if (
@@ -322,7 +331,7 @@ export function SeasonPage() {
 
   useEffect(() => {
     if (!poolSeasonId || poolRoundNumber === null || poolPlayers.length === 0) {
-      setPoolRows([]);
+      setPoolBreakdown(null);
       setPoolError(null);
       setIsPoolLoading(false);
       return;
@@ -337,12 +346,14 @@ export function SeasonPage() {
         if (isMounted) {
           const countsByUserId = new Map(breakdown.map((counts) => [counts.userId, counts]));
           // The breakdown leaves out a pool the viewer may not read, so its player is left out too.
-          setPoolRows(
-            poolPlayers.flatMap((player) => {
+          setPoolBreakdown({
+            round: poolRoundNumber,
+            rows: poolPlayers.flatMap((player) => {
               const counts = countsByUserId.get(player.id);
               return counts ? [{ ...counts, name: playerName(player) }] : [];
-            })
-          );
+            }),
+            seasonId: poolSeasonId
+          });
         }
       })
       .catch((caught) => {
@@ -584,9 +595,15 @@ export function SeasonPage() {
           {!isPoolLoading && !poolError && poolPlayers.length === 0 ? (
             <div className="notification is-light">Select a match week to compare season pools.</div>
           ) : null}
-          {!poolError || poolRows.length > 0 ? (
+          {poolRows ? (
             <PoolBreakdownTable renderPlayerName={renderPlayerName} rows={poolRows} />
-          ) : null}
+          ) : isPoolLoading ? (
+            <p aria-live="polite" className="notification is-light" role="status">
+              Loading the card pools for this week…
+            </p>
+          ) : poolError ? null : (
+            <PoolBreakdownTable renderPlayerName={renderPlayerName} rows={[]} />
+          )}
         </section>
       </div>
 

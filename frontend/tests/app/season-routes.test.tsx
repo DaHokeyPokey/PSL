@@ -839,7 +839,10 @@ function cardPoolEntryEnvelope(quantity = 3): unknown {
 }
 
 // Each player's pool as cardPoolEnvelope builds it: `quantity` commons, and 7 of 16 packs earned.
-function poolBreakdownEnvelope(quantities: Record<string, number> = { "user-1": 3, "user-2": 4 }): unknown {
+function poolBreakdownEnvelope(
+  quantities: Record<string, number> = { "user-1": 3, "user-2": 4 },
+  packsEarned = 7
+): unknown {
   return {
     players: Object.entries(quantities).map(([userId, quantity]) => ({
       user_id: userId,
@@ -848,13 +851,13 @@ function poolBreakdownEnvelope(quantities: Record<string, number> = { "user-1": 
       rare: 0,
       mythic: 0,
       total: quantity,
-      packs_earned: 7,
+      packs_earned: packsEarned,
       season_pack_count: 16
     }))
   };
 }
 
-// The Card Pool table starts on Week 1, like the other season tables.
+// The fixtures send no Weekly Add current week, so the Card Pool table starts on Week 1.
 const POOL_BREAKDOWN_URL = "/api/v1/seasons/season-1/card-pool/breakdown?week=1";
 
 function inviteEnvelope(status = "pending"): unknown {
@@ -1358,7 +1361,9 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(standings))
       .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockResolvedValue(jsonResponse(poolBreakdownEnvelope({ "user-1": 3, "user-2": 4, "user-3": 5 })));
+      .mockImplementation(() =>
+        Promise.resolve(jsonResponse(poolBreakdownEnvelope({ "user-1": 3, "user-2": 4, "user-3": 5 })))
+      );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1");
@@ -1378,7 +1383,9 @@ describe("season routes", () => {
         expect.objectContaining({ credentials: "include" })
       );
     });
-    expect(playerNames()).toEqual(["Draft Fan", "Planeswalker", "Member"]);
+    await waitFor(() => {
+      expect(playerNames()).toEqual(["Draft Fan", "Planeswalker", "Member"]);
+    });
   });
 
   it("reloads the Card Pool table when the Season page regains focus", async () => {
@@ -1492,7 +1499,8 @@ describe("season routes", () => {
     expect(within(await planeswalkerRow()).getAllByText("17").length).toBeGreaterThan(0);
   });
 
-  it("keeps usable pool data when a later week cannot load", async () => {
+  it("never shows a week's Card Pool numbers under another week that is loading or cannot load", async () => {
+    let rejectWeekTwo: (error: Error) => void = () => undefined;
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
@@ -1500,22 +1508,110 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope({ "user-1": 3, "user-2": 4 }, 7)))
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((_resolve, reject) => {
+            rejectWeekTwo = reject;
+          })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
+    expect(within(within(poolRegion).getByRole("row", { name: /Planeswalker/ })).getByText("7 / 16")).toBeTruthy();
+    const weekOneNumbersShown = () =>
+      within(poolRegion).queryByRole("row", { name: /Planeswalker/ }) !== null ||
+      within(poolRegion).queryAllByText("7 / 16").length > 0;
+
+    await userEvent.selectOptions(within(poolRegion).getByRole("combobox", { name: "Card Pool week" }), "round-2");
+
+    // Week 2 is loading: its own state, not Week 1's numbers.
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/card-pool/breakdown?week=2",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+    expect(weekOneNumbersShown()).toBe(false);
+    expect(within(poolRegion).getByRole("status").textContent).toBe("Loading the card pools for this week…");
+
+    await act(async () => {
+      rejectWeekTwo(new Error("pool unavailable"));
+    });
+
+    expect(await within(poolRegion).findByText("We could not load pool breakdown.")).toBeTruthy();
+    expect(weekOneNumbersShown()).toBe(false);
+    expect(within(poolRegion).queryByRole("status")).toBeNull();
+  });
+
+  it("keeps a week's Card Pool numbers, with the warning, when its refresh cannot load", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope({ "user-1": 3, "user-2": 4 }, 7)))
       .mockRejectedValueOnce(new Error("pool unavailable"));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1");
 
     const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
-    const playerRow = within(poolRegion).getByRole("row", { name: /Planeswalker/ });
-    expect(within(playerRow).getAllByText("3").length).toBeGreaterThan(0);
-
-    await userEvent.selectOptions(within(poolRegion).getByRole("combobox", { name: "Card Pool week" }), "round-2");
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
 
     expect(await within(poolRegion).findByText("We could not load pool breakdown.")).toBeTruthy();
-    expect(
-      within(within(poolRegion).getByRole("row", { name: /Planeswalker/ })).getAllByText("3").length
-    ).toBeGreaterThan(0);
+    const planeswalkerRow = within(poolRegion).getByRole("row", { name: /Planeswalker/ });
+    expect(within(planeswalkerRow).getByText("7 / 16")).toBeTruthy();
+    expect(within(planeswalkerRow).getAllByText("3").length).toBeGreaterThan(0);
+    expect(fetchMock.mock.calls.filter(([url]) => (url as string).includes("/card-pool"))).toHaveLength(2);
+  });
+
+  it("keeps the picked week's Card Pool numbers when the last week's refresh lands late", async () => {
+    let resolveWeekOneRefresh: (response: Response) => void = () => undefined;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope({ "user-1": 3, "user-2": 4 }, 7)))
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveWeekOneRefresh = resolve;
+          })
+      )
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope({ "user-1": 11, "user-2": 12 }, 9)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
+    const planeswalkerRow = () => within(poolRegion).getByRole("row", { name: /Planeswalker/ });
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await userEvent.selectOptions(within(poolRegion).getByRole("combobox", { name: "Card Pool week" }), "round-2");
+    await waitFor(() => {
+      expect(within(planeswalkerRow()).getByText("9 / 16")).toBeTruthy();
+    });
+
+    await act(async () => {
+      resolveWeekOneRefresh(jsonResponse(poolBreakdownEnvelope({ "user-1": 5, "user-2": 6 }, 8)));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(within(planeswalkerRow()).getByText("9 / 16")).toBeTruthy();
+    expect(within(planeswalkerRow()).getAllByText("11").length).toBeGreaterThan(0);
+    expect(within(poolRegion).queryByText("8 / 16")).toBeNull();
+    expect(within(poolRegion).queryByText("5")).toBeNull();
   });
 
   it.each(["resolves", "rejects"] as const)(
