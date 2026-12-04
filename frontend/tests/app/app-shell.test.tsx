@@ -804,6 +804,13 @@ describe("AppShell", () => {
     expect(screen.queryByText("Not saved yet")).toBeNull();
     expect((screen.getByRole("button", { name: "Save timezone" }) as HTMLButtonElement).disabled).toBe(true);
     expect(timeZoneName(WINTER)).toBe("PST");
+
+    // Picking another zone replaces the save message with the unsaved note; the saved zone stays.
+    await user.selectOptions(select, "America/Denver");
+    expect(screen.queryByText("Timezone saved.")).toBeNull();
+    expect(screen.getByText("Not saved yet")).toBeTruthy();
+    expect(screen.getByText("Saved: Pacific (America/Los_Angeles)")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Save timezone" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("clears the profile timezone with Use my browser's timezone", async () => {
