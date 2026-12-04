@@ -262,6 +262,12 @@ export async function loadProfile(): Promise<ProfileDetail> {
   return normalizeProfileEnvelope(response);
 }
 
+// The user menu's load when a signed-in period starts: the same request, as its own export so app
+// tests that queue fetch responses in call order can leave it out (tests/setup.ts).
+export function loadSignInProfile(): Promise<ProfileDetail> {
+  return loadProfile();
+}
+
 export async function updateProfile(payload: UpdateProfilePayload): Promise<ProfileDetail> {
   const body: Record<string, unknown> = {};
 

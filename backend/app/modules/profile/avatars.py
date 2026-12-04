@@ -56,8 +56,15 @@ class AvatarValidationError(ValueError):
         self.details = details
 
 
+def avatar_version(avatar_path: str) -> str:
+    # Stored names are "{user id}-{random hex}.{ext}": the random part is new on each upload and
+    # never carries the user id.
+    return Path(avatar_path).stem.rpartition("-")[2]
+
+
 def avatar_url(avatar_path: str | None) -> str | None:
-    return PROFILE_AVATAR_URL if avatar_path else None
+    # The version gives each new picture a new URL, so browsers never show a replaced one.
+    return f"{PROFILE_AVATAR_URL}?v={avatar_version(avatar_path)}" if avatar_path else None
 
 
 def avatar_storage_dir(settings: Settings) -> Path:
@@ -447,6 +454,7 @@ __all__ = [
     "avatar_file_path",
     "avatar_storage_dir",
     "avatar_url",
+    "avatar_version",
     "delete_avatar_file",
     "ensure_avatar_storage_dir",
     "inspect_avatar_upload",

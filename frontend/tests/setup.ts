@@ -19,6 +19,14 @@ vi.mock("../src/api/sandbox", async (importOriginal) => ({
   })
 }));
 
+// The same for the user menu's sign-in profile load. AppShell tests call vi.unmock on this module.
+vi.mock("../src/api/profile", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/api/profile")>()),
+  loadSignInProfile: vi.fn(async () => {
+    throw new Error("The sign-in profile load is not part of this test.");
+  })
+}));
+
 // The signed-in user's profile timezone is module state: start every test on the browser's zone.
 afterEach(() => {
   setViewerTimeZone(null);

@@ -67,7 +67,7 @@ const TIME_ZONE_OPTIONS = [
 
 export function ProfilePage() {
   const session = useAuthSession();
-  const { setSession } = useAuthSessionActions();
+  const { setSession, syncMenuProfile } = useAuthSessionActions();
   const sessionUserId = session.status === "authenticated" ? session.user.id : null;
   const [profile, setProfile] = useState<ProfileDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -151,6 +151,8 @@ export function ProfilePage() {
         titles: updatedProfile.availableTitles.map((title) => title.name)
       }
     });
+    // The user menu's button shows an uploaded or removed picture at once.
+    syncMenuProfile(updatedProfile);
   }
 
   function beginProfileSummaryEdit() {
