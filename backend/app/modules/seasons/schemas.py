@@ -260,6 +260,10 @@ class SeasonDetailResponse(BaseModel):
     rules_text: str | None
     rules_updated_at: datetime | None
     rules_updated_by_name: str | None
+    # The lowest pack counts the saved pools allow now; Initial packs locks once Pre-Week 1 closes.
+    min_season_pack_count: int
+    min_initial_pack_count: int
+    initial_pack_count_locked: bool
 
     @classmethod
     def from_result(cls, result: SeasonDetailResult) -> Self:
@@ -324,6 +328,9 @@ class SeasonDetailResponse(BaseModel):
                 else None
             ),
             **SeasonRulesResponse.from_state(result.rules).model_dump(),
+            min_season_pack_count=result.min_season_pack_count,
+            min_initial_pack_count=result.min_initial_pack_count,
+            initial_pack_count_locked=result.initial_pack_count_locked,
         )
 
 

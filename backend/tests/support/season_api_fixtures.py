@@ -85,6 +85,10 @@ class FakeExecuteResult:
     def scalars(self) -> FakeScalarResult:
         return FakeScalarResult(self._values)
 
+# The largest pool and Pre-Week 1 totals behind the lowest pack counts (#459). The fake sessions
+# answer them with no cards saved, outside the queued results.
+LARGEST_PACK_TOTAL_SQL = "SELECT max(anon_1.cards)"
+
 class FakeSeasonSession:
     def __init__(self, execute_results: list[list[object]]) -> None:
         self.execute_results = execute_results
@@ -99,6 +103,8 @@ class FakeSeasonSession:
 
     async def execute(self, statement: object) -> FakeExecuteResult:
         self.executed_statements.append(statement)
+        if str(statement).startswith(LARGEST_PACK_TOTAL_SQL):
+            return FakeExecuteResult([0])
         if self.execute_results:
             return FakeExecuteResult(self.execute_results.pop(0))
         return FakeExecuteResult([])

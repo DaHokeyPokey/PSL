@@ -2174,6 +2174,44 @@ describe("Commissioner portal routes", () => {
     expect(screen.getAllByText("1/10").length).toBeGreaterThanOrEqual(2);
   });
 
+  it("offers 0 to 20 Season packs and Additional set packs in the upcoming season editor", async () => {
+    // #459: both share one list; Initial pack count keeps 6 to 10.
+    const draftFavorites = { id: "set-2", code: "dft", name: "Draft Favorites" };
+    const upcoming = seasonDetail({
+      active_participant_count: 1,
+      additional_selected_set_ids: ["set-2"],
+      additional_selected_sets: [draftFavorites],
+      lifecycle_phase: "scheduled",
+      name: "Upcoming Season",
+      secondary_selected_set: draftFavorites,
+      secondary_selected_set_id: "set-2",
+      status: "scheduled"
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockImplementation((url: string) =>
+        Promise.resolve().then(() =>
+          url.includes("/seasons/commissioner/upcoming")
+            ? upcomingListResponse([upcoming])
+            : jsonResponse({ error: { code: "not_found", message: "Not found." } }, { status: 404 })
+        )
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit upcoming season settings" }));
+
+    const optionsOf = (label: string) =>
+      Array.from((screen.getByLabelText(label) as HTMLSelectElement).options).map((option) => option.value);
+    const packOptions = Array.from({ length: 21 }, (_, count) => String(count));
+    expect(optionsOf("Season packs")).toEqual(packOptions);
+    expect(optionsOf("Additional set packs")).toEqual(packOptions);
+    expect(optionsOf("Initial pack count")).toEqual(["6", "7", "8", "9", "10"]);
+  });
+
   function scheduleNotFoundResponse(): Response {
     return jsonResponse(
       { error: { code: "schedule_not_found", message: "Schedule was not found." } },
@@ -3042,24 +3080,29 @@ describe("Commissioner portal routes", () => {
     expect(Array.from((screen.getByLabelText("Initial pack count") as HTMLSelectElement).options).map(
       (option) => option.value
     )).toEqual(["6", "7", "8", "9", "10"]);
+    // #459: Season packs and Additional set packs offer 0 to 20.
+    const packOptions = Array.from({ length: 21 }, (_, count) => String(count));
     expect(Array.from((screen.getByLabelText("Season packs") as HTMLSelectElement).options).map(
       (option) => option.value
-    )).toEqual(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"]);
+    )).toEqual(packOptions);
     const seasonPacksHelpId = screen.getByLabelText("Season packs").getAttribute("aria-describedby");
     expect(document.getElementById(seasonPacksHelpId ?? "")?.textContent).toBe("Include 1 pack per bye week.");
     expect(screen.getByLabelText("Initial pack count").getAttribute("aria-describedby")).toBeNull();
 
     expect(screen.getByLabelText("Primary deck set")).toBeTruthy();
     expect(screen.getByLabelText("Additional sets")).toBeTruthy();
-    expect((screen.getByLabelText("Additional set packs") as HTMLSelectElement).disabled).toBe(true);
+    const additionalSetPacks = screen.getByLabelText("Additional set packs") as HTMLSelectElement;
+    expect(additionalSetPacks.disabled).toBe(true);
+    expect(Array.from(additionalSetPacks.options).map((option) => option.value)).toEqual(packOptions);
 
+    fireEvent.change(screen.getByLabelText("Season packs"), { target: { value: "20" } });
     fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
         4,
         "/api/v1/seasons/season-1/settings",
-        expect.objectContaining({ method: "PUT" })
+        expect.objectContaining({ body: expect.stringContaining("\"season_pack_count\":20"), method: "PUT" })
       );
     });
     expect(screen.getByText("Draft saved.")).toBeTruthy();

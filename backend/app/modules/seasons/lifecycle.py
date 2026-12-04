@@ -89,18 +89,21 @@ from .shared import (
     _count_active_members,
     _date_on_or_after_week_day,
     _has_published_regular_schedule,
+    _initial_pack_count_locked,
     _lifecycle_state,
     _load_active_participants,
     _load_additional_sets,
     _load_allowed_set,
     _load_current_rules,
     _load_included_basic_land_fallback_set,
+    _load_largest_pack_totals,
     _load_latest_rules_version,
     _load_live_invites,
     _load_season,
     _load_season_additional_sets,
     _load_season_for_update,
     _notify_user,
+    _pack_count_floor,
     _participant_counts_as_member,
     _publish_blockers,
     _require_commissioner_or_admin,
@@ -115,6 +118,13 @@ from .shared import (
     _windows_overlap,
     derive_playoff_end_date,
 )
+
+# The pack settings, as players see them on the season page.
+_PACK_SETTING_LABELS = {
+    "initial_pack_count": "Initial packs",
+    "season_pack_count": "Season packs",
+    "secondary_season_pack_count": "Additional season packs",
+}
 
 
 async def create_season(
@@ -710,15 +720,6 @@ async def _load_playoff_bracket_end_date(
     last_round_date = cast(date | None, result.scalars().first())
     return last_round_date + timedelta(days=1) if last_round_date is not None else None
 
-async def _weekly_add_saved(db: SeasonDbSession, *, season_id: uuid.UUID) -> bool:
-    result = await db.execute(
-        select(SeasonCardPoolWeeklyIntakeEntry.id)
-        .where(SeasonCardPoolWeeklyIntakeEntry.season_id == season_id)
-        .limit(1)
-    )
-    return result.scalars().first() is not None
-
-
 async def update_season_settings(
     db: SeasonDbSession,
     *,
@@ -819,6 +820,9 @@ async def update_season_settings(
                 code="secondary_set_order_mismatch",
                 message="Secondary set must be the first additional set.",
             )
+        largest_pool, largest_pre_week_one = await _load_largest_pack_totals(
+            db, season_id=season.id
+        )
         _validate_settings_mutability(
             season,
             selected_set_id=selected_set_id,
@@ -832,13 +836,12 @@ async def update_season_settings(
             include_commissioner_as_member=include_commissioner_as_member,
             initial_pack_count=initial_pack_count,
             season_pack_count=season_pack_count,
-            secondary_season_pack_count=secondary_season_pack_count,
             season_end_date=season_end_date,
             playoff_start_date=playoff_start_date,
             playoff_end_date=playoff_end_date,
             playoff_slots=playoff_slots,
-            weekly_add_saved=season.in_catch_up
-            and await _weekly_add_saved(db, season_id=season.id),
+            largest_pool_cards=largest_pool,
+            largest_pre_week_one_cards=largest_pre_week_one,
         )
         regular_rounds_to_redate, playoff_rounds_to_redate = await _schedule_rounds_to_redate(
             db,
@@ -927,8 +930,8 @@ async def update_season_settings(
         )
         await _validate_lifecycle_window_available(db, season=conflict_probe)
 
-        changed_fields = [
-            field_name
+        changes = [
+            (field_name, old_value, new_value)
             for field_name, old_value, new_value in (
                 ("name", season.name, name if name is not None else season.name),
                 ("selected_set_id", season.selected_set_id, selected_set_id),
@@ -967,6 +970,12 @@ async def update_season_settings(
             )
             if old_value != new_value
         ]
+        changed_fields = [field_name for field_name, _, _ in changes]
+        pack_changes = {
+            field_name: {"old": old_value, "new": new_value}
+            for field_name, old_value, new_value in changes
+            if field_name in _PACK_SETTING_LABELS
+        }
 
         if name is not None:
             season.name = name
@@ -1032,8 +1041,29 @@ async def update_season_settings(
             resource_id=season.id,
             season_id=season.id,
             request_id=request_id,
-            metadata={"changed_fields": changed_fields},
+            metadata={"changed_fields": changed_fields}
+            | ({"pack_changes": pack_changes} if pack_changes else {}),
         )
+        # A draft has no players yet; everyone in a published season hears of new pack totals.
+        if pack_changes and season.status is not SeasonStatus.DRAFT:
+            body = " ".join(
+                f"{_PACK_SETTING_LABELS[field_name]} changed from {change['old']} "
+                f"to {change['new']}."
+                for field_name, change in pack_changes.items()
+            )
+            for participant in active_participants:
+                await _notify_user(
+                    db,
+                    user_id=participant.user_id,
+                    season_id=season.id,
+                    actor_user_id=actor_user_id,
+                    notification_type=NotificationType.SYSTEM,
+                    title="Pack totals changed",
+                    body=body,
+                    resource_type="season",
+                    resource_id=season.id,
+                    metadata={"season_name": season.name, "pack_changes": pack_changes},
+                )
         included_basic_land_fallback_set = await _load_included_basic_land_fallback_set(
             db, selected_set=selected_set, additional_selected_sets=additional_selected_sets
         )
@@ -1054,6 +1084,11 @@ async def update_season_settings(
             lifecycle=_lifecycle_state(season),
             included_basic_land_fallback_set=included_basic_land_fallback_set,
             rules=rules,
+            min_season_pack_count=_pack_count_floor(largest_pool, season.season_pack_count),
+            min_initial_pack_count=_pack_count_floor(
+                largest_pre_week_one, season.initial_pack_count
+            ),
+            initial_pack_count_locked=_initial_pack_count_locked(season, _business_today()),
         )
     except Exception:
         await db.rollback()

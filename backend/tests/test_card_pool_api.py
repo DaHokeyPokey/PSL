@@ -4,7 +4,7 @@ import asyncio
 import uuid
 from collections import Counter
 from collections.abc import Callable, Generator
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, cast
@@ -30,6 +30,8 @@ from app.modules.seasons import lifecycle as season_lifecycle
 from app.modules.seasons import shared as season_shared
 from app.modules.seasons import snapshots as season_snapshots
 from app.modules.seasons.models import (
+    Notification,
+    NotificationType,
     Season,
     SeasonAdditionalSet,
     SeasonMatch,
@@ -1932,35 +1934,48 @@ def test_a_season_keeps_its_own_sets_taken_out_of_play(
     assert [item.id for item in detail.additional_selected_sets] == [world.secondary_set.id]
 
 
-def _save_season_sets(
-    world: SimpleNamespace, selected_set_id: uuid.UUID, *additional_set_ids: uuid.UUID
-) -> Any:
-    """Saves the season's settings unchanged except for its sets."""
+def _save_season_settings(world: SimpleNamespace, **changes: Any) -> Any:
+    """Saves the season's settings with `changes`, as an admin."""
     season = world.season
+    settings: dict[str, Any] = {
+        "selected_set_id": season.selected_set_id,
+        "secondary_selected_set_id": season.secondary_selected_set_id,
+        "name": None,
+        "season_start_date": season.season_start_date,
+        "week_start_day": season.week_start_day,
+        "business_timezone": season.business_timezone,
+        "season_end_date": season.season_end_date,
+        "playoff_start_date": season.playoff_start_date,
+        "playoff_end_date": season.playoff_end_date,
+        "playoff_slots": season.playoff_slots,
+        "participant_limit": season.participant_limit,
+        "deck_minimum_size": season.deck_minimum_size,
+        "initial_pack_count": season.initial_pack_count,
+        "season_pack_count": season.season_pack_count,
+        "secondary_season_pack_count": season.secondary_season_pack_count,
+        "max_copies_per_card": season.max_copies_per_card,
+    }
     return asyncio.run(
         season_lifecycle.update_season_settings(
             world.db,
             season_id=season.id,
             actor_user_id=world.viewer.id,
             actor_is_admin=True,
-            selected_set_id=selected_set_id,
-            secondary_selected_set_id=additional_set_ids[0] if additional_set_ids else None,
-            additional_selected_set_ids=list(additional_set_ids),
-            name=None,
-            season_start_date=season.season_start_date,
-            week_start_day=season.week_start_day,
-            business_timezone=season.business_timezone,
-            season_end_date=season.season_end_date,
-            playoff_start_date=season.playoff_start_date,
-            playoff_end_date=season.playoff_end_date,
-            playoff_slots=season.playoff_slots,
-            participant_limit=season.participant_limit,
-            deck_minimum_size=season.deck_minimum_size,
-            initial_pack_count=season.initial_pack_count,
-            season_pack_count=season.season_pack_count,
-            secondary_season_pack_count=0,
-            max_copies_per_card=season.max_copies_per_card,
+            **{**settings, **changes},
         )
+    )
+
+
+def _save_season_sets(
+    world: SimpleNamespace, selected_set_id: uuid.UUID, *additional_set_ids: uuid.UUID
+) -> Any:
+    """Saves the season's settings unchanged except for its sets."""
+    return _save_season_settings(
+        world,
+        selected_set_id=selected_set_id,
+        secondary_selected_set_id=additional_set_ids[0] if additional_set_ids else None,
+        additional_selected_set_ids=list(additional_set_ids),
+        secondary_season_pack_count=0,
     )
 
 
@@ -1987,6 +2002,216 @@ def test_season_settings_still_refuse_picking_a_new_set_out_of_play(change: str)
 
     with pytest.raises(season_shared.SelectedSetNotFoundError):
         _save_season_sets(world, *sets)
+
+
+def _running_pack_world(
+    *,
+    days_since_start: int,
+    pool_cards: int = 0,
+    pre_week_one_cards: int = 0,
+    additional_sets: tuple[ScryfallSet, ...] = (),
+    **season_values: object,
+) -> SimpleNamespace:
+    """An active season `days_since_start` days in (#459). The owner holds `pool_cards` cards and
+    saved `pre_week_one_cards` of them in Pre-Week 1; the viewer holds one pack, saved there."""
+    set_record = _set_record()
+    # SQLite stores cmc as text, so a Decimal could not be read back.
+    card = _card_record(set_record.id, cmc=None)
+    world = _pool_world(set_record, additional_sets=additional_sets, cards=(card,))
+    start = season_shared._business_today() - timedelta(days=days_since_start)
+    values: dict[str, object] = {
+        "status": SeasonStatus.ACTIVE,
+        "season_start_date": start,
+        "season_end_date": start + timedelta(weeks=8, days=-1),
+        "playoff_start_date": start + timedelta(weeks=9),
+        "playoff_end_date": start + timedelta(weeks=10),
+    }
+    world.db.session.execute(
+        update(Season).where(Season.id == world.season.id).values(**{**values, **season_values})
+    )
+    rows: list[object] = []
+    for user_id, cards, saved_cards in (
+        (world.owner.id, pool_cards, pre_week_one_cards),
+        (world.viewer.id, 14, 14),
+    ):
+        if cards:
+            rows.append(
+                _pool_entry(
+                    season_id=world.season.id,
+                    user_id=user_id,
+                    card_printing_id=card.id,
+                    quantity=cards,
+                )
+            )
+        if saved_cards:
+            rows.append(
+                SeasonCardPoolWeeklyIntakeEntry(
+                    id=uuid.uuid4(),
+                    season_id=world.season.id,
+                    user_id=user_id,
+                    week_number=1,
+                    card_printing_id=card.id,
+                    finish=CardFinish.NONFOIL,
+                    quantity_delta=saved_cards,
+                    entry_type="player_add",
+                    created_by_user_id=user_id,
+                    created_at=datetime(2026, 6, 9, 12, 0, tzinfo=UTC),
+                )
+            )
+    _store(world, *rows)
+    return world
+
+
+def _pack_notices(world: SimpleNamespace) -> list[tuple[uuid.UUID, str | None]]:
+    return sorted(
+        (item.user_id, item.body) for item in world.db.added if isinstance(item, Notification)
+    )
+
+
+def test_raising_a_running_seasons_season_packs_grows_every_players_season_cap() -> None:
+    # #459: Season 4 goes from 15 to 16 season packs well after its start date.
+    world = _running_pack_world(days_since_start=20, pool_cards=84)
+
+    def owner_allowance() -> Any:
+        return asyncio.run(
+            get_weekly_intake_allowance(
+                world.db, season_id=world.season.id, actor_user_id=world.owner.id, week_number=1
+            )
+        )
+
+    before = owner_allowance()
+    detail = _save_season_settings(world, season_pack_count=16)
+    after = owner_allowance()
+
+    assert detail.season.season_pack_count == 16
+    assert (before.season_card_cap, before.season_remaining_cards) == (210, 126)
+    assert (after.season_card_cap, after.season_remaining_cards) == (224, 140)
+    audit_logs = [item for item in world.db.added if isinstance(item, AuditLog)]
+    assert [log.metadata_json for log in audit_logs] == [
+        {
+            "changed_fields": ["season_pack_count"],
+            "pack_changes": {"season_pack_count": {"old": 15, "new": 16}},
+        }
+    ]
+    assert _pack_notices(world) == sorted(
+        (user.id, "Season packs changed from 15 to 16.") for user in (world.owner, world.viewer)
+    )
+    notice = next(item for item in world.db.added if isinstance(item, Notification))
+    assert (notice.type, notice.season_id, notice.metadata_json["season_name"]) == (
+        NotificationType.SYSTEM,
+        world.season.id,
+        world.season.name,
+    )
+
+
+def test_season_packs_go_no_lower_than_the_largest_pool() -> None:
+    # 160 cards fill 11 packs and part of a 12th.
+    world = _running_pack_world(days_since_start=20, pool_cards=160)
+
+    with pytest.raises(season_shared.SeasonValidationError) as raised:
+        _save_season_settings(world, season_pack_count=11)
+
+    assert raised.value.code == "season_pack_count_below_pool"
+    assert raised.value.message == (
+        "Season packs can't go below 12: a player already has 12 packs' worth of cards."
+    )
+    assert world.season.season_pack_count == 15
+    detail = _save_season_settings(world, season_pack_count=12)
+    assert (detail.season.season_pack_count, detail.min_season_pack_count) == (12, 12)
+
+
+def test_initial_packs_change_in_round_one_down_to_the_largest_saved_pre_week_one() -> None:
+    # Round 1 ends tomorrow; the owner saved 5 packs' worth in Pre-Week 1.
+    world = _running_pack_world(days_since_start=6, pool_cards=70, pre_week_one_cards=70)
+
+    with pytest.raises(season_shared.SeasonValidationError) as raised:
+        _save_season_settings(world, initial_pack_count=4)
+
+    assert raised.value.code == "initial_pack_count_below_saved"
+    assert raised.value.message == (
+        "Initial packs can't go below 5: a player already saved 5 packs' worth of cards "
+        "in Pre-Week 1."
+    )
+    assert _save_season_settings(world, initial_pack_count=5).season.initial_pack_count == 5
+    assert _save_season_settings(world, initial_pack_count=7).season.initial_pack_count == 7
+    assert {body for _, body in _pack_notices(world)} == {
+        "Initial packs changed from 6 to 5.",
+        "Initial packs changed from 5 to 7.",
+    }
+
+
+@pytest.mark.parametrize("catch_up", [False, True], ids=["round 1 ended", "catch-up"])
+def test_initial_packs_lock_once_pre_week_one_closes_unless_catch_up_keeps_it_open(
+    catch_up: bool,
+) -> None:
+    world = _running_pack_world(days_since_start=7, catch_up=catch_up)
+
+    if catch_up:
+        assert _save_season_settings(world, initial_pack_count=7).season.initial_pack_count == 7
+        return
+    with pytest.raises(season_shared.SeasonValidationError) as raised:
+        _save_season_settings(world, initial_pack_count=7)
+    assert raised.value.code == "initial_pack_count_locked"
+    assert raised.value.message == "Initial packs cannot be changed after Pre-Week 1 closes."
+
+
+def test_initial_packs_still_stay_within_season_packs_in_a_running_season() -> None:
+    world = _running_pack_world(days_since_start=3)
+
+    with pytest.raises(season_shared.SeasonValidationError) as raised:
+        _save_season_settings(world, initial_pack_count=16)
+
+    assert raised.value.code == "invalid_pack_counts"
+
+
+def test_additional_season_packs_change_in_a_running_season() -> None:
+    secondary = _set_record(code="sec", name="Secondary Set")
+    world = _running_pack_world(
+        days_since_start=20,
+        additional_sets=(secondary,),
+        secondary_selected_set_id=secondary.id,
+    )
+
+    detail = _save_season_settings(world, secondary_season_pack_count=3)
+
+    assert detail.season.secondary_season_pack_count == 3
+    assert {body for _, body in _pack_notices(world)} == {
+        "Additional season packs changed from 0 to 3."
+    }
+
+
+def test_an_archived_season_still_refuses_pack_changes() -> None:
+    world = _running_pack_world(days_since_start=20, status=SeasonStatus.ARCHIVED)
+
+    with pytest.raises(season_shared.SeasonValidationError) as raised:
+        _save_season_settings(world, season_pack_count=16)
+
+    assert raised.value.code == "season_archived"
+    assert _pack_notices(world) == []
+
+
+@pytest.mark.parametrize(
+    ("days_since_start", "initial_locked"), [(6, False), (7, True)], ids=["round 1", "after"]
+)
+def test_season_detail_names_the_lowest_pack_counts_allowed_now(
+    days_since_start: int, initial_locked: bool
+) -> None:
+    world = _running_pack_world(
+        days_since_start=days_since_start, pool_cards=160, pre_week_one_cards=70
+    )
+
+    detail = asyncio.run(
+        season_shared._build_detail_result(
+            world.db, season=world.season, selected_set=None, actor_user_id=world.viewer.id
+        )
+    )
+
+    response = SeasonDetailResponse.from_result(detail).model_dump(mode="json")
+    assert (
+        response["min_season_pack_count"],
+        response["min_initial_pack_count"],
+        response["initial_pack_count_locked"],
+    ) == (12, 5, initial_locked)
 
 
 def test_publish_still_refuses_a_draft_whose_set_is_out_of_play() -> None:

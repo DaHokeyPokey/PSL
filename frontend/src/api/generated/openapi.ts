@@ -4432,10 +4432,16 @@ export interface components {
             included_basic_land_fallback_set: components["schemas"]["SeasonBasicLandSetResponse"] | null;
             /** Initial Pack Count */
             initial_pack_count: number;
+            /** Initial Pack Count Locked */
+            initial_pack_count_locked: boolean;
             /** Lifecycle Phase */
             lifecycle_phase: string;
             /** Max Copies Per Card */
             max_copies_per_card: number | null;
+            /** Min Initial Pack Count */
+            min_initial_pack_count: number;
+            /** Min Season Pack Count */
+            min_season_pack_count: number;
             /** Name */
             name: string;
             /** Participant Limit */

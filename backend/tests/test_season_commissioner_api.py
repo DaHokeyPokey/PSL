@@ -37,6 +37,7 @@ from app.modules.seasons.services import (
     SeasonLifecycleState,
 )
 from tests.support.season_api_fixtures import (
+    LARGEST_PACK_TOTAL_SQL,
     FakeDb,
     FakeExecuteResult,
     FakeSeasonSession,
@@ -1230,6 +1231,8 @@ def test_commissioner_dashboard_auto_publishes_current_draft_schedule(
                 return FakeExecuteResult([match])
             if "FROM season_match_results" in statement_text:
                 return FakeExecuteResult([])
+            if statement_text.startswith(LARGEST_PACK_TOTAL_SQL):
+                return FakeExecuteResult([0])
             if "FROM season_card_pool_entries" in statement_text:
                 return FakeExecuteResult([(commissioner.id, 52), (member.id, 48)])
             return FakeExecuteResult([])
