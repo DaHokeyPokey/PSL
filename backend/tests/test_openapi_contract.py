@@ -38,6 +38,17 @@ def test_only_the_signed_in_users_own_responses_carry_a_timezone() -> None:
     assert carrying_timezone == {"AuthUserResponse", "ProfileResponse", "ProfileUpdateRequest"}
 
 
+def test_season_member_avatar_is_documented_as_an_image() -> None:
+    responses = app.openapi()["paths"]["/api/v1/seasons/{season_id}/members/{user_id}/avatar"][
+        "get"
+    ]["responses"]
+
+    assert set(responses["200"]["content"]) == {"image/png", "image/jpeg", "image/webp"}
+    assert responses["404"]["content"] == {
+        "application/json": {"schema": {"$ref": "#/components/schemas/ApiErrorResponse"}}
+    }
+
+
 def test_export_openapi_is_deterministic_without_database(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

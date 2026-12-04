@@ -719,7 +719,19 @@ async def list_season_participants(
     return SeasonParticipantsResponse.from_page(page)
 
 
-@router.get("/{season_id}/members/{user_id}/avatar")
+@router.get(
+    "/{season_id}/members/{user_id}/avatar",
+    response_class=FileResponse,
+    responses={
+        200: {
+            "description": "The player's profile picture.",
+            "content": {
+                media_type: {"schema": {"type": "string", "format": "binary"}}
+                for media_type in ("image/png", "image/jpeg", "image/webp")
+            },
+        }
+    },
+)
 async def get_season_member_avatar(
     season_id: uuid.UUID,
     user_id: uuid.UUID,
@@ -738,9 +750,12 @@ async def get_season_member_avatar(
         )
     except season_services.SeasonServiceError as exc:
         _raise_api_error(exc)
-    # The URL's version changes with each new picture, so a short private cache is safe.
+    # The URL's version changes with each new picture, so a short private cache is safe. A browser
+    # cache is shared by every account signed in to it, so Vary: Cookie keeps it per account.
     return FileResponse(
-        path, media_type=content_type, headers={"Cache-Control": "private, max-age=300"}
+        path,
+        media_type=content_type,
+        headers={"Cache-Control": "private, max-age=300", "Vary": "Cookie"},
     )
 
 

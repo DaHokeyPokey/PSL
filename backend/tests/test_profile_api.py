@@ -468,9 +468,9 @@ def test_get_avatar_returns_image_file(
 def _season_avatar_world(tmp_path: Path, *, season_status: SeasonStatus) -> SimpleNamespace:
     users = {
         name: _season_user(username=name)
-        for name in ("commissioner", "viewer", "pictured", "plain", "outsider", "admin")
+        for name in ("commissioner", "viewer", "pictured", "plain", "removed", "outsider", "admin")
     }
-    for name in ("pictured", "outsider"):
+    for name in ("pictured", "removed", "outsider"):
         user = users[name]
         user.avatar_path = f"{user.id}-0f1e2d3c4b5a6978.png"
         (tmp_path / user.avatar_path).write_bytes(f"{name}-png".encode())
@@ -485,10 +485,15 @@ def _season_avatar_world(tmp_path: Path, *, season_status: SeasonStatus) -> Simp
                 if name == "commissioner"
                 else SeasonParticipantRole.MEMBER
             ),
-            status=SeasonParticipantStatus.ACTIVE,
+            # A player who left still shows in the schedule they played.
+            status=(
+                SeasonParticipantStatus.REMOVED
+                if name == "removed"
+                else SeasonParticipantStatus.ACTIVE
+            ),
             joined_via="invite_acceptance",
         )
-        for name in ("commissioner", "viewer", "pictured", "plain")
+        for name in ("commissioner", "viewer", "pictured", "plain", "removed")
     ]
     # The test client runs the app on another thread, so the one in-memory database is shared.
     engine = create_engine(
@@ -511,6 +516,7 @@ def _season_avatar_world(tmp_path: Path, *, season_status: SeasonStatus) -> Simp
         (SeasonStatus.ACTIVE, "commissioner", "pictured", 200),
         (SeasonStatus.ACTIVE, "admin", "pictured", 200),
         (SeasonStatus.DRAFT, "commissioner", "pictured", 200),
+        (SeasonStatus.ACTIVE, "viewer", "removed", 200),
         # Nobody else, and nobody's picture outside the season.
         (SeasonStatus.ACTIVE, "outsider", "pictured", 404),
         (SeasonStatus.DRAFT, "viewer", "pictured", 404),
@@ -544,8 +550,11 @@ def test_season_member_avatar_is_served_to_whoever_can_view_the_season(
     if expected_status == 200:
         assert response.headers["content-type"] == "image/png"
         assert response.headers["cache-control"] == "private, max-age=300"
+        # A browser cache is per profile, not per account: another sign-in must not reuse it.
+        vary = [value.strip().casefold() for value in response.headers.get("vary", "").split(",")]
+        assert "cookie" in vary
         assert response.headers["etag"]
-        assert response.content == b"pictured-png"
+        assert response.content == f"{target}-png".encode()
         return
     error = response.json()["error"]
     # One answer for every refusal, so it never tells whether a player exists or has a picture.
