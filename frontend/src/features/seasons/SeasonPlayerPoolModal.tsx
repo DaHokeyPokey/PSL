@@ -21,7 +21,6 @@ import { useVaultCardFilters, type VaultCardFilterSnapshot } from "../vault/useV
 import {
   VAULT_MANA_FILTERS,
   VAULT_MANA_VALUE_OPTIONS,
-  VAULT_PAGE_SIZE_OPTIONS,
   VAULT_RARITY_OPTIONS,
   type OwnedVaultCard,
   type VaultCardOrder
@@ -43,10 +42,7 @@ export function SeasonPlayerPoolModal({
   seasonId: string;
 }) {
   const title = `${playerName}'s card pool`;
-  const filters = useVaultCardFilters<VaultCardOrder>({
-    initialOrder: "collector_number_asc",
-    initialPageSize: VAULT_PAGE_SIZE_OPTIONS[0]
-  });
+  const filters = useVaultCardFilters();
   const [submittedFilters, setSubmittedFilters] = useState<VaultCardFilterSnapshot>(NO_FILTERS);
   const [cards, setCards] = useState<OwnedVaultCard[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);

@@ -28,6 +28,8 @@ import {
   submitMatchResult
 } from "../../api/seasons";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { playerName } from "../../app/playerName";
+import { formatLifecyclePhase } from "../seasons/seasonSettings";
 import { ToastNotification } from "../../components/ToastNotification";
 import { hasPermission } from "../../auth/permissions";
 import { safeSeasonError } from "../seasons/seasonErrors";
@@ -798,7 +800,7 @@ function StandingsTable({ standings }: { standings: StandingRow[] }) {
           {standings.map((row) => (
             <tr key={row.member.id}>
               <td>{row.rank}</td>
-              <td>{row.member.displayName ?? row.member.username}</td>
+              <td>{playerName(row.member)}</td>
               <td>{row.matchRecord}</td>
               <td>{row.gameWins}</td>
               <td>{row.totalPoints}</td>
@@ -936,14 +938,4 @@ function playerNameById(match: ScheduleMatch, userId: string): string {
     return playerName(match.playerTwo);
   }
   return "Player";
-}
-
-function playerName(player: { displayName: string | null; username: string }): string {
-  return player.displayName ?? player.username;
-}
-
-function formatLifecyclePhase(value: string): string {
-  return value
-    .replace(/_/g, " ")
-    .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }

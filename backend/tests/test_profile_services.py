@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.auth.models import GlobalRole
-from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
 from app.modules.decks import services as deck_services
 from app.modules.decks.models import SeasonDeck
 from app.modules.decks.services import SeasonDeckMatch
@@ -27,6 +27,8 @@ from app.modules.profile import avatars
 from app.modules.profile import dashboard as profile_dashboard
 from app.modules.profile import services as profile_services
 from app.modules.profile.models import Title
+from app.modules.seasons import dashboard as seasons_dashboard
+from app.modules.seasons import snapshots as seasons_snapshots
 from app.modules.seasons.models import (
     Season,
     SeasonAdditionalSet,
@@ -48,6 +50,7 @@ from app.modules.seasons.models import (
 from app.modules.users.models import User, UserStatus
 from app.modules.vault import models as vault_models
 from app.modules.vault import profile_vault as vault_profile_vault
+from app.modules.vault import services as vault_services
 from tests.support.db_fakes import FakeExecuteResult
 from tests.support.season_api_fixtures import (
     SQLiteSeasonSession,
@@ -2100,6 +2103,7 @@ _SEASON_PROGRESS_MODELS: tuple[Any, ...] = (
     SeasonResultSubmission,
     SeasonDeck,
     vault_models.SeasonCardPoolEntry,
+    vault_models.SeasonCardPoolWeeklyIntakeEntry,
 )
 
 
@@ -2250,6 +2254,8 @@ def _season_progress_world(
     return SimpleNamespace(
         db=_CountingSQLiteSession(session),
         season=season,
+        main_set=main_set,
+        bolt=bolt,
         me=me,
         ash=ash,
         bree=bree,
@@ -2631,8 +2637,9 @@ def test_current_season_progress_runs_the_same_statements_for_one_match_or_a_sea
     season_statements = _season_progress_statement_count(season)
 
     # Never one statement per match or week: match records, counted matches, season matches,
-    # current deck, season set ids, owned names and total names.
-    assert one_match_statements == season_statements == 7
+    # current deck, season set ids, the three included basic land reads (#333), owned names and
+    # total names.
+    assert one_match_statements == season_statements == 10
     progress = asyncio.run(
         profile_dashboard.build_season_progress(
             cast(profile_services.ProfileDbSession, season.db), user_id=me.id, season=season.season
@@ -2668,3 +2675,194 @@ def test_current_deck_is_empty_when_the_latest_submission_names_no_deck() -> Non
     assert progress.current_deck is None
     # Each week keeps the deck its own result named.
     assert [row.deck_name for row in progress.matches] == ["Izzet Tempo", None]
+
+
+def _weekly_add_season_line(
+    world: SimpleNamespace, *, week_number: int, now: datetime
+) -> tuple[int, int]:
+    """The Weekly Add's `Season: X used, Y left` numbers, read as the Weekly Add page reads them."""
+    allowance = asyncio.run(
+        vault_services.get_weekly_intake_allowance(
+            cast(vault_services.CardPoolDbSession, world.db),
+            season_id=world.season.id,
+            actor_user_id=world.me.id,
+            week_number=week_number,
+            now=now,
+        )
+    )
+    return allowance.season_submitted_cards, allowance.season_remaining_cards
+
+
+def _store_pool_cards(world: SimpleNamespace, quantity: int) -> None:
+    card = _pool_card(world.main_set, "Weekly Add Pick", "90")
+    _store_rows(world, card)
+    _store_rows(
+        world,
+        vault_models.SeasonCardPoolEntry(
+            id=uuid.uuid4(),
+            season_id=world.season.id,
+            user_id=world.me.id,
+            card_printing_id=card.id,
+            quantity=quantity,
+        ),
+    )
+
+
+# Packs Remaining comes from the Weekly Add's own allowance code, so the two never disagree (#461).
+def test_packs_remaining_matches_the_weekly_add_season_line_after_a_win_a_loss_and_a_bye() -> None:
+    world = _season_progress_world()
+    me, weeks = world.me, world.weeks
+    win = _world_match(world, weeks[0], world.ash)
+    loss = _world_match(world, weeks[1], world.bree)
+    bye = _world_bye(world, weeks[2])
+    _store_rows(world, win, loss, bye)
+    _store_rows(
+        world,
+        _world_result(world, win, winner=me, games=(2, 0)),
+        _world_result(world, loss, winner=world.bree, games=(0, 2)),
+    )
+    # With the world's 4 season pool cards: six initial packs, a pack after the win, two after the
+    # loss and the bye pack make 140 of the 210 cards that 15 season packs allow.
+    _store_pool_cards(world, 136)
+    # The bye week, Week 4 (#451).
+    now = datetime(2026, 6, 29, 12, 0, tzinfo=UTC)
+
+    summary = _build_world_current_season(world, now=now)
+
+    assert _weekly_add_season_line(world, week_number=4, now=now) == (140, 70)
+    assert summary.packs_remaining == "5 packs (70 cards) left of 15"
+
+
+def test_packs_remaining_follows_the_season_packs_setting() -> None:
+    world = _season_progress_world()
+    now = datetime(2026, 6, 8, 12, 0, tzinfo=UTC)
+    _store_pool_cards(world, 192)
+
+    before = _build_world_current_season(world, now=now)
+    # Set on the season directly: #459 owns the route that changes Season packs.
+    world.season.season_pack_count = 16
+    world.db.session.commit()
+    after = _build_world_current_season(world, now=now)
+
+    assert before.packs_remaining == "1 pack (14 cards) left of 15"
+    assert after.packs_remaining == "2 packs (28 cards) left of 16"
+    assert _weekly_add_season_line(world, week_number=1, now=now) == (196, 28)
+
+
+# Pool Progress counts the pool the Season Pool lists (#461): its included basic lands (#333)
+# count, a 0-copy row (#335) and a card outside the season's sets don't.
+@pytest.mark.parametrize("basics_from", ["season-set", "fallback-set"])
+def test_pool_progress_counts_the_names_the_season_pool_lists(basics_from: str) -> None:
+    world = _season_progress_world()
+    if basics_from == "season-set":
+        basic_set = world.main_set
+    else:
+        # The season's sets have no basic lands, so the pools include an older core set's.
+        basic_set = _set_record(
+            code="fbs", name="Fallback Set", set_type="core", released_at=date(2026, 1, 9)
+        )
+        _store_rows(world, basic_set)
+    plains = _pool_card(basic_set, "Plains", "250")
+    plains.type_line = "Basic Land — Plains"
+    _store_rows(world, plains)
+
+    summary = _build_world_current_season(world, now=datetime(2026, 6, 8, 12, 0, tzinfo=UTC))
+    pool = asyncio.run(
+        vault_services.list_card_pool(
+            cast(vault_services.CardPoolDbSession, world.db),
+            season_id=world.season.id,
+            owner_user_id=world.me.id,
+            actor_user_id=world.me.id,
+            limit=100,
+            offset=0,
+        )
+    )
+
+    pool_names = {item.card.name for item in pool.results}
+    assert pool_names == {"Lightning Bolt", "Shock", "Plains"}
+    assert summary.season_progress is not None
+    # Of Lightning Bolt, Giant Growth, Opt, Shock and Plains.
+    assert summary.season_progress.pool_progress == profile_dashboard.ProfilePoolProgress(
+        owned_card_names=len(pool_names), total_card_names=5
+    )
+
+
+# Connected areas (#461), Season Pool contents and totals: the Season Pool and its pop-up count,
+# the Weekly Add's season line, the match pool breakdown, the commissioner dashboard, the
+# regular-season snapshot and Pool Progress read one pool alike.
+def test_one_season_pool_reads_the_same_on_every_page() -> None:
+    world = _season_progress_world()
+    me = world.me
+    plains = _pool_card(world.main_set, "Plains", "250")
+    plains.type_line = "Basic Land — Plains"
+    _store_rows(world, plains)
+    # A foil of a printing the pool also holds non-foil (#334).
+    _store_rows(
+        world,
+        vault_models.SeasonCardPoolEntry(
+            id=uuid.uuid4(),
+            season_id=world.season.id,
+            user_id=me.id,
+            card_printing_id=world.bolt.id,
+            finish=CardFinish.FOIL,
+            quantity=1,
+        ),
+    )
+    now = datetime(2026, 6, 8, 12, 0, tzinfo=UTC)
+    db = cast(vault_services.CardPoolDbSession, world.db)
+
+    pool = asyncio.run(
+        vault_services.list_card_pool(
+            db,
+            season_id=world.season.id,
+            owner_user_id=me.id,
+            actor_user_id=me.id,
+            limit=100,
+            offset=0,
+        )
+    )
+    breakdown = asyncio.run(
+        vault_services.list_card_pool_breakdown(db, season_id=world.season.id, actor_user_id=me.id)
+    )
+    dashboard_counts = asyncio.run(
+        seasons_dashboard._load_season_card_pool_counts(world.db, season_id=world.season.id)
+    )
+    snapshot_rows = asyncio.run(
+        seasons_snapshots._load_card_pool_rows(world.db, season_id=world.season.id)
+    )
+    summary = _build_world_current_season(world, now=now)
+
+    # Not the 0-copy Giant Growth (#335) or the Llanowar Elves outside the season's sets.
+    assert sorted(
+        (item.card.name, item.entry.finish.value, item.entry.quantity, item.included_basic_land)
+        for item in pool.results
+    ) == [
+        ("Lightning Bolt", "foil", 1, False),
+        ("Lightning Bolt", "nonfoil", 1, False),
+        ("Lightning Bolt", "nonfoil", 2, False),
+        ("Plains", "nonfoil", 1, True),
+        ("Shock", "nonfoil", 1, False),
+    ]
+    # The pop-up's count leaves the included basic lands out (#333).
+    pool_copies = sum(item.entry.quantity for item in pool.results if not item.included_basic_land)
+    assert pool_copies == 5
+    assert _weekly_add_season_line(world, week_number=1, now=now)[0] == pool_copies
+    assert next(row.total for row in breakdown if row.user_id == me.id) == pool_copies
+    assert dashboard_counts[me.id] == pool_copies
+    assert sorted(
+        (card.name, entry.finish.value, entry.quantity)
+        for entry, card, _set_record, user in snapshot_rows
+        if user.id == me.id
+    ) == [
+        (name, finish, quantity)
+        for name, finish, quantity, included in sorted(
+            (item.card.name, item.entry.finish.value, item.entry.quantity, item.included_basic_land)
+            for item in pool.results
+        )
+        if not included
+    ]
+    assert summary.season_progress is not None
+    assert summary.season_progress.pool_progress is not None
+    assert summary.season_progress.pool_progress.owned_card_names == len(
+        {item.card.name for item in pool.results}
+    )

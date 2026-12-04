@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
 import type { ScheduleMatch, SeasonSchedule } from "../../api/seasons";
+import { slotPlayerName } from "../../app/playerName";
 
 export interface ScheduleWeek {
   label: string;
@@ -111,11 +112,7 @@ export function buildScheduleWeeks(schedule: SeasonSchedule | null): ScheduleWee
 
 function formatScheduleMatch(match: ScheduleMatch): string {
   if (match.isBye) {
-    return `${displaySchedulePlayer(match.byePlayer)} has a bye`;
+    return `${slotPlayerName(match.byePlayer)} has a bye`;
   }
-  return `${displaySchedulePlayer(match.playerOne)} vs ${displaySchedulePlayer(match.playerTwo)}`;
-}
-
-function displaySchedulePlayer(player: ScheduleMatch["playerOne"]): string {
-  return player?.username ?? "Unassigned";
+  return `${slotPlayerName(match.playerOne)} vs ${slotPlayerName(match.playerTwo)}`;
 }

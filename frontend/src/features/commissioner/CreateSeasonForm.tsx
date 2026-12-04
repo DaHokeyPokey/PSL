@@ -23,6 +23,7 @@ import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { playoffFormatSummary } from "../playoffs/playoffFormat";
 import { safeSeasonError } from "../seasons/seasonErrors";
+import { numberField, SEASON_SETTING_DEFAULTS } from "../seasons/seasonSettings";
 import { SeasonRulesEditor } from "./SeasonRulesEditor";
 
 interface CreateSeasonFormState {
@@ -61,17 +62,17 @@ const DEFAULT_FORM: CreateSeasonFormState = {
   seasonStartDate: "",
   seasonEndDate: "",
   weekStartDay: "saturday",
-  businessTimezone: "America/New_York",
-  participantLimit: "8",
+  businessTimezone: SEASON_SETTING_DEFAULTS.businessTimezone,
+  participantLimit: String(SEASON_SETTING_DEFAULTS.participantLimit),
   includeCommissionerAsMember: true,
-  deckMinimumSize: "40",
-  initialPackCount: "6",
-  seasonPackCount: "15",
-  secondarySeasonPackCount: "0",
+  deckMinimumSize: String(SEASON_SETTING_DEFAULTS.deckMinimumSize),
+  initialPackCount: String(SEASON_SETTING_DEFAULTS.initialPackCount),
+  seasonPackCount: String(SEASON_SETTING_DEFAULTS.seasonPackCount),
+  secondarySeasonPackCount: String(SEASON_SETTING_DEFAULTS.secondarySeasonPackCount),
   maxCopiesPerCard: "",
   playoffStartDate: "",
   playoffEndDate: "",
-  playoffSlots: "4",
+  playoffSlots: String(SEASON_SETTING_DEFAULTS.playoffSlots),
   rulesText: ""
 };
 const PLAYOFF_DATE_ORDER_ERROR = "Playoff start date must be after regular season end date.";
@@ -818,7 +819,7 @@ export function CreateSeasonForm() {
                 />
                 <div className="field psl-create-season-field psl-create-season-span-4">
                   <span className="label">Playoff format</span>
-                  <p>{playoffFormatSummary(numberField(form.participantLimit, 8))}</p>
+                  <p>{playoffFormatSummary(numberField(form.participantLimit, SEASON_SETTING_DEFAULTS.participantLimit))}</p>
                 </div>
               </div>
             </fieldset>
@@ -1279,15 +1280,15 @@ function toPayload(form: CreateSeasonFormState): SeasonCreatePayload {
     seasonEndDate: form.seasonEndDate || null,
     playoffStartDate: form.playoffStartDate || null,
     playoffEndDate: form.playoffEndDate || null,
-    playoffSlots: numberField(form.playoffSlots, 4),
-    participantLimit: numberField(form.participantLimit, 8),
+    playoffSlots: numberField(form.playoffSlots, SEASON_SETTING_DEFAULTS.playoffSlots),
+    participantLimit: numberField(form.participantLimit, SEASON_SETTING_DEFAULTS.participantLimit),
     includeCommissionerAsMember: form.includeCommissionerAsMember,
-    deckMinimumSize: numberField(form.deckMinimumSize, 40),
-    initialPackCount: numberField(form.initialPackCount, 6, 0),
-    seasonPackCount: numberField(form.seasonPackCount, 15, 0),
+    deckMinimumSize: numberField(form.deckMinimumSize, SEASON_SETTING_DEFAULTS.deckMinimumSize),
+    initialPackCount: numberField(form.initialPackCount, SEASON_SETTING_DEFAULTS.initialPackCount, 0),
+    seasonPackCount: numberField(form.seasonPackCount, SEASON_SETTING_DEFAULTS.seasonPackCount, 0),
     secondarySeasonPackCount:
       form.secondarySelectedSetIds.length > 0
-        ? numberField(form.secondarySeasonPackCount, 0, 0)
+        ? numberField(form.secondarySeasonPackCount, SEASON_SETTING_DEFAULTS.secondarySeasonPackCount, 0)
         : 0,
     maxCopiesPerCard: form.maxCopiesPerCard.trim() ? numberField(form.maxCopiesPerCard, 1) : null,
     rulesText: form.rulesText
@@ -1311,8 +1312,8 @@ function validateDraftForm(form: CreateSeasonFormState): string | null {
   if (!form.name.trim()) {
     return "Season name is required.";
   }
-  const initialPackCount = numberField(form.initialPackCount, 6, 0);
-  const seasonPackCount = numberField(form.seasonPackCount, 15, 0);
+  const initialPackCount = numberField(form.initialPackCount, SEASON_SETTING_DEFAULTS.initialPackCount, 0);
+  const seasonPackCount = numberField(form.seasonPackCount, SEASON_SETTING_DEFAULTS.seasonPackCount, 0);
   if (initialPackCount > seasonPackCount) {
     return "Initial pack count cannot exceed season packs.";
   }
@@ -1346,11 +1347,6 @@ function validatePublishForm(form: CreateSeasonFormState): string | null {
     return PLAYOFF_DATE_ORDER_ERROR;
   }
   return null;
-}
-
-function numberField(value: string, fallback: number, min = 1): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed >= min ? parsed : fallback;
 }
 
 function setLabel(season: SeasonDetail): string {

@@ -8,6 +8,7 @@ from typing import cast
 from sqlalchemy import func, select
 
 from app.modules.auth.models import GlobalRole
+from app.modules.cards.models import CardPrinting
 from app.modules.seasons.models import (
     Season,
     SeasonMatch,
@@ -24,6 +25,7 @@ from app.modules.seasons.models import (
 from app.modules.seasons.standings import StandingRow, build_regular_season_standings
 from app.modules.users.models import User
 from app.modules.vault.models import SeasonCardPoolEntry
+from app.modules.vault.services import season_pool_row_conditions
 
 from .lifecycle import _choose_commissioner_focus
 from .shared import (
@@ -288,7 +290,8 @@ async def _load_season_card_pool_counts(
             SeasonCardPoolEntry.user_id,
             func.coalesce(func.sum(SeasonCardPoolEntry.quantity), 0),
         )
-        .where(SeasonCardPoolEntry.season_id == season_id)
+        .join(CardPrinting, SeasonCardPoolEntry.card_printing_id == CardPrinting.id)
+        .where(*season_pool_row_conditions(season_id))
         .group_by(SeasonCardPoolEntry.user_id)
     )
     return {user_id: int(total or 0) for user_id, total in result.all()}

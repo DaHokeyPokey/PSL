@@ -2092,10 +2092,10 @@ describe("Commissioner portal routes", () => {
     expect(screen.queryByText("Edit section")).toBeNull();
     expect(screen.queryByText("Search section")).toBeNull();
     expect(screen.getByText("Regular season dates")).toBeTruthy();
-    expect(screen.getAllByText("Sat, Jun 6, 2026 - Sat, Aug 29, 2026").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("Sat, Jun 6, 2026 to Sat, Aug 29, 2026").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("Week starts on")).toBeTruthy();
     expect(screen.getByText("Playoff dates")).toBeTruthy();
-    expect(screen.getByText("Sat, Sep 5, 2026 - Sat, Sep 12, 2026")).toBeTruthy();
+    expect(screen.getByText("Sat, Sep 5, 2026 to Sat, Sep 12, 2026")).toBeTruthy();
     expect(screen.queryByText("Season start date")).toBeNull();
     expect(screen.queryByText("Regular season end date")).toBeNull();
     expect(screen.queryByText("Playoff start date")).toBeNull();
@@ -2261,7 +2261,7 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(generate);
     expect(generate.hasAttribute("disabled")).toBe(true);
 
-    expect(await within(schedule).findByText("commish vs embermage")).toBeTruthy();
+    expect(await within(schedule).findByText("Commissioner vs Ember Mage")).toBeTruthy();
     expect(await screen.findByText("Schedule generated.")).toBeTruthy();
     expect(fetchMock).toHaveBeenNthCalledWith(
       6,
@@ -2339,7 +2339,7 @@ describe("Commissioner portal routes", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    expect(within(augustSchedule).queryByText("commish vs embermage")).toBeNull();
+    expect(within(augustSchedule).queryByText("Commissioner vs Ember Mage")).toBeNull();
     expect(screen.queryByText("Schedule generated.")).toBeNull();
     expect(within(augustSchedule).getByText("No schedule available.")).toBeTruthy();
     expect(within(augustSchedule).getByRole("button", { name: "Generate schedule" }).hasAttribute("disabled")).toBe(false);
@@ -2407,13 +2407,13 @@ describe("Commissioner portal routes", () => {
     const schedule = screen.getByLabelText("Upcoming season schedule");
     expect(members.compareDocumentPosition(schedule) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(schedule).getByRole("button", { name: "Expand schedule" }).getAttribute("aria-expanded")).toBe("false");
-    expect(within(schedule).queryByText("commish vs embermage")).toBeNull();
+    expect(within(schedule).queryByText("Commissioner vs Ember Mage")).toBeNull();
 
     fireEvent.click(within(schedule).getByRole("button", { name: "Expand schedule" }));
-    expect(await within(schedule).findByText("commish vs embermage")).toBeTruthy();
+    expect(await within(schedule).findByText("Commissioner vs Ember Mage")).toBeTruthy();
     expect(within(schedule).getByRole("button", { name: "Collapse schedule" }).getAttribute("aria-expanded")).toBe("true");
     expect(within(schedule).getByText("Week 1 of 3")).toBeTruthy();
-    expect(within(schedule).queryByText("embermage vs sentmage")).toBeNull();
+    expect(within(schedule).queryByText("Ember Mage vs Sent Mage")).toBeNull();
     expect(within(schedule).queryByRole("button", { name: "Generate schedule" })).toBeNull();
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
@@ -2424,8 +2424,8 @@ describe("Commissioner portal routes", () => {
     });
 
     fireEvent.click(await within(schedule).findByRole("button", { name: "Next week" }));
-    expect(within(schedule).getByText("embermage vs sentmage")).toBeTruthy();
-    expect(within(schedule).queryByText("commish vs embermage")).toBeNull();
+    expect(within(schedule).getByText("Ember Mage vs Sent Mage")).toBeTruthy();
+    expect(within(schedule).queryByText("Commissioner vs Ember Mage")).toBeNull();
 
     fireEvent.click(within(schedule).getByRole("button", { name: "Shuffle schedule" }));
     const shuffleDialog = screen.getByRole("dialog", { name: "Save Upcoming Schedule changes" });
@@ -2452,7 +2452,7 @@ describe("Commissioner portal routes", () => {
       );
     });
     expect(await screen.findByText("Schedule shuffled.")).toBeTruthy();
-    expect(within(schedule).getByText("sentmage vs commish")).toBeTruthy();
+    expect(within(schedule).getByText("Sent Mage vs Commissioner")).toBeTruthy();
   });
 
   it("shows all upcoming seasons as collapsed rows ordered by regular season start date", async () => {

@@ -27,7 +27,9 @@ import {
 import { CardPoolEntry, loadCompleteCardPool } from "../../api/vault";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
-import { formatDate, formatLogTime } from "../../app/formatTime";
+import { formatDate, formatLogTime, formatOptionalDate } from "../../app/formatTime";
+import { playerName } from "../../app/playerName";
+import { formatLifecyclePhase, numberField, SEASON_SETTING_DEFAULTS } from "./seasonSettings";
 import { ToastNotification } from "../../components/ToastNotification";
 import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
 import { MemberPlayoffPanel } from "../playoffs/PlayoffViews";
@@ -518,14 +520,14 @@ function CurrentSeasonOverview({
       <div className="psl-season-overview-grid">
         <SeasonOverviewItem
           label="Regular season"
-          value={`${formatDateValue(season.seasonStartDate)} to ${formatDateValue(
+          value={`${formatOptionalDate(season.seasonStartDate)} to ${formatOptionalDate(
             season.seasonEndDate
           )}`}
           detail={`Weeks begin ${formatLifecyclePhase(season.weekStartDay)}.`}
         />
         <SeasonOverviewItem
           label="Playoffs"
-          value={`${formatDateValue(season.playoffStartDate)} to ${formatDateValue(
+          value={`${formatOptionalDate(season.playoffStartDate)} to ${formatOptionalDate(
             season.playoffEndDate
           )}`}
           detail={playoffFormatSummary(playoffPlayerCount(season))}
@@ -617,7 +619,7 @@ function SeasonSummary({ season }: { season: SeasonDetail }) {
         <div>
           <p className="heading">Season</p>
           <p>
-            {formatDateValue(season.seasonStartDate)} to {formatDateValue(season.seasonEndDate)}
+            {formatOptionalDate(season.seasonStartDate)} to {formatOptionalDate(season.seasonEndDate)}
           </p>
         </div>
         <div>
@@ -809,7 +811,7 @@ function SelectedSetBrowser({
               >
                 {seasonVaultOwners.map((participant) => (
                   <option key={participant.user.id} value={participant.user.id}>
-                    {participant.user.displayName ?? participant.user.username}
+                    {playerName(participant.user)}
                   </option>
                 ))}
               </select>
@@ -1213,7 +1215,7 @@ function SeasonCardPoolPanel({
               >
                 {participants.map((participant) => (
                   <option key={participant.user.id} value={participant.user.id}>
-                    {participant.user.displayName ?? participant.user.username}
+                    {playerName(participant.user)}
                   </option>
                 ))}
               </select>
@@ -1231,7 +1233,7 @@ function SeasonCardPoolPanel({
       {error ? <div className="notification is-warning is-light">{error}</div> : null}
       <CardPoolResults
         entries={pool?.entries ?? null}
-        ownerLabel={poolOwner ? (poolOwner.displayName ?? poolOwner.username) : "Participant"}
+        ownerLabel={poolOwner ? playerName(poolOwner) : "Participant"}
       />
     </section>
   );
@@ -1291,9 +1293,9 @@ function SeasonParticipationPanel({ pendingInvites }: { pendingInvites: SeasonIn
             >
               <div>
                 <h3 className="title is-6">
-                  {invite.invitee.displayName ?? invite.invitee.username}
+                  {playerName(invite.invitee)}
                 </h3>
-                <p className="subtitle is-6">Invited by {invite.invitedBy.displayName ?? invite.invitedBy.username}</p>
+                <p className="subtitle is-6">Invited by {playerName(invite.invitedBy)}</p>
                 <p>Expires {formatLogTime(invite.expiresAt)}</p>
               </div>
               <span className="tag is-warning is-light">{invite.status}</span>
@@ -1333,7 +1335,7 @@ function SeasonParticipants({
           </thead>
           <tbody>
             {participants.map((participant) => {
-              const participantLabel = participant.user.displayName ?? participant.user.username;
+              const participantLabel = playerName(participant.user);
               const canRemove = participant.availableActions.includes("remove");
               return (
                 <tr key={participant.id}>
@@ -1453,38 +1455,22 @@ function setSearchLabel(season: SeasonDetail): string {
 
 function toSettingsPayload(form: SeasonSettingsForm): SeasonSettingsPayload {
   return {
-    businessTimezone: form.businessTimezone.trim() || "America/New_York",
-    deckMinimumSize: numberField(form.deckMinimumSize, 40),
-    initialPackCount: numberField(form.initialPackCount, 6, 0),
+    businessTimezone: form.businessTimezone.trim() || SEASON_SETTING_DEFAULTS.businessTimezone,
+    deckMinimumSize: numberField(form.deckMinimumSize, SEASON_SETTING_DEFAULTS.deckMinimumSize),
+    initialPackCount: numberField(form.initialPackCount, SEASON_SETTING_DEFAULTS.initialPackCount, 0),
     maxCopiesPerCard: form.maxCopiesPerCard.trim()
       ? numberField(form.maxCopiesPerCard, 1)
       : null,
-    participantLimit: numberField(form.participantLimit, 8),
+    participantLimit: numberField(form.participantLimit, SEASON_SETTING_DEFAULTS.participantLimit),
     playoffEndDate: form.playoffEndDate || null,
-    playoffSlots: numberField(form.playoffSlots, 4),
+    playoffSlots: numberField(form.playoffSlots, SEASON_SETTING_DEFAULTS.playoffSlots),
     playoffStartDate: form.playoffStartDate || null,
     seasonEndDate: form.seasonEndDate || null,
-    seasonPackCount: numberField(form.seasonPackCount, 15, 0),
+    seasonPackCount: numberField(form.seasonPackCount, SEASON_SETTING_DEFAULTS.seasonPackCount, 0),
     seasonStartDate: form.seasonStartDate || null,
     selectedSetId: form.selectedSetId || null,
     weekStartDay: form.weekStartDay
   };
-}
-
-function numberField(value: string, fallback: number, min = 1): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed >= min ? parsed : fallback;
-}
-
-function formatDateValue(value: string | null): string {
-  return value ? formatDate(value) : "Not set";
-}
-
-function formatLifecyclePhase(value: string): string {
-  return value
-    .split("_")
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
 }
 
 function formatPublishBlocker(value: string): string {

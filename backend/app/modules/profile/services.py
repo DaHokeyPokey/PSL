@@ -42,6 +42,7 @@ from app.modules.seasons.standings import StandingRow, build_regular_season_stan
 from app.modules.users.models import User
 from app.modules.vault import profile_vault as vault_profile_vault
 from app.modules.vault.models import ProfileVaultEntry
+from app.modules.vault.services import SeasonCardAllowance, load_season_card_allowance
 
 if TYPE_CHECKING:
     from app.modules.profile.dashboard import ProfileDashboard, ProfileSeasonProgress
@@ -609,6 +610,16 @@ def _league_stats_for_finalized_seasons(
     )
 
 
+def _packs_remaining(allowance: SeasonCardAllowance, *, season_pack_count: int) -> str:
+    """The Weekly Add's `Season: X used, Y left` as packs, e.g. `3 packs (42 cards) left of 16`."""
+    packs = allowance.remaining_packs
+    return (
+        f"{packs} {'pack' if packs == 1 else 'packs'} "
+        f"({allowance.remaining_cards} {'card' if allowance.remaining_cards == 1 else 'cards'}) "
+        f"left of {season_pack_count}"
+    )
+
+
 async def _build_current_season(
     db: ProfileDbSession,
     *,
@@ -703,7 +714,10 @@ async def _build_current_season(
         current_record=f"{wins}-{losses}",
         current_standing=standing_display,
         current_win_rate=_format_win_rate(wins, losses),
-        packs_remaining=None,
+        packs_remaining=_packs_remaining(
+            await load_season_card_allowance(db, season=season, owner_user_id=user_id),
+            season_pack_count=season.season_pack_count,
+        ),
         opponent=opponent,
         has_bye=has_bye,
         season_progress=await build_season_progress(db, user_id=user_id, season=season),

@@ -1414,6 +1414,23 @@ describe("Vault and season persistence", () => {
     expect(within(dialog).getByText("Selected: 4 cards.")).toBeTruthy();
   });
 
+  // The Vault search, Vault, Season Pool, deck view and pool pop-up open the same way (#461).
+  it("opens the picker sorted by card number on the first page size, like every other card window", async () => {
+    const { dialog, fetchMock } = await openWeeklyAddVault({
+      submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
+    });
+
+    expect(await within(dialog).findByText("1-2 out of 2 cards")).toBeTruthy();
+    expect((within(dialog).getByLabelText("Order source cards") as HTMLSelectElement).value).toBe(
+      "collector_number_asc"
+    );
+    expect((within(dialog).getByLabelText("Cards per page") as HTMLSelectElement).value).toBe("25");
+    const searchUrl = fetchMock.mock.calls
+      .map(([input]) => requestUrl(input))
+      .find((url) => url.pathname.endsWith("/cards/search"));
+    expect(searchUrl?.searchParams.get("order")).toBe("collector_number_asc");
+  });
+
   it("takes a pick out with Remove and unticks its card", async () => {
     const { dialog, user } = await openWeeklyAddVault({
       submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)

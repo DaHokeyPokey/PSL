@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from itertools import groupby
 from typing import Literal, cast
 
-from sqlalchemy import ColumnElement, case, func, or_, select
+from sqlalchemy import ColumnElement, case, or_, select
 from sqlalchemy.orm import aliased
 
 from app.modules.cards.models import CardPrinting, ScryfallSet
@@ -47,8 +47,7 @@ from app.modules.seasons.models import (
 )
 from app.modules.seasons.standings import build_regular_season_standings, is_standings_participant
 from app.modules.users.models import User
-from app.modules.vault.models import SeasonCardPoolEntry
-from app.modules.vault.services import _load_allowed_season_set_ids
+from app.modules.vault.services import load_season_pool_card_names
 
 MatchOutcome = Literal["W", "L"]
 ColorCode = Literal["W", "U", "B", "R", "G", "C"]
@@ -768,29 +767,13 @@ async def _load_pool_progress(
     user_id: uuid.UUID,
     season: Season,
 ) -> ProfilePoolProgress | None:
-    """Distinct card names in the player's season pool, of those printed in the season's sets."""
-    set_ids = await _load_allowed_season_set_ids(db, season=season)
-    # The secondary set is also the first additional set; this keeps it if the two ever differ.
-    if season.secondary_selected_set_id is not None:
-        set_ids.add(season.secondary_selected_set_id)
-    if not set_ids:
+    """Distinct card names in the player's Season Pool, of those the season's sets offer."""
+    names = await load_season_pool_card_names(db, season=season, owner_user_id=user_id)
+    if names is None:
         return None
-    card_names = select(func.count(func.distinct(CardPrinting.name))).where(
-        CardPrinting.set_id.in_(set_ids)
-    )
-    owned = await db.execute(
-        card_names.join(
-            SeasonCardPoolEntry, SeasonCardPoolEntry.card_printing_id == CardPrinting.id
-        ).where(
-            SeasonCardPoolEntry.season_id == season.id,
-            SeasonCardPoolEntry.user_id == user_id,
-            SeasonCardPoolEntry.quantity > 0,
-        )
-    )
-    total = await db.execute(card_names)
     return ProfilePoolProgress(
-        owned_card_names=int(owned.scalars().first() or 0),
-        total_card_names=int(total.scalars().first() or 0),
+        owned_card_names=len(names.owned),
+        total_card_names=len(names.offered),
     )
 
 

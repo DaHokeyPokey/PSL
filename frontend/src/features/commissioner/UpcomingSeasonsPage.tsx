@@ -15,7 +15,7 @@ import { useNavigate } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
-import { formatDate as formatCalendarDate } from "../../app/formatTime";
+import { formatDateRange, formatOptionalDate } from "../../app/formatTime";
 import { hasPermission } from "../../auth/permissions";
 import {
   SeasonDetail,
@@ -35,6 +35,7 @@ import { MagicSymbol } from "../../components/MagicSymbol";
 import { ToastNotification } from "../../components/ToastNotification";
 import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
 import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
+import { formatLifecyclePhase, SEASON_SETTING_DEFAULTS } from "../seasons/seasonSettings";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { SeasonInvitePanel, useSeasonInvites } from "./SeasonInvitePanel";
 
@@ -140,8 +141,8 @@ export function UpcomingSeasonsPage() {
     return seasons.filter((season) =>
       [
         season.name,
-        formatDate(season.seasonStartDate),
-        formatDate(season.seasonEndDate),
+        formatOptionalDate(season.seasonStartDate),
+        formatOptionalDate(season.seasonEndDate),
         formatLifecyclePhase(season.lifecyclePhase),
         setLabel(season.selectedSet),
         season.additionalSelectedSets.map(setLabel).join(" ")
@@ -513,7 +514,7 @@ export function UpcomingSeasonsPage() {
               </div>
               <div className="psl-upcoming-collapse-cell">
                 <span>Regular season start</span>
-                <strong>{formatDate(selectedSeason.seasonStartDate)}</strong>
+                <strong>{formatOptionalDate(selectedSeason.seasonStartDate)}</strong>
                 <small>{formatDateRange(selectedSeason.seasonStartDate, selectedSeason.seasonEndDate)}</small>
               </div>
               <div className="psl-upcoming-collapse-cell">
@@ -540,7 +541,7 @@ export function UpcomingSeasonsPage() {
                       <p className="heading">Season dossier</p>
                       <h3 className="title is-5">{selectedSeason.name}</h3>
                       <p className="psl-upcoming-season-context">
-                        {formatLifecyclePhase(selectedSeason.lifecyclePhase)} · starts {formatDate(selectedSeason.seasonStartDate)}
+                        {formatLifecyclePhase(selectedSeason.lifecyclePhase)} · starts {formatOptionalDate(selectedSeason.seasonStartDate)}
                       </p>
                     </div>
                     <div className="psl-upcoming-season-participants" aria-label="Accepted participants">
@@ -1040,14 +1041,14 @@ function SelectField({
 
 function emptyEditForm(): UpcomingSeasonEditState {
   return {
-    participantLimit: "8",
+    participantLimit: String(SEASON_SETTING_DEFAULTS.participantLimit),
     includeCommissionerAsMember: true,
-    deckMinimumSize: "40",
+    deckMinimumSize: String(SEASON_SETTING_DEFAULTS.deckMinimumSize),
     maxCopiesPerCard: "",
-    initialPackCount: "6",
-    seasonPackCount: "15",
-    secondarySeasonPackCount: "0",
-    playoffSlots: "4"
+    initialPackCount: String(SEASON_SETTING_DEFAULTS.initialPackCount),
+    seasonPackCount: String(SEASON_SETTING_DEFAULTS.seasonPackCount),
+    secondarySeasonPackCount: String(SEASON_SETTING_DEFAULTS.secondarySeasonPackCount),
+    playoffSlots: String(SEASON_SETTING_DEFAULTS.playoffSlots)
   };
 }
 
@@ -1109,7 +1110,7 @@ function buildUpcomingQueueStats(seasons: SeasonDetail[]): {
 
   return {
     nextSeasonName: nextSeason?.name ?? "No seasons queued",
-    nextStartLabel: nextSeason ? formatDate(nextSeason.seasonStartDate) : "Not set",
+    nextStartLabel: nextSeason ? formatOptionalDate(nextSeason.seasonStartDate) : "Not set",
     participantTotal: nextSeason ? participantFraction(nextSeason) : "0/0"
   };
 }
@@ -1118,32 +1119,9 @@ function setLabel(set: SeasonDetail["selectedSet"]): string {
   return set ? `${set.name} (${set.code.toUpperCase()})` : "Not selected";
 }
 
-function formatDate(value: string | null): string {
-  return value ? formatCalendarDate(value) : "Not set";
-}
-
-function formatDateRange(start: string | null, end: string | null): string {
-  if (!start && !end) {
-    return "Not set";
-  }
-  if (!start) {
-    return `Start not set - ${formatDate(end)}`;
-  }
-  if (!end) {
-    return `${formatDate(start)} - end not set`;
-  }
-  return `${formatDate(start)} - ${formatDate(end)}`;
-}
 
 function formatWeekDay(value: WeekDay): string {
   return `${value.charAt(0).toUpperCase()}${value.slice(1)}`;
-}
-
-function formatLifecyclePhase(value: string): string {
-  return value
-    .split("_")
-    .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`)
-    .join(" ");
 }
 
 function range(start: number, end: number): string[] {

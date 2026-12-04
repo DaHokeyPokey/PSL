@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   addDays,
   formatDate,
+  formatDateRange,
   formatLocalDate,
+  formatOptionalDate,
   formatLogTime,
   formatMatchTime,
   formatShortDate,
@@ -26,6 +28,21 @@ const SUMMER = "2026-06-06T19:00:00Z";
 describe("test timezone", () => {
   it("is pinned to New York, whatever the machine's zone", () => {
     expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe("America/New_York");
+  });
+});
+
+// Every page shows an unset date and a date range the same way (#461).
+describe("optional dates and date ranges", () => {
+  it("shows an unset date as Not set, or the page's own word", () => {
+    expect(formatOptionalDate("2026-06-06")).toBe("Sat, Jun 6, 2026");
+    expect(formatOptionalDate(null)).toBe("Not set");
+    expect(formatOptionalDate(null, "TBD")).toBe("TBD");
+  });
+
+  it("joins a range with to", () => {
+    expect(formatDateRange("2026-06-06", "2026-08-29")).toBe("Sat, Jun 6, 2026 to Sat, Aug 29, 2026");
+    expect(formatDateRange(null, "2026-08-29")).toBe("Not set to Sat, Aug 29, 2026");
+    expect(formatDateRange("2026-09-05", null, "TBD")).toBe("Sat, Sep 5, 2026 to TBD");
   });
 });
 

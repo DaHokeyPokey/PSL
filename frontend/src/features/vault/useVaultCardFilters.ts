@@ -1,5 +1,7 @@
 import { useState, type Dispatch, type SetStateAction } from "react";
 
+import { VAULT_DEFAULT_CARD_ORDER, VAULT_PAGE_SIZE_OPTIONS, type VaultCardOrder } from "./vaultDeckBuilderTypes";
+
 export type VaultCardFilterName = "set" | "mana" | "rarity" | "totalMana" | null;
 
 export interface VaultCardFilterSnapshot {
@@ -8,11 +10,6 @@ export interface VaultCardFilterSnapshot {
   query: string;
   rarities: string[];
   setCodes: string[];
-}
-
-interface UseVaultCardFiltersOptions<TOrder extends string> {
-  initialOrder: TOrder;
-  initialPageSize: number;
 }
 
 export interface VaultCardFilterState<TOrder extends string> {
@@ -55,10 +52,8 @@ export interface VaultCardFilterState<TOrder extends string> {
   toggleSetGroup: (sets: { code: string }[]) => void;
 }
 
-export function useVaultCardFilters<TOrder extends string>({
-  initialOrder,
-  initialPageSize
-}: UseVaultCardFiltersOptions<TOrder>): VaultCardFilterState<TOrder> {
+// Every card window starts at the same order and page size (#461), so none passes its own.
+export function useVaultCardFilters<TOrder extends VaultCardOrder = VaultCardOrder>(): VaultCardFilterState<TOrder> {
   const [query, setQuery] = useState("");
   const [selectedSetCodes, setSelectedSetCodes] = useState<string[]>([]);
   const [manaColors, setManaColors] = useState<string[]>([]);
@@ -67,9 +62,10 @@ export function useVaultCardFilters<TOrder extends string>({
   const [openFilter, setOpenFilter] = useState<VaultCardFilterName>(null);
   const [expandedSetGroups, setExpandedSetGroups] = useState<string[]>([]);
   const [setFilterQuery, setSetFilterQuery] = useState("");
-  const [pageSize, setPageSize] = useState<number>(initialPageSize);
+  const [pageSize, setPageSize] = useState<number>(VAULT_PAGE_SIZE_OPTIONS[0]);
   const [page, setPage] = useState(1);
-  const [order, setOrder] = useState<TOrder>(initialOrder);
+  // Card-number order is in every window's order list, the card search API's included.
+  const [order, setOrder] = useState<TOrder>(VAULT_DEFAULT_CARD_ORDER as TOrder);
   const snapshot = {
     manaColors,
     manaValues,

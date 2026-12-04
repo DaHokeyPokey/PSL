@@ -35,11 +35,12 @@ import {
   type ScheduleMatch,
   type SchedulePlayer,
   type SeasonCatchUpStatus,
-  type SeasonDetail,
   type SeasonSchedule,
   type StandingRow
 } from "../../api/seasons";
-import { formatDate } from "../../app/formatTime";
+import { formatOptionalDate } from "../../app/formatTime";
+import { playerName } from "../../app/playerName";
+import { formatLifecyclePhase } from "../seasons/seasonSettings";
 import { todayDateString } from "../../app/sandboxClock";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
@@ -631,10 +632,10 @@ function CommissionerDashboard() {
         </div>
 
         <ol className="psl-current-season-timeline" aria-label="Season timeline">
-          <TimelinePoint label="Season starts" value={formatDateValue(activeSeason.seasonStartDate)} />
-          <TimelinePoint label="Season ends" value={formatDateValue(activeSeason.seasonEndDate)} />
-          <TimelinePoint label="Playoffs start" value={formatDateValue(activeSeason.playoffStartDate)} />
-          <TimelinePoint label="Playoffs end" value={formatDateValue(activeSeason.playoffEndDate)} />
+          <TimelinePoint label="Season starts" value={formatOptionalDate(activeSeason.seasonStartDate)} />
+          <TimelinePoint label="Season ends" value={formatOptionalDate(activeSeason.seasonEndDate)} />
+          <TimelinePoint label="Playoffs start" value={formatOptionalDate(activeSeason.playoffStartDate)} />
+          <TimelinePoint label="Playoffs end" value={formatOptionalDate(activeSeason.playoffEndDate)} />
         </ol>
 
         <section className="psl-current-season-message-center" aria-labelledby="current-season-message-center-heading">
@@ -1090,7 +1091,7 @@ function DashboardScheduleSection({
                       ) : null
                     )}
                   </th>
-                  <td>{formatDateValue(match.roundStartDate)}</td>
+                  <td>{formatOptionalDate(match.roundStartDate)}</td>
                   <td>
                     {match.isBye ? (
                       <span className="psl-commissioner-schedule-locked">Bye</span>
@@ -1305,7 +1306,7 @@ function DashboardPlayoffPrepSection({
                 <article className="psl-commissioner-person" key={row.member.id}>
                   <div>
                     <h4>{`Seed #${row.rank}`}</h4>
-                    <p>{row.member.displayName ?? row.member.username}</p>
+                    <p>{playerName(row.member)}</p>
                   </div>
                   <div>
                     <h4>{row.matchRecord}</h4>
@@ -1588,10 +1589,6 @@ function DashboardCancelSeasonDialog({
   );
 }
 
-function formatDateValue(value: SeasonDetail["seasonEndDate"]): string {
-  return value ? formatDate(value) : "Not scheduled";
-}
-
 function TimelinePoint({ label, value }: { label: string; value: string }) {
   return (
     <li>
@@ -1599,13 +1596,6 @@ function TimelinePoint({ label, value }: { label: string; value: string }) {
       <strong>{value}</strong>
     </li>
   );
-}
-
-function formatLifecyclePhase(value: string): string {
-  return value
-    .split("_")
-    .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`)
-    .join(" ");
 }
 
 function emptyMatchEditForm(): DashboardMatchEditForm {

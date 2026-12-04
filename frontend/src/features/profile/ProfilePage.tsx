@@ -29,7 +29,8 @@ import {
   updateProfile
 } from "../../api/profile";
 import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionContext";
-import { formatDate as formatCalendarDate } from "../../app/formatTime";
+import { formatOptionalDate } from "../../app/formatTime";
+import { playerName } from "../../app/playerName";
 import { MagicSymbol } from "../../components/MagicSymbol";
 import {
   DashboardDeckSpotlightPanel,
@@ -1027,7 +1028,7 @@ function DashboardSeasonPanel({ summary }: { summary: ProfileCurrentSeason }) {
             <span>{summary.allowedSetDisplay ?? "Set not available"}</span>
           </div>
           <dl className="psl-profile-league-stat-list psl-profile-upcoming-season-stat-list">
-            <LeagueStat label="Start Date" value={formatDate(summary.startDate)} />
+            <LeagueStat label="Start Date" value={formatOptionalDate(summary.startDate, "Not available")} />
             <LeagueStat label="Deck Size" value={formatInteger(summary.deckSize)} />
             <LeagueStat label="Player Limit" value={formatInteger(summary.participantLimit)} />
           </dl>
@@ -1186,10 +1187,6 @@ function winRateRingStyle(winRate: string): CSSProperties {
   return { "--psl-win-rate": winRate } as CSSProperties;
 }
 
-function playerName(player: { displayName: string | null; username: string }): string {
-  return player.displayName ?? player.username;
-}
-
 function isSeasonInviteNotification(notification: SeasonNotification): boolean {
   return (
     notification.type === "season_invite" &&
@@ -1251,10 +1248,6 @@ function resolveInviteActionStatus(status: SeasonInviteStatus): ResolvedInviteAc
     return status;
   }
   return null;
-}
-
-function formatDate(value: string | null): string {
-  return value ? formatCalendarDate(value) : "Not available";
 }
 
 function formatInteger(value: number | null): string {
