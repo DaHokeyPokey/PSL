@@ -200,7 +200,7 @@ describe("profile dashboard panels", () => {
     expect(screen.getByText("Current Streak").nextElementSibling?.textContent).toBe("W2");
     expect(screen.getByText("Best Win Streak").nextElementSibling?.textContent).toBe("4");
     expect(screen.getByText("Worst Losing Streak").nextElementSibling?.textContent).toBe("3");
-    expect(screen.getByText("All seasons, playoffs included.")).toBeTruthy();
+    expect(screen.getByText("All seasons, regular season only.")).toBeTruthy();
   });
 
   it("shows an empty streak for a new player", () => {

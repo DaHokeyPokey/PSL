@@ -110,7 +110,8 @@ export function buildScheduleWeeks(schedule: SeasonSchedule | null): ScheduleWee
   return weeks.sort((first, second) => first.roundNumber - second.roundNumber);
 }
 
-function formatScheduleMatch(match: ScheduleMatch): string {
+// The schedule tables' match label: the upcoming schedule and the commissioner dashboard (#461).
+export function formatScheduleMatch(match: ScheduleMatch): string {
   if (match.isBye) {
     return `${slotPlayerName(match.byePlayer)} has a bye`;
   }

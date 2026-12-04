@@ -35,7 +35,7 @@ import { MagicSymbol } from "../../components/MagicSymbol";
 import { ToastNotification } from "../../components/ToastNotification";
 import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
 import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
-import { formatLifecyclePhase, SEASON_SETTING_DEFAULTS } from "../seasons/seasonSettings";
+import { formatLifecyclePhase, numberField, SEASON_SETTING_DEFAULTS } from "../seasons/seasonSettings";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { SeasonInvitePanel, useSeasonInvites } from "./SeasonInvitePanel";
 
@@ -682,7 +682,10 @@ export function UpcomingSeasonsPage() {
                         <span className="label">Playoff format</span>
                         <p>
                           {playoffFormatSummary(
-                            playoffPlayerCount(selectedSeason, Number(editForm.participantLimit))
+                            playoffPlayerCount(
+                              selectedSeason,
+                              numberField(editForm.participantLimit, SEASON_SETTING_DEFAULTS.participantLimit)
+                            )
                           )}
                         </p>
                       </div>
@@ -1079,15 +1082,17 @@ function toSettingsPayload(
     seasonEndDate: season.seasonEndDate,
     playoffStartDate: season.playoffStartDate,
     playoffEndDate: season.playoffEndDate,
-    playoffSlots: Number(form.playoffSlots),
-    participantLimit: Number(form.participantLimit),
+    playoffSlots: numberField(form.playoffSlots, SEASON_SETTING_DEFAULTS.playoffSlots),
+    participantLimit: numberField(form.participantLimit, SEASON_SETTING_DEFAULTS.participantLimit),
     includeCommissionerAsMember: form.includeCommissionerAsMember,
-    deckMinimumSize: Number(form.deckMinimumSize),
-    initialPackCount: Number(form.initialPackCount),
-    seasonPackCount: Number(form.seasonPackCount),
+    deckMinimumSize: numberField(form.deckMinimumSize, SEASON_SETTING_DEFAULTS.deckMinimumSize),
+    initialPackCount: numberField(form.initialPackCount, SEASON_SETTING_DEFAULTS.initialPackCount, 0),
+    seasonPackCount: numberField(form.seasonPackCount, SEASON_SETTING_DEFAULTS.seasonPackCount, 0),
     secondarySeasonPackCount:
-      season.additionalSelectedSets.length > 0 ? Number(form.secondarySeasonPackCount) : 0,
-    maxCopiesPerCard: form.maxCopiesPerCard === "" ? null : Number(form.maxCopiesPerCard)
+      season.additionalSelectedSets.length > 0
+        ? numberField(form.secondarySeasonPackCount, SEASON_SETTING_DEFAULTS.secondarySeasonPackCount, 0)
+        : 0,
+    maxCopiesPerCard: form.maxCopiesPerCard.trim() ? numberField(form.maxCopiesPerCard, 1) : null
   };
 }
 

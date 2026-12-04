@@ -32,7 +32,6 @@ from app.modules.seasons.models import (
     Season,
     SeasonMatch,
     SeasonMatchResult,
-    SeasonMatchResultStatus,
     SeasonMatchStatus,
     SeasonParticipant,
     SeasonParticipantStatus,
@@ -45,7 +44,11 @@ from app.modules.seasons.models import (
     SeasonScheduleRound,
     SeasonScheduleStatus,
 )
-from app.modules.seasons.standings import build_regular_season_standings, is_standings_participant
+from app.modules.seasons.standings import (
+    FINISHED_RESULT_STATUSES,
+    build_regular_season_standings,
+    read_finished_match,
+)
 from app.modules.users.models import User
 from app.modules.vault.services import load_season_pool_card_names
 
@@ -101,7 +104,7 @@ class ProfileSeasonHistoryRow:
     set_name: str | None
     # Regular-season rank of the field, such as "2nd of 8".
     finish: str | None
-    # Playoffs and forfeits count; forfeit games do not.
+    # The regular season, as the profile Record counts it (AID-370); forfeit games do not count.
     record: SeasonDeckStats
     playoff_result: str | None
 
@@ -207,7 +210,7 @@ class ProfileSeasonProgress:
     streak: ProfileStreakSummary = ProfileStreakSummary()
     # One point per played week, oldest first.
     trend: tuple[ProfileSeasonTrendPoint, ...] = ()
-    # Playoffs and forfeits count; forfeit games do not.
+    # The regular season, as the profile Record counts it (AID-370); forfeit games do not count.
     record: SeasonDeckStats = SeasonDeckStats()
     # The deck on the player's latest submission this season; None when it names none.
     current_deck: ProfileCurrentDeck | None = None
@@ -257,9 +260,7 @@ async def _load_match_records(
                 SeasonMatch.player_one_user_id == user_id,
                 SeasonMatch.player_two_user_id == user_id,
             ),
-            SeasonMatchResult.status.in_(
-                (SeasonMatchResultStatus.CONFIRMED, SeasonMatchResultStatus.FORFEIT)
-            ),
+            SeasonMatchResult.status.in_(FINISHED_RESULT_STATUSES),
             SeasonSchedule.status == SeasonScheduleStatus.PUBLISHED,
             *conditions,
         )
@@ -300,40 +301,40 @@ async def _load_match_records(
         opponent_id,
         opponent_display_name,
         opponent_username,
-        *players,
+        player_one_seat,
+        player_two_seat,
     ) in rows:
-        # Same participant rule as standings; both players are on this match's schedule.
-        match_user_ids = {match.player_one_user_id, match.player_two_user_id}
-        if (
-            not all(
-                is_standings_participant(player, scheduled_user_ids=match_user_ids)
-                for player in players
-            )
-            or match_result.player_one_game_wins is None
-            or match_result.player_two_game_wins is None
-        ):
-            continue
-        game_wins, game_losses = (
-            (match_result.player_one_game_wins, match_result.player_two_game_wins)
-            if match.player_one_user_id == user_id
-            else (match_result.player_two_game_wins, match_result.player_one_game_wins)
+        finished = read_finished_match(
+            match,
+            match_result,
+            players=(player_one_seat, player_two_seat),
+            is_playoff=schedule_kind is SeasonScheduleKind.PLAYOFF,
         )
+        if finished is None:
+            continue
+        game_wins, game_losses = finished.games(user_id)
         records.append(
             ProfileMatchRecord(
                 match_id=match.id,
                 season_id=match.season_id,
                 season_name=season_name,
                 round_label=round_label,
-                is_playoff=schedule_kind is SeasonScheduleKind.PLAYOFF,
+                is_playoff=finished.is_playoff,
                 opponent_user_id=opponent_id,
                 opponent_display_name=opponent_display_name or opponent_username,
-                won=match_result.winner_user_id == user_id,
-                is_forfeit=match_result.status is SeasonMatchResultStatus.FORFEIT,
+                won=finished.won(user_id),
+                is_forfeit=finished.is_forfeit,
                 game_wins=game_wins,
                 game_losses=game_losses,
             )
         )
     return records
+
+
+def _regular_season(records: Sequence[ProfileMatchRecord]) -> list[ProfileMatchRecord]:
+    """The records every profile figure counts: the regular season, as the profile Record does
+    (AID-370). Match lists still show playoff results."""
+    return [record for record in records if not record.is_playoff]
 
 
 def _streak_summary(records: Sequence[ProfileMatchRecord]) -> ProfileStreakSummary:
@@ -619,28 +620,30 @@ async def build_profile_dashboard(
     user_id: uuid.UUID,
 ) -> ProfileDashboard:
     records = await _load_match_records(db, user_id=user_id)
-    # Deck stats' counted matches: confirmed results only, so forfeits stay out.
+    regular_records = _regular_season(records)
+    # Deck stats' counted matches; the figures count the regular season, as records do.
     counted = await _load_counted_matches(db, user_id=user_id)
-    deck_matches = [deck_match for _, deck_match in counted]
+    regular_counted = [(deck_id, match) for deck_id, match in counted if not match.is_playoff]
+    deck_matches = [deck_match for _, deck_match in regular_counted]
     colors_by_submission = await _load_submission_colors(
         db,
         submission_ids=[deck_match.submission_id for deck_match in deck_matches],
     )
     return ProfileDashboard(
-        streak=_streak_summary(records),
+        streak=_streak_summary(regular_records),
         recent_matches=_recent_matches(
             records,
-            deck_names={deck_match.match_id: deck_match.deck_name for deck_match in deck_matches},
+            deck_names={deck_match.match_id: deck_match.deck_name for _, deck_match in counted},
         ),
-        season_history=await _load_season_history(db, user_id=user_id, records=records),
+        season_history=await _load_season_history(db, user_id=user_id, records=regular_records),
         insights=_league_insights(
-            records=records,
+            records=regular_records,
             deck_matches=deck_matches,
             colors_by_submission=colors_by_submission,
         ),
         deck_spotlight=await _load_deck_spotlight(
             db,
-            counted=counted,
+            counted=regular_counted,
             season_names={record.season_id: record.season_name for record in records},
         ),
     )
@@ -785,7 +788,7 @@ async def build_season_progress(
 ) -> ProfileSeasonProgress:
     """The player's current season so far, counted as the dashboard counts every season."""
     records = await _load_match_records(db, SeasonMatch.season_id == season.id, user_id=user_id)
-    # Deck stats' counted matches: confirmed results only, so forfeits stay out.
+    regular_records = _regular_season(records)
     counted = await _load_counted_matches(
         db, SeasonResultSubmission.season_id == season.id, user_id=user_id
     )
@@ -808,9 +811,9 @@ async def build_season_progress(
                 season_matches
             )
         ),
-        streak=_streak_summary(records),
-        trend=_season_trend(records),
-        record=_season_record(records),
+        streak=_streak_summary(regular_records),
+        trend=_season_trend(regular_records),
+        record=_season_record(regular_records),
         current_deck=await _load_current_deck(
             db, user_id=user_id, season_id=season.id, counted=counted
         ),

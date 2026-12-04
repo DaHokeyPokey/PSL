@@ -71,7 +71,8 @@ export interface ProfileSeasonTrendPoint {
   isForfeit: boolean;
 }
 
-// The player's current season so far; playoffs and forfeits count, forfeit games do not.
+// The player's current season so far: its figures count the regular season, as the Record does
+// (AID-370); forfeits count, forfeit games do not. Its match list still shows playoff matches.
 export interface ProfileSeasonProgress {
   // Regular-season weeks then playoff rounds, oldest first.
   matches: ProfileSeasonMatch[];
@@ -114,7 +115,7 @@ export interface ProfileVaultSummary {
 
 export type ProfileMatchOutcome = "W" | "L";
 
-// Across all seasons, playoffs included.
+// Across all seasons, regular season only, as the profile Record counts (AID-370).
 export interface ProfileStreak {
   // Oldest first.
   recentResults: ProfileMatchOutcome[];

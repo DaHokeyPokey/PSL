@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from functools import cache
@@ -25,7 +26,6 @@ from app.modules.seasons.models import (
     Season,
     SeasonMatch,
     SeasonMatchResult,
-    SeasonMatchResultStatus,
     SeasonParticipant,
     SeasonParticipantStatus,
     SeasonPlayoffBracket,
@@ -508,51 +508,6 @@ def _find_opponent(
     return None
 
 
-def _user_streak(
-    *,
-    user_id: uuid.UUID,
-    rounds_by_id: dict[uuid.UUID, SeasonScheduleRound],
-    matches: tuple[SeasonMatch, ...],
-    results: tuple[SeasonMatchResult, ...],
-) -> int:
-    match_by_id = {match.id: match for match in matches}
-    streak = 0
-    best = 0
-
-    def result_sort_key(result: SeasonMatchResult) -> tuple[int, datetime]:
-        match = match_by_id.get(result.match_id)
-        if match is None:
-            return (0, result.created_at)
-        round_record = rounds_by_id.get(match.round_id)
-        return (
-            round_record.round_number if round_record is not None else 0,
-            result.created_at,
-        )
-
-    ordered_results = sorted(
-        (
-            result
-            for result in results
-            if result.status in {SeasonMatchResultStatus.CONFIRMED, SeasonMatchResultStatus.FORFEIT}
-            and result.winner_user_id is not None
-        ),
-        key=result_sort_key,
-    )
-
-    for result in ordered_results:
-        match = match_by_id.get(result.match_id)
-        if match is None:
-            continue
-        if user_id not in {match.player_one_user_id, match.player_two_user_id}:
-            continue
-        if result.winner_user_id == user_id:
-            streak += 1
-            best = max(best, streak)
-        else:
-            streak = 0
-    return best
-
-
 def _league_stats_for_finalized_seasons(
     *,
     user_id: uuid.UUID,
@@ -566,14 +521,16 @@ def _league_stats_for_finalized_seasons(
         ],
         ...,
     ],
+    best_win_streaks: Mapping[uuid.UUID, int],
 ) -> LeagueStatsSummary:
+    """best_win_streaks: each season's best win streak, over the matches its standings count."""
     career_wins = 0
     career_losses = 0
     most_wins_in_a_season = 0
     best_rank: tuple[int, int] | None = None
     longest_win_streak = 0
 
-    for season, rounds, participants, matches, results in season_contexts:
+    for season, _rounds, participants, matches, results in season_contexts:
         standings = build_regular_season_standings(
             participants=participants,
             matches=matches,
@@ -588,15 +545,7 @@ def _league_stats_for_finalized_seasons(
         current_best = (current_row.rank, len(standings))
         if best_rank is None or current_best < best_rank:
             best_rank = current_best
-        longest_win_streak = max(
-            longest_win_streak,
-            _user_streak(
-                user_id=user_id,
-                rounds_by_id={round_record.id: round_record for round_record in rounds},
-                matches=matches,
-                results=results,
-            ),
-        )
+        longest_win_streak = max(longest_win_streak, best_win_streaks.get(season.id, 0))
 
     return LeagueStatsSummary(
         career_wins=career_wins,
@@ -763,9 +712,25 @@ async def _build_league_stats(
                 ),
             )
         )
+    # Imported here: the dashboard imports this module. The streak reads the records the dashboard
+    # reads, limited to the matches the Career Record counts (#461).
+    from app.modules.profile.dashboard import _load_match_records, _streak_summary
+
+    records = await _load_match_records(
+        db,
+        Season.regular_season_finalized_at.is_not(None),
+        SeasonSchedule.kind == SeasonScheduleKind.REGULAR_SEASON,
+        user_id=user_id,
+    )
     return _league_stats_for_finalized_seasons(
         user_id=user_id,
         season_contexts=tuple(season_contexts),
+        best_win_streaks={
+            season.id: _streak_summary(
+                [record for record in records if record.season_id == season.id]
+            ).best_win_streak
+            for season in seasons
+        },
     )
 
 

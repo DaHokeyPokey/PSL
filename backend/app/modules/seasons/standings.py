@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Container
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import cast
 
 from app.modules.seasons.formulas import calculate_match_total_points
 from app.modules.seasons.models import (
@@ -57,6 +58,60 @@ def is_standings_participant(
     )
 
 
+# The result statuses a record counts; the loaders filter on them too.
+FINISHED_RESULT_STATUSES = (SeasonMatchResultStatus.CONFIRMED, SeasonMatchResultStatus.FORFEIT)
+
+
+@dataclass(frozen=True, kw_only=True)
+class FinishedMatch:
+    """A finished match as every record reads it (#461): who won, the game score and the phase."""
+
+    match: SeasonMatch
+    result: SeasonMatchResult
+    is_playoff: bool
+
+    @property
+    def is_forfeit(self) -> bool:
+        return self.result.status is SeasonMatchResultStatus.FORFEIT
+
+    def won(self, user_id: uuid.UUID) -> bool:
+        return self.result.winner_user_id == user_id
+
+    def games(self, user_id: uuid.UUID) -> tuple[int, int]:
+        """The player's game wins and losses as scored; a forfeit is scored 2-0."""
+        one, two = self.result.player_one_game_wins or 0, self.result.player_two_game_wins or 0
+        return (one, two) if self.match.player_one_user_id == user_id else (two, one)
+
+
+def read_finished_match(
+    match: SeasonMatch,
+    result: SeasonMatchResult,
+    *,
+    players: tuple[SeasonParticipant | None, SeasonParticipant | None],
+    is_playoff: bool,
+) -> FinishedMatch | None:
+    """The one rule for whether a match counts in a record (#461): a confirmed or forfeit result
+    with a winner from the match and both game scores, between two players standings count.
+
+    players: the match's player one and player two seats, None when either is missing.
+    """
+    match_user_ids = {match.player_one_user_id, match.player_two_user_id}
+    if (
+        result.status not in FINISHED_RESULT_STATUSES
+        or None in match_user_ids
+        or result.winner_user_id not in match_user_ids
+        or result.player_one_game_wins is None
+        or result.player_two_game_wins is None
+        or not all(
+            player is not None
+            and is_standings_participant(player, scheduled_user_ids=match_user_ids)
+            for player in players
+        )
+    ):
+        return None
+    return FinishedMatch(match=match, result=result, is_playoff=is_playoff)
+
+
 def build_regular_season_standings(
     *,
     participants: tuple[tuple[SeasonParticipant, User], ...],
@@ -73,49 +128,38 @@ def build_regular_season_standings(
         for participant, user in participants
         if is_standings_participant(participant, scheduled_user_ids=scheduled_user_ids)
     }
+    seats: dict[uuid.UUID | None, SeasonParticipant] = {
+        participant.user_id: participant for participant, _ in participants
+    }
     matches_by_id = {match.id: match for match in matches}
     head_to_head_winners: dict[frozenset[uuid.UUID], uuid.UUID] = {}
 
     for result in results:
-        if result.status is SeasonMatchResultStatus.CANCELLED:
-            continue
-        if result.status not in {
-            SeasonMatchResultStatus.CONFIRMED,
-            SeasonMatchResultStatus.FORFEIT,
-        }:
-            continue
         match = matches_by_id.get(result.match_id)
-        if match is None or match.player_one_user_id is None or match.player_two_user_id is None:
+        if match is None:
             continue
-        if (
-            result.winner_user_id is None
-            or result.player_one_game_wins is None
-            or result.player_two_game_wins is None
-        ):
+        finished = read_finished_match(
+            match,
+            result,
+            players=(seats.get(match.player_one_user_id), seats.get(match.player_two_user_id)),
+            is_playoff=False,
+        )
+        if finished is None:
             continue
-        player_one = accumulators.get(match.player_one_user_id)
-        player_two = accumulators.get(match.player_two_user_id)
-        if player_one is None or player_two is None:
-            continue
-        accumulators[match.player_one_user_id] = _StandingAccumulator(
-            user=player_one.user,
-            match_wins=player_one.match_wins
-            + (1 if result.winner_user_id == match.player_one_user_id else 0),
-            match_losses=player_one.match_losses
-            + (1 if result.winner_user_id == match.player_two_user_id else 0),
-            game_wins=player_one.game_wins + result.player_one_game_wins,
+        player_ids = (
+            cast(uuid.UUID, match.player_one_user_id),
+            cast(uuid.UUID, match.player_two_user_id),
         )
-        accumulators[match.player_two_user_id] = _StandingAccumulator(
-            user=player_two.user,
-            match_wins=player_two.match_wins
-            + (1 if result.winner_user_id == match.player_two_user_id else 0),
-            match_losses=player_two.match_losses
-            + (1 if result.winner_user_id == match.player_one_user_id else 0),
-            game_wins=player_two.game_wins + result.player_two_game_wins,
-        )
-        head_to_head_winners[frozenset((match.player_one_user_id, match.player_two_user_id))] = (
-            result.winner_user_id
-        )
+        for user_id in player_ids:
+            accumulator = accumulators[user_id]
+            won = finished.won(user_id)
+            accumulators[user_id] = replace(
+                accumulator,
+                match_wins=accumulator.match_wins + int(won),
+                match_losses=accumulator.match_losses + int(not won),
+                game_wins=accumulator.game_wins + finished.games(user_id)[0],
+            )
+        head_to_head_winners[frozenset(player_ids)] = cast(uuid.UUID, result.winner_user_id)
 
     def tie_key(accumulator: _StandingAccumulator) -> tuple[int, int, int]:
         return (accumulator.total_points, accumulator.match_wins, accumulator.game_wins)

@@ -1,0 +1,242 @@
+import { render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { weeklyAddWeekLabel } from "../../src/features/seasons/weeklyAddWeeks";
+import { AppRoutes } from "../../src/routes/AppRoutes";
+
+// Cross-page checks from .lazytrails/maps/connected-areas-test-map.md (#461): one fixture, and every
+// page that shows the value shows the same one.
+
+const originalFetch = globalThis.fetch;
+
+function jsonResponse(body: unknown, init?: ResponseInit): Response {
+  return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" }, ...init });
+}
+
+// Usernames differ from display names, so a page that shows the wrong one fails.
+const walker = { id: "user-1", username: "walker", display_name: "Planeswalker", avatar_url: null };
+const ember = { id: "user-2", username: "embermage", display_name: "Ember Mage", avatar_url: null };
+const draftFan = { id: "user-3", username: "draftfan", display_name: "Draft Fan", avatar_url: null };
+
+function season(phase: "regular_season" | "scheduled"): Record<string, unknown> {
+  return {
+    id: "season-1",
+    name: "Friday Sealed",
+    status: "scheduled",
+    selected_set: { id: "set-1", code: "fdn", name: "Foundations" },
+    selected_set_id: "set-1",
+    secondary_selected_set: null,
+    secondary_selected_set_id: null,
+    season_start_date: "2026-06-06",
+    week_start_day: "saturday",
+    business_timezone: "America/New_York",
+    season_end_date: "2026-08-29",
+    playoff_start_date: "2026-09-05",
+    playoff_end_date: "2026-09-12",
+    playoff_slots: 4,
+    participant_limit: 8,
+    deck_minimum_size: 40,
+    initial_pack_count: 6,
+    season_pack_count: 15,
+    secondary_season_pack_count: 0,
+    include_commissioner_as_member: true,
+    max_copies_per_card: null,
+    active_participant_count: 3,
+    pending_invite_count: 0,
+    current_user_role: "commissioner",
+    user_is_participant: true,
+    user_has_pending_invite: false,
+    lifecycle_phase: phase,
+    can_publish: false,
+    publish_blockers: [],
+    can_archive: false,
+    auto_archive_due_at: null
+  };
+}
+
+// Week 1: Planeswalker plays Ember Mage, and Draft Fan has the bye.
+const schedule = {
+  id: "schedule-1",
+  season_id: "season-1",
+  status: "published",
+  version: 1,
+  published_at: "2026-06-01T12:00:00Z",
+  rounds: [{ id: "round-1", round_number: 1, label: "Week 1", round_start_date: "2026-06-06" }],
+  matches: [
+    {
+      id: "match-1",
+      round_number: 1,
+      round_label: "Week 1",
+      round_start_date: "2026-06-06",
+      status: "scheduled",
+      is_bye: false,
+      is_main_table: true,
+      player_one: walker,
+      player_two: ember,
+      bye_player: null,
+      agreed_match_time_at: null,
+      agreed_match_time_set_by_user_id: null,
+      result_summary: null
+    },
+    {
+      id: "match-bye",
+      round_number: 1,
+      round_label: "Week 1",
+      round_start_date: "2026-06-06",
+      status: "scheduled",
+      is_bye: true,
+      is_main_table: false,
+      player_one: null,
+      player_two: null,
+      bye_player: draftFan,
+      agreed_match_time_at: null,
+      agreed_match_time_set_by_user_id: null,
+      result_summary: null
+    }
+  ],
+  participants: [walker, ember, draftFan],
+  validation: { is_valid: true, blockers: [], expected_rounds: 1, expected_pairings: 1 },
+  warnings: []
+};
+
+function routeFetch(phase: "regular_season" | "scheduled") {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL(String(input), "http://localhost").pathname;
+    if (path === "/api/v1/auth/me") {
+      return jsonResponse({
+        user: {
+          ...walker,
+          email: "walker@example.test",
+          email_verified: true,
+          disabled: false,
+          roles: ["member"],
+          permissions: ["season_settings.write", "schedule.write"]
+        }
+      });
+    }
+    if (path === "/api/v1/seasons/commissioner/dashboard") {
+      return jsonResponse({
+        focus: "current",
+        season: season(phase),
+        current_week_label: "Week 1",
+        members: [walker, ember, draftFan].map((user, index) => ({
+          user,
+          position: index + 1,
+          match_record: "0-0",
+          total_card_pool_count: 40
+        }))
+      });
+    }
+    if (path === "/api/v1/seasons/season-1") {
+      return jsonResponse({ season: season(phase) });
+    }
+    if (path === "/api/v1/seasons/season-1/schedule") {
+      return jsonResponse({ schedule });
+    }
+    if (path === "/api/v1/seasons/season-1/participants") {
+      return jsonResponse({
+        items: [walker, ember, draftFan].map((user, index) => ({
+          id: `participant-${index + 1}`,
+          user,
+          role: index === 0 ? "commissioner" : "member",
+          status: "active",
+          joined_via: "commissioner_action",
+          joined_at: "2026-05-25T12:00:00Z",
+          removed_at: null,
+          available_actions: []
+        })),
+        pending_invites: [],
+        capabilities: { can_invite_users: false, can_remove_participants: false },
+        pagination: { limit: 50, offset: 0, has_more: false }
+      });
+    }
+    if (path === "/api/v1/seasons/season-1/standings") {
+      return jsonResponse({ standings: [] });
+    }
+    if (path === "/api/v1/seasons/season-1/card-pool/breakdown") {
+      return jsonResponse({ players: [] });
+    }
+    if (path === "/api/v1/seasons/season-1/playoffs") {
+      return jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 });
+    }
+    return jsonResponse({ error: { code: "not_found", message: "Not found." } }, { status: 404 });
+  });
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+}
+
+function renderAt(path: string) {
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <AppRoutes />
+    </MemoryRouter>
+  );
+}
+
+describe("Schedule and byes: the same players on every page", () => {
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it("season page weekly matches", async () => {
+    routeFetch("regular_season");
+    renderAt("/seasons/season-1");
+
+    const board = await screen.findByLabelText("Week 1 pairings");
+    expect(within(board).getByRole("article", { name: "Match 1: Planeswalker vs Ember Mage" })).toBeTruthy();
+    expect(within(board).getByRole("article", { name: "Bye: Draft Fan" })).toBeTruthy();
+  });
+
+  it("season details schedule", async () => {
+    routeFetch("regular_season");
+    renderAt("/seasons/season-1/details");
+
+    const overview = (await screen.findByRole("heading", { name: "Current season overview" })).closest("section");
+    expect(await within(overview as HTMLElement).findByText("Planeswalker vs Ember Mage")).toBeTruthy();
+    expect(within(overview as HTMLElement).getByText("Bye: Draft Fan")).toBeTruthy();
+  });
+
+  it("match page", async () => {
+    routeFetch("regular_season");
+    renderAt("/seasons/season-1/matches/match-1");
+    expect(await screen.findByRole("heading", { name: "Planeswalker vs Ember Mage" })).toBeTruthy();
+  });
+
+  it("bye match page", async () => {
+    routeFetch("regular_season");
+    renderAt("/seasons/season-1/matches/match-bye");
+    expect(await screen.findByRole("heading", { name: "Bye: Draft Fan" })).toBeTruthy();
+  });
+
+  it("upcoming season schedule table", async () => {
+    routeFetch("scheduled");
+    renderAt("/seasons/season-1");
+
+    const table = await screen.findByRole("table", { name: "Upcoming season schedule" });
+    expect(await within(table).findByText("Planeswalker vs Ember Mage")).toBeTruthy();
+    expect(within(table).getByText("Draft Fan has a bye")).toBeTruthy();
+  });
+
+  it("commissioner dashboard schedule", async () => {
+    routeFetch("regular_season");
+    renderAt("/commissioner");
+
+    const dashboardSchedule = await screen.findByLabelText("Current season schedule");
+    expect(await within(dashboardSchedule).findByRole("rowheader", { name: "Planeswalker vs Ember Mage" })).toBeTruthy();
+    expect(within(dashboardSchedule).getByRole("rowheader", { name: "Draft Fan has a bye" })).toBeTruthy();
+  });
+});
+
+describe("Weekly Add weeks: the same names on every page", () => {
+  // The same table as the server's Weekly Add notifications (test_connected_areas.py): stored week 1
+  // is Pre-Week 1 and stored week N + 1 is Week N (#451). The Weekly Add page and the commissioner
+  // catch-up list both name weeks with weeklyAddWeekLabel.
+  it.each([
+    [1, "Pre-Week 1"],
+    [2, "Week 1"],
+    [3, "Week 2"]
+  ])("stored week %i is %s", (storedWeek, name) => {
+    expect(weeklyAddWeekLabel(storedWeek)).toBe(name);
+  });
+});

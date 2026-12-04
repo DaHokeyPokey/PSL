@@ -93,7 +93,7 @@ export function DashboardStreakPanel({ streak }: { streak: ProfileStreak }) {
             <LeagueStat label="Best Win Streak" value={String(streak.bestWinStreak)} />
             <LeagueStat label="Worst Losing Streak" value={String(streak.worstLosingStreak)} />
           </dl>
-          <p className="psl-profile-dashboard-note">All seasons, playoffs included.</p>
+          <p className="psl-profile-dashboard-note">All seasons, regular season only.</p>
         </>
       )}
     </div>
