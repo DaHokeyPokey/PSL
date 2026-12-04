@@ -89,7 +89,6 @@ import {
   VAULT_DECK_SIZE_OPTIONS,
   VAULT_MANA_FILTERS,
   VAULT_MANA_VALUE_OPTIONS,
-  VAULT_PAGE_SIZE_OPTIONS,
   VAULT_RARITY_OPTIONS,
   type DeckPaneView,
   type OwnedVaultCard,
@@ -150,18 +149,9 @@ export function VaultDeckBuilderPage({
   const [deckLibraryView, setDeckLibraryView] = useState<LibraryView>("grid");
   const [deckCardView, setDeckCardView] = useState<LibraryView>("grid");
   const [deckLibraryDensity, setDeckLibraryDensity] = useDeckLibraryDensity();
-  const searchFilters = useVaultCardFilters({
-    initialOrder: "collector_number_asc" as VaultCardOrder,
-    initialPageSize: VAULT_PAGE_SIZE_OPTIONS[0]
-  });
-  const vaultFilters = useVaultCardFilters({
-    initialOrder: "collector_number_asc" as VaultCardOrder,
-    initialPageSize: VAULT_PAGE_SIZE_OPTIONS[0]
-  });
-  const deckFilters = useVaultCardFilters({
-    initialOrder: "collector_number_asc" as VaultCardOrder,
-    initialPageSize: VAULT_PAGE_SIZE_OPTIONS[0]
-  });
+  const searchFilters = useVaultCardFilters();
+  const vaultFilters = useVaultCardFilters();
+  const deckFilters = useVaultCardFilters();
   const {
     expandedSetGroups: searchExpandedSetGroups,
     manaColors: searchSelectedManaColors,

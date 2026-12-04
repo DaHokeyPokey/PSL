@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from itertools import groupby
 from typing import Literal, cast
 
-from sqlalchemy import ColumnElement, case, func, or_, select
+from sqlalchemy import ColumnElement, case, or_, select
 from sqlalchemy.orm import aliased
 
 from app.modules.cards.models import CardPrinting, ScryfallSet
@@ -32,7 +32,6 @@ from app.modules.seasons.models import (
     Season,
     SeasonMatch,
     SeasonMatchResult,
-    SeasonMatchResultStatus,
     SeasonMatchStatus,
     SeasonParticipant,
     SeasonParticipantStatus,
@@ -45,10 +44,13 @@ from app.modules.seasons.models import (
     SeasonScheduleRound,
     SeasonScheduleStatus,
 )
-from app.modules.seasons.standings import build_regular_season_standings, is_standings_participant
+from app.modules.seasons.standings import (
+    FINISHED_RESULT_STATUSES,
+    build_regular_season_standings,
+    read_finished_match,
+)
 from app.modules.users.models import User
-from app.modules.vault.models import SeasonCardPoolEntry
-from app.modules.vault.services import _load_allowed_season_set_ids
+from app.modules.vault.services import load_season_pool_card_names
 
 MatchOutcome = Literal["W", "L"]
 ColorCode = Literal["W", "U", "B", "R", "G", "C"]
@@ -258,9 +260,7 @@ async def _load_match_records(
                 SeasonMatch.player_one_user_id == user_id,
                 SeasonMatch.player_two_user_id == user_id,
             ),
-            SeasonMatchResult.status.in_(
-                (SeasonMatchResultStatus.CONFIRMED, SeasonMatchResultStatus.FORFEIT)
-            ),
+            SeasonMatchResult.status.in_(FINISHED_RESULT_STATUSES),
             SeasonSchedule.status == SeasonScheduleStatus.PUBLISHED,
             *conditions,
         )
@@ -301,35 +301,29 @@ async def _load_match_records(
         opponent_id,
         opponent_display_name,
         opponent_username,
-        *players,
+        player_one_seat,
+        player_two_seat,
     ) in rows:
-        # Same participant rule as standings; both players are on this match's schedule.
-        match_user_ids = {match.player_one_user_id, match.player_two_user_id}
-        if (
-            not all(
-                is_standings_participant(player, scheduled_user_ids=match_user_ids)
-                for player in players
-            )
-            or match_result.player_one_game_wins is None
-            or match_result.player_two_game_wins is None
-        ):
-            continue
-        game_wins, game_losses = (
-            (match_result.player_one_game_wins, match_result.player_two_game_wins)
-            if match.player_one_user_id == user_id
-            else (match_result.player_two_game_wins, match_result.player_one_game_wins)
+        finished = read_finished_match(
+            match,
+            match_result,
+            players=(player_one_seat, player_two_seat),
+            is_playoff=schedule_kind is SeasonScheduleKind.PLAYOFF,
         )
+        if finished is None:
+            continue
+        game_wins, game_losses = finished.games(user_id)
         records.append(
             ProfileMatchRecord(
                 match_id=match.id,
                 season_id=match.season_id,
                 season_name=season_name,
                 round_label=round_label,
-                is_playoff=schedule_kind is SeasonScheduleKind.PLAYOFF,
+                is_playoff=finished.is_playoff,
                 opponent_user_id=opponent_id,
                 opponent_display_name=opponent_display_name or opponent_username,
-                won=match_result.winner_user_id == user_id,
-                is_forfeit=match_result.status is SeasonMatchResultStatus.FORFEIT,
+                won=finished.won(user_id),
+                is_forfeit=finished.is_forfeit,
                 game_wins=game_wins,
                 game_losses=game_losses,
             )
@@ -768,29 +762,13 @@ async def _load_pool_progress(
     user_id: uuid.UUID,
     season: Season,
 ) -> ProfilePoolProgress | None:
-    """Distinct card names in the player's season pool, of those printed in the season's sets."""
-    set_ids = await _load_allowed_season_set_ids(db, season=season)
-    # The secondary set is also the first additional set; this keeps it if the two ever differ.
-    if season.secondary_selected_set_id is not None:
-        set_ids.add(season.secondary_selected_set_id)
-    if not set_ids:
+    """Distinct card names in the player's Season Pool, of those the season's sets offer."""
+    names = await load_season_pool_card_names(db, season=season, owner_user_id=user_id)
+    if names is None:
         return None
-    card_names = select(func.count(func.distinct(CardPrinting.name))).where(
-        CardPrinting.set_id.in_(set_ids)
-    )
-    owned = await db.execute(
-        card_names.join(
-            SeasonCardPoolEntry, SeasonCardPoolEntry.card_printing_id == CardPrinting.id
-        ).where(
-            SeasonCardPoolEntry.season_id == season.id,
-            SeasonCardPoolEntry.user_id == user_id,
-            SeasonCardPoolEntry.quantity > 0,
-        )
-    )
-    total = await db.execute(card_names)
     return ProfilePoolProgress(
-        owned_card_names=int(owned.scalars().first() or 0),
-        total_card_names=int(total.scalars().first() or 0),
+        owned_card_names=len(names.owned),
+        total_card_names=len(names.offered),
     )
 
 

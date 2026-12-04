@@ -17,10 +17,12 @@ import {
 } from "../../api/seasons";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { slotPlayerName } from "../../app/playerName";
+import { formatLifecyclePhase } from "../seasons/seasonSettings";
 import {
   addDays,
-  formatDate,
   formatMatchTime,
+  formatOptionalDate,
   leagueTime,
   timeZoneName,
   viewerTime,
@@ -272,7 +274,7 @@ export function SeasonMatchPage() {
           </h2>
           <div className="psl-match-detail-grid">
             <ScheduleDetail label="Status" value={formatLifecyclePhase(match.status)} />
-            <ScheduleDetail label="Round start" value={formatDateValue(match.roundStartDate)} />
+            <ScheduleDetail label="Round start" value={formatOptionalDate(match.roundStartDate)} />
             <ScheduleDetail label="Agreed time" value={formatDateTime(match.agreedMatchTimeAt)} />
           </div>
         </section>
@@ -501,16 +503,9 @@ function groupMatchesByRound(matches: ScheduleMatch[]): Array<[number, ScheduleM
 
 function matchDisplayLabel(match: ScheduleMatch): string {
   if (match.isBye) {
-    const byePlayer = match.byePlayer;
-    return `Bye: ${byePlayer?.displayName ?? byePlayer?.username ?? "Unknown player"}`;
+    return `Bye: ${slotPlayerName(match.byePlayer)}`;
   }
-  const first = match.playerOne?.displayName ?? match.playerOne?.username ?? "Player one";
-  const second = match.playerTwo?.displayName ?? match.playerTwo?.username ?? "Player two";
-  return `${first} vs ${second}`;
-}
-
-function formatDateValue(value: string | null): string {
-  return value ? formatDate(value) : "Not set";
+  return `${slotPlayerName(match.playerOne)} vs ${slotPlayerName(match.playerTwo)}`;
 }
 
 function formatDateTime(value: string | null): string {
@@ -522,13 +517,6 @@ function formatMatchWindow(roundStartDate: string): string {
   const start = formatMatchTime(leagueTime(roundStartDate, "00:00"));
   const end = formatMatchTime(leagueTime(addDays(roundStartDate, 6), "23:59"));
   return `Match window: ${start} to ${end}`;
-}
-
-function formatLifecyclePhase(value: string): string {
-  return value
-    .split("_")
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
 }
 
 // The input shows and takes wall-clock time in the viewer's zone (the profile's, or the browser's).

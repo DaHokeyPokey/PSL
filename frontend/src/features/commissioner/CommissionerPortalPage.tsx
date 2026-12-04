@@ -35,11 +35,13 @@ import {
   type ScheduleMatch,
   type SchedulePlayer,
   type SeasonCatchUpStatus,
-  type SeasonDetail,
   type SeasonSchedule,
   type StandingRow
 } from "../../api/seasons";
-import { formatDate } from "../../app/formatTime";
+import { formatOptionalDate } from "../../app/formatTime";
+import { playerName } from "../../app/playerName";
+import { formatLifecyclePhase } from "../seasons/seasonSettings";
+import { formatScheduleMatch } from "../schedule/ScheduleWeekTable";
 import { todayDateString } from "../../app/sandboxClock";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
@@ -631,10 +633,10 @@ function CommissionerDashboard() {
         </div>
 
         <ol className="psl-current-season-timeline" aria-label="Season timeline">
-          <TimelinePoint label="Season starts" value={formatDateValue(activeSeason.seasonStartDate)} />
-          <TimelinePoint label="Season ends" value={formatDateValue(activeSeason.seasonEndDate)} />
-          <TimelinePoint label="Playoffs start" value={formatDateValue(activeSeason.playoffStartDate)} />
-          <TimelinePoint label="Playoffs end" value={formatDateValue(activeSeason.playoffEndDate)} />
+          <TimelinePoint label="Season starts" value={formatOptionalDate(activeSeason.seasonStartDate)} />
+          <TimelinePoint label="Season ends" value={formatOptionalDate(activeSeason.seasonEndDate)} />
+          <TimelinePoint label="Playoffs start" value={formatOptionalDate(activeSeason.playoffStartDate)} />
+          <TimelinePoint label="Playoffs end" value={formatOptionalDate(activeSeason.playoffEndDate)} />
         </ol>
 
         <section className="psl-current-season-message-center" aria-labelledby="current-season-message-center-heading">
@@ -876,7 +878,7 @@ function DashboardStandingsSection({
                     title={!isCompliant ? "Card pool compliance needs follow-up" : undefined}
                   >
                     <td>#{row.rank}</td>
-                    <th scope="row">{row.member.username}</th>
+                    <th scope="row">{playerName(row.member)}</th>
                     <td>{row.matchRecord}</td>
                     <td>{row.totalPoints}</td>
                     <td>{row.gameWins}</td>
@@ -960,11 +962,11 @@ function DashboardScheduleSection({
   // The roster or a fixture can include someone the member list hides, such as an opted-out commissioner.
   const playerOptions = [
     ...new Map([
-      ...members.map((member): [string, string] => [member.user.id, member.user.username]),
-      ...(schedule?.participants ?? []).map((player): [string, string] => [player.id, player.username]),
+      ...members.map((member): [string, string] => [member.user.id, playerName(member.user)]),
+      ...(schedule?.participants ?? []).map((player): [string, string] => [player.id, playerName(player)]),
       ...(schedule?.matches ?? [])
         .flatMap((match) => [match.playerOne, match.playerTwo])
-        .flatMap((player): [string, string][] => (player ? [[player.id, player.username]] : []))
+        .flatMap((player): [string, string][] => (player ? [[player.id, playerName(player)]] : []))
     ])
   ];
 
@@ -1047,9 +1049,9 @@ function DashboardScheduleSection({
               <ChevronRight aria-hidden="true" size={16} />
             </button>
           </div>
-          {weekWarnings.missingUsernames.length > 0 ? (
+          {weekWarnings.missingNames.length > 0 ? (
             <p className="notification is-warning is-light">
-              {`Missing this week: ${weekWarnings.missingUsernames.join(", ")}`}
+              {`Missing this week: ${weekWarnings.missingNames.join(", ")}`}
             </p>
           ) : null}
           <table className="table is-fullwidth psl-upcoming-schedule-table psl-commissioner-schedule-table">
@@ -1071,7 +1073,7 @@ function DashboardScheduleSection({
                 </tr>
               ) : null}
               {visibleWeek.matches.map((match) => {
-            const matchLabel = formatScheduleMatchLabel(match);
+            const matchLabel = formatScheduleMatch(match);
             const isEditing = editingMatchId === match.id;
             const canEdit = isEditableDashboardMatch(match, today, inCatchUp);
             const closeout = dashboardMatchCloseout(match);
@@ -1085,12 +1087,12 @@ function DashboardScheduleSection({
                     {[match.playerOne, match.playerTwo].map((player) =>
                       player && weekWarnings.doubleBookedIds.has(player.id) ? (
                         <span className="tag is-warning is-light ml-2" key={player.id}>
-                          {`${player.username} double-booked`}
+                          {`${playerName(player)} double-booked`}
                         </span>
                       ) : null
                     )}
                   </th>
-                  <td>{formatDateValue(match.roundStartDate)}</td>
+                  <td>{formatOptionalDate(match.roundStartDate)}</td>
                   <td>
                     {match.isBye ? (
                       <span className="psl-commissioner-schedule-locked">Bye</span>
@@ -1305,7 +1307,7 @@ function DashboardPlayoffPrepSection({
                 <article className="psl-commissioner-person" key={row.member.id}>
                   <div>
                     <h4>{`Seed #${row.rank}`}</h4>
-                    <p>{row.member.displayName ?? row.member.username}</p>
+                    <p>{playerName(row.member)}</p>
                   </div>
                   <div>
                     <h4>{row.matchRecord}</h4>
@@ -1426,7 +1428,7 @@ function buildDashboardScheduleWeeks(schedule: SeasonSchedule | null): Dashboard
 function scheduleWeekWarnings(
   weekMatches: ScheduleMatch[],
   roster: SchedulePlayer[]
-): { doubleBookedIds: Set<string>; missingUsernames: string[] } {
+): { doubleBookedIds: Set<string>; missingNames: string[] } {
   const matchPlayerIds = weekMatches.flatMap((match) => [match.playerOne?.id, match.playerTwo?.id]);
   // A bye counts as scheduled.
   const weekPlayerIds = new Set([...matchPlayerIds, ...weekMatches.map((match) => match.byePlayer?.id)]);
@@ -1436,7 +1438,7 @@ function scheduleWeekWarnings(
         (id, index): id is string => id !== undefined && matchPlayerIds.indexOf(id) !== index
       )
     ),
-    missingUsernames: roster.filter((player) => !weekPlayerIds.has(player.id)).map((player) => player.username)
+    missingNames: roster.filter((player) => !weekPlayerIds.has(player.id)).map(playerName)
   };
 }
 
@@ -1588,10 +1590,6 @@ function DashboardCancelSeasonDialog({
   );
 }
 
-function formatDateValue(value: SeasonDetail["seasonEndDate"]): string {
-  return value ? formatDate(value) : "Not scheduled";
-}
-
 function TimelinePoint({ label, value }: { label: string; value: string }) {
   return (
     <li>
@@ -1599,13 +1597,6 @@ function TimelinePoint({ label, value }: { label: string; value: string }) {
       <strong>{value}</strong>
     </li>
   );
-}
-
-function formatLifecyclePhase(value: string): string {
-  return value
-    .split("_")
-    .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`)
-    .join(" ");
 }
 
 function emptyMatchEditForm(): DashboardMatchEditForm {
@@ -1642,13 +1633,6 @@ function dashboardMatchCloseout(match: ScheduleMatch): { label: string; needsAct
     return { label: "Needs closeout", needsAction: true, tone: "is-warning is-light" };
   }
   return { label: "Final", needsAction: false, tone: "is-success is-light" };
-}
-
-function formatScheduleMatchLabel(match: ScheduleMatch): string {
-  if (match.isBye) {
-    return `${match.byePlayer?.username ?? "TBD"} has a bye`;
-  }
-  return `${match.playerOne?.username ?? "TBD"} vs ${match.playerTwo?.username ?? "TBD"}`;
 }
 
 function formatScheduleWeekLabel(value: string): string {

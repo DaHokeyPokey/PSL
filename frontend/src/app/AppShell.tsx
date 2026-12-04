@@ -11,6 +11,7 @@ import {
 import type { AuthSessionState } from "../types/auth";
 import { AuthSessionContext, type MenuProfile } from "./AuthSessionContext";
 import { setViewerTimeZone } from "./formatTime";
+import { playerName } from "./playerName";
 import { useReloadOnNewBuild } from "./reloadOnNewBuild";
 import { buildKey } from "./reloadOnPreloadError";
 import { SandboxToolbar } from "./SandboxToolbar";
@@ -238,9 +239,9 @@ export function AppShell() {
 
   const avatarLabel =
     session.status === "authenticated"
-      ? session.user.displayName ?? session.user.username
+      ? playerName(session.user)
       : session.status === "unverified" && session.user
-        ? session.user.displayName ?? session.user.username
+        ? playerName(session.user)
         : "PSL";
   const seasonPath = menuProfile ? currentSeasonPath(menuProfile.currentSeason) : null;
   const seasonState = menuProfile ? currentSeasonState(menuProfile.currentSeason) : undefined;

@@ -3061,11 +3061,20 @@ export interface components {
             allowed_set: components["schemas"]["CardSetSummary"] | null;
             /** Allowed Set Display */
             allowed_set_display: string | null;
-            /** Current Record */
+            /**
+             * Current Record
+             * @description This season's match record, playoffs included.
+             */
             current_record: string | null;
-            /** Current Standing */
+            /**
+             * Current Standing
+             * @description The player's League Table rank: the regular season only.
+             */
             current_standing: string | null;
-            /** Current Win Rate */
+            /**
+             * Current Win Rate
+             * @description This season's match win rate, playoffs included.
+             */
             current_win_rate: string | null;
             /** Deck Size */
             deck_size: number | null;
@@ -3287,17 +3296,32 @@ export interface components {
         };
         /** ProfileLeagueStatsResponse */
         ProfileLeagueStatsResponse: {
-            /** Best Regular Season Finish */
+            /**
+             * Best Regular Season Finish
+             * @description The best League Table finish: the regular season only.
+             */
             best_regular_season_finish: string | null;
-            /** Career Losses */
+            /**
+             * Career Losses
+             * @description Finalized seasons, playoffs included.
+             */
             career_losses: number;
             /** Career Win Rate */
             career_win_rate: string;
-            /** Career Wins */
+            /**
+             * Career Wins
+             * @description Finalized seasons, playoffs included.
+             */
             career_wins: number;
-            /** Longest Win Streak */
+            /**
+             * Longest Win Streak
+             * @description Finalized seasons, playoffs included.
+             */
             longest_win_streak: number;
-            /** Most Wins In A Season */
+            /**
+             * Most Wins In A Season
+             * @description Finalized seasons, playoffs included.
+             */
             most_wins_in_a_season: number;
         };
         /** ProfileOpponentRecordResponse */
@@ -3569,7 +3593,7 @@ export interface components {
             current_streak_result: ("W" | "L") | null;
             /**
              * Recent Results
-             * @description The last 10 results, oldest first, across all seasons with playoffs.
+             * @description The last 10 results, oldest first, across all seasons, playoffs included.
              */
             recent_results: ("W" | "L")[];
             /** Worst Losing Streak */
@@ -4482,6 +4506,11 @@ export interface components {
             /** User Is Participant */
             user_is_participant: boolean;
             week_start_day: components["schemas"]["WeekDay"];
+            /**
+             * Weekly Add Current Week
+             * @description The week the Weekly Add opens on: today's week, from 1; in catch-up, no later than the regular season's last week.
+             */
+            weekly_add_current_week: number;
         };
         /** SeasonDraftListResponse */
         SeasonDraftListResponse: {

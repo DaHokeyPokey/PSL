@@ -33,7 +33,6 @@ import {
   submitPaneSearch
 
 } from "./vault-test-support";
-import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 import { switchTimeZone } from "../timeZone";
 
@@ -701,7 +700,7 @@ describe("Vault and season persistence", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = requestUrl(input);
       if (url.pathname.endsWith("/seasons/season-1")) {
-        return weekTwoSeasonResponse();
+        return weekTwoSeasonResponse({ weeklyAddCurrentWeek: 1 });
       }
       if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
         weeklyLoads += 1;
@@ -726,18 +725,17 @@ describe("Vault and season persistence", () => {
     expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("true");
   });
 
-  it("picks the weekly add week from the sandbox clock", async () => {
-    // Real time is still week 1; the sandbox clock runs a week ahead.
+  // The server works out the week (AID-369), on its own clock: New York dates and the sandbox clock.
+  it.each([1, 2])("opens Weekly Add on week %i when the server says so, whatever the browser's date", async (weekNumber) => {
+    // The browser's date is in week 1 of a season that starts 2026-06-02.
     vi.useFakeTimers({ now: new Date("2026-06-03T12:00:00Z"), toFake: ["Date"] });
-    window.localStorage.setItem(SANDBOX_OFFSET_STORAGE_KEY, String(7 * 86_400));
     onTestFinished(() => {
       vi.useRealTimers();
-      window.localStorage.removeItem(SANDBOX_OFFSET_STORAGE_KEY);
     });
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = requestUrl(input);
       if (url.pathname.endsWith("/seasons/season-1")) {
-        return weekTwoSeasonResponse();
+        return weekTwoSeasonResponse({ weeklyAddCurrentWeek: weekNumber });
       }
       return vaultRouteFetch()(input, init);
     });
@@ -745,10 +743,14 @@ describe("Vault and season persistence", () => {
 
     renderSeasonVaultRoute();
 
+    // The page asks for week 1 before the season loads, so check the request made once it has.
+    await screen.findByText("Week Two Season");
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/v1/seasons/season-1/card-pool/weekly-submission?week_number=2",
-        expect.anything()
+      const weeklyRequests = fetchMock.mock.calls
+        .map(([input]) => String(input))
+        .filter((url) => url.includes("/card-pool/weekly-submission?"));
+      expect(weeklyRequests.at(-1)).toBe(
+        `/api/v1/seasons/season-1/card-pool/weekly-submission?week_number=${weekNumber}`
       );
     });
   });
@@ -765,7 +767,7 @@ describe("Vault and season persistence", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = requestUrl(input);
       if (url.pathname.endsWith("/seasons/season-1")) {
-        return weekTwoSeasonResponse({ inCatchUp: true });
+        return weekTwoSeasonResponse({ inCatchUp: true, weeklyAddCurrentWeek: 3 });
       }
       if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
         const week = init?.method === "PUT"
@@ -860,7 +862,7 @@ describe("Vault and season persistence", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = requestUrl(input);
       if (url.pathname.endsWith("/seasons/season-1")) {
-        return weekTwoSeasonResponse({ inCatchUp: true });
+        return weekTwoSeasonResponse({ inCatchUp: true, weeklyAddCurrentWeek: 3 });
       }
       if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
         const week = init?.method === "PUT"
@@ -933,38 +935,6 @@ describe("Vault and season persistence", () => {
     });
   });
 
-  // The server closes a week at New York midnight, not UTC midnight; the season starts 2026-06-02.
-  it.each([
-    ["2026-06-09T02:00:00Z", 1], // 22:00 on 2026-06-08 in New York
-    ["2026-06-09T05:00:00Z", 2] // 01:00 on 2026-06-09 in New York
-  ])("picks the weekly add week from the New York date at %s", async (now, weekNumber) => {
-    vi.useFakeTimers({ now: new Date(now), toFake: ["Date"] });
-    onTestFinished(() => {
-      vi.useRealTimers();
-    });
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = requestUrl(input);
-      if (url.pathname.endsWith("/seasons/season-1")) {
-        return weekTwoSeasonResponse();
-      }
-      return vaultRouteFetch()(input, init);
-    });
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    renderSeasonVaultRoute();
-
-    // The page asks for week 1 before the season loads, so check the request made once it has.
-    await screen.findByText("Week Two Season");
-    await waitFor(() => {
-      const weeklyRequests = fetchMock.mock.calls
-        .map(([input]) => String(input))
-        .filter((url) => url.includes("/card-pool/weekly-submission?"));
-      expect(weeklyRequests.at(-1)).toBe(
-        `/api/v1/seasons/season-1/card-pool/weekly-submission?week_number=${weekNumber}`
-      );
-    });
-  });
-
   // Pre-Week 1 of a season starting Sat, Oct 31, 2026 closes at New York midnight after Fri, Nov 6,
   // and daylight saving ends during it, on Sun, Nov 1.
   it.each([
@@ -979,7 +949,7 @@ describe("Vault and season persistence", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = requestUrl(input);
       if (url.pathname.endsWith("/seasons/season-1")) {
-        return weekTwoSeasonResponse({ seasonStartDate: "2026-10-31" });
+        return weekTwoSeasonResponse({ seasonStartDate: "2026-10-31", weeklyAddCurrentWeek: 1 });
       }
       if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
         // Pre-Week 1 closes at the end of round 1, New York midnight on Sat, Nov 7.
@@ -1412,6 +1382,23 @@ describe("Vault and season persistence", () => {
     await user.clear(ornithopterQuantity);
     await user.type(ornithopterQuantity, "3");
     expect(within(dialog).getByText("Selected: 4 cards.")).toBeTruthy();
+  });
+
+  // The Vault search, Vault, Season Pool, deck view and pool pop-up open the same way (#461).
+  it("opens the picker sorted by card number on the first page size, like every other card window", async () => {
+    const { dialog, fetchMock } = await openWeeklyAddVault({
+      submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
+    });
+
+    expect(await within(dialog).findByText("1-2 out of 2 cards")).toBeTruthy();
+    expect((within(dialog).getByLabelText("Order source cards") as HTMLSelectElement).value).toBe(
+      "collector_number_asc"
+    );
+    expect((within(dialog).getByLabelText("Cards per page") as HTMLSelectElement).value).toBe("25");
+    const searchUrl = fetchMock.mock.calls
+      .map(([input]) => requestUrl(input))
+      .find((url) => url.pathname.endsWith("/cards/search"));
+    expect(searchUrl?.searchParams.get("order")).toBe("collector_number_asc");
   });
 
   it("takes a pick out with Remove and unticks its card", async () => {
@@ -3733,12 +3720,15 @@ function weekTwoSeasonResponse({
   additionalSets,
   inCatchUp = false,
   seasonStartDate = "2026-06-02",
-  selectedSet = { id: "set-1", code: "m10", name: "Magic 2010" }
+  selectedSet = { id: "set-1", code: "m10", name: "Magic 2010" },
+  // The server's week for today; the season starts with no start date on week 1.
+  weeklyAddCurrentWeek = seasonStartDate === null ? 1 : 2
 }: {
   additionalSets?: SeasonSetFixture[];
   inCatchUp?: boolean;
   seasonStartDate?: string | null;
   selectedSet?: SeasonSetFixture;
+  weeklyAddCurrentWeek?: number;
 } = {}): Response {
   return jsonResponse({
     season: {
@@ -3748,6 +3738,7 @@ function weekTwoSeasonResponse({
       catch_up: inCatchUp,
       catch_up_finished_at: null,
       in_catch_up: inCatchUp,
+      weekly_add_current_week: weeklyAddCurrentWeek,
       selected_set: selectedSet,
       selected_set_id: selectedSet.id,
       secondary_selected_set: null,

@@ -1211,6 +1211,11 @@ def test_commissioner_dashboard_auto_publishes_current_draft_schedule(
         async def execute(self, statement: object) -> FakeExecuteResult:
             self.executed_statements.append(statement)
             statement_text = str(statement)
+            # First: the largest pack total and the pool counts read pool rows and seasons too.
+            if statement_text.startswith(LARGEST_PACK_TOTAL_SQL):
+                return FakeExecuteResult([0])
+            if "FROM season_card_pool_entries" in statement_text:
+                return FakeExecuteResult([(commissioner.id, 52), (member.id, 48)])
             if "FROM seasons" in statement_text:
                 return FakeExecuteResult([season])
             if "FROM scryfall_sets" in statement_text:
@@ -1231,10 +1236,6 @@ def test_commissioner_dashboard_auto_publishes_current_draft_schedule(
                 return FakeExecuteResult([match])
             if "FROM season_match_results" in statement_text:
                 return FakeExecuteResult([])
-            if statement_text.startswith(LARGEST_PACK_TOTAL_SQL):
-                return FakeExecuteResult([0])
-            if "FROM season_card_pool_entries" in statement_text:
-                return FakeExecuteResult([(commissioner.id, 52), (member.id, 48)])
             return FakeExecuteResult([])
 
     db = DashboardAutoPublishSession(execute_results=[])

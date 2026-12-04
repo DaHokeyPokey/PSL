@@ -15,8 +15,6 @@ from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.cards.services import CardSearchResult
 from app.modules.decks.models import SeasonDeck, SeasonDeckCard
 from app.modules.seasons.models import (
-    Notification,
-    NotificationStatus,
     NotificationType,
     Season,
     SeasonMatch,
@@ -33,6 +31,7 @@ from app.modules.seasons.models import (
     SeasonScheduleStatus,
     SeasonStatus,
 )
+from app.modules.seasons.shared import _notify_user
 from app.modules.seasons.standings import StandingRow, build_regular_season_standings
 from app.modules.users.models import User, UserStatus
 from app.modules.vault.services import weekly_adds_opened_by_result
@@ -493,36 +492,6 @@ async def _load_active_manager_user_ids(
     return manager_user_ids
 
 
-async def _notify_user(
-    db: ResultDbSession,
-    *,
-    user_id: uuid.UUID,
-    season_id: uuid.UUID,
-    actor_user_id: uuid.UUID | None,
-    notification_type: NotificationType,
-    title: str,
-    body: str | None,
-    match_id: uuid.UUID,
-    metadata: dict[str, object],
-) -> None:
-    db.add(
-        Notification(
-            id=uuid.uuid4(),
-            user_id=user_id,
-            season_id=season_id,
-            actor_user_id=actor_user_id,
-            type=notification_type,
-            status=NotificationStatus.UNREAD,
-            title=title,
-            body=body,
-            resource_type="season_match",
-            resource_id=match_id,
-            metadata_json=metadata,
-        )
-    )
-    await db.flush()
-
-
 async def _notify_match_recipients(
     db: ResultDbSession,
     *,
@@ -567,7 +536,8 @@ async def _notify_match_recipients(
             notification_type=notification_type,
             title=title,
             body=body if weeks is None else f"{body} {_weekly_adds_open_line(weeks)}",
-            match_id=match.id,
+            resource_type="season_match",
+            resource_id=match.id,
             metadata=metadata,
         )
 

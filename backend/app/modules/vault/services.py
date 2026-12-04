@@ -39,6 +39,7 @@ from app.modules.seasons.shared import (
     PACK_SIZE,
     _business_today,
     _catch_up_current_week,
+    season_pool_row_conditions,
 )
 from app.modules.users.models import User
 from app.modules.vault.models import (
@@ -397,8 +398,10 @@ async def _load_owner_season_pool_total(
     owner_user_id: uuid.UUID,
 ) -> int:
     result = await db.execute(
-        select(func.coalesce(func.sum(SeasonCardPoolEntry.quantity), 0)).where(
-            SeasonCardPoolEntry.season_id == season_id,
+        select(func.coalesce(func.sum(SeasonCardPoolEntry.quantity), 0))
+        .join(CardPrinting, SeasonCardPoolEntry.card_printing_id == CardPrinting.id)
+        .where(
+            *season_pool_row_conditions(season_id),
             SeasonCardPoolEntry.user_id == owner_user_id,
         )
     )
@@ -677,6 +680,42 @@ async def _has_regular_season_bye(
     return result.scalars().first() is not None
 
 
+@dataclass(frozen=True)
+class SeasonCardAllowance:
+    """A player's season card cap: the Weekly Add's season line and the profile's Packs
+    Remaining both read it here (#461)."""
+
+    card_cap: int
+    submitted_cards: int
+    remaining_cards: int
+
+    @property
+    def remaining_packs(self) -> int:
+        return self.remaining_cards // _PACK_SIZE
+
+
+async def load_season_card_allowance(
+    db: CardPoolDbSession,
+    *,
+    season: Season,
+    owner_user_id: uuid.UUID,
+    submitted_cards: int | None = None,
+) -> SeasonCardAllowance:
+    """submitted_cards: the owner's season pool total, when the caller has it already."""
+    if submitted_cards is None:
+        submitted_cards = await _load_owner_season_pool_total(
+            db,
+            season_id=season.id,
+            owner_user_id=owner_user_id,
+        )
+    card_cap = season.season_pack_count * _PACK_SIZE
+    return SeasonCardAllowance(
+        card_cap=card_cap,
+        submitted_cards=submitted_cards,
+        remaining_cards=max(card_cap - submitted_cards, 0),
+    )
+
+
 async def _weekly_intake_allowance_for_owner(
     db: CardPoolDbSession,
     *,
@@ -701,13 +740,14 @@ async def _weekly_intake_allowance_for_owner(
         owner_user_id=owner_user_id,
         week_number=week_number,
     )
-    if season_submitted_cards is None:
-        season_submitted_cards = await _load_owner_season_pool_total(
-            db,
-            season_id=season.id,
-            owner_user_id=owner_user_id,
-        )
-    season_card_cap = season.season_pack_count * _PACK_SIZE
+    season_allowance = await load_season_card_allowance(
+        db,
+        season=season,
+        owner_user_id=owner_user_id,
+        submitted_cards=season_submitted_cards,
+    )
+    season_submitted_cards = season_allowance.submitted_cards
+    season_card_cap = season_allowance.card_cap
     season_limited = False
     bye_cards = 0
     # A round N bye is its own Week N, stored week N + 1 (#451); its week opens with the one
@@ -726,7 +766,7 @@ async def _weekly_intake_allowance_for_owner(
         allowance_cards = min(allowance_cards + _PACK_SIZE, season_cards_left)
         bye_cards = _PACK_SIZE
     remaining_cards = max(allowance_cards - submitted_cards, 0)
-    season_remaining_cards = max(season_card_cap - season_submitted_cards, 0)
+    season_remaining_cards = season_allowance.remaining_cards
     return WeeklyIntakeAllowance(
         week_number=week_number,
         allowance_cards=allowance_cards,
@@ -1979,6 +2019,43 @@ async def record_commissioner_weekly_adjustment(
         raise
 
 
+@dataclass(frozen=True)
+class SeasonPoolCardNames:
+    owned: frozenset[str]
+    # Every card name the season's sets offer, with the included basic lands.
+    offered: frozenset[str]
+
+
+async def load_season_pool_card_names(
+    db: CardPoolDbSession,
+    *,
+    season: Season,
+    owner_user_id: uuid.UUID,
+) -> SeasonPoolCardNames | None:
+    """The card names in a player's Season Pool, read as list_card_pool reads the pool; None for
+    a season with no sets."""
+    set_ids = await _load_allowed_season_set_ids(db, season=season)
+    if not set_ids:
+        return None
+    included = await load_included_basic_lands(
+        db, season_set_ids=set_ids, primary_set_id=season.selected_set_id
+    )
+    included_names = {item.card.name for item in included}
+    owned = await db.execute(
+        select(CardPrinting.name)
+        .join(SeasonCardPoolEntry, SeasonCardPoolEntry.card_printing_id == CardPrinting.id)
+        .where(*season_pool_row_conditions(season.id), SeasonCardPoolEntry.user_id == owner_user_id)
+        .distinct()
+    )
+    offered = await db.execute(
+        select(CardPrinting.name).where(CardPrinting.set_id.in_(set_ids)).distinct()
+    )
+    return SeasonPoolCardNames(
+        owned=frozenset({*owned.scalars().all(), *included_names}),
+        offered=frozenset({*offered.scalars().all(), *included_names}),
+    )
+
+
 async def list_card_pool(
     db: CardPoolDbSession,
     *,
@@ -2011,13 +2088,8 @@ async def list_card_pool(
         raise CardPoolNotFoundError()
 
     stored_row_conditions = (
-        SeasonCardPoolEntry.season_id == season.id,
+        *season_pool_row_conditions(season.id),
         SeasonCardPoolEntry.user_id == owner_user_id,
-        CardPrinting.set_id.in_(
-            select(SeasonAdditionalSet.set_id)
-            .where(SeasonAdditionalSet.season_id == season.id)
-            .union_all(select(Season.selected_set_id).where(Season.id == season.id))
-        ),
     )
     result = await db.execute(
         select(SeasonCardPoolEntry, CardPrinting, ScryfallSet)
@@ -2110,13 +2182,8 @@ async def list_card_pool_breakdown(
         select(SeasonCardPoolEntry.user_id, rarity, func.sum(SeasonCardPoolEntry.quantity))
         .join(CardPrinting, SeasonCardPoolEntry.card_printing_id == CardPrinting.id)
         .where(
-            SeasonCardPoolEntry.season_id == season.id,
+            *season_pool_row_conditions(season.id),
             SeasonCardPoolEntry.user_id.in_(owner_ids),
-            CardPrinting.set_id.in_(
-                select(SeasonAdditionalSet.set_id)
-                .where(SeasonAdditionalSet.season_id == season.id)
-                .union_all(select(Season.selected_set_id).where(Season.id == season.id))
-            ),
         )
         .group_by(SeasonCardPoolEntry.user_id, rarity)
     )
@@ -2174,7 +2241,9 @@ __all__ = [
     "CardPoolPlayerEditNotAllowedError",
     "CardPoolServiceError",
     "CardPoolValidationError",
+    "SeasonCardAllowance",
     "SeasonDeckChange",
+    "SeasonPoolCardNames",
     "WeeklyIntakeAllowance",
     "WeeklyIntakeOpenWeek",
     "WeeklyIntakeResult",
@@ -2183,6 +2252,8 @@ __all__ = [
     "get_weekly_intake_allowance",
     "list_card_pool",
     "list_card_pool_breakdown",
+    "load_season_card_allowance",
+    "load_season_pool_card_names",
     "record_commissioner_weekly_adjustment",
     "record_weekly_intake",
     "update_card_pool_entry",

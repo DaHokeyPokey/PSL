@@ -185,9 +185,13 @@ class ProfileCurrentSeasonResponse(BaseModel):
     start_date: date | None
     deck_size: int | None
     participant_limit: int | None
-    current_record: str | None
-    current_standing: str | None
-    current_win_rate: str | None
+    current_record: str | None = Field(description="This season's match record, playoffs included.")
+    current_standing: str | None = Field(
+        description="The player's League Table rank: the regular season only."
+    )
+    current_win_rate: str | None = Field(
+        description="This season's match win rate, playoffs included."
+    )
     packs_remaining: str | None
     opponent: ProfileOpponentResponse | None
     has_bye: bool
@@ -232,12 +236,14 @@ class ProfileCurrentSeasonResponse(BaseModel):
 
 
 class ProfileLeagueStatsResponse(BaseModel):
-    career_wins: int
-    career_losses: int
+    career_wins: int = Field(description="Finalized seasons, playoffs included.")
+    career_losses: int = Field(description="Finalized seasons, playoffs included.")
     career_win_rate: str
-    most_wins_in_a_season: int
-    best_regular_season_finish: str | None
-    longest_win_streak: int
+    most_wins_in_a_season: int = Field(description="Finalized seasons, playoffs included.")
+    best_regular_season_finish: str | None = Field(
+        description="The best League Table finish: the regular season only."
+    )
+    longest_win_streak: int = Field(description="Finalized seasons, playoffs included.")
 
     @classmethod
     def from_summary(cls, summary: LeagueStatsSummary) -> Self:
@@ -271,7 +277,7 @@ class ProfileVaultSummaryResponse(BaseModel):
 
 class ProfileStreakResponse(BaseModel):
     recent_results: list[MatchOutcome] = Field(
-        description="The last 10 results, oldest first, across all seasons with playoffs."
+        description="The last 10 results, oldest first, across all seasons, playoffs included."
     )
     current_streak_result: MatchOutcome | None
     current_streak: int

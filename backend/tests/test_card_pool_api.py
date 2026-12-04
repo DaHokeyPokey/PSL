@@ -2120,6 +2120,34 @@ def test_season_packs_go_no_lower_than_the_largest_pool() -> None:
     assert (detail.season.season_pack_count, detail.min_season_pack_count) == (12, 12)
 
 
+# The floor counts the rows the Season Pool lists, as the Weekly Add's season cap does (#461):
+# not a card outside the season's sets, nor a row with no copies left (#335).
+def test_season_packs_floor_counts_only_the_season_pool_rows() -> None:
+    # 160 cards fill 11 packs and part of a 12th.
+    world = _running_pack_world(days_since_start=20, pool_cards=160)
+    outside_set = _set_record(code="out", name="Outside Set")
+    outside_card = _card_record(outside_set.id, cmc=None, collector_number="7")
+    no_copies_card = _card_record(world.season.selected_set_id, cmc=None, collector_number="8")
+    _store(world, outside_set)
+    _store(world, outside_card, no_copies_card)
+    _store(
+        world,
+        *(
+            _pool_entry(
+                season_id=world.season.id,
+                user_id=world.owner.id,
+                card_printing_id=card_id,
+                quantity=quantity,
+            )
+            for card_id, quantity in ((outside_card.id, 30), (no_copies_card.id, 0))
+        ),
+    )
+
+    detail = _save_season_settings(world, season_pack_count=12)
+
+    assert (detail.season.season_pack_count, detail.min_season_pack_count) == (12, 12)
+
+
 def test_initial_packs_change_in_round_one_down_to_the_largest_saved_pre_week_one() -> None:
     # Round 1 ends tomorrow; the owner saved 5 packs' worth in Pre-Week 1.
     world = _running_pack_world(days_since_start=6, pool_cards=70, pre_week_one_cards=70)

@@ -458,11 +458,14 @@ def test_profile_dashboard_counts_resolved_results_across_seasons_in_postgres(
             "last_played_at": "2026-04-11T20:00:00Z",
         }
         assert profile["vault_summary"]["decks_created"] == 2
-        # The career league stats keep their regular-season-only rule.
+        # The career league stats count the playoff Final too (D-131): spring's win, forfeit and
+        # Final, the last two in a row, and spring's loss and summer's two.
         assert (
             profile["league_stats"]["career_wins"],
             profile["league_stats"]["career_losses"],
-        ) == (2, 3)
+            profile["league_stats"]["most_wins_in_a_season"],
+            profile["league_stats"]["longest_win_streak"],
+        ) == (3, 3, 3, 2)
 
         # Two seasons and six counted matches run the same queries as one season and two.
         statements: list[str] = []

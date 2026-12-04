@@ -6,6 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
+import { SEASON_SETTING_DEFAULTS } from "../../src/features/seasons/seasonSettings";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
 const originalFetch = globalThis.fetch;
@@ -631,7 +632,7 @@ describe("Commissioner portal routes", () => {
     expect(within(standings).getByText("Submitted")).toBeTruthy();
     expect(within(standings).getByText("Needs card pool")).toBeTruthy();
     expect(screen.queryByLabelText("Current season members")).toBeNull();
-    const emberStanding = within(standings).getByRole("row", { name: /#2 embermage/i });
+    const emberStanding = within(standings).getByRole("row", { name: /#2 Ember Mage/i });
     expect(emberStanding.className).toContain("is-out-of-compliance");
   });
 
@@ -708,7 +709,7 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(await within(schedule).findByRole("button", { name: "Next week" }));
     fireEvent.click(await within(schedule).findByRole("button", { name: "Next week" }));
     expect(within(schedule).getByText("Needs closeout")).toBeTruthy();
-    expect(within(schedule).getByRole("button", { name: "Open match commish vs embermage" })).toBeTruthy();
+    expect(within(schedule).getByRole("button", { name: "Open match Commissioner vs Ember Mage" })).toBeTruthy();
   });
 
   it("generates a playoff bracket from the closeout panel and opens the draft playoff route", async () => {
@@ -1050,9 +1051,9 @@ describe("Commissioner portal routes", () => {
     expect(await within(schedule).findByText("No matches this week.")).toBeTruthy();
     fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
     expect(within(schedule).getByText("Week 2")).toBeTruthy();
-    expect(within(schedule).getByText("commish vs embermage")).toBeTruthy();
+    expect(within(schedule).getByText("Commissioner vs Ember Mage")).toBeTruthy();
 
-    fireEvent.click(within(schedule).getByRole("button", { name: "Edit match commish vs embermage" }));
+    fireEvent.click(within(schedule).getByRole("button", { name: "Edit match Commissioner vs Ember Mage" }));
     fireEvent.change(within(schedule).getByLabelText("Match week"), { target: { value: "3" } });
     fireEvent.change(within(schedule).getByLabelText("Player one"), { target: { value: "user-2" } });
     fireEvent.change(within(schedule).getByLabelText("Player two"), { target: { value: "user-1" } });
@@ -1076,7 +1077,7 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
     expect(within(schedule).getByText("Week 3 of 3")).toBeTruthy();
     expect(within(schedule).getByText("Week 3")).toBeTruthy();
-    expect(within(schedule).getByText("embermage vs commish")).toBeTruthy();
+    expect(within(schedule).getByText("Ember Mage vs Commissioner")).toBeTruthy();
   });
 
   it.each([
@@ -1116,10 +1117,10 @@ describe("Commissioner portal routes", () => {
     const schedule = await screen.findByLabelText("Current season schedule");
     await within(schedule).findByText("Week 1 of 3");
     fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
-    expect(within(schedule).getByText("commish vs embermage")).toBeTruthy();
+    expect(within(schedule).getByText("Commissioner vs Ember Mage")).toBeTruthy();
 
     expect(
-      within(schedule).queryByRole("button", { name: "Edit match commish vs embermage" }) !== null
+      within(schedule).queryByRole("button", { name: "Edit match Commissioner vs Ember Mage" }) !== null
     ).toBe(canEdit);
   });
 
@@ -1188,7 +1189,7 @@ describe("Commissioner portal routes", () => {
     const schedule = await screen.findByLabelText("Current season schedule");
     await within(schedule).findByText("Week 1 of 3");
     fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
-    fireEvent.click(within(schedule).getByRole("button", { name: "Edit match commish vs embermage" }));
+    fireEvent.click(within(schedule).getByRole("button", { name: "Edit match Commissioner vs Ember Mage" }));
     const weekOptions = within(within(schedule).getByLabelText("Match week")).getAllByRole("option");
     expect(weekOptions.map((option) => option.textContent)).toEqual(["Week 1", "Week 2", "Week 3"]);
     fireEvent.click(within(schedule).getByRole("button", { name: "Cancel edit" }));
@@ -1215,7 +1216,7 @@ describe("Commissioner portal routes", () => {
     expect(screen.queryByText(catchUpBanner)).toBeNull();
     expect(screen.queryByRole("button", { name: "Finish catch-up" })).toBeNull();
     // Finished: the past round is locked again.
-    expect(within(schedule).queryByRole("button", { name: "Edit match commish vs embermage" })).toBeNull();
+    expect(within(schedule).queryByRole("button", { name: "Edit match Commissioner vs Ember Mage" })).toBeNull();
   });
 
   it("says nothing is missing when every past match and Weekly Add is in", async () => {
@@ -1271,12 +1272,12 @@ describe("Commissioner portal routes", () => {
     const schedule = await screen.findByLabelText("Current season schedule");
     expect(await within(schedule).findByText("Week 1 of 3")).toBeTruthy();
     fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
-    fireEvent.click(within(schedule).getByRole("button", { name: "Edit match commish vs embermage" }));
+    fireEvent.click(within(schedule).getByRole("button", { name: "Edit match Commissioner vs Ember Mage" }));
 
     const playerOne = within(schedule).getByLabelText("Player one") as HTMLSelectElement;
     const playerTwo = within(schedule).getByLabelText("Player two") as HTMLSelectElement;
     expect(playerOne.value).toBe("user-1");
-    expect(Array.from(playerTwo.options, (option) => option.textContent)).toEqual(["embermage", "commish"]);
+    expect(Array.from(playerTwo.options, (option) => option.textContent)).toEqual(["Ember Mage", "Commissioner"]);
   });
 
   it("keeps hidden roster player selectable after last fixture is repaired", async () => {
@@ -1347,8 +1348,8 @@ describe("Commissioner portal routes", () => {
     const schedule = await screen.findByLabelText("Current season schedule");
     expect(await within(schedule).findByText("Week 1 of 3")).toBeTruthy();
     fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
-    expect(within(schedule).getByText("Missing this week: commish")).toBeTruthy();
-    fireEvent.click(within(schedule).getByRole("button", { name: "Edit match embermage vs stormcaller" }));
+    expect(within(schedule).getByText("Missing this week: Commissioner")).toBeTruthy();
+    fireEvent.click(within(schedule).getByRole("button", { name: "Edit match Ember Mage vs Storm Caller" }));
 
     const playerOne = within(schedule).getByLabelText("Player one") as HTMLSelectElement;
     const playerTwo = within(schedule).getByLabelText("Player two") as HTMLSelectElement;
@@ -1380,7 +1381,8 @@ describe("Commissioner portal routes", () => {
     const commish = { id: "user-1", username: "commish", display_name: "Commissioner" };
     const embermage = { id: "user-2", username: "embermage", display_name: "Ember Mage" };
     const stormcaller = { id: "user-3", username: "stormcaller", display_name: "Storm Caller" };
-    const duskblade = { id: "user-4", username: "duskblade", display_name: "Dusk Blade" };
+    // No display name, so every page shows the username.
+    const duskblade = { id: "user-4", username: "duskblade", display_name: null };
     const newcomer = { id: "user-5", username: "newcomer", display_name: "Newcomer" };
     type Player = typeof commish;
     const weekMatch = (
@@ -1454,8 +1456,8 @@ describe("Commissioner portal routes", () => {
     const schedule = await renderEditedScheduleWeeks();
 
     expect(within(schedule).getAllByText(/double-booked$/).map((label) => label.textContent)).toEqual([
-      "commish double-booked",
-      "commish double-booked"
+      "Commissioner double-booked",
+      "Commissioner double-booked"
     ]);
     fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
     expect(within(schedule).getByText("Week 2 of 3")).toBeTruthy();
@@ -1478,10 +1480,10 @@ describe("Commissioner portal routes", () => {
 
     fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
     fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
-    const byeRow = within(schedule).getByRole("rowheader", { name: "embermage has a bye" }).closest("tr");
+    const byeRow = within(schedule).getByRole("rowheader", { name: "Ember Mage has a bye" }).closest("tr");
     expect(byeRow).not.toBeNull();
     expect(within(byeRow as HTMLElement).getAllByText("Bye")).toHaveLength(2);
-    expect(within(byeRow as HTMLElement).getByRole("button", { name: "Open match embermage has a bye" })).toBeTruthy();
+    expect(within(byeRow as HTMLElement).getByRole("button", { name: "Open match Ember Mage has a bye" })).toBeTruthy();
   });
 
   it("notes a roster player hidden from the member list as missing", async () => {
@@ -1489,7 +1491,7 @@ describe("Commissioner portal routes", () => {
 
     fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
     expect(within(schedule).getByText("Week 2 of 3")).toBeTruthy();
-    expect(within(schedule).getByText("Missing this week: commish, duskblade")).toBeTruthy();
+    expect(within(schedule).getByText("Missing this week: Commissioner, duskblade")).toBeTruthy();
   });
 
   // null draftBlockers means the season has no draft at all.
@@ -1967,10 +1969,10 @@ describe("Commissioner portal routes", () => {
     expect(await within(schedule).findByText("Week 1 of 3")).toBeTruthy();
     fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
     const firstMainTable = within(schedule).getByRole("checkbox", {
-      name: "Main table commish vs embermage"
+      name: "Main table Commissioner vs Ember Mage"
     }) as HTMLInputElement;
     const secondMainTable = within(schedule).getByRole("checkbox", {
-      name: "Main table sentmage vs rootbinder"
+      name: "Main table Sent Mage vs Root Binder"
     }) as HTMLInputElement;
     expect(firstMainTable.checked).toBe(true);
     expect(secondMainTable.checked).toBe(false);
@@ -2092,10 +2094,10 @@ describe("Commissioner portal routes", () => {
     expect(screen.queryByText("Edit section")).toBeNull();
     expect(screen.queryByText("Search section")).toBeNull();
     expect(screen.getByText("Regular season dates")).toBeTruthy();
-    expect(screen.getAllByText("Sat, Jun 6, 2026 - Sat, Aug 29, 2026").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("Sat, Jun 6, 2026 to Sat, Aug 29, 2026").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("Week starts on")).toBeTruthy();
     expect(screen.getByText("Playoff dates")).toBeTruthy();
-    expect(screen.getByText("Sat, Sep 5, 2026 - Sat, Sep 12, 2026")).toBeTruthy();
+    expect(screen.getByText("Sat, Sep 5, 2026 to Sat, Sep 12, 2026")).toBeTruthy();
     expect(screen.queryByText("Season start date")).toBeNull();
     expect(screen.queryByText("Regular season end date")).toBeNull();
     expect(screen.queryByText("Playoff start date")).toBeNull();
@@ -2172,6 +2174,47 @@ describe("Commissioner portal routes", () => {
       expect.objectContaining({ body: expect.stringContaining("\"playoff_slots\":4") })
     );
     expect(screen.getAllByText("1/10").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("saves the shared default for an upcoming setting with no number, as Create a Season and /details do", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write"]))
+      .mockResolvedValueOnce(upcomingListResponse())
+      .mockResolvedValueOnce(inviteSearchResponse())
+      .mockResolvedValueOnce(
+        seasonEnvelope({
+          active_participant_count: 1,
+          lifecycle_phase: "scheduled",
+          name: "Upcoming Season",
+          status: "scheduled"
+        })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit upcoming season settings" }));
+    // A value a select does not list leaves the field empty.
+    fireEvent.change(screen.getByLabelText("Participant limit"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Deck minimum size"), { target: { value: "" } });
+    expect(screen.getByText("All players make the playoffs. With 8 players: an 8-player bracket.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close upcoming season settings editor" }));
+    const confirmDialog = screen.getByRole("dialog", { name: "Save Upcoming Season changes" });
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Confirm changes" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/settings",
+        expect.objectContaining({ method: "PUT" })
+      );
+    });
+    const saveCall = fetchMock.mock.calls.find(([url]) => url === "/api/v1/seasons/season-1/settings");
+    expect(JSON.parse(String((saveCall?.[1] as RequestInit).body))).toMatchObject({
+      deck_minimum_size: SEASON_SETTING_DEFAULTS.deckMinimumSize,
+      participant_limit: SEASON_SETTING_DEFAULTS.participantLimit
+    });
   });
 
   it("offers 0 to 20 Season packs and Additional set packs in the upcoming season editor", async () => {
@@ -2299,7 +2342,7 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(generate);
     expect(generate.hasAttribute("disabled")).toBe(true);
 
-    expect(await within(schedule).findByText("commish vs embermage")).toBeTruthy();
+    expect(await within(schedule).findByText("Commissioner vs Ember Mage")).toBeTruthy();
     expect(await screen.findByText("Schedule generated.")).toBeTruthy();
     expect(fetchMock).toHaveBeenNthCalledWith(
       6,
@@ -2377,7 +2420,7 @@ describe("Commissioner portal routes", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    expect(within(augustSchedule).queryByText("commish vs embermage")).toBeNull();
+    expect(within(augustSchedule).queryByText("Commissioner vs Ember Mage")).toBeNull();
     expect(screen.queryByText("Schedule generated.")).toBeNull();
     expect(within(augustSchedule).getByText("No schedule available.")).toBeTruthy();
     expect(within(augustSchedule).getByRole("button", { name: "Generate schedule" }).hasAttribute("disabled")).toBe(false);
@@ -2445,13 +2488,13 @@ describe("Commissioner portal routes", () => {
     const schedule = screen.getByLabelText("Upcoming season schedule");
     expect(members.compareDocumentPosition(schedule) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(schedule).getByRole("button", { name: "Expand schedule" }).getAttribute("aria-expanded")).toBe("false");
-    expect(within(schedule).queryByText("commish vs embermage")).toBeNull();
+    expect(within(schedule).queryByText("Commissioner vs Ember Mage")).toBeNull();
 
     fireEvent.click(within(schedule).getByRole("button", { name: "Expand schedule" }));
-    expect(await within(schedule).findByText("commish vs embermage")).toBeTruthy();
+    expect(await within(schedule).findByText("Commissioner vs Ember Mage")).toBeTruthy();
     expect(within(schedule).getByRole("button", { name: "Collapse schedule" }).getAttribute("aria-expanded")).toBe("true");
     expect(within(schedule).getByText("Week 1 of 3")).toBeTruthy();
-    expect(within(schedule).queryByText("embermage vs sentmage")).toBeNull();
+    expect(within(schedule).queryByText("Ember Mage vs Sent Mage")).toBeNull();
     expect(within(schedule).queryByRole("button", { name: "Generate schedule" })).toBeNull();
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
@@ -2462,8 +2505,8 @@ describe("Commissioner portal routes", () => {
     });
 
     fireEvent.click(await within(schedule).findByRole("button", { name: "Next week" }));
-    expect(within(schedule).getByText("embermage vs sentmage")).toBeTruthy();
-    expect(within(schedule).queryByText("commish vs embermage")).toBeNull();
+    expect(within(schedule).getByText("Ember Mage vs Sent Mage")).toBeTruthy();
+    expect(within(schedule).queryByText("Commissioner vs Ember Mage")).toBeNull();
 
     fireEvent.click(within(schedule).getByRole("button", { name: "Shuffle schedule" }));
     const shuffleDialog = screen.getByRole("dialog", { name: "Save Upcoming Schedule changes" });
@@ -2490,7 +2533,7 @@ describe("Commissioner portal routes", () => {
       );
     });
     expect(await screen.findByText("Schedule shuffled.")).toBeTruthy();
-    expect(within(schedule).getByText("sentmage vs commish")).toBeTruthy();
+    expect(within(schedule).getByText("Sent Mage vs Commissioner")).toBeTruthy();
   });
 
   it("shows all upcoming seasons as collapsed rows ordered by regular season start date", async () => {

@@ -1273,7 +1273,8 @@ describe("AppShell", () => {
     expect(screen.queryByText(SCOPE_NOTE)).toBeNull();
   });
 
-  it("labels the two scopes once a playoff match counts", async () => {
+  // The tiles count the playoffs with the regular season (D-131), so no scope needs a label.
+  it("shows no scope note once the playoffs start", async () => {
     mockSeasonProgressProfile([
       seasonTrendPoint("Week 1", false, 1),
       seasonTrendPoint("Semifinal", true, 2)
@@ -1282,11 +1283,7 @@ describe("AppShell", () => {
     renderProfileShell();
 
     const gameRecord = await screen.findByText("Game Record");
-    const note = screen.getByText(SCOPE_NOTE);
-    // Next to the tiles it explains, which keep their labels and values.
-    expect(note.closest(".psl-profile-current-season-details")).toBe(
-      gameRecord.closest(".psl-profile-current-season-details")
-    );
+    expect(screen.queryByText(SCOPE_NOTE)).toBeNull();
     expect(gameRecord.nextElementSibling?.textContent).toBe("5-3");
     const record = gameRecord.closest(".psl-profile-league-stat")?.previousElementSibling;
     expect(record?.querySelector("dt")?.textContent).toBe("Record");

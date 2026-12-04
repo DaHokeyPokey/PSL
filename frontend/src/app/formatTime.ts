@@ -82,6 +82,16 @@ export function formatShortDate(value: string): string {
   return formatCalendarDate(value, SHORT_DATE);
 }
 
+// A date that may be unset; every page says "Not set" unless it has its own word, such as "TBD" (#461).
+export function formatOptionalDate(value: string | null, unset = "Not set"): string {
+  return value ? formatDate(value) : unset;
+}
+
+// "Sat, Jun 6, 2026 to Sat, Aug 29, 2026", on every page that shows a range.
+export function formatDateRange(start: string | null, end: string | null, unset = "Not set"): string {
+  return `${formatOptionalDate(start, unset)} to ${formatOptionalDate(end, unset)}`;
+}
+
 function formatCalendarDate(value: string, format: Intl.DateTimeFormat): string {
   const date = new Date(`${value}T00:00:00Z`);
   return Number.isNaN(date.getTime()) ? value : format.format(date);

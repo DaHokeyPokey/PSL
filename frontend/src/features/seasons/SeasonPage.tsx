@@ -13,18 +13,26 @@ import {
   type SchedulePlayer,
   type SeasonDetail,
   type SeasonSchedule,
-  type SeasonUserSummary,
   type StandingRow
 } from "../../api/seasons";
 import { loadCardPoolBreakdown } from "../../api/vault";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
-import { addDays, formatDate, formatLocalDate, formatMatchTime, formatShortDate } from "../../app/formatTime";
+import {
+  addDays,
+  formatDateRange,
+  formatLocalDate,
+  formatMatchTime,
+  formatOptionalDate,
+  formatShortDate
+} from "../../app/formatTime";
+import { playerName, slotPlayerName } from "../../app/playerName";
 import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
 import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
 import { CatchUpBanner } from "./CatchUpBanner";
 import { safeSeasonError } from "./seasonErrors";
 import { SeasonPlayerPoolModal } from "./SeasonPlayerPoolModal";
+import { formatLifecyclePhase } from "./seasonSettings";
 import { hasSavedRules, SeasonRulesMarkdown } from "./SeasonRulesMarkdown";
 
 const UPCOMING_SCHEDULE_REFRESH_MS = 15000;
@@ -305,7 +313,7 @@ export function SeasonPage() {
           setPoolRows(
             selectedMatchPlayers.flatMap((player) => {
               const counts = countsByUserId.get(player.id);
-              return counts ? [{ ...counts, name: displayUserSummary(player) }] : [];
+              return counts ? [{ ...counts, name: playerName(player) }] : [];
             })
           );
         }
@@ -433,7 +441,7 @@ export function SeasonPage() {
   }
 
   const leader = data.standings[0] ?? null;
-  const leaderName = leader ? displayUserSummary(leader.member) : "No standings yet";
+  const leaderName = leader ? playerName(leader.member) : "No standings yet";
   const leaderRecord = leader ? leader.matchRecord : "0-0";
 
   return (
@@ -739,7 +747,7 @@ function WeeklyMatchRow({
       <div className="psl-season-week-match-action-slot">
         {canOpenMatchDetails ? (
           <Link
-            aria-label={`Match details for ${displaySchedulePlayer(match.playerOne)} vs ${displaySchedulePlayer(
+            aria-label={`Match details for ${slotPlayerName(match.playerOne)} vs ${slotPlayerName(
               match.playerTwo
             )}`}
             className="button is-light is-small psl-season-week-match-link"
@@ -779,7 +787,7 @@ function WeeklyMatchPlayer({
   }
 
   const standing = standings.find((row) => row.member.id === player.id) ?? null;
-  const username = displayUserSummary(player);
+  const username = playerName(player);
   const recordLabel = standing?.matchRecord ?? "0-0";
 
   return (
@@ -831,7 +839,7 @@ function StandingsTable({
             entries.map((entry) => (
               <tr key={entry.member.id}>
                 <td>{entry.rank}</td>
-                <td>{renderPlayerName(entry.member.id, displayUserSummary(entry.member))}</td>
+                <td>{renderPlayerName(entry.member.id, playerName(entry.member))}</td>
                 <td>{entry.matchRecord}</td>
                 <td>{entry.gameWins}</td>
                 <td>{entry.totalPoints}</td>
@@ -915,7 +923,7 @@ function SeasonRulesModal({
     `Deck minimum: ${season.deckMinimumSize} cards`,
     `Max copies: ${season.maxCopiesPerCard ?? "No maximum"}`,
     `Playoffs: ${playoffFormatSummary(playoffPlayerCount(season))}`,
-    `Playoff window: ${formatDateValue(season.playoffStartDate)} to ${formatDateValue(
+    `Playoff window: ${formatOptionalDate(season.playoffStartDate)} to ${formatOptionalDate(
       season.playoffEndDate
     )}`,
     ...(fallbackSet ? [`Basic lands from ${fallbackSet.name} (${fallbackSet.code.toUpperCase()})`] : [])
@@ -1192,20 +1200,12 @@ function playersForWeek(week: MatchWeekView | null): SchedulePlayer[] {
 
 function matchupLabel(match: ScheduleMatch, matchNumber: number): string {
   if (match.isBye && match.byePlayer) {
-    return `Bye: ${displayUserSummary(match.byePlayer)}`;
+    return `Bye: ${playerName(match.byePlayer)}`;
   }
 
-  return `Match ${matchNumber}: ${displaySchedulePlayer(match.playerOne)} vs ${displaySchedulePlayer(
+  return `Match ${matchNumber}: ${slotPlayerName(match.playerOne)} vs ${slotPlayerName(
     match.playerTwo
   )}`;
-}
-
-function displaySchedulePlayer(player: SchedulePlayer | null): string {
-  return player ? displayUserSummary(player) : "TBD";
-}
-
-function displayUserSummary(user: SeasonUserSummary | SchedulePlayer): string {
-  return user.displayName ?? user.username;
 }
 
 function weekLabel(week: MatchWeekView): string {
@@ -1226,8 +1226,8 @@ function renderMatchResult(match: ScheduleMatch) {
   if (match.resultSummary?.status === "confirmed") {
     const winnerName =
       match.resultSummary.winnerUserId === match.playerOne?.id
-        ? displaySchedulePlayer(match.playerOne)
-        : displaySchedulePlayer(match.playerTwo);
+        ? slotPlayerName(match.playerOne)
+        : slotPlayerName(match.playerTwo);
     const score = `${match.resultSummary.playerOneGameWins}-${match.resultSummary.playerTwoGameWins}`;
     return (
       <>
@@ -1268,20 +1268,6 @@ function routeSeasonNameFromState(state: unknown): string | null {
 
   const seasonName = (state as { seasonName?: unknown }).seasonName;
   return typeof seasonName === "string" && seasonName.trim() ? seasonName : null;
-}
-
-function formatDateValue(value: string | null): string {
-  return value ? formatDate(value) : "Not set";
-}
-
-function formatDateRange(start: string | null, end: string | null): string {
-  return `${formatDateValue(start)} to ${formatDateValue(end)}`;
-}
-
-function formatLifecyclePhase(value: string): string {
-  return value
-    .replace(/_/g, " ")
-    .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 function isUpcomingScheduledSeason(season: SeasonDetail): boolean {

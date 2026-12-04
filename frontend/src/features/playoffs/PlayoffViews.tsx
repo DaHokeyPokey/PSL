@@ -30,7 +30,9 @@ import {
 } from "../../api/seasons";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
-import { formatDate, formatLogTime } from "../../app/formatTime";
+import { formatDateRange, formatLogTime } from "../../app/formatTime";
+import { playerName, slotPlayerName } from "../../app/playerName";
+import { formatLifecyclePhase } from "../seasons/seasonSettings";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { safeSeasonError } from "../seasons/seasonErrors";
@@ -464,7 +466,7 @@ export function RegularSeasonSnapshotPage() {
                 <article className="psl-commissioner-person" key={`${seed.seedNumber}-${seed.userId}`}>
                   <div>
                     <h4>{`Seed #${seed.seedNumber}`}</h4>
-                    <p>{snapshotDisplayName(seed.displayName, seed.username)}</p>
+                    <p>{playerName(seed)}</p>
                   </div>
                   <div>
                     <h4>{seed.matchRecord}</h4>
@@ -498,7 +500,7 @@ export function RegularSeasonSnapshotPage() {
                   {snapshot.standings.map((row) => (
                     <tr key={row.userId}>
                       <td>{`#${row.rank}`}</td>
-                      <th scope="row">{snapshotDisplayName(row.displayName, row.username)}</th>
+                      <th scope="row">{playerName(row)}</th>
                       <td>{row.matchRecord}</td>
                       <td>{row.totalPoints}</td>
                       <td>{row.gameWins}</td>
@@ -904,7 +906,7 @@ function seedOptions(
   const activeParticipants = participants
     .filter((participant) => participant.status === "active")
     .map((participant) => ({
-      name: participant.user.displayName ?? participant.user.username,
+      name: playerName(participant.user),
       userId: participant.user.id
     }));
   const knownUserIds = new Set(activeParticipants.map((participant) => participant.userId));
@@ -980,11 +982,7 @@ function byeNotice(seedNumbers: number[]): string {
 
 function participantName(userId: string, participants: SeasonParticipant[]): string {
   const participant = participants.find((item) => item.user.id === userId);
-  return participant?.user.displayName ?? participant?.user.username ?? "TBD";
-}
-
-function snapshotDisplayName(displayName: string | null, username: string): string {
-  return displayName ?? username;
+  return slotPlayerName(participant?.user);
 }
 
 function snapshotMatchSummary(match: RegularSeasonSnapshot["matches"][number]): string {
@@ -1024,12 +1022,4 @@ function placementLabel(place: number, backendLabel?: string | null): string {
     return "4th place";
   }
   return `${place}th place`;
-}
-
-function formatDateRange(start: string | null, end: string | null): string {
-  return `${start ? formatDate(start) : "TBD"} to ${end ? formatDate(end) : "TBD"}`;
-}
-
-function formatLifecyclePhase(value: string): string {
-  return value.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }

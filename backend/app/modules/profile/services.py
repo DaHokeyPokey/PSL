@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from functools import cache
@@ -25,7 +26,6 @@ from app.modules.seasons.models import (
     Season,
     SeasonMatch,
     SeasonMatchResult,
-    SeasonMatchResultStatus,
     SeasonParticipant,
     SeasonParticipantStatus,
     SeasonPlayoffBracket,
@@ -42,9 +42,14 @@ from app.modules.seasons.standings import StandingRow, build_regular_season_stan
 from app.modules.users.models import User
 from app.modules.vault import profile_vault as vault_profile_vault
 from app.modules.vault.models import ProfileVaultEntry
+from app.modules.vault.services import SeasonCardAllowance, load_season_card_allowance
 
 if TYPE_CHECKING:
-    from app.modules.profile.dashboard import ProfileDashboard, ProfileSeasonProgress
+    from app.modules.profile.dashboard import (
+        ProfileDashboard,
+        ProfileMatchRecord,
+        ProfileSeasonProgress,
+    )
 
 PROFILE_AVATAR_MAX_BYTES = avatars.PROFILE_AVATAR_MAX_BYTES
 PROFILE_AVATAR_MAX_DIMENSION = avatars.PROFILE_AVATAR_MAX_DIMENSION
@@ -507,51 +512,6 @@ def _find_opponent(
     return None
 
 
-def _user_streak(
-    *,
-    user_id: uuid.UUID,
-    rounds_by_id: dict[uuid.UUID, SeasonScheduleRound],
-    matches: tuple[SeasonMatch, ...],
-    results: tuple[SeasonMatchResult, ...],
-) -> int:
-    match_by_id = {match.id: match for match in matches}
-    streak = 0
-    best = 0
-
-    def result_sort_key(result: SeasonMatchResult) -> tuple[int, datetime]:
-        match = match_by_id.get(result.match_id)
-        if match is None:
-            return (0, result.created_at)
-        round_record = rounds_by_id.get(match.round_id)
-        return (
-            round_record.round_number if round_record is not None else 0,
-            result.created_at,
-        )
-
-    ordered_results = sorted(
-        (
-            result
-            for result in results
-            if result.status in {SeasonMatchResultStatus.CONFIRMED, SeasonMatchResultStatus.FORFEIT}
-            and result.winner_user_id is not None
-        ),
-        key=result_sort_key,
-    )
-
-    for result in ordered_results:
-        match = match_by_id.get(result.match_id)
-        if match is None:
-            continue
-        if user_id not in {match.player_one_user_id, match.player_two_user_id}:
-            continue
-        if result.winner_user_id == user_id:
-            streak += 1
-            best = max(best, streak)
-        else:
-            streak = 0
-    return best
-
-
 def _league_stats_for_finalized_seasons(
     *,
     user_id: uuid.UUID,
@@ -565,14 +525,27 @@ def _league_stats_for_finalized_seasons(
         ],
         ...,
     ],
+    records: Sequence[ProfileMatchRecord],
 ) -> LeagueStatsSummary:
-    career_wins = 0
-    career_losses = 0
+    """The finalized seasons' figures. records: their matches, playoffs included (D-131); only
+    the Best Regular Season Finish reads the League Table."""
+    # Imported here: the dashboard imports this module.
+    from app.modules.profile.dashboard import _streak_summary
+
+    career_wins = sum(1 for record in records if record.won)
+    career_losses = len(records) - career_wins
     most_wins_in_a_season = 0
     best_rank: tuple[int, int] | None = None
     longest_win_streak = 0
 
-    for season, rounds, participants, matches, results in season_contexts:
+    for season, _rounds, participants, matches, results in season_contexts:
+        season_records = [record for record in records if record.season_id == season.id]
+        most_wins_in_a_season = max(
+            most_wins_in_a_season, sum(1 for record in season_records if record.won)
+        )
+        longest_win_streak = max(
+            longest_win_streak, _streak_summary(season_records).best_win_streak
+        )
         standings = build_regular_season_standings(
             participants=participants,
             matches=matches,
@@ -581,21 +554,9 @@ def _league_stats_for_finalized_seasons(
         current_row = next((row for row in standings if row.user.id == user_id), None)
         if current_row is None:
             continue
-        career_wins += current_row.match_wins
-        career_losses += current_row.match_losses
-        most_wins_in_a_season = max(most_wins_in_a_season, current_row.match_wins)
         current_best = (current_row.rank, len(standings))
         if best_rank is None or current_best < best_rank:
             best_rank = current_best
-        longest_win_streak = max(
-            longest_win_streak,
-            _user_streak(
-                user_id=user_id,
-                rounds_by_id={round_record.id: round_record for round_record in rounds},
-                matches=matches,
-                results=results,
-            ),
-        )
 
     return LeagueStatsSummary(
         career_wins=career_wins,
@@ -606,6 +567,16 @@ def _league_stats_for_finalized_seasons(
             f"{_ordinal(best_rank[0])} of {best_rank[1]}" if best_rank is not None else None
         ),
         longest_win_streak=longest_win_streak,
+    )
+
+
+def _packs_remaining(allowance: SeasonCardAllowance, *, season_pack_count: int) -> str:
+    """The Weekly Add's `Season: X used, Y left` as packs, e.g. `3 packs (42 cards) left of 16`."""
+    packs = allowance.remaining_packs
+    return (
+        f"{packs} {'pack' if packs == 1 else 'packs'} "
+        f"({allowance.remaining_cards} {'card' if allowance.remaining_cards == 1 else 'cards'}) "
+        f"left of {season_pack_count}"
     )
 
 
@@ -685,28 +656,31 @@ async def _build_current_season(
         )
 
     current_row = next((row for row in standings if row.user.id == user_id), None)
-    wins = current_row.match_wins if current_row is not None else 0
-    losses = current_row.match_losses if current_row is not None else 0
     standing_display = (
         f"{_ordinal(current_row.rank)} of {len(standings)}"
         if current_row is not None and standings
         else None
     )
+    allowed_set = await _load_selected_set(db, set_id=season.selected_set_id)
+    allowance = await load_season_card_allowance(db, season=season, owner_user_id=user_id)
+    progress = await build_season_progress(db, user_id=user_id, season=season)
+    # The Record counts the playoffs with the regular season (D-131); the Standing does not.
+    wins, losses = progress.record.match_wins, progress.record.match_losses
 
     return CurrentSeasonSummary(
         state="current",
         season_id=season.id,
         season_name=season.name,
-        allowed_set=await _load_selected_set(db, set_id=season.selected_set_id),
+        allowed_set=allowed_set,
         start_date=season.season_start_date,
         deck_size=season.deck_minimum_size,
         current_record=f"{wins}-{losses}",
         current_standing=standing_display,
         current_win_rate=_format_win_rate(wins, losses),
-        packs_remaining=None,
+        packs_remaining=_packs_remaining(allowance, season_pack_count=season.season_pack_count),
         opponent=opponent,
         has_bye=has_bye,
-        season_progress=await build_season_progress(db, user_id=user_id, season=season),
+        season_progress=progress,
     )
 
 
@@ -749,9 +723,15 @@ async def _build_league_stats(
                 ),
             )
         )
+    # Imported here: the dashboard imports this module. The records the dashboard reads (#461).
+    from app.modules.profile.dashboard import _load_match_records
+
     return _league_stats_for_finalized_seasons(
         user_id=user_id,
         season_contexts=tuple(season_contexts),
+        records=await _load_match_records(
+            db, Season.regular_season_finalized_at.is_not(None), user_id=user_id
+        ),
     )
 
 

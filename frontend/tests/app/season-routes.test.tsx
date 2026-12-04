@@ -2076,8 +2076,9 @@ describe("season routes", () => {
     const schedule = screen.getByRole("region", { name: "Upcoming season schedule" });
     expect(within(schedule).getByRole("table", { name: "Upcoming season schedule" })).toBeTruthy();
     expect(within(schedule).getAllByText("Week 1")).toHaveLength(2);
-    expect(within(schedule).getByText("planeswalker vs member")).toBeTruthy();
-    expect(within(schedule).getByText("draft-fan has a bye")).toBeTruthy();
+    // Display names, as on every other page (#461).
+    expect(within(schedule).getByText("Planeswalker vs Member")).toBeTruthy();
+    expect(within(schedule).getByText("Draft Fan has a bye")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Shuffle schedule" })).toBeNull();
 
     await waitFor(() => {
@@ -2108,7 +2109,7 @@ describe("season routes", () => {
 
     renderAt("/seasons/season-1");
 
-    expect(await screen.findByText("planeswalker vs member")).toBeTruthy();
+    expect(await screen.findByText("Planeswalker vs Member")).toBeTruthy();
     await waitFor(() => {
       expect(addEventListenerSpy).toHaveBeenCalledWith("focus", expect.any(Function));
     });
@@ -2120,7 +2121,7 @@ describe("season routes", () => {
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledTimes(4);
     });
-    expect(await screen.findByText("member vs planeswalker")).toBeTruthy();
+    expect(await screen.findByText("Member vs Planeswalker")).toBeTruthy();
     expect(fetchMock.mock.calls.some(([url]) => (url as string).includes("/participants"))).toBe(false);
   });
 
@@ -2137,7 +2138,7 @@ describe("season routes", () => {
 
     renderAt("/seasons/season-1");
 
-    expect(await screen.findByText("planeswalker vs member")).toBeTruthy();
+    expect(await screen.findByText("Planeswalker vs Member")).toBeTruthy();
     await waitFor(() => {
       expect(addEventListenerSpy).toHaveBeenCalledWith("focus", expect.any(Function));
     });
@@ -2156,7 +2157,7 @@ describe("season routes", () => {
       expect(fetchMock).toHaveBeenCalledTimes(5);
     });
 
-    expect(await screen.findByText("member vs planeswalker")).toBeTruthy();
+    expect(await screen.findByText("Member vs Planeswalker")).toBeTruthy();
     expect(screen.queryByText("We could not refresh the upcoming schedule.")).toBeNull();
   });
 

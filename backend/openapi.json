@@ -3250,6 +3250,7 @@
                 "type": "null"
               }
             ],
+            "description": "This season's match record, playoffs included.",
             "title": "Current Record"
           },
           "current_standing": {
@@ -3261,6 +3262,7 @@
                 "type": "null"
               }
             ],
+            "description": "The player's League Table rank: the regular season only.",
             "title": "Current Standing"
           },
           "current_win_rate": {
@@ -3272,6 +3274,7 @@
                 "type": "null"
               }
             ],
+            "description": "This season's match win rate, playoffs included.",
             "title": "Current Win Rate"
           },
           "deck_size": {
@@ -3960,9 +3963,11 @@
                 "type": "null"
               }
             ],
+            "description": "The best League Table finish: the regular season only.",
             "title": "Best Regular Season Finish"
           },
           "career_losses": {
+            "description": "Finalized seasons, playoffs included.",
             "title": "Career Losses",
             "type": "integer"
           },
@@ -3971,14 +3976,17 @@
             "type": "string"
           },
           "career_wins": {
+            "description": "Finalized seasons, playoffs included.",
             "title": "Career Wins",
             "type": "integer"
           },
           "longest_win_streak": {
+            "description": "Finalized seasons, playoffs included.",
             "title": "Longest Win Streak",
             "type": "integer"
           },
           "most_wins_in_a_season": {
+            "description": "Finalized seasons, playoffs included.",
             "title": "Most Wins In A Season",
             "type": "integer"
           }
@@ -4679,7 +4687,7 @@
             "title": "Current Streak Result"
           },
           "recent_results": {
-            "description": "The last 10 results, oldest first, across all seasons with playoffs.",
+            "description": "The last 10 results, oldest first, across all seasons, playoffs included.",
             "items": {
               "enum": [
                 "W",
@@ -7204,6 +7212,11 @@
           },
           "week_start_day": {
             "$ref": "#/components/schemas/WeekDay"
+          },
+          "weekly_add_current_week": {
+            "description": "The week the Weekly Add opens on: today's week, from 1; in catch-up, no later than the regular season's last week.",
+            "title": "Weekly Add Current Week",
+            "type": "integer"
           }
         },
         "required": [
@@ -7243,6 +7256,7 @@
           "catch_up",
           "catch_up_finished_at",
           "in_catch_up",
+          "weekly_add_current_week",
           "included_basic_land_fallback_set",
           "rules_text",
           "rules_updated_at",

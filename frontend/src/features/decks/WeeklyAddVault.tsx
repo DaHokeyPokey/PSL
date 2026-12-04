@@ -20,7 +20,6 @@ import { useVaultCardFilters, type VaultCardFilterSnapshot } from "../vault/useV
 import {
   VAULT_MANA_FILTERS,
   VAULT_MANA_VALUE_OPTIONS,
-  VAULT_PAGE_SIZE_OPTIONS,
   VAULT_RARITY_OPTIONS,
   type VaultSetSearchItem
 } from "../vault/vaultDeckBuilderTypes";
@@ -54,10 +53,7 @@ export function WeeklyAddVault({
   seasonSets: VaultSetSearchItem[] | null;
 }) {
   // Weekly Add sends its order to the card search API, so it keeps the API's orders.
-  const filters = useVaultCardFilters<CardSearchOrder>({
-    initialOrder: "name_asc",
-    initialPageSize: VAULT_PAGE_SIZE_OPTIONS[0]
-  });
+  const filters = useVaultCardFilters<CardSearchOrder>();
   const [submittedFilters, setSubmittedFilters] = useState<VaultCardFilterSnapshot>(NO_FILTERS);
   const [results, setResults] = useState<CardSearchResponse | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);

@@ -13,8 +13,6 @@ from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import write_audit_event
 from app.modules.auth.models import GlobalRole, Role, UserRole
 from app.modules.seasons.models import (
-    Notification,
-    NotificationStatus,
     NotificationType,
     Season,
     SeasonInviteStatus,
@@ -35,6 +33,7 @@ from app.modules.seasons.models import (
 from app.modules.seasons.shared import (
     _business_today,
     _load_pending_invites,
+    _notify_user,
     _participant_counts_as_member,
 )
 from app.modules.users.models import User, UserStatus
@@ -1534,35 +1533,6 @@ async def edit_published_match(
         raise
 
 
-async def _notify_user(
-    db: ScheduleDbSession,
-    *,
-    user_id: uuid.UUID,
-    season_id: uuid.UUID,
-    actor_user_id: uuid.UUID | None,
-    title: str,
-    body: str | None,
-    resource_id: uuid.UUID,
-    metadata: dict[str, object],
-) -> None:
-    db.add(
-        Notification(
-            id=uuid.uuid4(),
-            user_id=user_id,
-            season_id=season_id,
-            actor_user_id=actor_user_id,
-            type=NotificationType.SYSTEM,
-            status=NotificationStatus.UNREAD,
-            title=title,
-            body=body,
-            resource_type="season_match",
-            resource_id=resource_id,
-            metadata_json=metadata,
-        )
-    )
-    await db.flush()
-
-
 async def _load_active_manager_user_ids(
     db: ScheduleDbSession,
     *,
@@ -1625,8 +1595,10 @@ async def _notify_agreed_time_recipients(
             user_id=recipient_user_id,
             season_id=season.id,
             actor_user_id=actor_user_id,
+            notification_type=NotificationType.SYSTEM,
             title="Agreed match time updated",
             body=f"An agreed match time was updated for {season.name}.",
+            resource_type="season_match",
             resource_id=match.id,
             metadata={
                 "match_id": str(match.id),

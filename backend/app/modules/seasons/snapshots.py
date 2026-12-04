@@ -27,6 +27,7 @@ from app.modules.seasons.models import (
     SeasonWeeklySnapshot,
     WeekDay,
 )
+from app.modules.seasons.shared import season_pool_row_conditions
 from app.modules.seasons.standings import StandingRow, build_regular_season_standings
 from app.modules.users.models import User
 from app.modules.vault.models import SeasonCardPoolEntry, SeasonCardPoolWeeklyIntakeEntry
@@ -282,7 +283,7 @@ async def _load_card_pool_rows(
         .join(CardPrinting, SeasonCardPoolEntry.card_printing_id == CardPrinting.id)
         .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
         .join(User, SeasonCardPoolEntry.user_id == User.id)
-        .where(SeasonCardPoolEntry.season_id == season_id)
+        .where(*season_pool_row_conditions(season_id))
         .order_by(User.username.asc(), CardPrinting.search_name.asc())
     )
     return cast(list[tuple[SeasonCardPoolEntry, CardPrinting, ScryfallSet, User]], result.all())

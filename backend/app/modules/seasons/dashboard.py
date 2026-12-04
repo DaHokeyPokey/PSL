@@ -8,6 +8,7 @@ from typing import cast
 from sqlalchemy import func, select
 
 from app.modules.auth.models import GlobalRole
+from app.modules.cards.models import CardPrinting
 from app.modules.seasons.models import (
     Season,
     SeasonMatch,
@@ -36,6 +37,7 @@ from .shared import (
     _business_today,
     _load_allowed_set,
     _participant_counts_as_member,
+    season_pool_row_conditions,
 )
 
 
@@ -288,7 +290,8 @@ async def _load_season_card_pool_counts(
             SeasonCardPoolEntry.user_id,
             func.coalesce(func.sum(SeasonCardPoolEntry.quantity), 0),
         )
-        .where(SeasonCardPoolEntry.season_id == season_id)
+        .join(CardPrinting, SeasonCardPoolEntry.card_printing_id == CardPrinting.id)
+        .where(*season_pool_row_conditions(season_id))
         .group_by(SeasonCardPoolEntry.user_id)
     )
     return {user_id: int(total or 0) for user_id, total in result.all()}

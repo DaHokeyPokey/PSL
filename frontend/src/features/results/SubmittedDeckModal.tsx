@@ -28,7 +28,6 @@ import { useVaultCardFilters } from "../vault/useVaultCardFilters";
 import {
   VAULT_MANA_FILTERS,
   VAULT_MANA_VALUE_OPTIONS,
-  VAULT_PAGE_SIZE_OPTIONS,
   VAULT_RARITY_OPTIONS,
   type DeckCardStack,
   type VaultCardOrder,
@@ -75,10 +74,7 @@ export function SubmittedDeckModal({
   playerName: string;
 }) {
   const title = `${playerName}'s deck: ${deck.seasonDeckName}`;
-  const filters = useVaultCardFilters<VaultCardOrder>({
-    initialOrder: "collector_number_asc",
-    initialPageSize: VAULT_PAGE_SIZE_OPTIONS[0]
-  });
+  const filters = useVaultCardFilters();
   const { manaColors, manaValues, order, pageSize, query, rarities, selectedSetCodes, setPage } = filters;
   const stacks = submittedDeckStacks(deck);
   const [view, setView] = useState<LibraryView>("grid");
