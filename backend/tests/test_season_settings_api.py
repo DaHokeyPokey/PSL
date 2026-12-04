@@ -75,6 +75,8 @@ def test_season_create_returns_participant_detail_and_safe_fields(
         )
 
     monkeypatch.setattr(season_services, "create_season", fake_create_season)
+    # Before the season starts, so the Weekly Add opens on week 1.
+    monkeypatch.setattr(season_shared, "utc_now", lambda: datetime(2026, 5, 20, 12, tzinfo=UTC))
     app.dependency_overrides[get_db_session] = lambda: fake_db
     app.dependency_overrides[require_verified_user] = lambda: _verified_context(
         roles=(GlobalRole.ADMIN,),
@@ -156,6 +158,7 @@ def test_season_create_returns_participant_detail_and_safe_fields(
             "catch_up": False,
             "catch_up_finished_at": None,
             "in_catch_up": False,
+            "weekly_add_current_week": 1,
             "included_basic_land_fallback_set": None,
             "rules_text": None,
             "rules_updated_at": None,

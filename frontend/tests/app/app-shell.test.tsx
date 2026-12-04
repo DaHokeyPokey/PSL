@@ -1273,7 +1273,7 @@ describe("AppShell", () => {
     expect(screen.queryByText(SCOPE_NOTE)).toBeNull();
   });
 
-  // Every tile counts the regular season, as the Record does (AID-370), so no scope needs a label.
+  // The tiles count the playoffs with the regular season (D-131), so no scope needs a label.
   it("shows no scope note once the playoffs start", async () => {
     mockSeasonProgressProfile([
       seasonTrendPoint("Week 1", false, 1),

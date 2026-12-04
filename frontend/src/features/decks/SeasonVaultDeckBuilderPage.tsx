@@ -73,9 +73,9 @@ export function SeasonVaultDeckBuilderPage() {
         if (isMounted) {
           setSeasonName(season.name);
           setSeasonStartDate(season.seasonStartDate);
-          const lastWeek = season.inCatchUp ? catchUpCurrentWeek(season.seasonStartDate, season.seasonEndDate) : null;
-          setCatchUpLastWeek(lastWeek);
-          setCurrentWeekNumber(lastWeek ?? currentWeekFromStartDate(season.seasonStartDate));
+          // The server works out the week, on the clock and dates it closes weeks by (#461).
+          setCatchUpLastWeek(season.inCatchUp ? season.weeklyAddCurrentWeek : null);
+          setCurrentWeekNumber(season.weeklyAddCurrentWeek);
           // Weekly intake accepts the primary set and every additional set.
           setSeasonSets(
             [season.selectedSet, ...season.additionalSelectedSets]
@@ -447,32 +447,6 @@ function draftItemsFromSubmission(submission: WeeklySubmission): WeeklyAddDraft 
 // The server closes a week at closesAt (New York midnight), so it stays open through the minute before.
 function lastOpenMinute(closesAt: string): Date {
   return new Date(Date.parse(closesAt) - 60_000);
-}
-
-function currentWeekFromStartDate(seasonStartDate: string | null): number {
-  if (!seasonStartDate) {
-    return 1;
-  }
-  const start = new Date(`${seasonStartDate}T00:00:00Z`).getTime();
-  if (Number.isNaN(start)) {
-    return 1;
-  }
-  // Whole days to today's league date, the day the server closes weeks on, not the UTC date.
-  const today = new Date(`${todayDateString()}T00:00:00Z`).getTime();
-  const elapsedDays = Math.floor((today - start) / 86_400_000);
-  return Math.max(1, Math.floor(elapsedDays / 7) + 1);
-}
-
-// The current week capped at the regular season's last week, as _catch_up_current_week counts it.
-function catchUpCurrentWeek(seasonStartDate: string | null, seasonEndDate: string | null): number {
-  const currentWeek = currentWeekFromStartDate(seasonStartDate);
-  if (!seasonStartDate || !seasonEndDate) {
-    return currentWeek;
-  }
-  const regularSeasonDays = Math.floor(
-    (new Date(`${seasonEndDate}T00:00:00Z`).getTime() - new Date(`${seasonStartDate}T00:00:00Z`).getTime()) / 86_400_000
-  );
-  return Number.isNaN(regularSeasonDays) ? currentWeek : Math.min(currentWeek, Math.floor(regularSeasonDays / 7) + 1);
 }
 
 function routeSeasonNameFromState(state: unknown): string | null {

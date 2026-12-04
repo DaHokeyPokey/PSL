@@ -202,7 +202,7 @@ def test_profile_dashboard_counts_resolved_results_across_seasons_in_postgres(
     results = [
         _result(win, confirmed, winner=owner.id, games=(2, 1)),
         _result(loss, confirmed, winner=other.id, games=(2, 0)),
-        # Standings count a forfeit, so the record, streak and deck stats do (AID-370).
+        # Standings count a forfeit, so the record and streak do; deck stats do not.
         _result(forfeit, SeasonMatchResultStatus.FORFEIT, winner=owner.id, games=(2, 0)),
         # The removed player's matches count nowhere.
         _result(against_leaver, confirmed, winner=owner.id, games=(2, 0)),
@@ -260,7 +260,7 @@ def test_profile_dashboard_counts_resolved_results_across_seasons_in_postgres(
         summer_one_submission,
         summer_two_submission,
     ]
-    # Regular season: red three times, blue twice. The playoff Final's colors do not count.
+    # Red three times, blue three times: the tie goes to blue, first in WUBRG order.
     snapshots = [
         _snapshot(submission, card, card_set)
         for submission, card in (
@@ -353,13 +353,12 @@ def test_profile_dashboard_counts_resolved_results_across_seasons_in_postgres(
             )
 
         profile = ProfileEnvelope.from_view(view).model_dump(mode="json")["profile"]
-        # The regular season and the forfeit count, as the Record counts them (AID-370); the
-        # playoff Final, the pending result and the removed player do not.
+        # Playoffs and the forfeit count; the pending result and the removed player do not.
         assert profile["streak"] == {
-            "recent_results": ["W", "L", "W", "L", "L"],
+            "recent_results": ["W", "L", "W", "W", "L", "L"],
             "current_streak_result": "L",
             "current_streak": 2,
-            "best_win_streak": 1,
+            "best_win_streak": 2,
             "worst_losing_streak": 2,
         }
 
@@ -393,8 +392,8 @@ def test_profile_dashboard_counts_resolved_results_across_seasons_in_postgres(
             recent(summer_loss_two, summer, "Week 2", "Rival", False, (1, 2), "Summer Deck"),
             recent(summer_loss_one, summer, "Week 1", "Rival", False, (0, 2), "Summer Deck"),
             recent(playoff_final, spring, "Final", "Rival", True, (2, 0), "Main", is_playoff=True),
-            # The list still shows the playoff Final; the forfeit keeps the deck its submission named.
-            recent(forfeit, spring, "Week 3", "Rival", True, (2, 0), "Main", is_forfeit=True),
+            # A forfeit names no deck.
+            recent(forfeit, spring, "Week 3", "Rival", True, (2, 0), None, is_forfeit=True),
             recent(loss, spring, "Week 2", other.username, False, (0, 2), "Main"),
         ]
         assert profile["season_history"] == [
@@ -403,13 +402,13 @@ def test_profile_dashboard_counts_resolved_results_across_seasons_in_postgres(
                 "season_name": spring.name,
                 "set_name": "Profile Set",
                 "finish": "1st of 3",
-                # The regular season: the forfeit's match counts, its games do not.
-                "match_wins": 2,
+                # The forfeit's match counts, its games do not.
+                "match_wins": 3,
                 "match_losses": 1,
-                "game_wins": 2,
+                "game_wins": 4,
                 "game_losses": 3,
-                "match_win_rate": "67%",
-                "game_win_rate": "40%",
+                "match_win_rate": "75%",
+                "game_win_rate": "57%",
                 "playoff_result": "Champion",
             },
             {
@@ -426,20 +425,19 @@ def test_profile_dashboard_counts_resolved_results_across_seasons_in_postgres(
                 "playoff_result": None,
             },
         ]
-        # The regular season; sweeps leave out the forfeit and the removed player's match: four
-        # matches.
+        # Colors and sweeps leave out the forfeit and the removed player's match: five matches.
         assert profile["league_insights"] == {
-            "most_played_color": "R",
+            "most_played_color": "U",
             "most_played_color_matches": 3,
             "toughest_opponent": {
                 "user_id": str(rival.id),
                 "display_name": "Rival",
-                "wins": 2,
+                "wins": 3,
                 "losses": 2,
             },
-            "sweep_rate": "0%",
-            "sweeps": 0,
-            "sweep_matches": 4,
+            "sweep_rate": "20%",
+            "sweeps": 1,
+            "sweep_matches": 5,
         }
         spotlight = profile["deck_spotlight"]
         assert (spotlight["deck_id"], spotlight["name"], spotlight["season_name"]) == (
@@ -449,23 +447,25 @@ def test_profile_dashboard_counts_resolved_results_across_seasons_in_postgres(
         )
         assert spotlight["representative_card"]["name"] == "Lightning Bolt"
         assert spotlight["color_identity"] == ["R"]
-        # The regular-season win, loss and forfeit.
         assert spotlight["stats"] == {
             "matches_played": 3,
             "match_wins": 2,
             "match_losses": 1,
-            "game_wins": 2,
+            "game_wins": 4,
             "game_losses": 3,
             "match_win_rate": "67%",
-            "game_win_rate": "40%",
-            "last_played_at": "2026-03-21T20:00:00Z",
+            "game_win_rate": "57%",
+            "last_played_at": "2026-04-11T20:00:00Z",
         }
         assert profile["vault_summary"]["decks_created"] == 2
-        # The career league stats keep their regular-season-only rule.
+        # The career league stats count the playoff Final too (D-131): spring's win, forfeit and
+        # Final, the last two in a row, and spring's loss and summer's two.
         assert (
             profile["league_stats"]["career_wins"],
             profile["league_stats"]["career_losses"],
-        ) == (2, 3)
+            profile["league_stats"]["most_wins_in_a_season"],
+            profile["league_stats"]["longest_win_streak"],
+        ) == (3, 3, 3, 2)
 
         # Two seasons and six counted matches run the same queries as one season and two.
         statements: list[str] = []

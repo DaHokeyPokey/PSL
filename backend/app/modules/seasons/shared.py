@@ -16,7 +16,7 @@ from sqlalchemy.orm import aliased
 from app.core.security import generate_urlsafe_token, hash_secret, secrets_match, utc_now
 from app.modules.auth.email import SeasonInviteEmailPreview
 from app.modules.auth.models import GlobalRole
-from app.modules.cards.models import ScryfallSet
+from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.cards.services import load_included_basic_land_fallback_set
 from app.modules.imports.limits import MAX_DECK_CARDS
 from app.modules.seasons.models import (
@@ -484,6 +484,16 @@ def _catch_up_current_week(season: Season, today: date) -> int:
         return 0
     week = (today - start).days // 7 + 1
     return week if end is None else min(week, (end - start).days // 7 + 1)
+
+
+def _weekly_add_current_week(season: Season, today: date) -> int:
+    """The week the Weekly Add opens on: today's week, from 1; catch-up stops at the last week it
+    lists (#461)."""
+    if season.in_catch_up:
+        return max(1, _catch_up_current_week(season, today))
+    start = season.season_start_date
+    return 1 if start is None else max(1, (today - start).days // 7 + 1)
+
 
 async def _season_removal_open(
     db: SeasonDbSession,
@@ -1115,13 +1125,32 @@ async def _build_detail_result(
     )
 
 
+def season_pool_row_conditions(season_id: uuid.UUID) -> tuple[Any, ...]:
+    """The stored pool rows a Season Pool shows: copies left (#335), in the season's sets.
+
+    Every pool list and total reads these, so pools and their counts agree on every page
+    (#461). The query must join CardPrinting on the pool row.
+    """
+    return (
+        SeasonCardPoolEntry.season_id == season_id,
+        SeasonCardPoolEntry.quantity > 0,
+        CardPrinting.set_id.in_(
+            select(SeasonAdditionalSet.set_id)
+            .where(SeasonAdditionalSet.season_id == season_id)
+            .union_all(select(Season.selected_set_id).where(Season.id == season_id))
+        ),
+    )
+
+
 async def _load_largest_pack_totals(
     db: SeasonDbSession, *, season_id: uuid.UUID
 ) -> tuple[int, int]:
     """The most cards any one player holds in the season pool, and has added in Pre-Week 1."""
+    # The rows the Season Pool and the Weekly Add's season cap count (#461).
     pool_totals = (
         select(func.sum(SeasonCardPoolEntry.quantity).label("cards"))
-        .where(SeasonCardPoolEntry.season_id == season_id)
+        .join(CardPrinting, CardPrinting.id == SeasonCardPoolEntry.card_printing_id)
+        .where(*season_pool_row_conditions(season_id))
         .group_by(SeasonCardPoolEntry.user_id)
         .subquery()
     )

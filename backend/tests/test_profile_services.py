@@ -2470,8 +2470,7 @@ def test_current_season_progress_reads_the_weeks_streak_trend_deck_and_pool() ->
         world, week_two, winner=me, games=(2, 0), status=SeasonMatchResultStatus.FORFEIT
     )
     week_four_result = _world_result(world, week_four, winner=me, games=(2, 1))
-    # A playoff match is listed with its result, but the season's figures count the regular
-    # season, as the Record does (AID-370).
+    # A playoff match counts too (D-131).
     semifinal_result = _world_result(world, semifinal, winner=me, games=(2, 0))
     _store_rows(
         world,
@@ -2519,7 +2518,7 @@ def test_current_season_progress_reads_the_weeks_streak_trend_deck_and_pool() ->
         (week_four.id, "Week 4", False, False, "Cole", (True, False, 2, 1), "Golgari Grind"),
         (semifinal.id, "Semifinal", True, False, "Dana", (True, False, 2, 0), "Izzet Tempo"),
     ]
-    assert (progress.streak.current_streak_result, progress.streak.current_streak) == ("W", 2)
+    assert (progress.streak.current_streak_result, progress.streak.current_streak) == ("W", 3)
     assert [
         (
             point.round_label,
@@ -2536,14 +2535,15 @@ def test_current_season_progress_reads_the_weeks_streak_trend_deck_and_pool() ->
         ("Week 1", False, 0, 1, "0%", 1, 2, False),
         ("Week 2", False, 1, 1, "50%", 0, 0, True),
         ("Week 4", False, 2, 1, "67%", 2, 1, False),
+        ("Semifinal", True, 3, 1, "75%", 2, 0, False),
     ]
-    # Forfeit games don't count: 1-2 and 2-1.
+    # Forfeit games don't count: 1-2, 2-1 and 2-0.
     assert (
         progress.record.match_wins,
         progress.record.match_losses,
         progress.record.game_wins,
         progress.record.game_losses,
-    ) == (2, 1, 3, 3)
+    ) == (3, 1, 5, 3)
     # The deck on the latest submission, with the record #253's deck stats give it.
     deck_matches = asyncio.run(
         deck_services._load_season_deck_matches(world.db, user_id=me.id, deck_ids=[izzet.id])
@@ -2558,13 +2558,13 @@ def test_current_season_progress_reads_the_weeks_streak_trend_deck_and_pool() ->
         progress.current_deck.stats.match_losses,
         progress.current_deck.stats.game_wins,
         progress.current_deck.stats.game_losses,
-    ) == (0, 1, 1, 2)
+    ) == (1, 1, 3, 2)
     # Lightning Bolt (two printings) and Shock, of Lightning Bolt, Giant Growth, Opt and Shock.
     assert progress.pool_progress == profile_dashboard.ProfilePoolProgress(
         owned_card_names=2, total_card_names=4
     )
-    # The same matches as the Record.
-    assert summary.current_record == "2-1"
+    # The Record counts the same matches, playoffs included (D-131).
+    assert (summary.current_record, summary.current_win_rate) == ("3-1", "75%")
 
 
 def test_current_season_progress_in_week_one_lists_the_upcoming_weeks_with_no_results() -> None:
@@ -2646,8 +2646,7 @@ def test_current_season_progress_runs_the_same_statements_for_one_match_or_a_sea
         )
     )
     assert len(progress.matches) == 6
-    # The regular season's four played weeks; the playoff match is listed, not counted.
-    assert len(progress.trend) == 4
+    assert len(progress.trend) == 5
 
 
 def test_current_deck_is_empty_when_the_latest_submission_names_no_deck() -> None:

@@ -17,12 +17,19 @@ from app.modules.decks import services as deck_services
 from app.modules.decks.models import SeasonDeckCard
 from app.modules.profile import dashboard as profile_dashboard
 from app.modules.profile import services as profile_services
+from app.modules.profile.schemas import (
+    ProfileCurrentSeasonResponse,
+    ProfileLeagueStatsResponse,
+    ProfileSeasonProgressResponse,
+    ProfileStreakResponse,
+)
 from app.modules.seasons import results, schedules, shared
 from app.modules.seasons.models import (
     SeasonMatchResultStatus,
     SeasonParticipantStatus,
     SeasonResultSubmissionDeckCard,
 )
+from app.modules.seasons.schemas import SeasonDetailResponse
 from app.modules.vault import services as vault_services
 from tests.support.season_api_fixtures import _season_deck
 from tests.test_profile_services import (
@@ -116,6 +123,43 @@ def test_catch_up_lists_and_takes_every_past_weekly_add_week() -> None:
         assert _server_takes_week(world, week_number=week_number, timestamp=now)
 
 
+def _weekly_add_current_week(world: SimpleNamespace) -> int:
+    """The week the Weekly Add page opens on, read from the season the page loads."""
+    result = shared.SeasonDetailResult(
+        season=world.season,
+        selected_set=None,
+        active_participant_count=5,
+        pending_invite_count=0,
+        current_user_role=None,
+        user_is_participant=True,
+        user_has_pending_invite=False,
+        lifecycle=shared._lifecycle_state(world.season),
+    )
+    return SeasonDetailResponse.from_result(result).weekly_add_current_week
+
+
+# The page opens the Weekly Add on the week the server sends, not on a week it works out (AID-369).
+@pytest.mark.parametrize("catch_up", [False, True], ids=["running", "catch-up"])
+def test_the_weekly_add_opens_on_the_last_week_the_server_lists(
+    catch_up: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _season_progress_world()
+    world.season.catch_up = catch_up
+    _store_rows(world, world.season)
+    # Before the start, in week 3, and past the regular season's last week, week 13.
+    for now, week in (
+        (datetime(2026, 6, 1, 16, tzinfo=UTC), 1),
+        (datetime(2026, 6, 25, 16, tzinfo=UTC), 3),
+        (datetime(2026, 9, 20, 16, tzinfo=UTC), 13 if catch_up else 16),
+    ):
+        monkeypatch.setattr(shared, "utc_now", lambda now=now: now)
+
+        assert _weekly_add_current_week(world) == week
+        if catch_up and week > 1:
+            # Catch-up lists every week up to the current one.
+            assert max(_open_weeks(world, now=now)) == week
+
+
 @pytest.mark.parametrize(
     ("stored_weeks", "line"),
     [
@@ -134,7 +178,8 @@ def test_weekly_add_notifications_name_weeks_as_the_pages_do(
 
 
 def test_one_season_shows_the_same_record_win_rate_and_streak_everywhere() -> None:
-    # Regular season (AID-370): a 2-1 win, a 1-2 loss and a forfeit win; then a 0-2 playoff loss.
+    # Regular season: a 2-1 win, a 1-2 loss and a forfeit win; then a 0-2 playoff loss. Profile and
+    # deck figures count the playoffs too (D-131); only the League Table is regular season.
     world = _season_progress_world()
     # The dashboard reads deck cards and submitted decks' colors.
     for table in (SeasonResultSubmissionDeckCard.__table__, SeasonDeckCard.__table__):
@@ -151,20 +196,17 @@ def test_one_season_shows_the_same_record_win_rate_and_streak_everywhere() -> No
         _world_result(world, loss, winner=world.bree, games=(1, 2)),
         _world_result(world, playoff_loss, winner=world.dana, games=(0, 2)),
     ]
-    _store_rows(
-        world,
-        *played,
-        _world_result(
-            world, forfeit, winner=me, games=(2, 0), status=SeasonMatchResultStatus.FORFEIT
-        ),
+    forfeit_win = _world_result(
+        world, forfeit, winner=me, games=(2, 0), status=SeasonMatchResultStatus.FORFEIT
     )
+    _store_rows(world, *played, forfeit_win)
     _store_rows(
         world,
         *(
             _world_submission(
                 world, result, deck, datetime(2026, 6, 6, 20, tzinfo=UTC) + timedelta(weeks=week)
             )
-            for week, result in enumerate(played)
+            for week, result in enumerate([*played, forfeit_win])
         ),
     )
     db = cast(profile_services.ProfileDbSession, world.db)
@@ -187,19 +229,39 @@ def test_one_season_shows_the_same_record_win_rate_and_streak_everywhere() -> No
     table_row = next(row for row in league_table if row.user.id == me.id)
     assert table_row.match_record == "2-1"
     # Profile Record, win rate, Game Record, season streak and trend.
-    assert (profile.current_record, profile.current_win_rate) == ("2-1", "67%")
+    assert (profile.current_record, profile.current_win_rate) == ("2-2", "50%")
     assert progress is not None
-    assert (progress.record.match_wins, progress.record.match_losses) == (2, 1)
-    assert (progress.streak.current_streak_result, progress.streak.current_streak) == ("W", 1)
-    assert (progress.trend[-1].match_wins, progress.trend[-1].match_losses) == (2, 1)
-    assert progress.trend[-1].match_win_rate == "67%"
+    assert (progress.record.match_wins, progress.record.match_losses) == (2, 2)
+    assert (progress.streak.current_streak_result, progress.streak.current_streak) == ("L", 1)
+    assert (progress.trend[-1].match_wins, progress.trend[-1].match_losses) == (2, 2)
+    assert progress.trend[-1].match_win_rate == "50%"
     # The dashboard's Recent Form.
-    assert (dashboard.streak.current_streak_result, dashboard.streak.current_streak) == ("W", 1)
-    assert dashboard.streak.recent_results == ("W", "L", "W")
-    # The deck played the regular-season win and loss.
-    assert (deck_stats.match_wins, deck_stats.match_losses) == (1, 1)
+    assert (dashboard.streak.current_streak_result, dashboard.streak.current_streak) == ("L", 1)
+    assert dashboard.streak.recent_results == ("W", "L", "W", "L")
+    # The deck played the win, the loss and the playoff loss; a forfeit is no game (AID-373).
+    assert (deck_stats.match_wins, deck_stats.match_losses) == (1, 2)
     # This season's match list still lists the playoff match with its result.
     assert [row.record is not None for row in progress.matches] == [True, True, True, True]
+
+
+def test_the_api_describes_the_profile_figures_as_they_count() -> None:
+    # Profile figures count the playoffs (D-131); the Standing is the League Table's rank.
+    current = ProfileCurrentSeasonResponse.model_fields
+    league = ProfileLeagueStatsResponse.model_fields
+    counted_with_playoffs = (
+        current["current_record"],
+        current["current_win_rate"],
+        league["career_wins"],
+        league["career_losses"],
+        league["most_wins_in_a_season"],
+        league["longest_win_streak"],
+        ProfileSeasonProgressResponse.model_fields["current_streak"],
+        ProfileStreakResponse.model_fields["recent_results"],
+    )
+    for field in counted_with_playoffs:
+        assert "playoffs" in (field.description or "")
+    assert "regular season" in (current["current_standing"].description or "")
+    assert "regular season" in (league["best_regular_season_finish"].description or "")
 
 
 def test_career_record_and_longest_win_streak_count_the_same_matches() -> None:
@@ -207,15 +269,18 @@ def test_career_record_and_longest_win_streak_count_the_same_matches() -> None:
     me, weeks = world.me, world.weeks
     world.season.regular_season_finalized_at = datetime(2026, 7, 10, tzinfo=UTC)
     # Bree left the season, so the League Table and the Career Record no longer count her match.
+    # The playoff win counts toward the Career Record and the streak (D-131).
     world.seats[world.bree.id].status = SeasonParticipantStatus.REMOVED
     _store_rows(world, world.season, world.seats[world.bree.id])
     first = _world_match(world, weeks[0], world.ash)
     second = _world_match(world, weeks[1], world.bree)
-    _store_rows(world, first, second)
+    playoff = _world_match(world, world.semifinal, world.dana)
+    _store_rows(world, first, second, playoff)
     _store_rows(
         world,
         _world_result(world, first, winner=me, games=(2, 0)),
         _world_result(world, second, winner=me, games=(2, 1)),
+        _world_result(world, playoff, winner=me, games=(2, 1)),
     )
 
     stats = asyncio.run(
@@ -224,4 +289,6 @@ def test_career_record_and_longest_win_streak_count_the_same_matches() -> None:
         )
     )
 
-    assert (stats.career_wins, stats.career_losses, stats.longest_win_streak) == (1, 0, 1)
+    assert (stats.career_wins, stats.career_losses, stats.longest_win_streak) == (2, 0, 2)
+    assert (stats.career_win_rate, stats.most_wins_in_a_season) == ("100%", 2)
+    assert stats.best_regular_season_finish is not None

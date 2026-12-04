@@ -59,7 +59,13 @@ from app.modules.seasons.services import (
     SeasonRulesState,
     SeasonRulesVersionResult,
 )
-from app.modules.seasons.shared import MAX_PACK_COUNT, MAX_PLAYOFF_PLAYERS, MAX_WEEK_NUMBER
+from app.modules.seasons.shared import (
+    MAX_PACK_COUNT,
+    MAX_PLAYOFF_PLAYERS,
+    MAX_WEEK_NUMBER,
+    _business_today,
+    _weekly_add_current_week,
+)
 from app.modules.seasons.standings import StandingRow
 from app.modules.users.models import User
 
@@ -254,6 +260,10 @@ class SeasonDetailResponse(BaseModel):
     catch_up: bool
     catch_up_finished_at: datetime | None
     in_catch_up: bool
+    weekly_add_current_week: int = Field(
+        description="The week the Weekly Add opens on: today's week, from 1; in catch-up, no later "
+        "than the regular season's last week."
+    )
     # Where the pools' included basic lands come from when none of the season's sets has any.
     included_basic_land_fallback_set: SeasonBasicLandSetResponse | None
     # The latest rules version; null when the commissioner never saved any.
@@ -322,6 +332,7 @@ class SeasonDetailResponse(BaseModel):
             catch_up=bool(season.catch_up),
             catch_up_finished_at=season.catch_up_finished_at,
             in_catch_up=season.in_catch_up,
+            weekly_add_current_week=_weekly_add_current_week(season, _business_today()),
             included_basic_land_fallback_set=(
                 SeasonBasicLandSetResponse(code=fallback_set.code, name=fallback_set.name)
                 if fallback_set is not None

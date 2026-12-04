@@ -141,6 +141,8 @@ export interface SeasonDetail extends SeasonSettingsPayload, SeasonRulesState {
   catchUp: boolean;
   catchUpFinishedAt: string | null;
   inCatchUp: boolean;
+  // The week the Weekly Add opens on: today's week, from 1; in catch-up, no later than the regular season's last.
+  weeklyAddCurrentWeek: number;
   // Where the pools' included basic lands come from when none of the season's sets has any.
   includedBasicLandFallbackSet: { code: string; name: string } | null;
   // The lowest pack counts the saved pools allow now; Initial packs locks once Pre-Week 1 closes.
@@ -1346,6 +1348,7 @@ function normalizeSeasonDetail(value: ApiSchema<"SeasonDetailResponse">): Season
     catchUp: readBoolean(season, "catch_up"),
     catchUpFinishedAt: readNullableString(season, "catch_up_finished_at"),
     inCatchUp: readBoolean(season, "in_catch_up"),
+    weeklyAddCurrentWeek: readNullableNumber(season, "weekly_add_current_week") ?? 1,
     includedBasicLandFallbackSet:
       fallbackSet === null
         ? null

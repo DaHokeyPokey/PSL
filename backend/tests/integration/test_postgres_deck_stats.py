@@ -352,18 +352,17 @@ def test_season_deck_stats_count_what_standings_count_in_postgres(
 
         listed = SeasonDeckListEnvelope.from_results(decks).model_dump(mode="json")["decks"]
         assert [deck["name"] for deck in listed] == ["Main", "Spare"]
-        # Main: the week 1 win, the week 2 loss and the week 3 forfeit, which plays no games, as
-        # the profile Record counts them (AID-370); the playoff final, the pending result and the
-        # match against the removed player are left out.
+        # Main: the week 1 win, the week 2 loss and the playoff final; the forfeit, the pending
+        # result and the match against the removed player are left out.
         assert listed[0]["stats"] == {
             "matches_played": 3,
             "match_wins": 2,
             "match_losses": 1,
-            "game_wins": 2,
+            "game_wins": 4,
             "game_losses": 3,
             "match_win_rate": "67%",
-            "game_win_rate": "40%",
-            "last_played_at": "2026-06-27T20:00:00Z",
+            "game_win_rate": "57%",
+            "last_played_at": "2026-07-11T20:00:00Z",
         }
         # Spare was named only for the attempt the reset replaced.
         assert listed[1]["stats"] == {
@@ -377,7 +376,8 @@ def test_season_deck_stats_count_what_standings_count_in_postgres(
             "last_played_at": None,
         }
 
-        # Main's detail lists the same three matches, in week order.
+        # Main's detail lists the same three matches, in week order with the playoff final
+        # after the regular season even though both are round 1.
         detail = SeasonDeckDetailEnvelope.from_result(main_detail).model_dump(mode="json")["deck"]
         assert detail["matches"] == [
             {
@@ -401,14 +401,14 @@ def test_season_deck_stats_count_what_standings_count_in_postgres(
                 "played_at": "2026-06-20T20:00:00Z",
             },
             {
-                "match_id": str(forfeit.id),
-                "week_number": 3,
-                "is_playoff": False,
+                "match_id": str(playoff_final.id),
+                "week_number": 1,
+                "is_playoff": True,
                 "opponent_display_name": "Rival",
                 "won": True,
-                "game_wins": 0,
+                "game_wins": 2,
                 "game_losses": 0,
-                "played_at": "2026-06-27T20:00:00Z",
+                "played_at": "2026-07-11T20:00:00Z",
             },
         ]
         assert detail["stats"] == listed[0]["stats"]
@@ -616,13 +616,12 @@ def test_card_usage_counts_matches_where_the_card_was_in_the_submitted_deck_in_p
             (win_submission, bolt_reprint),
             # The rival's Bolt is the rival's record, not the owner's.
             (rival_win_submission, bolt),
-            # A forfeit counts, with no games, as the profile Record counts it (AID-370).
-            (forfeit_submission, bolt),
-            # A loss without the card and the attempt the reset replaced are left out.
+            # A loss without the card, a forfeit, and the attempt the reset replaced are left out.
             (loss_submission, shock),
+            (forfeit_submission, bolt),
             (replaced_submission, bolt_reprint),
             (resolved_submission, shock),
-            # The playoff final is left out: the record counts the regular season (AID-370).
+            # Playoff matches count.
             (final_submission, bolt_reprint),
         )
     ]
@@ -662,16 +661,16 @@ def test_card_usage_counts_matches_where_the_card_was_in_the_submitted_deck_in_p
                 {"id": str(main.id), "name": "Main", "copy_count": 3},
                 {"id": str(spare.id), "name": "Spare", "copy_count": 1},
             ],
-            # The week 1 win and the week 3 forfeit.
+            # The week 1 win and the playoff final loss.
             "record": {
                 "matches_played": 2,
-                "match_wins": 2,
-                "match_losses": 0,
+                "match_wins": 1,
+                "match_losses": 1,
                 "game_wins": 2,
-                "game_losses": 1,
-                "match_win_rate": "100%",
-                "game_win_rate": "67%",
-                "last_played_at": "2026-06-27T20:00:00Z",
+                "game_losses": 3,
+                "match_win_rate": "50%",
+                "game_win_rate": "40%",
+                "last_played_at": "2026-07-11T20:00:00Z",
             },
         }
         # The owner's profile decks in deck order, printings counted together.

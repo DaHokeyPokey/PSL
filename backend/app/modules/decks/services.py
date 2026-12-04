@@ -401,8 +401,8 @@ async def _load_counted_matches(
         player_one_seat,
         player_two_seat,
     ) in rows:
-        # The matches records count (#461); only the player's submission for the resolved
-        # attempt names the deck they used.
+        # The matches records count (#461), less forfeits: a forfeit plays no games, so deck stats
+        # leave it out. Only the player's submission for the resolved attempt names the deck.
         finished = read_finished_match(
             match,
             match_result,
@@ -411,13 +411,13 @@ async def _load_counted_matches(
         )
         if (
             finished is None
+            or finished.is_forfeit
             or schedule_status is not SeasonScheduleStatus.PUBLISHED
             or submission.attempt_number != match_result.attempt_number
             or submission.season_deck_id is None
         ):
             continue
-        # A forfeit plays no games, as the profile's Game Record counts it.
-        game_wins, game_losses = (0, 0) if finished.is_forfeit else finished.games(user_id)
+        game_wins, game_losses = finished.games(user_id)
         counted.append(
             (
                 submission.season_deck_id,
@@ -446,11 +446,7 @@ async def _load_season_deck_matches(
     user_id: uuid.UUID,
     deck_ids: list[uuid.UUID],
 ) -> dict[uuid.UUID, list[SeasonDeckMatch]]:
-    """The matches each deck counts, by week then time; deck stats and the deck's match list.
-
-    The regular season, as the profile Record counts it (AID-370), so the list shows exactly
-    the matches its stats count.
-    """
+    """The matches each deck counts, by week then time; deck stats and the deck's match list."""
     if not deck_ids:
         return {}
 
@@ -460,8 +456,7 @@ async def _load_season_deck_matches(
         SeasonResultSubmission.season_deck_id.in_(deck_ids),
         user_id=user_id,
     ):
-        if not deck_match.is_playoff:
-            matches_by_deck_id[deck_id].append(deck_match)
+        matches_by_deck_id[deck_id].append(deck_match)
     # Playoff rounds restart at 1, so the regular season comes first.
     return {
         deck_id: sorted(
@@ -477,15 +472,12 @@ async def _load_season_deck_matches(
 
 
 def _season_deck_stats(matches: list[SeasonDeckMatch]) -> SeasonDeckStats:
-    """A deck's record: the regular season, as the profile Record counts it (AID-370). The deck's
-    match list still shows its playoff matches."""
-    regular = [deck_match for deck_match in matches if not deck_match.is_playoff]
     return SeasonDeckStats(
-        match_wins=sum(1 for deck_match in regular if deck_match.won),
-        match_losses=sum(1 for deck_match in regular if not deck_match.won),
-        game_wins=sum(deck_match.game_wins for deck_match in regular),
-        game_losses=sum(deck_match.game_losses for deck_match in regular),
-        last_played_at=max((deck_match.played_at for deck_match in regular), default=None),
+        match_wins=sum(1 for deck_match in matches if deck_match.won),
+        match_losses=sum(1 for deck_match in matches if not deck_match.won),
+        game_wins=sum(deck_match.game_wins for deck_match in matches),
+        game_losses=sum(deck_match.game_losses for deck_match in matches),
+        last_played_at=max((deck_match.played_at for deck_match in matches), default=None),
     )
 
 

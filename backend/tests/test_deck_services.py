@@ -468,6 +468,7 @@ def test_list_season_decks_stats_ignore_results_that_do_not_count() -> None:
                 SeasonMatchResultStatus.PENDING,
                 SeasonMatchResultStatus.DISPUTED,
                 SeasonMatchResultStatus.CANCELLED,
+                SeasonMatchResultStatus.FORFEIT,
             )
             for row in make_deck_match_rows(
                 user_id=user_id,
@@ -495,37 +496,6 @@ def test_list_season_decks_stats_ignore_results_that_do_not_count() -> None:
     assert (stats.matches_played, stats.match_wins, stats.match_losses) == (1, 1, 0)
     assert (stats.game_wins, stats.game_losses) == (2, 1)
     assert stats.last_played_at == played_at
-
-
-# Deck stats count the matches the profile Record counts (AID-370): a forfeit is a match with no games.
-def test_list_season_decks_stats_count_a_forfeit_with_no_games() -> None:
-    user_id = uuid.uuid4()
-    season = make_season(selected_set_id=uuid.uuid4(), created_by_user_id=user_id)
-    main = make_season_deck(season_id=season.id, user_id=user_id, name="Main")
-    match_rows = [
-        *make_deck_match_rows(
-            user_id=user_id,
-            submissions=[(main.id, 1)],
-            submitted_at=datetime(2026, 6, 13, 20, 0, tzinfo=UTC),
-        ),
-        *make_deck_match_rows(
-            user_id=user_id,
-            submissions=[(main.id, 1)],
-            submitted_at=datetime(2026, 6, 20, 20, 0, tzinfo=UTC),
-            status=SeasonMatchResultStatus.FORFEIT,
-        ),
-    ]
-
-    results, _ = list_season_decks_with_match_rows(
-        user_id=user_id,
-        season=season,
-        decks=[main],
-        match_rows=match_rows,
-    )
-
-    stats = results[0].stats
-    assert (stats.matches_played, stats.match_wins, stats.match_losses) == (2, 2, 0)
-    assert (stats.game_wins, stats.game_losses) == (2, 1)
 
 
 def test_list_season_decks_stats_use_the_resolved_attempt_deck() -> None:
@@ -678,7 +648,7 @@ def test_get_season_deck_lists_its_counted_matches_by_week_then_time() -> None:
         opponent_username="dan",
         opponent_display_name=None,
     )
-    # The list and the stats count the regular season, as the profile Record does (AID-370).
+    # Playoff rounds restart at 1, so they follow the regular season rather than week 1.
     playoff = make_deck_match_rows(
         user_id=user_id,
         submissions=[(deck.id, 1)],
@@ -686,22 +656,18 @@ def test_get_season_deck_lists_its_counted_matches_by_week_then_time() -> None:
         schedule_kind=SeasonScheduleKind.PLAYOFF,
         opponent_display_name="Eve",
     )
-    # A forfeit counts as a match with no games.
-    forfeit = make_deck_match_rows(
-        user_id=user_id,
-        submissions=[(deck.id, 1)],
-        submitted_at=datetime(2026, 6, 20, 20, 0, tzinfo=UTC),
-        status=SeasonMatchResultStatus.FORFEIT,
-        round_number=2,
-    )
     not_counted = [
-        *make_deck_match_rows(
-            user_id=user_id,
-            submissions=[(deck.id, 1)],
-            submitted_at=datetime(2026, 6, 20, 20, 0, tzinfo=UTC),
-            status=SeasonMatchResultStatus.PENDING,
-            round_number=2,
-        ),
+        *[
+            row
+            for status in (SeasonMatchResultStatus.PENDING, SeasonMatchResultStatus.FORFEIT)
+            for row in make_deck_match_rows(
+                user_id=user_id,
+                submissions=[(deck.id, 1)],
+                submitted_at=datetime(2026, 6, 20, 20, 0, tzinfo=UTC),
+                status=status,
+                round_number=2,
+            )
+        ],
         # Reset, and the player never submitted the resolved attempt 2.
         *make_deck_match_rows(
             user_id=user_id,
@@ -717,7 +683,7 @@ def test_get_season_deck_lists_its_counted_matches_by_week_then_time() -> None:
             [make_participant(season_id=season.id, user_id=user_id)],
             [deck],
             [],
-            [*playoff, *late_week_three, *forfeit, *not_counted, *week_one, *early_week_three],
+            [*playoff, *late_week_three, *not_counted, *week_one, *early_week_three],
         ]
     )
 
@@ -765,14 +731,6 @@ def test_get_season_deck_lists_its_counted_matches_by_week_then_time() -> None:
             played_at="2026-06-13T20:00:00Z",
         ),
         entry(
-            forfeit,
-            week_number=2,
-            opponent="Opponent",
-            won=True,
-            games=(0, 0),
-            played_at="2026-06-20T20:00:00Z",
-        ),
-        entry(
             early_week_three,
             week_number=3,
             opponent="Bo",
@@ -788,17 +746,26 @@ def test_get_season_deck_lists_its_counted_matches_by_week_then_time() -> None:
             games=(2, 0),
             played_at="2026-06-28T20:00:00Z",
         ),
+        entry(
+            playoff,
+            week_number=1,
+            opponent="Eve",
+            won=True,
+            games=(2, 1),
+            played_at="2026-07-11T20:00:00Z",
+            is_playoff=True,
+        ),
     ]
     # The stats count exactly the listed matches.
     assert payload["stats"] == {
         "matches_played": 4,
         "match_wins": 3,
         "match_losses": 1,
-        "game_wins": 5,
-        "game_losses": 3,
+        "game_wins": 7,
+        "game_losses": 4,
         "match_win_rate": "75%",
-        "game_win_rate": "62%",
-        "last_played_at": "2026-06-28T20:00:00Z",
+        "game_win_rate": "64%",
+        "last_played_at": "2026-07-11T20:00:00Z",
     }
     # Only the deck owner's own submissions name the deck.
     matches_params = list(db.executed_statements[-1].compile().params.values())  # type: ignore[attr-defined]
@@ -1396,7 +1363,7 @@ def test_get_season_card_usage_lists_decks_and_counts_the_card_record() -> None:
             submissions=[(main.id, 1)],
             submitted_at=datetime(2026, 6, 13, 20, 0, tzinfo=UTC),
         ),
-        # The record counts the regular season, as the profile Record does (AID-370).
+        # Playoff matches count.
         *make_deck_match_rows(
             user_id=user_id,
             submissions=[(main.id, 1)],
@@ -1406,20 +1373,18 @@ def test_get_season_card_usage_lists_decks_and_counts_the_card_record() -> None:
             opponent_games=2,
             schedule_kind=SeasonScheduleKind.PLAYOFF,
         ),
-        # A forfeit counts as a match with no games.
-        *make_deck_match_rows(
-            user_id=user_id,
-            submissions=[(main.id, 1)],
-            submitted_at=datetime(2026, 6, 20, 20, 0, tzinfo=UTC),
-            status=SeasonMatchResultStatus.FORFEIT,
-        ),
-        # Left out, as deck stats leave them out: a pending result and an attempt a reset replaced.
-        *make_deck_match_rows(
-            user_id=user_id,
-            submissions=[(main.id, 1)],
-            submitted_at=datetime(2026, 6, 20, 20, 0, tzinfo=UTC),
-            status=SeasonMatchResultStatus.PENDING,
-        ),
+        # Left out, as deck stats leave them out: a forfeit, a pending result and an attempt a
+        # reset replaced.
+        *[
+            row
+            for status in (SeasonMatchResultStatus.FORFEIT, SeasonMatchResultStatus.PENDING)
+            for row in make_deck_match_rows(
+                user_id=user_id,
+                submissions=[(main.id, 1)],
+                submitted_at=datetime(2026, 6, 20, 20, 0, tzinfo=UTC),
+                status=status,
+            )
+        ],
         *make_deck_match_rows(
             user_id=user_id,
             submissions=[(main.id, 1)],
@@ -1447,13 +1412,13 @@ def test_get_season_card_usage_lists_decks_and_counts_the_card_record() -> None:
 
     assert result.decks == (deck_services.DeckCardUsage(deck_id=main.id, name="Main", copy_count=2),)
     assert result.record == deck_services.SeasonDeckStats(
-        match_wins=2,
-        match_losses=0,
+        match_wins=1,
+        match_losses=1,
         game_wins=2,
-        game_losses=1,
-        last_played_at=datetime(2026, 6, 20, 20, 0, tzinfo=UTC),
+        game_losses=3,
+        last_played_at=datetime(2026, 7, 11, 20, 0, tzinfo=UTC),
     )
-    assert (result.record.match_win_rate, result.record.game_win_rate) == ("100%", "67%")
+    assert (result.record.match_win_rate, result.record.game_win_rate) == ("50%", "40%")
     # The deck list and the record both match the card by name, within the player's own data.
     deck_params = list(db.executed_statements[2].compile().params.values())  # type: ignore[attr-defined]
     assert {season.id, user_id, "lightning bolt"} <= set(deck_params)

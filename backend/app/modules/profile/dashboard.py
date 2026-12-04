@@ -104,7 +104,7 @@ class ProfileSeasonHistoryRow:
     set_name: str | None
     # Regular-season rank of the field, such as "2nd of 8".
     finish: str | None
-    # The regular season, as the profile Record counts it (AID-370); forfeit games do not count.
+    # Playoffs and forfeits count; forfeit games do not.
     record: SeasonDeckStats
     playoff_result: str | None
 
@@ -210,7 +210,7 @@ class ProfileSeasonProgress:
     streak: ProfileStreakSummary = ProfileStreakSummary()
     # One point per played week, oldest first.
     trend: tuple[ProfileSeasonTrendPoint, ...] = ()
-    # The regular season, as the profile Record counts it (AID-370); forfeit games do not count.
+    # Playoffs and forfeits count; forfeit games do not.
     record: SeasonDeckStats = SeasonDeckStats()
     # The deck on the player's latest submission this season; None when it names none.
     current_deck: ProfileCurrentDeck | None = None
@@ -329,12 +329,6 @@ async def _load_match_records(
             )
         )
     return records
-
-
-def _regular_season(records: Sequence[ProfileMatchRecord]) -> list[ProfileMatchRecord]:
-    """The records every profile figure counts: the regular season, as the profile Record does
-    (AID-370). Match lists still show playoff results."""
-    return [record for record in records if not record.is_playoff]
 
 
 def _streak_summary(records: Sequence[ProfileMatchRecord]) -> ProfileStreakSummary:
@@ -620,30 +614,28 @@ async def build_profile_dashboard(
     user_id: uuid.UUID,
 ) -> ProfileDashboard:
     records = await _load_match_records(db, user_id=user_id)
-    regular_records = _regular_season(records)
-    # Deck stats' counted matches; the figures count the regular season, as records do.
+    # Deck stats' counted matches: confirmed results only, so forfeits stay out.
     counted = await _load_counted_matches(db, user_id=user_id)
-    regular_counted = [(deck_id, match) for deck_id, match in counted if not match.is_playoff]
-    deck_matches = [deck_match for _, deck_match in regular_counted]
+    deck_matches = [deck_match for _, deck_match in counted]
     colors_by_submission = await _load_submission_colors(
         db,
         submission_ids=[deck_match.submission_id for deck_match in deck_matches],
     )
     return ProfileDashboard(
-        streak=_streak_summary(regular_records),
+        streak=_streak_summary(records),
         recent_matches=_recent_matches(
             records,
-            deck_names={deck_match.match_id: deck_match.deck_name for _, deck_match in counted},
+            deck_names={deck_match.match_id: deck_match.deck_name for deck_match in deck_matches},
         ),
-        season_history=await _load_season_history(db, user_id=user_id, records=regular_records),
+        season_history=await _load_season_history(db, user_id=user_id, records=records),
         insights=_league_insights(
-            records=regular_records,
+            records=records,
             deck_matches=deck_matches,
             colors_by_submission=colors_by_submission,
         ),
         deck_spotlight=await _load_deck_spotlight(
             db,
-            counted=regular_counted,
+            counted=counted,
             season_names={record.season_id: record.season_name for record in records},
         ),
     )
@@ -788,7 +780,7 @@ async def build_season_progress(
 ) -> ProfileSeasonProgress:
     """The player's current season so far, counted as the dashboard counts every season."""
     records = await _load_match_records(db, SeasonMatch.season_id == season.id, user_id=user_id)
-    regular_records = _regular_season(records)
+    # Deck stats' counted matches: confirmed results only, so forfeits stay out.
     counted = await _load_counted_matches(
         db, SeasonResultSubmission.season_id == season.id, user_id=user_id
     )
@@ -811,9 +803,9 @@ async def build_season_progress(
                 season_matches
             )
         ),
-        streak=_streak_summary(regular_records),
-        trend=_season_trend(regular_records),
-        record=_season_record(regular_records),
+        streak=_streak_summary(records),
+        trend=_season_trend(records),
+        record=_season_record(records),
         current_deck=await _load_current_deck(
             db, user_id=user_id, season_id=season.id, counted=counted
         ),

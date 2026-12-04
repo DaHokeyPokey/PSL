@@ -25,7 +25,6 @@ from app.modules.seasons.models import (
 from app.modules.seasons.standings import StandingRow, build_regular_season_standings
 from app.modules.users.models import User
 from app.modules.vault.models import SeasonCardPoolEntry
-from app.modules.vault.services import season_pool_row_conditions
 
 from .lifecycle import _choose_commissioner_focus
 from .shared import (
@@ -38,6 +37,7 @@ from .shared import (
     _business_today,
     _load_allowed_set,
     _participant_counts_as_member,
+    season_pool_row_conditions,
 )
 
 

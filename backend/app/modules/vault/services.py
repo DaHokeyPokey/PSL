@@ -39,6 +39,7 @@ from app.modules.seasons.shared import (
     PACK_SIZE,
     _business_today,
     _catch_up_current_week,
+    season_pool_row_conditions,
 )
 from app.modules.users.models import User
 from app.modules.vault.models import (
@@ -2018,23 +2019,6 @@ async def record_commissioner_weekly_adjustment(
         raise
 
 
-def season_pool_row_conditions(season_id: uuid.UUID) -> tuple[Any, ...]:
-    """The stored pool rows a Season Pool shows: copies left (#335), in the season's sets.
-
-    Every pool list and total reads these, so pools and their counts agree on every page
-    (#461). The query must join CardPrinting on the pool row.
-    """
-    return (
-        SeasonCardPoolEntry.season_id == season_id,
-        SeasonCardPoolEntry.quantity > 0,
-        CardPrinting.set_id.in_(
-            select(SeasonAdditionalSet.set_id)
-            .where(SeasonAdditionalSet.season_id == season_id)
-            .union_all(select(Season.selected_set_id).where(Season.id == season_id))
-        ),
-    )
-
-
 @dataclass(frozen=True)
 class SeasonPoolCardNames:
     owned: frozenset[str]
@@ -2272,7 +2256,6 @@ __all__ = [
     "load_season_pool_card_names",
     "record_commissioner_weekly_adjustment",
     "record_weekly_intake",
-    "season_pool_row_conditions",
     "update_card_pool_entry",
     "weekly_adds_opened_by_result",
 ]

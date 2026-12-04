@@ -27,10 +27,10 @@ from app.modules.seasons.models import (
     SeasonWeeklySnapshot,
     WeekDay,
 )
+from app.modules.seasons.shared import season_pool_row_conditions
 from app.modules.seasons.standings import StandingRow, build_regular_season_standings
 from app.modules.users.models import User
 from app.modules.vault.models import SeasonCardPoolEntry, SeasonCardPoolWeeklyIntakeEntry
-from app.modules.vault.services import season_pool_row_conditions
 
 
 class SnapshotDbSession(Protocol):
