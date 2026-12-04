@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { AppShell } from "../../src/app/AppShell";
 import { timeZoneName } from "../../src/app/formatTime";
 import { AppRoutes } from "../../src/routes/AppRoutes";
+import { switchTimeZone } from "../timeZone";
 
 // These tests cover the user menu's sign-in profile load, which tests/setup.ts leaves out.
 vi.unmock("../../src/api/profile");
@@ -777,9 +778,10 @@ describe("AppShell", () => {
     await user.click(screen.getByRole("button", { name: "Site Settings" }));
     const select = screen.getByLabelText("Timezone") as HTMLSelectElement;
     expect(select.value).toBe("");
+    expect(screen.getByText("Saved: your browser's time zone (America/New_York right now)")).toBeTruthy();
     const options = Array.from(select.options);
     expect(options.slice(0, 7).map((option) => option.textContent)).toEqual([
-      "Use my browser's timezone",
+      "Use my browser's time zone (America/New_York)",
       "Eastern (America/New_York)",
       "Central (America/Chicago)",
       "Mountain (America/Denver)",
@@ -798,6 +800,9 @@ describe("AppShell", () => {
     expect(await screen.findByText("Timezone saved.")).toBeTruthy();
     expect(patchedBody(fetchMock)).toEqual({ timezone: "America/Los_Angeles" });
     expect(select.value).toBe("America/Los_Angeles");
+    expect(screen.getByText("Saved: Pacific (America/Los_Angeles)")).toBeTruthy();
+    expect(screen.queryByText("Not saved yet")).toBeNull();
+    expect((screen.getByRole("button", { name: "Save timezone" }) as HTMLButtonElement).disabled).toBe(true);
     expect(timeZoneName(WINTER)).toBe("PST");
   });
 
@@ -843,6 +848,95 @@ describe("AppShell", () => {
     expect(await screen.findByText("The request could not be completed. Please try again.")).toBeTruthy();
     expect(screen.queryByText("Timezone saved.")).toBeNull();
     expect(timeZoneName(WINTER)).toBe("EST");
+  });
+
+  it("shows the saved zone and enables Save timezone only for an unsaved change", async () => {
+    globalThis.fetch = timezoneFetchMock("America/New_York", () => {
+      throw new Error("Nothing is saved in this test.");
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    const select = screen.getByLabelText("Timezone") as HTMLSelectElement;
+    const saveButton = screen.getByRole("button", { name: "Save timezone" }) as HTMLButtonElement;
+    expect(select.value).toBe("America/New_York");
+    expect(screen.getByText("Saved: Eastern (America/New_York)")).toBeTruthy();
+    expect(screen.queryByText("Not saved yet")).toBeNull();
+    expect(saveButton.disabled).toBe(true);
+
+    await user.selectOptions(select, "America/Denver");
+    expect(screen.getByText("Not saved yet")).toBeTruthy();
+    expect(screen.getByText("Saved: Eastern (America/New_York)")).toBeTruthy();
+    expect(saveButton.disabled).toBe(false);
+
+    await user.selectOptions(select, "America/New_York");
+    expect(screen.queryByText("Not saved yet")).toBeNull();
+    expect(saveButton.disabled).toBe(true);
+  });
+
+  it("names the browser's zone when no zone is saved", async () => {
+    switchTimeZone("America/Chicago");
+    globalThis.fetch = timezoneFetchMock(null, () => {
+      throw new Error("Nothing is saved in this test.");
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    const select = screen.getByLabelText("Timezone") as HTMLSelectElement;
+    expect(select.value).toBe("");
+    expect(select.options[0].textContent).toBe("Use my browser's time zone (America/Chicago)");
+    expect(screen.getByText("Saved: your browser's time zone (America/Chicago right now)")).toBeTruthy();
+  });
+
+  it("adds a saved zone this browser does not list, so the select is never blank", async () => {
+    // The server accepts any IANA name; this browser lists the zone under its old name, Asia/Calcutta.
+    expect(Intl.supportedValuesOf("timeZone")).not.toContain("Asia/Kolkata");
+    globalThis.fetch = timezoneFetchMock("Asia/Kolkata", () => {
+      throw new Error("Nothing is saved in this test.");
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    const select = screen.getByLabelText("Timezone") as HTMLSelectElement;
+    expect(select.value).toBe("Asia/Kolkata");
+    expect(select.selectedOptions[0]?.textContent).toBe("Asia/Kolkata");
+    expect(screen.getByText("Saved: Asia/Kolkata")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Save timezone" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("moves the select to the saved zone when the profile reloads with a different one", async () => {
+    // Another tab saved Mountain; the profile summary save returns it.
+    globalThis.fetch = timezoneFetchMock(null, () =>
+      profileResponse({ timezone: "America/Denver", username: "deckmaster" })
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    const select = screen.getByLabelText("Timezone") as HTMLSelectElement;
+    expect(select.value).toBe("");
+
+    await user.click(screen.getByRole("button", { name: "Edit profile summary" }));
+    const usernameInput = screen.getByLabelText("Username");
+    await user.clear(usernameInput);
+    await user.type(usernameInput, "deckmaster");
+    await user.click(screen.getByRole("button", { name: "Save profile summary" }));
+
+    expect(await screen.findByRole("heading", { name: "deckmaster" })).toBeTruthy();
+    expect(select.value).toBe("America/Denver");
+    expect(screen.getByText("Saved: Mountain (America/Denver)")).toBeTruthy();
+    expect(screen.queryByText("Not saved yet")).toBeNull();
   });
 
   it("shows invite notifications from the profile sidebar and keeps selected read details open", async () => {

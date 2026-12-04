@@ -818,10 +818,22 @@ function TimezoneSettingsForm({
   timezone: string | null;
 }) {
   // "" is the browser's own zone, saved as null.
-  const [draftTimezone, setDraftTimezone] = useState(timezone ?? "");
+  const savedTimezone = timezone ?? "";
+  const [draftTimezone, setDraftTimezone] = useState(savedTimezone);
+  // The select follows the saved zone whenever the profile loads or saves a different one.
+  const [followedTimezone, setFollowedTimezone] = useState(savedTimezone);
+  if (followedTimezone !== savedTimezone) {
+    setFollowedTimezone(savedTimezone);
+    setDraftTimezone(savedTimezone);
+  }
   const [isSaving, setIsSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const savedOption = TIME_ZONE_OPTIONS.find((option) => option.value === savedTimezone);
+  // The server accepts any IANA name, so a zone saved in another browser may be missing from this list.
+  const isSavedOptionMissing = savedTimezone !== "" && !savedOption;
+  const isUnsaved = draftTimezone !== savedTimezone;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -849,12 +861,17 @@ function TimezoneSettingsForm({
         <div className="control">
           <div className="select">
             <select
+              aria-describedby="profile-timezone-saved"
               disabled={isSaving}
               id="profile-timezone"
-              onChange={(event) => setDraftTimezone(event.target.value)}
+              onChange={(event) => {
+                setDraftTimezone(event.target.value);
+                setMessage(null);
+              }}
               value={draftTimezone}
             >
-              <option value="">Use my browser's timezone</option>
+              <option value="">Use my browser's time zone ({browserTimezone})</option>
+              {isSavedOptionMissing ? <option value={savedTimezone}>{savedTimezone}</option> : null}
               {TIME_ZONE_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
@@ -863,10 +880,16 @@ function TimezoneSettingsForm({
             </select>
           </div>
         </div>
+        <p className="help" id="profile-timezone-saved">
+          {savedTimezone
+            ? `Saved: ${savedOption?.label ?? savedTimezone}`
+            : `Saved: your browser's time zone (${browserTimezone} right now)`}
+        </p>
+        {isUnsaved ? <p className="help is-warning">Not saved yet</p> : null}
       </div>
       {error ? <p className="help is-danger">{error}</p> : null}
       {message ? <p className="help is-success">{message}</p> : null}
-      <button className="button is-primary" disabled={isSaving} type="submit">
+      <button className="button is-primary" disabled={isSaving || !isUnsaved} type="submit">
         {isSaving ? "Saving timezone" : "Save timezone"}
       </button>
     </form>
