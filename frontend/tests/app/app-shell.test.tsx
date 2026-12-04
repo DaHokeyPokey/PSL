@@ -215,6 +215,34 @@ function renderProfileShell() {
   );
 }
 
+function playerBLoginResponse(): Response {
+  return jsonResponse({
+    user: {
+      id: "user-2",
+      email: "bee@example.test",
+      username: "beekeeper",
+      display_name: "Bee Keeper",
+      email_verified: true,
+      disabled: false,
+      roles: ["member"],
+      permissions: [],
+      titles: [],
+      timezone: null
+    }
+  });
+}
+
+// Player A logs out from the user menu and player B signs in without a reload.
+async function switchToPlayerB(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
+  await user.click(screen.getByRole("button", { name: "Open user menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
+  const form = await screen.findByRole("form", { name: "Log in" });
+  await user.type(within(form).getByLabelText("Username or email"), "beekeeper");
+  await user.type(within(form).getByLabelText("Password"), "correct horse battery");
+  await user.click(within(form).getByRole("button", { name: "Log in" }));
+  return screen.findByRole("button", { name: "Open user menu" });
+}
+
 function seasonTrendPoint(roundLabel: string, isPlayoff: boolean, matchWins: number) {
   return {
     round_label: roundLabel,
@@ -1527,20 +1555,7 @@ describe("AppShell", () => {
       }
       if (url === "/api/v1/auth/login" && method === "POST") {
         isPlayerBSignedIn = true;
-        return jsonResponse({
-          user: {
-            id: "user-2",
-            email: "bee@example.test",
-            username: "beekeeper",
-            display_name: "Bee Keeper",
-            email_verified: true,
-            disabled: false,
-            roles: ["member"],
-            permissions: [],
-            titles: [],
-            timezone: null
-          }
-        });
+        return playerBLoginResponse();
       }
       if (url === "/api/v1/profile/me" && method === "GET") {
         if (!isPlayerBSignedIn) {
@@ -1564,13 +1579,7 @@ describe("AppShell", () => {
         screen.getByRole("button", { name: "Open user menu" }).querySelector("img")?.getAttribute("src")
       ).toBe("/avatars/player-a.png");
     });
-    await user.click(screen.getByRole("button", { name: "Open user menu" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
-    const form = await screen.findByRole("form", { name: "Log in" });
-    await user.type(within(form).getByLabelText("Username or email"), "beekeeper");
-    await user.type(within(form).getByLabelText("Password"), "correct horse battery");
-    await user.click(within(form).getByRole("button", { name: "Log in" }));
-    const userMenuButton = await screen.findByRole("button", { name: "Open user menu" });
+    const userMenuButton = await switchToPlayerB(user);
 
     // Until B's profile answers, the button shows B's initials, never A's picture.
     await waitFor(() => expect(heldPlayerBProfiles.length).toBeGreaterThan(0));
@@ -1587,6 +1596,151 @@ describe("AppShell", () => {
     });
     expect(screen.queryByRole("menu")).toBeNull();
   });
+
+  it.each([
+    { save: "upload", method: "PUT", savedAvatarUrl: "/api/v1/profile/me/avatar?v=player-a-new" },
+    { save: "removal", method: "DELETE", savedAvatarUrl: null }
+  ])(
+    "drops player A's late picture $save once player B has signed in",
+    async ({ save, method, savedAvatarUrl }) => {
+      let isPlayerBSignedIn = false;
+      const heldPlayerASaves: Array<() => void> = [];
+      const heldPlayerBProfiles: Array<() => void> = [];
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const requestMethod = init?.method ?? "GET";
+        if (url === "/api/v1/auth/me" && requestMethod === "GET") {
+          return verifiedUserResponse();
+        }
+        if (url === "/api/v1/auth/logout" && requestMethod === "POST") {
+          return new Response(undefined, { status: 204 });
+        }
+        if (url === "/api/v1/auth/login" && requestMethod === "POST") {
+          isPlayerBSignedIn = true;
+          return playerBLoginResponse();
+        }
+        if (url === "/api/v1/profile/me" && requestMethod === "GET") {
+          if (!isPlayerBSignedIn) {
+            return profileResponse({ avatarUrl: "/api/v1/profile/me/avatar?v=player-a-old" });
+          }
+          return new Promise<Response>((resolve) => {
+            heldPlayerBProfiles.push(() =>
+              resolve(profileResponse({ avatarUrl: "/api/v1/profile/me/avatar?v=player-b" }))
+            );
+          });
+        }
+        if (url === "/api/v1/profile/me/avatar" && requestMethod === method) {
+          return new Promise<Response>((resolve) => {
+            heldPlayerASaves.push(() => resolve(profileResponse({ avatarUrl: savedAvatarUrl })));
+          });
+        }
+        // The pages' own requests do not matter here.
+        return jsonResponse({ error: { code: "not_found", message: "Not Found" } }, { status: 404 });
+      }) as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      // Player A starts a picture save that waits, then logs out; player B signs in.
+      renderProfileShell();
+      await user.click(await screen.findByRole("button", { name: "Edit profile summary" }));
+      await user.click(screen.getByRole("button", { name: "Edit Profile Picture" }));
+      if (save === "upload") {
+        await user.upload(
+          screen.getByLabelText("Profile picture upload"),
+          new File(["avatar"], "avatar.png", { type: "image/png" })
+        );
+        await user.click(screen.getByRole("button", { name: "Upload profile picture" }));
+      } else {
+        await user.click(screen.getByRole("button", { name: "Remove profile picture" }));
+      }
+      await waitFor(() => expect(heldPlayerASaves).toHaveLength(1));
+      const userMenuButton = await switchToPlayerB(user);
+      await waitFor(() => expect(heldPlayerBProfiles.length).toBeGreaterThan(0));
+
+      // A's save answers now: it must not bring back A's session or picture.
+      await act(async () => {
+        heldPlayerASaves[0]!();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(userMenuButton.textContent).toBe("BK");
+      expect(userMenuButton.querySelector("img")).toBeNull();
+      expect(document.querySelector('img[src*="player-a"]')).toBeNull();
+
+      await act(async () => {
+        heldPlayerBProfiles.forEach((release) => release());
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      await waitFor(() => {
+        expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe(
+          "/api/v1/profile/me/avatar?v=player-b"
+        );
+      });
+    }
+  );
+
+  it.each([
+    { save: "upload", savedAvatarUrl: "/api/v1/profile/me/avatar?v=saved" },
+    { save: "removal", savedAvatarUrl: null }
+  ])(
+    "keeps the picture a $save saved when an older menu profile load answers last",
+    async ({ save, savedAvatarUrl }) => {
+      let holdProfiles = false;
+      const heldProfiles: Array<() => void> = [];
+      const baseFetch = createProfileRouteFetch();
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (url === "/api/v1/profile/me" && method === "GET") {
+          const firstProfile = () => profileResponse({ avatarUrl: "/api/v1/profile/me/avatar?v=first" });
+          return holdProfiles
+            ? new Promise<Response>((resolve) => {
+                heldProfiles.push(() => resolve(firstProfile()));
+              })
+            : firstProfile();
+        }
+        if (url === "/api/v1/profile/me/avatar" && (method === "PUT" || method === "DELETE")) {
+          return profileResponse({ avatarUrl: savedAvatarUrl });
+        }
+        return baseFetch(input, init);
+      }) as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      renderProfileShell();
+      const userMenuButton = await screen.findByRole("button", { name: "Open user menu" });
+      await screen.findByRole("heading", { name: "planeswalker" });
+
+      // A menu open starts a profile load that waits until after the save.
+      holdProfiles = true;
+      await user.click(userMenuButton);
+      await waitFor(() => expect(heldProfiles).toHaveLength(1));
+      await user.click(userMenuButton);
+
+      await user.click(screen.getByRole("button", { name: "Edit profile summary" }));
+      await user.click(screen.getByRole("button", { name: "Edit Profile Picture" }));
+      if (save === "upload") {
+        await user.upload(
+          screen.getByLabelText("Profile picture upload"),
+          new File(["avatar"], "avatar.png", { type: "image/png" })
+        );
+        await user.click(screen.getByRole("button", { name: "Upload profile picture" }));
+      } else {
+        await user.click(screen.getByRole("button", { name: "Remove profile picture" }));
+      }
+      await waitFor(() => {
+        expect(userMenuButton.querySelector("img")?.getAttribute("src") ?? null).toBe(savedAvatarUrl);
+      });
+
+      await act(async () => {
+        heldProfiles[0]!();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(userMenuButton.querySelector("img")?.getAttribute("src") ?? null).toBe(savedAvatarUrl);
+      if (savedAvatarUrl === null) {
+        expect(userMenuButton.textContent).toBe("P");
+      }
+    }
+  );
 
   it("self-hosts the display fonts and uses one dark-first design foundation", () => {
     expect(appStyles).toContain("@font-face");

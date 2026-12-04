@@ -5,6 +5,7 @@ import {
   type FormEvent,
   type ReactNode,
   useEffect,
+  useRef,
   useState
 } from "react";
 import { useNavigate } from "react-router-dom";
@@ -133,8 +134,24 @@ export function ProfilePage() {
     };
   }, [session.status, sessionUserId]);
 
+  // The signed-in user this page is open for; null once it closes.
+  const liveUserIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    liveUserIdRef.current = sessionUserId;
+    return () => {
+      liveUserIdRef.current = null;
+    };
+  }, [sessionUserId]);
+
   if (session.status !== "authenticated") {
     return null;
+  }
+
+  // A save's handler keeps the user who started it (sessionUserId from that render). An answer that
+  // comes after they signed out, or after the page closed, is dropped: it must not bring back their
+  // session or picture.
+  function isSaveStillCurrent() {
+    return sessionUserId !== null && liveUserIdRef.current === sessionUserId;
   }
 
   function syncSessionUser(updatedProfile: ProfileDetail) {
@@ -312,6 +329,9 @@ export function ProfilePage() {
     setError(null);
     try {
       const updatedProfile = await updateProfile(payload);
+      if (!isSaveStillCurrent()) {
+        return;
+      }
       setProfile(updatedProfile);
       setDraftUsername(updatedProfile.username);
       setDraftTitleId(updatedProfile.selectedTitle?.id ?? "");
@@ -358,6 +378,9 @@ export function ProfilePage() {
     setError(null);
     try {
       const updatedProfile = await uploadProfileAvatar(profilePictureFile);
+      if (!isSaveStillCurrent()) {
+        return;
+      }
       setProfile(updatedProfile);
       setProfilePictureFile(null);
       setProfilePictureFileName("");
@@ -379,6 +402,9 @@ export function ProfilePage() {
     setError(null);
     try {
       const updatedProfile = await removeProfileAvatar();
+      if (!isSaveStillCurrent()) {
+        return;
+      }
       setProfile(updatedProfile);
       setProfilePictureFile(null);
       setProfilePictureFileName("");
@@ -550,6 +576,9 @@ export function ProfilePage() {
             >
               <TimezoneSettingsForm
                 onSaved={(updatedProfile) => {
+                  if (!isSaveStillCurrent()) {
+                    return;
+                  }
                   setProfile(updatedProfile);
                   syncSessionUser(updatedProfile);
                 }}
