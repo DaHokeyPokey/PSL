@@ -2,14 +2,14 @@ import { createContext, Suspense, useCallback, useEffect, useMemo, useRef, useSt
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { loadCurrentUser, logoutUser } from "../api/auth";
-import { loadProfile, type ProfileCurrentSeason } from "../api/profile";
+import { loadProfile, loadSignInProfile, type ProfileCurrentSeason } from "../api/profile";
 import type { SandboxStatus } from "../api/sandbox";
 import {
   type MagicSymbolClass,
   type MagicSymbolToneClass
 } from "../components/MagicSymbol";
 import type { AuthSessionState } from "../types/auth";
-import { AuthSessionContext } from "./AuthSessionContext";
+import { AuthSessionContext, type MenuProfile } from "./AuthSessionContext";
 import { setViewerTimeZone } from "./formatTime";
 import { useReloadOnNewBuild } from "./reloadOnNewBuild";
 import { buildKey } from "./reloadOnPreloadError";
@@ -28,10 +28,7 @@ export function AppShell() {
   const [session, setSessionState] = useState<AuthSessionState>({ status: "loading" });
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
-  const [menuProfile, setMenuProfile] = useState<{
-    avatarUrl: string | null;
-    currentSeason: ProfileCurrentSeason;
-  } | null>(null);
+  const [menuProfile, setMenuProfile] = useState<MenuProfile | null>(null);
   const [navbarTitleOverride, setNavbarTitleOverride] = useState<{
     pathname: string;
     title: string;
@@ -40,8 +37,8 @@ export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
-  // Bumped by each menu open and each change of signed-in user, so only the latest open's profile
-  // answer shows, and only to the user who opened it.
+  // Bumped by each menu profile load or sync and each change of signed-in user, so only the latest
+  // profile answer shows, and only to the user it was loaded for.
   const menuLoadRef = useRef(0);
   const menuUserIdRef = useRef<string | null>(null);
   const isHomePage = location.pathname === "/home";
@@ -67,6 +64,32 @@ export function AppShell() {
     setSession(nextSession);
     return nextSession;
   }, [setSession]);
+
+  const loadMenuProfile = useCallback(async (load: () => Promise<MenuProfile>) => {
+    const loadId = ++menuLoadRef.current;
+    try {
+      const profile = await load();
+      if (menuLoadRef.current === loadId) {
+        setMenuProfile({ avatarUrl: profile.avatarUrl, currentSeason: profile.currentSeason });
+      }
+    } catch {
+      // Keep the last loaded profile; a failed first load leaves the menu without one.
+    }
+  }, []);
+
+  // A profile the Profile page just saved is newer than any menu load still in flight.
+  const syncMenuProfile = useCallback((profile: MenuProfile) => {
+    menuLoadRef.current += 1;
+    setMenuProfile({ avatarUrl: profile.avatarUrl, currentSeason: profile.currentSeason });
+  }, []);
+
+  // Each signed-in period loads the menu profile once, so the button shows the picture at once.
+  const authenticatedUserId = session.status === "authenticated" ? session.user.id : null;
+  useEffect(() => {
+    if (authenticatedUserId) {
+      void loadMenuProfile(loadSignInProfile);
+    }
+  }, [authenticatedUserId, loadMenuProfile]);
 
   useEffect(() => {
     let isMounted = true;
@@ -156,8 +179,8 @@ export function AppShell() {
   }, [isUserMenuOpen]);
 
   const authContext = useMemo(
-    () => ({ refreshSession, session, setSession }),
-    [refreshSession, session, setSession]
+    () => ({ refreshSession, session, setSession, syncMenuProfile }),
+    [refreshSession, session, setSession, syncMenuProfile]
   );
   const showNavbar = session.status === "authenticated" || session.status === "unverified";
   const navbarPage = getNavbarPageConfig(location.pathname);
@@ -200,18 +223,7 @@ export function AppShell() {
 
     // Every open loads the profile again, so a season joined or a picture changed since shows.
     if (isOpening && session.status === "authenticated") {
-      const load = ++menuLoadRef.current;
-      try {
-        const profile = await loadProfile();
-        if (menuLoadRef.current === load) {
-          setMenuProfile({
-            avatarUrl: profile.avatarUrl,
-            currentSeason: profile.currentSeason
-          });
-        }
-      } catch {
-        // Keep the last loaded profile; a failed first load leaves the menu without one.
-      }
+      await loadMenuProfile(loadProfile);
     }
   }
 

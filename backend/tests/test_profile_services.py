@@ -1154,6 +1154,61 @@ def test_upload_avatar_reencodes_png_before_persistence(
     assert stored_data.startswith(b"\x89PNG\r\n\x1a\n")
 
 
+def test_avatar_url_carries_the_stored_files_random_part_as_its_version() -> None:
+    user_id = uuid.uuid4()
+
+    url = avatars.avatar_url(f"{user_id}-0f1e2d3c4b5a69788796a5b4c3d2e1f0.png")
+
+    assert url == "/api/v1/profile/me/avatar?v=0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+    assert avatars.avatar_url(None) is None
+
+
+def test_each_avatar_upload_gets_a_new_avatar_url_version(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    user = make_user()
+    db = FakeSession()
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        del args, kwargs
+        return user
+
+    async def fake_write_audit_event(*args: object, **kwargs: object) -> None:
+        del args, kwargs
+
+    async def fake_build_profile_view(
+        *args: object,
+        **kwargs: object,
+    ) -> profile_services.ProfileView:
+        del args, kwargs
+        return make_profile_view(user)
+
+    settings = Settings(profile_avatar_storage_dir=tmp_path)
+    monkeypatch.setattr(profile_services, "_load_user", fake_load_user)
+    monkeypatch.setattr(profile_services, "write_audit_event", fake_write_audit_event)
+    monkeypatch.setattr(profile_services, "_build_profile_view", fake_build_profile_view)
+
+    urls: list[str | None] = []
+    for _ in range(2):
+        asyncio.run(
+            profile_services.upload_avatar(
+                cast(profile_services.ProfileDbSession, db),
+                user_id=user.id,
+                settings=settings,
+                data=make_png(96, 96),
+                declared_content_type="image/png",
+            )
+        )
+        urls.append(avatars.avatar_url(user.avatar_path))
+
+    assert urls[0] != urls[1]
+    for url in urls:
+        assert url is not None
+        assert url.startswith("/api/v1/profile/me/avatar?v=")
+        assert str(user.id) not in url
+
+
 def test_upload_avatar_removes_new_file_when_audit_fails(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

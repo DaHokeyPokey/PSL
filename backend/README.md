@@ -110,7 +110,7 @@ Current-user routes under `/api/v1/profile`:
 - `PATCH /api/v1/profile/me` - updates the current user's username and/or selected title.
 - `PUT /api/v1/profile/me/avatar` - uploads the current user's custom avatar as image bytes with `image/png`, `image/jpeg`, or `image/webp` content type; accepted images are decoded and deterministically re-encoded server-side with display metadata stripped, EXIF orientation applied, and animation rejected.
 - `DELETE /api/v1/profile/me/avatar` - removes the current user's custom avatar and falls back to the default frontend avatar treatment.
-- `GET /api/v1/profile/me/avatar` - returns the current user's stored avatar image with authenticated access.
+- `GET /api/v1/profile/me/avatar` - returns the current user's stored avatar image with authenticated access. The profile's `avatar_url` adds a `v` version (the stored file name's random part, new on each upload) so a replaced picture loads fresh; the route ignores it.
 
 The 5 MB avatar limit applies to uploaded request bytes before normalization; server-generated output remains bounded by the existing pixel-dimension and decoder protections.
 

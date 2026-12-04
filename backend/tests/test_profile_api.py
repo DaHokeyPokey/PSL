@@ -160,6 +160,7 @@ def test_get_profile_returns_current_user_profile(monkeypatch: pytest.MonkeyPatc
     assert response.status_code == 200
     assert response.json()["profile"]["username"] == "PlayerOne"
     assert response.json()["profile"]["current_season"]["state"] == "none"
+    assert response.json()["profile"]["avatar_url"] is None
 
 
 def test_get_profile_passes_admin_roles_to_profile_service(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -414,7 +415,13 @@ def test_upload_avatar_rejects_declared_body_over_limit_before_service(
 
 
 
-def test_get_avatar_returns_image_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+# The version query only makes a new picture's URL new; the route ignores it.
+@pytest.mark.parametrize(
+    "url", ["/api/v1/profile/me/avatar", "/api/v1/profile/me/avatar?v=0f1e2d3c4b5a6978"]
+)
+def test_get_avatar_returns_image_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, url: str
+) -> None:
     fake_db = FakeDb()
     user = make_user()
     avatar_path = tmp_path / "avatar.png"
@@ -431,7 +438,7 @@ def test_get_avatar_returns_image_file(monkeypatch: pytest.MonkeyPatch, tmp_path
     app.dependency_overrides[require_verified_user] = lambda: make_context(user)
     client = TestClient(app)
 
-    response = client.get("/api/v1/profile/me/avatar")
+    response = client.get(url)
 
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/png"
