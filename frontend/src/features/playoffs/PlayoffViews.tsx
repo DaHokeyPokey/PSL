@@ -524,7 +524,7 @@ export function RegularSeasonSnapshotPage() {
                 <article className="psl-commissioner-alert" key={match.id}>
                   <div>
                     <strong>{match.roundLabel ?? `Round ${match.roundNumber ?? "-"}`}</strong>
-                    <p>{snapshotMatchSummary(match)}</p>
+                    <p>{snapshotMatchSummary(match, snapshot.participants)}</p>
                   </div>
                 </article>
               ))}
@@ -985,18 +985,28 @@ function participantName(userId: string, participants: SeasonParticipant[]): str
   return slotPlayerName(participant?.user);
 }
 
-function snapshotMatchSummary(match: RegularSeasonSnapshot["matches"][number]): string {
+function snapshotMatchSummary(
+  match: RegularSeasonSnapshot["matches"][number],
+  participants: RegularSeasonSnapshot["participants"]
+): string {
+  // A player missing from the snapshot's participants keeps the stored username (#496).
+  const nameOf = (userId: string | null, username: string | null, fallback: string) => {
+    const participant = participants.find((candidate) => candidate.id === userId);
+    return participant ? playerName(participant) : (username ?? fallback);
+  };
   if (match.isBye) {
-    return `${match.byeUsername ?? "A player"} had a bye.`;
+    return `${nameOf(match.byeUserId, match.byeUsername, "A player")} had a bye.`;
   }
-  const playerOne = match.playerOneUsername ?? "TBD";
-  const playerTwo = match.playerTwoUsername ?? "TBD";
+  const playerOne = nameOf(match.playerOneUserId, match.playerOneUsername, "TBD");
+  const playerTwo = nameOf(match.playerTwoUserId, match.playerTwoUsername, "TBD");
   const games =
     match.playerOneGameWins !== null && match.playerTwoGameWins !== null
       ? ` ${match.playerOneGameWins}-${match.playerTwoGameWins}`
       : "";
   if (match.winnerUsername) {
-    return `${match.winnerUsername} defeated ${match.winnerUsername === playerOne ? playerTwo : playerOne}${games}.`;
+    // The loser is picked by user id: two players can share a display name.
+    const loser = match.winnerUserId === match.playerOneUserId ? playerTwo : playerOne;
+    return `${nameOf(match.winnerUserId, match.winnerUsername, "TBD")} defeated ${loser}${games}.`;
   }
   return `${playerOne} vs ${playerTwo} remained ${formatLifecyclePhase(match.status)}.`;
 }

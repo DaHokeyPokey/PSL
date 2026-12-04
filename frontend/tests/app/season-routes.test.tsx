@@ -2023,6 +2023,73 @@ describe("season routes", () => {
     expect(screen.getByText("draft-fan had a bye.")).toBeTruthy();
   });
 
+  it("names frozen match players by display name, looked up by user id in the snapshot's participants", async () => {
+    const snapshot = regularSeasonSnapshotEnvelope() as {
+      regular_season_snapshot: { matches: Array<Record<string, unknown>>; participants: unknown[] };
+    };
+    const [won] = snapshot.regular_season_snapshot.matches;
+    const unplayed = {
+      ...won,
+      status: "scheduled",
+      result_status: null,
+      winner_user_id: null,
+      winner_username: null,
+      player_one_game_wins: null,
+      player_two_game_wins: null,
+      resolution_source: null
+    };
+    snapshot.regular_season_snapshot.participants = [
+      { user_id: "user-1", username: "commish", display_name: "Commissioner" },
+      { user_id: "user-2", username: "member", display_name: null },
+      { user_id: "user-3", username: "draft-fan", display_name: "Draft Fan" },
+      { user_id: "user-4", username: "twin-a", display_name: "Twin" },
+      { user_id: "user-5", username: "twin-b", display_name: "Twin" }
+    ];
+    snapshot.regular_season_snapshot.matches.push(
+      { ...unplayed, id: "match-pending", player_two_user_id: "user-3", player_two_username: "draft-fan" },
+      {
+        ...unplayed,
+        id: "match-bye",
+        is_bye: true,
+        player_one_user_id: null,
+        player_one_username: null,
+        player_two_user_id: null,
+        player_two_username: null,
+        bye_user_id: "user-3",
+        bye_username: "draft-fan"
+      },
+      // Player two wins, and both players share a display name.
+      {
+        ...won,
+        id: "match-twins",
+        player_one_user_id: "user-4",
+        player_one_username: "twin-a",
+        player_two_user_id: "user-5",
+        player_two_username: "twin-b",
+        winner_user_id: "user-5",
+        winner_username: "twin-b",
+        player_one_game_wins: 0,
+        player_two_game_wins: 2
+      },
+      // A player missing from participants keeps the stored username.
+      { ...unplayed, id: "match-missing", player_two_user_id: "user-6", player_two_username: "former-member" }
+    );
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "active")))
+      .mockResolvedValueOnce(jsonResponse(snapshot));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/playoffs/bracket-1/regular-season");
+
+    expect(await screen.findByText("Commissioner defeated member 2-1.")).toBeTruthy();
+    expect(screen.getByText("Commissioner vs Draft Fan remained Scheduled.")).toBeTruthy();
+    expect(screen.getByText("Draft Fan had a bye.")).toBeTruthy();
+    expect(screen.getByText("Twin defeated Twin 0-2.")).toBeTruthy();
+    expect(screen.getByText("Commissioner vs former-member remained Scheduled.")).toBeTruthy();
+  });
+
   it("shows accepted members upcoming season information with draft schedule and no shuffle", async () => {
     const fetchMock = vi
       .fn()
