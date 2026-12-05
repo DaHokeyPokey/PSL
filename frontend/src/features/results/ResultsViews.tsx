@@ -40,7 +40,7 @@ import { useAuthSession } from "../../app/AuthSessionContext";
 import { formatMatchTime } from "../../app/formatTime";
 import { playerName } from "../../app/playerName";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
-import { ToastNotification } from "../../components/ToastNotification";
+import { CANNOT_UNDO, useConfirmAction, type ConfirmActionRequest } from "../../components/useConfirmAction";
 import { hasPermission } from "../../auth/permissions";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { SubmittedDeckModal } from "./SubmittedDeckModal";
@@ -72,7 +72,7 @@ export function MatchResultPanel({
   const session = useAuthSession();
   const [result, setResult] = useState<MatchResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+  const { confirmAction, confirmElements } = useConfirmAction();
   const [isLoading, setIsLoading] = useState(!match.isBye);
   const [isMutating, setIsMutating] = useState(false);
   const [seasonDecks, setSeasonDecks] = useState<SeasonDeckSummary[]>([]);
@@ -139,28 +139,54 @@ export function MatchResultPanel({
 
   const canManageResults = allowManagerControls && canManageSeasonResults(session, season);
 
-  async function mutateResult(action: () => Promise<MatchResult>, message: string) {
-    setError(null);
-    setSuccess(null);
-    setIsMutating(true);
-    try {
-      setResult(await action());
-      setSuccess(message);
-    } catch (caught) {
-      const reloadMessage = caught instanceof ApiClientError ? RELOAD_MESSAGES[caught.code ?? ""] : undefined;
-      if (reloadMessage === undefined) {
-        setError(safeSeasonError(caught, "We could not update this result."));
-        return;
-      }
-      setError(reloadMessage);
-      try {
-        setResult(await loadOptionalMatchResult(season.id, match.id));
-      } catch (reloadError) {
-        setError(safeSeasonError(reloadError, "We could not load this match result."));
-      }
-    } finally {
-      setIsMutating(false);
-    }
+  // Every result action confirms first and says when it worked (#361); a refused one keeps the step open
+  // with the reason, and a stale one closes it and reloads as before.
+  function mutateResult(step: Omit<ConfirmActionRequest, "run" | "success">, action: () => Promise<MatchResult>, message: string) {
+    confirmAction({
+      ...step,
+      run: async () => {
+        setError(null);
+        setIsMutating(true);
+        try {
+          setResult(await action());
+        } catch (caught) {
+          const reloadMessage = caught instanceof ApiClientError ? RELOAD_MESSAGES[caught.code ?? ""] : undefined;
+          if (reloadMessage === undefined) {
+            throw new Error(safeSeasonError(caught, "We could not update this result."));
+          }
+          setError(reloadMessage);
+          try {
+            setResult(await loadOptionalMatchResult(season.id, match.id));
+          } catch (reloadError) {
+            setError(safeSeasonError(reloadError, "We could not load this match result."));
+          }
+          return null;
+        } finally {
+          setIsMutating(false);
+        }
+      },
+      success: message
+    });
+  }
+
+  function wonLine(winnerUserId: string | undefined, playerOneGameWins = 0, playerTwoGameWins = 0): string {
+    const score = `${Math.max(playerOneGameWins, playerTwoGameWins)}-${Math.min(playerOneGameWins, playerTwoGameWins)}`;
+    return `${winnerUserId ? playerNameById(match, winnerUserId) : "Nobody"} won ${score}`;
+  }
+
+  function resolveStep(payload: ResolveMatchResultPayload) {
+    const submission = result?.submissions.find((candidate) => candidate.id === payload.submissionId);
+    return submission
+      ? {
+          confirmLabel: "Resolve result",
+          message: `Resolve this match with ${submissionOwnerName(match, submission)}'s submission?`,
+          title: "Resolve result"
+        }
+      : {
+          confirmLabel: "Save corrected result",
+          message: `Save the corrected result: ${wonLine(payload.winnerUserId, payload.playerOneGameWins, payload.playerTwoGameWins)}?`,
+          title: "Save corrected result"
+        };
   }
 
   // Deck used sits above the result and lists the decks from this same result, so it is loaded once (#490).
@@ -196,11 +222,7 @@ export function MatchResultPanel({
           <ResultStatusTag result={result} />
         </div>
 
-        {success ? (
-          <ToastNotification onDismiss={() => setSuccess(null)} tone="success">
-            {success}
-          </ToastNotification>
-        ) : null}
+        {confirmElements}
         {error ? <div className="notification is-warning is-light">{error}</div> : null}
 
         {!isLoading ? (
@@ -211,40 +233,95 @@ export function MatchResultPanel({
             isResultEntryLocked={isResultEntryLocked}
             match={match}
             onCancel={() =>
-              mutateResult(() => cancelMatch(season.id, match.id), "Match cancelled.")
+              mutateResult(
+                {
+                  confirmLabel: "Cancel match",
+                  danger: true,
+                  message: `Cancel this match with no points awarded? ${CANNOT_UNDO}`,
+                  title: "Cancel match"
+                },
+                () => cancelMatch(season.id, match.id),
+                "Match cancelled."
+              )
             }
             onForfeit={(winnerUserId) =>
               mutateResult(
+                {
+                  confirmLabel: "Record forfeit",
+                  danger: true,
+                  message: `Record a forfeit win for ${playerNameById(match, winnerUserId)}? ${CANNOT_UNDO}`,
+                  title: "Record forfeit"
+                },
                 () => forfeitMatch(season.id, match.id, { winnerUserId }),
                 "Forfeit recorded."
               )
             }
             onReset={() =>
-              mutateResult(() => resetMatchResult(season.id, match.id), "Result reset.")
+              mutateResult(
+                {
+                  confirmLabel: "Reset result",
+                  danger: true,
+                  message: `Reset this match's result and clear its entries? ${CANNOT_UNDO}`,
+                  title: "Reset result"
+                },
+                () => resetMatchResult(season.id, match.id),
+                "Result reset."
+              )
             }
             onResolve={(payload) =>
-              mutateResult(
-                () => resolveMatchResult(season.id, match.id, payload),
-                "Result resolved."
-              )
+              mutateResult(resolveStep(payload), () => resolveMatchResult(season.id, match.id, payload), "Result resolved.")
             }
             onSubmit={(payload) =>
               mutateResult(
+                {
+                  confirmLabel: "Submit result",
+                  message: `Submit this result: ${wonLine(payload.winnerUserId, payload.playerOneGameWins, payload.playerTwoGameWins)}?`,
+                  title: "Submit result"
+                },
                 () => submitMatchResult(season.id, match.id, payload),
                 "Result submitted."
               )
             }
             onEdit={(payload) =>
-              mutateResult(() => editMatchResult(season.id, match.id, payload), "Result updated.")
+              mutateResult(
+                {
+                  confirmLabel: "Save changes",
+                  message: `Save your changed result: ${wonLine(payload.winnerUserId, payload.playerOneGameWins, payload.playerTwoGameWins)}?`,
+                  title: "Save changes"
+                },
+                () => editMatchResult(season.id, match.id, payload),
+                "Result updated."
+              )
             }
             onWithdraw={() =>
-              mutateResult(() => withdrawMatchResult(season.id, match.id), "Result withdrawn.")
+              mutateResult(
+                {
+                  confirmLabel: "Withdraw result",
+                  danger: true,
+                  message: "Withdraw your result? You can enter it again.",
+                  title: "Withdraw result"
+                },
+                () => withdrawMatchResult(season.id, match.id),
+                "Result withdrawn."
+              )
             }
             onConfirm={(payload) =>
-              mutateResult(() => confirmMatchResult(season.id, match.id, payload), "Result confirmed.")
+              mutateResult(
+                { confirmLabel: "Confirm result", message: "Confirm this result? It becomes final.", title: "Confirm result" },
+                () => confirmMatchResult(season.id, match.id, payload),
+                "Result confirmed."
+              )
             }
             onDispute={(payload) =>
-              mutateResult(() => disputeMatchResult(season.id, match.id, payload), "Dispute submitted.")
+              mutateResult(
+                {
+                  confirmLabel: "Submit dispute",
+                  message: "Dispute this result? A commissioner resolves it.",
+                  title: "Submit dispute"
+                },
+                () => disputeMatchResult(season.id, match.id, payload),
+                "Dispute submitted."
+              )
             }
             result={result}
             seasonDecks={seasonDecks}

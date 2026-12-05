@@ -7,6 +7,7 @@ import type {
 } from "react";
 
 import { ApiClientError } from "../../api/client";
+import type { ConfirmActionRequest } from "../../components/useConfirmAction";
 import { loadProfileVault, saveProfileVault, type ProfileVaultDetail } from "../../api/profile";
 import {
   addCardsToOwnedVault,
@@ -20,6 +21,7 @@ import {
   vaultCardSelectionLimit
 } from "./VaultCardPresentation";
 import {
+  countedCardChanges,
   normalizeSelectedCardQuantity,
   profileVaultSaveItems,
   removeQuantityKeys,
@@ -39,6 +41,12 @@ type StateSetter<T> = Dispatch<SetStateAction<T>>;
 
 const STALE_VAULT_NOTICE =
   "Your Vault changed since this page loaded it. It has been reloaded; please make your change again.";
+
+function deckStackKeys(selectionIds: string[]): string[] {
+  return selectionIds
+    .map((selectionId) => selectionId.match(/^deck:[^:]+:(.+)$/)?.[1] ?? null)
+    .filter((stackKey): stackKey is string => stackKey !== null);
+}
 
 // Names the running seasons whose pools keep the copies Delete could not remove.
 function heldCopiesNotice(deletedCards: OwnedVaultCard[]): string | null {
@@ -109,7 +117,7 @@ export interface VaultCardInteractionModel {
   setVaultNotice: StateSetter<string | null>;
   setIsSavingProfileVault: StateSetter<boolean>;
   setVaultPage: StateSetter<number>;
-  setIsDeleteSelectedDeckCardsDialogOpen: StateSetter<boolean>;
+  confirmAction: (request: ConfirmActionRequest) => void;
   setPaneModule: (pane: VaultPane, nextModule: VaultModule | null) => void;
   paneModule: (pane: VaultPane) => VaultModule | null;
   setActiveDeckDropTargetId: StateSetter<string | null>;
@@ -117,7 +125,7 @@ export interface VaultCardInteractionModel {
 }
 
 export function createVaultCardInteractions(model: VaultCardInteractionModel) {
-  const { activeDeck, activeDeckDropTargetId, activeVaultDropTargetPane, isSeasonWorkspace, ownedCards, paginatedSearchCards, searchSelectedCardIds, searchSelectedCardQuantities, setSearchSelectedCardIds, setSearchSelectedCardQuantities, vaultSelectedCardIds, vaultSelectedCardQuantities, setVaultSelectedCardIds, setVaultSelectedCardQuantities, deckSelectedCardIds, setDeckSelectedCardIds, setDeckDragSelectionIds, sourceDragSelectionIds, setSourceDragSelectionIds, setSourceDragModule, setActiveDeckDropTargetId, setActiveVaultDropTargetPane, sourceDragSelectionIdsRef, sourceDragModuleRef, sourceDropHandledRef, sourceDragFinishedRef, sourcePointerDragStartRef, deckDragSelectionIdsRef, deckDragFinishedRef, deckPointerDragStartRef, sourceDropModule, sourceDropTargetIsAvailable, vaultDropTargetIsAvailable, visibleSearchSelectionIds, visibleVaultSelectionIds, visibleDeckSelectionIds, currentVaultFilters, submittedVaultFilters, setSubmittedVaultFilters, setOwnedCards, setSavedOwnedCards, savedVaultVersion, setSavedVaultVersion, setIsWorkspaceVaultLoaded, setProfileVaultError, setVaultNotice, setIsSavingProfileVault, setVaultPage, setIsDeleteSelectedDeckCardsDialogOpen, setDecks, addCardsToDeck, setPaneModule, paneModule } = model;
+  const { activeDeck, activeDeckDropTargetId, activeVaultDropTargetPane, isSeasonWorkspace, ownedCards, paginatedSearchCards, searchSelectedCardIds, searchSelectedCardQuantities, setSearchSelectedCardIds, setSearchSelectedCardQuantities, vaultSelectedCardIds, vaultSelectedCardQuantities, setVaultSelectedCardIds, setVaultSelectedCardQuantities, deckSelectedCardIds, setDeckSelectedCardIds, setDeckDragSelectionIds, sourceDragSelectionIds, setSourceDragSelectionIds, setSourceDragModule, setActiveDeckDropTargetId, setActiveVaultDropTargetPane, sourceDragSelectionIdsRef, sourceDragModuleRef, sourceDropHandledRef, sourceDragFinishedRef, sourcePointerDragStartRef, deckDragSelectionIdsRef, deckDragFinishedRef, deckPointerDragStartRef, sourceDropModule, sourceDropTargetIsAvailable, vaultDropTargetIsAvailable, visibleSearchSelectionIds, visibleVaultSelectionIds, visibleDeckSelectionIds, currentVaultFilters, submittedVaultFilters, setSubmittedVaultFilters, setOwnedCards, setSavedOwnedCards, savedVaultVersion, setSavedVaultVersion, setIsWorkspaceVaultLoaded, setProfileVaultError, setVaultNotice, setIsSavingProfileVault, setVaultPage, confirmAction, setDecks, addCardsToDeck, setPaneModule, paneModule } = model;
 
 function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     setSearchSelectedCardIds((currentSelectionIds) =>
@@ -212,10 +220,6 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     );
   }
 
-  function deleteVaultCard(ownershipId: string) {
-    deleteVaultCards([ownershipId]);
-  }
-
   function subtractVaultSourceCards(selectionIds: string[]) {
     // The Season Pool is read-only: a drag from it that misses a season deck changes nothing.
     if (isSeasonWorkspace) {
@@ -261,12 +265,6 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     setVaultPage(1);
   }
 
-  function deleteSelectedVaultCards() {
-    deleteVaultCards(
-      vaultSelectedCardIds.map((selectionId) => selectionId.replace(/^vault:/, ""))
-    );
-  }
-
   // With sent (the cards a save sent), cards changed while it ran stay as unsaved changes.
   function takeSavedVault(vault: ProfileVaultDetail, sent?: OwnedVaultCard[]) {
     const nextOwnedCards = vault.items.map(ownedVaultCardFromProfileVaultEntry);
@@ -280,7 +278,8 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     setSubmittedVaultFilters({ ...submittedVaultFilters });
   }
 
-  async function handleSaveVault() {
+  // Throws the error for the Save Vault confirm step to show; null when the Vault was stale and reloaded (#361).
+  async function handleSaveVault(): Promise<null | void> {
     const sentOwnedCards = ownedCards;
     setIsSavingProfileVault(true);
     setProfileVaultError(null);
@@ -291,8 +290,7 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
       );
     } catch (caught) {
       if (!(caught instanceof ApiClientError && caught.code === "profile_vault_stale")) {
-        setProfileVaultError(safeVaultPersistenceError(caught, "We could not save your Vault."));
-        return;
+        throw new Error(safeVaultPersistenceError(caught, "We could not save your Vault."));
       }
       // The Vault changed since this page loaded it (a season ended, intake, another tab's
       // save); the server refused the whole save, so start over from what it holds now.
@@ -302,6 +300,7 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
       } catch (reloadCaught) {
         setProfileVaultError(safeVaultPersistenceError(reloadCaught, "We could not load your Vault."));
       }
+      return null;
     } finally {
       setIsSavingProfileVault(false);
     }
@@ -328,9 +327,7 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
       return;
     }
 
-    const stackKeys = selectionIds
-      .map((selectionId) => selectionId.match(/^deck:[^:]+:(.+)$/)?.[1] ?? null)
-      .filter((stackKey): stackKey is string => stackKey !== null);
+    const stackKeys = deckStackKeys(selectionIds);
     if (stackKeys.length === 0) {
       return;
     }
@@ -355,11 +352,7 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
       return;
     }
 
-    const selectedStackKeys = new Set(
-      deckSelectedCardIds
-        .map((selectionId) => selectionId.match(/^deck:[^:]+:(.+)$/)?.[1] ?? null)
-        .filter((stackKey): stackKey is string => stackKey !== null)
-    );
+    const selectedStackKeys = new Set(deckStackKeys(deckSelectedCardIds));
 
     if (selectedStackKeys.size === 0) {
       return;
@@ -378,7 +371,131 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
       )
     );
     setDeckSelectedCardIds([]);
-    setIsDeleteSelectedDeckCardsDialogOpen(false);
+  }
+
+  // The confirm steps for draft removals (#361): nothing changes until confirmed, the message counts
+  // only the copies removed, and nothing is sent until the matching Save.
+  function vaultRemovedMessage(copies: number): string | null {
+    return copies > 0 ? `${countedCardChanges([[copies, "removed"]])} Save Vault to keep this.` : null;
+  }
+
+  function deckRemovedMessage(copies: number): string {
+    return `${countedCardChanges([[copies, `removed from ${activeDeck?.name ?? "this deck"}`]])} Save Deck to keep this.`;
+  }
+
+  function cardsLabel(copies: number): string {
+    return copies === 1 ? "1 card" : `${copies} cards`;
+  }
+
+  function confirmDeleteVaultCards(ownershipIds: string[]) {
+    const ownershipIdSet = new Set(ownershipIds);
+    const cards = ownedCards.filter((ownedCard) => ownershipIdSet.has(ownedCard.ownershipId));
+    if (cards.length === 0) {
+      return;
+    }
+    const removed = vaultRemovedMessage(cards.reduce((total, ownedCard) => total + ownedCard.personalQuantity, 0));
+    const single = cards.length === 1 ? cards[0] : null;
+    confirmAction({
+      confirmLabel: single ? "Delete card" : `Delete ${cards.length} cards`,
+      danger: true,
+      message: single ? `Remove ${single.name} from your Vault?` : `Delete ${cards.length} selected cards from your Vault?`,
+      run: () => {
+        deleteVaultCards(ownershipIds);
+        return removed;
+      },
+      title: single ? "Delete card" : "Delete cards"
+    });
+  }
+
+  function confirmDeleteVaultCard(ownershipId: string) {
+    confirmDeleteVaultCards([ownershipId]);
+  }
+
+  function confirmDeleteSelectedVaultCards() {
+    confirmDeleteVaultCards(vaultSelectedCardIds.map((selectionId) => selectionId.replace(/^vault:/, "")));
+  }
+
+  function confirmSubtractVaultSourceCards(selectionIds: string[]) {
+    const copies = isSeasonWorkspace
+      ? 0
+      : selectionIds.reduce((total, selectionId) => {
+          const ownedCard = ownedCards.find((card) => card.ownershipId === selectionId.replace(/^vault:/, ""));
+          return total + Math.min(ownedCard?.personalQuantity ?? 0, selectedSourceCardQuantity("Vault", selectionId));
+        }, 0);
+    if (copies === 0) {
+      subtractVaultSourceCards(selectionIds);
+      return;
+    }
+    confirmAction({
+      confirmLabel: copies === 1 ? "Remove card" : `Remove ${copies} cards`,
+      danger: true,
+      message: `Remove ${cardsLabel(copies)} from your Vault?`,
+      run: () => {
+        subtractVaultSourceCards(selectionIds);
+        return vaultRemovedMessage(copies);
+      },
+      title: "Remove cards"
+    });
+  }
+
+  function confirmDeleteDeckCardStack(deckId: string, stackKey: string, selectionId: string) {
+    const stackCards =
+      activeDeck?.deckId === deckId
+        ? activeDeck.cards.filter((deckCard) => deckCardStackKey(deckCard.card) === stackKey)
+        : [];
+    if (stackCards.length === 0) {
+      deleteDeckCardStack(deckId, stackKey, selectionId);
+      return;
+    }
+    confirmAction({
+      confirmLabel: "Delete card",
+      danger: true,
+      message: `Remove ${stackCards[0].card.name} from ${activeDeck?.name}?`,
+      run: () => {
+        deleteDeckCardStack(deckId, stackKey, selectionId);
+        return deckRemovedMessage(stackCards.length);
+      },
+      title: "Delete card"
+    });
+  }
+
+  function confirmSubtractDeckCardStacks(selectionIds: string[]) {
+    const copies = activeDeck
+      ? activeDeck.cards.length - removeOneDeckCardPerStack(activeDeck.cards, deckStackKeys(selectionIds)).length
+      : 0;
+    if (copies === 0) {
+      return;
+    }
+    confirmAction({
+      confirmLabel: copies === 1 ? "Remove card" : `Remove ${copies} cards`,
+      danger: true,
+      message: `Remove ${cardsLabel(copies)} from ${activeDeck?.name}?`,
+      run: () => {
+        subtractDeckCardStacks(selectionIds);
+        return deckRemovedMessage(copies);
+      },
+      title: "Remove cards"
+    });
+  }
+
+  function confirmDeleteSelectedDeckCardStacks() {
+    const selectedStackKeys = new Set(deckStackKeys(deckSelectedCardIds));
+    const copies = activeDeck
+      ? activeDeck.cards.filter((deckCard) => selectedStackKeys.has(deckCardStackKey(deckCard.card))).length
+      : 0;
+    if (copies === 0) {
+      return;
+    }
+    confirmAction({
+      confirmLabel: copies === 1 ? "Delete card" : `Delete ${copies} cards`,
+      danger: true,
+      message: `Delete ${copies === 1 ? "1 selected card" : `${copies} selected cards`} from ${activeDeck?.name}?`,
+      run: () => {
+        deleteSelectedDeckCardStacks();
+        return deckRemovedMessage(copies);
+      },
+      title: "Delete selected deck cards"
+    });
   }
 
   function selectAllVisibleSearchCards() {
@@ -511,7 +628,7 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     const selectionIds = currentSourceSelectionIds(dragModule);
     const effectiveSelectionIds = selectionIds.length > 0 ? selectionIds : fallbackSelectionIds;
     if (dragModule === "Vault") {
-      subtractVaultSourceCards(effectiveSelectionIds);
+      confirmSubtractVaultSourceCards(effectiveSelectionIds);
     }
     clearSourceDragState();
   }
@@ -577,7 +694,7 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
 
     deckDragFinishedRef.current = true;
     const selectionIds = deckDragSelectionIdsRef.current.length > 0 ? deckDragSelectionIdsRef.current : fallbackSelectionIds;
-    subtractDeckCardStacks(selectionIds);
+    confirmSubtractDeckCardStacks(selectionIds);
     clearDeckDragState();
   }
 
@@ -591,7 +708,7 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
       const movement = Math.hypot(clientX - sourceDragStart.x, clientY - sourceDragStart.y);
       if (movement >= 16 && sourceDragStart.module === "Vault" && !sourceDragFinishedRef.current) {
         sourceDragFinishedRef.current = true;
-        subtractVaultSourceCards(sourceDragStart.ids);
+        confirmSubtractVaultSourceCards(sourceDragStart.ids);
       }
       clearSourceDragState();
     }
@@ -601,7 +718,7 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
       const movement = Math.hypot(clientX - deckDragStart.x, clientY - deckDragStart.y);
       if (movement >= 16 && !deckDragFinishedRef.current) {
         deckDragFinishedRef.current = true;
-        subtractDeckCardStacks(deckDragStart.ids);
+        confirmSubtractDeckCardStacks(deckDragStart.ids);
       }
       clearDeckDragState();
     }
@@ -798,5 +915,5 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
       .filter(Boolean)
       .join(" ");
   }
-  return { toggleSearchCardSelection, toggleVaultCardSelection, toggleDeckCardSelection, selectedSourceCardQuantity, adjustSourceCardQuantity, deleteVaultCards, deleteVaultCard, subtractVaultSourceCards, deleteSelectedVaultCards, handleSaveVault, deleteDeckCardStack, subtractDeckCardStacks, deleteSelectedDeckCardStacks, selectAllVisibleSearchCards, selectAllVisibleVaultCards, selectAllVisibleDeckCards, selectedSourceCards, selectedCardIdsForModule, sourceDragSelectionIdsFor, startSourceCardDrag, startSourceCardPointerDrag, clearSourceDragState, finishSourceCardDrag, currentSourceSelectionIds, deckDragSelectionIdsFor, startDeckCardDrag, startDeckCardPointerDrag, clearDeckDragState, finishDeckCardDrag, finishUnhandledPointerDrag, finishUnhandledPointerDragAt, enterDeckDropTarget, leaveDeckDropTarget, enterVaultDropTarget, leaveVaultDropTarget, addSourceCardsToDeck, addSourceCardsToVault, dropSourceCardsIntoDeck, dropSourceCardsIntoVault, releaseSourceCardsIntoDeck, releaseSourceCardsIntoVault, cardDragIsOut, pointerDragMovedTo, refuseCardDrop, deckDropTargetClassName, vaultDropTargetClassName };
+  return { toggleSearchCardSelection, toggleVaultCardSelection, toggleDeckCardSelection, selectedSourceCardQuantity, adjustSourceCardQuantity, deleteVaultCards, deleteVaultCard: confirmDeleteVaultCard, subtractVaultSourceCards, deleteSelectedVaultCards: confirmDeleteSelectedVaultCards, handleSaveVault, deleteDeckCardStack: confirmDeleteDeckCardStack, subtractDeckCardStacks, deleteSelectedDeckCardStacks: confirmDeleteSelectedDeckCardStacks, selectAllVisibleSearchCards, selectAllVisibleVaultCards, selectAllVisibleDeckCards, selectedSourceCards, selectedCardIdsForModule, sourceDragSelectionIdsFor, startSourceCardDrag, startSourceCardPointerDrag, clearSourceDragState, finishSourceCardDrag, currentSourceSelectionIds, deckDragSelectionIdsFor, startDeckCardDrag, startDeckCardPointerDrag, clearDeckDragState, finishDeckCardDrag, finishUnhandledPointerDrag, finishUnhandledPointerDragAt, enterDeckDropTarget, leaveDeckDropTarget, enterVaultDropTarget, leaveVaultDropTarget, addSourceCardsToDeck, addSourceCardsToVault, dropSourceCardsIntoDeck, dropSourceCardsIntoVault, releaseSourceCardsIntoDeck, releaseSourceCardsIntoVault, cardDragIsOut, pointerDragMovedTo, refuseCardDrop, deckDropTargetClassName, vaultDropTargetClassName };
 }

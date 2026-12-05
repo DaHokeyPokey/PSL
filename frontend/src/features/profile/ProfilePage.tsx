@@ -33,6 +33,7 @@ import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionCont
 import { formatOptionalDate } from "../../app/formatTime";
 import { playerName } from "../../app/playerName";
 import { MagicSymbol } from "../../components/MagicSymbol";
+import { useConfirmAction } from "../../components/useConfirmAction";
 import {
   DashboardDeckSpotlightPanel,
   DashboardLeagueInsights,
@@ -110,6 +111,7 @@ export function ProfilePage() {
   const [selectedNotification, setSelectedNotification] = useState<SeasonNotification | null>(null);
   const [selectedInviteActionStatus, setSelectedInviteActionStatus] =
     useState<ResolvedInviteActionStatus | null>(null);
+  const { confirmAction, confirmElements, showSuccess } = useConfirmAction();
   const [isLoadingNotifications, setIsLoadingNotifications] = useState(false);
   const [notificationError, setNotificationError] = useState<string | null>(null);
   const [isSubmittingInviteAction, setIsSubmittingInviteAction] = useState(false);
@@ -244,6 +246,8 @@ export function ProfilePage() {
           readAt: readNotification.readAt,
           status: readNotification.status
         });
+        // Opening it is the confirmation, so it says so (#361).
+        showSuccess("Notification marked as read.");
       } catch (caught) {
         setNotificationError(safeProfileError(caught, "We could not mark this notification read."));
         return;
@@ -278,26 +282,40 @@ export function ProfilePage() {
     }
   }
 
-  async function handleInviteAction(action: InviteAction) {
+  function handleInviteAction(action: InviteAction) {
     const inviteId = selectedNotification?.resourceId;
     if (!inviteId) {
       setNotificationError("This invite notification is missing its invite reference.");
       return;
     }
 
-    setIsSubmittingInviteAction(true);
     setNotificationError(null);
+    const label = action === "accept" ? "Accept invite" : "Decline invite";
+    // The answer confirms first and shows as a toast, not inline text (#361).
+    confirmAction({
+      confirmLabel: label,
+      danger: action === "decline",
+      message: `${action === "accept" ? "Accept" : "Decline"} the invite to ${notificationSubject(selectedNotification)}?`,
+      run: () => answerInvite(inviteId, action),
+      title: label
+    });
+  }
+
+  async function answerInvite(inviteId: string, action: InviteAction) {
+    setIsSubmittingInviteAction(true);
     try {
       const invite =
         action === "accept"
           ? await acceptSeasonInviteById(inviteId)
           : await declineSeasonInviteById(inviteId);
-      setSelectedInviteActionStatus(resolveInviteActionStatus(invite.status));
+      const status = resolveInviteActionStatus(invite.status);
+      setSelectedInviteActionStatus(status);
       if (action === "accept") {
         refreshMenuProfile();
       }
+      return status ? inviteActionMessage(status) : "Invite updated.";
     } catch (caught) {
-      setNotificationError(
+      throw new Error(
         safeProfileError(
           caught,
           action === "accept" ? "We could not accept this invite." : "We could not decline this invite."
@@ -573,6 +591,7 @@ export function ProfilePage() {
           )}
         </aside>
         <div className="psl-profile-dashboard-stack">
+          {confirmElements}
           {error ? <p role="alert">{error}</p> : null}
           {activeView === "notifications" ? (
             <ProfileNotificationsPanel
@@ -581,7 +600,7 @@ export function ProfilePage() {
               isSubmittingInviteAction={isSubmittingInviteAction}
               notifications={notifications}
               onBack={showDashboard}
-              onInviteAction={(action) => void handleInviteAction(action)}
+              onInviteAction={handleInviteAction}
               onSelectNotification={(notification) => void selectNotification(notification)}
               selectedNotification={selectedNotification}
               selectedInviteActionStatus={selectedInviteActionStatus}
@@ -996,11 +1015,7 @@ function ProfileNotificationsPanel({
               <NotificationActionLink notification={selectedNotification} />
               {isSeasonInviteNotification(selectedNotification) &&
               !selectedNotification.inviteClosed ? (
-                selectedInviteActionStatus ? (
-                  <p className="psl-profile-notifications-success" role="status">
-                    {inviteActionMessage(selectedInviteActionStatus)}
-                  </p>
-                ) : (
+                selectedInviteActionStatus ? null : (
                   <div className="psl-profile-notification-actions">
                     <button
                       className="button psl-vault-action-button"

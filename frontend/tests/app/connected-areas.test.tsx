@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { weeklyAddWeekLabel } from "../../src/features/seasons/weeklyAddWeeks";
@@ -286,9 +286,9 @@ function routeFetch(phase: "regular_season" | "scheduled") {
 
 function renderAt(path: string) {
   render(
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryDataRouter initialEntries={[path]}>
       <AppRoutes />
-    </MemoryRouter>
+    </MemoryDataRouter>
   );
 }
 

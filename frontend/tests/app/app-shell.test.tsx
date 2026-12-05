@@ -1,10 +1,12 @@
 /// <reference types="node" />
 
 import { lazy, useEffect, type ReactNode } from "react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { Route, Routes, useLocation } from "react-router-dom";
+import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { confirmStep, findStepDialog } from "../confirmStep";
 import { readFileSync } from "node:fs";
 
 import { AppShell } from "../../src/app/AppShell";
@@ -212,9 +214,9 @@ function createProfileRouteFetch({
 
 function renderProfileShell() {
   return render(
-    <MemoryRouter initialEntries={["/profile"]}>
+    <MemoryDataRouter initialEntries={["/profile"]}>
       <AppRoutes />
-    </MemoryRouter>
+    </MemoryDataRouter>
   );
 }
 
@@ -332,9 +334,9 @@ function PathRecorder({ onPathChange }: { onPathChange: (path: string) => void }
 
 function renderHomeShell() {
   return render(
-    <MemoryRouter initialEntries={["/home"]}>
+    <MemoryDataRouter initialEntries={["/home"]}>
       <AppRoutes />
-    </MemoryRouter>
+    </MemoryDataRouter>
   );
 }
 
@@ -358,13 +360,13 @@ describe("AppShell", () => {
     globalThis.fetch = createProfileRouteFetch() as unknown as typeof fetch;
 
     render(
-      <MemoryRouter initialEntries={["/pending"]}>
+      <MemoryDataRouter initialEntries={["/pending"]}>
         <Routes>
           <Route element={<AppShell />}>
             <Route element={<PendingRoute />} path="/pending" />
           </Route>
         </Routes>
-      </MemoryRouter>
+      </MemoryDataRouter>
     );
 
     expect(await screen.findByRole("navigation", { name: "main navigation" })).toBeTruthy();
@@ -1037,12 +1039,16 @@ describe("AppShell", () => {
     await waitFor(() => {
       expect(screen.getByText("No unread messages.")).toBeTruthy();
     });
+    // Opening a notification is its own confirmation, so it says so (#361).
+    expect((await screen.findByText("Notification marked as read.")).closest(".psl-toast-notification")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Friday Sealed – Invite" })).toBeTruthy();
     expect(
       screen.getByText("You have been invited to accept or decline this season invite.")
     ).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Accept invite" }));
+    expect(within(await findStepDialog("Accept invite")).getByText("Accept the invite to Friday Sealed – Invite?")).toBeTruthy();
+    await confirmStep(user, "Accept invite");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -1050,7 +1056,8 @@ describe("AppShell", () => {
         expect.objectContaining({ method: "POST" })
       );
     });
-    expect(await screen.findByText("Invite accepted.")).toBeTruthy();
+    // The answer is a toast now, not inline text (#361).
+    expect((await screen.findByText("Invite accepted.")).closest(".psl-toast-notification")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
   });
@@ -1096,10 +1103,10 @@ describe("AppShell", () => {
     const paths: string[] = [];
 
     render(
-      <MemoryRouter initialEntries={["/profile"]}>
+      <MemoryDataRouter initialEntries={["/profile"]}>
         <PathRecorder onPathChange={(path) => paths.push(path)} />
         <AppRoutes />
-      </MemoryRouter>
+      </MemoryDataRouter>
     );
 
     await screen.findByRole("heading", { name: "planeswalker" });
@@ -1369,6 +1376,9 @@ describe("AppShell", () => {
     await user.click(await screen.findByRole("button", { name: /Friday Sealed – Invite/ }));
 
     await user.click(screen.getByRole("button", { name: "Decline invite" }));
+    const declineDialog = await findStepDialog("Decline invite");
+    expect(within(declineDialog).getByRole("button", { name: "Decline invite" }).className).toContain("is-danger");
+    await confirmStep(user, "Decline invite");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -1376,7 +1386,7 @@ describe("AppShell", () => {
         expect.objectContaining({ method: "POST" })
       );
     });
-    expect(await screen.findByText("Invite declined.")).toBeTruthy();
+    expect((await screen.findByText("Invite declined.")).closest(".psl-toast-notification")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
   });
@@ -2287,13 +2297,13 @@ describe("AppShell", () => {
 // The shell alone on any page, so the top bar and user menu are checked without that page's own requests.
 function renderShellAt(path: string, onPathChange: (path: string) => void = () => undefined) {
   return render(
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryDataRouter initialEntries={[path]}>
       <Routes>
         <Route element={<AppShell />}>
           <Route element={<PathRecorder onPathChange={onPathChange} />} path="*" />
         </Route>
       </Routes>
-    </MemoryRouter>
+    </MemoryDataRouter>
   );
 }
 
@@ -2518,13 +2528,16 @@ describe("Season link and the user menu's season entries", () => {
     const user = userEvent.setup();
 
     render(
-      <MemoryRouter initialEntries={["/season-invites#token=invite-token"]}>
+      <MemoryDataRouter initialEntries={["/season-invites#token=invite-token"]}>
         <AppRoutes />
-      </MemoryRouter>
+      </MemoryDataRouter>
     );
     await waitForShellProfile();
     expect(screen.queryByRole("link", { name: /Season/ })).toBeNull();
     await user.click(await screen.findByRole("button", { name: "Accept invite" }));
+    expect(within(await findStepDialog("Accept invite")).getByText("Accept this season invite?")).toBeTruthy();
+    await confirmStep(user, "Accept invite");
+    expect((await screen.findByText("Invite accepted.")).closest(".psl-toast-notification")).toBeTruthy();
 
     expect(await screen.findByRole("link", { name: "Season: Friday Sealed" })).toBeTruthy();
   });
@@ -2563,6 +2576,7 @@ describe("Season link and the user menu's season entries", () => {
     await user.click(screen.getByRole("button", { name: "Notifications" }));
     await user.click(await screen.findByRole("button", { name: /Friday Sealed – Invite/ }));
     await user.click(await screen.findByRole("button", { name: "Accept invite" }));
+    await confirmStep(user, "Accept invite");
 
     expect(await screen.findByRole("link", { name: "Season: Friday Sealed" })).toBeTruthy();
   });
@@ -2614,12 +2628,13 @@ describe("Season link and the user menu's season entries", () => {
     const user = userEvent.setup();
 
     render(
-      <MemoryRouter initialEntries={["/seasons/season-1/details"]}>
+      <MemoryDataRouter initialEntries={["/seasons/season-1/details"]}>
         <AppRoutes />
-      </MemoryRouter>
+      </MemoryDataRouter>
     );
     expect(await screen.findByRole("link", { name: "Season: Friday Sealed" })).toBeTruthy();
     await user.click(await screen.findByRole("button", { name: "Remove Planeswalker" }));
+    await confirmStep(user, "Remove player");
 
     expect(await screen.findByText("Participant removed.")).toBeTruthy();
     await waitFor(() => {

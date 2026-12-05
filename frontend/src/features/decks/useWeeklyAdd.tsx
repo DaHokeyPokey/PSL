@@ -14,6 +14,7 @@ import { formatDate, formatMatchTime } from "../../app/formatTime";
 import { todayDateString } from "../../app/sandboxClock";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
+import { useConfirmAction } from "../../components/useConfirmAction";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { weeklyAddWeekLabel } from "../seasons/weeklyAddWeeks";
 import { ImportWizardDialog } from "../vault/ImportWizardDialog";
@@ -39,7 +40,7 @@ export function useWeeklyAdd(seasonId: string | undefined, initialSeasonName: st
   const [isWeeklyAddOpen, setIsWeeklyAddOpen] = useState(false);
   const [isWeeklyImportOpen, setIsWeeklyImportOpen] = useState(false);
   const [weeklyDraftItems, setWeeklyDraftItems] = useState<WeeklyAddDraft>({});
-  const [weeklyAddError, setWeeklyAddError] = useState<string | null>(null);
+  const { confirmAction, confirmElements, showSuccess } = useConfirmAction();
   const [isSavingWeeklyAdd, setIsSavingWeeklyAdd] = useState(false);
   const [weeklyAddNotice, setWeeklyAddNotice] = useState<string | null>(null);
   // The server writes a saved Weekly Add into the Season Pool, so each save asks the builder to re-fetch it.
@@ -181,7 +182,6 @@ export function useWeeklyAdd(seasonId: string | undefined, initialSeasonName: st
     if (!canOpenWeeklyAdd) {
       return;
     }
-    setWeeklyAddError(null);
     setIsWeeklyAddOpen(true);
   }
 
@@ -194,16 +194,25 @@ export function useWeeklyAdd(seasonId: string | undefined, initialSeasonName: st
     setCurrentWeekNumber(weekNumber);
   }
 
-  function saveWeeklyAdd() {
+  function confirmSaveWeeklyAdd() {
     if (!seasonId || overageMessage !== null) {
       return;
     }
+    confirmAction({
+      confirmLabel: "Save Weekly Add",
+      message: `Save Weekly Add for ${weeklyAddWeekLabel(currentWeekNumber)}? ${draftTotal} of ${allowance?.allowanceCards ?? 0} cards.`,
+      run: () => saveWeeklyAdd(seasonId),
+      title: "Save Weekly Add"
+    });
+  }
+
+  // Run by the Save Weekly Add confirm step (#361): a rejected save throws its reason into that step.
+  function saveWeeklyAdd(seasonId: string): Promise<null | void> {
     const items = Object.values(weeklyDraftItems).filter((item) => item.quantity > 0);
     const savePeriod = weeklyPeriodRef.current;
     const isStillThisPeriod = () => weeklyPeriodRef.current === savePeriod;
-    setWeeklyAddError(null);
     setIsSavingWeeklyAdd(true);
-    void upsertWeeklySubmission({
+    return upsertWeeklySubmission({
       seasonId,
       weekNumber: currentWeekNumber,
       items: items.map((item) => ({
@@ -215,7 +224,7 @@ export function useWeeklyAdd(seasonId: string | undefined, initialSeasonName: st
       .then((submission) => {
         // A save that lands after a season or week change belongs to the old period: leave this one alone.
         if (!isStillThisPeriod()) {
-          return;
+          return null;
         }
         setWeeklySubmission(submission);
         setWeeklyDraftItems(draftItemsFromSubmission(submission));
@@ -232,9 +241,10 @@ export function useWeeklyAdd(seasonId: string | undefined, initialSeasonName: st
         );
       })
       .catch((error: unknown) => {
-        if (isStillThisPeriod()) {
-          setWeeklyAddError(safeWeeklyAddError(error));
+        if (!isStillThisPeriod()) {
+          return null;
         }
+        throw new Error(safeWeeklyAddError(error));
       })
       .finally(() => {
         if (isStillThisPeriod()) {
@@ -297,7 +307,7 @@ export function useWeeklyAdd(seasonId: string | undefined, initialSeasonName: st
             <button
               className="button is-primary"
               disabled={!showWeeklyAddPicker || overageMessage !== null || isSavingWeeklyAdd}
-              onClick={saveWeeklyAdd}
+              onClick={confirmSaveWeeklyAdd}
               type="button"
             >
               {isSavingWeeklyAdd ? "Saving…" : "Save Weekly Add"}
@@ -311,11 +321,6 @@ export function useWeeklyAdd(seasonId: string | undefined, initialSeasonName: st
         onClose={() => setIsWeeklyAddOpen(false)}
         title="Weekly Add"
       >
-        {weeklyAddError ? (
-          <p className="notification is-danger is-light" role="alert">
-            {weeklyAddError}
-          </p>
-        ) : null}
         {openWeeks.length > 0 ? (
           <div className="field">
             <label className="label" htmlFor={weekSelectId}>
@@ -360,6 +365,7 @@ export function useWeeklyAdd(seasonId: string | undefined, initialSeasonName: st
         {overageMessage ? <p className="help is-danger">{overageMessage}</p> : null}
         {showWeeklyAddPicker ? (
           <WeeklyAddVault
+            confirmAction={confirmAction}
             draftItems={weeklyDraftItems}
             onDraftItemsChange={setWeeklyDraftItems}
             seasonSets={seasonSets}
@@ -377,15 +383,28 @@ export function useWeeklyAdd(seasonId: string | undefined, initialSeasonName: st
           weeklyAdd={{
             cardsLeftThisSeason: Math.max(0, allowance.seasonRemainingCards - addedCards),
             cardsLeftThisWeek: Math.max(0, allowance.remainingCards - addedCards),
-            onConfirm: (rows) => setWeeklyDraftItems((current) => addImportedRows(current, rows)),
+            onConfirm: (rows) => {
+              setWeeklyDraftItems((current) => addImportedRows(current, rows));
+              const added = rows.reduce((total, row) => total + row.quantity, 0);
+              showSuccess(`${added === 1 ? "1 card" : `${added} cards`} added to Weekly Add. Save Weekly Add to keep this.`);
+            },
             seasonId
           }}
         />
       ) : null}
+      {confirmElements}
     </>
   );
 
-  return { changedDeckIds, dialogs, poolReloadKey, renderButton, seasonName, seasonSets };
+  // An open Weekly Add whose picks differ from the saved ones warns before leaving (#361).
+  const savedDraftItems = weeklySubmission ? draftItemsFromSubmission(weeklySubmission) : {};
+  const isDirty =
+    isWeeklyAddOpen &&
+    [...new Set([...Object.keys(weeklyDraftItems), ...Object.keys(savedDraftItems)])].some(
+      (key) => (weeklyDraftItems[key]?.quantity ?? 0) !== (savedDraftItems[key]?.quantity ?? 0)
+    );
+
+  return { changedDeckIds, dialogs, isDirty, poolReloadKey, renderButton, seasonName, seasonSets };
 }
 
 // These weekly intake rule messages are written for players; other 422s, like request validation, stay generic.

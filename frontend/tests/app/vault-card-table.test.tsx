@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { confirmStep } from "../confirmStep";
 
 import {
   PROFILE_VAULT_LIGHTNING_BOLT_CARD,
@@ -224,6 +225,7 @@ describe("Vault card table view", () => {
     expect(document.activeElement).toBe(detailsButton);
 
     await user.click(within(table).getByRole("button", { name: `Delete ${TRANSFORM_CARD_NAME}` }));
+    await confirmStep(user, "Delete card");
     await waitFor(() => {
       expect(within(table).queryByRole("button", { name: `View details for ${TRANSFORM_CARD_NAME}` })).toBeNull();
     });

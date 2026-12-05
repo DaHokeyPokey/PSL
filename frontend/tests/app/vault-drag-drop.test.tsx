@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+import { confirmStep, findStepDialog } from "../confirmStep";
 import {
   normalizedAppStyles,
   jsonResponse,
@@ -319,9 +320,8 @@ describe("Vault drag and drop", () => {
 
     await user.click(within(deckPanel).getByRole("button", { name: "Delete selected deck cards" }));
     const confirmDialog = screen.getByRole("dialog", { name: "Delete selected deck cards" });
-    expect(
-      within(confirmDialog).getByText("Are you sure you want to delete the selected cards from this deck?")
-    ).toBeTruthy();
+    expect(within(confirmDialog).getByText("Delete 2 selected cards from Deck 1?")).toBeTruthy();
+    expect(within(confirmDialog).getByRole("button", { name: "Delete 2 cards" }).className).toContain("is-danger");
     expect(within(deckPanel).getByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeTruthy();
     expect(within(deckPanel).getByRole("article", { name: SERRA_ANGEL_CARD.name })).toBeTruthy();
     expect(within(deckPanel).getByRole("button", { name: "Delete selected deck cards" })).toBeTruthy();
@@ -333,12 +333,13 @@ describe("Vault drag and drop", () => {
 
     await user.click(within(deckPanel).getByRole("button", { name: "Delete selected deck cards" }));
     const confirmedDialog = screen.getByRole("dialog", { name: "Delete selected deck cards" });
-    await user.click(within(confirmedDialog).getByRole("button", { name: "Delete" }));
+    await user.click(within(confirmedDialog).getByRole("button", { name: "Delete 2 cards" }));
 
     await waitFor(() => {
       expect(within(deckPanel).queryByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeNull();
       expect(within(deckPanel).queryByRole("article", { name: SERRA_ANGEL_CARD.name })).toBeNull();
     });
+    expect(screen.getByRole("status").textContent).toBe("2 cards removed from Deck 1. Save Deck to keep this.");
     expect(within(deckPanel).getByText("Empty deck")).toBeTruthy();
     expect(within(deckPanel).queryByRole("button", { name: "Delete selected deck cards" })).toBeNull();
   }, 10000);
@@ -379,6 +380,9 @@ describe("Vault drag and drop", () => {
     });
     expect(deleteVaultLightningButton.querySelector(".psl-vault-delete-symbol .ms-x")).toBeTruthy();
     fireEvent.click(deleteVaultLightningButton);
+    expect(within(await findStepDialog("Delete card")).getByText("Remove Lightning Bolt from your Vault?")).toBeTruthy();
+    await confirmStep(user, "Delete card");
+    expect(await screen.findByText("1 card removed. Save Vault to keep this.")).toBeTruthy();
     await waitFor(() => {
       expect(within(getVaultPanel()).queryByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeNull();
     });
@@ -403,6 +407,9 @@ describe("Vault drag and drop", () => {
     });
     expect(deleteDeckLightningButton.querySelector(".psl-vault-delete-symbol .ms-x")).toBeTruthy();
     fireEvent.click(deleteDeckLightningButton);
+    expect(within(await findStepDialog("Delete card")).getByText("Remove Lightning Bolt from Deck 1?")).toBeTruthy();
+    await confirmStep(user, "Delete card");
+    expect(await screen.findByText("4 cards removed from Deck 1. Save Deck to keep this.")).toBeTruthy();
     await waitFor(() => {
       expect(within(getDeckPanel()).queryByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeNull();
     });

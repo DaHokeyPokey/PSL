@@ -33,6 +33,8 @@ import {
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { MagicSymbol } from "../../components/MagicSymbol";
 import { ToastNotification } from "../../components/ToastNotification";
+import { useConfirmAction } from "../../components/useConfirmAction";
+import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
 import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
 import { formatLifecyclePhase, numberField, SEASON_SETTING_DEFAULTS } from "../seasons/seasonSettings";
@@ -133,6 +135,12 @@ export function UpcomingSeasonsPage() {
   const selectedSeason = useMemo(() => {
     return seasons.find((season) => season.id === selectedSeasonId) ?? null;
   }, [seasons, selectedSeasonId]);
+  const { confirmAction, confirmElements } = useConfirmAction();
+  // Edited but unsaved upcoming season settings warn before leaving (#361).
+  const leaveWarning = useUnsavedChangesWarning(
+    isEditorOpen && selectedSeason !== null && JSON.stringify(editForm) !== JSON.stringify(editFormFromSeason(selectedSeason)),
+    "this form"
+  );
   const filteredSeasons = useMemo(() => {
     const normalizedQuery = seasonSearchQuery.trim().toLowerCase();
     if (!normalizedQuery) {
@@ -322,28 +330,38 @@ export function UpcomingSeasonsPage() {
     }
   }
 
-  async function generateSchedule() {
+  function generateSchedule() {
     if (!selectedSeason) {
       return;
     }
     const seasonId = selectedSeason.id;
+    setNotice(null);
+    setError(null);
+    confirmAction({
+      confirmLabel: "Generate schedule",
+      message: `Generate the schedule for ${selectedSeason.name}?`,
+      run: () => runGenerateSchedule(seasonId),
+      success: "Schedule generated.",
+      title: "Generate schedule"
+    });
+  }
+
+  async function runGenerateSchedule(seasonId: string) {
     // The commissioner may open another season while this runs; its panel must keep its own state.
     const isStillSelected = () => selectedSeasonIdRef.current === seasonId;
     setIsScheduleMutating(true);
-    setNotice(null);
-    setError(null);
     try {
       const generatedSchedule = await generateDraftSchedule(seasonId, false);
       if (!isStillSelected()) {
-        return;
+        return null;
       }
       setSchedule(generatedSchedule);
       setSchedulePageIndex(0);
-      setNotice("Schedule generated.");
     } catch (caught) {
-      if (isStillSelected()) {
-        setError(safeSeasonError(caught, "Schedule could not be generated."));
+      if (!isStillSelected()) {
+        return null;
       }
+      throw new Error(safeSeasonError(caught, "Schedule could not be generated."));
     } finally {
       if (isStillSelected()) {
         setIsScheduleMutating(false);
@@ -793,7 +811,7 @@ export function UpcomingSeasonsPage() {
                         <button
                           className="button psl-vault-action-button"
                           disabled={isScheduleMutating}
-                          onClick={() => void generateSchedule()}
+                          onClick={generateSchedule}
                           type="button"
                         >
                           <CalendarPlus aria-hidden="true" size={16} />
@@ -814,6 +832,8 @@ export function UpcomingSeasonsPage() {
         ) : null}
       </section>
 
+      {confirmElements}
+      {leaveWarning}
       <SaveChangesDialog
         isOpen={isSaveDialogOpen}
         isSaving={isSavingSettings}

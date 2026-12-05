@@ -1,4 +1,4 @@
-import { MemoryRouter } from "react-router-dom";
+import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
@@ -215,9 +215,9 @@ function auditLogsResponse(): Response {
 
 function renderAt(path: string) {
   return render(
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryDataRouter initialEntries={[path]}>
       <AppRoutes />
-    </MemoryRouter>
+    </MemoryDataRouter>
   );
 }
 

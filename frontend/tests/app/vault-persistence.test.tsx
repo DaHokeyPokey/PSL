@@ -1,7 +1,9 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
+import { MemoryDataRouter } from "../dataRouter";
+import { confirmStep, findStepDialog } from "../confirmStep";
 
 import {
   SearchCardFixture,
@@ -22,10 +24,10 @@ import {
   renderSeasonVaultRoute,
   BASE_LIGHTNING_BOLT_CARD,
   openDeckFromHome,
+  openPaneModule,
   openSourceFromHome,
   addSearchCardToVault,
   addSearchCardToDeck,
-  createDeckFromHome,
   dragSelectedTileToTarget,
   holdSave,
   normalizedAppStyles,
@@ -76,6 +78,19 @@ describe("Vault and season persistence", () => {
     const saveVaultButton = screen.getByRole("button", { name: "Save Vault" });
     await user.click(saveVaultButton);
 
+    // Save Vault asks first and sends nothing until confirmed; Cancel keeps the unsaved card (#361).
+    const saveDialog = await findStepDialog("Save Vault");
+    expect(within(saveDialog).getByText("Save your Vault? 1 card added.")).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+    await user.click(within(saveDialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+    expect((saveVaultButton as HTMLButtonElement).disabled).toBe(false);
+
+    await user.click(saveVaultButton);
+    await confirmStep(user, "Save Vault");
+    expect((await screen.findByRole("status")).textContent).toBe("Vault saved.");
+
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/profile/me/vault",
@@ -97,6 +112,7 @@ describe("Vault and season persistence", () => {
     // The next save is made against the version the first save returned.
     await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD);
     await user.click(screen.getByRole("button", { name: "Save Vault" }));
+    await confirmStep(user, "Save Vault");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -115,6 +131,41 @@ describe("Vault and season persistence", () => {
         })
       );
     });
+  });
+
+  it("keeps the Save Vault dialog open with the error and no success message when the save fails", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/profile/me/vault") && init?.method === "PUT") {
+        return jsonResponse({ error: { code: "server_error", message: "The Vault could not be saved." } }, { status: 500 });
+      }
+      if (url.pathname.endsWith("/profile/me/vault")) {
+        return jsonResponse(profileVaultEnvelope());
+      }
+      if (url.pathname.endsWith("/cards/sets/search")) {
+        return setSearchResponse(url);
+      }
+      if (url.pathname.endsWith("/cards/search")) {
+        return cardSearchResponse(url);
+      }
+      return verifiedUserResponse();
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const vaultPanel = await openSourceFromHome(user, "Vault", "right");
+    await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    expect(await within(vaultPanel).findByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeTruthy();
+    await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD);
+
+    await user.click(screen.getByRole("button", { name: "Save Vault" }));
+    await confirmStep(user, "Save Vault");
+
+    const dialog = await findStepDialog("Save Vault");
+    expect((await within(dialog).findByRole("alert")).textContent).toContain("The request could not be completed.");
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("bulk deletes selected profile Vault cards and keeps season floor copies", async () => {
@@ -167,6 +218,15 @@ describe("Vault and season persistence", () => {
     expect((bulkDeleteButton as HTMLButtonElement).disabled).toBe(false);
     await user.click(bulkDeleteButton);
 
+    // Bulk Delete asks first; Cancel changes nothing (#361).
+    const deleteDialog = await findStepDialog("Delete 2 cards");
+    expect(within(deleteDialog).getByText("Delete 2 selected cards from your Vault?")).toBeTruthy();
+    expect(within(deleteDialog).getByRole("button", { name: "Delete 2 cards" }).className).toContain("is-danger");
+    await user.click(within(deleteDialog).getByRole("button", { name: "Cancel" }));
+    expect(within(vaultPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
+    await user.click(bulkDeleteButton);
+    await confirmStep(user, "Delete 2 cards");
+
     await waitFor(() => {
       expect(within(vaultPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
       expect(within(vaultPanel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
@@ -174,7 +234,11 @@ describe("Vault and season persistence", () => {
     expect(within(vaultPanel).getByRole("status").textContent).toBe(
       "1 copy is held by a season pool and was not removed."
     );
+    // The message counts only the copies removed: 2 Lightning Bolt and 1 Serra Angel, not the held copy.
+    expect(screen.getByText("3 cards removed. Save Vault to keep this.")).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
     await user.click(within(vaultPanel).getByRole("button", { name: "Save Vault" }));
+    await confirmStep(user, "Save Vault");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -236,6 +300,8 @@ describe("Vault and season persistence", () => {
     const serraTile = await within(vaultPanel).findByRole("article", { name: "Serra Angel" });
     await user.click(within(serraTile).getByRole("checkbox", { name: "Select Serra Angel" }));
     await user.click(bulkDeleteButton);
+    expect(within(await findStepDialog("Delete card")).getByText("Remove Serra Angel from your Vault?")).toBeTruthy();
+    await confirmStep(user, "Delete card");
 
     await waitFor(() => {
       expect(within(vaultPanel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
@@ -245,6 +311,7 @@ describe("Vault and season persistence", () => {
     const lightningTile = within(vaultPanel).getByRole("article", { name: "Lightning Bolt" });
     await user.click(within(lightningTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(bulkDeleteButton);
+    await confirmStep(user, "Delete card");
 
     expect(within(vaultPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
     expect(within(vaultPanel).getByRole("status").textContent).toBe(
@@ -308,10 +375,12 @@ describe("Vault and season persistence", () => {
     const serraTile = await within(vaultPanel).findByRole("article", { name: "Serra Angel" });
     await user.click(within(serraTile).getByRole("checkbox", { name: "Select Serra Angel" }));
     await user.click(within(vaultPanel).getByRole("button", { name: "Bulk delete selected Vault cards" }));
+    await confirmStep(user, "Delete card");
     await waitFor(() => {
       expect(within(vaultPanel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
     });
     await user.click(within(vaultPanel).getByRole("button", { name: "Save Vault" }));
+    await confirmStep(user, "Save Vault");
 
     await waitFor(() => {
       expect(within(vaultPanel).getByRole("status").textContent).toBe(
@@ -455,10 +524,31 @@ describe("Vault and season persistence", () => {
     await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
-    const deckPanel = await createDeckFromHome(user, "Deck 1");
+    // Create deck asks after the name dialog, then names the new deck (#361).
+    await openPaneModule(user, "right", "Decks");
+    await user.click(screen.getByRole("button", { name: "Create deck" }));
+    await user.type(screen.getByLabelText("Deck name"), "Deck 1");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const createDialog = await findStepDialog("Create deck");
+    expect(within(createDialog).getByText("Create deck Deck 1?")).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+    await user.click(within(createDialog).getByRole("button", { name: "Cancel" }));
+    expect((screen.getByLabelText("Deck name") as HTMLInputElement).value).toBe("Deck 1");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await confirmStep(user, "Create deck");
+    expect(await screen.findByText("Deck Deck 1 created.")).toBeTruthy();
+    const deckPanel = screen.getByRole("region", { name: "Deck 1" });
     await addSearchCardToDeck(user, searchPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD);
 
     await user.click(screen.getByRole("button", { name: "Save Deck" }));
+    const saveDialog = await findStepDialog("Save Deck");
+    expect(within(saveDialog).getByText("Save Deck 1? 1 card added.")).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+    await user.click(within(saveDialog).getByRole("button", { name: "Cancel" }));
+    expect(within(deckPanel).getByText("Unsaved changes")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Save Deck" }));
+    await confirmStep(user, "Save Deck");
+    expect(await screen.findByText("Deck saved.")).toBeTruthy();
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -604,6 +694,7 @@ describe("Vault and season persistence", () => {
     expect(await within(dialog).findByText("Week 1: 14 allowed, 0 used, 14 left.")).toBeTruthy();
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
 
     expect(await screen.findByText("Weekly Add saved: 1 of 14 cards for Week 1")).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledWith(
@@ -839,6 +930,7 @@ describe("Vault and season persistence", () => {
     expect(within(dialog).getByText("Open until catch-up is finished")).toBeTruthy();
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -924,6 +1016,7 @@ describe("Vault and season persistence", () => {
     expect(await within(dialog).findByText(/^Pre-Week 1: 2 allowed/)).toBeTruthy();
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -1102,6 +1195,7 @@ describe("Vault and season persistence", () => {
     await user.click(within(dialog).getByRole("checkbox", { name: "Select Lightning Bolt" }));
     expect(within(dialog).getByText("Selected: 2 cards.")).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
 
     await waitFor(() => {
       expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(1);
@@ -1171,6 +1265,7 @@ describe("Vault and season persistence", () => {
     expect(within(dialog).getByText("Selected: 4 cards.")).toBeTruthy();
 
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
 
     const reopened = await reopenWeeklyAdd(user);
     expect(within(reopened).getByText("Pre-Week 1: 6 allowed, 4 used, 2 left.")).toBeTruthy();
@@ -1231,6 +1326,7 @@ describe("Vault and season persistence", () => {
     await user.type(boltQuantity, "2");
     expect(within(dialog).queryByText("Too many cards selected: 2 left this week.")).toBeNull();
     await user.click(saveButton);
+    await confirmStep(user, "Save Weekly Add");
 
     // Nothing is left to add, but Weekly Add reopens so the saved picks can still be changed.
     const reopened = await reopenWeeklyAdd(user);
@@ -1295,6 +1391,7 @@ describe("Vault and season persistence", () => {
       await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
       await user.click(within(dialog).getByRole("checkbox", { name: "Select Ornithopter" }));
       await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+      await confirmStep(user, "Save Weekly Add");
       await waitFor(() => {
         expect(putBodies()).toHaveLength(1);
       });
@@ -1317,6 +1414,7 @@ describe("Vault and season persistence", () => {
       expect(within(swapDialog).queryByText(`Too many cards selected: 0 left this ${cap}.`)).toBeNull();
       expect(saveButton.disabled).toBe(false);
       await user.click(saveButton);
+      await confirmStep(user, "Save Weekly Add");
 
       await waitFor(() => {
         expect(putBodies()).toHaveLength(2);
@@ -1350,6 +1448,9 @@ describe("Vault and season persistence", () => {
     expect(within(dialog).queryByRole("button", { name: "View details for Lightning Bolt" })).toBeNull();
 
     await user.click(within(dialog).getByRole("button", { name: "Remove Lightning Bolt" }));
+    expect(within(await findStepDialog("Remove pick")).getByText("Remove Lightning Bolt from this Weekly Add?")).toBeTruthy();
+    await confirmStep(user, "Remove pick");
+    expect(await screen.findByText("Pick removed from Weekly Add. Save Weekly Add to keep this.")).toBeTruthy();
     expect((within(dialog).getByRole("checkbox", { name: "Select Lightning Bolt" }) as HTMLInputElement).checked).toBe(
       false
     );
@@ -1415,6 +1516,15 @@ describe("Vault and season persistence", () => {
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     expect(within(dialog).queryByText("No cards picked yet.")).toBeNull();
     await user.click(within(dialog).getByRole("button", { name: "Remove Lightning Bolt from Weekly Add" }));
+    // Remove asks first; Cancel keeps the pick (#361).
+    const removeDialog = await findStepDialog("Remove pick");
+    expect(within(removeDialog).getByText("Remove Lightning Bolt from this Weekly Add?")).toBeTruthy();
+    expect(within(removeDialog).getByRole("button", { name: "Remove pick" }).className).toContain("is-danger");
+    await user.click(within(removeDialog).getByRole("button", { name: "Cancel" }));
+    expect((within(dialog).getByRole("checkbox", { name: "Select Lightning Bolt" }) as HTMLInputElement).checked).toBe(true);
+    await user.click(within(dialog).getByRole("button", { name: "Remove Lightning Bolt from Weekly Add" }));
+    await confirmStep(user, "Remove pick");
+    expect(await screen.findByText("Pick removed from Weekly Add. Save Weekly Add to keep this.")).toBeTruthy();
 
     expect((within(dialog).getByRole("checkbox", { name: "Select Lightning Bolt" }) as HTMLInputElement).checked).toBe(
       false
@@ -1435,9 +1545,11 @@ describe("Vault and season persistence", () => {
     });
 
     await user.click(await within(dialog).findByRole("button", { name: "Remove Pick 2 from Weekly Add" }));
+    await confirmStep(user, "Remove pick");
     expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Remove Pick 3 from Weekly Add" }));
 
     await user.click(within(dialog).getByRole("button", { name: "Remove Pick 3 from Weekly Add" }));
+    await confirmStep(user, "Remove pick");
     expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Remove Pick 1 from Weekly Add" }));
   });
 
@@ -1453,6 +1565,7 @@ describe("Vault and season persistence", () => {
     expect(within(dialog).getByText("Selected: 101 cards.")).toBeTruthy();
 
     await user.click(within(dialog).getByRole("button", { name: "Remove Pick 101 from Weekly Add" }));
+    await confirmStep(user, "Remove pick");
 
     expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Hide cards" }));
     expect(within(dialog).getByText("Showing 1–100 of 100")).toBeTruthy();
@@ -1481,6 +1594,7 @@ describe("Vault and season persistence", () => {
     expect(within(dialog).getByText("Selected: 1 card.")).toBeTruthy();
 
     await user.click(within(dialog).getByRole("button", { name: "Remove Ornithopter from Weekly Add" }));
+    await confirmStep(user, "Remove pick");
     expect(weeklyAddPickRows(dialog)).toEqual([["1", "Lightning Bolt", "M10", "nonfoil", "Remove"]]);
     expect(within(dialog).getByText("Selected: 1 card.")).toBeTruthy();
   });
@@ -1531,6 +1645,7 @@ describe("Vault and season persistence", () => {
     expect(within(dialog).getByLabelText("3 selected Lightning Bolt cards")).toBeTruthy();
 
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
 
     const reopened = await reopenWeeklyAdd(user);
     expect(fetchMock.mock.calls.find(([, init]) => init?.method === "PUT")?.[1]?.body).toBe(
@@ -1638,6 +1753,7 @@ describe("Vault and season persistence", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "Hide cards" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
 
     expect(await screen.findByText("Weekly Add saved: 2 of 6 cards for Pre-Week 1")).toBeTruthy();
     expect(screen.queryByRole("dialog", { name: "Weekly Add" })).toBeNull();
@@ -1756,6 +1872,7 @@ describe("Vault and season persistence", () => {
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
 
     const savingButton = (await within(dialog).findByRole("button", { name: "Saving…" })) as HTMLButtonElement;
     expect(savingButton.disabled).toBe(true);
@@ -1800,6 +1917,15 @@ describe("Vault and season persistence", () => {
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    // Save Weekly Add asks first; Cancel keeps Weekly Add open with its picks (#361).
+    const saveDialog = await findStepDialog("Save Weekly Add");
+    expect(saveDialog).not.toBe(dialog);
+    expect(within(saveDialog).getByText(/^Save Weekly Add for Pre-Week 1\? 1 of \d+ cards\.$/)).toBeTruthy();
+    await user.click(within(saveDialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("dialog", { name: "Weekly Add" })).toBe(dialog);
+    expect((within(dialog).getByRole("checkbox", { name: "Select Lightning Bolt" }) as HTMLInputElement).checked).toBe(true);
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
 
     const toast = await screen.findByText("Weekly Add saved: 14 of 28 cards for Week 1");
     expect(toast.closest(".psl-toast-notification-success")?.getAttribute("role")).toBe("status");
@@ -1818,12 +1944,15 @@ describe("Vault and season persistence", () => {
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
 
-    const alert = await within(dialog).findByRole("alert");
+    // The confirm step stays open with the server's reason, over Weekly Add and its picks (#361).
+    const confirmDialog = await findStepDialog("Save Weekly Add");
+    expect(confirmDialog).not.toBe(dialog);
+    const alert = await within(confirmDialog).findByRole("alert");
     expect(alert.textContent).toBe("Weekly intake edits are closed for this week.");
-    // The reason sits at the top of the dialog, above the allowance summary.
-    const allowanceSummary = within(dialog).getByText("Pre-Week 1: 6 allowed, 0 used, 6 left.");
-    expect(alert.compareDocumentPosition(allowanceSummary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText("Weekly Add saved", { exact: false })).toBeNull();
+    await user.click(within(confirmDialog).getByRole("button", { name: "Cancel" }));
     expect(screen.getByRole("dialog", { name: "Weekly Add" })).toBe(dialog);
     expect((within(dialog).getByRole("checkbox", { name: "Select Lightning Bolt" }) as HTMLInputElement).checked).toBe(
       true
@@ -1843,8 +1972,9 @@ describe("Vault and season persistence", () => {
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
 
-    expect((await within(dialog).findByRole("alert")).textContent).toBe("This week's Weekly Add is not open yet.");
+    expect((await within(await findStepDialog("Save Weekly Add")).findByRole("alert")).textContent).toBe("This week's Weekly Add is not open yet.");
   });
 
   it.each([
@@ -1869,8 +1999,9 @@ describe("Vault and season persistence", () => {
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
 
-    expect((await within(dialog).findByRole("alert")).textContent).toBe(message);
+    expect((await within(await findStepDialog("Save Weekly Add")).findByRole("alert")).textContent).toBe(message);
     expect((within(dialog).getByRole("checkbox", { name: "Select Lightning Bolt" }) as HTMLInputElement).checked).toBe(
       true
     );
@@ -1897,6 +2028,7 @@ describe("Vault and season persistence", () => {
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
 
     expect(await within(poolPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
     // Only the pool data refreshes: the same Decks pane stays open beside it.
@@ -1940,6 +2072,7 @@ describe("Vault and season persistence", () => {
     // The save changes the pool but not the draft, and moves no deck copies.
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
     expect(await screen.findByText(/^Weekly Add saved/)).toBeTruthy();
 
     await waitFor(() => {
@@ -1981,6 +2114,7 @@ describe("Vault and season persistence", () => {
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
 
     expect(await poolShows(poolPanel)).toBeTruthy();
   });
@@ -2003,7 +2137,8 @@ describe("Vault and season persistence", () => {
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
-    await within(dialog).findByRole("alert");
+    await confirmStep(user, "Save Weekly Add");
+    await within(await findStepDialog("Save Weekly Add")).findByRole("alert");
 
     expect(poolLoads()).toBe(poolLoadsBeforeSave);
     expect(within(poolPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
@@ -2035,11 +2170,13 @@ describe("Vault and season persistence", () => {
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
     await waitFor(() => expect(heldLoads).toHaveLength(1));
     // A second save of the same week starts a second reload while the first is still out.
     await user.click(screen.getByRole("button", { name: "Weekly Add" }));
     const reopenedDialog = await screen.findByRole("dialog", { name: "Weekly Add" });
     await user.click(within(reopenedDialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
     await waitFor(() => expect(heldLoads).toHaveLength(2));
 
     await settlePoolLoads(() => heldLoads[1]!.release());
@@ -2073,6 +2210,7 @@ describe("Vault and season persistence", () => {
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
     await screen.findByText("Weekly Add saved: 1 of 6 cards for Pre-Week 1");
     // The first load answers with the pre-save pool, then whatever the save started answers.
     await settlePoolLoads(() => heldLoads[0]!.release());
@@ -2117,6 +2255,7 @@ describe("Vault and season persistence", () => {
     expect(deckLoads()).toBe(1);
 
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
 
     expect(
       await screen.findByText(
@@ -2146,6 +2285,7 @@ describe("Vault and season persistence", () => {
     expect(heldLoads).toHaveLength(1);
 
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
     await waitFor(() => expect(heldLoads).toHaveLength(2));
     await settlePoolLoads(() => heldLoads[1]!.release());
     const status = within(screen.getByRole("region", { name: "Deck X" })).getByRole("list", { name: "Deck status" });
@@ -2175,12 +2315,14 @@ describe("Vault and season persistence", () => {
     expect(await within(deckStatus()).findByText("3 / 40 cards")).toBeTruthy();
     const deckSave = holdSave(fetchMock, "/seasons/season-1/decks/season-deck-1/cards");
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+    await confirmStep(user, "Save Deck");
     await waitFor(() => expect(deckSave.answer).toBeDefined());
 
     // A Weekly Add save takes a Lightning Bolt out of Deck X, which resets the deck and reloads it; the reload waits.
     const heldLoads = holdDeckLoads(deck);
     const reopened = await reopenWeeklyAdd(user);
     await user.click(within(reopened).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
     await waitFor(() => expect(heldLoads).toHaveLength(1));
 
     // The deck save answers now: the reset deck is not taken as an empty draft with unsaved changes.
@@ -2222,12 +2364,14 @@ describe("Vault and season persistence", () => {
     expect(await within(deckPanel).findByText("3 / 40 cards")).toBeTruthy();
     const deckSave = holdSave(fetchMock, "/seasons/season-1/decks/season-deck-1/cards");
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+    await confirmStep(user, "Save Deck");
     await waitFor(() => expect(deckSave.answer).toBeDefined());
 
     // With Deck Y open, a Weekly Add save takes a Lightning Bolt out of Deck X, which resets it unloaded.
     await openDeckFromDeckHome("Deck Y");
     const reopened = await reopenWeeklyAdd(user);
     await user.click(within(reopened).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
     await screen.findByText(/^Weekly Add saved/);
     const loadsBeforeReopen = deckXLoads();
 
@@ -2257,6 +2401,7 @@ describe("Vault and season persistence", () => {
     const deckLoadError = () => screen.queryByText("The request could not be completed. Please try again.");
 
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
     await waitFor(() => expect(heldLoads).toHaveLength(2));
     await settlePoolLoads(() => heldLoads[0]!.fail());
 
@@ -2289,6 +2434,7 @@ describe("Vault and season persistence", () => {
     await user.click(screen.getByRole("button", { name: "Weekly Add" }));
     const reopenedDialog = await screen.findByRole("dialog", { name: "Weekly Add" });
     await user.click(within(reopenedDialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
     await screen.findByText(/^Weekly Add saved/);
 
     // The older load answers with Deck X as it was before the save; reopening Deck X loads it again.
@@ -2330,6 +2476,7 @@ describe("Vault and season persistence", () => {
     await user.click(screen.getByRole("button", { name: "Weekly Add" }));
     const reopenedDialog = await screen.findByRole("dialog", { name: "Weekly Add" });
     await user.click(within(reopenedDialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
     await screen.findByText(/^Weekly Add saved/);
     // Deck X's loads answer after the save made them stale.
     await settlePoolLoads(() => heldLoads.forEach((load) => load.release()));
@@ -2357,6 +2504,7 @@ describe("Vault and season persistence", () => {
     await user.click(screen.getByRole("button", { name: "Weekly Add" }));
     const reopenedDialog = await screen.findByRole("dialog", { name: "Weekly Add" });
     await user.click(within(reopenedDialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
     await screen.findByText(/^Weekly Add saved/);
     await settlePoolLoads(() => heldLoads[0]!.release());
 
@@ -2386,6 +2534,7 @@ describe("Vault and season persistence", () => {
     const deckPanel = screen.getByRole("region", { name: "Deck X" });
 
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
     await screen.findByText(/^Weekly Add saved/);
 
     expect(within(deckPanel).getByText("Loading deck.")).toBeTruthy();
@@ -2419,11 +2568,12 @@ describe("Vault and season persistence", () => {
     await createEmptySeasonDeck(user, "Deck C");
     await user.click(screen.getByRole("button", { name: "Deck home" }));
     await user.click(screen.getByRole("button", { name: "Delete Deck C" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Delete Deck C" })).getByRole("button", { name: "Delete" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Delete Deck C" })).getByRole("button", { name: "Delete deck" }));
     await screen.findByText("Deck deleted.");
     await user.click(screen.getByRole("button", { name: "Weekly Add" }));
     const reopenedDialog = await screen.findByRole("dialog", { name: "Weekly Add" });
     await user.click(within(reopenedDialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
     await screen.findByText(/^Weekly Add saved/);
     await settlePoolLoads(() => heldLoads.forEach((load) => load.release()));
     await user.click(await screen.findByRole("button", { name: /^Deck Y.*cards/ }));
@@ -2525,10 +2675,19 @@ describe("Vault and season persistence", () => {
     expect((within(dialog).getByLabelText("Lightning Bolt quantity") as HTMLInputElement).value).toBe("3");
     expect((within(dialog).getByLabelText("Ornithopter quantity") as HTMLInputElement).value).toBe("1");
     expect(within(dialog).getByText("Selected: 4 cards.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("3 cards added to Weekly Add. Save Weekly Add to keep this.");
     // Nothing is saved until the player saves Weekly Add as usual.
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
 
+    // Leaving with the imported picks unsaved asks first (#361).
+    await user.click(screen.getByRole("link", { name: "Back to season page" }));
+    const leaveDialog = screen.getByRole("dialog", { name: "Leave without saving?" });
+    expect(within(leaveDialog).getByText("You have unsaved changes to this Weekly Add. Leave without saving?")).toBeTruthy();
+    await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
+    expect(within(dialog).getByText("Selected: 4 cards.")).toBeTruthy();
+
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
 
     await waitFor(() => {
       expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(true);
@@ -2649,10 +2808,10 @@ describe("Vault and season persistence", () => {
         .map((url) => url.searchParams.get("sets"));
 
     render(
-      <MemoryRouter initialEntries={["/seasons/season-a/season-vault-deck-builder"]}>
+      <MemoryDataRouter initialEntries={["/seasons/season-a/season-vault-deck-builder"]}>
         <AppRoutes />
         <SwitchSeasonButton to="/seasons/season-b/season-vault-deck-builder" />
-      </MemoryRouter>
+      </MemoryDataRouter>
     );
 
     // Season A's picker searches season A's set.
@@ -2687,6 +2846,7 @@ describe("Vault and season persistence", () => {
 
     await user.click(within(dialog).getByRole("checkbox", { name: "Select Serra Angel" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/seasons/season-b/card-pool/weekly-submission",
@@ -2760,10 +2920,10 @@ describe("Vault and season persistence", () => {
     const putCalls = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT");
 
     render(
-      <MemoryRouter initialEntries={["/seasons/season-a/season-vault-deck-builder"]}>
+      <MemoryDataRouter initialEntries={["/seasons/season-a/season-vault-deck-builder"]}>
         <AppRoutes />
         <SwitchSeasonButton to="/seasons/season-b/season-vault-deck-builder" />
-      </MemoryRouter>
+      </MemoryDataRouter>
     );
     const weeklyAddButton = await screen.findByRole("button", { name: "Weekly Add" });
     await waitFor(() => {
@@ -2797,6 +2957,7 @@ describe("Vault and season persistence", () => {
     expect(within(dialog).getByText("Selected: 0 cards.")).toBeTruthy();
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
     await waitFor(() => {
       expect(putCalls()).toHaveLength(1);
     });
@@ -2853,10 +3014,10 @@ describe("Vault and season persistence", () => {
     const user = userEvent.setup();
 
     render(
-      <MemoryRouter initialEntries={["/seasons/season-a/season-vault-deck-builder"]}>
+      <MemoryDataRouter initialEntries={["/seasons/season-a/season-vault-deck-builder"]}>
         <AppRoutes />
         <SwitchSeasonButton to="/seasons/season-b/season-vault-deck-builder" />
-      </MemoryRouter>
+      </MemoryDataRouter>
     );
     const weeklyAddButton = await screen.findByRole("button", { name: "Weekly Add" });
     await waitFor(() => {
@@ -2868,8 +3029,13 @@ describe("Vault and season persistence", () => {
     const seasonADialog = await screen.findByRole("dialog", { name: "Weekly Add" });
     await user.click(await within(seasonADialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(seasonADialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
     expect(await within(seasonADialog).findByRole("button", { name: "Saving…" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Switch season" }));
+    // Weekly Add still holds unsaved picks while its save runs, so leaving asks first (#361).
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Leave without saving?" })).getByRole("button", { name: "Leave without saving" })
+    );
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/seasons/season-b/card-pool/weekly-submission?week_number=1",
@@ -2894,6 +3060,7 @@ describe("Vault and season persistence", () => {
     );
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
 
     // Only season B's own save closes its Weekly Add and confirms it.
     expect(await screen.findByText("Weekly Add saved: 1 of 4 cards for Pre-Week 1")).toBeTruthy();
@@ -3221,6 +3388,7 @@ describe("Vault and season persistence", () => {
     await user.click(weeklyAddButton);
     const weeklyAdd = await screen.findByRole("dialog", { name: "Weekly Add" });
     await user.click(within(weeklyAdd).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
     await waitFor(() => expect(heldLoads).toHaveLength(1));
 
     await user.click(within(poolPanel).getByRole("button", { name: "View details for Lightning Bolt" }));
@@ -3437,6 +3605,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     await user.click(weeklyAddButton);
     const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
 
     expect(
       await screen.findByText(
@@ -3459,9 +3628,10 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     await within(library).findByRole("button", { name: /^Deck X.*cards/ });
 
     await user.click(within(library).getByRole("button", { name: "Copy Deck X" }));
+    await confirmStep(user, "Copy Deck");
     expect(await screen.findByText("Deck copied.")).toBeTruthy();
     await user.click(await within(library).findByRole("button", { name: "Delete Deck X Copy" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Delete Deck X Copy" })).getByRole("button", { name: "Delete" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Delete Deck X Copy" })).getByRole("button", { name: "Delete deck" }));
     expect(await screen.findByText("Deck deleted.")).toBeTruthy();
     expect(within(library).queryByRole("button", { name: /^Deck X Copy.*cards/ })).toBeNull();
 
@@ -3470,6 +3640,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     expect(within(createDialog).getByText("Season decks use the current season minimum-size rule.")).toBeTruthy();
     await user.type(within(createDialog).getByLabelText("Deck name"), "Deck Z");
     await user.click(within(createDialog).getByRole("button", { name: "Save" }));
+    await confirmStep(user, "Create deck");
     expect(await screen.findByRole("region", { name: "Deck Z" })).toBeTruthy();
 
     expect(seasonDeckWrites(fetchMock)).toEqual([
@@ -3490,8 +3661,11 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     dragSelectedTileToTarget(await findNamedCardTile(poolPanel, { name: "Lightning Bolt" }), deckPanel);
     expect(await within(deckPanel).findByText("2 / 40 cards")).toBeTruthy();
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+    await confirmStep(user, "Save Deck");
     expect(await screen.findByText("Deck saved.")).toBeTruthy();
     await user.click(within(deckPanel).getByRole("button", { name: "Export to Profile" }));
+    expect(within(await findStepDialog("Export to Profile")).getByText("Export Deck X to your profile decks?")).toBeTruthy();
+    await confirmStep(user, "Export to Profile");
     expect(await screen.findByText("Exported to profile deck Deck X.")).toBeTruthy();
 
     expect(seasonDeckWrites(fetchMock)).toEqual([
@@ -3528,6 +3702,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     const seasonDeckPanel = await within(rightPane).findByRole("region", { name: "Deck X" });
     await within(seasonDeckPanel).findByText("1 / 40 cards");
     await user.click(within(seasonDeckPanel).getByRole("button", { name: "Export to Profile" }));
+    await confirmStep(user, "Export to Profile");
     expect(await screen.findByText("Exported to profile deck Deck X.")).toBeTruthy();
 
     // The exported deck joins the loaded profile Decks at once, and the unsaved draft keeps its change.
@@ -3646,6 +3821,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     const poolPanel = await within(rightPane).findByRole("region", { name: "Season Pool" });
     fireEvent.mouseDown(await findNamedCardTile(deckPanel, { name: "Lightning Bolt" }), { clientX: 10, clientY: 10 });
     fireEvent.mouseUp(poolPanel, { clientX: 80, clientY: 80 });
+    await confirmStep(user, "Remove card");
     await waitFor(() => {
       expect(within(deckPanel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
     });
@@ -4151,6 +4327,7 @@ async function createEmptySeasonDeck(user: ReturnType<typeof userEvent.setup>, n
   const createDialog = screen.getByRole("dialog", { name: "Create Deck" });
   await user.type(within(createDialog).getByLabelText("Deck name"), name);
   await user.click(within(createDialog).getByRole("button", { name: "Save" }));
+  await confirmStep(user, "Create deck");
   return screen.findByRole("region", { name });
 }
 

@@ -1,7 +1,7 @@
 /// <reference types="node" />
 
 import { StrictMode } from "react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
@@ -544,9 +544,9 @@ describe("sandbox toolbar in the app shell", () => {
   async function renderAndSignIn(user: UserEvent) {
     render(
       <StrictMode>
-        <MemoryRouter initialEntries={["/login"]}>
+        <MemoryDataRouter initialEntries={["/login"]}>
           <AppRoutes />
-        </MemoryRouter>
+        </MemoryDataRouter>
       </StrictMode>
     );
     const form = await screen.findByRole("form", { name: "Log in" });

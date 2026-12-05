@@ -2,6 +2,7 @@ import { createRef, useState, type ComponentProps } from "react";
 import { describe, expect, it, vi, type Mock } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { confirmStep } from "../confirmStep";
 
 import { previewImportText, type ImportPreview } from "../../src/api/imports";
 import { ImportPreviewReview } from "../../src/features/vault/ImportPreviewReview";
@@ -1892,6 +1893,7 @@ describe("Profile import wizard on the Vault page", () => {
     await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
     await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD);
     await user.click(namedButton(vaultPanel, "Save Vault"));
+    await confirmStep(user, "Save Vault");
 
     await waitFor(() => expect(savedBodies).toHaveLength(1));
     const savedBody = savedBodies[0] as { items: unknown[]; vault_version: string };

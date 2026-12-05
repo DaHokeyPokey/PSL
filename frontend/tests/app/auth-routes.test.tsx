@@ -1,5 +1,6 @@
 import { useEffect } from "react";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
+import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -134,10 +135,10 @@ function unverifiedUserResponse(): Response {
 
 function renderAt(path: string, onPathChange?: (path: string) => void) {
   return render(
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryDataRouter initialEntries={[path]}>
       {onPathChange ? <PathRecorder onPathChange={onPathChange} /> : null}
       <AppRoutes />
-    </MemoryRouter>
+    </MemoryDataRouter>
   );
 }
 
@@ -652,12 +653,12 @@ describe("auth route behavior", () => {
     globalThis.fetch = sessionAwareFetch({ loggedIn: true });
 
     render(
-      <MemoryRouter
+      <MemoryDataRouter
         initialEntries={[{ pathname: "/login", state: { from: { pathname: "//evil.example" } } }]}
       >
         <PathRecorder onPathChange={(path) => paths.push(path)} />
         <AppRoutes />
-      </MemoryRouter>
+      </MemoryDataRouter>
     );
 
     await waitFor(() => {

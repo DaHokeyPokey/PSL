@@ -45,6 +45,8 @@ import { formatScheduleMatch } from "../schedule/ScheduleWeekTable";
 import { todayDateString } from "../../app/sandboxClock";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
+import { useConfirmAction } from "../../components/useConfirmAction";
+import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { CatchUpBanner } from "../seasons/CatchUpBanner";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { weeklyAddWeekLabel } from "../seasons/weeklyAddWeeks";
@@ -172,7 +174,6 @@ function CommissionerDashboard() {
   const [schedule, setSchedule] = useState<SeasonSchedule | null>(null);
   const [isScheduleLoading, setIsScheduleLoading] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
-  const [scheduleNotice, setScheduleNotice] = useState<string | null>(null);
   const [draftProblem, setDraftProblem] = useState<DraftScheduleProblem | null>(null);
   const [isGeneratingSchedule, setIsGeneratingSchedule] = useState(false);
   const [scheduleReloadKey, setScheduleReloadKey] = useState(0);
@@ -194,6 +195,13 @@ function CommissionerDashboard() {
   const [isFinishingCatchUp, setIsFinishingCatchUp] = useState(false);
   const [activeMessageQueue, setActiveMessageQueue] = useState<CommissionerMessageQueue>("disputes");
   const [canInviteUsers, setCanInviteUsers] = useState(false);
+  const { confirmAction, confirmElements } = useConfirmAction();
+  const editingMatch = schedule?.matches.find((match) => match.id === editingMatchId) ?? null;
+  // A changed but unsaved match edit warns before leaving (#361).
+  const leaveWarning = useUnsavedChangesWarning(
+    editingMatch !== null && JSON.stringify(editForm) !== JSON.stringify(matchEditFormFromMatch(editingMatch)),
+    "this form"
+  );
 
   useEffect(() => {
     let isMounted = true;
@@ -236,7 +244,6 @@ function CommissionerDashboard() {
     setSchedule(null);
     setCanInviteUsers(false);
     setScheduleError(null);
-    setScheduleNotice(null);
     setDraftProblem(null);
     setEditingMatchId(null);
     setEditForm(emptyMatchEditForm());
@@ -369,22 +376,34 @@ function CommissionerDashboard() {
     setNotice(null);
   }
 
-  async function handleGeneratePlayoffBracket() {
-    if (!currentSeasonId) {
+  function handleGeneratePlayoffBracket(again: boolean) {
+    const seasonId = currentSeasonId;
+    if (!seasonId) {
       return;
     }
     setActionError(null);
     setNotice(null);
-    setIsGeneratingPlayoffBracket(true);
-    try {
-      const nextBracket = await generatePlayoffBracket(currentSeasonId);
-      setPlayoffBracket(nextBracket);
-      navigate(`/seasons/${encodeURIComponent(currentSeasonId)}/playoffs/${encodeURIComponent(nextBracket.id)}`);
-    } catch (caught) {
-      setActionError(safeSeasonError(caught, "Playoff bracket could not be generated."));
-    } finally {
-      setIsGeneratingPlayoffBracket(false);
-    }
+    confirmAction({
+      confirmLabel: again ? "Generate again" : "Generate playoff bracket",
+      message: again
+        ? "This replaces the draft bracket with new seeds from the current standings. A hand-made seed order is replaced. Agreed match times stay only where the same two players still meet in the same round."
+        : "Generate the playoff bracket from the current standings?",
+      run: async () => {
+        setIsGeneratingPlayoffBracket(true);
+        try {
+          const nextBracket = await generatePlayoffBracket(seasonId);
+          setPlayoffBracket(nextBracket);
+          navigate(`/seasons/${encodeURIComponent(seasonId)}/playoffs/${encodeURIComponent(nextBracket.id)}`, {
+            state: { successMessage: "Playoff bracket generated." }
+          });
+        } catch (caught) {
+          throw new Error(safeSeasonError(caught, "Playoff bracket could not be generated."));
+        } finally {
+          setIsGeneratingPlayoffBracket(false);
+        }
+      },
+      title: again ? "Generate the bracket again" : "Generate playoff bracket"
+    });
   }
 
   async function confirmCancelSeason() {
@@ -438,7 +457,6 @@ function CommissionerDashboard() {
     setEditingMatchId(match.id);
     setEditForm(matchEditFormFromMatch(match));
     setScheduleError(null);
-    setScheduleNotice(null);
   }
 
   function cancelEditingMatch() {
@@ -454,35 +472,54 @@ function CommissionerDashboard() {
     setEditForm((current) => ({ ...current, [field]: value }));
   }
 
-  async function generateSchedule(replaceExisting: boolean) {
-    setIsGeneratingSchedule(true);
+  function generateSchedule(replaceExisting: boolean) {
+    const seasonId = currentSeasonId;
     setScheduleError(null);
-    try {
-      await generateDraftSchedule(currentSeasonId, replaceExisting);
-      // Loading the dashboard publishes the fresh draft.
-      setDashboard(await loadCommissionerDashboard());
-      setScheduleReloadKey((key) => key + 1);
-    } catch (caught) {
-      setScheduleError(
-        safeSeasonError(
-          caught,
-          replaceExisting ? "Schedule could not be regenerated." : "Schedule could not be generated."
-        )
-      );
-    } finally {
-      setIsGeneratingSchedule(false);
-    }
+    confirmAction({
+      confirmLabel: replaceExisting ? "Regenerate schedule" : "Generate schedule",
+      message: replaceExisting
+        ? "Regenerate the schedule? This replaces the current draft schedule."
+        : "Generate the schedule for this season?",
+      run: async () => {
+        setIsGeneratingSchedule(true);
+        try {
+          await generateDraftSchedule(seasonId, replaceExisting);
+          // Loading the dashboard publishes the fresh draft.
+          setDashboard(await loadCommissionerDashboard());
+          setScheduleReloadKey((key) => key + 1);
+        } catch (caught) {
+          throw new Error(
+            safeSeasonError(caught, replaceExisting ? "Schedule could not be regenerated." : "Schedule could not be generated.")
+          );
+        } finally {
+          setIsGeneratingSchedule(false);
+        }
+      },
+      success: replaceExisting ? "Schedule regenerated." : "Schedule generated.",
+      title: replaceExisting ? "Regenerate schedule" : "Generate schedule"
+    });
   }
 
-  async function setMainTableMatch(match: ScheduleMatch, isMainTable: boolean) {
-    if (!currentSeasonId) {
+  function setMainTableMatch(match: ScheduleMatch, isMainTable: boolean) {
+    const seasonId = currentSeasonId;
+    if (!seasonId) {
       return;
     }
-    setIsSavingMatch(true);
     setScheduleError(null);
-    setScheduleNotice(null);
+    const matchLabel = formatScheduleMatch(match);
+    confirmAction({
+      confirmLabel: isMainTable ? "Set main table" : "Clear main table",
+      message: isMainTable ? `Make ${matchLabel} the main table match?` : `Clear the main table from ${matchLabel}?`,
+      run: () => saveMainTableMatch(seasonId, match, isMainTable),
+      success: isMainTable ? "Main table updated." : "Main table cleared.",
+      title: isMainTable ? "Set main table" : "Clear main table"
+    });
+  }
+
+  async function saveMainTableMatch(seasonId: string, match: ScheduleMatch, isMainTable: boolean) {
+    setIsSavingMatch(true);
     try {
-      const updatedMatch = await setScheduleMainTable(currentSeasonId, match.id, isMainTable);
+      const updatedMatch = await setScheduleMainTable(seasonId, match.id, isMainTable);
       setSchedule((current) =>
         current
           ? {
@@ -499,16 +536,26 @@ function CommissionerDashboard() {
             }
           : current
       );
-      setScheduleNotice(isMainTable ? "Main table updated." : "Main table cleared.");
     } catch (caught) {
-      setScheduleError(safeSeasonError(caught, "Main table selection could not be updated."));
+      throw new Error(safeSeasonError(caught, "Main table selection could not be updated."));
     } finally {
       setIsSavingMatch(false);
     }
   }
 
-  async function saveEditedMatch() {
-    if (!currentSeasonId || !editingMatchId) {
+  function scheduledPlayerName(userId: string): string {
+    const player = [
+      ...(dashboard?.members ?? []).map((member) => member.user),
+      ...(schedule?.participants ?? []),
+      ...(schedule?.matches ?? []).flatMap((match) => [match.playerOne, match.playerTwo])
+    ].find((candidate) => candidate?.id === userId);
+    return player ? playerName(player) : "Unknown player";
+  }
+
+  function saveEditedMatch() {
+    const seasonId = currentSeasonId;
+    const matchId = editingMatchId;
+    if (!seasonId || !matchId) {
       return;
     }
     const roundNumber = Number(editForm.roundNumber);
@@ -521,15 +568,21 @@ function CommissionerDashboard() {
       return;
     }
 
-    setIsSavingMatch(true);
     setScheduleError(null);
-    setScheduleNotice(null);
+    const payload = { playerOneUserId: editForm.playerOneUserId, playerTwoUserId: editForm.playerTwoUserId, roundNumber };
+    confirmAction({
+      confirmLabel: "Save match",
+      message: `Save match: Week ${roundNumber}, ${scheduledPlayerName(payload.playerOneUserId)} vs ${scheduledPlayerName(payload.playerTwoUserId)}?`,
+      run: () => saveMatch(seasonId, matchId, payload),
+      success: "Match updated.",
+      title: "Save match"
+    });
+  }
+
+  async function saveMatch(seasonId: string, matchId: string, payload: Parameters<typeof editPublishedMatch>[2]) {
+    setIsSavingMatch(true);
     try {
-      const updatedMatch = await editPublishedMatch(currentSeasonId, editingMatchId, {
-        playerOneUserId: editForm.playerOneUserId,
-        playerTwoUserId: editForm.playerTwoUserId,
-        roundNumber
-      });
+      const updatedMatch = await editPublishedMatch(seasonId, matchId, payload);
       setSchedule((current) =>
         current
           ? {
@@ -542,9 +595,8 @@ function CommissionerDashboard() {
       );
       setEditingMatchId(null);
       setEditForm(emptyMatchEditForm());
-      setScheduleNotice("Match updated.");
     } catch (caught) {
-      setScheduleError(safeSeasonError(caught, "Match could not be updated."));
+      throw new Error(safeSeasonError(caught, "Match could not be updated."));
     } finally {
       setIsSavingMatch(false);
     }
@@ -607,6 +659,8 @@ function CommissionerDashboard() {
           {notice}
         </ToastNotification>
       ) : null}
+      {confirmElements}
+      {leaveWarning}
       {actionError ? (
         <p className="notification is-danger is-light" role="alert">
           {actionError}
@@ -739,7 +793,7 @@ function CommissionerDashboard() {
           bracket={playoffBracket}
           isGenerating={isGeneratingPlayoffBracket}
           isLoadingBracket={isPlayoffLoading}
-          onGenerate={() => void handleGeneratePlayoffBracket()}
+          onGenerate={handleGeneratePlayoffBracket}
           onOpenPlayoff={(playoffId) =>
             navigate(`/seasons/${encodeURIComponent(activeSeason.id)}/playoffs/${encodeURIComponent(playoffId)}`)
           }
@@ -772,19 +826,18 @@ function CommissionerDashboard() {
           isLoading={isScheduleLoading}
           isSaving={isSavingMatch}
           members={dashboard.members}
-          notice={scheduleNotice}
           onCancelEdit={cancelEditingMatch}
           onEdit={startEditingMatch}
-          onGenerate={() => void generateSchedule(false)}
+          onGenerate={() => generateSchedule(false)}
           onOpenMatch={(matchId) =>
             navigate(
               `/seasons/${encodeURIComponent(activeSeason.id)}/matches/${encodeURIComponent(matchId)}?from=commissioner`
             )
           }
-          onMainTableChange={(match, isMainTable) => void setMainTableMatch(match, isMainTable)}
+          onMainTableChange={(match, isMainTable) => setMainTableMatch(match, isMainTable)}
           onPageChange={setSchedulePageIndex}
-          onRegenerate={() => void generateSchedule(true)}
-          onSave={() => void saveEditedMatch()}
+          onRegenerate={() => generateSchedule(true)}
+          onSave={saveEditedMatch}
           onUpdateEditField={updateEditField}
           pageIndex={schedulePageIndex}
           schedule={schedule}
@@ -909,7 +962,6 @@ function DashboardScheduleSection({
   isLoading,
   isSaving,
   members,
-  notice,
   onCancelEdit,
   onEdit,
   onGenerate,
@@ -933,7 +985,6 @@ function DashboardScheduleSection({
   isLoading: boolean;
   isSaving: boolean;
   members: CommissionerDashboardResponse["members"];
-  notice: string | null;
   onCancelEdit: () => void;
   onEdit: (match: ScheduleMatch) => void;
   onGenerate: () => void;
@@ -979,11 +1030,6 @@ function DashboardScheduleSection({
         </div>
         <CalendarDays aria-hidden="true" size={22} />
       </div>
-      {notice ? (
-        <p className="psl-commissioner-dashboard-inline-status" role="status">
-          {notice}
-        </p>
-      ) : null}
       {error ? (
         <p className="notification is-danger is-light" role="alert">
           {error}
@@ -1227,13 +1273,12 @@ function DashboardPlayoffPrepSection({
   isGenerating: boolean;
   isLoadingBracket: boolean;
   members: CommissionerDashboardResponse["members"];
-  onGenerate: () => void;
+  onGenerate: (again: boolean) => void;
   onOpenPlayoff: (playoffId: string) => void;
   onOpenRegularSeason: (playoffId: string) => void;
   schedule: SeasonSchedule | null;
   standings: StandingRow[];
 }) {
-  const [isRegenerateDialogOpen, setIsRegenerateDialogOpen] = useState(false);
   const matches = schedule?.matches ?? [];
   const unresolvedMatches = matches.filter((match) => dashboardMatchCloseout(match).needsAction);
   const finalMatchCount = matches.length - unresolvedMatches.length;
@@ -1342,7 +1387,7 @@ function DashboardPlayoffPrepSection({
               <button
                 className="button is-light"
                 disabled={isGenerating || !canGeneratePlayoffBracket}
-                onClick={() => setIsRegenerateDialogOpen(true)}
+                onClick={() => onGenerate(true)}
                 title={generateTitle}
                 type="button"
               >
@@ -1358,7 +1403,7 @@ function DashboardPlayoffPrepSection({
           <button
             className="button psl-commissioner-action-primary"
             disabled={isGenerating || !canGeneratePlayoffBracket}
-            onClick={onGenerate}
+            onClick={() => onGenerate(false)}
             title={generateTitle}
             type="button"
           >
@@ -1366,36 +1411,6 @@ function DashboardPlayoffPrepSection({
           </button>
         )}
       </div>
-
-      <ConfirmationDialog
-        actions={
-          <>
-            <button className="button" onClick={() => setIsRegenerateDialogOpen(false)} type="button">
-              Keep this bracket
-            </button>
-            <button
-              className="button psl-vault-action-button"
-              onClick={() => {
-                setIsRegenerateDialogOpen(false);
-                onGenerate();
-              }}
-              type="button"
-            >
-              Generate again
-            </button>
-          </>
-        }
-        headingId="regenerate-playoff-bracket-dialog-heading"
-        isOpen={isRegenerateDialogOpen}
-        onClose={() => setIsRegenerateDialogOpen(false)}
-        title="Generate the bracket again"
-      >
-        <p>
-          This replaces the draft bracket with new seeds from the current standings. A hand-made seed order is
-          replaced.
-        </p>
-        <p>Agreed match times stay only where the same two players still meet in the same round.</p>
-      </ConfirmationDialog>
     </section>
   );
 }

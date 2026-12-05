@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { fireConfirmStep, findStepDialog } from "../confirmStep";
+import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
@@ -449,9 +450,9 @@ function createSeasonWithSetSearchFetchMock(drafts: Record<string, unknown>[] = 
 
 function renderAt(path: string) {
   return render(
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryDataRouter initialEntries={[path]}>
       <AppRoutes />
-    </MemoryRouter>
+    </MemoryDataRouter>
   );
 }
 
@@ -785,6 +786,7 @@ describe("Commissioner portal routes", () => {
       expect((within(panel).getByRole("button", { name: "Generate playoff bracket" }) as HTMLButtonElement).disabled).toBe(false);
     });
     fireEvent.click(within(panel).getByRole("button", { name: "Generate playoff bracket" }));
+    await fireConfirmStep("Generate playoff bracket");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
@@ -797,6 +799,8 @@ describe("Commissioner portal routes", () => {
       );
     });
     expect(await screen.findByRole("heading", { name: "Playoffs" })).toBeTruthy();
+    // The bracket page says it worked (#361).
+    expect(await screen.findByText("Playoff bracket generated.")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Draft review" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Approve Playoffs & Complete Regular Season" })).toBeTruthy();
     await waitFor(() => {
@@ -867,6 +871,7 @@ describe("Commissioner portal routes", () => {
     ).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(5);
 
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Generate again" }));
 
     await waitFor(() => {
@@ -1057,7 +1062,13 @@ describe("Commissioner portal routes", () => {
     fireEvent.change(within(schedule).getByLabelText("Match week"), { target: { value: "3" } });
     fireEvent.change(within(schedule).getByLabelText("Player one"), { target: { value: "user-2" } });
     fireEvent.change(within(schedule).getByLabelText("Player two"), { target: { value: "user-1" } });
+    // Leaving with the match edit unsaved asks first; Stay keeps it (#361).
+    fireEvent.click(screen.getByRole("link", { name: "Go to Profile" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Leave without saving?" })).getByRole("button", { name: "Stay" }));
+    expect((within(schedule).getByLabelText("Match week") as HTMLSelectElement).value).toBe("3");
     fireEvent.click(within(schedule).getByRole("button", { name: "Save match" }));
+    expect(within(await findStepDialog("Save match")).getByText("Save match: Week 3, Ember Mage vs Commissioner?")).toBeTruthy();
+    await fireConfirmStep("Save match");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
@@ -1073,7 +1084,9 @@ describe("Commissioner portal routes", () => {
         })
       );
     });
-    expect(await within(schedule).findByText("Match updated.")).toBeTruthy();
+    // The message is a toast now, not inline text (#361).
+    expect((await screen.findByText("Match updated.")).closest(".psl-toast-notification")).toBeTruthy();
+    expect(within(schedule).queryByText("Match updated.")).toBeNull();
     fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
     expect(within(schedule).getByText("Week 3 of 3")).toBeTruthy();
     expect(within(schedule).getByText("Week 3")).toBeTruthy();
@@ -1357,6 +1370,7 @@ describe("Commissioner portal routes", () => {
     expect(Array.from(playerTwo.options, (option) => option.value)).toContain("user-1");
     fireEvent.change(playerOne, { target: { value: "user-1" } });
     fireEvent.click(within(schedule).getByRole("button", { name: "Save match" }));
+    await fireConfirmStep("Save match");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
@@ -1561,6 +1575,7 @@ describe("Commissioner portal routes", () => {
     expect(within(schedule).queryByRole("alert")).toBeNull();
 
     fireEvent.click(regenerate);
+    await fireConfirmStep("Regenerate schedule");
 
     expect(await within(schedule).findByText("Week 1 of 3")).toBeTruthy();
     expect(within(schedule).queryByRole("button", { name: "Regenerate schedule" })).toBeNull();
@@ -1609,6 +1624,8 @@ describe("Commissioner portal routes", () => {
     expect(within(schedule).queryByRole("button", { name: "Regenerate schedule" })).toBeNull();
 
     fireEvent.click(generate);
+    expect(within(await findStepDialog("Generate schedule")).getByText("Generate the schedule for this season?")).toBeTruthy();
+    await fireConfirmStep("Generate schedule");
     expect(generate.hasAttribute("disabled")).toBe(true);
 
     expect(await within(schedule).findByText("Week 1 of 3")).toBeTruthy();
@@ -1631,8 +1648,10 @@ describe("Commissioner portal routes", () => {
 
     const schedule = await screen.findByLabelText("Current season schedule");
     fireEvent.click(await within(schedule).findByRole("button", { name: "Generate schedule" }));
+    await fireConfirmStep("Generate schedule");
 
-    expect((await within(schedule).findByRole("alert")).textContent).toContain("A draft schedule already exists.");
+    // A refused generate keeps the confirm step open with the reason (#361).
+    expect((await within(await findStepDialog("Generate schedule")).findByRole("alert")).textContent).toContain("A draft schedule already exists.");
     expect(within(schedule).getByRole("button", { name: "Generate schedule" }).hasAttribute("disabled")).toBe(false);
   });
 
@@ -1727,6 +1746,7 @@ describe("Commissioner portal routes", () => {
     });
 
     fireEvent.click(await within(invites).findByRole("button", { name: "Invite embermage" }));
+    await fireConfirmStep("Send invite");
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/seasons/season-1/invites",
@@ -1834,6 +1854,7 @@ describe("Commissioner portal routes", () => {
 
     const schedule = await screen.findByLabelText("Current season schedule");
     fireEvent.click(await within(schedule).findByRole("button", { name: "Generate schedule" }));
+    await fireConfirmStep("Generate schedule");
     expect(await within(schedule).findByText(/Week \d of 3/)).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledWith(weekOneParticipantsUrl, expect.objectContaining({ credentials: "include" }));
 
@@ -1854,6 +1875,7 @@ describe("Commissioner portal routes", () => {
     expect(await screen.findByLabelText("Member invite search")).toBeTruthy();
     const schedule = screen.getByLabelText("Current season schedule");
     fireEvent.click(await within(schedule).findByRole("button", { name: "Generate schedule" }));
+    await fireConfirmStep("Generate schedule");
     expect(await within(schedule).findByText(/Week \d of 3/)).toBeTruthy();
     await settleRequests();
 
@@ -1978,6 +2000,7 @@ describe("Commissioner portal routes", () => {
     expect(secondMainTable.checked).toBe(false);
 
     fireEvent.click(secondMainTable);
+    await fireConfirmStep("Set main table");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
@@ -1989,7 +2012,9 @@ describe("Commissioner portal routes", () => {
         })
       );
     });
-    expect(await within(schedule).findByText("Main table updated.")).toBeTruthy();
+    // The message is a toast now, not inline text (#361).
+    expect((await screen.findByText("Main table updated.")).closest(".psl-toast-notification")).toBeTruthy();
+    expect(within(schedule).queryByText("Main table updated.")).toBeNull();
     expect(firstMainTable.checked).toBe(false);
     expect(secondMainTable.checked).toBe(true);
   });
@@ -2155,6 +2180,12 @@ describe("Commissioner portal routes", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Edit upcoming season settings" }));
     fireEvent.change(screen.getByLabelText("Participant limit"), { target: { value: "10" } });
+    // Leaving with the edit unsaved asks first; Stay keeps it (#361).
+    fireEvent.click(screen.getByRole("link", { name: "Go to Profile" }));
+    const leaveDialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    expect(within(leaveDialog).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
+    fireEvent.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
+    expect((screen.getByLabelText("Participant limit") as HTMLSelectElement).value).toBe("10");
     fireEvent.click(screen.getByRole("button", { name: "Close upcoming season settings editor" }));
     const confirmDialog = screen.getByRole("dialog", { name: "Save Upcoming Season changes" });
     fireEvent.click(within(confirmDialog).getByRole("button", { name: "Confirm changes" }));
@@ -2340,6 +2371,7 @@ describe("Commissioner portal routes", () => {
     expect(within(schedule).getByRole("button", { name: "Shuffle schedule" }).hasAttribute("disabled")).toBe(true);
 
     fireEvent.click(generate);
+    await fireConfirmStep("Generate schedule");
     expect(generate.hasAttribute("disabled")).toBe(true);
 
     expect(await within(schedule).findByText("Commissioner vs Ember Mage")).toBeTruthy();
@@ -2397,6 +2429,7 @@ describe("Commissioner portal routes", () => {
     const julySchedule = screen.getByLabelText("Upcoming season schedule");
     fireEvent.click(within(julySchedule).getByRole("button", { name: "Expand schedule" }));
     fireEvent.click(await within(julySchedule).findByRole("button", { name: "Generate schedule" }));
+    await fireConfirmStep("Generate schedule");
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
         6,
@@ -2719,6 +2752,10 @@ describe("Commissioner portal routes", () => {
     );
 
     fireEvent.click(pendingInvite);
+    const cancelDialog = await findStepDialog("Cancel invite");
+    expect(within(cancelDialog).getByText("Cancel the invite to sentmage?")).toBeTruthy();
+    expect(within(cancelDialog).getByRole("button", { name: "Cancel invite" }).className).toContain("is-danger");
+    await fireConfirmStep("Cancel invite");
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
         5,
@@ -2730,6 +2767,8 @@ describe("Commissioner portal routes", () => {
     expect(screen.getByRole("button", { name: "Invite sentmage" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Invite embermage" }));
+    expect(within(await findStepDialog("Send invite")).getByText("Send a season invite to embermage?")).toBeTruthy();
+    await fireConfirmStep("Send invite");
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
         6,
@@ -2745,6 +2784,8 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(screen.getByLabelText("Select declinedmage"));
     fireEvent.click(screen.getByLabelText("Select failmage"));
     fireEvent.click(screen.getByRole("button", { name: "Send selected invites" }));
+    expect(within(await findStepDialog("Send 2 invites")).getByText("Send 2 invites?")).toBeTruthy();
+    await fireConfirmStep("Send 2 invites");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
@@ -2764,7 +2805,7 @@ describe("Commissioner portal routes", () => {
         })
       );
     });
-    expect(screen.getByText("1 invite sent. 1 failed.")).toBeTruthy();
+    expect(await screen.findByText("1 invite sent. 1 failed.")).toBeTruthy();
     // Only the invite that went through turns pending; the failed one can be retried.
     expect(screen.getByRole("button", { name: "Cancel invite declinedmage" }).textContent).toContain("Invite sent");
     expect(screen.queryByRole("button", { name: "Invite again declinedmage" })).toBeNull();

@@ -1,5 +1,5 @@
 import { StrictMode } from "react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
@@ -96,9 +96,9 @@ function statusCallCount(fetchMock: ReturnType<typeof createAppFetch>): number {
 function renderAppAtLogin() {
   render(
     <StrictMode>
-      <MemoryRouter initialEntries={["/login"]}>
+      <MemoryDataRouter initialEntries={["/login"]}>
         <AppRoutes />
-      </MemoryRouter>
+      </MemoryDataRouter>
     </StrictMode>
   );
 }

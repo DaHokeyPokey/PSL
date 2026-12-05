@@ -31,7 +31,8 @@ import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionCont
 import { formatDate, formatLogTime, formatOptionalDate } from "../../app/formatTime";
 import { playerName } from "../../app/playerName";
 import { formatLifecyclePhase, numberField, SEASON_SETTING_DEFAULTS } from "./seasonSettings";
-import { ToastNotification } from "../../components/ToastNotification";
+import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
+import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
 import { MemberPlayoffPanel } from "../playoffs/PlayoffViews";
 import { SeasonStandingsPanel } from "../results/ResultsViews";
@@ -87,7 +88,12 @@ export function SeasonDetailPage() {
   const [inviteeUserId, setInviteeUserId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [packError, setPackError] = useState<PackError | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+  const { confirmAction, confirmElements, showSuccess } = useConfirmAction();
+  // Edited but unsaved season settings warn before leaving (#361).
+  const leaveWarning = useUnsavedChangesWarning(
+    season !== null && settingsForm !== null && JSON.stringify(settingsForm) !== JSON.stringify(formFromSeason(season)),
+    "this form"
+  );
   const [isLoading, setIsLoading] = useState(true);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [isSearchingSelectedSet, setIsSearchingSelectedSet] = useState(false);
@@ -167,7 +173,7 @@ export function SeasonDetailPage() {
     );
   }, [currentUserId, participants]);
 
-  async function handleSaveSettings(event: FormEvent<HTMLFormElement>) {
+  function handleSaveSettings(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!seasonId || !season || !settingsForm) {
       return;
@@ -175,33 +181,43 @@ export function SeasonDetailPage() {
 
     setError(null);
     setPackError(null);
-    setSuccess(null);
-    setIsSavingSettings(true);
-    try {
-      const updatedSeason = await updateSeasonSettings(seasonId, {
-        ...toSettingsPayload(settingsForm),
-        // The form has no fields for these, so they keep the season's values.
-        additionalSelectedSetIds: season.additionalSelectedSetIds,
-        includeCommissionerAsMember: season.includeCommissionerAsMember,
-        secondarySeasonPackCount: season.secondarySeasonPackCount
-      });
-      setSeason(updatedSeason);
-      setSettingsForm(formFromSeason(updatedSeason));
-      setSelectedSetResults(null);
-      setSetSearchQuery(setSearchLabel(updatedSeason));
-      setSetSearchResults(null);
-      setSuccess("Season settings saved.");
-    } catch (caught) {
-      const packField = caught instanceof ApiClientError ? PACK_ERROR_FIELDS[caught.code ?? ""] : undefined;
-      const packMessage = caught instanceof ApiClientError ? caught.error?.message.trim() : "";
-      if (packField && packMessage) {
-        setPackError({ field: packField, message: packMessage });
-      } else {
-        setError(safeSeasonError(caught, "We could not save season settings."));
-      }
-    } finally {
-      setIsSavingSettings(false);
-    }
+    const currentSeason = season;
+    const currentForm = settingsForm;
+    confirmAction({
+      confirmLabel: "Save settings",
+      message: `Save settings for ${currentSeason.name}?`,
+      run: async () => {
+        setPackError(null);
+        setIsSavingSettings(true);
+        try {
+          const updatedSeason = await updateSeasonSettings(seasonId, {
+            ...toSettingsPayload(currentForm),
+            // The form has no fields for these, so they keep the season's values.
+            additionalSelectedSetIds: currentSeason.additionalSelectedSetIds,
+            includeCommissionerAsMember: currentSeason.includeCommissionerAsMember,
+            secondarySeasonPackCount: currentSeason.secondarySeasonPackCount
+          });
+          setSeason(updatedSeason);
+          setSettingsForm(formFromSeason(updatedSeason));
+          setSelectedSetResults(null);
+          setSetSearchQuery(setSearchLabel(updatedSeason));
+          setSetSearchResults(null);
+        } catch (caught) {
+          const packField = caught instanceof ApiClientError ? PACK_ERROR_FIELDS[caught.code ?? ""] : undefined;
+          const packMessage = caught instanceof ApiClientError ? caught.error?.message.trim() : "";
+          if (packField && packMessage) {
+            // The field shows the reason too, so it is still there after Cancel.
+            setPackError({ field: packField, message: packMessage });
+            throw new Error(packMessage);
+          }
+          throw new Error(safeSeasonError(caught, "We could not save season settings."));
+        } finally {
+          setIsSavingSettings(false);
+        }
+      },
+      success: "Season settings saved.",
+      title: "Save settings"
+    });
   }
 
   async function handleSendInvite(event: FormEvent<HTMLFormElement>) {
@@ -217,7 +233,16 @@ export function SeasonDetailPage() {
     }
 
     setError(null);
-    setSuccess(null);
+    confirmAction({
+      confirmLabel: "Send invite",
+      message: `Send a season invite to ${normalizedInviteeUserId}?`,
+      run: () => sendInvite(seasonId, normalizedInviteeUserId),
+      success: "Invite sent.",
+      title: "Send invite"
+    });
+  }
+
+  async function sendInvite(seasonId: string, normalizedInviteeUserId: string) {
     setIsSendingInvite(true);
     try {
       const invite = await sendSeasonInvite(seasonId, normalizedInviteeUserId);
@@ -238,54 +263,66 @@ export function SeasonDetailPage() {
           : current
       );
       setInviteeUserId("");
-      setSuccess("Invite sent.");
     } catch (caught) {
-      setError(safeSeasonError(caught, "We could not send this invite."));
+      throw new Error(safeSeasonError(caught, "We could not send this invite."));
     } finally {
       setIsSendingInvite(false);
     }
   }
 
-  async function handlePublishSeason() {
-    if (!seasonId) {
+  function handlePublishSeason() {
+    if (!seasonId || !season) {
       return;
     }
 
     setError(null);
-    setSuccess(null);
-    setIsPublishing(true);
-    try {
-      const updatedSeason = await publishSeason(seasonId);
-      setSeason(updatedSeason);
-      setSettingsForm(formFromSeason(updatedSeason));
-      setSetSearchQuery(setSearchLabel(updatedSeason));
-      setSuccess("Season published.");
-    } catch (caught) {
-      setError(safeSeasonError(caught, "We could not publish this season."));
-    } finally {
-      setIsPublishing(false);
-    }
+    confirmAction({
+      confirmLabel: "Publish season",
+      message: `Publish ${season.name}?`,
+      run: async () => {
+        setIsPublishing(true);
+        try {
+          const updatedSeason = await publishSeason(seasonId);
+          setSeason(updatedSeason);
+          setSettingsForm(formFromSeason(updatedSeason));
+          setSetSearchQuery(setSearchLabel(updatedSeason));
+        } catch (caught) {
+          throw new Error(safeSeasonError(caught, "We could not publish this season."));
+        } finally {
+          setIsPublishing(false);
+        }
+      },
+      success: "Season published.",
+      title: "Publish season"
+    });
   }
 
-  async function handleArchiveSeason() {
-    if (!seasonId) {
+  function handleArchiveSeason() {
+    if (!seasonId || !season) {
       return;
     }
 
     setError(null);
-    setSuccess(null);
-    setIsArchiving(true);
-    try {
-      const updatedSeason = await archiveSeason(seasonId);
-      setSeason(updatedSeason);
-      setSettingsForm(formFromSeason(updatedSeason));
-      setSetSearchQuery(setSearchLabel(updatedSeason));
-      setSuccess("Season archived.");
-    } catch (caught) {
-      setError(safeSeasonError(caught, "We could not archive this season."));
-    } finally {
-      setIsArchiving(false);
-    }
+    confirmAction({
+      confirmLabel: "Archive season",
+      danger: true,
+      message: `Archive ${season.name}? ${CANNOT_UNDO}`,
+      run: async () => {
+        setIsArchiving(true);
+        try {
+          const updatedSeason = await archiveSeason(seasonId);
+          setSeason(updatedSeason);
+          setSettingsForm(formFromSeason(updatedSeason));
+          setSetSearchQuery(setSearchLabel(updatedSeason));
+        } catch (caught) {
+          throw new Error(safeSeasonError(caught, "We could not archive this season."));
+        } finally {
+          setIsArchiving(false);
+        }
+      },
+      success: "Season archived.",
+      title: "Archive season"
+    });
   }
 
   async function handleSetSearch() {
@@ -338,21 +375,30 @@ export function SeasonDetailPage() {
 
   function handlePoolQuantitySaved() {
     setError(null);
-    setSuccess("Quantity saved.");
+    showSuccess("Quantity saved.");
     setPoolReloadKey((current) => current + 1);
   }
 
   function handlePoolQuantityError(message: string) {
-    setSuccess(null);
     setError(message);
   }
 
-  async function handleRemoveParticipant(participant: SeasonParticipant) {
-    if (!seasonId) {
+  function handleRemoveParticipant(participant: SeasonParticipant) {
+    if (!seasonId || !season) {
       return;
     }
     setError(null);
-    setSuccess(null);
+    confirmAction({
+      confirmLabel: "Remove player",
+      danger: true,
+      message: `Remove ${playerName(participant.user)} from ${season.name}? ${CANNOT_UNDO}`,
+      run: () => removeParticipant(seasonId, participant),
+      success: "Participant removed.",
+      title: "Remove player"
+    });
+  }
+
+  async function removeParticipant(seasonId: string, participant: SeasonParticipant) {
     setRemovingParticipantId(participant.id);
     try {
       await removeSeasonParticipant(seasonId, participant.user.id);
@@ -369,13 +415,12 @@ export function SeasonDetailPage() {
             }
           : current
       );
-      setSuccess("Participant removed.");
       // Removing yourself leaves the season.
       if (participant.user.id === currentUserId) {
         refreshMenuProfile();
       }
     } catch (caught) {
-      setError(safeSeasonError(caught, "We could not remove this participant."));
+      throw new Error(safeSeasonError(caught, "We could not remove this participant."));
     } finally {
       setRemovingParticipantId(null);
     }
@@ -417,11 +462,8 @@ export function SeasonDetailPage() {
       ) : null}
 
       {error ? <div className="notification is-warning is-light">{error}</div> : null}
-      {success ? (
-        <ToastNotification onDismiss={() => setSuccess(null)} tone="success">
-          {success}
-        </ToastNotification>
-      ) : null}
+      {confirmElements}
+      {leaveWarning}
 
       <SeasonSummary season={season} />
       <CurrentSeasonOverview

@@ -200,6 +200,7 @@ test.describe("season journeys", () => {
         await expect(playerPage.getByText(`${shownName(playerOne)} entered the result: ${shownName(playerOne)} won 2-1`)).toBeVisible();
         await playerPage.getByLabel("Deck played (optional)").selectOption(deckId);
         await playerPage.getByRole("button", { name: "Confirm", exact: true }).click();
+        await playerPage.getByRole("dialog", { name: "Confirm result" }).getByRole("button", { name: "Confirm result" }).click();
         await expect(playerPage.getByText("Result confirmed.")).toBeVisible();
       });
     }
@@ -259,6 +260,7 @@ test.describe("season journeys", () => {
         await playerPage.getByRole("button", { name: "Dispute", exact: true }).click();
         await playerPage.getByLabel("Note (optional)").fill(note);
         await playerPage.getByRole("button", { name: "Submit dispute" }).click();
+        await playerPage.getByRole("dialog", { name: "Submit dispute" }).getByRole("button", { name: "Submit dispute" }).click();
         await expect(playerPage.getByText("Dispute submitted.")).toBeVisible();
       });
     }
@@ -269,6 +271,8 @@ test.describe("season journeys", () => {
     // The dispute has no score of its own, so only the entry is offered.
     await expect(page.getByRole("button", { name: `Resolve with ${shownName(playerTwo)} submission` })).toHaveCount(0);
     await page.getByRole("button", { name: `Resolve with ${shownName(playerOne)} submission` }).click();
+    // Every result action confirms first (#361).
+    await page.getByRole("dialog", { name: "Resolve result" }).getByRole("button", { name: "Resolve result" }).click();
     await expect(page.getByText("Result resolved.")).toBeVisible();
 
     const { result } = await readApi<MatchResult>(page, `${seasonPath}/matches/${match.id}/result`);

@@ -16,6 +16,7 @@ import { useReloadOnNewBuild } from "./reloadOnNewBuild";
 import { buildKey } from "./reloadOnPreloadError";
 import { SandboxToolbar } from "./SandboxToolbar";
 import { syncSandboxClock } from "./sandboxClock";
+import { NavigationSuccessToast } from "../components/NavigationSuccessToast";
 
 type NavbarPageConfig = {
   iconClass: MagicSymbolClass;
@@ -413,6 +414,7 @@ export function AppShell() {
             <NavbarTitleContext.Provider value={setNavbarTitle}>
               <SeasonWorkspaceModulesContext.Provider value={setWorkspaceModules}>
                 <Suspense fallback={<RouteLoadingState />}>
+                  <NavigationSuccessToast />
                   <Outlet />
                 </Suspense>
               </SeasonWorkspaceModulesContext.Provider>

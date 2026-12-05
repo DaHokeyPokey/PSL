@@ -29,7 +29,8 @@ import {
   viewerWallClock
 } from "../../app/formatTime";
 import { appDate, appNow } from "../../app/sandboxClock";
-import { ToastNotification } from "../../components/ToastNotification";
+import { useConfirmAction } from "../../components/useConfirmAction";
+import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { MatchResultPanel } from "../results/ResultsViews";
 import { safeSeasonError } from "../seasons/seasonErrors";
 
@@ -110,9 +111,14 @@ export function SeasonMatchPage() {
   const [agreedTimeInput, setAgreedTimeInput] = useState("");
   const [agreedTimeError, setAgreedTimeError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const { confirmAction, confirmElements } = useConfirmAction();
+  // A typed but unsaved agreed time warns before leaving (#361).
+  const leaveWarning = useUnsavedChangesWarning(
+    match !== null && agreedTimeInput !== toDatetimeLocalValue(match.agreedMatchTimeAt),
+    "this form"
+  );
 
   useEffect(() => {
     if (!seasonId || !matchId) {
@@ -163,14 +169,13 @@ export function SeasonMatchPage() {
     return () => setNavbarTitle(null);
   }, [season?.name, setNavbarTitle]);
 
-  async function handleSaveAgreedTime(event: FormEvent<HTMLFormElement>) {
+  function handleSaveAgreedTime(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!seasonId || !match) {
       return;
     }
 
     setError(null);
-    setSuccess(null);
     setAgreedTimeError(null);
     const enteredValue = agreedTimeInput.trim();
     const enteredMoment = agreedMoment(enteredValue, match.agreedMatchTimeAt);
@@ -181,21 +186,27 @@ export function SeasonMatchPage() {
       );
       return;
     }
-    setIsSaving(true);
-    try {
-      const updatedMatch = await setScheduleAgreedTime(
-        seasonId,
-        match.id,
-        enteredValue ? enteredMoment.toISOString() : null
-      );
-      setMatch(updatedMatch);
-      setAgreedTimeInput(toDatetimeLocalValue(updatedMatch.agreedMatchTimeAt));
-      setSuccess("Agreed time saved.");
-    } catch (caught) {
-      setError(safeSeasonError(caught, "We could not save the agreed match time."));
-    } finally {
-      setIsSaving(false);
-    }
+    const matchId = match.id;
+    confirmAction({
+      confirmLabel: "Save agreed time",
+      message: enteredValue
+        ? `Save agreed time: ${formatMatchTime(enteredMoment.toISOString())}?`
+        : "Clear the agreed time?",
+      run: async () => {
+        setIsSaving(true);
+        try {
+          const updatedMatch = await setScheduleAgreedTime(seasonId, matchId, enteredValue ? enteredMoment.toISOString() : null);
+          setMatch(updatedMatch);
+          setAgreedTimeInput(toDatetimeLocalValue(updatedMatch.agreedMatchTimeAt));
+        } catch (caught) {
+          throw new Error(safeSeasonError(caught, "We could not save the agreed match time."));
+        } finally {
+          setIsSaving(false);
+        }
+      },
+      success: "Agreed time saved.",
+      title: "Save agreed time"
+    });
   }
 
   if (!season && !error) {
@@ -261,11 +272,8 @@ export function SeasonMatchPage() {
           </Link>
         </div>
 
-        {success ? (
-          <ToastNotification onDismiss={() => setSuccess(null)} tone="success">
-            {success}
-          </ToastNotification>
-        ) : null}
+        {confirmElements}
+        {leaveWarning}
         {error ? <div className="notification is-warning is-light">{error}</div> : null}
 
         <section className="box psl-tool-panel" aria-labelledby="match-details-heading">
