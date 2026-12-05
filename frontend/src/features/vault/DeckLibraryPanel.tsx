@@ -1,4 +1,4 @@
-import { ArrowDownAZ, ArrowUpAZ, Copy, Search, Trash2, WalletCards, X } from "lucide-react";
+import { ArrowDownAZ, ArrowUpAZ, Copy, Pencil, Search, Trash2, WalletCards, X } from "lucide-react";
 import type { DragEvent, MouseEvent, ReactNode } from "react";
 
 import { MagicSymbol } from "../../components/MagicSymbol";
@@ -44,6 +44,7 @@ export interface DeckLibraryPanelProps {
   openCreateDeckDialog: () => void;
   openDeck: (deckId: string) => void;
   openDeleteDeckDialog: (deckToDelete: VaultDeck) => void;
+  openRenameDeckDialog: (deckToRename: VaultDeck) => void;
   releaseSourceCardsIntoDeck: (event: MouseEvent<HTMLElement>, deckId: string) => void;
   setDeckSuccess: (message: string | null) => void;
 }
@@ -69,6 +70,7 @@ export function DeckLibraryPanel({
   openCreateDeckDialog,
   openDeck,
   openDeleteDeckDialog,
+  openRenameDeckDialog,
   releaseSourceCardsIntoDeck,
   setDeckSuccess
 }: DeckLibraryPanelProps) {
@@ -251,6 +253,7 @@ export function DeckLibraryPanel({
                 onSort={view.sortByColumn}
                 openDeck={openDeck}
                 openDeleteDeckDialog={openDeleteDeckDialog}
+                openRenameDeckDialog={openRenameDeckDialog}
                 releaseSourceCardsIntoDeck={releaseSourceCardsIntoDeck}
                 sortDirection={view.sortDirection}
                 sortField={view.sortField}
@@ -295,6 +298,17 @@ export function DeckLibraryPanel({
                 onOpen={openDeck}
               />
               <div className="psl-deck-home-card-actions">
+                <button
+                  aria-label={`Rename ${deck.name}`}
+                  className="button psl-vault-toolbar-button psl-deck-home-action-button"
+                  onClick={() => {
+                    openRenameDeckDialog(deck);
+                  }}
+                  type="button"
+                >
+                  <Pencil aria-hidden="true" size={14} />
+                  <span>Rename</span>
+                </button>
                 <button
                   aria-label={`Copy ${deck.name}`}
                   className="button psl-vault-toolbar-button psl-deck-home-action-button"

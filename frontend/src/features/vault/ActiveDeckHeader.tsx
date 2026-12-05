@@ -1,11 +1,17 @@
-import { RotateCcw, Save, Upload } from "lucide-react";
-import type { ReactNode } from "react";
+import { Pencil, RotateCcw, Save, Upload } from "lucide-react";
+import { useId, type FormEvent, type ReactNode } from "react";
 
 import type { DeckOwnershipCheckStatus } from "../decks/deckDrafts";
 
 export interface ActiveDeckHeaderDeck {
   cardCount: number;
   minimumCardCount: number;
+  name: string;
+}
+
+// A deck name being typed (#466), with the server's refusal of the last try.
+export interface DeckNameDraft {
+  error: string | null;
   name: string;
 }
 
@@ -17,10 +23,17 @@ export interface ActiveDeckHeaderProps {
   isDirty: boolean;
   isExporting: boolean;
   isSaving: boolean;
+  /** The name being typed in place of the deck's name; null while the name shows. */
+  nameDraft: DeckNameDraft | null;
   navigation: ReactNode;
   onDiscard: () => void;
   /** Season decks only; profile decks have nothing to export to. */
   onExport: (() => void) | null;
+  onNameDraftChange: (name: string) => void;
+  /** Starts editing the name in place. */
+  onRename: () => void;
+  onRenameCancel: () => void;
+  onRenameSubmit: () => void;
   onSave: () => void;
   /** The server's ownership check of the draft: still out, or failed (#495). */
   ownershipCheckStatus: DeckOwnershipCheckStatus;
@@ -34,20 +47,75 @@ export function ActiveDeckHeader({
   isDirty,
   isExporting,
   isSaving,
+  nameDraft,
   navigation,
   onDiscard,
   onExport,
+  onNameDraftChange,
+  onRename,
+  onRenameCancel,
+  onRenameSubmit,
   onSave,
   ownershipCheckStatus,
   selectionActions
 }: ActiveDeckHeaderProps) {
+  const nameErrorId = useId();
+
+  function submitName(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    onRenameSubmit();
+  }
+
   return (
     <div className="psl-vault-source-panel-header psl-active-deck-header">
       <div className="psl-deck-builder-title-block">
         <label className="label psl-eyebrow psl-vault-pane-heading-label" htmlFor="deck-card-search">
           Decks
         </label>
-        <h2 className="psl-active-deck-name">{deck?.name ?? "Deck"}</h2>
+        {deck && nameDraft ? (
+          // The name edits in place (#466); Escape or Cancel drops the typed name.
+          <form className="psl-active-deck-rename" onSubmit={submitName}>
+            <input
+              aria-describedby={nameDraft.error ? nameErrorId : undefined}
+              aria-invalid={nameDraft.error ? true : undefined}
+              aria-label="Deck name"
+              autoFocus
+              className="input psl-active-deck-name-input"
+              maxLength={120}
+              onChange={(event) => onNameDraftChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  onRenameCancel();
+                }
+              }}
+              type="text"
+              value={nameDraft.name}
+            />
+            <button className="button psl-vault-toolbar-button" disabled={!nameDraft.name.trim()} type="submit">
+              <Save aria-hidden="true" size={15} />
+              <span>Save name</span>
+            </button>
+            <button className="button psl-vault-toolbar-button" onClick={onRenameCancel} type="button">
+              Cancel
+            </button>
+            {nameDraft.error ? (
+              <p className="help is-danger" id={nameErrorId}>
+                {nameDraft.error}
+              </p>
+            ) : null}
+          </form>
+        ) : (
+          <h2 className="psl-active-deck-name">
+            {deck ? (
+              <button className="psl-active-deck-name-button" onClick={onRename} title="Rename deck" type="button">
+                {deck.name}
+                <Pencil aria-hidden="true" size={15} />
+              </button>
+            ) : (
+              "Deck"
+            )}
+          </h2>
+        )}
         {deck ? (
           // Explicit role: Safari drops list semantics from an unstyled list.
           <ul aria-label="Deck status" className="psl-active-deck-status" role="list">

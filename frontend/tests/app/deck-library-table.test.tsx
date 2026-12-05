@@ -495,13 +495,15 @@ function renderPanel({
   isCopyingDeck = false,
   isDeletingDeck = false,
   isSeasonWorkspace = false,
-  libraryView = "table"
+  libraryView = "table",
+  openRenameDeckDialog = vi.fn()
 }: {
   decks: PanelDeck[];
   isCopyingDeck?: boolean;
   isDeletingDeck?: boolean;
   isSeasonWorkspace?: boolean;
   libraryView?: LibraryView;
+  openRenameDeckDialog?: (deck: PanelDeck) => void;
 }) {
   const view = render(
     <DeckLibraryPanel
@@ -525,6 +527,7 @@ function renderPanel({
       openCreateDeckDialog={vi.fn()}
       openDeck={vi.fn()}
       openDeleteDeckDialog={vi.fn()}
+      openRenameDeckDialog={openRenameDeckDialog}
       releaseSourceCardsIntoDeck={vi.fn()}
       setDeckSuccess={vi.fn()}
     />
@@ -559,23 +562,28 @@ describe("Deck Library table columns, sorting, and pages", () => {
     window.localStorage.removeItem(COLUMNS_STORAGE_KEY);
   });
 
-  it("labels Copy and Delete briefly in both views, keeping the deck name for screen readers (#466)", () => {
+  it("labels Rename, Copy and Delete briefly in both views, keeping the deck name for screen readers (#466)", () => {
     for (const libraryView of ["grid", "table"] as const) {
       for (const [isBusy, labels] of [
-        [false, ["Copy", "Delete"]],
-        [true, ["Copying…", "Deleting…"]]
+        [false, ["Rename", "Copy", "Delete"]],
+        [true, ["Rename", "Copying…", "Deleting…"]]
       ] as const) {
+        const openRenameDeckDialog = vi.fn();
         const { library, view } = renderPanel({
           decks: [panelDeck(1, { name: "Burn" })],
           isCopyingDeck: isBusy,
           isDeletingDeck: isBusy,
-          libraryView
+          libraryView,
+          openRenameDeckDialog
         });
 
-        expect([
-          within(library).getByRole("button", { name: "Copy Burn" }).textContent,
-          within(library).getByRole("button", { name: "Delete Burn" }).textContent
-        ]).toEqual(labels);
+        expect(
+          ["Rename Burn", "Copy Burn", "Delete Burn"].map(
+            (name) => within(library).getByRole("button", { name }).textContent
+          )
+        ).toEqual(labels);
+        fireEvent.click(within(library).getByRole("button", { name: "Rename Burn" }));
+        expect(openRenameDeckDialog).toHaveBeenCalledWith(expect.objectContaining({ deckId: "deck-1", name: "Burn" }));
         view.unmount();
       }
     }

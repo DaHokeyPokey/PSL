@@ -609,6 +609,55 @@ describe("viewer window routes", () => {
     expect(loadSeasonCardUsage).toHaveBeenCalledTimes(2);
   });
 
+  it("show a deck's new name on its tag when it is renamed elsewhere, for this card's decks only (#466)", async () => {
+    vi.mocked(loadCard).mockResolvedValue(BOLT_ITEM);
+    vi.mocked(loadCompleteCardPool).mockResolvedValue([
+      {
+        card: BOLT,
+        finish: "nonfoil",
+        id: "entry-1",
+        includedBasicLand: false,
+        ownerUserId: "user-1",
+        quantity: 3,
+        seasonId: "season-1",
+        updatedAt: "2026-06-07T20:30:00Z"
+      }
+    ]);
+    vi.mocked(loadSeasonCardUsage).mockResolvedValue({
+      decks: [{ copyCount: 3, deckId: "season-deck-1", name: "Red Deck" }],
+      record: { ...NO_RECORD }
+    });
+    const otherPage = listenAsAnotherPage();
+
+    renderAt("/window/cards/printing-bolt?opener=opener-page&season=season-1");
+    const card = await screen.findByRole("region", { name: "Lightning Bolt details" });
+    expect(await within(card).findByRole("button", { name: "Open Red Deck, 3 copies" })).toBeTruthy();
+
+    vi.mocked(loadSeasonCardUsage).mockResolvedValue({
+      decks: [{ copyCount: 3, deckId: "season-deck-1", name: "Red Aggro" }],
+      record: { ...NO_RECORD }
+    });
+    // A profile deck and another season's deck are not this card's season decks.
+    otherPage.channel.postMessage({ deckId: "deck-1", from: "other-page", name: "Burn", type: "deck-renamed" });
+    otherPage.channel.postMessage({
+      deckId: "season-deck-9",
+      from: "other-page",
+      name: "Elsewhere",
+      seasonId: "season-2",
+      type: "deck-renamed"
+    });
+    otherPage.channel.postMessage({
+      deckId: "season-deck-1",
+      from: "other-page",
+      name: "Red Aggro",
+      seasonId: "season-1",
+      type: "deck-renamed"
+    });
+
+    expect(await within(card).findByRole("button", { name: "Open Red Aggro, 3 copies" })).toBeTruthy();
+    expect(loadSeasonCardUsage).toHaveBeenCalledTimes(2);
+  });
+
   it("load a Vault card's copies again when the Vault changes elsewhere, through the storage event too", async () => {
     vi.stubGlobal("BroadcastChannel", undefined);
     const vaultWith = (totalQuantity: number) => ({

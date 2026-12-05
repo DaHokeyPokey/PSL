@@ -426,6 +426,46 @@ describe("Active deck workspace", () => {
     expect(within(actions).getByRole("button", { name: "Export to Profile" })).toBeTruthy();
   });
 
+  it("renames a season deck in place from its header through the confirm step, and tells other windows (#466)", async () => {
+    const seasonResponses = seasonFetch();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "PATCH" && requestUrl(input).pathname.endsWith("/seasons/season-1/decks/season-deck-1")) {
+        return jsonResponse({ deck: { ...SEASON_DECK_SUMMARY, name: "Bolt Tribal" } });
+      }
+      return seasonResponses(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const otherPage = new BroadcastChannel("psl");
+    const heard = vi.fn();
+    otherPage.onmessage = (event: MessageEvent) => heard(event.data);
+    onTestFinished(() => otherPage.close());
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+    await user.click(within(deckPanel).getByRole("button", { name: "Copy Limit Deck", description: "Rename deck" }));
+    const field = within(deckPanel).getByLabelText("Deck name");
+    await user.clear(field);
+    await user.type(field, "Bolt Tribal{Enter}");
+    await confirmStep(user, "Rename deck");
+
+    expect(await screen.findByText("Deck renamed to Bolt Tribal.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/decks/season-deck-1",
+      expect.objectContaining({ body: JSON.stringify({ name: "Bolt Tribal" }), method: "PATCH" })
+    );
+    const renamedPanel = screen.getByRole("region", { name: "Bolt Tribal" });
+    expect(within(renamedPanel).getByRole("heading", { name: "Bolt Tribal" })).toBeTruthy();
+    // The deck keeps its cards and status.
+    expect(within(deckStatus(renamedPanel)).getByText("3 / 40 cards")).toBeTruthy();
+    await waitFor(() =>
+      expect(heard).toHaveBeenCalledWith(
+        expect.objectContaining({ deckId: "season-deck-1", name: "Bolt Tribal", seasonId: "season-1", type: "deck-renamed" })
+      )
+    );
+  });
+
   it("numbers the mobile panes as source then deck and keeps their names and touch-sized actions", async () => {
     globalThis.fetch = profileFetch("owned-bolt") as unknown as typeof fetch;
 
