@@ -160,6 +160,8 @@ interface VaultWorkspaceOptions
   panes: VaultWorkspacePanes;
   // More Season Pool toolbar controls: the Weekly Add on /vault.
   sourceActions?: ReactNode;
+  // On /vault, a season deck exported to the profile joins the profile Decks beside it.
+  onDeckExported?: (deck: ProfileDeckSummary) => void;
 }
 
 type VaultWorkspace = ReturnType<typeof useVaultWorkspace>;
@@ -204,6 +206,7 @@ export function VaultDeckBuilderPage({
   });
   const seasonModules = useVaultWorkspace({
     changedDeckIds: weeklyAdd.changedDeckIds,
+    onDeckExported: workspace.addProfileDeck,
     panes: panesFor(true),
     poolReloadKey: weeklyAdd.poolReloadKey,
     seasonId: moduleSeason?.seasonId,
@@ -315,29 +318,36 @@ export function VaultDeckBuilderPage({
   }
 
   // Season decks take cards only from the Season Pool, and profile decks only from Card Search and the Vault (#471):
-  // a card dragged from one workspace's source or deck onto the other's deck pane is refused there.
-  function crossWorkspaceDrag(pane: VaultPane): { source: VaultWorkspace; target: VaultWorkspace } | null {
+  // a card dragged from one workspace's source or deck onto any pane showing the other's module is refused there,
+  // so it is neither added nor dropped out of its own Vault or deck.
+  function crossWorkspaceDrag(pane: VaultPane): { message: string; source: VaultWorkspace } | null {
     const id = paneModuleId(pane);
-    if (id === null || moduleOfId(id) !== "Deck") {
+    if (id === null) {
       return null;
     }
     const target = workspaceFor(id);
     const source = target === workspace ? seasonModules : workspace;
-    return source.cardDragIsOut() ? { source, target } : null;
+    if (!source.cardDragIsOut()) {
+      return null;
+    }
+    // A deck says which cards it takes; any other pane only that the two worlds don't mix.
+    const message =
+      moduleOfId(id) !== "Deck"
+        ? "Cards can't move between your season and your Vault."
+        : target.isSeasonWorkspace
+          ? "Season decks can only use cards from your Season Pool."
+          : "Profile decks can only use cards from Card Search and your Vault.";
+    return { message, source };
   }
 
   function refuseCrossWorkspaceDrop(
     event: { preventDefault: () => void; stopPropagation: () => void },
-    { source, target }: { source: VaultWorkspace; target: VaultWorkspace }
+    { message, source }: { message: string; source: VaultWorkspace }
   ) {
     event.preventDefault();
     event.stopPropagation();
     source.refuseCardDrop();
-    setDropRefusal(
-      target.isSeasonWorkspace
-        ? "Season decks can only use cards from your Season Pool."
-        : "Profile decks can only use cards from Card Search and your Vault."
-    );
+    setDropRefusal(message);
   }
 
   function paneDropGuards(pane: VaultPane) {
@@ -501,6 +511,7 @@ export function VaultDeckBuilderPage({
 // One world of the Vault and deck builder: the profile Vault and decks, or a season's Season Pool and season decks.
 function useVaultWorkspace({
   changedDeckIds = [],
+  onDeckExported,
   panes,
   poolReloadKey = 0,
   seasonId,
@@ -1029,7 +1040,7 @@ function useVaultWorkspace({
   }
 
   // Unlike createDeck, the deck list stays unloaded if it was: the wizard opens from the Vault pane before
-  // the Decks pane ever loads, and that load merges this deck in by id.
+  // the Decks pane ever loads, and that load merges this deck in by id. Other decks and their drafts stay as they are.
   function addImportedDeck(summary: ProfileDeckSummary) {
     setDecks((currentDecks) => [...currentDecks, profileVaultDeckFromSummary(summary)]);
   }
@@ -1516,6 +1527,7 @@ function useVaultWorkspace({
     try {
       const exportedDeck = await exportSeasonDeckToProfile(seasonId, activeDeck.deckId);
       setDeckSuccess(`Exported to profile deck ${exportedDeck.name}.`);
+      onDeckExported?.(exportedDeck);
     } catch (caught) {
       setDeckError(
         safeDeckPersistenceError(caught, "We could not export this season deck.")
@@ -2202,6 +2214,8 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
   );
 
   return {
+    // An imported or exported profile deck joins this profile workspace's Decks.
+    addProfileDeck: addImportedDeck,
     cardDragIsOut,
     clearModuleSelection,
     dialogs,

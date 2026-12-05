@@ -3331,6 +3331,51 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     expect(seasonRequests(fetchMock)).toEqual([]);
   });
 
+  it("follows the shell's current season until a season module opens", async () => {
+    const menuSeason = { value: WEEK_THREE_SEASON as Record<string, unknown> };
+    const { fetchMock, user } = renderVaultWithSeason({ menuSeason });
+    const home = await screen.findByRole("region", { name: "left module home" });
+    await within(home).findByRole("button", { name: "Open left Season Pool: Week Two Season" });
+
+    await reloadShellSeason(user, "Week Three Season");
+    expect(homeCardNames(home)).toEqual([
+      "Open left Card Search",
+      "Open left Vault",
+      "Open left Decks",
+      "Open left Season Pool: Week Three Season",
+      "Open left Season Decks: Week Three Season"
+    ]);
+
+    menuSeason.value = NO_SEASON;
+    await reloadShellSeason(user, null);
+    expect(homeCardNames(home)).toEqual(["Open left Card Search", "Open left Vault", "Open left Decks"]);
+    expect(seasonRequests(fetchMock)).toEqual([]);
+  });
+
+  it("keeps the season a module opened with when the shell's current season changes", async () => {
+    const menuSeason = { value: WEEK_THREE_SEASON as Record<string, unknown> };
+    const { fetchMock, user } = renderVaultWithSeason({ deck: { copies: 1 }, menuSeason });
+    const poolPanel = await openVaultSeasonModule(user, "left", "Season Pool");
+    await within(poolPanel).findAllByRole("article", { name: "Lightning Bolt" });
+
+    await reloadShellSeason(user, "Week Three Season");
+    const rightHome = screen.getByRole("region", { name: "right module home" });
+    expect(within(rightHome).getByRole("button", { name: "Open right Season Decks: Week Two Season" })).toBeTruthy();
+    expect(within(rightHome).queryByRole("button", { name: /Week Three Season/ })).toBeNull();
+
+    menuSeason.value = NO_SEASON;
+    await reloadShellSeason(user, null);
+    expect(within(rightHome).getByRole("button", { name: "Open right Season Decks: Week Two Season" })).toBeTruthy();
+    const library = await openVaultSeasonModule(user, "right", "Season Decks");
+    await user.click(await within(library).findByRole("button", { name: /^Deck X.*cards/ }));
+    await within(screen.getByRole("region", { name: "Right pane" })).findByText("1 / 40 cards");
+    expect(within(poolPanel).getAllByRole("article", { name: "Lightning Bolt" }).length).toBeGreaterThan(0);
+
+    const requests = seasonRequests(fetchMock);
+    expect(requests.some((path) => path.includes("/seasons/season-1/decks/user-1"))).toBe(true);
+    expect(requests.filter((path) => !path.includes("/seasons/season-1"))).toEqual([]);
+  });
+
   it("shows the same Season Pool cards and counts as the season workspace", async () => {
     const items = [
       seasonPoolEntry({ quantity: 2 }),
@@ -3463,6 +3508,43 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     expect(ownershipChecks()).not.toContain("/api/v1/profile/me/decks/ownership-check");
   });
 
+  it("adds an exported season deck to the loaded profile Decks, keeping an unsaved profile draft", async () => {
+    const { fetchMock, user } = renderVaultWithSeason({ deck: { copies: 1 } });
+    await user.click(await screen.findByRole("button", { name: "Open left Vault" }));
+    const leftPane = screen.getByRole("region", { name: "Left pane" });
+    const rightPane = screen.getByRole("region", { name: "Right pane" });
+    const vaultPanel = await within(leftPane).findByRole("region", { name: "Vault" });
+    // The profile Decks are loaded first, with Profile Deck edited but not saved.
+    await user.click(screen.getByRole("button", { name: "Open right Decks" }));
+    await user.click(await within(rightPane).findByRole("button", { name: /^Profile Deck.*cards/ }));
+    const profileDeckPanel = await within(rightPane).findByRole("region", { name: "Profile Deck" });
+    dragSelectedTileToTarget(await findNamedCardTile(vaultPanel, { name: "Serra Angel" }), profileDeckPanel);
+    expect(await within(profileDeckPanel).findByText("Unsaved changes")).toBeTruthy();
+
+    await user.click(within(leftPane).getByRole("button", { name: "Season Pool" }));
+    await within(leftPane).findByRole("region", { name: "Season Pool" });
+    await user.click(within(rightPane).getByRole("button", { name: "Season Decks" }));
+    await user.click(await within(rightPane).findByRole("button", { name: /^Deck X.*cards/ }));
+    const seasonDeckPanel = await within(rightPane).findByRole("region", { name: "Deck X" });
+    await within(seasonDeckPanel).findByText("1 / 40 cards");
+    await user.click(within(seasonDeckPanel).getByRole("button", { name: "Export to Profile" }));
+    expect(await screen.findByText("Exported to profile deck Deck X.")).toBeTruthy();
+
+    // The exported deck joins the loaded profile Decks at once, and the unsaved draft keeps its change.
+    await user.click(within(rightPane).getByRole("button", { name: "Decks" }));
+    const profileLibrary = await within(rightPane).findByRole("region", { name: "Decks" });
+    await user.click(within(profileLibrary).getByRole("button", { name: /^Profile Deck.*cards/ }));
+    const reopenedDraft = await within(rightPane).findByRole("region", { name: "Profile Deck" });
+    expect(within(reopenedDraft).getByText("Unsaved changes")).toBeTruthy();
+    expect(within(reopenedDraft).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
+    await user.click(within(reopenedDraft).getByRole("button", { name: "Deck home" }));
+    await user.click(await within(rightPane).findByRole("button", { name: /^Deck X.*cards/ }));
+    expect(await within(rightPane).findByRole("region", { name: "Deck X" })).toBeTruthy();
+    expect(
+      fetchMock.mock.calls.filter(([input]) => requestUrl(input).pathname === "/api/v1/profile/me/decks")
+    ).toHaveLength(1);
+  });
+
   it("refuses a Season Pool card on a profile deck with a message, while the Vault still fills it", async () => {
     const { user } = renderVaultWithSeason();
     const poolPanel = await openVaultSeasonModule(user, "left", "Season Pool");
@@ -3532,6 +3614,71 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     expect(within(profileDeckPanel).getByText("Empty deck")).toBeTruthy();
   });
 
+  it("refuses a season deck's card dropped on the profile Vault, while its own Season Pool still takes it out", async () => {
+    const { user } = renderVaultWithSeason({ deck: { copies: 1 } });
+    await openVaultSeasonModule(user, "left", "Season Decks");
+    await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
+    const deckPanel = await screen.findByRole("region", { name: "Deck X" });
+    await within(deckPanel).findByText("1 / 40 cards");
+    await user.click(screen.getByRole("button", { name: "Open right Vault" }));
+    const vaultPanel = await screen.findByRole("region", { name: "Vault" });
+    await within(vaultPanel).findByLabelText("2 cards in Serra Angel stack");
+    const page = document.querySelector(".psl-vault-page") as HTMLElement;
+
+    const boltTile = await findNamedCardTile(deckPanel, { name: "Lightning Bolt" });
+    fireEvent.mouseDown(boltTile, { clientX: 10, clientY: 10 });
+    fireEvent.mouseUp(vaultPanel, { clientX: 80, clientY: 80 });
+    expect(await screen.findByText("Cards can't move between your season and your Vault.")).toBeTruthy();
+    // No later missed-drop cleanup takes the card out either.
+    fireEvent.mouseUp(page, { clientX: 90, clientY: 90 });
+    dragSelectedTileToTarget(boltTile, vaultPanel);
+
+    expect(within(deckPanel).getByText("1 / 40 cards")).toBeTruthy();
+    expect(within(deckPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    expect(within(deckPanel).queryByText("Unsaved changes")).toBeNull();
+    expect(within(vaultPanel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
+    expect(within(vaultPanel).getByLabelText("2 cards in Serra Angel stack")).toBeTruthy();
+    expect((within(vaultPanel).getByRole("button", { name: "Save Vault" }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Dragged out to its own world's Season Pool, the card still leaves the deck.
+    const rightPane = screen.getByRole("region", { name: "Right pane" });
+    await user.click(within(rightPane).getByRole("button", { name: "Season Pool" }));
+    const poolPanel = await within(rightPane).findByRole("region", { name: "Season Pool" });
+    fireEvent.mouseDown(await findNamedCardTile(deckPanel, { name: "Lightning Bolt" }), { clientX: 10, clientY: 10 });
+    fireEvent.mouseUp(poolPanel, { clientX: 80, clientY: 80 });
+    await waitFor(() => {
+      expect(within(deckPanel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
+    });
+    expect(within(deckPanel).getByText("Unsaved changes")).toBeTruthy();
+  });
+
+  it("refuses a profile deck's card dropped on the Season Pool and keeps it in the deck", async () => {
+    const { user } = renderVaultWithSeason({ profileDeckHasSerra: true });
+    const poolPanel = await openVaultSeasonModule(user, "left", "Season Pool");
+    await within(poolPanel).findAllByRole("article", { name: "Lightning Bolt" });
+    const poolBefore = poolSummary(poolPanel);
+    await user.click(screen.getByRole("button", { name: "Open right Decks" }));
+    await user.click(await screen.findByRole("button", { name: /^Profile Deck.*cards/ }));
+    const deckPanel = await screen.findByRole("region", { name: "Profile Deck" });
+    const serraTile = await findNamedCardTile(deckPanel, { name: "Serra Angel" });
+    const deckCount = within(within(deckPanel).getByRole("list", { name: "Deck status" })).getByText(/ cards$/)
+      .textContent;
+    const page = document.querySelector(".psl-vault-page") as HTMLElement;
+
+    fireEvent.mouseDown(serraTile, { clientX: 10, clientY: 10 });
+    fireEvent.mouseUp(poolPanel, { clientX: 80, clientY: 80 });
+    expect(await screen.findByText("Cards can't move between your season and your Vault.")).toBeTruthy();
+    fireEvent.mouseUp(page, { clientX: 90, clientY: 90 });
+    dragSelectedTileToTarget(serraTile, poolPanel);
+
+    expect(within(deckPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
+    expect(
+      within(within(deckPanel).getByRole("list", { name: "Deck status" })).getByText(/ cards$/).textContent
+    ).toBe(deckCount);
+    expect(within(deckPanel).queryByText("Unsaved changes")).toBeNull();
+    expect(poolSummary(poolPanel)).toEqual(poolBefore);
+  });
+
   it("keeps an unsaved season deck marked Unsaved changes when its pane switches away and back", async () => {
     // The leave-page warning from #361 is not built yet; this is the unsaved-deck warning the season workspace has.
     const { user } = renderVaultWithSeason({ deck: { copies: 1 } });
@@ -3556,15 +3703,20 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
 });
 
 // The /vault page for a player whose current season is season-1 ("Week Two Season"): a profile Vault of two
-// Serra Angels and an empty "Profile Deck", plus the season's pool, deck X and Weekly Add (#471).
+// Serra Angels and "Profile Deck" (empty, or one Serra Angel), plus the season's pool, deck X and Weekly Add (#471).
+// Opening the user menu loads the profile again, with menuSeason's current season.
 function renderVaultWithSeason({
   deck,
+  menuSeason = { value: WEEK_TWO_SEASON },
   pool = { items: [seasonPoolEntry({ quantity: 2 })] },
+  profileDeckHasSerra = false,
   putResponse,
   submission = weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
 }: {
   deck?: SeasonDeckFixture;
+  menuSeason?: { value: Record<string, unknown> };
   pool?: SeasonPoolRowsFixture;
+  profileDeckHasSerra?: boolean;
   putResponse?: () => Response;
   submission?: unknown;
 } = {}) {
@@ -3572,11 +3724,32 @@ function renderVaultWithSeason({
     avatarUrl: null,
     currentSeason: { seasonId: "season-1", seasonName: "Week Two Season", state: "current" }
   } as unknown as ProfileDetail);
-  const profileDeck = (profileDeckEnvelope({ name: "Profile Deck" }) as { deck: unknown }).deck;
+  const profileDeckCards = profileDeckHasSerra
+    ? [
+        {
+          cardId: PROFILE_VAULT_SERRA_ANGEL_CARD.id,
+          collectorNumber: PROFILE_VAULT_SERRA_ANGEL_CARD.collectorNumber,
+          manaCost: PROFILE_VAULT_SERRA_ANGEL_CARD.manaCost,
+          manaValue: PROFILE_VAULT_SERRA_ANGEL_CARD.manaValue,
+          name: PROFILE_VAULT_SERRA_ANGEL_CARD.name,
+          rarity: PROFILE_VAULT_SERRA_ANGEL_CARD.rarity,
+          selectedCardId: "selected-serra-1",
+          setCode: PROFILE_VAULT_SERRA_ANGEL_CARD.setCode,
+          setName: PROFILE_VAULT_SERRA_ANGEL_CARD.setName,
+          typeLine: PROFILE_VAULT_SERRA_ANGEL_CARD.typeLine
+        }
+      ]
+    : [];
+  const profileDeck = (
+    profileDeckEnvelope({ cardCount: profileDeckCards.length, name: "Profile Deck" }) as { deck: unknown }
+  ).deck;
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
     const path = url.pathname;
     const method = init?.method ?? "GET";
+    if (path.endsWith("/profile/me") && method === "GET") {
+      return menuProfileResponse(menuSeason.value);
+    }
     if (path.endsWith("/seasons/season-1/card-pools/user-1")) {
       return jsonResponse({
         pool: {
@@ -3628,7 +3801,10 @@ function renderVaultWithSeason({
       return jsonResponse(profileDeckListEnvelope([profileDeck]));
     }
     if (path.endsWith("/profile/me/decks/deck-1") && method === "GET") {
-      return jsonResponse(profileDeckDetailEnvelope({ name: "Profile Deck" }));
+      return jsonResponse(profileDeckDetailEnvelope({ cards: profileDeckCards, name: "Profile Deck" }));
+    }
+    if (path.endsWith("/profile/me/decks/deck-exported") && method === "GET") {
+      return jsonResponse(profileDeckDetailEnvelope({ deckId: "deck-exported", name: "Deck X" }));
     }
     return vaultRouteFetch()(input, init);
   });
@@ -3637,6 +3813,72 @@ function renderVaultWithSeason({
 
   renderVaultRoute();
   return { fetchMock, user };
+}
+
+const WEEK_TWO_SEASON = { state: "current", season_id: "season-1", season_name: "Week Two Season" };
+const WEEK_THREE_SEASON = { state: "current", season_id: "season-2", season_name: "Week Three Season" };
+const NO_SEASON = { state: "none", season_id: null, season_name: null };
+
+function menuProfileResponse(currentSeason: Record<string, unknown>): Response {
+  return jsonResponse({
+    profile: {
+      id: "user-1",
+      username: "planeswalker",
+      display_name: "Planeswalker",
+      avatar_url: null,
+      selected_title: null,
+      available_titles: [],
+      current_season: {
+        allowed_set: null,
+        allowed_set_display: null,
+        start_date: null,
+        deck_size: null,
+        participant_limit: null,
+        current_record: null,
+        current_standing: null,
+        current_win_rate: null,
+        packs_remaining: null,
+        opponent: null,
+        message: null,
+        ...currentSeason
+      },
+      league_stats: {
+        career_wins: 0,
+        career_losses: 0,
+        career_win_rate: "0%",
+        most_wins_in_a_season: 0,
+        best_regular_season_finish: null,
+        longest_win_streak: 0
+      },
+      playoff_stats: {
+        appearances: 0,
+        wins: 0,
+        losses: 0,
+        win_rate: "0%",
+        championships: 0,
+        best_playoff_finish: null
+      },
+      vault_summary: {
+        cards_available: 0,
+        unique_printings: 0,
+        cards_available_display: "0 (0)",
+        decks_created: 0,
+        total_vault_value_display: "Not available"
+      }
+    }
+  });
+}
+
+// Opens and closes the user menu, which loads the profile again, and waits for the top bar's Season link to follow.
+async function reloadShellSeason(user: ReturnType<typeof userEvent.setup>, seasonName: string | null) {
+  const menuButton = screen.getByRole("button", { name: "Open user menu" });
+  await user.click(menuButton);
+  await user.click(menuButton);
+  await waitFor(() => {
+    expect(screen.queryByRole("link", { name: /^Season: / })?.getAttribute("title") ?? null).toBe(
+      seasonName === null ? null : `Season: ${seasonName}`
+    );
+  });
 }
 
 // Opens a season module from the pane's home card; returns the Season Pool or the Season Decks library.
