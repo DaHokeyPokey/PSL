@@ -100,6 +100,8 @@ export interface VaultCardInteractionModel {
   setSavedOwnedCards: StateSetter<OwnedVaultCard[]>;
   savedVaultVersion: string | null;
   setSavedVaultVersion: StateSetter<string | null>;
+  // Bumped by every save taken in, so a Vault load sent before it is dropped.
+  vaultWriteRef: MutableRefObject<number>;
   setIsWorkspaceVaultLoaded: StateSetter<boolean>;
   setDecks: StateSetter<VaultDeck[]>;
   // Adds cards to a deck at once, or once its detail loads (#440).
@@ -117,7 +119,7 @@ export interface VaultCardInteractionModel {
 }
 
 export function createVaultCardInteractions(model: VaultCardInteractionModel) {
-  const { activeDeck, activeDeckDropTargetId, activeVaultDropTargetPane, isSeasonWorkspace, ownedCards, paginatedSearchCards, searchSelectedCardIds, searchSelectedCardQuantities, setSearchSelectedCardIds, setSearchSelectedCardQuantities, vaultSelectedCardIds, vaultSelectedCardQuantities, setVaultSelectedCardIds, setVaultSelectedCardQuantities, deckSelectedCardIds, setDeckSelectedCardIds, setDeckDragSelectionIds, sourceDragSelectionIds, setSourceDragSelectionIds, setSourceDragModule, setActiveDeckDropTargetId, setActiveVaultDropTargetPane, sourceDragSelectionIdsRef, sourceDragModuleRef, sourceDropHandledRef, sourceDragFinishedRef, sourcePointerDragStartRef, deckDragSelectionIdsRef, deckDragFinishedRef, deckPointerDragStartRef, sourceDropModule, sourceDropTargetIsAvailable, vaultDropTargetIsAvailable, visibleSearchSelectionIds, visibleVaultSelectionIds, visibleDeckSelectionIds, currentVaultFilters, submittedVaultFilters, setSubmittedVaultFilters, setOwnedCards, setSavedOwnedCards, savedVaultVersion, setSavedVaultVersion, setIsWorkspaceVaultLoaded, setProfileVaultError, setVaultNotice, setIsSavingProfileVault, setVaultPage, setIsDeleteSelectedDeckCardsDialogOpen, setDecks, addCardsToDeck, setPaneModule, paneModule } = model;
+  const { activeDeck, activeDeckDropTargetId, activeVaultDropTargetPane, isSeasonWorkspace, ownedCards, paginatedSearchCards, searchSelectedCardIds, searchSelectedCardQuantities, setSearchSelectedCardIds, setSearchSelectedCardQuantities, vaultSelectedCardIds, vaultSelectedCardQuantities, setVaultSelectedCardIds, setVaultSelectedCardQuantities, deckSelectedCardIds, setDeckSelectedCardIds, setDeckDragSelectionIds, sourceDragSelectionIds, setSourceDragSelectionIds, setSourceDragModule, setActiveDeckDropTargetId, setActiveVaultDropTargetPane, sourceDragSelectionIdsRef, sourceDragModuleRef, sourceDropHandledRef, sourceDragFinishedRef, sourcePointerDragStartRef, deckDragSelectionIdsRef, deckDragFinishedRef, deckPointerDragStartRef, sourceDropModule, sourceDropTargetIsAvailable, vaultDropTargetIsAvailable, visibleSearchSelectionIds, visibleVaultSelectionIds, visibleDeckSelectionIds, currentVaultFilters, submittedVaultFilters, setSubmittedVaultFilters, setOwnedCards, setSavedOwnedCards, savedVaultVersion, setSavedVaultVersion, vaultWriteRef, setIsWorkspaceVaultLoaded, setProfileVaultError, setVaultNotice, setIsSavingProfileVault, setVaultPage, setIsDeleteSelectedDeckCardsDialogOpen, setDecks, addCardsToDeck, setPaneModule, paneModule } = model;
 
 function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     setSearchSelectedCardIds((currentSelectionIds) =>
@@ -269,6 +271,7 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
 
   // With sent (the cards a save sent), cards changed while it ran stay as unsaved changes.
   function takeSavedVault(vault: ProfileVaultDetail, sent?: OwnedVaultCard[]) {
+    vaultWriteRef.current += 1;
     const nextOwnedCards = vault.items.map(ownedVaultCardFromProfileVaultEntry);
     setSavedOwnedCards(nextOwnedCards);
     setOwnedCards((currentOwnedCards) =>

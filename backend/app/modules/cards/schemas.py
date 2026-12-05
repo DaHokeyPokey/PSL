@@ -87,6 +87,14 @@ class CardSearchItem(BaseModel):
         )
 
 
+class CardDetailResponse(BaseModel):
+    card: CardSearchItem
+
+    @classmethod
+    def from_result(cls, result: CardSearchResult) -> Self:
+        return cls(card=CardSearchItem.from_result(result))
+
+
 class CardSearchResponse(BaseModel):
     items: list[CardSearchItem]
     pagination: SearchPagination

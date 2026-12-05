@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useParams } from "react-router-dom";
 
-import type { SubmittedDeck } from "../../api/seasons";
+import { loadMatchResult, type ResultSubmission, type SubmittedDeck } from "../../api/seasons";
+import { ViewerWindowFrame, WindowBlockedNote } from "../../app/viewerWindows";
+import { safeSeasonError } from "../seasons/seasonErrors";
+import { useSeasonPlayerName } from "../seasons/useSeasonPlayerName";
 import { DeckAnalyticsPanel } from "../vault/DeckAnalyticsPanel";
 import { LibraryViewToggle, type LibraryView } from "../vault/LibraryPrimitives";
 import {
@@ -22,7 +26,7 @@ import {
   vaultCardFromSearchItem,
   vaultPagination
 } from "../vault/VaultCardPresentation";
-import { VaultCardInspector } from "../vault/VaultCardInspector";
+import { openCardWindow, VaultCardInspector } from "../vault/VaultCardInspector";
 import { VaultCardResultSurface } from "../vault/VaultCardResultSurface";
 import { useVaultCardFilters } from "../vault/useVaultCardFilters";
 import {
@@ -66,12 +70,18 @@ function submittedDeckStacks(deck: SubmittedDeck): DeckCardStack[] {
 // it on close, so each opening starts with no filters on page 1.
 export function SubmittedDeckModal({
   deck,
+  inWindow = false,
   onClose,
-  playerName
+  playerName,
+  windowBlocked = false
 }: {
   deck: SubmittedDeck;
+  // In its own window (#475): the deck alone, without the pop-up around it.
+  inWindow?: boolean;
   onClose: () => void;
   playerName: string;
+  // The pop-up stands in for a window the browser blocked.
+  windowBlocked?: boolean;
 }) {
   const title = `${playerName}'s deck: ${deck.seasonDeckName}`;
   const filters = useVaultCardFilters();
@@ -79,6 +89,7 @@ export function SubmittedDeckModal({
   const stacks = submittedDeckStacks(deck);
   const [view, setView] = useState<LibraryView>("grid");
   const [inspectedCard, setInspectedCard] = useState<VaultCardSummary | null>(null);
+  const [isCardWindowBlocked, setIsCardWindowBlocked] = useState(false);
   const dialogRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -92,6 +103,9 @@ export function SubmittedDeckModal({
   // On the document, so Escape still closes after focus falls out of the dialog (a control turning disabled).
   // The card pop-up on top marks its own Escape handled, so that Escape closes only the card pop-up.
   useEffect(() => {
+    if (inWindow) {
+      return;
+    }
     function closeOnEscape(event: globalThis.KeyboardEvent) {
       if (event.key === "Escape" && !event.defaultPrevented) {
         onClose();
@@ -99,7 +113,7 @@ export function SubmittedDeckModal({
     }
     document.addEventListener("keydown", closeOnEscape);
     return () => document.removeEventListener("keydown", closeOnEscape);
-  }, [onClose]);
+  }, [inWindow, onClose]);
 
   // As in the deck view, a changed filter or order starts again on page 1.
   useEffect(() => {
@@ -132,7 +146,12 @@ export function SubmittedDeckModal({
   // Safari does not focus a clicked button, and the card pop-up returns focus to the focused element.
   function inspectCard(event: MouseEvent<HTMLElement>, card: VaultCardSummary) {
     event.currentTarget.querySelector("button")?.focus();
-    setInspectedCard(card);
+    // In its own window when the browser allows (#475), with the card's details only.
+    const outcome = openCardWindow(card.cardId);
+    if (outcome !== "window") {
+      setIsCardWindowBlocked(outcome === "blocked");
+      setInspectedCard(card);
+    }
   }
 
   function trapTab(event: KeyboardEvent<HTMLElement>) {
@@ -156,6 +175,178 @@ export function SubmittedDeckModal({
     }
   }
 
+  const cardCountLine = <p className="psl-card-modal-set-line">{`${cardCount} card${cardCount === 1 ? "" : "s"}`}</p>;
+  // Beside the deck, not in it, so each keeps its own Tab trap. No usage: the signed-in player's copies,
+  // decks and record do not belong next to a played deck (#328).
+  const cardPopUp = inspectedCard ? (
+    <VaultCardInspector
+      card={inspectedCard}
+      onClose={() => setInspectedCard(null)}
+      windowBlocked={isCardWindowBlocked}
+    />
+  ) : null;
+  const body = (
+    <section className="modal-card-body psl-season-player-pool-body">
+      {windowBlocked ? <WindowBlockedNote /> : null}
+      <div className="psl-vault-search-panel psl-deck-search-panel">
+        <VaultCardFilterBar
+          emptyManaMessage="No mana colors in this deck."
+          emptyManaValueMessage="No mana values in this deck."
+          emptyRarityMessage="No rarities in this deck."
+          expandedSetGroups={filters.expandedSetGroups}
+          filterState={filters.openFilter}
+          manaFilterAriaLabel="Deck mana"
+          manaOptions={manaOptions}
+          manaValueFilterAriaLabel="Deck total mana"
+          manaValueOptions={manaValueOptions}
+          onClearManaColors={filters.clearManaColors}
+          onClearManaValues={filters.clearManaValues}
+          onClearRarities={filters.clearRarities}
+          onClearSetCodes={filters.clearSetCodes}
+          onCloseFilter={filters.closeFilter}
+          onSearchQueryChange={filters.setQuery}
+          onSetFilterQueryChange={filters.setSetFilterQuery}
+          onToggleExpandedSetGroup={filters.toggleExpandedSetGroup}
+          onToggleFilter={filters.toggleFilter}
+          onToggleManaColor={filters.toggleManaColor}
+          onToggleManaValue={filters.toggleManaValue}
+          onToggleRarity={filters.toggleRarity}
+          onToggleSetCode={filters.toggleSetCode}
+          onToggleSetGroup={filters.toggleSetGroup}
+          rarityFilterAriaLabel="Deck rarity"
+          rarityOptions={rarityOptions}
+          resetAction={{
+            ariaLabel: "Reset deck filters",
+            className: "psl-deck-reset-action-field",
+            disabled: !filters.filtersAreActive(),
+            label: "Reset",
+            onClick: filters.resetFilters
+          }}
+          resultControls={
+            <SourceResultControls
+              currentPage={pagination.currentPage}
+              firstPageLabel="First deck page"
+              lastPageLabel="Last deck page"
+              nextPageLabel="Next deck page"
+              onOrderChange={(event) => filters.setOrder(event.target.value as VaultCardOrder)}
+              onPageChange={setPage}
+              onPageSizeChange={(event) => filters.setPageSize(Number(event.target.value))}
+              order={order}
+              orderAriaLabel="Order deck cards"
+              pageNavLabel="Deck pages"
+              pageSelectAriaLabel="Deck page"
+              pageSize={pageSize}
+              pageSizeAriaLabel="Deck cards per page"
+              previousPageLabel="Previous deck page"
+              rangeText={pagination.rangeText}
+              totalCardCountText={totalCardCountLabel(filteredCardTotal)}
+              totalPages={pagination.totalPages}
+            />
+          }
+          searchAriaLabel="Deck search"
+          searchInputId="submitted-deck-card-search"
+          searchPlaceholder="Search deck"
+          searchQuery={query}
+          selectedManaColors={manaColors}
+          selectedManaValues={manaValues}
+          selectedRarities={rarities}
+          selectedSetCodes={selectedSetCodes}
+          setFilterAriaLabel="Deck set"
+          setFilterItems={setFilterItems}
+          setFilterQuery={filters.setFilterQuery}
+          setSearchAriaLabel="Search deck sets"
+        />
+      </div>
+
+      <LibraryViewToggle ariaLabel="Deck card view" onChange={setView} value={view} />
+
+      <VaultCardResultSurface
+        // The whole deck, not the filtered page the cards below show.
+        beforeContent={<DeckAnalyticsPanel stacks={stacks} />}
+        className="psl-vault-card-scroll-area psl-vault-card-density-small"
+        fallback={
+          <p className="psl-vault-empty-state">
+            {stacks.length > 0 ? "No deck cards match this filter." : "Empty deck"}
+          </p>
+        }
+        hasResults={pageStacks.length > 0}
+        items={pageStacks}
+        renderItem={(stack) => (
+          <article
+            aria-label={stack.card.name}
+            className="psl-vault-search-card-tile"
+            key={stack.stackKey}
+            onClick={(event) => inspectCard(event, stack.card)}
+          >
+            <div className="psl-vault-search-card-frame">
+              <button
+                aria-label={`View details for ${stack.card.name}`}
+                className="psl-vault-search-card-button"
+                type="button"
+              >
+                <VaultCardImage card={stack.card} className="psl-vault-search-card-image" />
+              </button>
+              <span className="psl-deck-card-stack-count">x{stack.quantity}</span>
+            </div>
+          </article>
+        )}
+        renderResults={
+          view === "table"
+            ? (tableStacks) => (
+                <div className="psl-deck-library-table-scroll">
+                  <table aria-label={`${deck.seasonDeckName} cards`} className="psl-deck-library-table psl-vault-card-table">
+                    <thead>
+                      <tr>
+                        {["Name", "Mana value", "Type", "Set", "Rarity", "Quantity"].map((header) => (
+                          <th key={header} scope="col">
+                            {header}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {tableStacks.map((stack) => (
+                        <tr
+                          className="psl-deck-library-table-row"
+                          key={stack.stackKey}
+                          onClick={(event) => inspectCard(event, stack.card)}
+                        >
+                          <td>
+                            <button
+                              aria-label={`View details for ${stack.card.name}`}
+                              className="psl-deck-library-table-open"
+                              type="button"
+                            >
+                              {stack.card.name}
+                            </button>
+                          </td>
+                          <td className="psl-deck-library-table-number">{stack.card.manaValue}</td>
+                          <td>{stack.card.typeLine}</td>
+                          <td title={stack.card.setCode}>{stack.card.setName}</td>
+                          <td>{stack.card.rarity}</td>
+                          <td className="psl-deck-library-table-number">{stack.quantity}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )
+            : undefined
+        }
+      />
+    </section>
+  );
+
+  if (inWindow) {
+    return (
+      <div className="psl-viewer-window-panel">
+        {cardCountLine}
+        {body}
+        {cardPopUp}
+      </div>
+    );
+  }
+
   return (
     <div className="modal is-active">
       <button
@@ -176,7 +367,7 @@ export function SubmittedDeckModal({
         <header className="modal-card-head psl-card-modal-head">
           <div className="psl-card-modal-title-row">
             <h2 className="modal-card-title">{title}</h2>
-            <p className="psl-card-modal-set-line">{`${cardCount} card${cardCount === 1 ? "" : "s"}`}</p>
+            {cardCountLine}
           </div>
           <button
             aria-label="Close"
@@ -186,158 +377,58 @@ export function SubmittedDeckModal({
             type="button"
           />
         </header>
-        <section className="modal-card-body psl-season-player-pool-body">
-          <div className="psl-vault-search-panel psl-deck-search-panel">
-            <VaultCardFilterBar
-              emptyManaMessage="No mana colors in this deck."
-              emptyManaValueMessage="No mana values in this deck."
-              emptyRarityMessage="No rarities in this deck."
-              expandedSetGroups={filters.expandedSetGroups}
-              filterState={filters.openFilter}
-              manaFilterAriaLabel="Deck mana"
-              manaOptions={manaOptions}
-              manaValueFilterAriaLabel="Deck total mana"
-              manaValueOptions={manaValueOptions}
-              onClearManaColors={filters.clearManaColors}
-              onClearManaValues={filters.clearManaValues}
-              onClearRarities={filters.clearRarities}
-              onClearSetCodes={filters.clearSetCodes}
-              onCloseFilter={filters.closeFilter}
-              onSearchQueryChange={filters.setQuery}
-              onSetFilterQueryChange={filters.setSetFilterQuery}
-              onToggleExpandedSetGroup={filters.toggleExpandedSetGroup}
-              onToggleFilter={filters.toggleFilter}
-              onToggleManaColor={filters.toggleManaColor}
-              onToggleManaValue={filters.toggleManaValue}
-              onToggleRarity={filters.toggleRarity}
-              onToggleSetCode={filters.toggleSetCode}
-              onToggleSetGroup={filters.toggleSetGroup}
-              rarityFilterAriaLabel="Deck rarity"
-              rarityOptions={rarityOptions}
-              resetAction={{
-                ariaLabel: "Reset deck filters",
-                className: "psl-deck-reset-action-field",
-                disabled: !filters.filtersAreActive(),
-                label: "Reset",
-                onClick: filters.resetFilters
-              }}
-              resultControls={
-                <SourceResultControls
-                  currentPage={pagination.currentPage}
-                  firstPageLabel="First deck page"
-                  lastPageLabel="Last deck page"
-                  nextPageLabel="Next deck page"
-                  onOrderChange={(event) => filters.setOrder(event.target.value as VaultCardOrder)}
-                  onPageChange={setPage}
-                  onPageSizeChange={(event) => filters.setPageSize(Number(event.target.value))}
-                  order={order}
-                  orderAriaLabel="Order deck cards"
-                  pageNavLabel="Deck pages"
-                  pageSelectAriaLabel="Deck page"
-                  pageSize={pageSize}
-                  pageSizeAriaLabel="Deck cards per page"
-                  previousPageLabel="Previous deck page"
-                  rangeText={pagination.rangeText}
-                  totalCardCountText={totalCardCountLabel(filteredCardTotal)}
-                  totalPages={pagination.totalPages}
-                />
-              }
-              searchAriaLabel="Deck search"
-              searchInputId="submitted-deck-card-search"
-              searchPlaceholder="Search deck"
-              searchQuery={query}
-              selectedManaColors={manaColors}
-              selectedManaValues={manaValues}
-              selectedRarities={rarities}
-              selectedSetCodes={selectedSetCodes}
-              setFilterAriaLabel="Deck set"
-              setFilterItems={setFilterItems}
-              setFilterQuery={filters.setFilterQuery}
-              setSearchAriaLabel="Search deck sets"
-            />
-          </div>
-
-          <LibraryViewToggle ariaLabel="Deck card view" onChange={setView} value={view} />
-
-          <VaultCardResultSurface
-            // The whole deck, not the filtered page the cards below show.
-            beforeContent={<DeckAnalyticsPanel stacks={stacks} />}
-            className="psl-vault-card-scroll-area psl-vault-card-density-small"
-            fallback={
-              <p className="psl-vault-empty-state">
-                {stacks.length > 0 ? "No deck cards match this filter." : "Empty deck"}
-              </p>
-            }
-            hasResults={pageStacks.length > 0}
-            items={pageStacks}
-            renderItem={(stack) => (
-              <article
-                aria-label={stack.card.name}
-                className="psl-vault-search-card-tile"
-                key={stack.stackKey}
-                onClick={(event) => inspectCard(event, stack.card)}
-              >
-                <div className="psl-vault-search-card-frame">
-                  <button
-                    aria-label={`View details for ${stack.card.name}`}
-                    className="psl-vault-search-card-button"
-                    type="button"
-                  >
-                    <VaultCardImage card={stack.card} className="psl-vault-search-card-image" />
-                  </button>
-                  <span className="psl-deck-card-stack-count">x{stack.quantity}</span>
-                </div>
-              </article>
-            )}
-            renderResults={
-              view === "table"
-                ? (tableStacks) => (
-                    <div className="psl-deck-library-table-scroll">
-                      <table aria-label={`${deck.seasonDeckName} cards`} className="psl-deck-library-table psl-vault-card-table">
-                        <thead>
-                          <tr>
-                            {["Name", "Mana value", "Type", "Set", "Rarity", "Quantity"].map((header) => (
-                              <th key={header} scope="col">
-                                {header}
-                              </th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {tableStacks.map((stack) => (
-                            <tr
-                              className="psl-deck-library-table-row"
-                              key={stack.stackKey}
-                              onClick={(event) => inspectCard(event, stack.card)}
-                            >
-                              <td>
-                                <button
-                                  aria-label={`View details for ${stack.card.name}`}
-                                  className="psl-deck-library-table-open"
-                                  type="button"
-                                >
-                                  {stack.card.name}
-                                </button>
-                              </td>
-                              <td className="psl-deck-library-table-number">{stack.card.manaValue}</td>
-                              <td>{stack.card.typeLine}</td>
-                              <td title={stack.card.setCode}>{stack.card.setName}</td>
-                              <td>{stack.card.rarity}</td>
-                              <td className="psl-deck-library-table-number">{stack.quantity}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )
-                : undefined
-            }
-          />
-        </section>
+        {body}
       </section>
-      {/* Beside the deck dialog, not in it, so each keeps its own Tab trap. No usage: the signed-in
-          player's copies, decks and record do not belong next to a played deck (#328). */}
-      {inspectedCard ? <VaultCardInspector card={inspectedCard} onClose={() => setInspectedCard(null)} /> : null}
+      {cardPopUp}
     </div>
+  );
+}
+
+// A match's played deck in its own window (#475). The server decides which decks this viewer may see (#452),
+// and a forfeit or cancelled match has no deck played, as in Deck used.
+export function SubmittedDeckWindow() {
+  const { matchId, seasonId, submissionId } = useParams();
+  const [submission, setSubmission] = useState<ResultSubmission | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const playerName = useSeasonPlayerName(seasonId, submission?.userId);
+  const deck = submission?.submittedDeck ?? null;
+
+  useEffect(() => {
+    if (!seasonId || !matchId) {
+      return;
+    }
+    let isMounted = true;
+    loadMatchResult(seasonId, matchId).then(
+      (result) => {
+        const played =
+          result.status === "forfeit" || result.status === "cancelled"
+            ? undefined
+            : result.submissions.find((item) => item.id === submissionId && item.submittedDeck);
+        if (isMounted) {
+          setSubmission(played ?? null);
+          setError(played ? null : "This deck is not available.");
+        }
+      },
+      (caught: unknown) => {
+        if (isMounted) {
+          setError(safeSeasonError(caught, "We could not load this deck."));
+        }
+      }
+    );
+    return () => {
+      isMounted = false;
+    };
+  }, [matchId, seasonId, submissionId]);
+
+  return (
+    <ViewerWindowFrame
+      isLoading={deck === null}
+      loadError={error}
+      title={deck ? `${playerName ?? "Player"}'s deck: ${deck.seasonDeckName}` : "Deck"}
+    >
+      {deck ? (
+        <SubmittedDeckModal deck={deck} inWindow onClose={() => window.close()} playerName={playerName ?? "Player"} />
+      ) : null}
+    </ViewerWindowFrame>
   );
 }

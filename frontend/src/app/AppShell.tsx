@@ -204,7 +204,9 @@ export function AppShell() {
     }),
     [menuCurrentSeason, refreshMenuProfile, refreshSession, session, setSession, syncMenuProfile]
   );
-  const showNavbar = session.status === "authenticated" || session.status === "unverified";
+  // A viewer's own window (#475) has its slim header instead of the navbar.
+  const isViewerWindow = location.pathname.startsWith("/window/");
+  const showNavbar = !isViewerWindow && (session.status === "authenticated" || session.status === "unverified");
   const navbarPage = getNavbarPageConfig(location.pathname);
   const routeSeasonName = routeSeasonNameFromState(location.state);
   const seasonVaultTitle = isSeasonVaultPath(location.pathname) ? routeSeasonName : null;

@@ -293,8 +293,9 @@ Verified-user card and set search routes under the configured API prefix, curren
 
 - `GET /api/v1/cards/search` - searches locally stored allowed Scryfall card printings with optional `q`, `set`, `sets`, `colors`, `rarity`, `mana_value`, `order`, `limit`, and `offset` filters. Blank search is valid and defaults to A-Z browsing.
 - `GET /api/v1/cards/sets/search?q=<query>&limit=<limit>&offset=<offset>` - searches locally stored allowed Scryfall sets.
+- `GET /api/v1/cards/{printing_id}` - returns one allowed card printing as `{"card": ...}`, in the same item shape card search lists, for a card's own window (#475). An unknown printing, or one card search would not list, answers `404 card_not_found`; a malformed id answers `422 validation_error`.
 
-Both routes require a verified authenticated user and return safe DTOs only. They do not expose raw Scryfall IDs, provider payloads, sync metadata, credentials, or internal search fields.
+All three routes require a verified authenticated user and return safe DTOs only. They do not expose raw Scryfall IDs, provider payloads, sync metadata, credentials, or internal search fields.
 
 Season-scoped selected-set browse keeps the same safe card DTO shape:
 

@@ -21,6 +21,7 @@ import { loadProfileVault, type ProfileVaultDetail } from "../../api/profile";
 import { changeCardPoolFinish, loadCompleteCardPool, type CardFinish, type CardPoolEntry } from "../../api/vault";
 import { SeasonWorkspaceModulesContext } from "../../app/AppShell";
 import { useAuthSession, useCurrentSeason, type CurrentSeason } from "../../app/AuthSessionContext";
+import { announce, openViewerWindow, PAGE_ID, useAnnouncements } from "../../app/viewerWindows";
 import { ToastNotification } from "../../components/ToastNotification";
 import { ChevronLeft, ChevronRight, Save } from "lucide-react";
 import { appendCardsToDraft, buildDeckDraftSummary, saveDeckCardsFromDraft } from "../decks/deckDrafts";
@@ -38,7 +39,7 @@ import { useDeckLibraryDensity } from "./useDeckLibraryView";
 import { isLandCard, useHideLands } from "./useHideLands";
 import { createVaultWorkspaceRenderers, vaultModuleLabel, vaultPaneHomeLabel } from "./VaultWorkspacePanels";
 import { ImportWizardDialog } from "./ImportWizardDialog";
-import { VaultCardInspector } from "./VaultCardInspector";
+import { openCardWindow, VaultCardInspector, withChangedPoolRows } from "./VaultCardInspector";
 import { createVaultCardInteractions } from "./VaultCardInteractions";
 import {
   VaultConfirmationDialog,
@@ -641,12 +642,17 @@ function useVaultWorkspace({
   const [deckPaneView, setDeckPaneView] = useState<DeckPaneView>("home");
   const [isCreateDeckDialogOpen, setIsCreateDeckDialogOpen] = useState(false);
   const [isImportWizardOpen, setIsImportWizardOpen] = useState(false);
+  // Set when the in-page Import stands in for a window the browser blocked (#475).
+  const [isImportWindowBlocked, setIsImportWindowBlocked] = useState(false);
+  // Bumped when another PSL page or window changed the saved Vault (#475), so it loads again.
+  const [vaultReloadKey, setVaultReloadKey] = useState(0);
   const [deckPendingDelete, setDeckPendingDelete] = useState<VaultDeck | null>(null);
   const [isDeleteDeckDialogOpen, setIsDeleteDeckDialogOpen] = useState(false);
   const [isDeleteSelectedDeckCardsDialogOpen, setIsDeleteSelectedDeckCardsDialogOpen] = useState(false);
   const [deckNameDraft, setDeckNameDraft] = useState("");
   const [deckSizeDraft, setDeckSizeDraft] = useState<VaultDeckSize>(40);
   const [selectedCard, setSelectedCard] = useState<VaultCardSummary | null>(null);
+  const [isCardWindowBlocked, setIsCardWindowBlocked] = useState(false);
   const [searchSelectedCardIds, setSearchSelectedCardIds] = useState<string[]>([]);
   const [searchSelectedCardQuantities, setSearchSelectedCardQuantities] = useState<Record<string, number>>({});
   const [vaultSelectedCardIds, setVaultSelectedCardIds] = useState<string[]>([]);
@@ -822,6 +828,13 @@ function useVaultWorkspace({
     vaultFilters.filtersAreActive() || Object.values(submittedVaultFilters).some((value) => value.length > 0);
   const deckFiltersAreActive = deckFilters.filtersAreActive();
   const vaultIsDirty = !isSeasonWorkspace && profileVaultDraftIsDirty(savedOwnedCards, ownedCards);
+  // Read when a Vault reload answers, which may be after the player changed the Vault.
+  const vaultIsDirtyRef = useRef(false);
+  useEffect(() => {
+    vaultIsDirtyRef.current = vaultIsDirty;
+  });
+  // Bumped by every Vault save or import this page takes in, so a load sent before it knows it is stale.
+  const vaultWriteRef = useRef(0);
   const deckIsDirty = activeDeck ? !deckCardsMatch(activeDeck.cards, activeDeck.savedCards) : false;
 
   useEffect(() => {
@@ -923,12 +936,17 @@ function useVaultWorkspace({
     }
 
     let isCurrent = true;
+    const writesAtStart = vaultWriteRef.current;
+    // A save or import taken in while the load was out is newer than it. A reload for another window's change
+    // (#475) also leaves edits made while it was out; their save meets the 409.
+    const keepsEdits = () =>
+      vaultWriteRef.current !== writesAtStart || (vaultReloadKey > 0 && vaultIsDirtyRef.current);
 
     async function loadSavedVault() {
       setIsLoadingProfileVault(true);
       try {
         const vault = await loadProfileVault();
-        if (!isCurrent) {
+        if (!isCurrent || keepsEdits()) {
           return;
         }
 
@@ -939,7 +957,7 @@ function useVaultWorkspace({
         setIsWorkspaceVaultLoaded(true);
         setProfileVaultError(null);
       } catch (caught) {
-        if (!isCurrent) {
+        if (!isCurrent || keepsEdits()) {
           return;
         }
 
@@ -959,7 +977,39 @@ function useVaultWorkspace({
     return () => {
       isCurrent = false;
     };
-  }, [isSeasonWorkspace]);
+  }, [isSeasonWorkspace, vaultReloadKey]);
+
+  // Other PSL pages and windows (#475): an Import window's imports, and Weekly Add saves, which change season holds.
+  useAnnouncements((message) => {
+    // An Import or card window this page opened opens one of its decks here: a season deck in the season's modules,
+    // any other in the profile ones.
+    if (message.type === "open-deck" && message.pageId === PAGE_ID) {
+      if (isSeasonWorkspace ? Boolean(seasonId) && message.seasonId === seasonId : message.seasonId === undefined) {
+        showDeck(message.deckId);
+      }
+      return;
+    }
+    if (isSeasonWorkspace) {
+      return;
+    }
+    if (message.type === "vault-changed" || message.type === "season-pool-changed") {
+      // Unsaved edits stay; their save is refused (409) against the changed Vault, as with any other change.
+      if (!vaultIsDirty) {
+        setVaultReloadKey((key) => key + 1);
+      }
+    } else if (message.type === "profile-deck-imported") {
+      addImportedDeck(message.deck);
+    } else if (message.type === "vault-draft-query" && message.pageId === PAGE_ID) {
+      announce({ dirty: vaultIsDirty, pageId: PAGE_ID, type: "vault-draft" });
+    }
+  });
+
+  // An Import window this page opened waits on unsaved Vault edits before a Vault import, as the in-page one does.
+  useEffect(() => {
+    if (!isSeasonWorkspace) {
+      announce({ dirty: vaultIsDirty, pageId: PAGE_ID, type: "vault-draft" });
+    }
+  }, [isSeasonWorkspace, vaultIsDirty]);
 
   useEffect(() => {
     // An unloaded pool loads fresh when its pane opens, so only a loaded or loading one re-fetches.
@@ -1030,6 +1080,7 @@ function useVaultWorkspace({
   // The import returns the whole saved Vault; taking it as saved and draft, like the first load,
   // keeps the next full-replacement save from dropping the imported cards.
   function takeImportedVault(vault: ProfileVaultDetail) {
+    vaultWriteRef.current += 1;
     const nextOwnedCards = vault.items.map(ownedVaultCardFromProfileVaultEntry);
     setSavedOwnedCards(nextOwnedCards);
     setOwnedCards(nextOwnedCards);
@@ -1053,6 +1104,30 @@ function useVaultWorkspace({
   function openDeckFromCardInspector(deckId: string) {
     setSelectedCard(null);
     showDeck(deckId);
+  }
+
+  // A card opens in its own window with this page's usage (#475); a blocked window or a narrow screen keeps the pop-up.
+  function inspectCard(card: VaultCardSummary) {
+    const outcome = openCardWindow(
+      card.cardId,
+      isSeasonWorkspace && !seasonId
+        ? undefined
+        : { poolEntryId: poolEntryOf(card)?.id, seasonId: isSeasonWorkspace ? seasonId : undefined }
+    );
+    if (outcome === "window") {
+      // The window's deck tags open decks here, so the deck list loads as for the pop-up.
+      void ensureDecksLoaded();
+      return;
+    }
+    setIsCardWindowBlocked(outcome === "blocked");
+    setSelectedCard(card);
+  }
+
+  // The stored Season Pool row a card shows, as the pool holds it now (#334).
+  function poolEntryOf(card: VaultCardSummary | null) {
+    return isSeasonWorkspace && card && "ownershipId" in card
+      ? ownedCards.find((owned) => owned.ownershipId === card.ownershipId)?.poolEntry
+      : undefined;
   }
 
   // The deck takes the pane that isn't showing the Vault, unless one already shows Decks.
@@ -1173,20 +1248,15 @@ function useVaultWorkspace({
   async function changePoolFinish(entry: CardPoolEntry, toFinish: CardFinish, quantity: number) {
     setIsChangingPoolFinish(true);
     try {
-      const { fromEntry, toEntry } = await changeCardPoolFinish({
+      const change = await changeCardPoolFinish({
         cardPrintingId: entry.card.id,
         fromFinish: entry.finish,
         quantity,
         seasonId: entry.seasonId,
         toFinish
       });
-      const changed = [fromEntry, toEntry].map(ownedVaultCardFromSeasonCardPoolEntry);
-      const withChanges = (cards: OwnedVaultCard[]) => [
-        ...cards.map((card) => changed.find((next) => next.ownershipId === card.ownershipId) ?? card),
-        ...changed.filter((next) => !cards.some((card) => card.ownershipId === next.ownershipId))
-      ];
-      setSavedOwnedCards(withChanges);
-      setOwnedCards(withChanges);
+      setSavedOwnedCards((cards) => withChangedPoolRows(cards, change));
+      setOwnedCards((cards) => withChangedPoolRows(cards, change));
       // A load still out may have read the pool before this change: a fresh load replaces it and ends its loading.
       if (isSeasonPoolLoadOutRef.current && seasonId && currentUserId) {
         void loadSeasonPool(seasonId, currentUserId);
@@ -1618,6 +1688,7 @@ function useVaultWorkspace({
     setSavedVaultVersion,
     setIsWorkspaceVaultLoaded,
     setProfileVaultError,
+    vaultWriteRef,
     setVaultNotice,
     setIsSavingProfileVault,
     setVaultPage,
@@ -1967,7 +2038,14 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     openDeckFilter,
     openDeleteDeckDialog,
     openDeleteSelectedDeckCardsDialog,
-    openImportWizard: () => setIsImportWizardOpen(true),
+    // Its own window (#475); in-page when the browser blocks it or the screen is narrow.
+    openImportWizard: () => {
+      const outcome = openViewerWindow("import", `/window/import?opener=${PAGE_ID}`);
+      if (outcome !== "window") {
+        setIsImportWindowBlocked(outcome === "blocked");
+        setIsImportWizardOpen(true);
+      }
+    },
     openPaneModule: panes.openOption,
     ownedCards,
     paginatedDeckCardStacks,
@@ -2044,7 +2122,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     setDeckSuccess,
     setListError,
     setSearchSelectedCardIds,
-    setSelectedCard,
+    inspectCard,
     setVaultSelectedCardIds,
     selectedSourceCardQuantity,
     sourceSearchError,
@@ -2069,11 +2147,8 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     unownedCardsStatus,
   });
 
-  // The stored Season Pool row the pop-up opened on, as the pool holds it now (#334).
-  const selectedPoolEntry =
-    isSeasonWorkspace && selectedCard && "ownershipId" in selectedCard
-      ? ownedCards.find((owned) => owned.ownershipId === selectedCard.ownershipId)?.poolEntry
-      : undefined;
+  // The stored Season Pool row the pop-up opened on.
+  const selectedPoolEntry = poolEntryOf(selectedCard);
 
   const dialogs = (
     <>
@@ -2180,6 +2255,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
         <VaultCardInspector
           card={selectedCard}
           onClose={() => setSelectedCard(null)}
+          windowBlocked={isCardWindowBlocked}
           usage={
             isSeasonWorkspace && !seasonId
               ? undefined
@@ -2208,6 +2284,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
           onOpenDeck={openImportedDeck}
           onVaultImported={takeImportedVault}
           vaultIsDirty={vaultIsDirty}
+          windowBlocked={isImportWindowBlocked}
         />
       ) : null}
     </>

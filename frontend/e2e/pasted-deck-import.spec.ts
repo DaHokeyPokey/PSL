@@ -52,6 +52,11 @@ test("imports a pasted deck list into a new Profile Deck with a changed printing
     }
   });
 
+  // This journey covers the import itself, so the browser blocks the Import window and the wizard opens in-page
+  // (#475); e2e/viewer-windows.spec.ts covers the windows.
+  await page.addInitScript(() => {
+    window.open = () => null;
+  });
   await page.goto("/vault");
   const leftPane = page.getByRole("region", { name: "Left pane", exact: true });
   await leftPane.getByRole("button", { name: "Open left Vault", exact: true }).click();

@@ -5,6 +5,8 @@ interface ConfirmationDialogProps {
   children: ReactNode;
   closeAriaLabel?: string;
   headingId: string;
+  // In a viewer's own window (#475): the content and actions alone, without the pop-up around them.
+  inWindow?: boolean;
   isOpen: boolean;
   isPending?: boolean;
   onClose?: () => void;
@@ -16,6 +18,7 @@ export function ConfirmationDialog({
   children,
   closeAriaLabel,
   headingId,
+  inWindow = false,
   isOpen,
   isPending = false,
   onClose,
@@ -37,6 +40,20 @@ export function ConfirmationDialog({
 
   if (!isOpen) {
     return null;
+  }
+
+  if (inWindow) {
+    return (
+      <section
+        aria-busy={isPending || undefined}
+        aria-label={typeof title === "string" ? title : undefined}
+        className="box psl-viewer-window-panel"
+        ref={dialogRef}
+      >
+        <div className="psl-vault-confirmation-copy">{children}</div>
+        <div className="psl-vault-confirmation-actions">{actions}</div>
+      </section>
+    );
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLElement>) {

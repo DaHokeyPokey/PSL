@@ -62,6 +62,9 @@ class FakeExecuteResult:
     def scalar_one(self) -> object:
         return self._values[0]
 
+    def first(self) -> object | None:
+        return self._values[0] if self._values else None
+
     def scalars(self) -> FakeScalarResult:
         return FakeScalarResult(self._values)
 
@@ -908,3 +911,107 @@ def test_search_cards_query_filters_card_name_only_not_set_metadata() -> None:
     assert "card_printings.collector_number" not in statement_text
     assert "scryfall_sets.code" not in statement_text
     assert "scryfall_sets.name" not in statement_text
+
+
+# One printing by id (#475), for a card's own window: the same item as card search, behind the same sign-in.
+def test_card_detail_requires_authentication() -> None:
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/cards/{uuid.uuid4()}")
+
+    assert response.status_code == 401
+    assert response.json() == {
+        "error": {
+            "code": "unauthenticated",
+            "message": "Authentication required.",
+            "request_id": ANY,
+        }
+    }
+
+
+def test_card_detail_returns_the_card_search_item(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_db = FakeDb()
+    set_record = _set_record()
+    card_record = _card_record(set_record.id)
+    calls: list[dict[str, object]] = []
+
+    async def fake_get_card(*args: object, **kwargs: object) -> CardSearchResult:
+        calls.append({"args": args, **kwargs})
+        return CardSearchResult(card=card_record, set_record=set_record)
+
+    async def fake_search_cards(*_args: object, **_kwargs: object) -> CardSearchPage:
+        return CardSearchPage(
+            results=[CardSearchResult(card=card_record, set_record=set_record)],
+            limit=25,
+            offset=0,
+            has_more=False,
+        )
+
+    monkeypatch.setattr(card_services, "get_card", fake_get_card)
+    monkeypatch.setattr(card_services, "search_cards", fake_search_cards)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/cards/{card_record.id}")
+    search_item = client.get("/api/v1/cards/search", params={"q": "test"}).json()["items"][0]
+
+    assert response.status_code == 200
+    assert calls == [{"args": (fake_db,), "printing_id": card_record.id}]
+    assert response.json() == {"card": search_item}
+    assert "legalities" not in response.text
+    assert "is_allowed_for_beta" not in response.text
+
+
+def test_card_detail_answers_not_found_for_an_unknown_printing(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_get_card(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(card_services, "get_card", fake_get_card)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/cards/{uuid.uuid4()}")
+
+    assert response.status_code == 404
+    assert response.json() == {
+        "error": {"code": "card_not_found", "message": "Card not found.", "request_id": ANY}
+    }
+
+
+def test_card_detail_rejects_a_malformed_printing_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_get_card(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("The card load should not run for a malformed id.")
+
+    monkeypatch.setattr(card_services, "get_card", fake_get_card)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
+    client = TestClient(app)
+
+    response = client.get("/api/v1/cards/not-a-card-id")
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+def test_get_card_loads_one_allowed_printing_with_its_set() -> None:
+    set_record = _set_record()
+    card_record = _card_record(set_record.id)
+    db = FakeSequenceSearchSession([[(card_record, set_record)]])
+
+    result = asyncio.run(card_services.get_card(db, printing_id=card_record.id))
+
+    assert result == CardSearchResult(card=card_record, set_record=set_record)
+    # Like card search, only printings and sets allowed for the beta.
+    where = str(cast(Any, db.statements[0]).whereclause)
+    assert "card_printings.id = " in where
+    assert "card_printings.is_allowed_for_beta IS true" in where
+    assert "scryfall_sets.is_allowed_for_beta IS true" in where
+
+
+def test_get_card_returns_none_for_a_missing_printing() -> None:
+    db = FakeSequenceSearchSession([[]])
+
+    assert asyncio.run(card_services.get_card(db, printing_id=uuid.uuid4())) is None
