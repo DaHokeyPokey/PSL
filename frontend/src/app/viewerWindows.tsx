@@ -51,7 +51,9 @@ export type PslAnnouncement =
   // An Import window asks the page that opened it whether its Vault has unsaved changes; the page answers.
   | { type: "vault-draft-query"; pageId: string }
   | { type: "vault-draft"; pageId: string; dirty: boolean }
-  | { type: "open-profile-deck"; pageId: string; deckId: string }
+  // An Import or card window asks the page that opened it to open one of that page's decks. A season deck carries
+  // its season, since a page can show profile and season modules side by side (#471).
+  | { type: "open-deck"; pageId: string; deckId: string; seasonId?: string }
   | { type: "rules-version-restore"; pageId: string; seasonId: string; rulesText: string };
 
 const CHANNEL_NAME = "psl";

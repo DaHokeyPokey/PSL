@@ -17,7 +17,7 @@ import {
   VaultCardImage,
   vaultPagination
 } from "../vault/VaultCardPresentation";
-import { VaultCardInspector } from "../vault/VaultCardInspector";
+import { openCardWindow, VaultCardInspector } from "../vault/VaultCardInspector";
 import { VaultCardResultSurface } from "../vault/VaultCardResultSurface";
 import { isLandCard, useHideLands } from "../vault/useHideLands";
 import { useVaultCardFilters, type VaultCardFilterSnapshot } from "../vault/useVaultCardFilters";
@@ -59,6 +59,7 @@ export function SeasonPlayerPoolModal({
   const [loadFailed, setLoadFailed] = useState(false);
   const [view, setView] = useState<LibraryView>("grid");
   const [inspectedCard, setInspectedCard] = useState<OwnedVaultCard | null>(null);
+  const [isCardWindowBlocked, setIsCardWindowBlocked] = useState(false);
   const dialogRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -127,7 +128,12 @@ export function SeasonPlayerPoolModal({
   // Safari does not focus a clicked button, and the card pop-up returns focus to the focused element.
   function inspectCard(event: MouseEvent<HTMLElement>, card: OwnedVaultCard) {
     event.currentTarget.querySelector("button")?.focus();
-    setInspectedCard(card);
+    // In its own window when the browser allows (#475), with the card's details only.
+    const outcome = openCardWindow(card.cardId);
+    if (outcome !== "window") {
+      setIsCardWindowBlocked(outcome === "blocked");
+      setInspectedCard(card);
+    }
   }
 
   function trapTab(event: KeyboardEvent<HTMLElement>) {
@@ -157,7 +163,11 @@ export function SeasonPlayerPoolModal({
   // Beside the pool, not in it, so each keeps its own Tab trap. No usage: the signed-in player's copies,
   // decks and record do not belong next to another player's pool.
   const cardPopUp = inspectedCard ? (
-    <VaultCardInspector card={inspectedCard} onClose={() => setInspectedCard(null)} />
+    <VaultCardInspector
+      card={inspectedCard}
+      onClose={() => setInspectedCard(null)}
+      windowBlocked={isCardWindowBlocked}
+    />
   ) : null;
   const body = (
     <section className="modal-card-body psl-season-player-pool-body">

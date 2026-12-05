@@ -2,11 +2,14 @@
 
 import { readFileSync } from "node:fs";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { loadCurrentUser, loginUser } from "../../src/api/auth";
+import { loadCard, type CardSearchItem } from "../../src/api/cards";
+import { loadProfileDeckCardUsage, loadSeasonCardUsage } from "../../src/api/decks";
+import { loadProfileVault } from "../../src/api/profile";
 import {
   listSeasonRulesVersions,
   loadMatchResult,
@@ -17,7 +20,7 @@ import {
   type SeasonDetail,
   type StandingRow
 } from "../../src/api/seasons";
-import { loadCompleteCardPool, type CardPoolCard } from "../../src/api/vault";
+import { changeCardPoolFinish, loadCompleteCardPool, type CardPoolCard, type CardPoolEntry } from "../../src/api/vault";
 import { announce, openViewerWindow, useAnnouncements, type PslAnnouncement } from "../../src/app/viewerWindows";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 import type { CurrentUser } from "../../src/types/auth";
@@ -26,6 +29,22 @@ vi.mock("../../src/api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/api/auth")>()),
   loadCurrentUser: vi.fn(),
   loginUser: vi.fn()
+}));
+
+vi.mock("../../src/api/cards", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/api/cards")>()),
+  loadCard: vi.fn()
+}));
+
+vi.mock("../../src/api/decks", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/api/decks")>()),
+  loadProfileDeckCardUsage: vi.fn(),
+  loadSeasonCardUsage: vi.fn()
+}));
+
+vi.mock("../../src/api/profile", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/api/profile")>()),
+  loadProfileVault: vi.fn()
 }));
 
 vi.mock("../../src/api/seasons", async (importOriginal) => ({
@@ -39,6 +58,7 @@ vi.mock("../../src/api/seasons", async (importOriginal) => ({
 
 vi.mock("../../src/api/vault", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/api/vault")>()),
+  changeCardPoolFinish: vi.fn(),
   loadCompleteCardPool: vi.fn()
 }));
 
@@ -92,6 +112,17 @@ const BOLT: CardPoolCard = {
     releasedAt: null
   },
   typeLine: "Instant"
+};
+
+// Lightning Bolt as card search lists it, which the card window loads by id.
+const BOLT_ITEM: CardSearchItem = {
+  ...BOLT,
+  colorIdentity: ["R"],
+  colors: ["R"],
+  keywords: [],
+  layout: "normal",
+  power: null,
+  toughness: null
 };
 
 const MEMBER_STANDING: StandingRow = {
@@ -270,8 +301,166 @@ describe("viewer window routes", () => {
       import("../../src/features/commissioner/SeasonRulesSection"),
       import("../../src/features/results/SubmittedDeckModal"),
       import("../../src/features/seasons/SeasonPage"),
-      import("../../src/features/seasons/SeasonPlayerPoolModal")
+      import("../../src/features/seasons/SeasonPlayerPoolModal"),
+      import("../../src/features/vault/VaultCardInspector")
     ]);
+  });
+
+  function listenAsAnotherPage() {
+    const channel = new BroadcastChannel("psl");
+    const heard = vi.fn();
+    channel.onmessage = (event: MessageEvent) => heard(event.data);
+    onTestFinished(() => channel.close());
+    return { channel, heard };
+  }
+
+  it("show a card alone with its details only when it opened without the player's context (#328)", async () => {
+    vi.mocked(loadCard).mockResolvedValue(BOLT_ITEM);
+
+    renderAt("/window/cards/printing-bolt");
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Lightning Bolt" })).toBeTruthy();
+    await waitFor(() => expect(document.title).toBe("Lightning Bolt · PSL"));
+    expect(screen.getByRole("link", { name: "Open PSL" }).getAttribute("href")).toBe("/home");
+    const card = screen.getByRole("region", { name: "Lightning Bolt details" });
+    expect(within(card).getByText("Lightning Bolt deals 3 damage to any target.")).toBeTruthy();
+    expect(within(card).getByText(/Foundations \(FDN\) #141/)).toBeTruthy();
+    expect(within(card).queryByRole("group", { name: "Card use" })).toBeNull();
+    expect(within(card).queryByText(/You own/)).toBeNull();
+    // The window closes like any browser window; the pop-up's close buttons stay out.
+    expect(within(card).queryByRole("button", { name: "Close card details" })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "main navigation" })).toBeNull();
+    expect(loadCard).toHaveBeenCalledWith("printing-bolt");
+    expect(loadProfileVault).not.toHaveBeenCalled();
+    expect(loadCompleteCardPool).not.toHaveBeenCalled();
+    expect(loadProfileDeckCardUsage).not.toHaveBeenCalled();
+    expect(loadSeasonCardUsage).not.toHaveBeenCalled();
+  });
+
+  it("show a Vault card with the saved Vault's copies and profile decks, whose tags open the deck on the opener", async () => {
+    vi.mocked(loadCard).mockResolvedValue(BOLT_ITEM);
+    vi.mocked(loadProfileVault).mockResolvedValue({
+      items: [
+        {
+          card: BOLT,
+          id: "vault-entry-1",
+          ownerUserId: "user-1",
+          personalQuantity: 2,
+          seasonFloorQuantity: 0,
+          seasonHolds: [],
+          totalQuantity: 2,
+          updatedAt: "2026-06-07T20:30:00Z"
+        }
+      ],
+      owner: { displayName: "Planeswalker", id: "user-1", username: "planeswalker" },
+      version: "vault-v1"
+    });
+    vi.mocked(loadProfileDeckCardUsage).mockResolvedValue([{ copyCount: 2, deckId: "deck-1", name: "Burn" }]);
+    const opener = listenAsAnotherPage();
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    onTestFinished(() => close.mockRestore());
+    const user = userEvent.setup();
+
+    renderAt("/window/cards/printing-bolt?opener=opener-page&vault=profile");
+
+    const card = await screen.findByRole("region", { name: "Lightning Bolt details" });
+    expect(await within(card).findByText("You own 2")).toBeTruthy();
+    expect(loadProfileDeckCardUsage).toHaveBeenCalledWith("Lightning Bolt");
+    await user.click(await within(card).findByRole("button", { name: "Open Burn, 2 copies" }));
+
+    await waitFor(() => {
+      expect(opener.heard).toHaveBeenCalledWith(
+        expect.objectContaining({ deckId: "deck-1", pageId: "opener-page", type: "open-deck" })
+      );
+    });
+    expect(close).toHaveBeenCalled();
+    expect(within(card).queryByRole("heading", { name: "Card record" })).toBeNull();
+    expect(loadCompleteCardPool).not.toHaveBeenCalled();
+  });
+
+  it("show a Season Pool card with the pool's copies, season decks and card record, and change its finish there", async () => {
+    const entry: CardPoolEntry = {
+      card: { ...BOLT, finishes: ["nonfoil", "foil"] },
+      finish: "nonfoil",
+      id: "entry-1",
+      includedBasicLand: false,
+      ownerUserId: "user-1",
+      quantity: 3,
+      seasonId: "season-1",
+      updatedAt: "2026-06-07T20:30:00Z"
+    };
+    vi.mocked(loadCard).mockResolvedValue({ ...BOLT_ITEM, finishes: ["nonfoil", "foil"] });
+    vi.mocked(loadCompleteCardPool).mockResolvedValue([entry]);
+    vi.mocked(loadSeasonCardUsage).mockResolvedValue({
+      decks: [{ copyCount: 3, deckId: "season-deck-1", name: "Red Deck" }],
+      record: {
+        gameLosses: 1,
+        gameWinRate: "0.6667",
+        gameWins: 2,
+        lastPlayedAt: null,
+        matchLosses: 0,
+        matchWinRate: "1.0000",
+        matchWins: 1,
+        matchesPlayed: 1
+      }
+    });
+    vi.mocked(changeCardPoolFinish).mockResolvedValue({
+      fromEntry: { ...entry, quantity: 2 },
+      toEntry: { ...entry, finish: "foil", id: "entry-2", quantity: 1 }
+    });
+    const pages = listenAsAnotherPage();
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    onTestFinished(() => close.mockRestore());
+    const user = userEvent.setup();
+
+    renderAt("/window/cards/printing-bolt?entry=entry-1&opener=opener-page&season=season-1");
+
+    const card = await screen.findByRole("region", { name: "Lightning Bolt details" });
+    expect(await within(card).findByText("You own 3")).toBeTruthy();
+    expect(loadCompleteCardPool).toHaveBeenCalledWith("season-1", "user-1");
+    expect(loadSeasonCardUsage).toHaveBeenCalledWith("season-1", "Lightning Bolt");
+    expect(await within(card).findByRole("heading", { name: "Card record" })).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Open Red Deck, 3 copies" })).toBeTruthy();
+    expect(loadProfileVault).not.toHaveBeenCalled();
+
+    const form = within(card).getByRole("form", { name: "Change finish" });
+    await user.click(within(form).getByRole("button", { name: "Change finish" }));
+
+    expect(await within(form).findByRole("status")).toHaveProperty("textContent", "Moved 1 copy to foil.");
+    expect(changeCardPoolFinish).toHaveBeenCalledWith({
+      cardPrintingId: "printing-bolt",
+      fromFinish: "nonfoil",
+      quantity: 1,
+      seasonId: "season-1",
+      toFinish: "foil"
+    });
+    // Both rows count: 2 nonfoil and 1 foil.
+    expect(within(card).getByText("You own 3")).toBeTruthy();
+    // The Season Vault that opened the window reloads its pool, as after a Weekly Add save.
+    await waitFor(() => {
+      expect(pages.heard).toHaveBeenCalledWith(
+        expect.objectContaining({ deckIds: [], seasonId: "season-1", type: "season-pool-changed" })
+      );
+    });
+
+    // Its deck tag names the season, so the opener's season modules open the deck, not its profile ones.
+    await user.click(within(card).getByRole("button", { name: "Open Red Deck, 3 copies" }));
+    await waitFor(() => {
+      expect(pages.heard).toHaveBeenCalledWith(
+        expect.objectContaining({ deckId: "season-deck-1", pageId: "opener-page", seasonId: "season-1", type: "open-deck" })
+      );
+    });
+    expect(close).toHaveBeenCalled();
+  });
+
+  it("say so when the card cannot load", async () => {
+    vi.mocked(loadCard).mockRejectedValue(new Error("Card not found."));
+
+    renderAt("/window/cards/missing-printing");
+
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "We could not load this card.");
+    expect(loadCard).toHaveBeenCalledWith("missing-printing");
   });
 
   it("show the season rules alone, with the window's title and an Open PSL link instead of the navbar", async () => {

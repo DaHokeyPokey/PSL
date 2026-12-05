@@ -704,7 +704,7 @@ export function ImportWindow() {
 
   function openDeck(deckId: string) {
     if (openerId) {
-      announce({ deckId, pageId: openerId, type: "open-profile-deck" });
+      announce({ deckId, pageId: openerId, type: "open-deck" });
     }
     window.close();
   }

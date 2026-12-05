@@ -4570,6 +4570,26 @@ describe("season page player card pool pop-up", () => {
     expect(window.open).not.toHaveBeenCalled();
   });
 
+  it("opens a pool card in the card window with its details only, or in-page with a note when blocked", async () => {
+    const user = userEvent.setup();
+    renderSeasonPage();
+    const { dialog } = await openMemberPool(user);
+    const cardButton = await within(dialog).findByRole("button", { name: "View details for Pool Card 01" });
+    const opened = { focus: vi.fn() } as unknown as Window;
+    vi.mocked(window.open).mockReturnValue(opened);
+
+    // Another player's card: no context in the window's address, so it shows the card's details only (#328).
+    await user.click(cardButton);
+    expect(window.open).toHaveBeenLastCalledWith("/window/cards/card-1", "psl-card", "popup,width=520,height=760");
+    expect(opened.focus).toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Pool Card 01 details" })).toBeNull();
+
+    vi.mocked(window.open).mockReturnValue(null);
+    await user.click(cardButton);
+    const cardDialog = screen.getByRole("dialog", { name: "Pool Card 01 details" });
+    expect(within(cardDialog).getByText("Your browser blocked the window, so it's shown here.")).toBeTruthy();
+  });
+
   it("styles a player's name button like the name, with the link style on hover and focus", () => {
     const css = readFileSync("src/styles/app.css", "utf8");
     const nameRule = css.match(/\.psl-season-player-name-button \{[^}]+\}/)?.[0] ?? "";
@@ -5586,6 +5606,27 @@ describe("match page decks played", () => {
     await user.click(deckButton);
     const dialog = screen.getByRole("dialog", { name: "Member's deck: Control" });
     expect(within(dialog).getByText("Your browser blocked the window, so it's shown here.")).toBeTruthy();
+  });
+
+  it("opens a played deck's card in the card window with its details only, or in-page with a note when blocked", async () => {
+    const user = userEvent.setup();
+    renderMatchPage(matchResultEnvelope("confirmed", [burnDeck, controlDeck]));
+    const { dialog } = await openDeck(user, "Burn", "Planeswalker's deck: Burn");
+    const cardButton = within(within(dialog).getByRole("article", { name: "Lightning Bolt" })).getByRole("button", {
+      name: "View details for Lightning Bolt"
+    });
+    const opened = { focus: vi.fn() } as unknown as Window;
+    vi.mocked(window.open).mockReturnValue(opened);
+
+    await user.click(cardButton);
+    expect(window.open).toHaveBeenLastCalledWith("/window/cards/printing-bolt", "psl-card", "popup,width=520,height=760");
+    expect(opened.focus).toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Lightning Bolt details" })).toBeNull();
+
+    vi.mocked(window.open).mockReturnValue(null);
+    await user.click(cardButton);
+    const cardDialog = screen.getByRole("dialog", { name: "Lightning Bolt details" });
+    expect(within(cardDialog).getByText("Your browser blocked the window, so it's shown here.")).toBeTruthy();
   });
 
   it("opens a read-only deck pop-up with the deck info, card count and stacks", async () => {

@@ -2005,7 +2005,7 @@ describe("Profile import wizard on the Vault page", () => {
       from: "import-window",
       type: "profile-deck-imported"
     });
-    importWindow.channel.postMessage({ deckId: "deck-9", from: "import-window", pageId: PAGE_ID, type: "open-profile-deck" });
+    importWindow.channel.postMessage({ deckId: "deck-9", from: "import-window", pageId: PAGE_ID, type: "open-deck" });
     expect(await screen.findByRole("region", { name: "Burn" })).toBeTruthy();
   });
 
@@ -2079,7 +2079,7 @@ describe("Profile import wizard on the Vault page", () => {
 
     await waitFor(() => {
       expect(opener.heard).toHaveBeenCalledWith(
-        expect.objectContaining({ deckId: "deck-9", pageId: "opener-page", type: "open-profile-deck" })
+        expect.objectContaining({ deckId: "deck-9", pageId: "opener-page", type: "open-deck" })
       );
     });
     expect(opener.heard).toHaveBeenCalledWith(

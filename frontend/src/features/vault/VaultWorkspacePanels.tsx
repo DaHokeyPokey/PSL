@@ -265,10 +265,11 @@ export interface VaultWorkspaceRendererModel {
   selectAllVisibleVaultCards: () => void;
   setDeckPaneView: StateSetter<DeckPaneView>;
   setDeckSelectedCardIds: StateSetter<string[]>;
+  // Opens a card in its own window, or in the pop-up when that cannot open (#475).
+  inspectCard: (card: VaultCardSummary) => void;
   setDeckSuccess: StateSetter<string | null>;
   setListError: string | null;
   setSearchSelectedCardIds: StateSetter<string[]>;
-  setSelectedCard: StateSetter<VaultCardSummary | null>;
   setVaultSelectedCardIds: StateSetter<string[]>;
   selectedSourceCardQuantity: (
     module: SourceModule,
@@ -308,7 +309,7 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
     searchSelectionMode,
     allVisibleSearchCardsSelected, selectAllVisibleSearchCards, selectAllVisibleVaultCards,
     setDeckPaneView, setDeckSelectedCardIds, setDeckSuccess, setListError, setSearchSelectedCardIds,
-    setSelectedCard, setVaultSelectedCardIds, selectedSourceCardQuantity, sourceSearchError,
+    inspectCard, setVaultSelectedCardIds, selectedSourceCardQuantity, sourceSearchError,
     submittedSearchFilters, vaultSearchQuery,
     vaultExpandedSetGroups, vaultOpenFilter, vaultOrder, vaultPageSize, vaultSelectedCardIds,
     vaultSelectedManaColors, vaultSelectedManaValues, vaultSelectedRarities, vaultSelectedSetCodes,
@@ -605,7 +606,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                     onDragStart={(event) => startSourceCardDrag(event, selectionId, card, "Search")}
                     onIncreaseQuantity={() => adjustSourceCardQuantity("Search", selectionId, 1)}
                     onMouseDown={(event) => startSourceCardPointerDrag(event, selectionId, "Search")}
-                    onSelect={setSelectedCard}
+                    onSelect={inspectCard}
                     onSelectionChange={(isSelected) => toggleSearchCardSelection(selectionId, isSelected)}
                     selectedQuantity={
                       selectedCardIds.includes(selectionId)
@@ -660,7 +661,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                           startSourceCardPointerDrag(event, vaultCardSelectionKey(card), "Vault")
                         }
                         onOrderChange={(nextOrder) => updateModuleOrder("Vault", nextOrder)}
-                        onSelect={setSelectedCard}
+                        onSelect={inspectCard}
                         onSelectionChange={(card, isSelected) =>
                           toggleVaultCardSelection(vaultCardSelectionKey(card), isSelected)
                         }
@@ -681,7 +682,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                       isSelected={false}
                       isUnowned
                       key={ownedCard.ownershipId}
-                      onSelect={setSelectedCard}
+                      onSelect={inspectCard}
                       onSelectionChange={() => undefined}
                       selectionMode={selectionMode}
                     />
@@ -705,7 +706,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                       adjustSourceCardQuantity("Vault", selectionId, 1, vaultCardSelectionLimit(ownedCard))
                     }
                     onMouseDown={(event) => startSourceCardPointerDrag(event, selectionId, "Vault")}
-                    onSelect={setSelectedCard}
+                    onSelect={inspectCard}
                     onSelectionChange={(isSelected) => toggleVaultCardSelection(selectionId, isSelected)}
                     selectedQuantity={
                       selectedCardIds.includes(selectionId)
@@ -999,7 +1000,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                       onDragEnd={(stack) => finishDeckCardDrag([stackSelectionId(stack)])}
                       onDragStart={(event, stack) => startDeckCardDrag(event, stackSelectionId(stack), stack.card)}
                       onMouseDown={(event, stack) => startDeckCardPointerDrag(event, stackSelectionId(stack))}
-                      onSelect={setSelectedCard}
+                      onSelect={inspectCard}
                       onSelectionChange={(stack, isSelected) =>
                         toggleDeckCardSelection(stackSelectionId(stack), isSelected)
                       }
@@ -1020,7 +1021,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                   onDragEnd={() => finishDeckCardDrag([selectionId])}
                   onDragStart={(event) => startDeckCardDrag(event, selectionId, deckCardStack.card)}
                   onMouseDown={(event) => startDeckCardPointerDrag(event, selectionId)}
-                  onSelect={setSelectedCard}
+                  onSelect={inspectCard}
                   onSelectionChange={(isSelected) => toggleDeckCardSelection(selectionId, isSelected)}
                   selectionMode={deckSelectionMode}
                   stackCount={deckCardStack.quantity}

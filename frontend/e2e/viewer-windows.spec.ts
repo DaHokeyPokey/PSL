@@ -3,6 +3,8 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 import { loginAs, users } from "./helpers";
 
 const activeSeasonName = "PSL Local Active Test Season";
+// A printing seeded by backend/scripts/seed_e2e.py (`E2E_CATALOG_CARDS`).
+const emberScout = "PSL E2E Ember Scout";
 
 // The seeded season's dates decide which weeks are open, so every page and window gets the asked-for week open
 // with cards left, and a save answers as the server does without writing anything.
@@ -38,8 +40,31 @@ function countLoads(page: Page, pattern: RegExp): () => number {
   return () => count;
 }
 
-// Viewers open in their own browser windows (#475). The card window waits on a card endpoint, so it is not here.
+// Viewers open in their own browser windows (#475).
 test.describe("viewer windows", () => {
+  test("member opens a card from the Vault in its own card window", async ({ page }) => {
+    await loginAs(page, users.member);
+    await page.goto("/vault");
+    const leftPane = page.getByRole("region", { name: "Left pane", exact: true });
+    await leftPane.getByRole("button", { name: "Open left Card Search", exact: true }).click();
+    const searchPanel = leftPane.getByRole("region", { name: "Card Search", exact: true });
+    await searchPanel.getByLabel("Card search", { exact: true }).fill(emberScout);
+    await leftPane.getByRole("button", { name: "Search", exact: true }).click();
+    const detailsButton = searchPanel.getByRole("button", { name: `View details for ${emberScout}` });
+    const windowOpened = page.waitForEvent("popup");
+    await detailsButton.click();
+    const cardWindow = await windowOpened;
+
+    // The printing loads by id in its own window, with the Vault's usage: the PSL header, Open PSL and no navbar.
+    await expect(cardWindow).toHaveURL(/\/window\/cards\/[0-9a-f-]+\?opener=\w+&vault=profile$/);
+    await expect(cardWindow.getByRole("heading", { level: 1, name: emberScout })).toBeVisible();
+    await expect(cardWindow).toHaveTitle(`${emberScout} · PSL`);
+    await expect(cardWindow.getByRole("link", { name: "Open PSL" })).toHaveAttribute("href", "/home");
+    await expect(cardWindow.getByRole("navigation", { name: "main navigation" })).toHaveCount(0);
+    await expect(cardWindow.getByRole("region", { name: `${emberScout} details` }).getByText(/^You own \d+$/)).toBeVisible();
+    await expect(page.getByRole("dialog", { name: `${emberScout} details` })).toHaveCount(0);
+  });
+
   test("member saves a Weekly Add in its own window and the season workspace beside it reloads", async ({
     context,
     page
