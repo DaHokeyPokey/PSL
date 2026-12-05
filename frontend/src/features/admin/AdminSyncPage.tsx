@@ -11,6 +11,7 @@ import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { formatLogTime } from "../../app/formatTime";
 import { hasPermission } from "../../auth/permissions";
+import { useConfirmAction } from "../../components/useConfirmAction";
 
 const SYNC_STATUS_POLL_MS = 5000;
 
@@ -34,6 +35,7 @@ export function AdminSyncPanel({ showHeader = true }: { showHeader?: boolean } =
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isRunningSync, setIsRunningSync] = useState(false);
+  const { confirmAction, confirmElements } = useConfirmAction();
 
   useEffect(() => {
     if (!canViewSync) {
@@ -105,21 +107,29 @@ export function AdminSyncPanel({ showHeader = true }: { showHeader?: boolean } =
     };
   }, [isSyncRunning]);
 
-  async function handleRunSync() {
-    setIsRunningSync(true);
+  function handleRunSync() {
     setError(null);
-    try {
-      await triggerScryfallSync();
-      setStatus((currentStatus) => ({
-        isRunning: true,
-        syncMode: currentStatus?.syncMode ?? "manual",
-        latestRun: currentStatus?.latestRun ?? null
-      }));
-    } catch (caught) {
-      setError(safeAdminError(caught));
-    } finally {
-      setIsRunningSync(false);
-    }
+    confirmAction({
+      confirmLabel: "Run sync",
+      message: "Start a Scryfall card sync now? It runs in the background.",
+      run: async () => {
+        setIsRunningSync(true);
+        try {
+          await triggerScryfallSync();
+          setStatus((currentStatus) => ({
+            isRunning: true,
+            syncMode: currentStatus?.syncMode ?? "manual",
+            latestRun: currentStatus?.latestRun ?? null
+          }));
+        } catch (caught) {
+          throw new Error(safeAdminError(caught));
+        } finally {
+          setIsRunningSync(false);
+        }
+      },
+      success: "Card sync started.",
+      title: "Run sync"
+    });
   }
 
   if (!canViewSync) {
@@ -132,6 +142,7 @@ export function AdminSyncPanel({ showHeader = true }: { showHeader?: boolean } =
 
   return (
     <>
+      {confirmElements}
       {showHeader ? (
         <div className="content">
           <p className="is-size-7 has-text-weight-semibold psl-eyebrow">Admin</p>

@@ -2,6 +2,7 @@ import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { confirmStep, findStepDialog } from "../confirmStep";
 
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
@@ -131,6 +132,12 @@ describe("Admin sync routes", () => {
 
     expect(await screen.findAllByText("Succeeded")).toHaveLength(2);
     await user.click(screen.getByRole("button", { name: "Run sync" }));
+    // Starting a sync confirms first (#361).
+    const dialog = await findStepDialog("Run sync");
+    expect(dialog.textContent).toContain("Start a Scryfall card sync now? It runs in the background.");
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/v1/admin/scryfall-sync", expect.objectContaining({ method: "POST" }));
+    await confirmStep(user, "Run sync");
+    expect(await screen.findByText("Card sync started.")).toBeTruthy();
 
     expect(await screen.findByText("Sync running")).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledWith(
@@ -176,6 +183,7 @@ describe("Admin sync routes", () => {
 
     expect(await screen.findAllByText("Succeeded")).toHaveLength(2);
     await user.click(screen.getByRole("button", { name: "Run sync" }));
+    await confirmStep(user, "Run sync");
     expect(await screen.findByText("Sync running")).toBeTruthy();
 
     await act(async () => {

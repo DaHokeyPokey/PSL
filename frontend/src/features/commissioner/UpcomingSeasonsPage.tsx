@@ -33,7 +33,7 @@ import {
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { MagicSymbol } from "../../components/MagicSymbol";
 import { ToastNotification } from "../../components/ToastNotification";
-import { useConfirmAction } from "../../components/useConfirmAction";
+import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
 import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
@@ -79,15 +79,18 @@ export function UpcomingSeasonsPage() {
   const [isScheduleLoading, setIsScheduleLoading] = useState(false);
   const [isScheduleMutating, setIsScheduleMutating] = useState(false);
   const [schedulePageIndex, setSchedulePageIndex] = useState(0);
-  const [isScheduleSaveDialogOpen, setIsScheduleSaveDialogOpen] = useState(false);
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [editForm, setEditForm] = useState<UpcomingSeasonEditState>(emptyEditForm());
   const [isSaveDialogOpen, setIsSaveDialogOpen] = useState(false);
+  // A failed settings save stays in its dialog (#361).
+  const [saveSettingsError, setSaveSettingsError] = useState<string | null>(null);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [seasonSearchQuery, setSeasonSearchQuery] = useState("");
   const [cancelSeasonDialogStep, setCancelSeasonDialogStep] =
     useState<CancelSeasonDialogStep | null>(null);
   const [isCancelingSeason, setIsCancelingSeason] = useState(false);
+  // A failed cancel stays in its dialog (#361).
+  const [cancelSeasonError, setCancelSeasonError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const session = useAuthSession();
@@ -221,7 +224,6 @@ export function UpcomingSeasonsPage() {
     setIsScheduleLoading(false);
     setIsScheduleMutating(false);
     setSchedulePageIndex(0);
-    setIsScheduleSaveDialogOpen(false);
   }
 
   function toggleEditor() {
@@ -297,6 +299,7 @@ export function UpcomingSeasonsPage() {
   }
 
   function discardEdits() {
+    setSaveSettingsError(null);
     if (selectedSeason) {
       setEditForm(editFormFromSeason(selectedSeason));
     }
@@ -310,6 +313,7 @@ export function UpcomingSeasonsPage() {
     }
     setIsSavingSettings(true);
     setError(null);
+    setSaveSettingsError(null);
     setNotice(null);
     try {
       const updatedSeason = await updateSeasonSettings(
@@ -324,7 +328,7 @@ export function UpcomingSeasonsPage() {
       setIsEditorOpen(false);
       setNotice("Upcoming season settings saved.");
     } catch (caught) {
-      setError(safeSeasonError(caught, "Upcoming season settings could not be saved."));
+      setSaveSettingsError(safeSeasonError(caught, "Upcoming season settings could not be saved."));
     } finally {
       setIsSavingSettings(false);
     }
@@ -373,34 +377,28 @@ export function UpcomingSeasonsPage() {
     if (!selectedSeason || isScheduleLoading || isScheduleMutating) {
       return;
     }
-    setIsScheduleSaveDialogOpen(true);
+    const seasonId = selectedSeason.id;
     setNotice(null);
     setError(null);
-  }
-
-  function discardScheduleShuffle() {
-    setIsScheduleSaveDialogOpen(false);
-  }
-
-  async function confirmShuffleSchedule() {
-    if (!selectedSeason) {
-      return;
-    }
-    setIsScheduleMutating(true);
-    setNotice(null);
-    setError(null);
-    try {
-      const shuffledSchedule = await shuffleDraftSchedule(selectedSeason.id, true);
-      setSchedule(shuffledSchedule);
-      setSchedulePageIndex(0);
-      setHasLoadedSchedule(true);
-      setIsScheduleSaveDialogOpen(false);
-      setNotice("Schedule shuffled.");
-    } catch (caught) {
-      setError(safeSeasonError(caught, "Schedule could not be shuffled."));
-    } finally {
-      setIsScheduleMutating(false);
-    }
+    confirmAction({
+      confirmLabel: "Shuffle schedule",
+      message: "Replace this draft round robin with a shuffled version?",
+      run: async () => {
+        setIsScheduleMutating(true);
+        try {
+          const shuffledSchedule = await shuffleDraftSchedule(seasonId, true);
+          setSchedule(shuffledSchedule);
+          setSchedulePageIndex(0);
+          setHasLoadedSchedule(true);
+        } catch (caught) {
+          throw new Error(safeSeasonError(caught, "Schedule could not be shuffled."));
+        } finally {
+          setIsScheduleMutating(false);
+        }
+      },
+      success: "Schedule shuffled.",
+      title: "Shuffle schedule"
+    });
   }
 
   function requestCancelSeason() {
@@ -408,6 +406,7 @@ export function UpcomingSeasonsPage() {
       return;
     }
     setCancelSeasonDialogStep("first");
+    setCancelSeasonError(null);
     setNotice(null);
     setError(null);
   }
@@ -433,7 +432,7 @@ export function UpcomingSeasonsPage() {
       invites.reset();
       setNotice("Upcoming season canceled.");
     } catch (caught) {
-      setError(safeSeasonError(caught, "Upcoming season could not be canceled."));
+      setCancelSeasonError(safeSeasonError(caught, "Upcoming season could not be canceled."));
     } finally {
       setIsCancelingSeason(false);
     }
@@ -835,23 +834,18 @@ export function UpcomingSeasonsPage() {
       {confirmElements}
       {leaveWarning}
       <SaveChangesDialog
+        error={saveSettingsError}
         isOpen={isSaveDialogOpen}
         isSaving={isSavingSettings}
-        onCancel={() => setIsSaveDialogOpen(false)}
+        onCancel={() => {
+          setSaveSettingsError(null);
+          setIsSaveDialogOpen(false);
+        }}
         onConfirm={() => void confirmSaveEdits()}
         onDiscard={discardEdits}
       />
-      <SaveChangesDialog
-        discardMessage="Discard keeps the current draft schedule unchanged."
-        heading="Save Upcoming Schedule changes"
-        isOpen={isScheduleSaveDialogOpen}
-        isSaving={isScheduleMutating}
-        message="Replace this draft round robin with a shuffled version?"
-        onCancel={() => setIsScheduleSaveDialogOpen(false)}
-        onConfirm={() => void confirmShuffleSchedule()}
-        onDiscard={discardScheduleShuffle}
-      />
       <CancelSeasonDialog
+        error={cancelSeasonError}
         isCanceling={isCancelingSeason}
         onBack={() => setCancelSeasonDialogStep("first")}
         onCancel={() => setCancelSeasonDialogStep(null)}
@@ -879,20 +873,16 @@ async function loadOptionalSchedule(
 }
 
 function SaveChangesDialog({
-  discardMessage = "Discard resets the edit section to the current published settings.",
-  heading = "Save Upcoming Season changes",
+  error,
   isOpen,
   isSaving,
-  message = "Save edited optional settings for this upcoming season?",
   onCancel,
   onConfirm,
   onDiscard
 }: {
-  discardMessage?: string;
-  heading?: string;
+  error: string | null;
   isOpen: boolean;
   isSaving: boolean;
-  message?: string;
   onCancel: () => void;
   onConfirm: () => void;
   onDiscard: () => void;
@@ -906,7 +896,7 @@ function SaveChangesDialog({
       actions={
         <>
           <button className="button" disabled={isSaving} onClick={onCancel} type="button">
-            Cancel save
+            Cancel
           </button>
           <button className="button psl-vault-action-button" disabled={isSaving} onClick={onDiscard} type="button">
             <RotateCcw aria-hidden="true" size={16} />
@@ -914,22 +904,28 @@ function SaveChangesDialog({
           </button>
           <button className="button is-primary" disabled={isSaving} onClick={onConfirm} type="button">
             <Save aria-hidden="true" size={16} />
-            <span>{isSaving ? "Saving" : "Confirm changes"}</span>
+            <span>{isSaving ? "Saving" : "Save changes"}</span>
           </button>
         </>
       }
       headingId="save-upcoming-season-dialog-heading"
       isOpen={isOpen}
       isPending={isSaving}
-      title={heading}
+      title="Save Upcoming Season changes"
     >
-      <p>{message}</p>
-      <p>{discardMessage}</p>
+      <p>Save edited optional settings for this upcoming season?</p>
+      <p>Discard resets the edit section to the current published settings.</p>
+      {error ? (
+        <p className="help is-danger" role="alert">
+          {error}
+        </p>
+      ) : null}
     </ConfirmationDialog>
   );
 }
 
 function CancelSeasonDialog({
+  error,
   isCanceling,
   onBack,
   onCancel,
@@ -938,6 +934,7 @@ function CancelSeasonDialog({
   seasonName,
   step
 }: {
+  error: string | null;
   isCanceling: boolean;
   onBack: () => void;
   onCancel: () => void;
@@ -991,7 +988,12 @@ function CancelSeasonDialog({
             Canceling will delete {displayName}, release all members, and remove outstanding
             invites.
           </p>
-          <p>This action is final.</p>
+          <p>{CANNOT_UNDO}</p>
+          {error ? (
+            <p className="help is-danger" role="alert">
+              {error}
+            </p>
+          ) : null}
         </>
       ) : (
         <>

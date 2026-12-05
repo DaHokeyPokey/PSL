@@ -15,6 +15,9 @@ test("loads profile and persists a safe editable title update", async ({ page })
     await page.getByRole("button", { name: "Edit profile summary" }).click();
     await page.getByLabel("Title").selectOption({ label: editableTitle });
     await page.getByRole("button", { name: "Save profile summary" }).click();
+    // Saving the summary confirms first (#361).
+    await page.getByRole("dialog", { name: "Save profile summary" }).getByRole("button", { name: "Save profile summary" }).click();
+    await expect(page.getByText("Profile summary saved.")).toBeVisible();
     await expect(page.getByText(editableTitle)).toBeVisible();
 
     await page.reload();
@@ -25,5 +28,11 @@ test("loads profile and persists a safe editable title update", async ({ page })
     await page.getByRole("button", { name: "Edit profile summary" }).click();
     await page.getByLabel("Title").selectOption({ label: "Title" });
     await page.getByRole("button", { name: "Save profile summary" }).click();
+    // Only a changed summary asks to confirm.
+    const confirmSave = page.getByRole("dialog", { name: "Save profile summary" });
+    if (await confirmSave.isVisible()) {
+      await confirmSave.getByRole("button", { name: "Save profile summary" }).click();
+      await expect(page.getByText("Profile summary saved.")).toBeVisible();
+    }
   }
 });

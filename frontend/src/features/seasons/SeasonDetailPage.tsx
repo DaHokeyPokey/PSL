@@ -379,10 +379,6 @@ export function SeasonDetailPage() {
     setPoolReloadKey((current) => current + 1);
   }
 
-  function handlePoolQuantityError(message: string) {
-    setError(message);
-  }
-
   function handleRemoveParticipant(participant: SeasonParticipant) {
     if (!seasonId || !season) {
       return;
@@ -489,7 +485,6 @@ export function SeasonDetailPage() {
             canManageVault={canManage}
             isSearching={isSearchingSelectedSet}
             onBrowse={handleBrowseSelectedSet}
-            onPoolQuantityError={handlePoolQuantityError}
             onPoolQuantitySaved={handlePoolQuantitySaved}
             onQueryChange={setSelectedSetQuery}
             onSeasonVaultOwnerChange={setSelectedSeasonVaultOwnerId}
@@ -800,7 +795,6 @@ function SelectedSetBrowser({
   canManageVault,
   isSearching,
   onBrowse,
-  onPoolQuantityError,
   onPoolQuantitySaved,
   onQueryChange,
   onSeasonVaultOwnerChange,
@@ -816,7 +810,6 @@ function SelectedSetBrowser({
   canManageVault: boolean;
   isSearching: boolean;
   onBrowse: () => void;
-  onPoolQuantityError: (message: string) => void;
   onPoolQuantitySaved: () => void;
   onQueryChange: (query: string) => void;
   onSeasonVaultOwnerChange: (ownerUserId: string) => void;
@@ -898,7 +891,6 @@ function SelectedSetBrowser({
 
       <SelectedSetResults
         canEditPool={canEditPool}
-        onPoolQuantityError={onPoolQuantityError}
         onPoolQuantitySaved={onPoolQuantitySaved}
         ownerUserId={seasonVaultOwnerId}
         results={results}
@@ -910,14 +902,12 @@ function SelectedSetBrowser({
 
 function SelectedSetResults({
   canEditPool,
-  onPoolQuantityError,
   onPoolQuantitySaved,
   ownerUserId,
   results,
   seasonId
 }: {
   canEditPool: boolean;
-  onPoolQuantityError: (message: string) => void;
   onPoolQuantitySaved: () => void;
   ownerUserId: string;
   results: CardSearchResponse | null;
@@ -947,7 +937,6 @@ function SelectedSetResults({
           {canEditPool ? (
             <SelectedSetQuantityControls
               card={card}
-              onError={onPoolQuantityError}
               onSaved={onPoolQuantitySaved}
               ownerUserId={ownerUserId}
               seasonId={seasonId}

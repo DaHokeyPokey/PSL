@@ -17,6 +17,7 @@ import { buildKey } from "./reloadOnPreloadError";
 import { SandboxToolbar } from "./SandboxToolbar";
 import { syncSandboxClock } from "./sandboxClock";
 import { NavigationSuccessToast } from "../components/NavigationSuccessToast";
+import { useConfirmAction } from "../components/useConfirmAction";
 
 type NavbarPageConfig = {
   iconClass: MagicSymbolClass;
@@ -35,6 +36,15 @@ export const SeasonWorkspaceModulesContext = createContext<(modules: SeasonWorks
 export function AppShell() {
   const [session, setSessionState] = useState<AuthSessionState>({ status: "loading" });
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const { confirmAction, confirmElements, showSuccess } = useConfirmAction();
+  // Signing in is its own confirmation: going from signed out to signed in says who it is (#361).
+  const previousSessionStatusRef = useRef(session.status);
+  useEffect(() => {
+    if (previousSessionStatusRef.current === "unauthenticated" && session.status === "authenticated") {
+      showSuccess(`Signed in as ${session.user.username}.`);
+    }
+    previousSessionStatusRef.current = session.status;
+  }, [session, showSuccess]);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [menuProfile, setMenuProfile] = useState<MenuProfile | null>(null);
   const [navbarTitleOverride, setNavbarTitleOverride] = useState<{
@@ -229,15 +239,25 @@ export function AppShell() {
     .join(" ");
   const appClassName = `psl-app${isVaultPage ? " psl-app-vault" : ""}`;
 
-  async function handleLogout() {
-    setIsLoggingOut(true);
-    try {
-      await logoutUser();
-    } finally {
-      setSession({ status: "unauthenticated" });
-      setIsLoggingOut(false);
-      navigate("/login", { replace: true });
-    }
+  function handleLogout() {
+    setIsUserMenuOpen(false);
+    // Signing out confirms first; the message shows on the sign-in page, which keeps this shell (#361).
+    confirmAction({
+      confirmLabel: "Sign out",
+      message: "Sign out?",
+      run: async () => {
+        setIsLoggingOut(true);
+        try {
+          await logoutUser();
+        } finally {
+          setSession({ status: "unauthenticated" });
+          setIsLoggingOut(false);
+          navigate("/login", { replace: true });
+        }
+      },
+      success: "Signed out.",
+      title: "Sign out"
+    });
   }
 
   async function handleUserMenuToggle() {
@@ -394,7 +414,7 @@ export function AppShell() {
                         <button
                           className="psl-profile-menu-item"
                           disabled={isLoggingOut}
-                          onClick={() => void handleLogout()}
+                          onClick={handleLogout}
                           role="menuitem"
                           type="button"
                         >
@@ -415,6 +435,7 @@ export function AppShell() {
               <SeasonWorkspaceModulesContext.Provider value={setWorkspaceModules}>
                 <Suspense fallback={<RouteLoadingState />}>
                   <NavigationSuccessToast />
+                  {confirmElements}
                   <Outlet />
                 </Suspense>
               </SeasonWorkspaceModulesContext.Provider>

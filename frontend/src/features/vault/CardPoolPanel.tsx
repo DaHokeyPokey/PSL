@@ -4,18 +4,17 @@ import { FormEvent, useState } from "react";
 import { CardSearchItem } from "../../api/cards";
 import { ApiClientError } from "../../api/client";
 import { CardFinish, updateCardPoolEntry } from "../../api/vault";
+import { useConfirmAction } from "../../components/useConfirmAction";
 
 export function SelectedSetQuantityControls({
   card,
   ownerUserId,
   seasonId,
-  onError,
   onSaved
 }: {
   card: CardSearchItem;
   ownerUserId?: string;
   seasonId: string;
-  onError: (message: string) => void;
   onSaved: () => void;
 }) {
   const finishes = availableFinishes(card.finishes);
@@ -24,12 +23,13 @@ export function SelectedSetQuantityControls({
   const [saved, setSaved] = useState({ finish, quantity });
   const [localError, setLocalError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const { confirmAction, confirmElements } = useConfirmAction();
 
   if (finishes.length === 0) {
     return null;
   }
 
-  async function handleSaveQuantity(event: FormEvent<HTMLFormElement>) {
+  function handleSaveQuantity(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const parsedQuantity = Number(quantity);
     if (!Number.isInteger(parsedQuantity) || parsedQuantity < 0) {
@@ -38,34 +38,45 @@ export function SelectedSetQuantityControls({
     }
 
     setLocalError(null);
-    setIsSaving(true);
-    try {
-      const entry = await updateCardPoolEntry({
-        cardPrintingId: card.id,
-        finish,
-        ownerUserId,
-        seasonId,
-        quantity: parsedQuantity
-      });
-      setFinish(entry.finish);
-      setQuantity(String(entry.quantity));
-      setSaved({ finish: entry.finish, quantity: String(entry.quantity) });
-      onSaved();
-    } catch (caught) {
-      // A stale tab tried to edit the user's own pool: put the form back without an error.
-      if (caught instanceof ApiClientError && caught.code === "card_pool_player_edit_not_allowed") {
-        setFinish(saved.finish);
-        setQuantity(saved.quantity);
-        return;
-      }
-      onError(safeVaultError(caught, "We could not save this quantity."));
-    } finally {
-      setIsSaving(false);
-    }
+    // Saving confirms first; an error stays in the confirm step (#361).
+    confirmAction({
+      confirmLabel: "Save quantity",
+      message: `Set ${card.name} (${formatFinish(finish)}) to ${parsedQuantity} in this season pool?`,
+      run: async () => {
+        setIsSaving(true);
+        try {
+          const entry = await updateCardPoolEntry({
+            cardPrintingId: card.id,
+            finish,
+            ownerUserId,
+            seasonId,
+            quantity: parsedQuantity
+          });
+          setFinish(entry.finish);
+          setQuantity(String(entry.quantity));
+          setSaved({ finish: entry.finish, quantity: String(entry.quantity) });
+          // The page says "Quantity saved." and reloads the pool.
+          onSaved();
+          return null;
+        } catch (caught) {
+          // A stale tab tried to edit the user's own pool: put the form back without an error.
+          if (caught instanceof ApiClientError && caught.code === "card_pool_player_edit_not_allowed") {
+            setFinish(saved.finish);
+            setQuantity(saved.quantity);
+            return null;
+          }
+          throw new Error(safeVaultError(caught, "We could not save this quantity."));
+        } finally {
+          setIsSaving(false);
+        }
+      },
+      title: "Save card quantity"
+    });
   }
 
   return (
     <form className="psl-card-pool-controls" onSubmit={handleSaveQuantity}>
+      {confirmElements}
       <div className="field">
         <label className="label is-size-7" htmlFor={`finish-${card.id}`}>
           Finish for {card.name}

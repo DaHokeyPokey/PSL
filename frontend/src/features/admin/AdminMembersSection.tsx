@@ -11,17 +11,9 @@ import {
   type AdminMemberSummary,
   type AdminRole
 } from "../../api/admin";
-import { ConfirmationDialog } from "../../components/ConfirmationDialog";
-import { ToastNotification } from "../../components/ToastNotification";
+import { useConfirmAction } from "../../components/useConfirmAction";
 
 type PermissionAction = "read" | "write";
-
-type PendingMemberRoleAssignment =
-  | { member: AdminMemberSummary; roleName: string; roleSlug: string }
-  | null;
-type PendingMemberRoleRemoval =
-  | { member: AdminMemberSummary; roleSlug: string }
-  | null;
 
 interface PermissionTreeNode {
   actions: Partial<Record<PermissionAction, string>>;
@@ -71,10 +63,7 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
   const [currentMemberPage, setCurrentMemberPage] = useState(1);
   const [isLoading, setIsLoading] = useState(false);
   const [isMutating, setIsMutating] = useState(false);
-  const [pendingRoleAssignment, setPendingRoleAssignment] = useState<PendingMemberRoleAssignment>(null);
-  const [pendingRoleRemoval, setPendingRoleRemoval] = useState<PendingMemberRoleRemoval>(null);
-  const [pendingInviteDeletion, setPendingInviteDeletion] = useState<AdminMemberSummary | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const { confirmAction, confirmElements } = useConfirmAction();
   const [error, setError] = useState<string | null>(null);
   const memberDirectoryHeadingRef = useRef<HTMLHeadingElement>(null);
 
@@ -118,25 +107,25 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
     setCurrentMemberPage((current) => Math.min(current, totalMemberPages));
   }, [totalMemberPages]);
 
-  async function sendInvite(event: FormEvent<HTMLFormElement>) {
+  function sendInvite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const normalizedEmail = inviteEmail.trim();
     if (!normalizedEmail) {
       setError("Enter an email address before sending an invite.");
       return;
     }
-    setIsMutating(true);
-    setNotice(null);
     setError(null);
-    try {
-      const response = await sendAdminAccountInvite(normalizedEmail);
-      setInviteEmail("");
-      setNotice(`Signup invite sent to ${response.email}.`);
-    } catch (caught) {
-      setError(formatError(caught));
-    } finally {
-      setIsMutating(false);
-    }
+    confirmAction({
+      confirmLabel: "Send invite",
+      message: `Send a signup invite to ${normalizedEmail}?`,
+      run: () =>
+        mutate(async () => {
+          const response = await sendAdminAccountInvite(normalizedEmail);
+          setInviteEmail("");
+          return `Signup invite sent to ${response.email}.`;
+        }),
+      title: "Send signup invite"
+    });
   }
 
   async function searchMembers(event: FormEvent<HTMLFormElement>) {
@@ -155,6 +144,19 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
     }
   }
 
+  // Runs a confirmed change; a failure stays in the confirm step with the safe error.
+  async function mutate(change: () => Promise<string>): Promise<string> {
+    setIsMutating(true);
+    setError(null);
+    try {
+      return await change();
+    } catch (caught) {
+      throw new Error(formatError(caught));
+    } finally {
+      setIsMutating(false);
+    }
+  }
+
   function assignRole(member: AdminMemberSummary) {
     const roleSlug = selectedRoleByUserId[member.id] || "";
     const role = assignableRoles.find((item) => item.slug === roleSlug) ?? null;
@@ -162,90 +164,66 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
       setError("Select a role before assigning access.");
       return;
     }
-    setNotice(null);
     setError(null);
-    setPendingRoleAssignment({ member, roleName: role.displayName, roleSlug: role.slug });
+    confirmAction({
+      confirmLabel: "Assign role",
+      message: `Assign ${role.displayName} to ${member.username}? This may immediately change which Admin or Commissioner surfaces this member can access.`,
+      run: () =>
+        mutate(async () => {
+          await grantAdminMemberRole(member.id, role.slug);
+          const allMembers = await loadAllAdminMembers(searchQuery);
+          setMembers(allMembers);
+          setCurrentMemberPage(1);
+          setSelectedRoleByUserId({ ...defaultRoleSelections(allMembers), [member.id]: "" });
+          return `Role assigned to ${member.username}.`;
+        }),
+      title: "Assign member role"
+    });
   }
 
-  async function confirmAssignRole() {
-    if (!pendingRoleAssignment) {
-      return;
-    }
-    setIsMutating(true);
-    setNotice(null);
+  function removeRole(member: AdminMemberSummary, roleSlug: string) {
     setError(null);
-    try {
-      await grantAdminMemberRole(
-        pendingRoleAssignment.member.id,
-        pendingRoleAssignment.roleSlug
-      );
-      const allMembers = await loadAllAdminMembers(searchQuery);
-      setMembers(allMembers);
-      setCurrentMemberPage(1);
-      setSelectedRoleByUserId(defaultRoleSelections(allMembers));
-      setSelectedRoleByUserId((current) => ({ ...current, [pendingRoleAssignment.member.id]: "" }));
-      setNotice(`Role assigned to ${pendingRoleAssignment.member.username}.`);
-      setPendingRoleAssignment(null);
-    } catch (caught) {
-      setError(formatError(caught));
-    } finally {
-      setIsMutating(false);
-    }
+    confirmAction({
+      confirmLabel: "Remove role",
+      danger: true,
+      message: `Remove ${roleSlug} from ${member.username}? Their access may change immediately.`,
+      run: () =>
+        mutate(async () => {
+          await revokeAdminMemberRole(member.id, roleSlug);
+          const allMembers = await loadAllAdminMembers(searchQuery);
+          setMembers(allMembers);
+          setCurrentMemberPage(1);
+          setSelectedRoleByUserId(defaultRoleSelections(allMembers));
+          queueMicrotask(() => memberDirectoryHeadingRef.current?.focus());
+          return `Role removed from ${member.username}.`;
+        }),
+      title: "Remove member role"
+    });
   }
 
-  async function confirmRemoveRole() {
-    if (!pendingRoleRemoval) {
-      return;
-    }
-    setIsMutating(true);
-    setNotice(null);
+  function deleteInvite(member: AdminMemberSummary) {
     setError(null);
-    try {
-      await revokeAdminMemberRole(pendingRoleRemoval.member.id, pendingRoleRemoval.roleSlug);
-      const allMembers = await loadAllAdminMembers(searchQuery);
-      setMembers(allMembers);
-      setCurrentMemberPage(1);
-      setSelectedRoleByUserId(defaultRoleSelections(allMembers));
-      setNotice(`Role removed from ${pendingRoleRemoval.member.username}.`);
-      setPendingRoleRemoval(null);
-      queueMicrotask(() => memberDirectoryHeadingRef.current?.focus());
-    } catch (caught) {
-      setError(formatError(caught));
-    } finally {
-      setIsMutating(false);
-    }
-  }
-
-  async function confirmDeleteInvite() {
-    if (!pendingInviteDeletion) {
-      return;
-    }
-    setIsMutating(true);
-    setNotice(null);
-    setError(null);
-    try {
-      await deleteAdminAccountInvite(pendingInviteDeletion.id);
-      const allMembers = await loadAllAdminMembers(searchQuery);
-      setMembers(allMembers);
-      setSelectedRoleByUserId(defaultRoleSelections(allMembers));
-      setNotice("Signup invite deleted.");
-      setPendingInviteDeletion(null);
-      // The row and its button are gone, so move focus somewhere stable.
-      queueMicrotask(() => memberDirectoryHeadingRef.current?.focus());
-    } catch (caught) {
-      setError(formatError(caught));
-    } finally {
-      setIsMutating(false);
-    }
+    confirmAction({
+      confirmLabel: "Delete invite",
+      danger: true,
+      message: `Delete the signup invite for ${member.inviteEmail ?? member.username}? The invite link stops working. You can send a new invite to the same email later.`,
+      run: () =>
+        mutate(async () => {
+          await deleteAdminAccountInvite(member.id);
+          const allMembers = await loadAllAdminMembers(searchQuery);
+          setMembers(allMembers);
+          setSelectedRoleByUserId(defaultRoleSelections(allMembers));
+          // The row and its button are gone, so move focus somewhere stable.
+          queueMicrotask(() => memberDirectoryHeadingRef.current?.focus());
+          return "Signup invite deleted.";
+        }),
+      title: "Delete signup invite"
+    });
   }
 
   return (
     <div className="psl-admin-section-stack">
-      {notice ? (
-        <ToastNotification onDismiss={() => setNotice(null)} tone="success">
-          {notice}
-        </ToastNotification>
-      ) : null}
+      {confirmElements}
       {error ? <div className="notification is-warning is-light">{error}</div> : null}
       {isLoading ? (
         <p aria-label="Loading Admin members" aria-live="polite" className="psl-admin-status" role="status">
@@ -343,7 +321,7 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
                                 aria-label={`Delete signup invite for ${member.inviteEmail ?? member.username}`}
                                 className="button is-small is-danger is-light"
                                 disabled={isMutating}
-                                onClick={() => setPendingInviteDeletion(member)}
+                                onClick={() => deleteInvite(member)}
                                 type="button"
                               >
                                 <Trash2 aria-hidden="true" size={14} />
@@ -361,7 +339,7 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
                                   <button
                                     aria-label={`Remove ${roleSlug} from ${member.username}`}
                                     disabled={isMutating}
-                                    onClick={() => setPendingRoleRemoval({ member, roleSlug })}
+                                    onClick={() => removeRole(member, roleSlug)}
                                     type="button"
                                   >
                                     <Trash2 aria-hidden="true" size={12} />
@@ -446,24 +424,6 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
           </>
         ) : null}
       </article>
-      <MemberRoleAssignmentDialog
-        action={pendingRoleAssignment}
-        isMutating={isMutating}
-        onCancel={() => setPendingRoleAssignment(null)}
-        onConfirm={() => void confirmAssignRole()}
-      />
-      <MemberRoleRemovalDialog
-        action={pendingRoleRemoval}
-        isMutating={isMutating}
-        onCancel={() => setPendingRoleRemoval(null)}
-        onConfirm={() => void confirmRemoveRole()}
-      />
-      <InviteDeletionDialog
-        isMutating={isMutating}
-        member={pendingInviteDeletion}
-        onCancel={() => setPendingInviteDeletion(null)}
-        onConfirm={() => void confirmDeleteInvite()}
-      />
     </div>
   );
 }
@@ -578,131 +538,6 @@ function MemberPermissionTree({
         </div>
       ) : null}
     </div>
-  );
-}
-
-function MemberRoleAssignmentDialog({
-  action,
-  isMutating,
-  onCancel,
-  onConfirm
-}: {
-  action: PendingMemberRoleAssignment;
-  isMutating: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  if (!action) {
-    return null;
-  }
-
-  return (
-    <ConfirmationDialog
-      actions={
-        <>
-          <button className="button" disabled={isMutating} onClick={onCancel} type="button">
-            Cancel
-          </button>
-          <button className="button psl-admin-assign-role-button" disabled={isMutating} onClick={onConfirm} type="button">
-            <span>{isMutating ? "Assigning" : "Confirm assignment"}</span>
-          </button>
-        </>
-      }
-      closeAriaLabel="Close role assignment confirmation"
-      headingId="admin-member-role-confirmation-heading"
-      isOpen={action !== null}
-      isPending={isMutating}
-      onClose={onCancel}
-      title="Assign member role"
-    >
-      <p>
-        Assign {action.roleName} to {action.member.username}?
-      </p>
-      <p>This may immediately change which Admin or Commissioner surfaces this member can access.</p>
-    </ConfirmationDialog>
-  );
-}
-
-function MemberRoleRemovalDialog({
-  action,
-  isMutating,
-  onCancel,
-  onConfirm
-}: {
-  action: PendingMemberRoleRemoval;
-  isMutating: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  if (!action) {
-    return null;
-  }
-
-  return (
-    <ConfirmationDialog
-      actions={
-        <>
-          <button className="button" disabled={isMutating} onClick={onCancel} type="button">
-            Cancel
-          </button>
-          <button className="button is-danger" disabled={isMutating} onClick={onConfirm} type="button">
-            <Trash2 aria-hidden="true" size={16} />
-            <span>{isMutating ? "Removing" : "Remove role"}</span>
-          </button>
-        </>
-      }
-      closeAriaLabel="Close role removal confirmation"
-      headingId="admin-member-role-removal-heading"
-      isOpen={action !== null}
-      isPending={isMutating}
-      onClose={onCancel}
-      title="Remove member role"
-    >
-      <p>Remove {action.roleSlug} from {action.member.username}?</p>
-      <p>Their access may change immediately.</p>
-    </ConfirmationDialog>
-  );
-}
-
-
-function InviteDeletionDialog({
-  isMutating,
-  member,
-  onCancel,
-  onConfirm
-}: {
-  isMutating: boolean;
-  member: AdminMemberSummary | null;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  if (!member) {
-    return null;
-  }
-
-  return (
-    <ConfirmationDialog
-      actions={
-        <>
-          <button className="button" disabled={isMutating} onClick={onCancel} type="button">
-            Cancel
-          </button>
-          <button className="button is-danger" disabled={isMutating} onClick={onConfirm} type="button">
-            <Trash2 aria-hidden="true" size={16} />
-            <span>{isMutating ? "Deleting" : "Delete invite"}</span>
-          </button>
-        </>
-      }
-      closeAriaLabel="Close signup invite deletion confirmation"
-      headingId="admin-invite-deletion-heading"
-      isOpen
-      isPending={isMutating}
-      onClose={onCancel}
-      title="Delete signup invite"
-    >
-      <p>Delete the signup invite for {member.inviteEmail ?? member.username}?</p>
-      <p>The invite link stops working. You can send a new invite to the same email later.</p>
-    </ConfirmationDialog>
   );
 }
 

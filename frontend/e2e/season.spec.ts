@@ -152,6 +152,8 @@ test.describe("season journeys", () => {
     await expect(page.getByLabel("Season name")).toBeVisible();
     await page.getByLabel("Season name").fill(draftName);
     await page.getByRole("button", { name: "Save draft" }).click();
+    // Saving and deleting a draft confirm first (#361).
+    await page.getByRole("dialog", { name: "Save draft" }).getByRole("button", { name: "Save draft" }).click();
 
     const savedDrafts = page.getByLabel("Saved drafts");
     await expect(savedDrafts).toContainText(draftName);
@@ -159,7 +161,7 @@ test.describe("season journeys", () => {
     await page.getByRole("button", { name: "Delete" }).click();
 
     const deleteDialog = page.getByRole("dialog", { name: `Delete ${draftName}` });
-    await deleteDialog.getByRole("button", { name: "Delete", exact: true }).click();
+    await deleteDialog.getByRole("button", { name: "Delete draft", exact: true }).click();
     await expect(page.getByText("Draft deleted.")).toBeVisible();
     await expect(savedDrafts).not.toContainText(draftName);
   });

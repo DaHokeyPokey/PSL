@@ -45,7 +45,7 @@ import { formatScheduleMatch } from "../schedule/ScheduleWeekTable";
 import { todayDateString } from "../../app/sandboxClock";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
-import { useConfirmAction } from "../../components/useConfirmAction";
+import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { CatchUpBanner } from "../seasons/CatchUpBanner";
 import { safeSeasonError } from "../seasons/seasonErrors";
@@ -189,6 +189,8 @@ function CommissionerDashboard() {
   const [isGeneratingPlayoffBracket, setIsGeneratingPlayoffBracket] = useState(false);
   const [cancelSeasonDialogStep, setCancelSeasonDialogStep] = useState<CancelSeasonDialogStep | null>(null);
   const [isCancelingSeason, setIsCancelingSeason] = useState(false);
+  // A failed cancel stays in its dialog (#361).
+  const [cancelSeasonError, setCancelSeasonError] = useState<string | null>(null);
   const [isCatchUpDialogOpen, setIsCatchUpDialogOpen] = useState(false);
   const [catchUpStatus, setCatchUpStatus] = useState<SeasonCatchUpStatus | null>(null);
   const [catchUpStatusError, setCatchUpStatusError] = useState<string | null>(null);
@@ -372,6 +374,7 @@ function CommissionerDashboard() {
       return;
     }
     setCancelSeasonDialogStep("first");
+    setCancelSeasonError(null);
     setActionError(null);
     setNotice(null);
   }
@@ -420,7 +423,7 @@ function CommissionerDashboard() {
       setCancelSeasonDialogStep(null);
       setNotice(`${cancelSeasonLabel} season canceled.`);
     } catch (caught) {
-      setActionError(safeSeasonError(caught, `${cancelSeasonLabel} season could not be canceled.`));
+      setCancelSeasonError(safeSeasonError(caught, `${cancelSeasonLabel} season could not be canceled.`));
     } finally {
       setIsCancelingSeason(false);
     }
@@ -845,6 +848,7 @@ function CommissionerDashboard() {
         />
       ) : null}
       <DashboardCancelSeasonDialog
+        error={cancelSeasonError}
         isCanceling={isCancelingSeason}
         onBack={() => setCancelSeasonDialogStep("first")}
         onCancel={() => setCancelSeasonDialogStep(null)}
@@ -1533,6 +1537,7 @@ function DashboardFinishCatchUpDialog({
 }
 
 function DashboardCancelSeasonDialog({
+  error,
   isCanceling,
   onBack,
   onCancel,
@@ -1542,6 +1547,7 @@ function DashboardCancelSeasonDialog({
   seasonName,
   step
 }: {
+  error: string | null;
   isCanceling: boolean;
   onBack: () => void;
   onCancel: () => void;
@@ -1593,7 +1599,12 @@ function DashboardCancelSeasonDialog({
       {isFinalStep ? (
         <>
           <p>Canceling will delete {displayName}, release all members, and remove its schedule.</p>
-          <p>This action is final.</p>
+          <p>{CANNOT_UNDO}</p>
+          {error ? (
+            <p className="help is-danger" role="alert">
+              {error}
+            </p>
+          ) : null}
         </>
       ) : (
         <>

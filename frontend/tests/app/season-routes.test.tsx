@@ -3195,6 +3195,7 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
       .mockResolvedValueOnce(jsonResponse(participantsResponse()))
       .mockResolvedValueOnce(jsonResponse(selectedSetCardsResponse()))
+      .mockResolvedValueOnce(jsonResponse({ error: { code: "pool_locked", message: "The season pool is locked." } }, { status: 409 }))
       .mockResolvedValueOnce(jsonResponse(cardPoolEntryEnvelope(3)));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -3211,10 +3212,19 @@ describe("season routes", () => {
     await user.clear(screen.getByLabelText("Quantity for Helpful Hunter"));
     await user.type(screen.getByLabelText("Quantity for Helpful Hunter"), "3");
     await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
+    // Saving a quantity confirms first; an error keeps the step open (#361).
+    const dialog = await findStepDialog("Save quantity");
+    expect(within(dialog).getByText("Set Helpful Hunter (Foil) to 3 in this season pool?")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    await confirmStep(user, "Save quantity");
+    expect(await within(await findStepDialog("Save quantity")).findByText("The season pool is locked.")).toBeTruthy();
+    expect(screen.queryByText("Quantity saved.")).toBeNull();
+    await confirmStep(user, "Save quantity");
+    expect(await screen.findByText("Quantity saved.")).toBeTruthy();
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        5,
+        6,
         "/api/v1/seasons/season-1/card-pool/entries",
         expect.objectContaining({
           body: JSON.stringify({
@@ -3282,8 +3292,10 @@ describe("season routes", () => {
     await user.clear(screen.getByLabelText("Quantity for Helpful Hunter"));
     await user.type(screen.getByLabelText("Quantity for Helpful Hunter"), "3");
     await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
+    await confirmStep(user, "Save quantity");
 
     await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
       expect((screen.getByLabelText("Quantity for Helpful Hunter") as HTMLInputElement).value).toBe("0");
     });
     expect((screen.getByLabelText("Finish for Helpful Hunter") as HTMLSelectElement).value).toBe("nonfoil");
@@ -4407,6 +4419,7 @@ describe("season details card pools panel", () => {
     await user.clear(screen.getByLabelText("Quantity for Helpful Hunter"));
     await user.type(screen.getByLabelText("Quantity for Helpful Hunter"), "3");
     await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
+    await confirmStep(user, "Save quantity");
     expect(await within(panel).findByRole("heading", { name: "Commissioner pool" })).toBeTruthy();
 
     await act(async () => {

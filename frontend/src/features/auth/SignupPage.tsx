@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 
 import { registerUser } from "../../api/auth";
 import { ApiClientError } from "../../api/client";
+import { useConfirmAction } from "../../components/useConfirmAction";
 
 const USERNAME_HELP = "Username must be 6 to 15 letters or numbers.";
 const PASSWORD_HELP =
@@ -13,11 +14,11 @@ export function SignupPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [password, setPassword] = useState("");
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [username, setUsername] = useState("");
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
+  const { confirmAction, confirmElements } = useConfirmAction();
   const [inviteToken] = useState(
     () =>
       new URLSearchParams(location.hash.slice(1)).get("token")?.trim() ??
@@ -36,7 +37,7 @@ export function SignupPage() {
     navigate(`${location.pathname}${nextSearch ? `?${nextSearch}` : ""}`, { replace: true });
   }, [location.hash, location.pathname, navigate, searchParams]);
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setErrorMessage(null);
 
@@ -51,22 +52,31 @@ export function SignupPage() {
       return;
     }
 
-    setIsSubmitting(true);
-    try {
-      await registerUser({ inviteToken, password, username: username.trim() });
-      setSuccessMessage("Account created. You can now log in.");
-      setConfirmPassword("");
-      setPassword("");
-      setUsername("");
-    } catch (error) {
-      setErrorMessage(error instanceof ApiClientError ? error.userMessage : safeFormError());
-    } finally {
-      setIsSubmitting(false);
-    }
+    // Creating the account confirms first and says so in a toast (#361).
+    confirmAction({
+      confirmLabel: "Create account",
+      message: `Create the account ${username.trim()}?`,
+      run: async () => {
+        setIsSubmitting(true);
+        try {
+          await registerUser({ inviteToken, password, username: username.trim() });
+          setConfirmPassword("");
+          setPassword("");
+          setUsername("");
+        } catch (error) {
+          throw new Error(error instanceof ApiClientError ? error.userMessage : safeFormError());
+        } finally {
+          setIsSubmitting(false);
+        }
+      },
+      success: "Account created. You can now log in.",
+      title: "Create account"
+    });
   }
 
   return (
     <section className="section psl-page-section psl-auth-page">
+      {confirmElements}
       {!inviteToken ? (
         <div className="box psl-auth-form arcane-card">
           <div className="has-text-centered mb-5">
@@ -159,7 +169,6 @@ export function SignupPage() {
           </div>
 
           {errorMessage ? <p className="help is-danger">{errorMessage}</p> : null}
-          {successMessage ? <p className="help is-success">{successMessage}</p> : null}
 
           <div className="field is-grouped is-align-items-center psl-form-actions login-action-row">
             <div className="control">

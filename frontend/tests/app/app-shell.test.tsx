@@ -241,6 +241,7 @@ function playerBLoginResponse(): Response {
 async function switchToPlayerB(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
   await user.click(screen.getByRole("button", { name: "Open user menu" }));
   await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
+  await confirmStep(user, "Sign out");
   const form = await screen.findByRole("form", { name: "Log in" });
   await user.type(within(form).getByLabelText("Username or email"), "beekeeper");
   await user.type(within(form).getByLabelText("Password"), "correct horse battery");
@@ -679,6 +680,7 @@ describe("AppShell", () => {
     );
     expect(screen.getByText("Selected: avatar.png")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Upload profile picture" }));
+    await confirmStep(user, "Upload picture");
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/profile/me/avatar",
@@ -709,6 +711,7 @@ describe("AppShell", () => {
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Save profile summary" }));
+    await confirmStep(user, "Save profile summary");
 
     await waitFor(() => {
       const patchCall = fetchMock.mock.calls.find(
@@ -731,7 +734,8 @@ describe("AppShell", () => {
     expect(screen.getByRole("button", { name: "Edit profile summary" }).querySelector(".ms-tap")).toBeTruthy();
   });
 
-  it("changes password from the profile sidebar", async () => {
+  it("changes password from the profile sidebar after a confirm step and says so in a toast", async () => {
+    let failChange = true;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
@@ -745,12 +749,17 @@ describe("AppShell", () => {
       }
 
       if (url === "/api/v1/auth/password-change" && method === "POST") {
+        if (failChange) {
+          failChange = false;
+          return jsonResponse({ error: { code: "password_incorrect", message: "Current password is incorrect." } }, { status: 400 });
+        }
         return jsonResponse({ message: "Password changed." });
       }
 
       throw new Error(`Unexpected request: ${method} ${url}`);
     });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const changeCalls = () => fetchMock.mock.calls.filter(([url]) => String(url) === "/api/v1/auth/password-change").length;
     const user = userEvent.setup();
 
     renderProfileShell();
@@ -766,21 +775,132 @@ describe("AppShell", () => {
     expect(newPassword.maxLength).toBe(128);
     await user.type(screen.getByLabelText("Current password"), "Current1!");
     await user.type(screen.getByLabelText("New password"), "Passw0rd!");
-    await user.click(screen.getByRole("button", { name: "Change password" }));
 
+    // Leaving with a typed password asks first; Stay keeps it (#361).
+    await user.click(within(screen.getByRole("navigation", { name: "main navigation" })).getByRole("link", { name: "Home" }));
+    const leaveDialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    expect(within(leaveDialog).getByText("You have unsaved changes to your password change. Leave without saving?")).toBeTruthy();
+    await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
+    expect((screen.getByLabelText("New password") as HTMLInputElement).value).toBe("Passw0rd!");
+
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+    const dialog = await findStepDialog("Change password");
+    expect(within(dialog).getByText("Change your password? You'll use the new password the next time you sign in.")).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(changeCalls()).toBe(0);
+    expect((screen.getByLabelText("New password") as HTMLInputElement).value).toBe("Passw0rd!");
+
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+    await confirmStep(user, "Change password");
+    expect(await within(await findStepDialog("Change password")).findByText("Current password is incorrect.")).toBeTruthy();
+    expect(screen.queryByText("Password changed.")).toBeNull();
+
+    await confirmStep(user, "Change password");
     expect(await screen.findByText("Password changed.")).toBeTruthy();
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/v1/auth/password-change",
-        expect.objectContaining({
-          body: JSON.stringify({
-            current_password: "Current1!",
-            new_password: "Passw0rd!"
-          }),
-          method: "POST"
-        })
-      );
+    expect(document.querySelector(".psl-auth-form .help.is-success")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(changeCalls()).toBe(2);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/auth/password-change",
+      expect.objectContaining({
+        body: JSON.stringify({
+          current_password: "Current1!",
+          new_password: "Passw0rd!"
+        }),
+        method: "POST"
+      })
+    );
+    expect((screen.getByLabelText("New password") as HTMLInputElement).value).toBe("");
+  });
+
+  it("confirms a profile summary save: Cancel keeps the edits, an error keeps the dialog, Save shows a message", async () => {
+    let failPatch = true;
+    const baseFetch = createProfileRouteFetch();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/v1/profile/me" && init?.method === "PATCH" && failPatch) {
+        failPatch = false;
+        return jsonResponse({ error: { code: "username_taken", message: "That username is taken." } }, { status: 409 });
+      }
+      return baseFetch(input, init);
     });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const patchCount = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH").length;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+    await user.click(await screen.findByRole("button", { name: "Edit profile summary" }));
+    const usernameInput = screen.getByLabelText("Username") as HTMLInputElement;
+    await user.clear(usernameInput);
+    await user.type(usernameInput, "deckmaster");
+
+    // Leaving with the edit unsaved asks first; Stay keeps it (#361).
+    await user.click(within(screen.getByRole("navigation", { name: "main navigation" })).getByRole("link", { name: "Home" }));
+    const leaveDialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    expect(within(leaveDialog).getByText("You have unsaved changes to your profile summary. Leave without saving?")).toBeTruthy();
+    await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
+    expect((screen.getByLabelText("Username") as HTMLInputElement).value).toBe("deckmaster");
+
+    await user.click(screen.getByRole("button", { name: "Save profile summary" }));
+    const dialog = await findStepDialog("Save profile summary");
+    expect(within(dialog).getByText("Save your profile summary? Username deckmaster, no title.")).toBeTruthy();
+    expect(patchCount()).toBe(0);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect((screen.getByLabelText("Username") as HTMLInputElement).value).toBe("deckmaster");
+    expect(patchCount()).toBe(0);
+
+    await user.click(screen.getByRole("button", { name: "Save profile summary" }));
+    await confirmStep(user, "Save profile summary");
+    const errorDialog = await findStepDialog("Save profile summary");
+    expect(await within(errorDialog).findByText("That username is taken.")).toBeTruthy();
+    expect(screen.queryByText("Profile summary saved.")).toBeNull();
+
+    await confirmStep(user, "Save profile summary");
+    expect(await screen.findByText("Profile summary saved.")).toBeTruthy();
+    expect(patchCount()).toBe(2);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("heading", { name: "deckmaster" })).toBeTruthy();
+  });
+
+  it("confirms a profile picture upload and removal and says so", async () => {
+    const baseFetch = createProfileRouteFetch();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/v1/profile/me/avatar" && init?.method === "DELETE") {
+        return profileResponse();
+      }
+      return baseFetch(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const avatarCalls = () => fetchMock.mock.calls.filter(([url]) => String(url) === "/api/v1/profile/me/avatar").length;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+    await user.click(await screen.findByRole("button", { name: "Edit profile summary" }));
+    await user.click(screen.getByRole("button", { name: "Edit Profile Picture" }));
+    await user.upload(screen.getByLabelText("Profile picture upload"), new File(["avatar"], "avatar.png", { type: "image/png" }));
+    await user.click(screen.getByRole("button", { name: "Upload profile picture" }));
+    const uploadDialog = await findStepDialog("Upload picture");
+    expect(within(uploadDialog).getByText("Upload avatar.png as your profile picture?")).toBeTruthy();
+    expect(avatarCalls()).toBe(0);
+    await user.click(within(uploadDialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("Selected: avatar.png")).toBeTruthy();
+    expect(avatarCalls()).toBe(0);
+
+    await user.click(screen.getByRole("button", { name: "Upload profile picture" }));
+    await confirmStep(user, "Upload picture");
+    expect(await screen.findByText("Profile picture saved.")).toBeTruthy();
+    expect(avatarCalls()).toBe(1);
+    expect(screen.queryByRole("dialog", { name: "Edit Profile Picture" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Edit Profile Picture" }));
+    await user.click(screen.getByRole("button", { name: "Remove profile picture" }));
+    const removeDialog = await findStepDialog("Remove picture");
+    expect(within(removeDialog).getByText("Remove your profile picture? This can't be undone in the app.")).toBeTruthy();
+    expect(within(removeDialog).getByRole("button", { name: "Remove picture" }).className).toContain("is-danger");
+    expect(avatarCalls()).toBe(1);
+    await user.click(within(removeDialog).getByRole("button", { name: "Remove picture" }));
+    expect(await screen.findByText("Profile picture removed.")).toBeTruthy();
+    expect(avatarCalls()).toBe(2);
   });
 
   function timezoneFetchMock(startZone: string | null, patchResponse: () => Response) {
@@ -984,6 +1104,7 @@ describe("AppShell", () => {
     await user.clear(usernameInput);
     await user.type(usernameInput, "deckmaster");
     await user.click(screen.getByRole("button", { name: "Save profile summary" }));
+    await confirmStep(user, "Save profile summary");
 
     expect(await screen.findByRole("heading", { name: "deckmaster" })).toBeTruthy();
     expect(select.value).toBe("America/Denver");
@@ -1767,6 +1888,7 @@ describe("AppShell", () => {
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
     await waitFor(() => expect(heldProfiles).toHaveLength(1));
     await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
+    await confirmStep(user, "Sign out");
 
     // Player B signs in without a reload; then A's reload answers and B's first menu load fails.
     const form = await screen.findByRole("form", { name: "Log in" });
@@ -1884,6 +2006,7 @@ describe("AppShell", () => {
       new File(["avatar"], "avatar.png", { type: "image/png" })
     );
     await user.click(screen.getByRole("button", { name: "Upload profile picture" }));
+    await confirmStep(user, "Upload picture");
 
     await waitFor(() => {
       expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe(
@@ -1893,6 +2016,7 @@ describe("AppShell", () => {
 
     await user.click(screen.getByRole("button", { name: "Edit Profile Picture" }));
     await user.click(screen.getByRole("button", { name: "Remove profile picture" }));
+    await confirmStep(user, "Remove picture");
 
     await waitFor(() => {
       expect(userMenuButton.querySelector("img")).toBeNull();
@@ -2008,8 +2132,10 @@ describe("AppShell", () => {
           new File(["avatar"], "avatar.png", { type: "image/png" })
         );
         await user.click(screen.getByRole("button", { name: "Upload profile picture" }));
+        await confirmStep(user, "Upload picture");
       } else {
         await user.click(screen.getByRole("button", { name: "Remove profile picture" }));
+        await confirmStep(user, "Remove picture");
       }
       await waitFor(() => expect(heldPlayerASaves).toHaveLength(1));
       const userMenuButton = await switchToPlayerB(user);
@@ -2082,8 +2208,10 @@ describe("AppShell", () => {
           new File(["avatar"], "avatar.png", { type: "image/png" })
         );
         await user.click(screen.getByRole("button", { name: "Upload profile picture" }));
+        await confirmStep(user, "Upload picture");
       } else {
         await user.click(screen.getByRole("button", { name: "Remove profile picture" }));
+        await confirmStep(user, "Remove picture");
       }
       await waitFor(() => {
         expect(userMenuButton.querySelector("img")?.getAttribute("src") ?? null).toBe(savedAvatarUrl);
@@ -2191,6 +2319,7 @@ describe("AppShell", () => {
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
     const logoutButton = await screen.findByRole("menuitem", { name: "Logout" });
     fireEvent.click(logoutButton);
+    await confirmStep(user, "Sign out");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(

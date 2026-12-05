@@ -33,7 +33,8 @@ import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionCont
 import { formatOptionalDate } from "../../app/formatTime";
 import { playerName } from "../../app/playerName";
 import { MagicSymbol } from "../../components/MagicSymbol";
-import { useConfirmAction } from "../../components/useConfirmAction";
+import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
+import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import {
   DashboardDeckSpotlightPanel,
   DashboardLeagueInsights,
@@ -117,9 +118,17 @@ export function ProfilePage() {
   const [isSubmittingInviteAction, setIsSubmittingInviteAction] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
-  const [passwordChangeMessage, setPasswordChangeMessage] = useState<string | null>(null);
   const [passwordChangeError, setPasswordChangeError] = useState<string | null>(null);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
+  // An unsaved profile summary edit or a typed password warns before leaving (#361).
+  const isProfileSummaryDirty =
+    isEditingProfileSummary &&
+    profile !== null &&
+    (draftUsername.trim() !== profile.username || (draftTitleId || null) !== (profile.selectedTitle?.id ?? null));
+  const leaveWarning = useUnsavedChangesWarning(
+    isProfileSummaryDirty || currentPassword !== "" || newPassword !== "",
+    isProfileSummaryDirty ? "your profile summary" : "your password change"
+  );
 
   useEffect(() => {
     if (session.status !== "authenticated") {
@@ -229,7 +238,6 @@ export function ProfilePage() {
   function showSettings() {
     setActiveView("settings");
     setPasswordChangeError(null);
-    setPasswordChangeMessage(null);
   }
 
   async function selectNotification(notification: SeasonNotification) {
@@ -259,27 +267,34 @@ export function ProfilePage() {
     }
   }
 
-  async function handlePasswordChange(event: FormEvent<HTMLFormElement>) {
+  function handlePasswordChange(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setPasswordChangeError(null);
-    setPasswordChangeMessage(null);
 
     if (!currentPassword || !newPassword) {
       setPasswordChangeError("Enter your current password and a new password.");
       return;
     }
 
-    setIsChangingPassword(true);
-    try {
-      const message = await changePassword({ currentPassword, newPassword });
-      setPasswordChangeMessage(message);
-      setCurrentPassword("");
-      setNewPassword("");
-    } catch (caught) {
-      setPasswordChangeError(safeProfileError(caught, "We could not change your password."));
-    } finally {
-      setIsChangingPassword(false);
-    }
+    // The server's answer shows as a toast, not inline text (#361).
+    confirmAction({
+      confirmLabel: "Change password",
+      message: "Change your password? You'll use the new password the next time you sign in.",
+      run: async () => {
+        setIsChangingPassword(true);
+        try {
+          const message = await changePassword({ currentPassword, newPassword });
+          setCurrentPassword("");
+          setNewPassword("");
+          return message;
+        } catch (caught) {
+          throw new Error(safeProfileError(caught, "We could not change your password."));
+        } finally {
+          setIsChangingPassword(false);
+        }
+      },
+      title: "Change password"
+    });
   }
 
   function handleInviteAction(action: InviteAction) {
@@ -328,7 +343,7 @@ export function ProfilePage() {
 
   function handleProfileSummaryEditClick() {
     if (isEditingProfileSummary) {
-      void saveProfileSummary();
+      saveProfileSummary();
       return;
     }
 
@@ -337,10 +352,10 @@ export function ProfilePage() {
 
   function submitProfileSummary(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void saveProfileSummary();
+    saveProfileSummary();
   }
 
-  async function saveProfileSummary() {
+  function saveProfileSummary() {
     if (!profile) {
       return;
     }
@@ -367,23 +382,33 @@ export function ProfilePage() {
       return;
     }
 
-    setIsSavingProfileSummary(true);
     setError(null);
-    try {
-      const updatedProfile = await updateProfile(payload);
-      if (!isSaveStillCurrent()) {
-        return;
-      }
-      setProfile(updatedProfile);
-      setDraftUsername(updatedProfile.username);
-      setDraftTitleId(updatedProfile.selectedTitle?.id ?? "");
-      setIsEditingProfileSummary(false);
-      syncSessionUser(updatedProfile);
-    } catch (caught) {
-      setError(safeProfileError(caught, "We could not save your profile."));
-    } finally {
-      setIsSavingProfileSummary(false);
-    }
+    const titleName = profile.availableTitles.find((title) => title.id === nextSelectedTitleId)?.name;
+    confirmAction({
+      confirmLabel: "Save profile summary",
+      message: `Save your profile summary? Username ${normalizedUsername}, ${titleName ? `title ${titleName}` : "no title"}.`,
+      run: async () => {
+        setIsSavingProfileSummary(true);
+        try {
+          const updatedProfile = await updateProfile(payload);
+          if (!isSaveStillCurrent()) {
+            return null;
+          }
+          setProfile(updatedProfile);
+          setDraftUsername(updatedProfile.username);
+          setDraftTitleId(updatedProfile.selectedTitle?.id ?? "");
+          setIsEditingProfileSummary(false);
+          syncSessionUser(updatedProfile);
+          return undefined;
+        } catch (caught) {
+          throw new Error(safeProfileError(caught, "We could not save your profile."));
+        } finally {
+          setIsSavingProfileSummary(false);
+        }
+      },
+      success: "Profile summary saved.",
+      title: "Save profile summary"
+    });
   }
 
   function handleProfilePictureFileSelect(event: ChangeEvent<HTMLInputElement>) {
@@ -411,52 +436,69 @@ export function ProfilePage() {
     setProfilePictureFileName(file?.name ?? "");
   }
 
-  async function handleUploadProfilePicture() {
-    if (!profilePictureFile) {
+  function handleUploadProfilePicture() {
+    const file = profilePictureFile;
+    if (!file) {
       return;
     }
 
-    setIsUploadingProfilePicture(true);
     setError(null);
-    try {
-      const updatedProfile = await uploadProfileAvatar(profilePictureFile);
-      if (!isSaveStillCurrent()) {
-        return;
-      }
-      setProfile(updatedProfile);
-      setProfilePictureFile(null);
-      setProfilePictureFileName("");
-      setIsProfilePictureDialogOpen(false);
-      syncSessionUser(updatedProfile);
-    } catch (caught) {
-      setError(safeProfileError(caught, "We could not update your profile picture."));
-    } finally {
-      setIsUploadingProfilePicture(false);
-    }
+    confirmAction({
+      confirmLabel: "Upload picture",
+      message: `Upload ${file.name} as your profile picture?`,
+      run: async () => {
+        setIsUploadingProfilePicture(true);
+        try {
+          const updatedProfile = await uploadProfileAvatar(file);
+          return applyProfilePicture(updatedProfile);
+        } catch (caught) {
+          throw new Error(safeProfileError(caught, "We could not update your profile picture."));
+        } finally {
+          setIsUploadingProfilePicture(false);
+        }
+      },
+      success: "Profile picture saved.",
+      title: "Upload profile picture"
+    });
   }
 
-  async function handleRemoveProfilePicture() {
+  function handleRemoveProfilePicture() {
     if (!profile?.avatarUrl) {
       return;
     }
 
-    setIsRemovingProfilePicture(true);
     setError(null);
-    try {
-      const updatedProfile = await removeProfileAvatar();
-      if (!isSaveStillCurrent()) {
-        return;
-      }
-      setProfile(updatedProfile);
-      setProfilePictureFile(null);
-      setProfilePictureFileName("");
-      setIsProfilePictureDialogOpen(false);
-      syncSessionUser(updatedProfile);
-    } catch (caught) {
-      setError(safeProfileError(caught, "We could not remove your profile picture."));
-    } finally {
-      setIsRemovingProfilePicture(false);
+    confirmAction({
+      confirmLabel: "Remove picture",
+      danger: true,
+      message: `Remove your profile picture? ${CANNOT_UNDO}`,
+      run: async () => {
+        setIsRemovingProfilePicture(true);
+        try {
+          const updatedProfile = await removeProfileAvatar();
+          return applyProfilePicture(updatedProfile);
+        } catch (caught) {
+          throw new Error(safeProfileError(caught, "We could not remove your profile picture."));
+        } finally {
+          setIsRemovingProfilePicture(false);
+        }
+      },
+      success: "Profile picture removed.",
+      title: "Remove profile picture"
+    });
+  }
+
+  // Null closes the confirm step silently when a newer profile load has replaced this one.
+  function applyProfilePicture(updatedProfile: ProfileDetail): null | undefined {
+    if (!isSaveStillCurrent()) {
+      return null;
     }
+    setProfile(updatedProfile);
+    setProfilePictureFile(null);
+    setProfilePictureFileName("");
+    setIsProfilePictureDialogOpen(false);
+    syncSessionUser(updatedProfile);
+    return undefined;
   }
 
   if (profile === null && !error) {
@@ -591,7 +633,6 @@ export function ProfilePage() {
           )}
         </aside>
         <div className="psl-profile-dashboard-stack">
-          {confirmElements}
           {error ? <p role="alert">{error}</p> : null}
           {activeView === "notifications" ? (
             <ProfileNotificationsPanel
@@ -610,12 +651,11 @@ export function ProfilePage() {
               currentPassword={currentPassword}
               error={passwordChangeError}
               isSubmitting={isChangingPassword}
-              message={passwordChangeMessage}
               newPassword={newPassword}
               onBack={showDashboard}
               onCurrentPasswordChange={setCurrentPassword}
               onNewPasswordChange={setNewPassword}
-              onSubmit={(event) => void handlePasswordChange(event)}
+              onSubmit={handlePasswordChange}
             >
               <TimezoneSettingsForm
                 onSaved={(updatedProfile) => {
@@ -728,7 +768,7 @@ export function ProfilePage() {
               <button
                 className="button theme-toggle"
                 disabled={!profilePictureFile || isUploadingProfilePicture || isRemovingProfilePicture}
-                onClick={() => void handleUploadProfilePicture()}
+                onClick={handleUploadProfilePicture}
                 type="button"
               >
                 {isUploadingProfilePicture ? "Uploading profile picture" : "Upload profile picture"}
@@ -739,7 +779,7 @@ export function ProfilePage() {
                 <button
                   className="button logout-button"
                   disabled={isUploadingProfilePicture || isRemovingProfilePicture}
-                  onClick={() => void handleRemoveProfilePicture()}
+                  onClick={handleRemoveProfilePicture}
                   type="button"
                 >
                   {isRemovingProfilePicture ? "Removing profile picture" : "Remove profile picture"}
@@ -749,6 +789,8 @@ export function ProfilePage() {
           </section>
         </div>
       ) : null}
+      {confirmElements}
+      {leaveWarning}
     </section>
   );
 }
@@ -778,7 +820,6 @@ function AccountSettingsPanel({
   currentPassword,
   error,
   isSubmitting,
-  message,
   newPassword,
   onBack,
   onCurrentPasswordChange,
@@ -789,7 +830,6 @@ function AccountSettingsPanel({
   currentPassword: string;
   error: string | null;
   isSubmitting: boolean;
-  message: string | null;
   newPassword: string;
   onBack: () => void;
   onCurrentPasswordChange: (value: string) => void;
@@ -843,7 +883,6 @@ function AccountSettingsPanel({
           </p>
         </div>
         {error ? <p className="help is-danger">{error}</p> : null}
-        {message ? <p className="help is-success">{message}</p> : null}
         <button className="button is-primary" disabled={isSubmitting} type="submit">
           {isSubmitting ? "Changing password" : "Change password"}
         </button>

@@ -3,9 +3,10 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { Link, Route, Routes } from "react-router-dom";
+import { Link, Route, Routes, useLocation } from "react-router-dom";
 
 import { ConfirmationDialog } from "../../src/components/ConfirmationDialog";
+import { NavigationSuccessToast } from "../../src/components/NavigationSuccessToast";
 import { useConfirmAction } from "../../src/components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../src/components/useUnsavedChangesWarning";
 import { MemoryDataRouter } from "../dataRouter";
@@ -308,5 +309,37 @@ describe("useUnsavedChangesWarning", () => {
 
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(fireBeforeUnload()).toBe(false);
+  });
+});
+
+function ToastPage() {
+  const location = useLocation();
+  const [mount, setMount] = useState(0);
+  return (
+    <>
+      <p>State: {JSON.stringify(location.state)}</p>
+      <button onClick={() => setMount((current) => current + 1)} type="button">Reload</button>
+      <NavigationSuccessToast key={mount} />
+    </>
+  );
+}
+
+describe("NavigationSuccessToast", () => {
+  it("shows the message passed with a navigation once, and clears it so a reload doesn't show it again", async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryDataRouter initialEntries={[{ pathname: "/home", state: { seasonName: "Spring", successMessage: "Signed in as ada." } }]}>
+        <Routes>
+          <Route element={<ToastPage />} path="/home" />
+        </Routes>
+      </MemoryDataRouter>
+    );
+
+    expect(await screen.findByText("Signed in as ada.")).toBeTruthy();
+    expect(await screen.findByText('State: {"seasonName":"Spring"}')).toBeTruthy();
+    expect(screen.getByText("Signed in as ada.")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Reload" }));
+    expect(screen.queryByText("Signed in as ada.")).toBeNull();
   });
 });

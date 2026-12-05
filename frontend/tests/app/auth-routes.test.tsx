@@ -4,6 +4,7 @@ import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { confirmStep, findStepDialog } from "../confirmStep";
 
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
@@ -234,8 +235,14 @@ describe("auth route behavior", () => {
     });
     await user.type(screen.getByLabelText("Email"), "Player@Example.com");
     await user.click(screen.getByRole("button", { name: "Send reset instructions" }));
+    // Requesting a reset confirms first and answers in a toast (#361).
+    const requestDialog = await findStepDialog("Send reset instructions");
+    expect(within(requestDialog).getByText("Send password reset instructions to Player@Example.com?")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await confirmStep(user, "Send reset instructions");
 
     expect(await screen.findByText("If an account exists, reset instructions were sent.")).toBeTruthy();
+    expect(document.querySelector(".psl-auth-form .help.is-success")).toBeNull();
     expect(fetchMock).toHaveBeenLastCalledWith(
       "/api/v1/auth/password-reset/request",
       expect.objectContaining({
@@ -269,8 +276,13 @@ describe("auth route behavior", () => {
     });
     await user.type(screen.getByLabelText("New password"), "Passw0rd!");
     await user.click(screen.getByRole("button", { name: "Reset password" }));
+    const resetDialog = await findStepDialog("Reset password");
+    expect(within(resetDialog).getByText("Reset your password? You'll use the new password the next time you sign in.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await confirmStep(user, "Reset password");
 
     expect(await screen.findByText("Password reset.")).toBeTruthy();
+    expect(document.querySelector(".psl-auth-form .help.is-success")).toBeNull();
     expect(fetchMock).toHaveBeenLastCalledWith(
       "/api/v1/auth/password-reset/confirm",
       expect.objectContaining({
@@ -390,6 +402,8 @@ describe("auth route behavior", () => {
       await within(mainNavigation).findByRole("heading", { name: "Progressive Sealed League" })
     ).toBeTruthy();
     expect(within(mainNavigation).getByRole("link", { name: "Home" })).toBeTruthy();
+    // Signing in is its own confirmation; the next page says who signed in (#361).
+    expect(await screen.findByText("Signed in as planeswalker.")).toBeTruthy();
     expect((await screen.findAllByRole("img", { name: "PSL league symbol" })).length).toBe(2);
     expect(screen.queryByText(/Welcome back/i)).toBeNull();
     expect(screen.queryByText("Signed in as Season Player")).toBeNull();
@@ -519,8 +533,13 @@ describe("auth route behavior", () => {
       "correct horse battery staple with additional words",
     );
     await user.click(screen.getByRole("button", { name: "Create account" }));
+    const signupDialog = await findStepDialog("Create account");
+    expect(within(signupDialog).getByText("Create the account Pending1?")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await confirmStep(user, "Create account");
 
-    expect(await screen.findByText(/Account created/i)).toBeTruthy();
+    expect(await screen.findByText("Account created. You can now log in.")).toBeTruthy();
+    expect(document.querySelector(".psl-auth-form .help.is-success")).toBeNull();
     expect(screen.queryByText("signup-invite-token")).toBeNull();
     expect(fetchMock).toHaveBeenLastCalledWith(
       "/api/v1/auth/register",
@@ -582,6 +601,30 @@ describe("auth route behavior", () => {
     });
   });
 
+  it("verifies an email after a confirm step and says so in a toast", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/v1/auth/verify-email" && init?.method === "POST") {
+        return verifiedUserResponse();
+      }
+      return jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/verify-email");
+
+    await user.type(await screen.findByLabelText("Verification token"), "typed-token");
+    await user.click(screen.getByRole("button", { name: "Verify email" }));
+    const dialog = await findStepDialog("Verify email");
+    expect(within(dialog).getByText("Verify your email with this token?")).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/v1/auth/verify-email", expect.anything());
+    await confirmStep(user, "Verify email");
+
+    expect(await screen.findByText("Email verified. You can log in now.")).toBeTruthy();
+    expect(document.querySelector(".psl-auth-form .help.is-success")).toBeNull();
+  });
+
   it("logs out through the backend and returns to the login page", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -610,6 +653,14 @@ describe("auth route behavior", () => {
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
     const logoutButton = await screen.findByRole("menuitem", { name: "Logout" });
     fireEvent.click(logoutButton);
+    // Signing out confirms first; Cancel keeps the session (#361).
+    const dialog = await findStepDialog("Sign out");
+    expect(within(dialog).getByText("Sign out?")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/v1/auth/logout", expect.anything());
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Logout" }));
+    await confirmStep(user, "Sign out");
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Log in" })).toBeTruthy();
@@ -618,6 +669,7 @@ describe("auth route behavior", () => {
       "/api/v1/auth/logout",
       expect.objectContaining({ method: "POST" })
     );
+    expect(await screen.findByText("Signed out.")).toBeTruthy();
   });
 
   it("returns to the season invite link after logging in", async () => {
@@ -629,6 +681,7 @@ describe("auth route behavior", () => {
     await submitLogin(user);
 
     expect(await screen.findByRole("button", { name: "Accept invite" })).toBeTruthy();
+    expect(await screen.findByText("Signed in as planeswalker.")).toBeTruthy();
     expect(paths).not.toContain("/home");
   });
 
@@ -641,6 +694,7 @@ describe("auth route behavior", () => {
     await screen.findByRole("heading", { name: "planeswalker" });
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Logout" }));
+    await confirmStep(user, "Sign out");
     await submitLogin(user);
 
     await waitFor(() => {
