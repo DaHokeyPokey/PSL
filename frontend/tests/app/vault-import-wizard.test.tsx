@@ -1,9 +1,13 @@
 import { createRef, useState, type ComponentProps } from "react";
-import { describe, expect, it, vi, type Mock } from "vitest";
+import { describe, expect, it, onTestFinished, vi, type Mock } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 
+import { normalizeProfileDeckEnvelope } from "../../src/api/decks";
 import { previewImportText, type ImportPreview } from "../../src/api/imports";
+import { PAGE_ID } from "../../src/app/viewerWindows";
+import { AppRoutes } from "../../src/routes/AppRoutes";
 import { ImportPreviewReview } from "../../src/features/vault/ImportPreviewReview";
 import { ImportWizardDialog } from "../../src/features/vault/ImportWizardDialog";
 import { initialRowStates } from "../../src/features/vault/importReconciliation";
@@ -1838,6 +1842,46 @@ describe("Profile import wizard on the Vault page", () => {
     return { dialog, vaultPanel };
   }
 
+  // The Import window (#475) opened by page "opener-page", moved to the confirmation step of a one-row preview.
+  async function importInWindow(
+    user: ReturnType<typeof userEvent.setup>,
+    destination: ImportPreview["destination"],
+    commit: () => Response
+  ) {
+    const routeFetch = vaultRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/imports/preview")) {
+        return jsonResponse(previewEnvelope({ destination, total_rows: 1, counts: { ...NO_COUNTS, exact: 1 }, rows: ONE_ROW }));
+      }
+      if (url.includes("/imports/commit")) {
+        return commit();
+      }
+      return routeFetch(input, init);
+    }) as unknown as typeof fetch;
+    render(
+      <MemoryRouter initialEntries={["/window/import?opener=opener-page"]}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+    const panel = await screen.findByRole("region", { name: "Import cards" });
+    await user.type(within(panel).getByRole("textbox", { name: "Card list" }), "4 Lightning Bolt");
+    await user.click(within(panel).getByRole("radio", { name: destination === "profile_vault" ? "My Vault" : "New Profile Deck" }));
+    await user.click(previewButton(panel));
+    await within(panel).findByRole("heading", { name: REVIEW_HEADING });
+    await user.click(continueButton(panel));
+    return panel;
+  }
+
+  // Another PSL page or window on the "psl" channel, recording what it hears.
+  function listenAsAnotherPage() {
+    const channel = new BroadcastChannel("psl");
+    const heard = vi.fn();
+    channel.onmessage = (event: MessageEvent) => heard(event.data);
+    onTestFinished(() => channel.close());
+    return { channel, heard };
+  }
+
   it("shows the imported cards in the Vault as saved, so the next Vault save keeps them", async () => {
     const user = userEvent.setup();
     const { dialog, vaultPanel } = await importFromVaultPanel(user, "profile_vault", () =>
@@ -1904,6 +1948,144 @@ describe("Profile import wizard on the Vault page", () => {
     );
     // The import changed the Vault, so the save is made against the imported Vault's version.
     expect(savedBody.vault_version).toBe("vault-after-import");
+  });
+
+  it("shows the in-page Import with a note when the browser blocks its window", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await importFromVaultPanel(user, "profile_vault", () => jsonResponse(profileVaultEnvelope()));
+
+    expect(within(dialog).getByText("Your browser blocked the window, so it's shown here.")).toBeTruthy();
+    // The note is no status message: the import's result stays the dialog's only one.
+    await user.click(namedButton(dialog, "Add to My Vault"));
+    expect((await within(dialog).findByRole("status")).textContent).toBe("Added 1 row, 4 cards in total, to My Vault.");
+  });
+
+  it("opens Import in its own window, answers it about unsaved Vault changes, and takes what it imported", async () => {
+    vi.mocked(window.open).mockReturnValue({ focus: vi.fn() } as unknown as Window);
+    let imported = false;
+    const routeFetch = vaultRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/profile/me/vault")) {
+        return jsonResponse(
+          imported
+            ? profileVaultEnvelope({ items: [{ card: PROFILE_VAULT_LIGHTNING_BOLT_CARD, personalQuantity: 4, seasonFloorQuantity: 0 }] })
+            : profileVaultEnvelope()
+        );
+      }
+      if (url.pathname.endsWith("/profile/me/decks/deck-9")) {
+        return jsonResponse(profileDeckDetailEnvelope({ deckId: "deck-9", name: "Burn" }));
+      }
+      return routeFetch(input, init);
+    }) as unknown as typeof fetch;
+    const importWindow = listenAsAnotherPage();
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const vaultPanel = await openSourceFromHome(user, "Vault");
+
+    await user.click(within(vaultPanel).getByRole("button", { name: "Import" }));
+    expect(window.open).toHaveBeenCalledWith(`/window/import?opener=${PAGE_ID}`, "psl-import", "popup,width=900,height=850");
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // Before a Vault import the window asks whether this page's Vault has unsaved changes.
+    importWindow.channel.postMessage({ from: "import-window", pageId: PAGE_ID, type: "vault-draft-query" });
+    await waitFor(() => {
+      expect(importWindow.heard).toHaveBeenCalledWith(
+        expect.objectContaining({ dirty: false, pageId: PAGE_ID, type: "vault-draft" })
+      );
+    });
+
+    // It imported 4 Lightning Bolt into My Vault, then a deck it opens on this page.
+    imported = true;
+    importWindow.channel.postMessage({ from: "import-window", type: "vault-changed" });
+    expect(await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    importWindow.channel.postMessage({
+      deck: normalizeProfileDeckEnvelope(profileDeckEnvelope({ cardCount: 4, deckId: "deck-9", name: "Burn" })),
+      from: "import-window",
+      type: "profile-deck-imported"
+    });
+    importWindow.channel.postMessage({ deckId: "deck-9", from: "import-window", pageId: PAGE_ID, type: "open-profile-deck" });
+    expect(await screen.findByRole("region", { name: "Burn" })).toBeTruthy();
+  });
+
+  it("keeps unsaved Vault changes when another window changes the saved Vault, and says the Vault has them", async () => {
+    const routeFetch = vaultRouteFetch();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => routeFetch(input, init));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const vaultLoads = () =>
+      fetchMock.mock.calls.filter(([input, init]) => requestUrl(input).pathname.endsWith("/profile/me/vault") && !init?.method)
+        .length;
+    const importWindow = listenAsAnotherPage();
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const vaultPanel = await openSourceFromHome(user, "Vault");
+    const searchPanel = await openSourceFromHome(user, "Card Search", "right");
+    await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD);
+
+    await waitFor(() => {
+      expect(importWindow.heard).toHaveBeenCalledWith(expect.objectContaining({ dirty: true, pageId: PAGE_ID, type: "vault-draft" }));
+    });
+    const loadsBefore = vaultLoads();
+    importWindow.channel.postMessage({ from: "import-window", type: "vault-changed" });
+    // Messages arrive in order, so once this query is answered the Vault change has been seen.
+    importWindow.heard.mockClear();
+    importWindow.channel.postMessage({ from: "import-window", pageId: PAGE_ID, type: "vault-draft-query" });
+    await waitFor(() => expect(importWindow.heard).toHaveBeenCalled());
+
+    expect(vaultLoads()).toBe(loadsBefore);
+    expect(within(vaultPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    expect(namedButton(vaultPanel, "Save Vault").disabled).toBe(false);
+  });
+
+  it("imports in its own window, waiting on the opener's unsaved Vault changes and telling the other pages", async () => {
+    const opener = listenAsAnotherPage();
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    onTestFinished(() => close.mockRestore());
+    const user = userEvent.setup();
+    const panel = await importInWindow(user, "profile_vault", () => jsonResponse(profileVaultEnvelope()));
+
+    expect(screen.getByRole("heading", { level: 1, name: "Import cards" })).toBeTruthy();
+    await waitFor(() => expect(document.title).toBe("Import cards · PSL"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(opener.heard).toHaveBeenCalledWith(expect.objectContaining({ pageId: "opener-page", type: "vault-draft-query" }));
+    opener.channel.postMessage({ dirty: true, from: "opener-page", pageId: "opener-page", type: "vault-draft" });
+    expect(await within(panel).findByText("Save your Vault changes before importing into My Vault.")).toBeTruthy();
+    expect(namedButton(panel, "Add to My Vault").disabled).toBe(true);
+    opener.channel.postMessage({ dirty: false, from: "opener-page", pageId: "opener-page", type: "vault-draft" });
+    await waitFor(() => expect(namedButton(panel, "Add to My Vault").disabled).toBe(false));
+
+    await user.click(namedButton(panel, "Add to My Vault"));
+    expect(await within(panel).findByRole("heading", { name: "Added to My Vault" })).toBeTruthy();
+    await waitFor(() => expect(opener.heard).toHaveBeenCalledWith(expect.objectContaining({ type: "vault-changed" })));
+    await user.click(namedButton(panel, "Open Vault"));
+    expect(close).toHaveBeenCalled();
+  });
+
+  it("creates a deck in its own window and opens it on the page that opened the window", async () => {
+    const opener = listenAsAnotherPage();
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    onTestFinished(() => close.mockRestore());
+    const user = userEvent.setup();
+    const panel = await importInWindow(user, "profile_deck", () =>
+      jsonResponse(profileDeckEnvelope({ cardCount: 4, deckId: "deck-9", name: "Burn" }), { status: 201 })
+    );
+
+    await user.type(within(panel).getByRole("textbox", { name: "Deck name" }), "Burn");
+    await user.click(namedButton(panel, "Create Profile Deck"));
+    await user.click(await within(panel).findByRole("button", { name: "Open Deck" }));
+
+    await waitFor(() => {
+      expect(opener.heard).toHaveBeenCalledWith(
+        expect.objectContaining({ deckId: "deck-9", pageId: "opener-page", type: "open-profile-deck" })
+      );
+    });
+    expect(opener.heard).toHaveBeenCalledWith(
+      expect.objectContaining({ deck: expect.objectContaining({ id: "deck-9", name: "Burn" }), type: "profile-deck-imported" })
+    );
+    expect(close).toHaveBeenCalled();
   });
 
   it("adds the imported deck to the page and opens it from the result", async () => {

@@ -2133,6 +2133,127 @@ describe("Vault and season persistence", () => {
     expect(within(poolPanel).getAllByRole("article", { name: "Lightning Bolt" })).toHaveLength(1);
   });
 
+  it("opens Weekly Add in its own window, and reloads the Season Pool, its decks and the allowance when it saves", async () => {
+    const pool: SeasonPoolFixture = { quantity: 2 };
+    const deck: SeasonDeckFixture = { copies: 2 };
+    const opened = { focus: vi.fn() } as unknown as Window;
+    vi.mocked(window.open).mockReturnValue(opened);
+    const { fetchMock, user, weeklyAddButton } = await mountWeeklyAddVault({
+      deck,
+      pool,
+      submission: TWO_BOLTS_SUBMISSION
+    });
+    const poolPanel = screen.getByRole("region", { name: "Season Pool" });
+    const submissionLoads = () =>
+      fetchMock.mock.calls.filter(
+        ([input, init]) =>
+          requestUrl(input).pathname.endsWith("/card-pool/weekly-submission") && init?.method !== "PUT"
+      ).length;
+
+    await user.click(weeklyAddButton);
+    expect(window.open).toHaveBeenCalledWith(
+      "/window/seasons/season-1/weekly-add?week=1",
+      "psl-weekly-add",
+      "popup,width=1200,height=900"
+    );
+    expect(opened.focus).toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // The window saves, which takes a Lightning Bolt out of the pool and out of Deck X, and says so.
+    pool.quantity = 1;
+    deck.copies = 1;
+    const loadsBefore = submissionLoads();
+    const weeklyAddWindow = new BroadcastChannel("psl");
+    weeklyAddWindow.postMessage({ deckIds: ["season-deck-1"], from: "weekly-add-window", seasonId: "season-2", type: "season-pool-changed" });
+    weeklyAddWindow.postMessage({ deckIds: ["season-deck-1"], from: "weekly-add-window", seasonId: "season-1", type: "season-pool-changed" });
+
+    const deckStatus = within(screen.getByRole("region", { name: "Deck X" })).getByRole("list", { name: "Deck status" });
+    expect(await within(deckStatus).findByText("1 / 40 cards")).toBeTruthy();
+    await waitFor(() => {
+      expect(within(poolPanel).queryByLabelText("2 cards in Lightning Bolt stack")).toBeNull();
+    });
+    await waitFor(() => expect(submissionLoads()).toBe(loadsBefore + 1));
+    weeklyAddWindow.close();
+  });
+
+  it("shows the in-page Weekly Add with a note when the browser blocks its window", async () => {
+    const { dialog } = await openWeeklyAddVault({ submission: TWO_BOLTS_SUBMISSION });
+
+    expect(within(dialog).getByText("Your browser blocked the window, so it's shown here.")).toBeTruthy();
+  });
+
+  it("shows Weekly Add alone in its window, which warns about unsaved picks and tells other pages about a save", async () => {
+    const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-1")) {
+        return weekTwoSeasonResponse({ seasonStartDate: null });
+      }
+      if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+        return jsonResponse(
+          init?.method === "PUT"
+            ? {
+                ...weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 1 }], {
+                  ...EMPTY_WEEK_ALLOWANCE,
+                  submitted_cards: 1,
+                  remaining_cards: 5
+                }),
+                deck_changes: [seasonDeckChange("removed", "Lightning Bolt", null)]
+              }
+            : weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
+        );
+      }
+      return vaultRouteFetch()(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const otherPage = new BroadcastChannel("psl");
+    const heard = vi.fn();
+    otherPage.onmessage = (event: MessageEvent) => heard(event.data);
+    onTestFinished(() => otherPage.close());
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    onTestFinished(() => close.mockRestore());
+    const user = userEvent.setup();
+    const closeWithWarning = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    render(
+      <MemoryRouter initialEntries={["/window/seasons/season-1/weekly-add?week=1"]}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Weekly Add · Pre-Week 1" })).toBeTruthy();
+    await waitFor(() => expect(document.title).toBe("Weekly Add · Pre-Week 1 · PSL"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "main navigation" })).toBeNull();
+    expect(await screen.findByText("Pre-Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+    expect(closeWithWarning()).toBe(false);
+    // The window hosts its own Import.
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    expect(await screen.findByRole("dialog", { name: "Import cards" })).toBeTruthy();
+    expect(window.open).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Close import" }));
+
+    await user.click(await screen.findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    expect(closeWithWarning()).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Save Weekly Add" }));
+
+    expect(await screen.findByText(/^Weekly Add saved: 1 of 6 cards for Pre-Week 1\./)).toBeTruthy();
+    await waitFor(() => {
+      expect(heard).toHaveBeenCalledWith(
+        expect.objectContaining({ deckIds: ["season-deck-1"], seasonId: "season-1", type: "season-pool-changed" })
+      );
+    });
+    // The window stays open on the saved picks, which close without a warning; Cancel closes it.
+    expect(screen.getByText("Pre-Week 1: 6 allowed, 1 used, 5 left.")).toBeTruthy();
+    expect(closeWithWarning()).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(close).toHaveBeenCalled();
+  });
+
   it("keeps the reloaded deck when the deck load sent before a Weekly Add save answers after it", async () => {
     const pool: SeasonPoolFixture = { quantity: 2 };
     const deck: SeasonDeckFixture = { copies: 2 };
@@ -4044,7 +4165,21 @@ function weeklyAddPreviewEnvelope(rows: Record<string, unknown>[]) {
   };
 }
 
-async function openWeeklyAddVault({
+async function openWeeklyAddVault(options: Parameters<typeof mountWeeklyAddVault>[0]) {
+  const { fetchMock, user, weeklyAddButton } = await mountWeeklyAddVault(options);
+  await user.click(weeklyAddButton);
+  const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+  return {
+    decksPanel: screen.queryByRole("region", { name: "Decks" }) as HTMLElement,
+    dialog,
+    fetchMock,
+    poolPanel: screen.queryByRole("region", { name: "Season Pool" }) as HTMLElement,
+    user
+  };
+}
+
+// The season workspace with its Weekly Add ready to open, and the Season Pool and Decks open when asked for.
+async function mountWeeklyAddVault({
   additionalSets = [],
   deck,
   importPreview,
@@ -4134,15 +4269,7 @@ async function openWeeklyAddVault({
       await screen.findByText(`${deck.copies} / 40 cards`);
     }
   }
-  await user.click(weeklyAddButton);
-  const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-  return {
-    decksPanel: screen.queryByRole("region", { name: "Decks" }) as HTMLElement,
-    dialog,
-    fetchMock,
-    poolPanel: screen.queryByRole("region", { name: "Season Pool" }) as HTMLElement,
-    user
-  };
+  return { fetchMock, user, weeklyAddButton };
 }
 
 // From Deck home: creates an empty season deck, which opens.

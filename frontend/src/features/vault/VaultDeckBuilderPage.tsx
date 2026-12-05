@@ -21,6 +21,7 @@ import { loadProfileVault, type ProfileVaultDetail } from "../../api/profile";
 import { changeCardPoolFinish, loadCompleteCardPool, type CardFinish, type CardPoolEntry } from "../../api/vault";
 import { SeasonWorkspaceModulesContext } from "../../app/AppShell";
 import { useAuthSession, useCurrentSeason, type CurrentSeason } from "../../app/AuthSessionContext";
+import { announce, openViewerWindow, PAGE_ID, useAnnouncements } from "../../app/viewerWindows";
 import { ToastNotification } from "../../components/ToastNotification";
 import { ChevronLeft, ChevronRight, Save } from "lucide-react";
 import { appendCardsToDraft, buildDeckDraftSummary, saveDeckCardsFromDraft } from "../decks/deckDrafts";
@@ -641,6 +642,10 @@ function useVaultWorkspace({
   const [deckPaneView, setDeckPaneView] = useState<DeckPaneView>("home");
   const [isCreateDeckDialogOpen, setIsCreateDeckDialogOpen] = useState(false);
   const [isImportWizardOpen, setIsImportWizardOpen] = useState(false);
+  // Set when the in-page Import stands in for a window the browser blocked (#475).
+  const [isImportWindowBlocked, setIsImportWindowBlocked] = useState(false);
+  // Bumped when another PSL page or window changed the saved Vault (#475), so it loads again.
+  const [vaultReloadKey, setVaultReloadKey] = useState(0);
   const [deckPendingDelete, setDeckPendingDelete] = useState<VaultDeck | null>(null);
   const [isDeleteDeckDialogOpen, setIsDeleteDeckDialogOpen] = useState(false);
   const [isDeleteSelectedDeckCardsDialogOpen, setIsDeleteSelectedDeckCardsDialogOpen] = useState(false);
@@ -959,7 +964,33 @@ function useVaultWorkspace({
     return () => {
       isCurrent = false;
     };
-  }, [isSeasonWorkspace]);
+  }, [isSeasonWorkspace, vaultReloadKey]);
+
+  // Other PSL pages and windows (#475): an Import window's imports, and Weekly Add saves, which change season holds.
+  useAnnouncements((message) => {
+    if (isSeasonWorkspace) {
+      return;
+    }
+    if (message.type === "vault-changed" || message.type === "season-pool-changed") {
+      // Unsaved edits stay; their save is refused (409) against the changed Vault, as with any other change.
+      if (!vaultIsDirty) {
+        setVaultReloadKey((key) => key + 1);
+      }
+    } else if (message.type === "profile-deck-imported") {
+      addImportedDeck(message.deck);
+    } else if (message.type === "open-profile-deck" && message.pageId === PAGE_ID) {
+      openImportedDeck(message.deckId);
+    } else if (message.type === "vault-draft-query" && message.pageId === PAGE_ID) {
+      announce({ dirty: vaultIsDirty, pageId: PAGE_ID, type: "vault-draft" });
+    }
+  });
+
+  // An Import window this page opened waits on unsaved Vault edits before a Vault import, as the in-page one does.
+  useEffect(() => {
+    if (!isSeasonWorkspace) {
+      announce({ dirty: vaultIsDirty, pageId: PAGE_ID, type: "vault-draft" });
+    }
+  }, [isSeasonWorkspace, vaultIsDirty]);
 
   useEffect(() => {
     // An unloaded pool loads fresh when its pane opens, so only a loaded or loading one re-fetches.
@@ -1967,7 +1998,14 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     openDeckFilter,
     openDeleteDeckDialog,
     openDeleteSelectedDeckCardsDialog,
-    openImportWizard: () => setIsImportWizardOpen(true),
+    // Its own window (#475); in-page when the browser blocks it or the screen is narrow.
+    openImportWizard: () => {
+      const outcome = openViewerWindow("import", `/window/import?opener=${PAGE_ID}`);
+      if (outcome !== "window") {
+        setIsImportWindowBlocked(outcome === "blocked");
+        setIsImportWizardOpen(true);
+      }
+    },
     openPaneModule: panes.openOption,
     ownedCards,
     paginatedDeckCardStacks,
@@ -2208,6 +2246,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
           onOpenDeck={openImportedDeck}
           onVaultImported={takeImportedVault}
           vaultIsDirty={vaultIsDirty}
+          windowBlocked={isImportWindowBlocked}
         />
       ) : null}
     </>

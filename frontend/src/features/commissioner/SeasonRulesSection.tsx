@@ -1,5 +1,6 @@
 import { Save } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useParams, useSearchParams } from "react-router-dom";
 
 import {
   listSeasonRulesVersions,
@@ -11,6 +12,14 @@ import {
   type SeasonRulesVersion
 } from "../../api/seasons";
 import { formatLocalDate, formatLogTime } from "../../app/formatTime";
+import {
+  announce,
+  openViewerWindow,
+  PAGE_ID,
+  useAnnouncements,
+  ViewerWindowFrame,
+  WindowBlockedNote
+} from "../../app/viewerWindows";
 import { ToastNotification } from "../../components/ToastNotification";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { SeasonRulesMarkdown } from "../seasons/SeasonRulesMarkdown";
@@ -19,6 +28,8 @@ import { SeasonRulesEditor } from "./SeasonRulesEditor";
 interface ViewedVersion {
   rulesText: string;
   version: SeasonRulesVersion;
+  // The pop-up stands in for a window the browser blocked.
+  windowBlocked: boolean;
 }
 
 // The commissioner portal's Rules section for one season: edit, preview, save, and past versions.
@@ -88,10 +99,29 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
     }
   }
 
+  // A version's own Restore, from its window: only for this page and this season.
+  useAnnouncements((message) => {
+    if (message.type === "rules-version-restore" && message.pageId === PAGE_ID && message.seasonId === seasonId) {
+      setRulesText(message.rulesText);
+    }
+  });
+
+  // Its own window (#475); the in-page pop-up when the browser blocks it or the screen is narrow.
   async function viewVersion(version: SeasonRulesVersion) {
+    const outcome = openViewerWindow(
+      "rules",
+      `/window/seasons/${encodeURIComponent(seasonId)}/rules/versions/${encodeURIComponent(version.id)}?opener=${PAGE_ID}`
+    );
+    if (outcome === "window") {
+      return;
+    }
     setError(null);
     try {
-      setViewedVersion({ rulesText: await loadSeasonRulesVersionText(seasonId, version.id), version });
+      setViewedVersion({
+        rulesText: await loadSeasonRulesVersionText(seasonId, version.id),
+        version,
+        windowBlocked: outcome === "blocked"
+      });
     } catch (caught) {
       setError(safeSeasonError(caught, "We could not load that version."));
     }
@@ -196,13 +226,8 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
               </h2>
             </header>
             <section className="modal-card-body psl-playoff-rules-content">
-              <div className="content">
-                {viewedVersion.rulesText.trim() ? (
-                  <SeasonRulesMarkdown text={viewedVersion.rulesText} />
-                ) : (
-                  <p>This version has no rules text.</p>
-                )}
-              </div>
+              {viewedVersion.windowBlocked ? <WindowBlockedNote /> : null}
+              <RulesVersionText rulesText={viewedVersion.rulesText} />
             </section>
             <footer className="modal-card-foot buttons">
               {isArchived ? null : (
@@ -218,6 +243,83 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
         </div>
       ) : null}
     </div>
+  );
+}
+
+function RulesVersionText({ rulesText }: { rulesText: string }) {
+  return (
+    <div className="content">
+      {rulesText.trim() ? <SeasonRulesMarkdown text={rulesText} /> : <p>This version has no rules text.</p>}
+    </div>
+  );
+}
+
+// A saved rules version in its own window (#475). Restore hands the text to the Rules section that opened it.
+export function SeasonRulesVersionWindow() {
+  const { seasonId, versionId } = useParams();
+  const [searchParams] = useSearchParams();
+  const openerId = searchParams.get("opener");
+  const [viewed, setViewed] = useState<{ isArchived: boolean; rulesText: string; version: SeasonRulesVersion } | null>(
+    null
+  );
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!seasonId || !versionId) {
+      return;
+    }
+    let isMounted = true;
+    Promise.all([loadSeason(seasonId), listSeasonRulesVersions(seasonId), loadSeasonRulesVersionText(seasonId, versionId)])
+      .then(([season, versions, rulesText]) => {
+        const version = versions.find((item) => item.id === versionId);
+        if (isMounted) {
+          if (version) {
+            setViewed({ isArchived: season.status === "archived", rulesText, version });
+          } else {
+            setError("We could not load that version.");
+          }
+        }
+      })
+      .catch((caught: unknown) => {
+        if (isMounted) {
+          setError(safeSeasonError(caught, "We could not load that version."));
+        }
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, [seasonId, versionId]);
+
+  function restore() {
+    if (viewed && openerId && seasonId) {
+      announce({ pageId: openerId, rulesText: viewed.rulesText, seasonId, type: "rules-version-restore" });
+      window.close();
+    }
+  }
+
+  return (
+    <ViewerWindowFrame
+      isLoading={viewed === null}
+      loadError={error}
+      title={viewed ? `Version from ${formatLogTime(viewed.version.createdAt)}` : "Rules version"}
+    >
+      {viewed ? (
+        <section className="box psl-playoff-rules-content">
+          <RulesVersionText rulesText={viewed.rulesText} />
+          <div className="buttons">
+            {/* Restore fills the editor that opened this window, so it needs one. */}
+            {viewed.isArchived || !openerId ? null : (
+              <button className="button psl-vault-action-button" onClick={restore} type="button">
+                Restore
+              </button>
+            )}
+            <button className="button psl-vault-action-button" onClick={() => window.close()} type="button">
+              Close
+            </button>
+          </div>
+        </section>
+      ) : null}
+    </ViewerWindowFrame>
   );
 }
 

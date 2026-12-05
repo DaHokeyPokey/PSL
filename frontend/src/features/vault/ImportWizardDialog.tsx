@@ -1,5 +1,6 @@
-import { useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from "react";
 import { flushSync } from "react-dom";
+import { useSearchParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
 import type { ProfileDeckSummary } from "../../api/decks";
@@ -12,6 +13,7 @@ import {
   type ImportPreview
 } from "../../api/imports";
 import type { ProfileVaultDetail } from "../../api/profile";
+import { announce, useAnnouncements, ViewerWindowFrame, WindowBlockedNote } from "../../app/viewerWindows";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ImportPreviewReview } from "./ImportPreviewReview";
 import {
@@ -93,7 +95,14 @@ export type WeeklyAddImport = {
   onConfirm: (rows: ImportedPrintingRow[]) => void;
 };
 
-export function ImportWizardDialog(props: { onClose: () => void } & (ProfileImport | { weeklyAdd: WeeklyAddImport })) {
+export function ImportWizardDialog(
+  props: {
+    // In the Import's own window (#475), or in-page standing in for a window the browser blocked.
+    inWindow?: boolean;
+    onClose: () => void;
+    windowBlocked?: boolean;
+  } & (ProfileImport | { weeklyAdd: WeeklyAddImport })
+) {
   const { onClose, weeklyAdd } = props;
   const [source, setSource] = useState<ImportSource>("text");
   const [text, setText] = useState("");
@@ -661,12 +670,55 @@ export function ImportWizardDialog(props: { onClose: () => void } & (ProfileImpo
       actions={actions}
       closeAriaLabel="Close import"
       headingId="import-wizard-heading"
+      inWindow={props.inWindow}
       isOpen
       isPending={isPending}
       onClose={onClose}
       title="Import cards"
     >
+      {props.windowBlocked ? <WindowBlockedNote /> : null}
       {content}
     </ConfirmationDialog>
+  );
+}
+
+// The profile Import in its own window (#475). It asks the page that opened it whether that page's Vault has
+// unsaved changes, and tells every PSL page what it imported; Open Deck opens the deck on the opener.
+export function ImportWindow() {
+  const [searchParams] = useSearchParams();
+  const openerId = searchParams.get("opener");
+  // No answer means no opener with unsaved changes: it was closed, or the window was opened on its own.
+  const [vaultIsDirty, setVaultIsDirty] = useState(false);
+
+  useAnnouncements((message) => {
+    if (message.type === "vault-draft" && message.pageId === openerId) {
+      setVaultIsDirty(message.dirty);
+    }
+  });
+
+  useEffect(() => {
+    if (openerId) {
+      announce({ pageId: openerId, type: "vault-draft-query" });
+    }
+  }, [openerId]);
+
+  function openDeck(deckId: string) {
+    if (openerId) {
+      announce({ deckId, pageId: openerId, type: "open-profile-deck" });
+    }
+    window.close();
+  }
+
+  return (
+    <ViewerWindowFrame title="Import cards">
+      <ImportWizardDialog
+        inWindow
+        onClose={() => window.close()}
+        onDeckImported={(deck) => announce({ deck, type: "profile-deck-imported" })}
+        onOpenDeck={openDeck}
+        onVaultImported={() => announce({ type: "vault-changed" })}
+        vaultIsDirty={vaultIsDirty}
+      />
+    </ViewerWindowFrame>
   );
 }

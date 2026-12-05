@@ -28,6 +28,7 @@ import {
   submitMatchResult
 } from "../../api/seasons";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { openViewerWindow } from "../../app/viewerWindows";
 import { playerName } from "../../app/playerName";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
 import { ToastNotification } from "../../components/ToastNotification";
@@ -138,7 +139,7 @@ export function MatchResultPanel({
 
   // Deck used sits above the result and lists the decks from this same result, so it is loaded once (#490).
   const deckUsedPanel = (
-    <MatchDeckUsedPanel match={match} matchHasStarted={!isResultEntryLocked} result={result} />
+    <MatchDeckUsedPanel match={match} matchHasStarted={!isResultEntryLocked} result={result} seasonId={season.id} />
   );
 
   if (match.isBye) {
@@ -221,13 +222,18 @@ export function MatchResultPanel({
 function MatchDeckUsedPanel({
   match,
   matchHasStarted,
-  result
+  result,
+  seasonId
 }: {
   match: ScheduleMatch;
   matchHasStarted: boolean;
   result: MatchResult | null;
+  seasonId: string;
 }) {
-  const [openDeck, setOpenDeck] = useState<{ playerName: string; submissionId: string } | null>(null);
+  // The in-page pop-up, when the deck's own window (#475) was blocked or the screen is narrow.
+  const [openDeck, setOpenDeck] = useState<{ playerName: string; submissionId: string; windowBlocked: boolean } | null>(
+    null
+  );
   const closeDeck = useCallback(() => setOpenDeck(null), []);
   const headingRef = useRef<HTMLHeadingElement>(null);
   // A pending result without a submission this viewer may see counts as no result yet, as in ResultSummary.
@@ -273,7 +279,19 @@ function MatchDeckUsedPanel({
                       onClick={(event) => {
                         // Safari does not focus a clicked button; the pop-up returns focus to the focused element.
                         event.currentTarget.focus();
-                        setOpenDeck({ playerName: name, submissionId: submission.id });
+                        const outcome = openViewerWindow(
+                          "deck",
+                          `/window/seasons/${encodeURIComponent(seasonId)}/matches/${encodeURIComponent(
+                            match.id
+                          )}/decks/${encodeURIComponent(submission.id)}`
+                        );
+                        if (outcome !== "window") {
+                          setOpenDeck({
+                            playerName: name,
+                            submissionId: submission.id,
+                            windowBlocked: outcome === "blocked"
+                          });
+                        }
                       }}
                       type="button"
                     >
@@ -302,7 +320,12 @@ function MatchDeckUsedPanel({
         <div className="notification is-light">Deck used unlocks after the scheduled match time.</div>
       )}
       {openDeck && shownDeck ? (
-        <SubmittedDeckModal deck={shownDeck} onClose={closeDeck} playerName={openDeck.playerName} />
+        <SubmittedDeckModal
+          deck={shownDeck}
+          onClose={closeDeck}
+          playerName={openDeck.playerName}
+          windowBlocked={openDeck.windowBlocked}
+        />
       ) : null}
     </section>
   );

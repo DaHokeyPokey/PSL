@@ -18,6 +18,7 @@ import {
 import { loadCardPoolBreakdown } from "../../api/vault";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { openViewerWindow, useAnnouncements, ViewerWindowFrame, WindowBlockedNote } from "../../app/viewerWindows";
 import {
   addDays,
   formatDateRange,
@@ -91,7 +92,18 @@ export function SeasonPage() {
       );
     }
   }
-  const [poolPlayer, setPoolPlayer] = useState<{ id: string; name: string } | null>(null);
+  // Set when the rules pop-up stands in for a window the browser blocked.
+  const [isRulesWindowBlocked, setIsRulesWindowBlocked] = useState(false);
+
+  // Its own window (#475); the in-page pop-up when the browser blocks it or the screen is narrow.
+  function openRules() {
+    const outcome = openViewerWindow("rules", `/window/seasons/${encodeURIComponent(seasonId ?? "")}/rules`);
+    if (outcome !== "window") {
+      setIsRulesWindowBlocked(outcome === "blocked");
+      setIsRulesOpen(true);
+    }
+  }
+  const [poolPlayer, setPoolPlayer] = useState<{ id: string; name: string; windowBlocked: boolean } | null>(null);
   const [leagueTableWeekId, setLeagueTableWeekId] = useState("");
   const [matchWeekId, setMatchWeekId] = useState("");
   const [poolWeekId, setPoolWeekId] = useState("");
@@ -206,7 +218,13 @@ export function SeasonPage() {
         onClick={(event) => {
           // Safari does not focus a clicked button; the pop-up returns focus to the focused element.
           event.currentTarget.focus();
-          setPoolPlayer({ id: userId, name });
+          const outcome = openViewerWindow(
+            "pool",
+            `/window/seasons/${encodeURIComponent(seasonId ?? "")}/pools/${encodeURIComponent(userId)}`
+          );
+          if (outcome !== "window") {
+            setPoolPlayer({ id: userId, name, windowBlocked: outcome === "blocked" });
+          }
         }}
         type="button"
       >
@@ -329,6 +347,13 @@ export function SeasonPage() {
     };
   }, [isUpcomingPage, poolSeasonId]);
 
+  // A Weekly Add saved in its own window (#475) shows at once, here beside it.
+  useAnnouncements((message) => {
+    if (message.type === "season-pool-changed" && message.seasonId === poolSeasonId && !isUpcomingPage) {
+      setPoolRefreshKey((key) => key + 1);
+    }
+  });
+
   useEffect(() => {
     if (!poolSeasonId || poolRoundNumber === null || poolPlayers.length === 0) {
       setPoolBreakdown(null);
@@ -437,7 +462,7 @@ export function SeasonPage() {
               </button>
               <button
                 className="button psl-profile-sidebar-item psl-playoff-action-button"
-                onClick={() => setIsRulesOpen(true)}
+                onClick={openRules}
                 type="button"
               >
                 Season rules
@@ -482,7 +507,7 @@ export function SeasonPage() {
         </div>
 
         {isRulesOpen ? (
-          <SeasonRulesModal onClose={closeRules} season={data.season} />
+          <SeasonRulesModal onClose={closeRules} season={data.season} windowBlocked={isRulesWindowBlocked} />
         ) : null}
       </section>
     );
@@ -525,7 +550,7 @@ export function SeasonPage() {
             </button>
             <button
               className="button psl-profile-sidebar-item psl-playoff-action-button"
-              onClick={() => setIsRulesOpen(true)}
+              onClick={openRules}
               type="button"
             >
               Season rules
@@ -619,7 +644,7 @@ export function SeasonPage() {
       </div>
 
       {isRulesOpen ? (
-        <SeasonRulesModal onClose={closeRules} season={data.season} />
+        <SeasonRulesModal onClose={closeRules} season={data.season} windowBlocked={isRulesWindowBlocked} />
       ) : null}
       {poolPlayer ? (
         <SeasonPlayerPoolModal
@@ -627,6 +652,7 @@ export function SeasonPage() {
           ownerUserId={poolPlayer.id}
           playerName={poolPlayer.name}
           seasonId={data.season.id}
+          windowBlocked={poolPlayer.windowBlocked}
         />
       ) : null}
     </section>
@@ -968,23 +994,13 @@ function PoolBreakdownTable({
 
 function SeasonRulesModal({
   onClose,
-  season
+  season,
+  windowBlocked = false
 }: {
   onClose: () => void;
   season: SeasonDetail;
+  windowBlocked?: boolean;
 }) {
-  const fallbackSet = season.includedBasicLandFallbackSet;
-  const rules = [
-    `Selected set: ${season.selectedSet?.name ?? "Not selected"}`,
-    `Deck minimum: ${season.deckMinimumSize} cards`,
-    `Max copies: ${season.maxCopiesPerCard ?? "No maximum"}`,
-    `Playoffs: ${playoffFormatSummary(playoffPlayerCount(season))}`,
-    `Playoff window: ${formatOptionalDate(season.playoffStartDate)} to ${formatOptionalDate(
-      season.playoffEndDate
-    )}`,
-    ...(fallbackSet ? [`Basic lands from ${fallbackSet.name} (${fallbackSet.code.toUpperCase()})`] : [])
-  ];
-
   return (
     <div className="modal is-active">
       <button
@@ -1006,30 +1022,92 @@ function SeasonRulesModal({
           />
         </header>
         <section className="modal-card-body psl-playoff-rules-content">
-          <div className="content">
-            {hasSavedRules(season.rulesText) ? (
-              <>
-                <SeasonRulesMarkdown text={season.rulesText} />
-                {season.rulesUpdatedAt ? (
-                  <p>
-                    {`Last updated ${formatLocalDate(season.rulesUpdatedAt)} by ${
-                      season.rulesUpdatedByName ?? "a commissioner"
-                    }`}
-                  </p>
-                ) : null}
-              </>
-            ) : (
-              <SeasonFourRules />
-            )}
-            <p>Configured season settings:</p>
-            <ul>
-              {rules.map((rule) => (
-                <li key={rule}>{rule}</li>
-              ))}
-            </ul>
-          </div>
+          {windowBlocked ? <WindowBlockedNote /> : null}
+          <SeasonRulesContent season={season} />
         </section>
       </div>
+    </div>
+  );
+}
+
+// The season rules in their own window (#475), as the Season rules pop-up shows them.
+export function SeasonRulesWindow() {
+  const { seasonId } = useParams();
+  const [season, setSeason] = useState<SeasonDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!seasonId) {
+      return;
+    }
+    let isMounted = true;
+    loadSeason(seasonId).then(
+      (loaded) => {
+        if (isMounted) {
+          setSeason(loaded);
+        }
+      },
+      (caught: unknown) => {
+        if (isMounted) {
+          setError(safeSeasonError(caught, "We could not load this season."));
+        }
+      }
+    );
+    return () => {
+      isMounted = false;
+    };
+  }, [seasonId]);
+
+  return (
+    <ViewerWindowFrame
+      isLoading={season === null}
+      loadError={error}
+      title={season ? `Season rules · ${season.name}` : "Season rules"}
+    >
+      {season ? (
+        <section className="box psl-playoff-rules-content">
+          <SeasonRulesContent season={season} />
+        </section>
+      ) : null}
+    </ViewerWindowFrame>
+  );
+}
+
+function SeasonRulesContent({ season }: { season: SeasonDetail }) {
+  const fallbackSet = season.includedBasicLandFallbackSet;
+  const rules = [
+    `Selected set: ${season.selectedSet?.name ?? "Not selected"}`,
+    `Deck minimum: ${season.deckMinimumSize} cards`,
+    `Max copies: ${season.maxCopiesPerCard ?? "No maximum"}`,
+    `Playoffs: ${playoffFormatSummary(playoffPlayerCount(season))}`,
+    `Playoff window: ${formatOptionalDate(season.playoffStartDate)} to ${formatOptionalDate(
+      season.playoffEndDate
+    )}`,
+    ...(fallbackSet ? [`Basic lands from ${fallbackSet.name} (${fallbackSet.code.toUpperCase()})`] : [])
+  ];
+
+  return (
+    <div className="content">
+      {hasSavedRules(season.rulesText) ? (
+        <>
+          <SeasonRulesMarkdown text={season.rulesText} />
+          {season.rulesUpdatedAt ? (
+            <p>
+              {`Last updated ${formatLocalDate(season.rulesUpdatedAt)} by ${
+                season.rulesUpdatedByName ?? "a commissioner"
+              }`}
+            </p>
+          ) : null}
+        </>
+      ) : (
+        <SeasonFourRules />
+      )}
+      <p>Configured season settings:</p>
+      <ul>
+        {rules.map((rule) => (
+          <li key={rule}>{rule}</li>
+        ))}
+      </ul>
     </div>
   );
 }

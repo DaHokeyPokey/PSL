@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { useEffect } from "react";
 import { MemoryRouter, useLocation, useNavigate, useNavigationType, type NavigationType } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -1572,6 +1572,31 @@ describe("season routes", () => {
     expect(fetchMock.mock.calls.filter(([url]) => (url as string).includes("/card-pool"))).toHaveLength(2);
   });
 
+  it("reloads the Card Pool numbers when a Weekly Add window saves this season's pool", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope({ "user-1": 3, "user-2": 4 }, 7)))
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope({ "user-1": 5, "user-2": 4 }, 9)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
+    const planeswalkerRow = () => within(poolRegion).getByRole("row", { name: /Planeswalker/ });
+    await waitFor(() => expect(within(planeswalkerRow()).getByText("7 / 16")).toBeTruthy());
+    const weeklyAddWindow = new BroadcastChannel("psl");
+    onTestFinished(() => weeklyAddWindow.close());
+    weeklyAddWindow.postMessage({ deckIds: [], from: "weekly-add-window", seasonId: "season-1", type: "season-pool-changed" });
+
+    await waitFor(() => expect(within(planeswalkerRow()).getByText("9 / 16")).toBeTruthy());
+    expect(fetchMock.mock.calls.filter(([url]) => (url as string).includes("/card-pool"))).toHaveLength(2);
+  });
+
   it("keeps the picked week's Card Pool numbers when the last week's refresh lands late", async () => {
     let resolveWeekOneRefresh: (response: Response) => void = () => undefined;
     const fetchMock = vi
@@ -2753,6 +2778,30 @@ describe("season routes", () => {
     expect(screen.getByText("Draft Fan had a bye.")).toBeTruthy();
     expect(screen.getByText("Twin defeated Twin 0-2.")).toBeTruthy();
     expect(screen.getByText("Commissioner vs former-member remained Scheduled.")).toBeTruthy();
+  });
+
+  it("opens the season rules in their own window, or in-page with a note when the browser blocks it", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(upcomingSeasonEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(withWeekOneBye(draftScheduleEnvelope())));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const opened = { focus: vi.fn() } as unknown as Window;
+    vi.mocked(window.open).mockReturnValue(opened);
+
+    renderAt("/seasons/season-1");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Season rules" }));
+    expect(window.open).toHaveBeenCalledWith("/window/seasons/season-1/rules", "psl-rules", "popup,width=760,height=850");
+    expect(opened.focus).toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    vi.mocked(window.open).mockReturnValue(null);
+    await userEvent.click(screen.getByRole("button", { name: "Season rules" }));
+    const rulesDialog = screen.getByRole("dialog");
+    expect(within(rulesDialog).getByText("Your browser blocked the window, so it's shown here.")).toBeTruthy();
+    expect(within(rulesDialog).getByText("Configured season settings:")).toBeTruthy();
   });
 
   it("shows accepted members upcoming season information with draft schedule and no shuffle", async () => {
@@ -4195,6 +4244,40 @@ describe("season page player card pool pop-up", () => {
     expect(poolRequests("user-2")).toHaveLength(3);
   });
 
+  it("opens another player's card pool in its own window, or in-page when the window is blocked or the screen narrow", async () => {
+    const user = userEvent.setup();
+    const opened = { focus: vi.fn() } as unknown as Window;
+    vi.mocked(window.open).mockReturnValue(opened);
+    renderSeasonPage();
+    const standings = await screen.findByRole("table", { name: "Current standings" });
+    const nameButton = within(standings).getByRole("button", { name: "View Member's card pool" });
+
+    await user.click(nameButton);
+    expect(window.open).toHaveBeenCalledWith(
+      "/window/seasons/season-1/pools/user-2",
+      "psl-pool",
+      "popup,width=1200,height=850"
+    );
+    expect(opened.focus).toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    vi.mocked(window.open).mockReturnValue(null);
+    await user.click(nameButton);
+    const blockedDialog = await screen.findByRole("dialog", { name: "Member's card pool" });
+    expect(within(blockedDialog).getByText("Your browser blocked the window, so it's shown here.")).toBeTruthy();
+    await user.click(within(blockedDialog).getByRole("button", { name: "Close" }));
+
+    vi.stubGlobal("innerWidth", 600);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    vi.mocked(window.open).mockClear();
+    await user.click(nameButton);
+    const narrowDialog = await screen.findByRole("dialog", { name: "Member's card pool" });
+    expect(within(narrowDialog).queryByText(/blocked the window/)).toBeNull();
+    expect(window.open).not.toHaveBeenCalled();
+  });
+
   it("styles a player's name button like the name, with the link style on hover and focus", () => {
     const css = readFileSync("src/styles/app.css", "utf8");
     const nameRule = css.match(/\.psl-season-player-name-button \{[^}]+\}/)?.[0] ?? "";
@@ -5175,6 +5258,29 @@ describe("match page decks played", () => {
     expect(linkRule).toContain("text-decoration: underline");
     // #452's inline card list is gone.
     expect(css).not.toContain(".psl-result-deck-cards");
+  });
+
+  it("opens a played deck in its own window, or in-page with a note when the browser blocks it", async () => {
+    const user = userEvent.setup();
+    const opened = { focus: vi.fn() } as unknown as Window;
+    vi.mocked(window.open).mockReturnValue(opened);
+    renderMatchPage(matchResultEnvelope("confirmed", [burnDeck, controlDeck]));
+    await deckUsedLines();
+    const deckButton = within(deckUsedPanel()).getByRole("button", { name: "Control" });
+
+    await user.click(deckButton);
+    expect(window.open).toHaveBeenCalledWith(
+      "/window/seasons/season-1/matches/match-1/decks/submission-user-2",
+      "psl-deck",
+      "popup,width=1200,height=850"
+    );
+    expect(opened.focus).toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    vi.mocked(window.open).mockReturnValue(null);
+    await user.click(deckButton);
+    const dialog = screen.getByRole("dialog", { name: "Member's deck: Control" });
+    expect(within(dialog).getByText("Your browser blocked the window, so it's shown here.")).toBeTruthy();
   });
 
   it("opens a read-only deck pop-up with the deck info, card count and stacks", async () => {
