@@ -2353,6 +2353,80 @@ describe("Vault and season persistence", () => {
     expect(screen.getByText("Selected: 2 cards.")).toBeTruthy();
   });
 
+  it("keeps a Weekly Add window's own save when its first load answers after a refresh and the save", async () => {
+    const window = mountHeldWeeklyAddWindow({ holdFirstLoad: true });
+    await waitFor(() => expect(window.heldLoads).toHaveLength(1));
+
+    // Another page's save starts a refresh, which answers first; the player then picks and saves.
+    window.otherPage.postMessage({ deckIds: [], from: "season-page", seasonId: "season-1", type: "season-pool-changed" });
+    await waitFor(() => expect(window.heldLoads).toHaveLength(2));
+    window.heldLoads[1]?.();
+    expect(await screen.findByText("Pre-Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+    await window.user.click(await screen.findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await window.user.click(screen.getByRole("button", { name: "Save Weekly Add" }));
+    expect(await screen.findByText(/^Weekly Add saved: 1 of 6 cards/)).toBeTruthy();
+
+    await act(async () => {
+      window.heldLoads[0]?.();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(screen.getByText("Pre-Week 1: 6 allowed, 1 used, 5 left.")).toBeTruthy();
+    expect(screen.getByText("Selected: 1 card.")).toBeTruthy();
+  });
+
+  it("shows no load error in the open in-page Weekly Add when a week's first load fails after a refresh", async () => {
+    const openWeeks = [1, 2].map((week_number) => ({
+      week_number,
+      closes_at: "2026-06-09T04:00:00Z",
+      eligible: true,
+      submitted_cards: 0
+    }));
+    let failNextLoad = false;
+    const failHeldLoads: Array<() => void> = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-1")) {
+        return weekTwoSeasonResponse({ seasonStartDate: null, weeklyAddCurrentWeek: 2 });
+      }
+      if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+        if (failNextLoad) {
+          failNextLoad = false;
+          return new Promise<Response>((_resolve, reject) => {
+            failHeldLoads.push(() => reject(new TypeError("Failed to fetch")));
+          });
+        }
+        const week = Number(url.searchParams.get("week_number"));
+        return jsonResponse(weeklySubmissionEnvelope([], { ...EMPTY_WEEK_ALLOWANCE, open_weeks: openWeeks, week_number: week }));
+      }
+      return vaultRouteFetch()(input, init);
+    }) as unknown as typeof fetch;
+    const otherPage = new BroadcastChannel("psl");
+    onTestFinished(() => otherPage.close());
+    const user = userEvent.setup();
+    renderSeasonVaultRoute();
+    const weeklyAddButton = await screen.findByRole("button", { name: "Weekly Add" });
+    await waitFor(() => expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false"));
+    await user.click(weeklyAddButton);
+    const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    expect(await within(dialog).findByText("Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+
+    // Pre-Week 1's first load is held, to fail; another page's save meanwhile starts a refresh, which answers.
+    failNextLoad = true;
+    await user.selectOptions(within(dialog).getByLabelText("Week"), "1");
+    await waitFor(() => expect(failHeldLoads).toHaveLength(1));
+    otherPage.postMessage({ deckIds: [], from: "season-page", seasonId: "season-1", type: "season-pool-changed" });
+    expect(await within(dialog).findByText("Pre-Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+
+    await act(async () => {
+      failHeldLoads[0]?.();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(screen.queryByText("Weekly Add status is unavailable.")).toBeNull();
+    expect(within(dialog).getByText("Pre-Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+  });
+
   it("keeps unsaved picks in the open in-page Weekly Add when a save elsewhere changes its allowance", async () => {
     const served = { ...TWO_BOLTS_SUBMISSION };
     const { dialog, user } = await openWeeklyAddVault({ submission: served });
@@ -4356,8 +4430,9 @@ async function openWeeklyAddVault(options: Parameters<typeof mountWeeklyAddVault
 }
 
 // A Weekly Add window for Pre-Week 1 whose loads answer with this many saved Lightning Bolts, as served when asked.
-// After holdLoads, each load waits in heldLoads until the test lets it answer; a save stores one Lightning Bolt.
-function mountHeldWeeklyAddWindow() {
+// After holdLoads, or from the window's first load with holdFirstLoad, each load waits in heldLoads until the test
+// lets it answer; a save stores one Lightning Bolt.
+function mountHeldWeeklyAddWindow({ holdFirstLoad = false } = {}) {
   const bolts = (quantity: number) =>
     weeklySubmissionEnvelope(quantity > 0 ? [{ card: BASE_SEARCH_CARDS[0], finish: "nonfoil", quantity }] : [], {
       ...EMPTY_WEEK_ALLOWANCE,
@@ -4365,7 +4440,7 @@ function mountHeldWeeklyAddWindow() {
       remaining_cards: 6 - quantity
     });
   let served = bolts(0);
-  let isHolding = false;
+  let isHolding = holdFirstLoad;
   const heldLoads: Array<() => void> = [];
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);

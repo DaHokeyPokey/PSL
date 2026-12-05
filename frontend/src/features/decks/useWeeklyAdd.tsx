@@ -66,7 +66,7 @@ export function useWeeklyAdd(
   const [changedDeckIds, setChangedDeckIds] = useState<string[]>([]);
   // Bumped on every season or week change, so a save can tell when the page has moved on.
   const weeklyPeriodRef = useRef(0);
-  // Orders an open Weekly Add's refreshes and saves (#475): each takes the next number; the last one taken in is kept.
+  // Orders a Weekly Add's loads, refreshes and saves (#475): each takes the next number; the last one taken in is kept.
   const submissionSequenceRef = useRef(0);
   const submissionTakenRef = useRef(0);
   // Set when the Weekly Add's own Week select changes the week, so the dialog stays open for it.
@@ -136,11 +136,14 @@ export function useWeeklyAdd(
     }
     keepWeeklyAddOpenRef.current = false;
     setIsWeeklyImportOpen(false);
+    // A refresh or save taken in while this load is out is newer, as in refreshOpenSubmission.
+    const sequence = ++submissionSequenceRef.current;
     void loadWeeklySubmission({ seasonId, weekNumber: currentWeekNumber })
       .then((submission) => {
-        if (!isMounted) {
+        if (!isMounted || sequence < submissionTakenRef.current) {
           return;
         }
+        submissionTakenRef.current = sequence;
         const { openWeeks: weeks } = submission.allowance;
         setOpenWeeks(weeks);
         const newestWeek = Math.max(0, ...weeks.map((week) => week.weekNumber));
@@ -153,7 +156,7 @@ export function useWeeklyAdd(
         setWeeklyDraftItems(draftItemsFromSubmission(submission));
       })
       .catch(() => {
-        if (isMounted) {
+        if (isMounted && sequence >= submissionTakenRef.current) {
           setWeeklySubmissionError("Weekly Add status is unavailable.");
         }
       });
