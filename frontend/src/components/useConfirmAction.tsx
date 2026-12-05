@@ -6,6 +6,7 @@ import { ToastNotification } from "./ToastNotification";
 export const CANNOT_UNDO = "This can't be undone in the app.";
 
 export interface ConfirmActionRequest {
+  cancelLabel?: string;
   confirmLabel: string;
   danger?: boolean;
   message: ReactNode;
@@ -67,7 +68,7 @@ export function useConfirmAction() {
         actions={
           <>
             <button className="button" disabled={isPending} onClick={cancel} type="button">
-              Cancel
+              {request?.cancelLabel ?? "Cancel"}
             </button>
             <button
               className={`button ${request?.danger ? "is-danger" : "is-primary"}`}

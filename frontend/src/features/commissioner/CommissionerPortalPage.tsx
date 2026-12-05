@@ -447,11 +447,12 @@ function CommissionerDashboard() {
     try {
       const finishedSeason = await finishCatchUp(seasonId);
       setDashboard((current) => (current ? { ...current, season: finishedSeason } : current));
+      setIsCatchUpDialogOpen(false);
       setNotice("Catch-up finished.");
     } catch (caught) {
-      setActionError(safeSeasonError(caught, "Catch-up could not be finished."));
+      // The dialog stays open with the error, so the commissioner can retry or keep catch-up (#361).
+      setCatchUpStatusError(safeSeasonError(caught, "Catch-up could not be finished."));
     } finally {
-      setIsCatchUpDialogOpen(false);
       setIsFinishingCatchUp(false);
     }
   }
@@ -1505,7 +1506,7 @@ function DashboardFinishCatchUpDialog({
         This can't be undone. Afterwards, dates lock settings, started rounds can't be edited and past weeks close
         again.
       </p>
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <p className="help is-danger" role="alert">{error}</p> : null}
       {status === null && error === null ? <p role="status">Checking what is missing…</p> : null}
       {nothingMissing ? <p>{CATCH_UP_NOTHING_MISSING}</p> : null}
       {status && status.missingResults.length > 0 ? (

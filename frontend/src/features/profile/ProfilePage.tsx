@@ -909,33 +909,42 @@ function TimezoneSettingsForm({
     setDraftTimezone(savedTimezone);
   }
   const [isSaving, setIsSaving] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { confirmAction, confirmElements } = useConfirmAction();
   const browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const savedOption = TIME_ZONE_OPTIONS.find((option) => option.value === savedTimezone);
   // The server accepts any IANA name, so a zone saved in another browser may be missing from this list.
   const isSavedOptionMissing = savedTimezone !== "" && !savedOption;
   const isUnsaved = draftTimezone !== savedTimezone;
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  // Saving confirms first; an error stays in the confirm step (#361).
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError(null);
-    setMessage(null);
-    setIsSaving(true);
-    try {
-      const updatedProfile = await updateProfile({ timezone: draftTimezone || null });
-      setDraftTimezone(updatedProfile.timezone ?? "");
-      onSaved(updatedProfile);
-      setMessage("Timezone saved.");
-    } catch (caught) {
-      setError(safeProfileError(caught, "We could not save your timezone."));
-    } finally {
-      setIsSaving(false);
-    }
+    const draftLabel = draftTimezone
+      ? (TIME_ZONE_OPTIONS.find((option) => option.value === draftTimezone)?.label ?? draftTimezone)
+      : `your browser's time zone (${browserTimezone})`;
+    confirmAction({
+      confirmLabel: "Save timezone",
+      message: `Save your timezone as ${draftLabel}?`,
+      run: async () => {
+        setIsSaving(true);
+        try {
+          const updatedProfile = await updateProfile({ timezone: draftTimezone || null });
+          setDraftTimezone(updatedProfile.timezone ?? "");
+          onSaved(updatedProfile);
+        } catch (caught) {
+          throw new Error(safeProfileError(caught, "We could not save your timezone."));
+        } finally {
+          setIsSaving(false);
+        }
+      },
+      success: "Timezone saved.",
+      title: "Save timezone"
+    });
   }
 
   return (
-    <form className="box psl-auth-form" onSubmit={(event) => void handleSubmit(event)}>
+    <form className="box psl-auth-form" onSubmit={handleSubmit}>
+      {confirmElements}
       <div className="field">
         <label className="label" htmlFor="profile-timezone">
           Timezone
@@ -946,10 +955,7 @@ function TimezoneSettingsForm({
               aria-describedby="profile-timezone-saved"
               disabled={isSaving}
               id="profile-timezone"
-              onChange={(event) => {
-                setDraftTimezone(event.target.value);
-                setMessage(null);
-              }}
+              onChange={(event) => setDraftTimezone(event.target.value)}
               value={draftTimezone}
             >
               <option value="">Use my browser's time zone ({browserTimezone})</option>
@@ -969,8 +975,6 @@ function TimezoneSettingsForm({
         </p>
         {isUnsaved ? <p className="help is-warning">Not saved yet</p> : null}
       </div>
-      {error ? <p className="help is-danger">{error}</p> : null}
-      {message ? <p className="help is-success">{message}</p> : null}
       <button className="button is-primary" disabled={isSaving || !isUnsaved} type="submit">
         {isSaving ? "Saving timezone" : "Save timezone"}
       </button>

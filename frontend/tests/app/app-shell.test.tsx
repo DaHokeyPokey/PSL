@@ -734,6 +734,64 @@ describe("AppShell", () => {
     expect(screen.getByRole("button", { name: "Edit profile summary" }).querySelector(".ms-tap")).toBeTruthy();
   });
 
+  it("asks the leave warning before signing out with unsaved changes, and Stay keeps the session and the edits", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse();
+      }
+
+      if (url === "/api/v1/auth/logout" && method === "POST") {
+        return new Response(undefined, { status: 204 });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const logoutCalls = () => fetchMock.mock.calls.filter(([url]) => String(url) === "/api/v1/auth/logout").length;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    await user.type(screen.getByLabelText("Current password"), "Current1!");
+
+    // Unsaved changes: Sign out asks the leave warning instead of "Sign out?" (#361).
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
+    const leaveDialog = await findStepDialog("Leave without saving");
+    expect(within(leaveDialog).getByRole("heading", { name: "Leave without saving?" })).toBeTruthy();
+    expect(
+      within(leaveDialog).getByText("You have unsaved changes to your password change. Leave without saving?")
+    ).toBeTruthy();
+    expect(within(leaveDialog).getByRole("button", { name: "Leave without saving" }).className).toContain("is-danger");
+    expect(screen.queryByText("Sign out?")).toBeNull();
+
+    // Stay keeps the player signed in on the page with the edits.
+    await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(logoutCalls()).toBe(0);
+    expect((screen.getByLabelText("Current password") as HTMLInputElement).value).toBe("Current1!");
+    expect(screen.getByRole("button", { name: "Open user menu" })).toBeTruthy();
+
+    // Leave without saving signs out, with no second prompt from the page.
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
+    await confirmStep(user, "Leave without saving");
+
+    expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+    expect(logoutCalls()).toBe(1);
+    expect(await screen.findByText("Signed out.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("changes password from the profile sidebar after a confirm step and says so in a toast", async () => {
     let failChange = true;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -961,8 +1019,15 @@ describe("AppShell", () => {
 
     await user.selectOptions(select, "America/Los_Angeles");
     await user.click(screen.getByRole("button", { name: "Save timezone" }));
+    // Saving confirms first (#361).
+    const dialog = await findStepDialog("Save timezone");
+    expect(within(dialog).getByText("Save your timezone as Pacific (America/Los_Angeles)?")).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
+    await confirmStep(user, "Save timezone");
 
-    expect(await screen.findByText("Timezone saved.")).toBeTruthy();
+    // The confirmed message is a toast, not inline text.
+    expect((await screen.findByText("Timezone saved.")).closest(".psl-toast-notification-success")).toBeTruthy();
+    expect(document.querySelector(".psl-auth-form .help.is-success")).toBeNull();
     expect(patchedBody(fetchMock)).toEqual({ timezone: "America/Los_Angeles" });
     expect(select.value).toBe("America/Los_Angeles");
     expect(screen.getByText("Saved: Pacific (America/Los_Angeles)")).toBeTruthy();
@@ -970,9 +1035,9 @@ describe("AppShell", () => {
     expect((screen.getByRole("button", { name: "Save timezone" }) as HTMLButtonElement).disabled).toBe(true);
     expect(timeZoneName(WINTER)).toBe("PST");
 
-    // Picking another zone replaces the save message with the unsaved note; the saved zone stays.
+    // Picking another zone shows the unsaved note; the saved zone stays, and the save toast is unchanged.
     await user.selectOptions(select, "America/Denver");
-    expect(screen.queryByText("Timezone saved.")).toBeNull();
+    expect(screen.getByText("Timezone saved.").closest(".psl-toast-notification-success")).toBeTruthy();
     expect(screen.getByText("Not saved yet")).toBeTruthy();
     expect(screen.getByText("Saved: Pacific (America/Los_Angeles)")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Save timezone" }) as HTMLButtonElement).disabled).toBe(false);
@@ -993,6 +1058,7 @@ describe("AppShell", () => {
 
     await user.selectOptions(select, "");
     await user.click(screen.getByRole("button", { name: "Save timezone" }));
+    await confirmStep(user, "Save timezone");
 
     expect(await screen.findByText("Timezone saved.")).toBeTruthy();
     expect(patchedBody(fetchMock)).toEqual({ timezone: null });
@@ -1015,9 +1081,10 @@ describe("AppShell", () => {
     await user.click(screen.getByRole("button", { name: "Site Settings" }));
     await user.selectOptions(screen.getByLabelText("Timezone"), "Europe/Berlin");
     await user.click(screen.getByRole("button", { name: "Save timezone" }));
+    await confirmStep(user, "Save timezone");
 
-    // Like the page's other saves, a refused value shows the client's safe message for a 422.
-    expect(await screen.findByText("The request could not be completed. Please try again.")).toBeTruthy();
+    // Like the page's other saves, a refused value shows the client's safe message for a 422, inside the dialog.
+    expect(await within(await findStepDialog("Save timezone")).findByText("The request could not be completed. Please try again.")).toBeTruthy();
     expect(screen.queryByText("Timezone saved.")).toBeNull();
     expect(timeZoneName(WINTER)).toBe("EST");
   });

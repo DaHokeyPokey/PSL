@@ -1,14 +1,34 @@
-import { useEffect, useId, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { useBlocker } from "react-router-dom";
 
 import { ConfirmationDialog } from "./ConfirmationDialog";
+
+export interface UnsavedChanges {
+  label: string;
+  // Lets the next navigation leave without the page's own prompt, for an action that already asked.
+  allowLeaving: () => void;
+}
+
+// The page with unsaved changes right now; there is one warning per page.
+let activeUnsavedChanges: UnsavedChanges | null = null;
+
+// What is unsaved right now, for actions outside the page that drop it, such as Sign out (#361).
+export function currentUnsavedChanges(): UnsavedChanges | null {
+  return activeUnsavedChanges;
+}
+
+export function leaveWarningMessage(label: string): string {
+  return `You have unsaved changes to ${label}. Leave without saving?`;
+}
 
 // Warns before unsaved changes are dropped (#361): a dialog for in-app navigation to another page,
 // the browser's own prompt for refresh, close and typed URLs. Call it once per page; render what it returns.
 export function useUnsavedChangesWarning(isDirty: boolean, label: string): ReactNode {
   const headingId = useId();
+  const isLeavingRef = useRef(false);
   const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) => isDirty && currentLocation.pathname !== nextLocation.pathname
+    ({ currentLocation, nextLocation }) =>
+      isDirty && !isLeavingRef.current && currentLocation.pathname !== nextLocation.pathname
   );
 
   useEffect(() => {
@@ -18,9 +38,21 @@ export function useUnsavedChangesWarning(isDirty: boolean, label: string): React
     function warn(event: BeforeUnloadEvent) {
       event.preventDefault();
     }
+    const unsaved: UnsavedChanges = {
+      label,
+      allowLeaving: () => {
+        isLeavingRef.current = true;
+      }
+    };
+    activeUnsavedChanges = unsaved;
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [isDirty]);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      if (activeUnsavedChanges === unsaved) {
+        activeUnsavedChanges = null;
+      }
+    };
+  }, [isDirty, label]);
 
   const stay = () => blocker.reset?.();
 
@@ -41,7 +73,7 @@ export function useUnsavedChangesWarning(isDirty: boolean, label: string): React
       onClose={stay}
       title="Leave without saving?"
     >
-      <p>You have unsaved changes to {label}. Leave without saving?</p>
+      <p>{leaveWarningMessage(label)}</p>
     </ConfirmationDialog>
   );
 }

@@ -18,6 +18,7 @@ import { SandboxToolbar } from "./SandboxToolbar";
 import { syncSandboxClock } from "./sandboxClock";
 import { NavigationSuccessToast } from "../components/NavigationSuccessToast";
 import { useConfirmAction } from "../components/useConfirmAction";
+import { currentUnsavedChanges, leaveWarningMessage } from "../components/useUnsavedChangesWarning";
 
 type NavbarPageConfig = {
   iconClass: MagicSymbolClass;
@@ -241,23 +242,35 @@ export function AppShell() {
 
   function handleLogout() {
     setIsUserMenuOpen(false);
+    async function signOut() {
+      setIsLoggingOut(true);
+      try {
+        await logoutUser();
+      } finally {
+        setSession({ status: "unauthenticated" });
+        setIsLoggingOut(false);
+        navigate("/login", { replace: true });
+      }
+    }
     // Signing out confirms first; the message shows on the sign-in page, which keeps this shell (#361).
-    confirmAction({
-      confirmLabel: "Sign out",
-      message: "Sign out?",
-      run: async () => {
-        setIsLoggingOut(true);
-        try {
-          await logoutUser();
-        } finally {
-          setSession({ status: "unauthenticated" });
-          setIsLoggingOut(false);
-          navigate("/login", { replace: true });
-        }
-      },
-      success: "Signed out.",
-      title: "Sign out"
-    });
+    // With unsaved changes, it asks the page's leave warning instead: Stay keeps the session and the edits.
+    const unsaved = currentUnsavedChanges();
+    confirmAction(
+      unsaved
+        ? {
+            cancelLabel: "Stay",
+            confirmLabel: "Leave without saving",
+            danger: true,
+            message: leaveWarningMessage(unsaved.label),
+            run: () => {
+              unsaved.allowLeaving();
+              return signOut();
+            },
+            success: "Signed out.",
+            title: "Leave without saving?"
+          }
+        : { confirmLabel: "Sign out", message: "Sign out?", run: signOut, success: "Signed out.", title: "Sign out" }
+    );
   }
 
   async function handleUserMenuToggle() {

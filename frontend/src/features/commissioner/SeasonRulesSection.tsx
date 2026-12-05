@@ -12,6 +12,8 @@ import {
 } from "../../api/seasons";
 import { formatLocalDate, formatLogTime } from "../../app/formatTime";
 import { ToastNotification } from "../../components/ToastNotification";
+import { useConfirmAction } from "../../components/useConfirmAction";
+import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { SeasonRulesMarkdown } from "../seasons/SeasonRulesMarkdown";
 import { SeasonRulesEditor } from "./SeasonRulesEditor";
@@ -36,6 +38,8 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
   const historyRequestRef = useRef(0);
   const isArchived = season?.status === "archived";
   const isUnchanged = rulesText === (savedRules?.rulesText ?? "");
+  const { confirmAction, confirmElements } = useConfirmAction();
+  const leaveWarning = useUnsavedChangesWarning(savedRules !== null && !isArchived && !isUnchanged, "the season rules");
 
   useEffect(() => {
     let isMounted = true;
@@ -59,7 +63,17 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
     };
   }, [seasonId]);
 
-  async function handleSave() {
+  // Saving confirms first; an error stays in the confirm step (#361).
+  function handleSave() {
+    confirmAction({
+      confirmLabel: "Save rules",
+      message: `Save the rules for ${season?.name ?? "this season"}?`,
+      run: saveRules,
+      title: "Save season rules"
+    });
+  }
+
+  async function saveRules() {
     setIsSaving(true);
     setError(null);
     setSuccess(null);
@@ -67,12 +81,16 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
       setSavedRules(await saveSeasonRules(seasonId, rulesText));
       setSuccess("Rules saved.");
     } catch (caught) {
-      setError(safeSeasonError(caught, "We could not save the rules."));
-      return;
+      throw new Error(safeSeasonError(caught, "We could not save the rules."));
     } finally {
       setIsSaving(false);
     }
-    // Separate from the save: a failed refresh doesn't mean the rules weren't saved.
+    // Separate from the save, and not awaited so the dialog closes: a failed refresh doesn't mean the rules weren't saved.
+    void refreshVersions();
+    return null;
+  }
+
+  async function refreshVersions() {
     historyRequestRef.current += 1;
     const historyRequest = historyRequestRef.current;
     try {
@@ -106,6 +124,8 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
 
   return (
     <div className="psl-commissioner-panel">
+      {confirmElements}
+      {leaveWarning}
       {success ? (
         <ToastNotification onDismiss={() => setSuccess(null)} tone="success">
           {success}
@@ -136,7 +156,7 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
               <button
                 className="button psl-vault-action-button"
                 disabled={isSaving || isUnchanged}
-                onClick={() => void handleSave()}
+                onClick={handleSave}
                 type="button"
               >
                 <Save aria-hidden="true" size={16} />
