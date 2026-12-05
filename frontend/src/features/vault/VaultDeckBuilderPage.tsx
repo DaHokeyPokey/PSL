@@ -833,6 +833,8 @@ function useVaultWorkspace({
   useEffect(() => {
     vaultIsDirtyRef.current = vaultIsDirty;
   });
+  // Bumped by every Vault save or import this page takes in, so a load sent before it knows it is stale.
+  const vaultWriteRef = useRef(0);
   const deckIsDirty = activeDeck ? !deckCardsMatch(activeDeck.cards, activeDeck.savedCards) : false;
 
   useEffect(() => {
@@ -934,8 +936,11 @@ function useVaultWorkspace({
     }
 
     let isCurrent = true;
-    // A reload for another window's change (#475) leaves edits made while it was out; their save meets the 409.
-    const keepsEdits = () => vaultReloadKey > 0 && vaultIsDirtyRef.current;
+    const writesAtStart = vaultWriteRef.current;
+    // A save or import taken in while the load was out is newer than it. A reload for another window's change
+    // (#475) also leaves edits made while it was out; their save meets the 409.
+    const keepsEdits = () =>
+      vaultWriteRef.current !== writesAtStart || (vaultReloadKey > 0 && vaultIsDirtyRef.current);
 
     async function loadSavedVault() {
       setIsLoadingProfileVault(true);
@@ -1075,6 +1080,7 @@ function useVaultWorkspace({
   // The import returns the whole saved Vault; taking it as saved and draft, like the first load,
   // keeps the next full-replacement save from dropping the imported cards.
   function takeImportedVault(vault: ProfileVaultDetail) {
+    vaultWriteRef.current += 1;
     const nextOwnedCards = vault.items.map(ownedVaultCardFromProfileVaultEntry);
     setSavedOwnedCards(nextOwnedCards);
     setOwnedCards(nextOwnedCards);
@@ -1682,6 +1688,7 @@ function useVaultWorkspace({
     setSavedVaultVersion,
     setIsWorkspaceVaultLoaded,
     setProfileVaultError,
+    vaultWriteRef,
     setVaultNotice,
     setIsSavingProfileVault,
     setVaultPage,

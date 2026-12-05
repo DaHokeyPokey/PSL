@@ -20,6 +20,7 @@ import {
 import { useAuthSession } from "../../app/AuthSessionContext";
 import {
   announce,
+  OPENER_UNREACHABLE,
   openViewerWindow,
   PAGE_ID,
   useAnnouncements,
@@ -337,6 +338,9 @@ export function CardWindow() {
   const [isChangingFinish, setIsChangingFinish] = useState(false);
   // Bumped when another page or window changed what the usage counts: the copies and decks load again.
   const [reloadKey, setReloadKey] = useState(0);
+  // Bumped by every finish change this window takes in, so a load sent before it is dropped.
+  const finishChangesRef = useRef(0);
+  const [openDeckError, setOpenDeckError] = useState<string | null>(null);
 
   useAnnouncements((message) => {
     const isChanged = seasonId
@@ -374,6 +378,8 @@ export function CardWindow() {
       return;
     }
     let isCurrent = true;
+    const changesAtStart = finishChangesRef.current;
+    const isTakenIn = () => isCurrent && finishChangesRef.current === changesAtStart;
     const request = seasonId
       ? loadCompleteCardPool(seasonId, currentUserId).then((entries) =>
           entries.map(ownedVaultCardFromSeasonCardPoolEntry)
@@ -381,12 +387,12 @@ export function CardWindow() {
       : loadProfileVault().then((vault) => vault.items.map(ownedVaultCardFromProfileVaultEntry));
     request.then(
       (loaded) => {
-        if (isCurrent) {
+        if (isTakenIn()) {
           setOwnedCards(loaded);
         }
       },
       (caught: unknown) => {
-        if (isCurrent) {
+        if (isTakenIn()) {
           setOwnedCardsError(
             safeVaultPersistenceError(
               caught,
@@ -415,6 +421,7 @@ export function CardWindow() {
         seasonId: entry.seasonId,
         toFinish
       });
+      finishChangesRef.current += 1;
       setOwnedCards((cards) => (cards ? withChangedPoolRows(cards, change) : cards));
       // The Season Vault that opened the window reloads its pool, as after a Weekly Add save.
       announce({ deckIds: [], seasonId: entry.seasonId, type: "season-pool-changed" });
@@ -425,8 +432,9 @@ export function CardWindow() {
 
   // A deck tag opens the deck on the page that opened the window, as the pop-up opens it on its own page.
   function openDeck(deckId: string) {
-    if (openerId) {
-      announce({ deckId, pageId: openerId, seasonId, type: "open-deck" });
+    if (openerId && !announce({ deckId, pageId: openerId, seasonId, type: "open-deck" })) {
+      setOpenDeckError(`${OPENER_UNREACHABLE} Open the deck from there.`);
+      return;
     }
     window.close();
   }
@@ -437,6 +445,11 @@ export function CardWindow() {
       loadError={loadError}
       title={card ? cardDisplayName(card.name) : "Card"}
     >
+      {openDeckError ? (
+        <p className="notification is-warning is-light" role="alert">
+          {openDeckError}
+        </p>
+      ) : null}
       {card ? (
         <VaultCardInspector
           card={card}

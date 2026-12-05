@@ -2308,6 +2308,51 @@ describe("Vault and season persistence", () => {
     expect(screen.getByText("Selected: 0 cards.")).toBeTruthy();
   });
 
+  it("keeps a Weekly Add window's own save when a refresh sent before it answers after it", async () => {
+    const window = mountHeldWeeklyAddWindow();
+    expect(await screen.findByText("Pre-Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+
+    // Another page's save starts a refresh, which answers with the picks as they stood: none.
+    window.holdLoads();
+    window.otherPage.postMessage({ deckIds: [], from: "season-page", seasonId: "season-1", type: "season-pool-changed" });
+    await waitFor(() => expect(window.heldLoads).toHaveLength(1));
+    await window.user.click(await screen.findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await window.user.click(screen.getByRole("button", { name: "Save Weekly Add" }));
+    expect(await screen.findByText(/^Weekly Add saved: 1 of 6 cards/)).toBeTruthy();
+    expect(screen.getByText("Pre-Week 1: 6 allowed, 1 used, 5 left.")).toBeTruthy();
+
+    await act(async () => {
+      window.heldLoads[0]?.();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(screen.getByText("Pre-Week 1: 6 allowed, 1 used, 5 left.")).toBeTruthy();
+    expect(screen.getByText("Selected: 1 card.")).toBeTruthy();
+  });
+
+  it("keeps the newer of two Weekly Add refreshes when the older one answers last", async () => {
+    const window = mountHeldWeeklyAddWindow();
+    expect(await screen.findByText("Pre-Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+
+    window.holdLoads();
+    window.serve(1);
+    window.otherPage.postMessage({ deckIds: [], from: "season-page", seasonId: "season-1", type: "season-pool-changed" });
+    await waitFor(() => expect(window.heldLoads).toHaveLength(1));
+    window.serve(2);
+    window.otherPage.postMessage({ deckIds: [], from: "season-page", seasonId: "season-1", type: "season-pool-changed" });
+    await waitFor(() => expect(window.heldLoads).toHaveLength(2));
+
+    window.heldLoads[1]?.();
+    expect(await screen.findByText("Pre-Week 1: 6 allowed, 2 used, 4 left.")).toBeTruthy();
+    await act(async () => {
+      window.heldLoads[0]?.();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(screen.getByText("Pre-Week 1: 6 allowed, 2 used, 4 left.")).toBeTruthy();
+    expect(screen.getByText("Selected: 2 cards.")).toBeTruthy();
+  });
+
   it("keeps unsaved picks in the open in-page Weekly Add when a save elsewhere changes its allowance", async () => {
     const served = { ...TWO_BOLTS_SUBMISSION };
     const { dialog, user } = await openWeeklyAddVault({ submission: served });
@@ -4306,6 +4351,56 @@ async function openWeeklyAddVault(options: Parameters<typeof mountWeeklyAddVault
     dialog,
     fetchMock,
     poolPanel: screen.queryByRole("region", { name: "Season Pool" }) as HTMLElement,
+    user
+  };
+}
+
+// A Weekly Add window for Pre-Week 1 whose loads answer with this many saved Lightning Bolts, as served when asked.
+// After holdLoads, each load waits in heldLoads until the test lets it answer; a save stores one Lightning Bolt.
+function mountHeldWeeklyAddWindow() {
+  const bolts = (quantity: number) =>
+    weeklySubmissionEnvelope(quantity > 0 ? [{ card: BASE_SEARCH_CARDS[0], finish: "nonfoil", quantity }] : [], {
+      ...EMPTY_WEEK_ALLOWANCE,
+      submitted_cards: quantity,
+      remaining_cards: 6 - quantity
+    });
+  let served = bolts(0);
+  let isHolding = false;
+  const heldLoads: Array<() => void> = [];
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input);
+    if (url.pathname.endsWith("/seasons/season-1")) {
+      return weekTwoSeasonResponse({ seasonStartDate: null });
+    }
+    if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+      if (init?.method === "PUT") {
+        return jsonResponse({ ...bolts(1), deck_changes: [] });
+      }
+      const response = jsonResponse(served);
+      if (isHolding) {
+        await new Promise<void>((resolve) => heldLoads.push(resolve));
+      }
+      return response;
+    }
+    return vaultRouteFetch()(input, init);
+  }) as unknown as typeof fetch;
+  const otherPage = new BroadcastChannel("psl");
+  onTestFinished(() => otherPage.close());
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter initialEntries={["/window/seasons/season-1/weekly-add?week=1"]}>
+      <AppRoutes />
+    </MemoryRouter>
+  );
+  return {
+    heldLoads,
+    holdLoads: () => {
+      isHolding = true;
+    },
+    otherPage,
+    serve: (quantity: number) => {
+      served = bolts(quantity);
+    },
     user
   };
 }

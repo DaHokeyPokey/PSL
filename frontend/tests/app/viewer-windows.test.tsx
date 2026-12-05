@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { loadCurrentUser, loginUser } from "../../src/api/auth";
@@ -186,6 +186,21 @@ function matchResult(status: MatchResult["status"]): MatchResult {
     ],
     winnerUserId: "user-2"
   };
+}
+
+// No BroadcastChannel, and storage refuses PSL's messages, as a full or denied localStorage does: nothing goes out.
+function refuseAnnouncements() {
+  vi.stubGlobal("BroadcastChannel", undefined);
+  const setItem = Storage.prototype.setItem;
+  const refuse = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(function (this: Storage, key: string, value: string) {
+      if (key === "psl") {
+        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      }
+      setItem.call(this, key, value);
+    });
+  onTestFinished(() => refuse.mockRestore());
 }
 
 function renderAt(path: string) {
@@ -477,6 +492,77 @@ describe("viewer window routes", () => {
     expect(close).toHaveBeenCalled();
   });
 
+  it("keep a finish change when the pool load sent before it answers after it", async () => {
+    const entry: CardPoolEntry = {
+      card: { ...BOLT, finishes: ["nonfoil", "foil"] },
+      finish: "nonfoil",
+      id: "entry-1",
+      includedBasicLand: false,
+      ownerUserId: "user-1",
+      quantity: 3,
+      seasonId: "season-1",
+      updatedAt: "2026-06-07T20:30:00Z"
+    };
+    vi.mocked(loadCard).mockResolvedValue({ ...BOLT_ITEM, finishes: ["nonfoil", "foil"] });
+    vi.mocked(loadCompleteCardPool).mockResolvedValue([entry]);
+    vi.mocked(loadSeasonCardUsage).mockResolvedValue({ decks: [], record: { ...NO_RECORD } });
+    vi.mocked(changeCardPoolFinish).mockResolvedValue({
+      fromEntry: { ...entry, quantity: 2 },
+      toEntry: { ...entry, finish: "foil", id: "entry-2", quantity: 1 }
+    });
+    const otherPage = listenAsAnotherPage();
+    const user = userEvent.setup();
+
+    renderAt("/window/cards/printing-bolt?entry=entry-1&opener=opener-page&season=season-1");
+    const card = await screen.findByRole("region", { name: "Lightning Bolt details" });
+    const form = await within(card).findByRole("form", { name: "Change finish" });
+    expect(within(form).getByRole("spinbutton").getAttribute("max")).toBe("3");
+
+    // Another page's change loads the pool again; that load answers with the pool as it stood before the move.
+    let releaseLoad = () => undefined as void;
+    vi.mocked(loadCompleteCardPool).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseLoad = () => resolve([entry]);
+        })
+    );
+    otherPage.channel.postMessage({ deckIds: [], from: "other-page", seasonId: "season-1", type: "season-pool-changed" });
+    await waitFor(() => expect(loadCompleteCardPool).toHaveBeenCalledTimes(2));
+    await user.click(within(form).getByRole("button", { name: "Change finish" }));
+    expect(await within(form).findByRole("status")).toHaveProperty("textContent", "Moved 1 copy to foil.");
+    expect(within(form).getByRole("spinbutton").getAttribute("max")).toBe("2");
+
+    await act(async () => {
+      releaseLoad();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(within(form).getByRole("spinbutton").getAttribute("max")).toBe("2");
+  });
+
+  it("stay open and say so when a deck tag cannot reach the page that opened the window", async () => {
+    refuseAnnouncements();
+    vi.mocked(loadCard).mockResolvedValue(BOLT_ITEM);
+    vi.mocked(loadProfileVault).mockResolvedValue({
+      items: [],
+      owner: { displayName: "Planeswalker", id: "user-1", username: "planeswalker" },
+      version: "vault-v1"
+    });
+    vi.mocked(loadProfileDeckCardUsage).mockResolvedValue([{ copyCount: 2, deckId: "deck-1", name: "Burn" }]);
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    onTestFinished(() => close.mockRestore());
+    const user = userEvent.setup();
+
+    renderAt("/window/cards/printing-bolt?opener=opener-page&vault=profile");
+    const card = await screen.findByRole("region", { name: "Lightning Bolt details" });
+    await user.click(await within(card).findByRole("button", { name: "Open Burn, 2 copies" }));
+
+    expect(
+      (await screen.findByRole("alert")).textContent
+    ).toBe("Couldn't reach the PSL page that opened this window. Open the deck from there.");
+    expect(close).not.toHaveBeenCalled();
+  });
+
   it("load a Season Pool card's copies and decks again when this season's pool changes elsewhere, not another's", async () => {
     const entry: CardPoolEntry = {
       card: BOLT,
@@ -686,6 +772,27 @@ describe("viewer window routes", () => {
     expect(close).toHaveBeenCalled();
     openerPage.close();
     close.mockRestore();
+  });
+
+  it("keep a rules version window open and say so when Restore cannot reach the page that opened it", async () => {
+    refuseAnnouncements();
+    vi.mocked(loadCurrentUser).mockResolvedValue({ status: "authenticated", user: { ...PLAYER, roles: ["admin"] } });
+    vi.mocked(listSeasonRulesVersions).mockResolvedValue([
+      { createdAt: "2026-11-20T15:30:00Z", createdByName: "Admin Helper", id: "version-1" }
+    ]);
+    vi.mocked(loadSeasonRulesVersionText).mockResolvedValue("# First rules");
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    onTestFinished(() => close.mockRestore());
+    const user = userEvent.setup();
+
+    renderAt("/window/seasons/season-1/rules/versions/version-1?opener=opener-page");
+    await user.click(await screen.findByRole("button", { name: "Restore" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Couldn't reach the PSL page that opened this window. Restore this version from there."
+    );
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.getByRole("heading", { name: "First rules" })).toBeTruthy();
   });
 
   it("keep a saved rules version from a player without the commissioner portal", async () => {

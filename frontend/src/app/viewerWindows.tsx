@@ -60,6 +60,8 @@ const CHANNEL_NAME = "psl";
 
 // Shown after a save whose announcement could not go out: the save stands, only other windows miss it.
 export const ANNOUNCEMENT_LOST_NOTE = "Other open PSL windows may not show this change until you reload them.";
+// Starts the message a window shows, staying open, when a command for the page that opened it cannot go out.
+export const OPENER_UNREACHABLE = "Couldn't reach the PSL page that opened this window.";
 
 // Tells every other open PSL page and window, never this one, that something changed. Never throws: false means
 // the message could not go out (no BroadcastChannel and storage refused it, full or denied).

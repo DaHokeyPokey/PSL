@@ -66,6 +66,9 @@ export function useWeeklyAdd(
   const [changedDeckIds, setChangedDeckIds] = useState<string[]>([]);
   // Bumped on every season or week change, so a save can tell when the page has moved on.
   const weeklyPeriodRef = useRef(0);
+  // Orders an open Weekly Add's refreshes and saves (#475): each takes the next number; the last one taken in is kept.
+  const submissionSequenceRef = useRef(0);
+  const submissionTakenRef = useRef(0);
   // Set when the Weekly Add's own Week select changes the week, so the dialog stays open for it.
   const keepWeeklyAddOpenRef = useRef(false);
   // Set once the player picks a week, or the window opens on one; until then Weekly Add follows the newest open week.
@@ -176,13 +179,16 @@ export function useWeeklyAdd(
   });
 
   // The saved picks and allowance as the server has them now; picks the player changed and has not saved stay.
+  // A refresh answer older than the last refresh or save taken in is stale, and dropped.
   function refreshOpenSubmission(refreshSeasonId: string) {
     const period = weeklyPeriodRef.current;
+    const sequence = ++submissionSequenceRef.current;
     void loadWeeklySubmission({ seasonId: refreshSeasonId, weekNumber: currentWeekNumber }).then(
       (submission) => {
-        if (weeklyPeriodRef.current !== period) {
+        if (weeklyPeriodRef.current !== period || sequence < submissionTakenRef.current) {
           return;
         }
+        submissionTakenRef.current = sequence;
         setWeeklySubmission(submission);
         setOpenWeeks(submission.allowance.openWeeks);
         if (!picksDifferRef.current) {
@@ -307,6 +313,8 @@ export function useWeeklyAdd(
         if (!isStillThisPeriod()) {
           return;
         }
+        // Newer than any refresh still out.
+        submissionTakenRef.current = ++submissionSequenceRef.current;
         setWeeklySubmission(submission);
         setWeeklyDraftItems(draftItemsFromSubmission(submission));
         setOpenWeeks(submission.allowance.openWeeks);

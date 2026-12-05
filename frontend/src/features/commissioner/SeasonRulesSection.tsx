@@ -14,6 +14,7 @@ import {
 import { formatLocalDate, formatLogTime } from "../../app/formatTime";
 import {
   announce,
+  OPENER_UNREACHABLE,
   openViewerWindow,
   PAGE_ID,
   useAnnouncements,
@@ -263,6 +264,7 @@ export function SeasonRulesVersionWindow() {
     null
   );
   const [error, setError] = useState<string | null>(null);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!seasonId || !versionId) {
@@ -292,7 +294,10 @@ export function SeasonRulesVersionWindow() {
 
   function restore() {
     if (viewed && openerId && seasonId) {
-      announce({ pageId: openerId, rulesText: viewed.rulesText, seasonId, type: "rules-version-restore" });
+      if (!announce({ pageId: openerId, rulesText: viewed.rulesText, seasonId, type: "rules-version-restore" })) {
+        setRestoreError(`${OPENER_UNREACHABLE} Restore this version from there.`);
+        return;
+      }
       window.close();
     }
   }
@@ -305,6 +310,11 @@ export function SeasonRulesVersionWindow() {
     >
       {viewed ? (
         <section className="box psl-playoff-rules-content">
+          {restoreError ? (
+            <p className="notification is-warning is-light" role="alert">
+              {restoreError}
+            </p>
+          ) : null}
           <RulesVersionText rulesText={viewed.rulesText} />
           <div className="buttons">
             {/* Restore fills the editor that opened this window, so it needs one. */}

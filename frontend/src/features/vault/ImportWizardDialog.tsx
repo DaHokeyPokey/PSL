@@ -16,6 +16,7 @@ import type { ProfileVaultDetail } from "../../api/profile";
 import {
   ANNOUNCEMENT_LOST_NOTE,
   announce,
+  OPENER_UNREACHABLE,
   useAnnouncements,
   ViewerWindowFrame,
   WindowBlockedNote
@@ -697,6 +698,7 @@ export function ImportWindow() {
   const [vaultIsDirty, setVaultIsDirty] = useState(false);
   // The import saved, but the other pages could not be told about it.
   const [wasAnnouncementLost, setWasAnnouncementLost] = useState(false);
+  const [openDeckError, setOpenDeckError] = useState<string | null>(null);
 
   useAnnouncements((message) => {
     if (message.type === "vault-draft" && message.pageId === openerId) {
@@ -711,8 +713,9 @@ export function ImportWindow() {
   }, [openerId]);
 
   function openDeck(deckId: string) {
-    if (openerId) {
-      announce({ deckId, pageId: openerId, type: "open-deck" });
+    if (openerId && !announce({ deckId, pageId: openerId, type: "open-deck" })) {
+      setOpenDeckError(`${OPENER_UNREACHABLE} Open the deck from there.`);
+      return;
     }
     window.close();
   }
@@ -720,6 +723,11 @@ export function ImportWindow() {
   return (
     <ViewerWindowFrame title="Import cards">
       {wasAnnouncementLost ? <p className="notification is-warning is-light">{ANNOUNCEMENT_LOST_NOTE}</p> : null}
+      {openDeckError ? (
+        <p className="notification is-warning is-light" role="alert">
+          {openDeckError}
+        </p>
+      ) : null}
       <ImportWizardDialog
         inWindow
         onClose={() => window.close()}

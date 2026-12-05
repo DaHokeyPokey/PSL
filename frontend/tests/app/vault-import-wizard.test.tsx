@@ -1876,6 +1876,24 @@ describe("Profile import wizard on the Vault page", () => {
     return panel;
   }
 
+  // No BroadcastChannel, and storage refuses PSL's messages, as a full or denied localStorage does: nothing goes out.
+  function refuseAnnouncements() {
+    vi.stubGlobal("BroadcastChannel", undefined);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const setItem = Storage.prototype.setItem;
+    const refuse = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(function (this: Storage, key: string, value: string) {
+        if (key === "psl") {
+          throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        }
+        setItem.call(this, key, value);
+      });
+    onTestFinished(() => refuse.mockRestore());
+  }
+
   // Another PSL page or window on the "psl" channel, recording what it hears.
   function listenAsAnotherPage() {
     const channel = new BroadcastChannel("psl");
@@ -2084,22 +2102,79 @@ describe("Profile import wizard on the Vault page", () => {
     expect(namedButton(vaultPanel, "Save Vault").disabled).toBe(false);
   });
 
-  it("shows an import in its own window as added when other pages cannot be told, with a note that they may not update", async () => {
-    // No BroadcastChannel, and storage refuses the message, as a full or denied localStorage does.
-    vi.stubGlobal("BroadcastChannel", undefined);
-    onTestFinished(() => {
-      vi.unstubAllGlobals();
-    });
-    const setItem = Storage.prototype.setItem;
-    const refuse = vi
-      .spyOn(Storage.prototype, "setItem")
-      .mockImplementation(function (this: Storage, key: string, value: string) {
-        if (key === "psl") {
-          throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+  it("keeps a Vault save when the reload sent before it answers after it", async () => {
+    const routeFetch = vaultRouteFetch();
+    const emptyVault = profileVaultEnvelope({ items: [], version: "vault-v1" });
+    let releaseReload: (() => void) | null = null;
+    let vaultLoads = 0;
+    const sentVersions: unknown[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (requestUrl(input).pathname.endsWith("/profile/me/vault")) {
+        if (init?.method === "PUT") {
+          sentVersions.push((JSON.parse(String(init.body)) as { vault_version: unknown }).vault_version);
+          return jsonResponse(profileVaultEnvelope({ personalQuantity: 1, seasonFloorQuantity: 0, version: "vault-v2" }));
         }
-        setItem.call(this, key, value);
-      });
-    onTestFinished(() => refuse.mockRestore());
+        vaultLoads += 1;
+        // The reload after the other window's change answers with the Vault as it stood, once the test lets it.
+        if (vaultLoads === 2) {
+          await new Promise<void>((resolve) => {
+            releaseReload = resolve;
+          });
+        }
+        return jsonResponse(emptyVault);
+      }
+      return routeFetch(input, init);
+    }) as unknown as typeof fetch;
+    const importWindow = listenAsAnotherPage();
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const vaultPanel = await openSourceFromHome(user, "Vault");
+    const searchPanel = await openSourceFromHome(user, "Card Search", "right");
+    await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query ?? "");
+
+    importWindow.channel.postMessage({ from: "import-window", type: "vault-changed" });
+    await waitFor(() => expect(releaseReload).not.toBeNull());
+    const tile = await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
+    await user.click(within(tile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    dragSelectedTileToTarget(tile, vaultPanel);
+    await user.click(namedButton(vaultPanel, "Save Vault"));
+    await waitFor(() => expect(namedButton(vaultPanel, "Save Vault").disabled).toBe(true));
+
+    await act(async () => {
+      releaseReload?.();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    expect(namedButton(vaultPanel, "Save Vault").disabled).toBe(true);
+    // The next save goes against the saved version, not the reload's older one.
+    await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD);
+    await user.click(namedButton(vaultPanel, "Save Vault"));
+    await waitFor(() => expect(sentVersions).toEqual(["vault-v1", "vault-v2"]));
+  });
+
+  it("keeps the Import window open and says so when Open Deck cannot reach the page that opened it", async () => {
+    refuseAnnouncements();
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    onTestFinished(() => close.mockRestore());
+    const user = userEvent.setup();
+    const panel = await importInWindow(user, "profile_deck", () =>
+      jsonResponse(profileDeckEnvelope({ cardCount: 4, deckId: "deck-9", name: "Burn" }), { status: 201 })
+    );
+    await user.type(within(panel).getByRole("textbox", { name: "Deck name" }), "Burn");
+    await user.click(namedButton(panel, "Create Profile Deck"));
+    await user.click(await within(panel).findByRole("button", { name: "Open Deck" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Couldn't reach the PSL page that opened this window. Open the deck from there."
+    );
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it("shows an import in its own window as added when other pages cannot be told, with a note that they may not update", async () => {
+    refuseAnnouncements();
     const user = userEvent.setup();
     const panel = await importInWindow(user, "profile_vault", () => jsonResponse(profileVaultEnvelope()));
 
