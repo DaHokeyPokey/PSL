@@ -9,7 +9,7 @@ import {
   type MagicSymbolToneClass
 } from "../components/MagicSymbol";
 import type { AuthSessionState } from "../types/auth";
-import { AuthSessionContext, type MenuProfile } from "./AuthSessionContext";
+import { AuthSessionContext, currentOrUpcomingSeason, type MenuProfile } from "./AuthSessionContext";
 import { setViewerTimeZone } from "./formatTime";
 import { playerName } from "./playerName";
 import { useReloadOnNewBuild } from "./reloadOnNewBuild";
@@ -192,9 +192,17 @@ export function AppShell() {
     };
   }, [isUserMenuOpen]);
 
+  const menuCurrentSeason = menuProfile?.currentSeason ?? null;
   const authContext = useMemo(
-    () => ({ refreshMenuProfile, refreshSession, session, setSession, syncMenuProfile }),
-    [refreshMenuProfile, refreshSession, session, setSession, syncMenuProfile]
+    () => ({
+      currentSeason: menuCurrentSeason,
+      refreshMenuProfile,
+      refreshSession,
+      session,
+      setSession,
+      syncMenuProfile
+    }),
+    [menuCurrentSeason, refreshMenuProfile, refreshSession, session, setSession, syncMenuProfile]
   );
   const showNavbar = session.status === "authenticated" || session.status === "unverified";
   const navbarPage = getNavbarPageConfig(location.pathname);
@@ -549,14 +557,8 @@ function currentMenuSection(pathname: string): "home" | "profile" | "season" | "
 }
 
 function currentSeasonPath(currentSeason: ProfileCurrentSeason): string | null {
-  if (
-    (currentSeason.state === "current" || currentSeason.state === "upcoming") &&
-    currentSeason.seasonId
-  ) {
-    return `/seasons/${currentSeason.seasonId}`;
-  }
-
-  return null;
+  const season = currentOrUpcomingSeason(currentSeason);
+  return season ? `/seasons/${season.seasonId}` : null;
 }
 
 function currentSeasonState(currentSeason: ProfileCurrentSeason): { seasonName: string | null } {

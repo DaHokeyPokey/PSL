@@ -432,6 +432,47 @@ describe("AppShell", () => {
     expect(screen.getByRole("navigation", { name: "League destinations" })).toBeTruthy();
   });
 
+  it.each([
+    ["current", { state: "current", season_id: "season-1", season_name: "League Season Alpha" }, "/seasons/season-1"],
+    ["upcoming", { state: "upcoming", season_id: "season-2", season_name: "Friday Sealed" }, "/seasons/season-2"],
+    ["current without an id", { state: "current", season_id: null, season_name: "League Season Alpha" }, null],
+    ["none", { state: "none", season_id: null, season_name: null }, null]
+  ])("links the Home season card only to a current or upcoming season with an id: %s", async (_case, currentSeason, href) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse({ currentSeason });
+      }
+
+      if (
+        url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" &&
+        method === "GET"
+      ) {
+        return jsonResponse({ items: [], pagination: { limit: 25, offset: 0, has_more: false } });
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    }) as unknown as typeof fetch;
+
+    renderHomeShell();
+
+    const destinations = await screen.findByRole("navigation", { name: "League destinations" });
+    await waitFor(() => {
+      expect(destinations.querySelector(".psl-home-card-primary")?.getAttribute("role")).not.toBe("status");
+    });
+    const seasonCard = destinations.querySelector(".psl-home-card-primary");
+    // Loaded, not the error card.
+    expect(seasonCard?.getAttribute("role") ?? null).toBeNull();
+    expect(seasonCard?.getAttribute("href") ?? null).toBe(href);
+    expect(seasonCard?.getAttribute("aria-disabled") ?? null).toBe(href === null ? "true" : null);
+  });
+
   it("keeps profile loading semantic without painting false content", async () => {
     let resolveProfile: (response: Response) => void = () => {};
     const profilePromise = new Promise<Response>((resolve) => {

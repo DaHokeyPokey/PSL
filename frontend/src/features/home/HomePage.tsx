@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 
 import { loadProfile, type ProfileCurrentSeason } from "../../api/profile";
 import { listNotifications } from "../../api/seasons";
-import { useAuthSession } from "../../app/AuthSessionContext";
+import { currentOrUpcomingSeason, useAuthSession } from "../../app/AuthSessionContext";
 import {
   ADMIN_PORTAL_PERMISSIONS,
   COMMISSIONER_PORTAL_PERMISSIONS,
@@ -51,7 +51,8 @@ export function HomePage() {
           return;
         }
 
-        const path = currentSeasonPath(profile.currentSeason);
+        const season = currentOrUpcomingSeason(profile.currentSeason);
+        const path = season ? `/seasons/${season.seasonId}` : null;
         const title = profile.currentSeason.seasonName ?? seasonCardTitle(profile.currentSeason);
 
         setSeasonCard({
@@ -225,17 +226,6 @@ function HomeFeatureCard({ card }: { card: HomeCard }) {
       {content}
     </Link>
   );
-}
-
-function currentSeasonPath(currentSeason: ProfileCurrentSeason): string | null {
-  if (
-    (currentSeason.state === "current" || currentSeason.state === "upcoming") &&
-    currentSeason.seasonId
-  ) {
-    return `/seasons/${currentSeason.seasonId}`;
-  }
-
-  return null;
 }
 
 function seasonCardTitle(currentSeason: ProfileCurrentSeason): string {

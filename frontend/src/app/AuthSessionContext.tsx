@@ -1,11 +1,16 @@
 import { createContext, useContext } from "react";
-import type { ProfileDetail } from "../api/profile";
+import type { ProfileCurrentSeason, ProfileDetail } from "../api/profile";
 import type { AuthSessionState } from "../types/auth";
 
 // The part of the profile the top-bar user menu shows.
 export type MenuProfile = Pick<ProfileDetail, "avatarUrl" | "currentSeason">;
 
+// The season the top-bar Season link and the Vault's Season Pool and Season Decks modules open (#470, #471).
+export type CurrentSeason = { seasonId: string; seasonName: string | null };
+
 export interface AuthSessionContextValue {
+  // The menu profile's current season, so pages need not load the profile again; null until it loads.
+  currentSeason: ProfileCurrentSeason | null;
   refreshSession: () => Promise<AuthSessionState>;
   session: AuthSessionState;
   setSession: (session: AuthSessionState) => void;
@@ -16,6 +21,7 @@ export interface AuthSessionContextValue {
 }
 
 export const AuthSessionContext = createContext<AuthSessionContextValue>({
+  currentSeason: null,
   refreshMenuProfile: () => undefined,
   refreshSession: async () => ({ status: "loading" }),
   session: { status: "loading" },
@@ -33,4 +39,20 @@ export function useAuthSessionActions(): Pick<
 > {
   const { refreshMenuProfile, refreshSession, setSession, syncMenuProfile } = useContext(AuthSessionContext);
   return { refreshMenuProfile, refreshSession, setSession, syncMenuProfile };
+}
+
+// A current or upcoming season with an id; any other state has no season to open.
+export function currentOrUpcomingSeason(currentSeason: ProfileCurrentSeason | null): CurrentSeason | null {
+  if (
+    currentSeason &&
+    (currentSeason.state === "current" || currentSeason.state === "upcoming") &&
+    currentSeason.seasonId
+  ) {
+    return { seasonId: currentSeason.seasonId, seasonName: currentSeason.seasonName };
+  }
+  return null;
+}
+
+export function useCurrentSeason(): CurrentSeason | null {
+  return currentOrUpcomingSeason(useContext(AuthSessionContext).currentSeason);
 }
