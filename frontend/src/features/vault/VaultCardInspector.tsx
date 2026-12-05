@@ -28,6 +28,7 @@ import {
   WindowBlockedNote,
   type ViewerWindowOutcome
 } from "../../app/viewerWindows";
+import { useConfirmAction, type ConfirmActionRequest } from "../../components/useConfirmAction";
 import { MatchRecordLine } from "./DeckMatchesPanel";
 import {
   CardTypeIcon,
@@ -70,6 +71,8 @@ export function VaultCardInspector({
   const [shownPrintingId, setShownPrintingId] = useState(card.cardId);
   const [cardUsage, setCardUsage] = useState<CardUsageState>({ status: "loading" });
   const dialogRef = useRef<HTMLElement>(null);
+  // Rendered beside the pop-up, not in it, so the confirm step's keys never reach the pop-up's own (#361).
+  const { confirmAction, confirmElements } = useConfirmAction();
   const ownedCards = usage?.ownedCards ?? null;
   const ownedPrintings = ownedCards ? ownedPrintingsOfCard(card, ownedCards) : [];
   const shownPrinting = ownedPrintings.find((printing) => printing.card.cardId === shownPrintingId);
@@ -251,7 +254,7 @@ export function VaultCardInspector({
         ) : null}
         {/* Only on the printing the pop-up opened on: the form moves that row's copies. */}
         {usage?.finishChange && shownCard.cardId === card.cardId ? (
-          <ChangeFinishForm {...usage.finishChange} />
+          <ChangeFinishForm {...usage.finishChange} cardName={displayName} confirmAction={confirmAction} />
         ) : null}
       </div>
       {usage ? <CardUseDetails cardUsage={cardUsage} onOpenDeck={usage.onOpenDeck} /> : null}
@@ -260,39 +263,45 @@ export function VaultCardInspector({
 
   if (inWindow) {
     return (
-      <section aria-label={`${displayName} details`} className="psl-vault-card-modal psl-card-inspector">
-        {body}
-      </section>
+      <>
+        <section aria-label={`${displayName} details`} className="psl-vault-card-modal psl-card-inspector">
+          {body}
+        </section>
+        {confirmElements}
+      </>
     );
   }
 
   return (
-    <div className="modal is-active psl-vault-card-detail-modal">
-      <button
-        aria-label="Close card details"
-        className="modal-background psl-modal-background-button psl-vault-card-modal-background"
-        onClick={onClose}
-        type="button"
-      />
-      <section
-        aria-label={`${displayName} details`}
-        aria-modal="true"
-        className="modal-card psl-card-modal psl-vault-card-modal psl-card-inspector"
-        onKeyDown={handleKeyDown}
-        ref={dialogRef}
-        role="dialog"
-        tabIndex={-1}
-      >
+    <>
+      <div className="modal is-active psl-vault-card-detail-modal">
         <button
           aria-label="Close card details"
-          className="delete psl-card-modal-close psl-vault-card-modal-close"
+          className="modal-background psl-modal-background-button psl-vault-card-modal-background"
           onClick={onClose}
           type="button"
         />
-        {windowBlocked ? <WindowBlockedNote /> : null}
-        {body}
-      </section>
-    </div>
+        <section
+          aria-label={`${displayName} details`}
+          aria-modal="true"
+          className="modal-card psl-card-modal psl-vault-card-modal psl-card-inspector"
+          onKeyDown={handleKeyDown}
+          ref={dialogRef}
+          role="dialog"
+          tabIndex={-1}
+        >
+          <button
+            aria-label="Close card details"
+            className="delete psl-card-modal-close psl-vault-card-modal-close"
+            onClick={onClose}
+            type="button"
+          />
+          {windowBlocked ? <WindowBlockedNote /> : null}
+          {body}
+        </section>
+      </div>
+      {confirmElements}
+    </>
   );
 }
 
@@ -510,34 +519,47 @@ interface ChangeFinishFormProps {
   onChange: (toFinish: CardFinish, quantity: number) => Promise<void>;
 }
 
-function ChangeFinishForm({ entry, isPending, onChange }: ChangeFinishFormProps) {
+function ChangeFinishForm({
+  cardName,
+  confirmAction,
+  entry,
+  isPending,
+  onChange
+}: ChangeFinishFormProps & { cardName: string; confirmAction: (request: ConfirmActionRequest) => void }) {
   const otherFinishes = entry.card.finishes.filter(
     (finish): finish is CardFinish =>
       (finish === "nonfoil" || finish === "foil" || finish === "etched") && finish !== entry.finish
   );
   const [quantity, setQuantity] = useState(1);
   const [toFinish, setToFinish] = useState(otherFinishes[0]);
-  const [outcome, setOutcome] = useState<{ role: "alert" | "status"; text: string } | null>(null);
 
   // Included basic lands are never stored (#333), so they have no copies to move.
   if (entry.includedBasicLand || !toFinish) {
     return null;
   }
 
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
+  // Asks first; a refused change keeps its reason in the confirm step (#361).
+  const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setOutcome(null);
-    try {
-      await onChange(toFinish, quantity);
-      setOutcome({ role: "status", text: `Moved ${quantity} ${quantity === 1 ? "copy" : "copies"} to ${toFinish}.` });
-      setQuantity(1);
-    } catch (caught) {
-      setOutcome({ role: "alert", text: finishChangeError(caught) });
-    }
+    const copies = `${quantity} ${quantity === 1 ? "copy" : "copies"}`;
+    confirmAction({
+      confirmLabel: "Change finish",
+      message: `Move ${copies} of ${cardName} from ${entry.finish} to ${toFinish}?`,
+      run: async () => {
+        try {
+          await onChange(toFinish, quantity);
+        } catch (caught) {
+          throw new Error(finishChangeError(caught));
+        }
+        setQuantity(1);
+      },
+      success: `Moved ${copies} to ${toFinish}.`,
+      title: "Change finish"
+    });
   };
 
   return (
-    <form aria-label="Change finish" className="psl-card-inspector-finish-change" onSubmit={(event) => void submit(event)}>
+    <form aria-label="Change finish" className="psl-card-inspector-finish-change" onSubmit={submit}>
       <h3 className="psl-card-inspector-usage-title">Change finish</h3>
       <div className="field is-grouped is-grouped-multiline">
         <label className="control">
@@ -578,11 +600,6 @@ function ChangeFinishForm({ entry, isPending, onChange }: ChangeFinishFormProps)
           </button>
         </div>
       </div>
-      {outcome ? (
-        <p className={`help ${outcome.role === "alert" ? "is-danger" : "is-success"}`} role={outcome.role}>
-          {outcome.text}
-        </p>
-      ) : null}
     </form>
   );
 }

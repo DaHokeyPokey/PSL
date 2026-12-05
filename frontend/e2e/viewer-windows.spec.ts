@@ -98,6 +98,8 @@ test("member opens viewers in their own windows", async ({ context, page }) => {
     const allowanceBefore = allowanceLoads();
     const poolBefore = poolLoads();
     await weeklyAdd.getByRole("button", { name: "Save Weekly Add" }).click();
+    // Save Weekly Add asks first (#361).
+    await weeklyAdd.getByRole("dialog", { name: "Save Weekly Add" }).getByRole("button", { name: "Save Weekly Add" }).click();
     await expect(weeklyAdd.getByText(/^Weekly Add saved: /)).toBeVisible();
     await expect.poll(allowanceLoads).toBeGreaterThan(allowanceBefore);
     await expect.poll(poolLoads).toBeGreaterThan(poolBefore);

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { confirmStep } from "../confirmStep";
 
 import { DeckLibraryPanel } from "../../src/features/vault/DeckLibraryPanel";
 import type { LibraryView } from "../../src/features/vault/LibraryPrimitives";
@@ -302,11 +303,12 @@ describe("Deck Library table view", () => {
 
     await user.click(within(tableRow(library, "Burn")).getByRole("button", { name: "Delete Burn" }));
     const deleteDialog = screen.getByRole("dialog", { name: "Delete Burn" });
-    expect(within(deleteDialog).getByText("Are you sure you want to delete this deck?")).toBeTruthy();
+    expect(within(deleteDialog).getByText("Delete Burn? This removes the full deck and its current draft cards. This can't be undone in the app.")).toBeTruthy();
     await user.click(within(deleteDialog).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog", { name: "Delete Burn" })).toBeNull();
 
     await user.click(within(tableRow(library, "Burn")).getByRole("button", { name: "Copy Burn" }));
+    await confirmStep(user, "Copy Deck");
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/profile/me/decks/deck-burn/copy",

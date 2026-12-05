@@ -1,7 +1,7 @@
 /// <reference types="node" />
 
 import type { ReactNode } from "react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryDataRouter } from "../../dataRouter";
 import { describe, expect, it } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
@@ -92,7 +92,7 @@ function recentMatch(overrides: Partial<ProfileRecentMatch>): ProfileRecentMatch
 }
 
 function renderWithRouter(element: ReactNode) {
-  return render(<MemoryRouter>{element}</MemoryRouter>);
+  return render(<MemoryDataRouter>{element}</MemoryDataRouter>);
 }
 
 function seasonMatch(overrides: Partial<ProfileSeasonMatch>): ProfileSeasonMatch {

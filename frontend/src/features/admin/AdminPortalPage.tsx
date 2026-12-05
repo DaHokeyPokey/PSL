@@ -31,16 +31,11 @@ import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { formatLogTime } from "../../app/formatTime";
 import { hasPermission } from "../../auth/permissions";
-import { ConfirmationDialog } from "../../components/ConfirmationDialog";
-import { ToastNotification } from "../../components/ToastNotification";
+import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
 import { AdminMembersSection } from "./AdminMembersSection";
 import { AdminSyncPanel } from "./AdminSyncPage";
 
 type AdminSectionId = "users" | "roles-permissions" | "scryfall-sync" | "health" | "audit";
-type PendingRoleAction =
-  | { kind: "delete-role"; role: AdminRole }
-  | { kind: "revoke-permission"; permissionKey: string; role: AdminRole }
-  | null;
 
 interface AdminSectionConfig {
   adminOnly?: boolean;
@@ -209,8 +204,7 @@ function RolesPermissionsSection() {
   const [isCreatingRole, setIsCreatingRole] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isMutating, setIsMutating] = useState(false);
-  const [pendingAction, setPendingAction] = useState<PendingRoleAction>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const { confirmAction, confirmElements } = useConfirmAction();
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -253,106 +247,118 @@ function RolesPermissionsSection() {
     [filteredPermissions]
   );
 
-  async function handleCreateRole(event: FormEvent<HTMLFormElement>) {
+  function handleCreateRole(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!createRoleForm.slug.trim() || !createRoleForm.displayName.trim()) {
       setError("Role slug and display name are required.");
       return;
     }
 
-    setIsCreatingRole(true);
     setError(null);
-    setNotice(null);
-    try {
-      const role = await createAdminRbacRole({
-        description: createRoleForm.description,
-        displayName: createRoleForm.displayName,
-        slug: createRoleForm.slug
-      });
-      setRoles((current) => [role, ...current.filter((item) => item.slug !== role.slug)]);
-      setSelectedRoleSlug(role.slug);
-      setCreateRoleForm(EMPTY_CREATE_ROLE_FORM);
-      setNotice(`Role ${role.displayName} created.`);
-    } catch (caught) {
-      setError(safeAdminPortalError(caught));
-    } finally {
-      setIsCreatingRole(false);
-    }
+    const form = createRoleForm;
+    confirmAction({
+      confirmLabel: "Create role",
+      message: `Create the role ${form.displayName.trim()} (${form.slug.trim()})?`,
+      run: async () => {
+        setIsCreatingRole(true);
+        try {
+          const role = await createAdminRbacRole({
+            description: form.description,
+            displayName: form.displayName,
+            slug: form.slug
+          });
+          setRoles((current) => [role, ...current.filter((item) => item.slug !== role.slug)]);
+          setSelectedRoleSlug(role.slug);
+          setCreateRoleForm(EMPTY_CREATE_ROLE_FORM);
+          return `Role ${role.displayName} created.`;
+        } catch (caught) {
+          throw new Error(safeAdminPortalError(caught));
+        } finally {
+          setIsCreatingRole(false);
+        }
+      },
+      title: "Create role"
+    });
   }
 
-  async function grantPermission(role: AdminRole, permissionKey: string) {
+  // Runs a confirmed role change; a failure stays in the confirm step with the safe error.
+  async function mutate(change: () => Promise<string>): Promise<string> {
     setIsMutating(true);
     setError(null);
-    setNotice(null);
     try {
-      await grantAdminRbacRolePermission(role.slug, permissionKey);
-      setRoles((current) =>
-        current.map((item) =>
-          item.slug === role.slug
-            ? { ...item, permissions: sortedUnique([...item.permissions, permissionKey]) }
-            : item
-        )
-      );
-      setNotice(`${permissionKey} granted to ${role.displayName}.`);
+      return await change();
     } catch (caught) {
-      setError(safeAdminPortalError(caught));
+      throw new Error(safeAdminPortalError(caught));
     } finally {
       setIsMutating(false);
     }
   }
 
-  async function confirmPendingAction() {
-    if (pendingAction === null) {
-      return;
-    }
-
-    setIsMutating(true);
+  function grantPermission(role: AdminRole, permissionKey: string) {
     setError(null);
-    setNotice(null);
-    try {
-      if (pendingAction.kind === "delete-role") {
-        await deleteAdminRbacRole(pendingAction.role.slug);
-        setRoles((current) => current.filter((role) => role.slug !== pendingAction.role.slug));
-        setSelectedRoleSlug((current) =>
-          current === pendingAction.role.slug
-            ? roles.find((role) => role.slug !== pendingAction.role.slug)?.slug ?? ""
-            : current
-        );
-        setNotice(`Role ${pendingAction.role.displayName} deleted.`);
-      } else {
-        await revokeAdminRbacRolePermission(
-          pendingAction.role.slug,
-          pendingAction.permissionKey
-        );
-        setRoles((current) =>
-          current.map((role) =>
-            role.slug === pendingAction.role.slug
-              ? {
-                  ...role,
-                  permissions: role.permissions.filter(
-                    (permissionKey) => permissionKey !== pendingAction.permissionKey
-                  )
-                }
-              : role
-          )
-        );
-        setNotice(`${pendingAction.permissionKey} removed from ${pendingAction.role.displayName}.`);
-      }
-      setPendingAction(null);
-    } catch (caught) {
-      setError(safeAdminPortalError(caught));
-    } finally {
-      setIsMutating(false);
-    }
+    confirmAction({
+      confirmLabel: "Grant permission",
+      message: `Grant ${permissionKey} to ${role.displayName}? Members with this role may immediately gain access tied to that permission.`,
+      run: () =>
+        mutate(async () => {
+          await grantAdminRbacRolePermission(role.slug, permissionKey);
+          setRoles((current) =>
+            current.map((item) =>
+              item.slug === role.slug
+                ? { ...item, permissions: sortedUnique([...item.permissions, permissionKey]) }
+                : item
+            )
+          );
+          return `${permissionKey} granted to ${role.displayName}.`;
+        }),
+      title: "Grant permission"
+    });
+  }
+
+  function revokePermission(role: AdminRole, permissionKey: string) {
+    setError(null);
+    confirmAction({
+      confirmLabel: "Remove permission",
+      danger: true,
+      message: `Remove ${permissionKey} from ${role.displayName}? Members with this role may immediately lose access tied to that permission.`,
+      run: () =>
+        mutate(async () => {
+          await revokeAdminRbacRolePermission(role.slug, permissionKey);
+          setRoles((current) =>
+            current.map((item) =>
+              item.slug === role.slug
+                ? { ...item, permissions: item.permissions.filter((key) => key !== permissionKey) }
+                : item
+            )
+          );
+          return `${permissionKey} removed from ${role.displayName}.`;
+        }),
+      title: "Remove role permission"
+    });
+  }
+
+  function deleteRole(role: AdminRole) {
+    setError(null);
+    confirmAction({
+      confirmLabel: "Delete role",
+      danger: true,
+      message: `Delete the custom role ${role.displayName}? This removes the role from future assignment and is recorded by the backend audit flow. ${CANNOT_UNDO}`,
+      run: () =>
+        mutate(async () => {
+          await deleteAdminRbacRole(role.slug);
+          setRoles((current) => current.filter((item) => item.slug !== role.slug));
+          setSelectedRoleSlug((current) =>
+            current === role.slug ? roles.find((item) => item.slug !== role.slug)?.slug ?? "" : current
+          );
+          return `Role ${role.displayName} deleted.`;
+        }),
+      title: `Delete ${role.displayName}`
+    });
   }
 
   return (
     <div className="psl-admin-section-stack">
-      {notice ? (
-        <ToastNotification onDismiss={() => setNotice(null)} tone="success">
-          {notice}
-        </ToastNotification>
-      ) : null}
+      {confirmElements}
 
       {error ? <div className="notification is-warning is-light">{error}</div> : null}
 
@@ -424,7 +430,7 @@ function RolesPermissionsSection() {
       ) : (
       <div className="psl-admin-rbac-workbench">
         <RoleList
-          onDelete={(role) => setPendingAction({ kind: "delete-role", role })}
+          onDelete={deleteRole}
           onSelect={setSelectedRoleSlug}
           roles={roles}
           selectedRoleSlug={selectedRole?.slug ?? ""}
@@ -434,24 +440,15 @@ function RolesPermissionsSection() {
           isMutating={isMutating}
           moduleFilter={moduleFilter}
           modules={modules}
-          onGrantPermission={(role, permissionKey) => void grantPermission(role, permissionKey)}
+          onGrantPermission={grantPermission}
           onModuleFilterChange={setModuleFilter}
           onPermissionQueryChange={setPermissionQuery}
-          onRevokePermission={(role, permissionKey) =>
-            setPendingAction({ kind: "revoke-permission", permissionKey, role })
-          }
+          onRevokePermission={revokePermission}
           permissionQuery={permissionQuery}
           role={selectedRole}
         />
       </div>
       )}
-
-      <RoleActionDialog
-        action={pendingAction}
-        isMutating={isMutating}
-        onCancel={() => setPendingAction(null)}
-        onConfirm={() => void confirmPendingAction()}
-      />
     </div>
   );
 }
@@ -864,61 +861,6 @@ function RoleFlagList({ role }: { role: AdminRole }) {
     <span className="psl-admin-role-flags">
       {flags.length > 0 ? flags.map((flag) => <small key={flag}>{flag}</small>) : <small>Custom</small>}
     </span>
-  );
-}
-
-function RoleActionDialog({
-  action,
-  isMutating,
-  onCancel,
-  onConfirm
-}: {
-  action: PendingRoleAction;
-  isMutating: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  if (action === null) {
-    return null;
-  }
-
-  const isDelete = action.kind === "delete-role";
-  const title = isDelete ? `Delete ${action.role.displayName}` : "Remove role permission";
-
-  return (
-    <ConfirmationDialog
-      actions={
-        <>
-          <button className="button" disabled={isMutating} onClick={onCancel} type="button">
-            Cancel
-          </button>
-          <button className="button is-danger" disabled={isMutating} onClick={onConfirm} type="button">
-            <Trash2 aria-hidden="true" size={16} />
-            <span>{isMutating ? "Working" : isDelete ? "Delete role" : "Remove permission"}</span>
-          </button>
-        </>
-      }
-      closeAriaLabel="Close Admin confirmation"
-      headingId="admin-rbac-confirmation-heading"
-      isOpen={action !== null}
-      isPending={isMutating}
-      onClose={onCancel}
-      title={title}
-    >
-      {isDelete ? (
-        <>
-          <p>Delete the custom role {action.role.displayName}?</p>
-          <p>This removes the role from future assignment and is recorded by the backend audit flow.</p>
-        </>
-      ) : (
-        <>
-          <p>
-            Remove {action.permissionKey} from {action.role.displayName}?
-          </p>
-          <p>Members with this role may immediately lose access tied to that permission.</p>
-        </>
-      )}
-    </ConfirmationDialog>
   );
 }
 

@@ -2,6 +2,7 @@ import { createRef, useState, type ComponentProps } from "react";
 import { describe, expect, it, onTestFinished, vi, type Mock } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { confirmStep } from "../confirmStep";
 import { MemoryRouter } from "react-router-dom";
 
 import { normalizeProfileDeckEnvelope } from "../../src/api/decks";
@@ -1579,6 +1580,9 @@ describe("Profile import wizard confirmation step", () => {
       onVaultImported
     });
 
+    // The confirm step's buttons match the shared confirm step (#361).
+    expect(namedButton(dialog, "Add to My Vault").className).toBe("button is-primary");
+    expect(namedButton(dialog, "Cancel").className).toBe("button");
     await user.click(namedButton(dialog, "Add to My Vault"));
     const pendingButton = namedButton(dialog, "Importing…");
     expect(pendingButton.disabled).toBe(true);
@@ -1599,7 +1603,11 @@ describe("Profile import wizard confirmation step", () => {
     resolveCommit(jsonResponse(profileVaultEnvelope()));
     const resultHeading = await within(dialog).findByRole("heading", { name: "Added to My Vault" });
     expect(document.activeElement).toBe(resultHeading);
-    expect(within(dialog).getByRole("status").textContent).toBe("Added 2 rows, 7 cards in total, to My Vault.");
+    // The result is a success message, as for every other change (#361).
+    expect(
+      (await screen.findByText("Added 2 rows, 7 cards in total, to My Vault.")).closest(".psl-toast-notification-success")
+    ).toBeTruthy();
+    expect(within(dialog).queryByRole("status")).toBeNull();
     expect(onVaultImported).toHaveBeenCalledTimes(1);
     expect(onVaultImported.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ items: [expect.anything()] }));
     expect(namedButton(dialog, "Close")).toBeTruthy();
@@ -1670,11 +1678,12 @@ describe("Profile import wizard confirmation step", () => {
     await user.clear(nameInput);
     await user.type(nameInput, "  Burn  ");
     await user.selectOptions(sizeSelect, "60");
+    expect(createButton.className).toBe("button is-primary");
     await user.click(createButton);
 
     const resultHeading = await within(dialog).findByRole("heading", { name: "Profile Deck created" });
     expect(document.activeElement).toBe(resultHeading);
-    expect(within(dialog).getByRole("status").textContent).toBe("Created Burn with 5 cards.");
+    expect((await screen.findByText("Created Burn with 5 cards.")).closest(".psl-toast-notification-success")).toBeTruthy();
     expect(fetchMock).toHaveBeenLastCalledWith(
       "/api/v1/imports/commit/profile-deck",
       expect.objectContaining({
@@ -1957,6 +1966,7 @@ describe("Profile import wizard on the Vault page", () => {
     await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
     await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD);
     await user.click(namedButton(vaultPanel, "Save Vault"));
+    await confirmStep(user, "Save Vault");
 
     await waitFor(() => expect(savedBodies).toHaveLength(1));
     const savedBody = savedBodies[0] as { items: unknown[]; vault_version: string };
@@ -1976,9 +1986,9 @@ describe("Profile import wizard on the Vault page", () => {
     const { dialog } = await importFromVaultPanel(user, "profile_vault", () => jsonResponse(profileVaultEnvelope()));
 
     expect(within(dialog).getByText("Your browser blocked the window, so it's shown here.")).toBeTruthy();
-    // The note is no status message: the import's result stays the dialog's only one.
+    // The note is no status message: the import's result stays the only one.
     await user.click(namedButton(dialog, "Add to My Vault"));
-    expect((await within(dialog).findByRole("status")).textContent).toBe("Added 1 row, 4 cards in total, to My Vault.");
+    expect((await screen.findByText("Added 1 row, 4 cards in total, to My Vault.")).closest('[role="status"]')).toBeTruthy();
   });
 
   it("opens Import in its own window, answers it about unsaved Vault changes, and takes what it imported", async () => {
@@ -2140,6 +2150,7 @@ describe("Profile import wizard on the Vault page", () => {
     await user.click(within(tile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
     dragSelectedTileToTarget(tile, vaultPanel);
     await user.click(namedButton(vaultPanel, "Save Vault"));
+    await confirmStep(user, "Save Vault");
     await waitFor(() => expect(namedButton(vaultPanel, "Save Vault").disabled).toBe(true));
 
     await act(async () => {
@@ -2152,6 +2163,7 @@ describe("Profile import wizard on the Vault page", () => {
     // The next save goes against the saved version, not the reload's older one.
     await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD);
     await user.click(namedButton(vaultPanel, "Save Vault"));
+    await confirmStep(user, "Save Vault");
     await waitFor(() => expect(sentVersions).toEqual(["vault-v1", "vault-v2"]));
   });
 

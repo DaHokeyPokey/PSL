@@ -22,6 +22,7 @@ import {
   WindowBlockedNote
 } from "../../app/viewerWindows";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
+import { ToastNotification } from "../../components/ToastNotification";
 import { ImportPreviewReview } from "./ImportPreviewReview";
 import {
   importCommitRows,
@@ -339,11 +340,6 @@ export function ImportWizardDialog(
         <h3 className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
           {result.destination === "profile_vault" ? "Added to My Vault" : "Profile Deck created"}
         </h3>
-        <p role="status">
-          {result.destination === "profile_vault"
-            ? `Added ${countOf(result.rows, "row")}, ${countOf(result.quantity, "card")} in total, to My Vault.`
-            : `Created ${result.deck.name} with ${countOf(result.deck.cardCount, "card")}.`}
-        </p>
       </div>
     );
   } else if (preview?.status === "worksheet_required") {
@@ -429,12 +425,13 @@ export function ImportWizardDialog(
         >
           Back
         </button>
-        <button className="button psl-vault-action-button" disabled={isPending} onClick={onClose} type="button">
+        {/* Cancel and the confirm button as in the shared confirm step (#361). */}
+        <button className="button" disabled={isPending} onClick={onClose} type="button">
           Cancel
         </button>
         {/* Its own key, so React never reuses the review's Continue button: the click that opened this step would submit it. */}
         <button
-          className="button psl-vault-action-button"
+          className="button is-primary"
           disabled={isPending || !canCommit}
           form="import-confirm-form"
           key="commit"
@@ -673,19 +670,29 @@ export function ImportWizardDialog(
   }
 
   return (
-    <ConfirmationDialog
-      actions={actions}
-      closeAriaLabel="Close import"
-      headingId="import-wizard-heading"
-      inWindow={props.inWindow}
-      isOpen
-      isPending={isPending}
-      onClose={onClose}
-      title="Import cards"
-    >
-      {props.windowBlocked ? <WindowBlockedNote /> : null}
-      {content}
-    </ConfirmationDialog>
+    <>
+      <ConfirmationDialog
+        actions={actions}
+        closeAriaLabel="Close import"
+        headingId="import-wizard-heading"
+        inWindow={props.inWindow}
+        isOpen
+        isPending={isPending}
+        onClose={onClose}
+        title="Import cards"
+      >
+        {props.windowBlocked ? <WindowBlockedNote /> : null}
+        {content}
+      </ConfirmationDialog>
+      {/* The result's success message, as for every other change (#361). */}
+      {result && props.weeklyAdd === undefined ? (
+        <ToastNotification tone="success">
+          {result.destination === "profile_vault"
+            ? `Added ${countOf(result.rows, "row")}, ${countOf(result.quantity, "card")} in total, to My Vault.`
+            : `Created ${result.deck.name} with ${countOf(result.deck.cardCount, "card")}.`}
+        </ToastNotification>
+      ) : null}
+    </>
   );
 }
 

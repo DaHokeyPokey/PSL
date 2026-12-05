@@ -8,9 +8,12 @@ test.describe("authentication", () => {
 
     await page.getByRole("button", { name: "Open user menu" }).click();
     await page.getByRole("menuitem", { name: "Logout" }).click();
+    // Signing out confirms first and says so on the sign-in page (#361).
+    await page.getByRole("dialog", { name: "Sign out" }).getByRole("button", { name: "Sign out" }).click();
 
     await expect(page).toHaveURL(/\/login$/);
     await expect(page.getByRole("form", { name: "Log in" })).toBeVisible();
+    await expect(page.getByText("Signed out.")).toBeVisible();
   });
 
   test("shows safe feedback for invalid credentials", async ({ page }) => {

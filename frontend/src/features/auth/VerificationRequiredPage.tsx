@@ -5,6 +5,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import { verifyEmailToken } from "../../api/auth";
 import { ApiClientError } from "../../api/client";
 import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionContext";
+import { useConfirmAction } from "../../components/useConfirmAction";
 
 interface VerificationLocationState {
   email?: string;
@@ -16,13 +17,13 @@ export function VerificationRequiredPage() {
   const navigate = useNavigate();
   const session = useAuthSession();
   const { refreshSession } = useAuthSessionActions();
+  const { confirmAction, confirmElements } = useConfirmAction();
   const [token, setToken] = useState(
     () =>
       new URLSearchParams(location.hash.slice(1)).get("token")?.trim() ??
       searchParams.get("token")?.trim() ??
       "",
   );
-  const [message, setMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const state = location.state as VerificationLocationState | null;
@@ -39,34 +40,42 @@ export function VerificationRequiredPage() {
     navigate(`${location.pathname}${nextSearch ? `?${nextSearch}` : ""}`, { replace: true });
   }, [location.hash, location.pathname, navigate, searchParams]);
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setErrorMessage(null);
-    setMessage(null);
 
     if (!token.trim()) {
       setErrorMessage("Enter the verification token from your email.");
       return;
     }
 
-    setIsSubmitting(true);
-    try {
-      await verifyEmailToken(token);
-      const nextSession = await refreshSession();
-      if (nextSession.status === "authenticated") {
-        navigate("/home", { replace: true });
-        return;
-      }
-      setMessage("Email verified. You can log in now.");
-    } catch (error) {
-      setErrorMessage(error instanceof ApiClientError ? error.userMessage : safeFormError());
-    } finally {
-      setIsSubmitting(false);
-    }
+    // Verifying confirms first and says so in a toast, on Home when it signs the player in (#361).
+    confirmAction({
+      confirmLabel: "Verify email",
+      message: "Verify your email with this token?",
+      run: async () => {
+        setIsSubmitting(true);
+        try {
+          await verifyEmailToken(token);
+          const nextSession = await refreshSession();
+          if (nextSession.status === "authenticated") {
+            navigate("/home", { replace: true, state: { successMessage: "Email verified." } });
+            return null;
+          }
+          return "Email verified. You can log in now.";
+        } catch (error) {
+          throw new Error(error instanceof ApiClientError ? error.userMessage : safeFormError());
+        } finally {
+          setIsSubmitting(false);
+        }
+      },
+      title: "Verify email"
+    });
   }
 
   return (
     <section className="section psl-page-section psl-auth-page">
+      {confirmElements}
       <div className="content">
         <p className="is-size-7 has-text-weight-semibold psl-eyebrow">Email verification</p>
         <h1>Verification required</h1>
@@ -95,7 +104,6 @@ export function VerificationRequiredPage() {
           <p className="help">Use the token from your local email preview or email link.</p>
         </div>
 
-        {message ? <p className="help is-success">{message}</p> : null}
         {errorMessage ? <p className="help is-danger">{errorMessage}</p> : null}
 
         <div className="field is-grouped is-align-items-center psl-form-actions">

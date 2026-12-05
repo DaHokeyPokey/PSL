@@ -41,7 +41,7 @@ import { formatMatchTime } from "../../app/formatTime";
 import { openViewerWindow } from "../../app/viewerWindows";
 import { playerName } from "../../app/playerName";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
-import { ToastNotification } from "../../components/ToastNotification";
+import { CANNOT_UNDO, useConfirmAction, type ConfirmActionRequest } from "../../components/useConfirmAction";
 import { hasPermission } from "../../auth/permissions";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { SubmittedDeckModal } from "./SubmittedDeckModal";
@@ -60,7 +60,20 @@ interface MatchResultPanelProps {
   currentUserId: string | null;
   isResultEntryLocked?: boolean;
   match: ScheduleMatch;
+  // Whether a result form here holds unsaved edits, for the page's one leave warning (#361).
+  onUnsavedChange?: (hasUnsavedChanges: boolean) => void;
   season: SeasonDetail;
+}
+
+// A result form reports whether it holds unsaved edits; the panel tracks them by form.
+type ReportDirty = (form: string, isDirty: boolean) => void;
+
+function useReportDirty(reportDirty: ReportDirty, form: string, isDirty: boolean) {
+  useEffect(() => {
+    reportDirty(form, isDirty);
+    // A form that closes holds nothing unsaved.
+    return () => reportDirty(form, false);
+  }, [form, isDirty, reportDirty]);
 }
 
 export function MatchResultPanel({
@@ -68,12 +81,33 @@ export function MatchResultPanel({
   currentUserId,
   isResultEntryLocked = false,
   match,
+  onUnsavedChange,
   season
 }: MatchResultPanelProps) {
+  const [dirtyForms, setDirtyForms] = useState<ReadonlySet<string>>(new Set());
+  const reportDirty = useCallback((form: string, isDirty: boolean) => {
+    setDirtyForms((current) => {
+      if (current.has(form) === isDirty) {
+        return current;
+      }
+      const next = new Set(current);
+      if (isDirty) {
+        next.add(form);
+      } else {
+        next.delete(form);
+      }
+      return next;
+    });
+  }, []);
+  const hasUnsavedChanges = dirtyForms.size > 0;
+  useEffect(() => {
+    onUnsavedChange?.(hasUnsavedChanges);
+    return () => onUnsavedChange?.(false);
+  }, [hasUnsavedChanges, onUnsavedChange]);
   const session = useAuthSession();
   const [result, setResult] = useState<MatchResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+  const { confirmAction, confirmElements } = useConfirmAction();
   const [isLoading, setIsLoading] = useState(!match.isBye);
   const [isMutating, setIsMutating] = useState(false);
   const [seasonDecks, setSeasonDecks] = useState<SeasonDeckSummary[]>([]);
@@ -140,28 +174,64 @@ export function MatchResultPanel({
 
   const canManageResults = allowManagerControls && canManageSeasonResults(session, season);
 
-  async function mutateResult(action: () => Promise<MatchResult>, message: string) {
-    setError(null);
-    setSuccess(null);
-    setIsMutating(true);
-    try {
-      setResult(await action());
-      setSuccess(message);
-    } catch (caught) {
-      const reloadMessage = caught instanceof ApiClientError ? RELOAD_MESSAGES[caught.code ?? ""] : undefined;
-      if (reloadMessage === undefined) {
-        setError(safeSeasonError(caught, "We could not update this result."));
-        return;
-      }
-      setError(reloadMessage);
-      try {
-        setResult(await loadOptionalMatchResult(season.id, match.id));
-      } catch (reloadError) {
-        setError(safeSeasonError(reloadError, "We could not load this match result."));
-      }
-    } finally {
-      setIsMutating(false);
-    }
+  // Every result action confirms first and says when it worked (#361); a refused one keeps the step open
+  // with the reason, and a stale one closes it and reloads as before. A stale one whose reload fails
+  // keeps the step open with both reasons, and the form keeps its edits for a retry.
+  // onSaved runs only once the confirmed change succeeded, so a form can stay open with its edits until then.
+  function mutateResult(
+    step: Omit<ConfirmActionRequest, "run" | "success">,
+    action: () => Promise<MatchResult>,
+    message: string,
+    onSaved?: () => void
+  ) {
+    confirmAction({
+      ...step,
+      run: async () => {
+        setError(null);
+        setIsMutating(true);
+        try {
+          setResult(await action());
+          onSaved?.();
+        } catch (caught) {
+          const reloadMessage = caught instanceof ApiClientError ? RELOAD_MESSAGES[caught.code ?? ""] : undefined;
+          if (reloadMessage === undefined) {
+            throw new Error(safeSeasonError(caught, "We could not update this result."));
+          }
+          let reloaded: MatchResult | null;
+          try {
+            reloaded = await loadOptionalMatchResult(season.id, match.id);
+          } catch (reloadError) {
+            throw new Error(`${reloadMessage} ${safeSeasonError(reloadError, "We could not load this match result.")}`);
+          }
+          setError(reloadMessage);
+          setResult(reloaded);
+          return null;
+        } finally {
+          setIsMutating(false);
+        }
+      },
+      success: message
+    });
+  }
+
+  function wonLine(winnerUserId: string | undefined, playerOneGameWins = 0, playerTwoGameWins = 0): string {
+    const score = `${Math.max(playerOneGameWins, playerTwoGameWins)}-${Math.min(playerOneGameWins, playerTwoGameWins)}`;
+    return `${winnerUserId ? playerNameById(match, winnerUserId) : "Nobody"} won ${score}`;
+  }
+
+  function resolveStep(payload: ResolveMatchResultPayload) {
+    const submission = result?.submissions.find((candidate) => candidate.id === payload.submissionId);
+    return submission
+      ? {
+          confirmLabel: "Resolve result",
+          message: `Resolve this match with ${submissionOwnerName(match, submission)}'s submission?`,
+          title: "Resolve result"
+        }
+      : {
+          confirmLabel: "Save corrected result",
+          message: `Save the corrected result: ${wonLine(payload.winnerUserId, payload.playerOneGameWins, payload.playerTwoGameWins)}?`,
+          title: "Save corrected result"
+        };
   }
 
   // Deck used sits above the result and lists the decks from this same result, so it is loaded once (#490).
@@ -197,11 +267,7 @@ export function MatchResultPanel({
           <ResultStatusTag result={result} />
         </div>
 
-        {success ? (
-          <ToastNotification onDismiss={() => setSuccess(null)} tone="success">
-            {success}
-          </ToastNotification>
-        ) : null}
+        {confirmElements}
         {error ? <div className="notification is-warning is-light">{error}</div> : null}
 
         {!isLoading ? (
@@ -212,41 +278,103 @@ export function MatchResultPanel({
             isResultEntryLocked={isResultEntryLocked}
             match={match}
             onCancel={() =>
-              mutateResult(() => cancelMatch(season.id, match.id), "Match cancelled.")
+              mutateResult(
+                {
+                  confirmLabel: "Cancel match",
+                  danger: true,
+                  message: `Cancel this match with no points awarded? ${CANNOT_UNDO}`,
+                  title: "Cancel match"
+                },
+                () => cancelMatch(season.id, match.id),
+                "Match cancelled."
+              )
             }
             onForfeit={(winnerUserId) =>
               mutateResult(
+                {
+                  confirmLabel: "Record forfeit",
+                  danger: true,
+                  message: `Record a forfeit win for ${playerNameById(match, winnerUserId)}? ${CANNOT_UNDO}`,
+                  title: "Record forfeit"
+                },
                 () => forfeitMatch(season.id, match.id, { winnerUserId }),
                 "Forfeit recorded."
               )
             }
             onReset={() =>
-              mutateResult(() => resetMatchResult(season.id, match.id), "Result reset.")
-            }
-            onResolve={(payload) =>
               mutateResult(
+                {
+                  confirmLabel: "Reset result",
+                  danger: true,
+                  message: `Reset this match's result and clear its entries? ${CANNOT_UNDO}`,
+                  title: "Reset result"
+                },
+                () => resetMatchResult(season.id, match.id),
+                "Result reset."
+              )
+            }
+            onResolve={(payload, onSaved) =>
+              mutateResult(
+                resolveStep(payload),
                 () => resolveMatchResult(season.id, match.id, payload),
-                "Result resolved."
+                "Result resolved.",
+                onSaved
               )
             }
             onSubmit={(payload) =>
               mutateResult(
+                {
+                  confirmLabel: "Submit result",
+                  message: `Submit this result: ${wonLine(payload.winnerUserId, payload.playerOneGameWins, payload.playerTwoGameWins)}?`,
+                  title: "Submit result"
+                },
                 () => submitMatchResult(season.id, match.id, payload),
                 "Result submitted."
               )
             }
-            onEdit={(payload) =>
-              mutateResult(() => editMatchResult(season.id, match.id, payload), "Result updated.")
+            onEdit={(payload, onSaved) =>
+              mutateResult(
+                {
+                  confirmLabel: "Save changes",
+                  message: `Save your changed result: ${wonLine(payload.winnerUserId, payload.playerOneGameWins, payload.playerTwoGameWins)}?`,
+                  title: "Save changes"
+                },
+                () => editMatchResult(season.id, match.id, payload),
+                "Result updated.",
+                onSaved
+              )
             }
             onWithdraw={() =>
-              mutateResult(() => withdrawMatchResult(season.id, match.id), "Result withdrawn.")
+              mutateResult(
+                {
+                  confirmLabel: "Withdraw result",
+                  danger: true,
+                  message: "Withdraw your result? You can enter it again.",
+                  title: "Withdraw result"
+                },
+                () => withdrawMatchResult(season.id, match.id),
+                "Result withdrawn."
+              )
             }
             onConfirm={(payload) =>
-              mutateResult(() => confirmMatchResult(season.id, match.id, payload), "Result confirmed.")
+              mutateResult(
+                { confirmLabel: "Confirm result", message: "Confirm this result? It becomes final.", title: "Confirm result" },
+                () => confirmMatchResult(season.id, match.id, payload),
+                "Result confirmed."
+              )
             }
             onDispute={(payload) =>
-              mutateResult(() => disputeMatchResult(season.id, match.id, payload), "Dispute submitted.")
+              mutateResult(
+                {
+                  confirmLabel: "Submit dispute",
+                  message: "Dispute this result? A commissioner resolves it.",
+                  title: "Submit dispute"
+                },
+                () => disputeMatchResult(season.id, match.id, payload),
+                "Dispute submitted."
+              )
             }
+            reportDirty={reportDirty}
             result={result}
             seasonDecks={seasonDecks}
             showManagerControls={canManageResults}
@@ -456,6 +584,7 @@ function ResultBody({
   onResolve,
   onSubmit,
   onWithdraw,
+  reportDirty,
   result,
   seasonDecks,
   showManagerControls
@@ -468,12 +597,13 @@ function ResultBody({
   onCancel: () => void;
   onConfirm: (payload: AnswerMatchResultPayload) => void;
   onDispute: (payload: DisputeMatchResultPayload) => void;
-  onEdit: (payload: ResultScorePayload) => void;
+  onEdit: (payload: ResultScorePayload, onSaved: () => void) => void;
   onForfeit: (winnerUserId: string) => void;
   onReset: () => void;
-  onResolve: (payload: ResolveMatchResultPayload) => void;
+  onResolve: (payload: ResolveMatchResultPayload, onSaved?: () => void) => void;
   onSubmit: (payload: ResultScorePayload) => void;
   onWithdraw: () => void;
+  reportDirty: ReportDirty;
   result: MatchResult | null;
   seasonDecks: SeasonDeckSummary[];
   showManagerControls: boolean;
@@ -498,6 +628,7 @@ function ResultBody({
             match={match}
             onEdit={onEdit}
             onWithdraw={onWithdraw}
+            reportDirty={reportDirty}
             seasonDecks={seasonDecks}
           />
         ) : (
@@ -509,6 +640,7 @@ function ResultBody({
             match={match}
             onConfirm={onConfirm}
             onDispute={onDispute}
+            reportDirty={reportDirty}
             seasonDecks={seasonDecks}
           />
         )
@@ -524,6 +656,7 @@ function ResultBody({
           isSaving={isMutating}
           match={match}
           onSubmit={onSubmit}
+          reportDirty={reportDirty}
           seasonDecks={seasonDecks}
         />
       ) : null}
@@ -538,6 +671,7 @@ function ResultBody({
           onForfeit={onForfeit}
           onReset={onReset}
           onResolve={onResolve}
+          reportDirty={reportDirty}
           result={result}
         />
       ) : null}
@@ -651,6 +785,7 @@ function OwnEntry({
   match,
   onEdit,
   onWithdraw,
+  reportDirty,
   seasonDecks
 }: {
   autoConfirmAt: string | null;
@@ -658,8 +793,9 @@ function OwnEntry({
   entry: ResultSubmission;
   isSaving: boolean;
   match: ScheduleMatch;
-  onEdit: (payload: ResultScorePayload) => void;
+  onEdit: (payload: ResultScorePayload, onSaved: () => void) => void;
   onWithdraw: () => void;
+  reportDirty: ReportDirty;
   seasonDecks: SeasonDeckSummary[];
 }) {
   const [isEditing, setIsEditing] = useState(false);
@@ -668,15 +804,14 @@ function OwnEntry({
     return (
       <>
         {deckWarning}
+        {/* The editor and its edits stay through the confirm step's Cancel or an error; a saved edit closes it. */}
         <ResultSubmissionForm
           entry={entry}
           isSaving={isSaving}
           match={match}
           onCancel={() => setIsEditing(false)}
-          onSubmit={(payload) => {
-            setIsEditing(false);
-            onEdit(payload);
-          }}
+          onSubmit={(payload) => onEdit(payload, () => setIsEditing(false))}
+          reportDirty={reportDirty}
           seasonDecks={seasonDecks}
         />
       </>
@@ -708,6 +843,7 @@ function EntryAnswer({
   match,
   onConfirm,
   onDispute,
+  reportDirty,
   seasonDecks
 }: {
   autoConfirmAt: string | null;
@@ -717,11 +853,14 @@ function EntryAnswer({
   match: ScheduleMatch;
   onConfirm: (payload: AnswerMatchResultPayload) => void;
   onDispute: (payload: DisputeMatchResultPayload) => void;
+  reportDirty: ReportDirty;
   seasonDecks: SeasonDeckSummary[];
 }) {
   const [seasonDeckId, setSeasonDeckId] = useState("");
   const [isDisputing, setIsDisputing] = useState(false);
   const [note, setNote] = useState("");
+  // A chosen deck, or a dispute note while disputing, is an unsaved answer.
+  useReportDirty(reportDirty, "answer", seasonDeckId !== "" || (isDisputing && note.trim() !== ""));
   // The answer names the entry as this player saw it, so an edit or withdrawal since is refused.
   const answer = { entryVersion: entry.updatedAt, seasonDeckId: seasonDeckId || null };
 
@@ -815,6 +954,7 @@ function ResultSubmissionForm({
   match,
   onCancel,
   onSubmit,
+  reportDirty,
   seasonDecks
 }: {
   // Editing fills the form in with the entry.
@@ -823,13 +963,23 @@ function ResultSubmissionForm({
   match: ScheduleMatch;
   onCancel?: () => void;
   onSubmit: (payload: ResultScorePayload) => void;
+  reportDirty: ReportDirty;
   seasonDecks: SeasonDeckSummary[];
 }) {
   const defaultWinner = entry?.winnerUserId ?? match.playerOne?.id ?? "";
+  const defaultScore: ScoreChoice = entry ? entryScoreChoice(entry) : "2-0";
   const [winnerUserId, setWinnerUserId] = useState(defaultWinner);
-  const [score, setScore] = useState<ScoreChoice>(entry ? entryScoreChoice(entry) : "2-0");
+  const [score, setScore] = useState<ScoreChoice>(defaultScore);
   const [note, setNote] = useState(entry?.note ?? "");
   const [seasonDeckId, setSeasonDeckId] = useState(entry?.seasonDeckId ?? "");
+  useReportDirty(
+    reportDirty,
+    "entry",
+    winnerUserId !== defaultWinner ||
+      score !== defaultScore ||
+      note !== (entry?.note ?? "") ||
+      seasonDeckId !== (entry?.seasonDeckId ?? "")
+  );
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -917,6 +1067,7 @@ function ManagerResultControls({
   onForfeit,
   onReset,
   onResolve,
+  reportDirty,
   result
 }: {
   isSaving: boolean;
@@ -924,11 +1075,14 @@ function ManagerResultControls({
   onCancel: () => void;
   onForfeit: (winnerUserId: string) => void;
   onReset: () => void;
-  onResolve: (payload: ResolveMatchResultPayload) => void;
+  onResolve: (payload: ResolveMatchResultPayload, onSaved?: () => void) => void;
+  reportDirty: ReportDirty;
   result: MatchResult | null;
 }) {
-  const [correctionWinnerUserId, setCorrectionWinnerUserId] = useState(match.playerOne?.id ?? "");
+  const defaultCorrectionWinner = match.playerOne?.id ?? "";
+  const [correctionWinnerUserId, setCorrectionWinnerUserId] = useState(defaultCorrectionWinner);
   const [correctionScore, setCorrectionScore] = useState<ScoreChoice>("2-0");
+  useReportDirty(reportDirty, "correction", correctionWinnerUserId !== defaultCorrectionWinner || correctionScore !== "2-0");
   const [forfeitWinnerUserId, setForfeitWinnerUserId] = useState(match.playerOne?.id ?? "");
 
   const correctionScoreValues = scoreForWinner(match, correctionWinnerUserId, correctionScore);
@@ -960,11 +1114,18 @@ function ManagerResultControls({
           if (!correctionScoreValues) {
             return;
           }
-          onResolve({
-            playerOneGameWins: correctionScoreValues.playerOneGameWins,
-            playerTwoGameWins: correctionScoreValues.playerTwoGameWins,
-            winnerUserId: correctionWinnerUserId
-          });
+          // A saved correction leaves the form as it started, so nothing is left unsaved.
+          onResolve(
+            {
+              playerOneGameWins: correctionScoreValues.playerOneGameWins,
+              playerTwoGameWins: correctionScoreValues.playerTwoGameWins,
+              winnerUserId: correctionWinnerUserId
+            },
+            () => {
+              setCorrectionWinnerUserId(defaultCorrectionWinner);
+              setCorrectionScore("2-0");
+            }
+          );
         }}
       >
         <div className="field">

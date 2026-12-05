@@ -5,6 +5,7 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { acceptSeasonInvite, declineSeasonInvite } from "../../api/seasons";
 import { useAuthSessionActions } from "../../app/AuthSessionContext";
 import { ToastNotification } from "../../components/ToastNotification";
+import { useConfirmAction } from "../../components/useConfirmAction";
 import { safeSeasonError } from "./seasonErrors";
 
 type InviteActionState = "accepted" | "declined" | "idle";
@@ -25,6 +26,7 @@ export function SeasonInvitePage() {
   const [actionState, setActionState] = useState<InviteActionState>("idle");
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const { confirmAction, confirmElements } = useConfirmAction();
 
   useEffect(() => {
     if (!location.hash && !searchParams.has("token")) {
@@ -37,31 +39,49 @@ export function SeasonInvitePage() {
     navigate(`${location.pathname}${nextSearch ? `?${nextSearch}` : ""}`, { replace: true });
   }, [location.hash, location.pathname, navigate, searchParams]);
 
-  async function handleAccept() {
+  // Accept and Decline confirm first; a refused answer keeps the step open with the reason (#361).
+  function handleAccept() {
     setError(null);
-    setIsSubmitting(true);
-    try {
-      await acceptSeasonInvite(token);
-      setActionState("accepted");
-      refreshMenuProfile();
-    } catch (caught) {
-      setError(safeSeasonError(caught, "We could not accept this invite."));
-    } finally {
-      setIsSubmitting(false);
-    }
+    confirmAction({
+      confirmLabel: "Accept invite",
+      message: "Accept this season invite?",
+      run: async () => {
+        setIsSubmitting(true);
+        try {
+          await acceptSeasonInvite(token);
+          setActionState("accepted");
+          refreshMenuProfile();
+        } catch (caught) {
+          throw new Error(safeSeasonError(caught, "We could not accept this invite."));
+        } finally {
+          setIsSubmitting(false);
+        }
+      },
+      success: "Invite accepted.",
+      title: "Accept invite"
+    });
   }
 
-  async function handleDecline() {
+  function handleDecline() {
     setError(null);
-    setIsSubmitting(true);
-    try {
-      await declineSeasonInvite(token);
-      setActionState("declined");
-    } catch (caught) {
-      setError(safeSeasonError(caught, "We could not decline this invite."));
-    } finally {
-      setIsSubmitting(false);
-    }
+    confirmAction({
+      confirmLabel: "Decline invite",
+      danger: true,
+      message: "Decline this season invite?",
+      run: async () => {
+        setIsSubmitting(true);
+        try {
+          await declineSeasonInvite(token);
+          setActionState("declined");
+        } catch (caught) {
+          throw new Error(safeSeasonError(caught, "We could not decline this invite."));
+        } finally {
+          setIsSubmitting(false);
+        }
+      },
+      success: "Invite declined.",
+      title: "Decline invite"
+    });
   }
 
   return (
@@ -77,16 +97,7 @@ export function SeasonInvitePage() {
           {error}
         </ToastNotification>
       ) : null}
-      {actionState === "accepted" ? (
-        <ToastNotification tone="success">
-          Invite accepted.
-        </ToastNotification>
-      ) : null}
-      {actionState === "declined" ? (
-        <ToastNotification tone="info">
-          Invite declined.
-        </ToastNotification>
-      ) : null}
+      {confirmElements}
 
       <div className="box psl-tool-panel">
         {token ? (

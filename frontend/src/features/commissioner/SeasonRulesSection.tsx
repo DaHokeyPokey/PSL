@@ -22,6 +22,8 @@ import {
   WindowBlockedNote
 } from "../../app/viewerWindows";
 import { ToastNotification } from "../../components/ToastNotification";
+import { useConfirmAction } from "../../components/useConfirmAction";
+import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { SeasonRulesMarkdown } from "../seasons/SeasonRulesMarkdown";
 import { SeasonRulesEditor } from "./SeasonRulesEditor";
@@ -48,6 +50,8 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
   const historyRequestRef = useRef(0);
   const isArchived = season?.status === "archived";
   const isUnchanged = rulesText === (savedRules?.rulesText ?? "");
+  const { confirmAction, confirmElements, showSuccess } = useConfirmAction();
+  const leaveWarning = useUnsavedChangesWarning(savedRules !== null && !isArchived && !isUnchanged, "the season rules");
 
   useEffect(() => {
     let isMounted = true;
@@ -71,7 +75,17 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
     };
   }, [seasonId]);
 
-  async function handleSave() {
+  // Saving confirms first; an error stays in the confirm step (#361).
+  function handleSave() {
+    confirmAction({
+      confirmLabel: "Save rules",
+      message: `Save the rules for ${season?.name ?? "this season"}?`,
+      run: saveRules,
+      title: "Save season rules"
+    });
+  }
+
+  async function saveRules() {
     setIsSaving(true);
     setError(null);
     setSuccess(null);
@@ -79,12 +93,16 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
       setSavedRules(await saveSeasonRules(seasonId, rulesText));
       setSuccess("Rules saved.");
     } catch (caught) {
-      setError(safeSeasonError(caught, "We could not save the rules."));
-      return;
+      throw new Error(safeSeasonError(caught, "We could not save the rules."));
     } finally {
       setIsSaving(false);
     }
-    // Separate from the save: a failed refresh doesn't mean the rules weren't saved.
+    // Separate from the save, and not awaited so the dialog closes: a failed refresh doesn't mean the rules weren't saved.
+    void refreshVersions();
+    return null;
+  }
+
+  async function refreshVersions() {
     historyRequestRef.current += 1;
     const historyRequest = historyRequestRef.current;
     try {
@@ -100,10 +118,12 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
     }
   }
 
-  // A version's own Restore, from its window: only for this page and this season.
+  // A version's own Restore, from its window: only for this page and this season. The window asked first and closes,
+  // so this page says it worked (#361).
   useAnnouncements((message) => {
     if (message.type === "rules-version-restore" && message.pageId === PAGE_ID && message.seasonId === seasonId) {
       setRulesText(message.rulesText);
+      showSuccess(RULES_VERSION_RESTORED);
     }
   });
 
@@ -128,10 +148,22 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
     }
   }
 
+  // Restore replaces the editor's text, so it asks first, as a discard when the editor has unsaved changes (#361).
   function restoreViewedVersion() {
     if (viewedVersion) {
-      setRulesText(viewedVersion.rulesText);
-      setViewedVersion(null);
+      confirmAction({
+        confirmLabel: "Restore",
+        danger: !isUnchanged,
+        message: `Replace the current rules text with the version from ${formatLogTime(
+          viewedVersion.version.createdAt
+        )}? Save rules to keep it.`,
+        run: () => {
+          setRulesText(viewedVersion.rulesText);
+          setViewedVersion(null);
+        },
+        success: RULES_VERSION_RESTORED,
+        title: "Restore rules version"
+      });
     }
   }
 
@@ -167,7 +199,7 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
               <button
                 className="button psl-vault-action-button"
                 disabled={isSaving || isUnchanged}
-                onClick={() => void handleSave()}
+                onClick={handleSave}
                 type="button"
               >
                 <Save aria-hidden="true" size={16} />
@@ -243,9 +275,15 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
           </div>
         </div>
       ) : null}
+      {/* After the version pop-up, so the Restore step opens over it. */}
+      {confirmElements}
+      {/* Last, so Back or a link opens it over the version pop-up or a confirm step (#361). */}
+      {leaveWarning}
     </div>
   );
 }
+
+const RULES_VERSION_RESTORED = "Rules version restored. Save rules to keep this.";
 
 function RulesVersionText({ rulesText }: { rulesText: string }) {
   return (
@@ -264,7 +302,7 @@ export function SeasonRulesVersionWindow() {
     null
   );
   const [error, setError] = useState<string | null>(null);
-  const [restoreError, setRestoreError] = useState<string | null>(null);
+  const { confirmAction, confirmElements } = useConfirmAction();
 
   useEffect(() => {
     if (!seasonId || !versionId) {
@@ -292,13 +330,21 @@ export function SeasonRulesVersionWindow() {
     };
   }, [seasonId, versionId]);
 
+  // Asks first; the page that opened the window says it worked, and an unreachable one keeps the step open (#361).
   function restore() {
     if (viewed && openerId && seasonId) {
-      if (!announce({ pageId: openerId, rulesText: viewed.rulesText, seasonId, type: "rules-version-restore" })) {
-        setRestoreError(`${OPENER_UNREACHABLE} Restore this version from there.`);
-        return;
-      }
-      window.close();
+      confirmAction({
+        confirmLabel: "Restore",
+        message: "Replace the rules text in the editor that opened this window with this version? Save rules there to keep it.",
+        run: () => {
+          if (!announce({ pageId: openerId, rulesText: viewed.rulesText, seasonId, type: "rules-version-restore" })) {
+            throw new Error(`${OPENER_UNREACHABLE} Restore this version from there.`);
+          }
+          window.close();
+          return null;
+        },
+        title: "Restore rules version"
+      });
     }
   }
 
@@ -310,11 +356,6 @@ export function SeasonRulesVersionWindow() {
     >
       {viewed ? (
         <section className="box psl-playoff-rules-content">
-          {restoreError ? (
-            <p className="notification is-warning is-light" role="alert">
-              {restoreError}
-            </p>
-          ) : null}
           <RulesVersionText rulesText={viewed.rulesText} />
           <div className="buttons">
             {/* Restore fills the editor that opened this window, so it needs one. */}
@@ -329,6 +370,7 @@ export function SeasonRulesVersionWindow() {
           </div>
         </section>
       ) : null}
+      {confirmElements}
     </ViewerWindowFrame>
   );
 }

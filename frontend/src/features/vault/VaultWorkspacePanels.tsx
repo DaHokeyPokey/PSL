@@ -148,10 +148,10 @@ export interface VaultWorkspaceRendererModel {
   filteredDeckCardTotal: number;
   finishDeckCardDrag: (fallbackSelectionIds?: string[]) => void;
   finishSourceCardDrag: (fallbackModule?: SourceModule | null, fallbackSelectionIds?: string[]) => void;
-  handleCopyDeck: (deckToCopy: VaultDeck) => Promise<void>;
-  handleExportDeck: () => Promise<void>;
-  handleSaveDeck: () => Promise<void>;
-  handleSaveVault: () => Promise<void>;
+  handleCopyDeck: (deckToCopy: VaultDeck) => void;
+  handleExportDeck: () => void;
+  handleSaveDeck: () => void;
+  handleSaveVault: () => void;
   isCopyingDeck: boolean;
   isDeletingDeck: boolean;
   isExportingDeck: boolean;
@@ -429,7 +429,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                     className="button psl-vault-toolbar-button"
                     disabled={!vaultIsDirty || isSavingProfileVault}
                     onClick={() => {
-                      void handleSaveVault();
+                      handleSaveVault();
                     }}
                     type="button"
                   >
