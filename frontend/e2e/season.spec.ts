@@ -209,13 +209,14 @@ test.describe("season journeys", () => {
     await page.goto(seasonHref);
     const board = page.getByRole("region", { name: "Weekly Matches" });
     await board.getByRole("combobox", { name: "Weekly Matches week" }).selectOption(`round-${played.round_number}`);
-    const detailsLink = board.getByRole("link", {
-      name: `Match details for ${shownName(playerOne)} vs ${shownName(playerTwo)}`
-    });
-    const row = board.getByRole("article").filter({ has: detailsLink });
-    await expect(row).toContainText(shownName(playerOne));
-    await expect(row.getByText("2-1", { exact: true })).toBeVisible();
-    await detailsLink.click();
+    const detailsLinkName = `Match details for ${shownName(playerOne)} vs ${shownName(playerTwo)}`;
+    // A has: locator is looked up inside each article, so it must not start from the board.
+    const row = board.getByRole("article").filter({ has: page.getByRole("link", { name: detailsLinkName }) });
+    // The Result cell is the winner's name and a score pill: two spans in one <strong>, with no
+    // space between them in the text, so check each part rather than one joined string.
+    const resultCell = row.locator("strong", { hasText: "2-1" });
+    await expect(resultCell).toContainText(shownName(playerOne));
+    await board.getByRole("link", { name: detailsLinkName }).click();
     await expect(page).toHaveURL(new RegExp(`/matches/${played.id}$`));
 
     const deckNames = new Map(
