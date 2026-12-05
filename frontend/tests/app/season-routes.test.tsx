@@ -2093,6 +2093,58 @@ describe("season routes", () => {
     expect(within(leftPane).getByRole("region", { name: "Week One Tempo" })).toBeTruthy();
   });
 
+  it("expands a collapsed free pane when the menu opens a module in it", async () => {
+    const user = userEvent.setup();
+    globalThis.fetch = seasonWorkspaceFetch("active") as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/season-vault-deck-builder?open=decks");
+    const leftPane = await screen.findByRole("region", { name: "Left pane" });
+    await user.click(await within(leftPane).findByRole("button", { name: /^Week One Tempo.*cards/ }));
+    await within(leftPane).findByRole("region", { name: "Week One Tempo" });
+    const rightPane = screen.getByRole("region", { name: "Right pane" });
+    await user.click(within(rightPane).getByRole("button", { name: "Collapse right pane" }));
+    expect(rightPane.classList.contains("psl-vault-pane-collapsed")).toBe(true);
+
+    await chooseSeasonMenuEntry(user, "Season Pool");
+
+    expect(await within(rightPane).findByRole("region", { name: "Season Pool" })).toBeTruthy();
+    expect(rightPane.classList.contains("psl-vault-pane-collapsed")).toBe(false);
+    expect(
+      within(rightPane).getByRole("button", { name: "Collapse right pane" }).getAttribute("aria-expanded")
+    ).toBe("true");
+    expect(within(leftPane).getByRole("region", { name: "Week One Tempo" })).toBeTruthy();
+  });
+
+  it("expands a collapsed pane when a link asks for the module already open in it", async () => {
+    let goTo: (path: string) => void = () => undefined;
+    function NavigationHandle() {
+      const navigate = useNavigate();
+      goTo = (path) => void navigate(path);
+      return null;
+    }
+    const user = userEvent.setup();
+    globalThis.fetch = seasonWorkspaceFetch("active") as unknown as typeof fetch;
+    render(
+      <MemoryRouter initialEntries={["/seasons/season-1/season-vault-deck-builder?open=pool"]}>
+        <NavigationHandle />
+        <AppRoutes />
+      </MemoryRouter>
+    );
+    const leftPane = await screen.findByRole("region", { name: "Left pane" });
+    await within(leftPane).findByRole("region", { name: "Season Pool" });
+    await user.click(screen.getByRole("button", { name: "Open right Season Decks" }));
+    await screen.findByRole("region", { name: "Decks" });
+    await user.click(within(leftPane).getByRole("button", { name: "Collapse left pane" }));
+    expect(leftPane.classList.contains("psl-vault-pane-collapsed")).toBe(true);
+
+    // The menu hides an open module, so this stands in for history or another link to the same address.
+    act(() => goTo("/seasons/season-1/season-vault-deck-builder?open=pool"));
+
+    await waitFor(() => expect(leftPane.classList.contains("psl-vault-pane-collapsed")).toBe(false));
+    expect(within(leftPane).getByRole("region", { name: "Season Pool" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Decks" })).toBeTruthy();
+  });
+
   // The same fixture for season-2, with its own card or deck name, so one season's data can't pass for the other's.
   function forSeasonTwo(envelope: unknown, name: string, seasonTwoName: string): unknown {
     return JSON.parse(JSON.stringify(envelope).replaceAll("season-1", "season-2").replaceAll(name, seasonTwoName));

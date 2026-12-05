@@ -652,6 +652,10 @@ export function VaultDeckBuilderPage({
     if (!openPane) {
       openPaneModule(pane, openModule);
     }
+    // A collapsed pane hides its module on desktop, so expand it.
+    if (collapsedPane === pane) {
+      setCollapsedPane(null);
+    }
     // Small screens show only the active pane, so the module's pane becomes it.
     setMobilePane(pane);
   // Runs for each link that asks for a module, even the same one again, not on every pane change.
