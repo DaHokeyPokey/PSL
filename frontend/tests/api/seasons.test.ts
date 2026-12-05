@@ -7,10 +7,13 @@ import {
   archiveNotification,
   cancelSeasonInvite,
   cancelUpcomingSeason,
+  confirmMatchResult,
   declineSeasonInvite,
   declineSeasonInviteById,
   createSeason,
   deleteSeasonDraft,
+  disputeMatchResult,
+  editMatchResult,
   editPublishedMatch,
   finalizePlayoffBracket,
   finishCatchUp,
@@ -51,7 +54,8 @@ import {
   submitMatchResult,
   updateSeasonDraft,
   updateSeasonSettings,
-  validateDraftSchedule
+  validateDraftSchedule,
+  withdrawMatchResult
 } from "../../src/api/seasons";
 
 const originalFetch = globalThis.fetch;
@@ -230,10 +234,12 @@ function matchResultEnvelope(status = "pending"): unknown {
       player_one_game_wins: status === "cancelled" ? null : 2,
       player_two_game_wins: status === "cancelled" ? null : 1,
       attempt_number: 1,
+      auto_confirm_at: status === "pending" ? "2026-06-08T04:00:00Z" : null,
       submissions: [
         {
           id: "submission-1",
           user_id: "user-1",
+          kind: "entry",
           winner_user_id: "user-1",
           player_one_game_wins: 2,
           player_two_game_wins: 1,
@@ -283,7 +289,34 @@ function matchResultEnvelope(status = "pending"): unknown {
                   ]
                 }
               : null,
-          submitted_at: "2026-06-07T20:30:00Z"
+          submitted_at: "2026-06-07T20:30:00Z",
+          updated_at: "2026-06-07T20:30:00.123456Z"
+        }
+      ]
+    }
+  };
+}
+
+function disputedResultEnvelope(): unknown {
+  const entered = matchResultEnvelope("disputed") as { result: { submissions: unknown[] } };
+  return {
+    result: {
+      ...entered.result,
+      submissions: [
+        ...entered.result.submissions,
+        {
+          id: "submission-2",
+          user_id: "user-2",
+          kind: "dispute",
+          winner_user_id: null,
+          player_one_game_wins: null,
+          player_two_game_wins: null,
+          note: "He conceded game three.",
+          season_deck_id: null,
+          season_deck_name: null,
+          submitted_deck: null,
+          submitted_at: "2026-06-08T01:00:00Z",
+          updated_at: "2026-06-08T01:00:00Z"
         }
       ]
     }
@@ -1320,9 +1353,14 @@ describe("season API", () => {
       "/api/v1/seasons/season-1/matches/match-1/result",
       expect.objectContaining({ credentials: "include" })
     );
+    expect(loadedResult).toMatchObject({ autoConfirmAt: "2026-06-08T04:00:00Z" });
+    expect(loadedResult.submissions[0]).toMatchObject({
+      kind: "entry",
+      updatedAt: "2026-06-07T20:30:00.123456Z"
+    });
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
-      "/api/v1/seasons/season-1/matches/match-1/result-submissions",
+      "/api/v1/seasons/season-1/matches/match-1/result",
       expect.objectContaining({
         body: JSON.stringify({
           winner_user_id: "user-1",
@@ -1346,6 +1384,83 @@ describe("season API", () => {
       7,
       "/api/v1/seasons/season-1/standings",
       expect.objectContaining({ credentials: "include" })
+    );
+  });
+
+  it("edits or withdraws an entry, and confirms or disputes the version the player saw", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending")))
+      .mockResolvedValueOnce(jsonResponse({ result: { ...(matchResultEnvelope("pending") as { result: object }).result, submissions: [], auto_confirm_at: null } }))
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("confirmed")))
+      .mockResolvedValueOnce(jsonResponse(disputedResultEnvelope()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await editMatchResult("season-1", "match-1", {
+      winnerUserId: "user-1",
+      playerOneGameWins: 2,
+      playerTwoGameWins: 0,
+      note: "Fixed the score.",
+      seasonDeckId: null
+    });
+    const withdrawn = await withdrawMatchResult("season-1", "match-1");
+    await confirmMatchResult("season-1", "match-1", {
+      entryVersion: "2026-06-07T20:30:00.123456Z",
+      seasonDeckId: "deck-2"
+    });
+    const disputed = await disputeMatchResult("season-1", "match-1", {
+      entryVersion: "2026-06-07T20:30:00.123456Z",
+      seasonDeckId: null,
+      note: "He conceded game three."
+    });
+
+    expect(withdrawn).toMatchObject({ autoConfirmAt: null, submissions: [] });
+    // A dispute row carries the disputing player's note and no score.
+    expect(disputed.submissions[1]).toMatchObject({
+      kind: "dispute",
+      note: "He conceded game three.",
+      playerOneGameWins: null,
+      playerTwoGameWins: null,
+      winnerUserId: null
+    });
+    const path = "/api/v1/seasons/season-1/matches/match-1/result";
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      path,
+      expect.objectContaining({
+        body: JSON.stringify({
+          winner_user_id: "user-1",
+          player_one_game_wins: 2,
+          player_two_game_wins: 0,
+          note: "Fixed the score.",
+          season_deck_id: null
+        }),
+        method: "PATCH"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(2, path, expect.objectContaining({ method: "DELETE" }));
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      `${path}/confirm`,
+      expect.objectContaining({
+        body: JSON.stringify({
+          entry_version: "2026-06-07T20:30:00.123456Z",
+          season_deck_id: "deck-2"
+        }),
+        method: "POST"
+      })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
+      `${path}/dispute`,
+      expect.objectContaining({
+        body: JSON.stringify({
+          entry_version: "2026-06-07T20:30:00.123456Z",
+          season_deck_id: null,
+          note: "He conceded game three."
+        }),
+        method: "POST"
+      })
     );
   });
 

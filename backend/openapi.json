@@ -2463,6 +2463,19 @@
             "title": "Attempt Number",
             "type": "integer"
           },
+          "auto_confirm_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the unanswered entry confirms itself, for those who see it.",
+            "title": "Auto Confirm At"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -2526,6 +2539,7 @@
           "player_one_game_wins",
           "player_two_game_wins",
           "attempt_number",
+          "auto_confirm_at",
           "submissions"
         ],
         "title": "MatchResultResponse",
@@ -2748,6 +2762,7 @@
           "match_time_updated",
           "match_result",
           "match_result_reset",
+          "match_result_entered",
           "match_cancelled",
           "playoffs",
           "season_finalized",
@@ -3134,6 +3149,17 @@
               }
             ],
             "title": "Player Two User Id"
+          },
+          "result_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Status"
           },
           "round_number": {
             "title": "Round Number",
@@ -5306,6 +5332,74 @@
         "title": "ReorderSeasonDecksRequest",
         "type": "object"
       },
+      "ResultConfirmRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "entry_version": {
+            "description": "The entry's updated_at as the player saw it; a changed entry is refused.",
+            "format": "date-time",
+            "title": "Entry Version",
+            "type": "string"
+          },
+          "season_deck_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Season Deck Id"
+          }
+        },
+        "required": [
+          "entry_version"
+        ],
+        "title": "ResultConfirmRequest",
+        "type": "object"
+      },
+      "ResultDisputeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "entry_version": {
+            "description": "The entry's updated_at as the player saw it; a changed entry is refused.",
+            "format": "date-time",
+            "title": "Entry Version",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 5000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "season_deck_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Season Deck Id"
+          }
+        },
+        "required": [
+          "entry_version"
+        ],
+        "title": "ResultDisputeRequest",
+        "type": "object"
+      },
       "ResultForfeitRequest": {
         "properties": {
           "winner_user_id": {
@@ -5435,6 +5529,9 @@
             "title": "Id",
             "type": "string"
           },
+          "kind": {
+            "$ref": "#/components/schemas/SeasonResultSubmissionKind"
+          },
           "note": {
             "anyOf": [
               {
@@ -5447,12 +5544,26 @@
             "title": "Note"
           },
           "player_one_game_wins": {
-            "title": "Player One Game Wins",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Player One Game Wins"
           },
           "player_two_game_wins": {
-            "title": "Player Two Game Wins",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Player Two Game Wins"
           },
           "season_deck_id": {
             "anyOf": [
@@ -5475,6 +5586,7 @@
                 "type": "null"
               }
             ],
+            "description": "Null unless this viewer may see the deck, as for submitted_deck.",
             "title": "Season Deck Name"
           },
           "submitted_at": {
@@ -5492,20 +5604,34 @@
               }
             ]
           },
+          "updated_at": {
+            "description": "The entry's version, which Confirm and Dispute send back.",
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
           "user_id": {
             "format": "uuid",
             "title": "User Id",
             "type": "string"
           },
           "winner_user_id": {
-            "format": "uuid",
-            "title": "Winner User Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Winner User Id"
           }
         },
         "required": [
           "id",
           "user_id",
+          "kind",
           "winner_user_id",
           "player_one_game_wins",
           "player_two_game_wins",
@@ -5513,7 +5639,8 @@
           "season_deck_id",
           "season_deck_name",
           "submitted_deck",
-          "submitted_at"
+          "submitted_at",
+          "updated_at"
         ],
         "title": "ResultSubmissionResponse",
         "type": "object"
@@ -7854,6 +7981,15 @@
           "finalized"
         ],
         "title": "SeasonPlayoffBracketStatus",
+        "type": "string"
+      },
+      "SeasonResultSubmissionKind": {
+        "enum": [
+          "entry",
+          "confirm",
+          "dispute"
+        ],
+        "title": "SeasonResultSubmissionKind",
         "type": "string"
       },
       "SeasonRulesCopySourceResponse": {
@@ -22260,6 +22396,157 @@
       }
     },
     "/api/v1/seasons/{season_id}/matches/{match_id}/result": {
+      "delete": {
+        "operationId": "withdraw_match_result_api_v1_seasons__season_id__matches__match_id__result_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "season_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Season Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "match_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Match Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchResultEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          }
+        },
+        "summary": "Withdraw Match Result",
+        "tags": [
+          "seasons"
+        ]
+      },
       "get": {
         "operationId": "get_match_result_api_v1_seasons__season_id__matches__match_id__result_get",
         "parameters": [
@@ -22410,11 +22697,170 @@
         "tags": [
           "seasons"
         ]
-      }
-    },
-    "/api/v1/seasons/{season_id}/matches/{match_id}/result-submissions": {
+      },
+      "patch": {
+        "operationId": "edit_match_result_api_v1_seasons__season_id__matches__match_id__result_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "season_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Season Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "match_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Match Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResultSubmissionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchResultEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          }
+        },
+        "summary": "Edit Match Result",
+        "tags": [
+          "seasons"
+        ]
+      },
       "post": {
-        "operationId": "submit_match_result_api_v1_seasons__season_id__matches__match_id__result_submissions_post",
+        "operationId": "submit_match_result_api_v1_seasons__season_id__matches__match_id__result_post",
         "parameters": [
           {
             "in": "path",
@@ -22723,6 +23169,332 @@
           }
         },
         "summary": "Cancel Match",
+        "tags": [
+          "seasons"
+        ]
+      }
+    },
+    "/api/v1/seasons/{season_id}/matches/{match_id}/result/confirm": {
+      "post": {
+        "operationId": "confirm_match_result_api_v1_seasons__season_id__matches__match_id__result_confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "season_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Season Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "match_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Match Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResultConfirmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchResultEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          }
+        },
+        "summary": "Confirm Match Result",
+        "tags": [
+          "seasons"
+        ]
+      }
+    },
+    "/api/v1/seasons/{season_id}/matches/{match_id}/result/dispute": {
+      "post": {
+        "operationId": "dispute_match_result_api_v1_seasons__season_id__matches__match_id__result_dispute_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "season_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Season Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "match_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Match Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResultDisputeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchResultEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          }
+        },
+        "summary": "Dispute Match Result",
         "tags": [
           "seasons"
         ]

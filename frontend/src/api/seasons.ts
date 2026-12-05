@@ -44,6 +44,8 @@ export type SeasonMatchResultStatus =
   | "disputed"
   | "forfeit"
   | "pending";
+// One player enters a result; the other confirms or disputes it (#498).
+export type ResultSubmissionKind = ApiSchema<"SeasonResultSubmissionKind">;
 export type SeasonScheduleStatus = "draft" | "published" | "replaced";
 export type SeasonScheduleView = "draft" | "published";
 export type SeasonScheduleKind = "playoff" | "regular_season";
@@ -301,7 +303,7 @@ export interface SchedulePlayer {
 }
 
 export interface ScheduleResultSummary {
-  status: "tbd" | "dispute" | "confirmed" | string;
+  status: "tbd" | "entered" | "dispute" | "confirmed" | string;
   winnerUserId: string | null;
   playerOneGameWins: number | null;
   playerTwoGameWins: number | null;
@@ -358,14 +360,18 @@ export interface SubmittedDeck {
 export interface ResultSubmission {
   id: string;
   userId: string;
-  winnerUserId: string;
-  playerOneGameWins: number;
-  playerTwoGameWins: number;
+  kind: ResultSubmissionKind;
+  // An entry or a confirmation carries the score; a dispute carries none.
+  winnerUserId: string | null;
+  playerOneGameWins: number | null;
+  playerTwoGameWins: number | null;
   note: string | null;
   seasonDeckId: string | null;
   seasonDeckName: string | null;
   submittedDeck: SubmittedDeck | null;
   submittedAt: string;
+  // The entry's version, which Confirm and Dispute send back.
+  updatedAt: string;
 }
 
 export interface MatchResult {
@@ -376,6 +382,8 @@ export interface MatchResult {
   playerOneGameWins: number | null;
   playerTwoGameWins: number | null;
   attemptNumber: number;
+  // When the unanswered entry confirms itself, for those who see it.
+  autoConfirmAt: string | null;
   submissions: ResultSubmission[];
 }
 
@@ -385,6 +393,15 @@ export interface SubmitMatchResultPayload {
   playerTwoGameWins: number;
   note?: string | null;
   seasonDeckId?: string | null;
+}
+
+export interface AnswerMatchResultPayload {
+  entryVersion: string;
+  seasonDeckId: string | null;
+}
+
+export interface DisputeMatchResultPayload extends AnswerMatchResultPayload {
+  note: string | null;
 }
 
 export interface ResolveMatchResultPayload {
@@ -442,6 +459,8 @@ export interface PlayoffMatch {
   loserPlace: number | null;
   agreedMatchTimeAt: string | null;
   agreedMatchTimeSetByUserId: string | null;
+  // The linked match's result status, as on the weekly board (#498); null in a draft.
+  resultStatus: string | null;
 }
 
 export interface PlayoffBracket {
@@ -941,17 +960,79 @@ export async function loadMatchResult(seasonId: string, matchId: string): Promis
   return normalizeMatchResultEnvelope(response);
 }
 
+function matchResultPath(seasonId: string, matchId: string): string {
+  return `/seasons/${encodeURIComponent(seasonId)}/matches/${encodeURIComponent(matchId)}/result`;
+}
+
 export async function submitMatchResult(
   seasonId: string,
   matchId: string,
   payload: SubmitMatchResultPayload
 ): Promise<MatchResult> {
-  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/matches/{match_id}/result-submissions", "post">>(
-    `/seasons/${encodeURIComponent(seasonId)}/matches/${encodeURIComponent(
-      matchId
-    )}/result-submissions`,
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/matches/{match_id}/result", "post">>(
+    matchResultPath(seasonId, matchId),
     {
       body: resultScoreRequestBody(payload),
+      method: "POST"
+    }
+  );
+  return normalizeMatchResultEnvelope(response);
+}
+
+export async function editMatchResult(
+  seasonId: string,
+  matchId: string,
+  payload: SubmitMatchResultPayload
+): Promise<MatchResult> {
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/matches/{match_id}/result", "patch">>(
+    matchResultPath(seasonId, matchId),
+    {
+      body: resultScoreRequestBody(payload),
+      method: "PATCH"
+    }
+  );
+  return normalizeMatchResultEnvelope(response);
+}
+
+export async function withdrawMatchResult(seasonId: string, matchId: string): Promise<MatchResult> {
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/matches/{match_id}/result", "delete">>(
+    matchResultPath(seasonId, matchId),
+    { method: "DELETE" }
+  );
+  return normalizeMatchResultEnvelope(response);
+}
+
+export async function confirmMatchResult(
+  seasonId: string,
+  matchId: string,
+  payload: AnswerMatchResultPayload
+): Promise<MatchResult> {
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/matches/{match_id}/result/confirm", "post">>(
+    `${matchResultPath(seasonId, matchId)}/confirm`,
+    {
+      body: {
+        entry_version: payload.entryVersion,
+        season_deck_id: payload.seasonDeckId
+      } satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/matches/{match_id}/result/confirm", "post">,
+      method: "POST"
+    }
+  );
+  return normalizeMatchResultEnvelope(response);
+}
+
+export async function disputeMatchResult(
+  seasonId: string,
+  matchId: string,
+  payload: DisputeMatchResultPayload
+): Promise<MatchResult> {
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/matches/{match_id}/result/dispute", "post">>(
+    `${matchResultPath(seasonId, matchId)}/dispute`,
+    {
+      body: {
+        entry_version: payload.entryVersion,
+        season_deck_id: payload.seasonDeckId,
+        note: payload.note
+      } satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/matches/{match_id}/result/dispute", "post">,
       method: "POST"
     }
   );
@@ -1507,7 +1588,7 @@ function normalizeNotification(value: ApiSchema<"NotificationResponse">): Season
 
 function resultScoreRequestBody(
   payload: SubmitMatchResultPayload
-): ApiOperationRequestBody<"/api/v1/seasons/{season_id}/matches/{match_id}/result-submissions", "post"> {
+): ApiOperationRequestBody<"/api/v1/seasons/{season_id}/matches/{match_id}/result", "post"> {
   return {
     winner_user_id: payload.winnerUserId,
     player_one_game_wins: payload.playerOneGameWins,
@@ -1600,6 +1681,7 @@ function normalizeMatchResult(value: ApiSchema<"MatchResultResponse">): MatchRes
     playerOneGameWins: readNullableNumber(result, "player_one_game_wins"),
     playerTwoGameWins: readNullableNumber(result, "player_two_game_wins"),
     attemptNumber: readNumber(result, "attempt_number", "Invalid match result response."),
+    autoConfirmAt: readNullableString(result, "auto_confirm_at"),
     submissions: readArray(result, "submissions").map(normalizeResultSubmission)
   };
 }
@@ -1609,22 +1691,16 @@ function normalizeResultSubmission(value: ApiSchema<"ResultSubmissionResponse">)
   return {
     id: readString(submission, "id", "Invalid match result response."),
     userId: readString(submission, "user_id", "Invalid match result response."),
-    winnerUserId: readString(submission, "winner_user_id", "Invalid match result response."),
-    playerOneGameWins: readNumber(
-      submission,
-      "player_one_game_wins",
-      "Invalid match result response."
-    ),
-    playerTwoGameWins: readNumber(
-      submission,
-      "player_two_game_wins",
-      "Invalid match result response."
-    ),
+    kind: readString(submission, "kind", "Invalid match result response.") as ResultSubmissionKind,
+    winnerUserId: readNullableString(submission, "winner_user_id"),
+    playerOneGameWins: readNullableNumber(submission, "player_one_game_wins"),
+    playerTwoGameWins: readNullableNumber(submission, "player_two_game_wins"),
     note: readNullableString(submission, "note"),
     seasonDeckId: readNullableString(submission, "season_deck_id"),
     seasonDeckName: readNullableString(submission, "season_deck_name"),
     submittedDeck: normalizeNullableSubmittedDeck(submission.submitted_deck),
-    submittedAt: readString(submission, "submitted_at", "Invalid match result response.")
+    submittedAt: readString(submission, "submitted_at", "Invalid match result response."),
+    updatedAt: readString(submission, "updated_at", "Invalid match result response.")
   };
 }
 
@@ -1752,7 +1828,8 @@ function normalizePlayoffMatch(value: ApiSchema<"PlayoffMatchResponse">): Playof
     winnerPlace: readNullableNumber(match, "winner_place"),
     loserPlace: readNullableNumber(match, "loser_place"),
     agreedMatchTimeAt: readNullableString(match, "agreed_match_time_at"),
-    agreedMatchTimeSetByUserId: readNullableString(match, "agreed_match_time_set_by_user_id")
+    agreedMatchTimeSetByUserId: readNullableString(match, "agreed_match_time_set_by_user_id"),
+    resultStatus: readNullableString(match, "result_status")
   };
 }
 

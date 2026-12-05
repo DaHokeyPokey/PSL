@@ -1397,6 +1397,8 @@ def test_app_runs_one_scryfall_sync_loop_only_in_worker_mode(
 
     monkeypatch.setattr(app_main, "get_settings", lambda: Settings(scryfall_sync_mode=sync_mode))
     monkeypatch.setattr(app_main, "run_scryfall_sync_loop", fake_sync_loop)
+    # The result auto-confirm loop always runs too (#498); it is covered on its own.
+    monkeypatch.setattr(app_main, "run_result_auto_confirm_loop", asyncio.Event().wait)
 
     with TestClient(app_main.create_app(frontend_dist=tmp_path / "missing")) as client:
         assert client.get("/healthz").status_code == 200

@@ -814,7 +814,11 @@ function PlayoffMatchCard({
         <p className="psl-playoff-match-players">{matchLabel}</p>
         <p>
           {formatLifecyclePhase(match.bracketStage)}
-          {winnerName ? ` - Winner: ${winnerName}` : " - Result pending"}
+          {winnerName
+            ? ` - Winner: ${winnerName}`
+            : match.resultStatus === "entered"
+              ? " - Awaiting confirmation"
+              : " - Result pending"}
         </p>
         {match.winnerPlace ? <p>{`Winner earns ${placementLabel(match.winnerPlace)}.`}</p> : null}
         {match.loserPlace ? <p>{`Loser earns ${placementLabel(match.loserPlace)}.`}</p> : null}

@@ -32,6 +32,7 @@ from app.modules.seasons.models import (
     SeasonPlayoffSeed,
     SeasonResultSubmission,
     SeasonResultSubmissionDeckCard,
+    SeasonResultSubmissionKind,
     SeasonSchedule,
     SeasonScheduleKind,
     SeasonScheduleRound,
@@ -344,7 +345,7 @@ def _assert_valid_best_of_three(match: SeasonMatch, result: SeasonMatchResult | 
     assert winner_games == 2
 
 
-def test_both_players_submit_the_same_score_and_it_confirms_with_deck_snapshots(
+def test_one_player_enters_the_other_confirms_and_it_confirms_with_deck_snapshots(
     db: Session,
 ) -> None:
     world = _regular_week(db)
@@ -355,7 +356,17 @@ def test_both_players_submit_the_same_score_and_it_confirms_with_deck_snapshots(
     result = _result(db, both.id)
     submissions = {submission.user_id: submission for submission in _submissions(db, both.id)}
     assert both.id in outcome.confirmed_match_ids
-    assert set(submissions) == {both.player_one_user_id, both.player_two_user_id}
+    # Player one enters the result and player two confirms it (#498).
+    assert {user_id: submission.kind for user_id, submission in submissions.items()} == {
+        both.player_one_user_id: SeasonResultSubmissionKind.ENTRY,
+        both.player_two_user_id: SeasonResultSubmissionKind.CONFIRM,
+    }
+    assert outcome.submissions == (
+        (both.id, both.player_one_user_id),
+        (both.id, both.player_two_user_id),
+    )
+    assert result is not None
+    assert result.resolution_source == "player_confirm"
     assert result is not None
     assert result.status is SeasonMatchResultStatus.CONFIRMED
     assert both.status is SeasonMatchStatus.COMPLETED
@@ -416,6 +427,31 @@ def test_an_excluded_testers_match_stays_open_with_only_the_side_they_reported(
     assert result.status is SeasonMatchResultStatus.PENDING
     # Only the "both" match had sides to submit.
     assert {match_id for match_id, _ in outcome.submissions} == {world.match["both"].id}
+
+
+def test_an_included_testers_entry_is_confirmed_by_their_opponent(db: Session) -> None:
+    world = _regular_week(db)
+    reported = world.match["reported"]
+    [tester_entry] = _submissions(db, reported.id)
+
+    outcome = _report(
+        db,
+        world.season,
+        now=WEEK_TWO,
+        excluded_user_ids=world.excluded_user_ids - {world.tester.user_id},
+        random_seed=195,
+    )
+
+    result = _result(db, reported.id)
+    assert reported.id in outcome.confirmed_match_ids
+    assert result is not None
+    assert _score(result) == _score(tester_entry)
+    [confirmation] = [row for row in _submissions(db, reported.id) if row.id != tester_entry.id]
+    assert (confirmation.kind, confirmation.user_id) == (
+        SeasonResultSubmissionKind.CONFIRM,
+        reported.player_two_user_id,
+    )
+    assert (reported.id, world.tester.user_id) not in outcome.submissions
 
 
 def test_excluded_players_matches_stay_open_and_are_listed(db: Session) -> None:

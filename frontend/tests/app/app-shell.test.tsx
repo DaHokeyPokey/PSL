@@ -1136,6 +1136,17 @@ describe("AppShell", () => {
         action: openMatch
       },
       {
+        item: notice("entered", {
+          ...onMatch,
+          type: "match_result_entered",
+          title: "Match result entered",
+          body: "Bea entered the result of your Week 1 match vs Bea: Bea won 2-1. Confirm or dispute it by Mon, Jun 8, 12:00 AM EDT."
+        }),
+        heading: "Friday Sealed – Result entered",
+        sender: "Commander",
+        action: openMatch
+      },
+      {
         item: notice("reset", {
           ...onMatch,
           type: "match_result_reset",

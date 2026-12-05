@@ -236,7 +236,24 @@ _PRE_MIDSEASON_DROP_REVISION = "20260808_0028"
 _MIDSEASON_IMPORT_OBJECTS = {"season_imports", "season_import_players", "seasons.is_hidden_import"}
 
 
+_alembic_runs = 0
+
+
+@pytest.fixture(autouse=True)
+def _new_connections_after_alembic(request: pytest.FixtureRequest) -> Iterator[None]:
+    # A downgrade below 20261204_0040 and the upgrade back recreate the
+    # season_result_submission_kind type, which invalidates every statement a pooled connection
+    # prepared on season_result_submissions before: later tests start on new connections.
+    runs_before = _alembic_runs
+    yield
+    if _alembic_runs != runs_before and "postgres_engine" in request.fixturenames:
+        engine = request.getfixturevalue("postgres_engine")
+        request.getfixturevalue("integration_loop").run_until_complete(engine.dispose())
+
+
 def _run_alembic(*args: str) -> subprocess.CompletedProcess[str]:
+    global _alembic_runs
+    _alembic_runs += 1
     # A subprocess keeps Alembic's logging setup and asyncio.run() out of the test process.
     return subprocess.run(
         [sys.executable, "-m", "alembic", *args],
@@ -7210,21 +7227,28 @@ def test_a_catch_up_season_takes_past_weekly_adds_lists_whats_missing_and_finish
         # Week 3's allowance comes from the round 2 result, so it appears once that is in.
         assert await week_three_allowance() == 0
 
-        # Week 2's players report different winners, and the commissioner resolves it: silently.
-        for reporter_id in (world.one_id, world.two_id):
-            async with sessionmaker() as session:
-                await result_services.submit_match_result(
-                    session,
-                    season_id=world.season_id,
-                    match_id=world.match_ids[2],
-                    actor_user_id=reporter_id,
-                    actor_global_roles=(),
-                    score=result_services.MatchResultScore(
-                        winner_user_id=reporter_id,
-                        player_one_game_wins=2 if reporter_id == world.one_id else 0,
-                        player_two_game_wins=0 if reporter_id == world.one_id else 2,
-                    ),
-                )
+        # One week 2 player enters a result, the other disputes it, and the commissioner
+        # resolves it: silently.
+        async with sessionmaker() as session:
+            entered = await result_services.submit_match_result(
+                session,
+                season_id=world.season_id,
+                match_id=world.match_ids[2],
+                actor_user_id=world.one_id,
+                actor_global_roles=(),
+                score=result_services.MatchResultScore(
+                    winner_user_id=world.one_id, player_one_game_wins=2, player_two_game_wins=0
+                ),
+            )
+        async with sessionmaker() as session:
+            await result_services.dispute_match_result(
+                session,
+                season_id=world.season_id,
+                match_id=world.match_ids[2],
+                actor_user_id=world.two_id,
+                actor_global_roles=(),
+                entry_version=entered.visible_submissions[0].updated_at,
+            )
         async with sessionmaker() as session:
             await result_services.resolve_match_result(
                 session,
@@ -7251,7 +7275,6 @@ def test_a_catch_up_season_takes_past_weekly_adds_lists_whats_missing_and_finish
             ).all()
         assert notifications == []
         assert match_audits == [
-            "match.result_submit",
             "match.result_submit",
             "dispute.create",
             "match.result_correct",
@@ -7357,19 +7380,27 @@ def test_a_fully_past_catch_up_season_stays_open_until_it_is_finished_in_postgre
             )
         assert edited.match.player_one_user_id == world.two_id
         # Players can still report a past result and save the last week's Weekly Add,
-        # whose allowance comes from that result.
-        for reporter_id in (world.one_id, world.two_id):
-            async with sessionmaker() as session:
-                reported = await result_services.submit_match_result(
-                    session,
-                    season_id=world.season_id,
-                    match_id=world.match_ids[2],
-                    actor_user_id=reporter_id,
-                    actor_global_roles=(),
-                    score=result_services.MatchResultScore(
-                        winner_user_id=world.one_id, player_one_game_wins=2, player_two_game_wins=0
-                    ),
-                )
+        # whose allowance comes from that result: one enters it, the other confirms it.
+        async with sessionmaker() as session:
+            entered = await result_services.submit_match_result(
+                session,
+                season_id=world.season_id,
+                match_id=world.match_ids[2],
+                actor_user_id=world.one_id,
+                actor_global_roles=(),
+                score=result_services.MatchResultScore(
+                    winner_user_id=world.one_id, player_one_game_wins=2, player_two_game_wins=0
+                ),
+            )
+        async with sessionmaker() as session:
+            reported = await result_services.confirm_match_result(
+                session,
+                season_id=world.season_id,
+                match_id=world.match_ids[2],
+                actor_user_id=world.two_id,
+                actor_global_roles=(),
+                entry_version=entered.visible_submissions[0].updated_at,
+            )
         assert reported.result.status is SeasonMatchResultStatus.CONFIRMED
         async with sessionmaker() as session:
             await vault_services.upsert_weekly_submission(
@@ -7662,10 +7693,13 @@ def test_bye_picks_migration_moves_each_bye_pack_to_its_bye_week_and_reruns_clea
 
     # Run again over its own moves (stamped back without a downgrade), it moves nothing more:
     # not even G's 28 X, now over the corrected 14-card allowance with all of Y moved out.
+    # Only the bye picks revision runs again: the ones above it add columns, so they can't.
     stamped = _run_alembic("stamp", _CATCH_UP_REVISION)
     assert stamped.returncode == 0, stamped.stderr
-    again = _run_alembic("upgrade", "head")
+    again = _run_alembic("upgrade", _BYE_PICKS_REVISION)
     assert again.returncode == 0, again.stderr
+    back_at_head = _run_alembic("stamp", "head")
+    assert back_at_head.returncode == 0, back_at_head.stderr
     assert integration_loop.run_until_complete(saved_picks()) == expected
     assert integration_loop.run_until_complete(pool()) == pool_before
 

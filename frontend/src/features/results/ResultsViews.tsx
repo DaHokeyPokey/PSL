@@ -3,31 +3,41 @@ import {
   Ban,
   CheckCircle2,
   ClipboardList,
+  Pencil,
   RefreshCcw,
   Save,
   ShieldCheck,
+  Undo2,
   XCircle
 } from "lucide-react";
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { FormEvent, ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiClientError } from "../../api/client";
 import { SeasonDeckSummary, loadSeasonDecks } from "../../api/decks";
 import {
+  AnswerMatchResultPayload,
+  DisputeMatchResultPayload,
   MatchResult,
   ResolveMatchResultPayload,
   ResultSubmission,
   ScheduleMatch,
   SeasonDetail,
   StandingRow,
+  SubmitMatchResultPayload,
   cancelMatch,
+  confirmMatchResult,
+  disputeMatchResult,
+  editMatchResult,
   forfeitMatch,
   loadMatchResult,
   loadSeasonStandings,
   resetMatchResult,
   resolveMatchResult,
-  submitMatchResult
+  submitMatchResult,
+  withdrawMatchResult
 } from "../../api/seasons";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { formatMatchTime } from "../../app/formatTime";
 import { playerName } from "../../app/playerName";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
 import { ToastNotification } from "../../components/ToastNotification";
@@ -36,6 +46,13 @@ import { safeSeasonError } from "../seasons/seasonErrors";
 import { SubmittedDeckModal } from "./SubmittedDeckModal";
 
 type ScoreChoice = "2-0" | "2-1";
+type ResultScorePayload = Required<SubmitMatchResultPayload>;
+
+// The entry changed under this player, or the other player entered first: the page reloads it (#498).
+const RELOAD_MESSAGES: Record<string, string> = {
+  result_already_entered: "The result was already entered. Confirm or dispute it.",
+  result_entry_changed: "The result was changed. Check it again."
+};
 
 interface MatchResultPanelProps {
   allowManagerControls?: boolean;
@@ -130,7 +147,17 @@ export function MatchResultPanel({
       setResult(await action());
       setSuccess(message);
     } catch (caught) {
-      setError(safeSeasonError(caught, "We could not update this result."));
+      const reloadMessage = caught instanceof ApiClientError ? RELOAD_MESSAGES[caught.code ?? ""] : undefined;
+      if (reloadMessage === undefined) {
+        setError(safeSeasonError(caught, "We could not update this result."));
+        return;
+      }
+      setError(reloadMessage);
+      try {
+        setResult(await loadOptionalMatchResult(season.id, match.id));
+      } catch (reloadError) {
+        setError(safeSeasonError(reloadError, "We could not load this match result."));
+      }
     } finally {
       setIsMutating(false);
     }
@@ -206,6 +233,18 @@ export function MatchResultPanel({
                 () => submitMatchResult(season.id, match.id, payload),
                 "Result submitted."
               )
+            }
+            onEdit={(payload) =>
+              mutateResult(() => editMatchResult(season.id, match.id, payload), "Result updated.")
+            }
+            onWithdraw={() =>
+              mutateResult(() => withdrawMatchResult(season.id, match.id), "Result withdrawn.")
+            }
+            onConfirm={(payload) =>
+              mutateResult(() => confirmMatchResult(season.id, match.id, payload), "Result confirmed.")
+            }
+            onDispute={(payload) =>
+              mutateResult(() => disputeMatchResult(season.id, match.id, payload), "Dispute submitted.")
             }
             result={result}
             seasonDecks={seasonDecks}
@@ -290,6 +329,8 @@ function MatchDeckUsedPanel({
                 ) : (
                   deckUsedNote(result, submission)
                 )}
+                {/* The other player's answer to the entry, never a score of their own (#498). */}
+                {submission ? ANSWER_LABELS[submission.kind] : null}
               </li>
             );
           })}
@@ -307,6 +348,12 @@ function MatchDeckUsedPanel({
     </section>
   );
 }
+
+const ANSWER_LABELS: Record<ResultSubmission["kind"], string | null> = {
+  confirm: " · Confirmed",
+  dispute: " · Disputed",
+  entry: null
+};
 
 // What Deck used says for a player without a deck this viewer may open.
 function deckUsedNote(result: MatchResult | null, submission: ResultSubmission | undefined): string {
@@ -378,10 +425,14 @@ function ResultBody({
   isResultEntryLocked,
   match,
   onCancel,
+  onConfirm,
+  onDispute,
+  onEdit,
   onForfeit,
   onReset,
   onResolve,
   onSubmit,
+  onWithdraw,
   result,
   seasonDecks,
   showManagerControls
@@ -392,40 +443,60 @@ function ResultBody({
   isResultEntryLocked: boolean;
   match: ScheduleMatch;
   onCancel: () => void;
+  onConfirm: (payload: AnswerMatchResultPayload) => void;
+  onDispute: (payload: DisputeMatchResultPayload) => void;
+  onEdit: (payload: ResultScorePayload) => void;
   onForfeit: (winnerUserId: string) => void;
   onReset: () => void;
   onResolve: (payload: ResolveMatchResultPayload) => void;
-  onSubmit: (payload: {
-    note: string | null;
-    playerOneGameWins: number;
-    playerTwoGameWins: number;
-    seasonDeckId: string | null;
-    winnerUserId: string;
-  }) => void;
+  onSubmit: (payload: ResultScorePayload) => void;
+  onWithdraw: () => void;
   result: MatchResult | null;
   seasonDecks: SeasonDeckSummary[];
   showManagerControls: boolean;
 }) {
-  const ownSubmission = result?.submissions.find((submission) => submission.userId === currentUserId);
-  const canSubmit =
-    !isResultEntryLocked &&
-    Boolean(currentUserId) &&
-    match.status === "scheduled" &&
-    !ownSubmission &&
-    !isFinalResult(result) &&
-    isMatchParticipant(match, currentUserId);
+  const isParticipant = isMatchParticipant(match, currentUserId);
+  // A match player acts on the result once the match time has passed (#498).
+  const canAct = !isResultEntryLocked && match.status === "scheduled" && isParticipant;
+  const entry = pendingEntry(result);
+  const isOpen = result === null || result.status === "pending";
+  const canEnter = canAct && isOpen && !entry;
+  const deckWarning = deckLoadError ? <div className="notification is-warning is-light">{deckLoadError}</div> : null;
 
   return (
     <div className="psl-result-panel">
-      <ResultSummary currentUserId={currentUserId} match={match} result={result} />
-      {ownSubmission ? (
-        <div className="notification is-info is-light">Your submitted result is locked.</div>
-      ) : null}
+      {canAct && entry && result ? (
+        entry.userId === currentUserId ? (
+          <OwnEntry
+            autoConfirmAt={result.autoConfirmAt}
+            deckWarning={deckWarning}
+            entry={entry}
+            isSaving={isMutating}
+            match={match}
+            onEdit={onEdit}
+            onWithdraw={onWithdraw}
+            seasonDecks={seasonDecks}
+          />
+        ) : (
+          <EntryAnswer
+            autoConfirmAt={result.autoConfirmAt}
+            deckWarning={deckWarning}
+            entry={entry}
+            isSaving={isMutating}
+            match={match}
+            onConfirm={onConfirm}
+            onDispute={onDispute}
+            seasonDecks={seasonDecks}
+          />
+        )
+      ) : (
+        <ResultSummary currentUserId={currentUserId} match={match} result={result} />
+      )}
       {isResultEntryLocked && !isFinalResult(result) ? (
         <div className="notification is-light">Results unlock after the scheduled match time.</div>
       ) : null}
-      {deckLoadError && canSubmit ? <div className="notification is-warning is-light">{deckLoadError}</div> : null}
-      {canSubmit ? (
+      {canEnter ? deckWarning : null}
+      {canEnter ? (
         <ResultSubmissionForm
           isSaving={isMutating}
           match={match}
@@ -433,7 +504,7 @@ function ResultBody({
           seasonDecks={seasonDecks}
         />
       ) : null}
-      {!canSubmit && !ownSubmission && match.status === "scheduled" && !showManagerControls ? (
+      {!isParticipant && match.status === "scheduled" && !showManagerControls ? (
         <p>Only match participants can submit results.</p>
       ) : null}
       {showManagerControls ? (
@@ -502,40 +573,240 @@ function ResultSummary({
     );
   }
 
-  if (result.submissions.length > 0) {
+  const entry = pendingEntry(result);
+  if (entry) {
+    // A manager, or a player before the match time, sees the entry waiting for its answer.
     return (
-      <div className="psl-result-stack">
-        <div className="notification is-info is-light">Waiting for opponent submission.</div>
-        <SubmissionList currentUserId={currentUserId} match={match} submissions={result.submissions} />
-      </div>
+      <EntryNotice autoConfirmAt={result.autoConfirmAt} entry={entry} match={match} viewer="other" />
     );
   }
 
   return <div className="notification is-light">No result submitted yet.</div>;
 }
 
-function ResultSubmissionForm({
+// The entered result as each viewer reads it while it waits for the other player (#498).
+function EntryNotice({
+  autoConfirmAt,
+  entry,
+  match,
+  viewer
+}: {
+  autoConfirmAt: string | null;
+  entry: ResultSubmission;
+  match: ScheduleMatch;
+  viewer: "author" | "answerer" | "other";
+}) {
+  const outcome = formatEntryOutcome(match, entry);
+  const deadline = autoConfirmAt ? formatMatchTime(autoConfirmAt) : null;
+  const waiting = `Waiting for ${opponentName(match, entry.userId)} to confirm.${
+    deadline ? ` It confirms automatically on ${deadline}, unless they dispute it.` : ""
+  }`;
+  return (
+    <div className="notification is-info is-light">
+      <strong>
+        {viewer === "author"
+          ? `You entered: ${outcome}`
+          : `${submissionOwnerName(match, entry)} entered the result: ${outcome}`}
+      </strong>
+      {entry.note ? <p className="psl-result-note">{entry.note}</p> : null}
+      {viewer === "answerer" ? (
+        deadline ? (
+          <p>{`It confirms automatically on ${deadline}, unless you dispute it.`}</p>
+        ) : null
+      ) : (
+        <p>{waiting}</p>
+      )}
+    </div>
+  );
+}
+
+function OwnEntry({
+  autoConfirmAt,
+  deckWarning,
+  entry,
   isSaving,
   match,
+  onEdit,
+  onWithdraw,
+  seasonDecks
+}: {
+  autoConfirmAt: string | null;
+  deckWarning: ReactNode;
+  entry: ResultSubmission;
+  isSaving: boolean;
+  match: ScheduleMatch;
+  onEdit: (payload: ResultScorePayload) => void;
+  onWithdraw: () => void;
+  seasonDecks: SeasonDeckSummary[];
+}) {
+  const [isEditing, setIsEditing] = useState(false);
+
+  if (isEditing) {
+    return (
+      <>
+        {deckWarning}
+        <ResultSubmissionForm
+          entry={entry}
+          isSaving={isSaving}
+          match={match}
+          onCancel={() => setIsEditing(false)}
+          onSubmit={(payload) => {
+            setIsEditing(false);
+            onEdit(payload);
+          }}
+          seasonDecks={seasonDecks}
+        />
+      </>
+    );
+  }
+
+  return (
+    <div className="psl-result-stack">
+      <EntryNotice autoConfirmAt={autoConfirmAt} entry={entry} match={match} viewer="author" />
+      <div className="buttons">
+        <button className="button is-light" disabled={isSaving} onClick={() => setIsEditing(true)} type="button">
+          <Pencil aria-hidden="true" size={17} />
+          <span>Edit</span>
+        </button>
+        <button className="button is-light" disabled={isSaving} onClick={onWithdraw} type="button">
+          <Undo2 aria-hidden="true" size={17} />
+          <span>Withdraw</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function EntryAnswer({
+  autoConfirmAt,
+  deckWarning,
+  entry,
+  isSaving,
+  match,
+  onConfirm,
+  onDispute,
+  seasonDecks
+}: {
+  autoConfirmAt: string | null;
+  deckWarning: ReactNode;
+  entry: ResultSubmission;
+  isSaving: boolean;
+  match: ScheduleMatch;
+  onConfirm: (payload: AnswerMatchResultPayload) => void;
+  onDispute: (payload: DisputeMatchResultPayload) => void;
+  seasonDecks: SeasonDeckSummary[];
+}) {
+  const [seasonDeckId, setSeasonDeckId] = useState("");
+  const [isDisputing, setIsDisputing] = useState(false);
+  const [note, setNote] = useState("");
+  // The answer names the entry as this player saw it, so an edit or withdrawal since is refused.
+  const answer = { entryVersion: entry.updatedAt, seasonDeckId: seasonDeckId || null };
+
+  return (
+    <div className="psl-result-stack">
+      <EntryNotice autoConfirmAt={autoConfirmAt} entry={entry} match={match} viewer="answerer" />
+      {deckWarning}
+      <form
+        className="psl-result-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onDispute({ ...answer, note: note.trim() || null });
+        }}
+      >
+        <DeckPlayedField matchId={match.id} onChange={setSeasonDeckId} seasonDecks={seasonDecks} value={seasonDeckId} />
+        {isDisputing ? (
+          <>
+            <div className="field">
+              <label className="label" htmlFor={`result-dispute-note-${match.id}`}>
+                Note (optional)
+              </label>
+              <textarea
+                className="textarea"
+                id={`result-dispute-note-${match.id}`}
+                maxLength={5000}
+                onChange={(event) => setNote(event.target.value)}
+                rows={3}
+                value={note}
+              />
+            </div>
+            <div className="buttons">
+              <button className="button is-warning" disabled={isSaving} type="submit">
+                <AlertTriangle aria-hidden="true" size={17} />
+                <span>Submit dispute</span>
+              </button>
+              <button className="button is-light" disabled={isSaving} onClick={() => setIsDisputing(false)} type="button">
+                <span>Cancel</span>
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="buttons">
+            <button className="button is-primary" disabled={isSaving} onClick={() => onConfirm(answer)} type="button">
+              <CheckCircle2 aria-hidden="true" size={17} />
+              <span>Confirm</span>
+            </button>
+            <button className="button is-light" disabled={isSaving} onClick={() => setIsDisputing(true)} type="button">
+              <AlertTriangle aria-hidden="true" size={17} />
+              <span>Dispute</span>
+            </button>
+          </div>
+        )}
+      </form>
+    </div>
+  );
+}
+
+function DeckPlayedField({
+  matchId,
+  onChange,
+  seasonDecks,
+  value
+}: {
+  matchId: string;
+  onChange: (seasonDeckId: string) => void;
+  seasonDecks: SeasonDeckSummary[];
+  value: string;
+}) {
+  return (
+    <div className="field">
+      <label className="label" htmlFor={`result-deck-${matchId}`}>
+        Deck played (optional)
+      </label>
+      <div className="select is-fullwidth">
+        <select id={`result-deck-${matchId}`} onChange={(event) => onChange(event.target.value)} value={value}>
+          <option value="">No deck</option>
+          {seasonDecks.map((deck) => (
+            <option key={deck.id} value={deck.id}>
+              {deck.name}
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+  );
+}
+
+function ResultSubmissionForm({
+  entry,
+  isSaving,
+  match,
+  onCancel,
   onSubmit,
   seasonDecks
 }: {
+  // Editing fills the form in with the entry.
+  entry?: ResultSubmission;
   isSaving: boolean;
   match: ScheduleMatch;
-  onSubmit: (payload: {
-    note: string | null;
-    playerOneGameWins: number;
-    playerTwoGameWins: number;
-    seasonDeckId: string | null;
-    winnerUserId: string;
-  }) => void;
+  onCancel?: () => void;
+  onSubmit: (payload: ResultScorePayload) => void;
   seasonDecks: SeasonDeckSummary[];
 }) {
-  const defaultWinner = match.playerOne?.id ?? "";
+  const defaultWinner = entry?.winnerUserId ?? match.playerOne?.id ?? "";
   const [winnerUserId, setWinnerUserId] = useState(defaultWinner);
-  const [score, setScore] = useState<ScoreChoice>("2-0");
-  const [note, setNote] = useState("");
-  const [seasonDeckId, setSeasonDeckId] = useState("");
+  const [score, setScore] = useState<ScoreChoice>(entry ? entryScoreChoice(entry) : "2-0");
+  const [note, setNote] = useState(entry?.note ?? "");
+  const [seasonDeckId, setSeasonDeckId] = useState(entry?.seasonDeckId ?? "");
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -557,25 +828,7 @@ function ResultSubmissionForm({
 
   return (
     <form className="psl-result-form" onSubmit={handleSubmit}>
-      <div className="field">
-        <label className="label" htmlFor={`result-deck-${match.id}`}>
-          Deck played (optional)
-        </label>
-        <div className="select is-fullwidth">
-          <select
-            id={`result-deck-${match.id}`}
-            onChange={(event) => setSeasonDeckId(event.target.value)}
-            value={seasonDeckId}
-          >
-            <option value="">No deck</option>
-            {seasonDecks.map((deck) => (
-              <option key={deck.id} value={deck.id}>
-                {deck.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
+      <DeckPlayedField matchId={match.id} onChange={setSeasonDeckId} seasonDecks={seasonDecks} value={seasonDeckId} />
       <div className="field">
         <label className="label" htmlFor={`result-winner-${match.id}`}>
           Winner
@@ -619,10 +872,17 @@ function ResultSubmissionForm({
           value={note}
         />
       </div>
-      <button className="button is-primary" disabled={isSaving} type="submit">
-        <Save aria-hidden="true" size={18} />
-        <span>{isSaving ? "Submitting result" : "Submit result"}</span>
-      </button>
+      <div className="buttons">
+        <button className="button is-primary" disabled={isSaving} type="submit">
+          <Save aria-hidden="true" size={18} />
+          <span>{entry ? "Save changes" : isSaving ? "Submitting result" : "Submit result"}</span>
+        </button>
+        {onCancel ? (
+          <button className="button is-light" disabled={isSaving} onClick={onCancel} type="button">
+            <span>Cancel</span>
+          </button>
+        ) : null}
+      </div>
     </form>
   );
 }
@@ -655,7 +915,8 @@ function ManagerResultControls({
       <h3 className="title is-6">Commissioner controls</h3>
       {result?.status === "disputed" && result.submissions.length > 0 ? (
         <div className="psl-result-manager-actions">
-          {result.submissions.map((submission) => (
+          {/* A dispute row has no score, so only an entry is a result to pick (#498). */}
+          {result.submissions.filter((submission) => submission.kind === "entry").map((submission) => (
             <button
               className="button is-primary is-light"
               disabled={isSaving}
@@ -768,11 +1029,22 @@ function SubmissionList({
     <div className="psl-result-submission-list">
       {submissions.map((submission) => {
         const ownerName = submissionOwnerName(match, submission);
+        const isOwn = submission.userId === currentUserId;
+        // A confirmation or a dispute answers the entry; it shows as such, not as a score (#498).
+        const isEntry = submission.kind === "entry";
         return (
           <article className="psl-result-submission" key={submission.id}>
             <div>
-              <h4>{submission.userId === currentUserId ? "Your submitted result" : `${ownerName} submitted`}</h4>
-              <p>{formatSubmissionScore(match, submission)}</p>
+              <h4>
+                {isEntry ? (isOwn ? "Your submitted result" : `${ownerName} submitted`) : isOwn ? "You" : ownerName}
+              </h4>
+              <p>
+                {isEntry
+                  ? formatSubmissionScore(match, submission)
+                  : submission.kind === "confirm"
+                    ? "Confirmed"
+                    : "Disputed"}
+              </p>
             </div>
             {submission.note ? <p className="psl-result-note">{submission.note}</p> : null}
           </article>
@@ -906,13 +1178,43 @@ function formatResultScore(match: ScheduleMatch, result: MatchResult): string {
   )}`;
 }
 
+// An entry or a confirmation always carries a score; a dispute carries none.
+function submissionScore(match: ScheduleMatch, submission: ResultSubmission): { score: string; winner: string } | null {
+  const { playerOneGameWins, playerTwoGameWins, winnerUserId } = submission;
+  if (winnerUserId === null || playerOneGameWins === null || playerTwoGameWins === null) {
+    return null;
+  }
+  return {
+    score: winnerFirstScore(match, winnerUserId, playerOneGameWins, playerTwoGameWins),
+    winner: playerNameById(match, winnerUserId)
+  };
+}
+
 function formatSubmissionScore(match: ScheduleMatch, submission: ResultSubmission): string {
-  return `${playerNameById(match, submission.winnerUserId)} wins ${winnerFirstScore(
-    match,
-    submission.winnerUserId,
-    submission.playerOneGameWins,
-    submission.playerTwoGameWins
-  )}`;
+  const score = submissionScore(match, submission);
+  return score ? `${score.winner} wins ${score.score}` : "No score";
+}
+
+// "MrGrinch won 2-0", as the entered result reads (#498).
+function formatEntryOutcome(match: ScheduleMatch, entry: ResultSubmission): string {
+  const score = submissionScore(match, entry);
+  return score ? `${score.winner} won ${score.score}` : "No score";
+}
+
+// The unanswered entry of a pending result, which the other player confirms or disputes (#498).
+function pendingEntry(result: MatchResult | null): ResultSubmission | undefined {
+  return result?.status === "pending"
+    ? result.submissions.find((submission) => submission.kind === "entry")
+    : undefined;
+}
+
+function entryScoreChoice(entry: ResultSubmission): ScoreChoice {
+  return entry.playerOneGameWins === 1 || entry.playerTwoGameWins === 1 ? "2-1" : "2-0";
+}
+
+function opponentName(match: ScheduleMatch, userId: string): string {
+  const opponent = match.playerOne?.id === userId ? match.playerTwo : match.playerOne;
+  return opponent ? playerName(opponent) : "your opponent";
 }
 
 function winnerFirstScore(

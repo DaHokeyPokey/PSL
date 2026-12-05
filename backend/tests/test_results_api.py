@@ -18,6 +18,7 @@ from app.modules.seasons.models import (
     SeasonMatchResult,
     SeasonMatchResultStatus,
     SeasonResultSubmission,
+    SeasonResultSubmissionKind,
 )
 from app.modules.seasons.results import MatchResultContext, MatchResultScore
 from app.modules.seasons.standings import StandingRow
@@ -91,16 +92,19 @@ def _result_context(
         match_id=match_id,
         user_id=actor.id,
         attempt_number=1,
+        kind=SeasonResultSubmissionKind.ENTRY,
         winner_user_id=actor.id,
         player_one_game_wins=2,
         player_two_game_wins=1,
         note="Close match.",
         submitted_at=datetime(2099, 6, 2, 12, 0, tzinfo=UTC),
+        updated_at=datetime(2099, 6, 2, 12, 0, 0, 123456, tzinfo=UTC),
     )
     return MatchResultContext(
         result=result,
         all_submissions=(submission,),
         visible_submissions=(submission,),
+        auto_confirm_at=datetime(2099, 6, 8, 4, 0, tzinfo=UTC),
     )
 
 
@@ -112,7 +116,7 @@ def test_submit_result_requires_results_write_permission() -> None:
     client = TestClient(app)
 
     response = client.post(
-        f"/api/v1/seasons/{uuid.uuid4()}/matches/{uuid.uuid4()}/result-submissions",
+        f"/api/v1/seasons/{uuid.uuid4()}/matches/{uuid.uuid4()}/result",
         json={
             "winner_user_id": str(uuid.uuid4()),
             "player_one_game_wins": 2,
@@ -148,7 +152,7 @@ def test_submit_result_returns_privacy_filtered_submission(
     client = TestClient(app)
 
     response = client.post(
-        f"/api/v1/seasons/{season_id}/matches/{match_id}/result-submissions",
+        f"/api/v1/seasons/{season_id}/matches/{match_id}/result",
         json={
             "winner_user_id": str(actor.id),
             "player_one_game_wins": 2,
@@ -179,10 +183,12 @@ def test_submit_result_returns_privacy_filtered_submission(
             "player_one_game_wins": None,
             "player_two_game_wins": None,
             "attempt_number": 1,
+            "auto_confirm_at": "2099-06-08T04:00:00Z",
             "submissions": [
                 {
                     "id": str(context.visible_submissions[0].id),
                     "user_id": str(actor.id),
+                    "kind": "entry",
                     "winner_user_id": str(actor.id),
                     "player_one_game_wins": 2,
                     "player_two_game_wins": 1,
@@ -191,10 +197,163 @@ def test_submit_result_returns_privacy_filtered_submission(
                     "season_deck_name": None,
                     "submitted_deck": None,
                     "submitted_at": "2099-06-02T12:00:00Z",
+                    "updated_at": "2099-06-02T12:00:00.123456Z",
                 }
             ],
         }
     }
+
+
+def _player_client(actor: User, permissions: tuple[str, ...] = ("results.write",)) -> TestClient:
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=permissions, user=actor
+    )
+    return TestClient(app)
+
+
+@pytest.mark.parametrize(
+    ("method", "suffix", "body"),
+    [
+        (
+            "PATCH",
+            "",
+            {
+                "winner_user_id": str(uuid.uuid4()),
+                "player_one_game_wins": 2,
+                "player_two_game_wins": 0,
+            },
+        ),
+        ("DELETE", "", None),
+        ("POST", "/confirm", {"entry_version": "2099-06-02T12:00:00Z"}),
+        ("POST", "/dispute", {"entry_version": "2099-06-02T12:00:00Z"}),
+    ],
+)
+def test_result_entry_actions_require_results_write_permission(
+    method: str, suffix: str, body: dict[str, object] | None
+) -> None:
+    client = _player_client(_user(), permissions=("results.read",))
+
+    response = client.request(
+        method,
+        f"/api/v1/seasons/{uuid.uuid4()}/matches/{uuid.uuid4()}/result{suffix}",
+        json=body,
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "permission_required"
+
+
+def test_editing_and_withdrawing_an_entry_reach_the_entering_players_services(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    actor = _user(username="player-one")
+    season_id, match_id = uuid.uuid4(), uuid.uuid4()
+    context = _result_context(season_id=season_id, match_id=match_id, actor=actor)
+    calls: dict[str, dict[str, object]] = {}
+
+    async def fake_edit(*_args: object, **kwargs: object) -> MatchResultContext:
+        calls["edit"] = kwargs
+        return context
+
+    async def fake_withdraw(*_args: object, **kwargs: object) -> MatchResultContext:
+        calls["withdraw"] = kwargs
+        return MatchResultContext(result=context.result, all_submissions=(), visible_submissions=())
+
+    monkeypatch.setattr(result_services, "edit_match_result", fake_edit)
+    monkeypatch.setattr(result_services, "withdraw_match_result", fake_withdraw)
+    client = _player_client(actor)
+    path = f"/api/v1/seasons/{season_id}/matches/{match_id}/result"
+
+    edited = client.patch(
+        path,
+        json={
+            "winner_user_id": str(actor.id),
+            "player_one_game_wins": 2,
+            "player_two_game_wins": 0,
+            "note": "  Fixed the score.  ",
+            "season_deck_id": None,
+        },
+    )
+    withdrawn = client.delete(path)
+
+    assert edited.status_code == 200
+    assert edited.json()["result"]["submissions"][0]["kind"] == "entry"
+    assert calls["edit"]["actor_user_id"] == actor.id
+    assert calls["edit"]["score"] == MatchResultScore(
+        winner_user_id=actor.id, player_one_game_wins=2, player_two_game_wins=0
+    )
+    assert (calls["edit"]["note"], calls["edit"]["season_deck_id"]) == ("Fixed the score.", None)
+    assert withdrawn.status_code == 200
+    assert withdrawn.json()["result"]["submissions"] == []
+    assert calls["withdraw"]["match_id"] == match_id
+
+
+@pytest.mark.parametrize("answer", ["confirm", "dispute"])
+def test_the_other_player_answers_with_the_entry_version_they_saw(
+    monkeypatch: pytest.MonkeyPatch,
+    answer: str,
+) -> None:
+    actor = _user(username="player-two")
+    season_id, match_id = uuid.uuid4(), uuid.uuid4()
+    context = _result_context(season_id=season_id, match_id=match_id, actor=actor)
+    calls: list[dict[str, object]] = []
+
+    async def fake_answer(*_args: object, **kwargs: object) -> MatchResultContext:
+        calls.append(kwargs)
+        return context
+
+    monkeypatch.setattr(result_services, f"{answer}_match_result", fake_answer)
+    client = _player_client(actor)
+    deck_id = uuid.uuid4()
+    body: dict[str, object] = {
+        "entry_version": "2099-06-02T12:00:00.123456Z",
+        "season_deck_id": str(deck_id),
+    }
+    if answer == "dispute":
+        body["note"] = "  He conceded game three.  "
+
+    response = client.post(
+        f"/api/v1/seasons/{season_id}/matches/{match_id}/result/{answer}", json=body
+    )
+
+    assert response.status_code == 200
+    [call] = calls
+    assert call["entry_version"] == datetime(2099, 6, 2, 12, 0, 0, 123456, tzinfo=UTC)
+    assert (call["actor_user_id"], call["season_deck_id"]) == (actor.id, deck_id)
+    if answer == "dispute":
+        assert call["note"] == "He conceded game three."
+    else:
+        assert "note" not in call
+
+
+def test_a_changed_entry_answers_409_with_its_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_confirm(*_args: object, **_kwargs: object) -> MatchResultContext:
+        raise result_services.ResultConflictError(
+            code="result_entry_changed", message="The result was changed. Check it again."
+        )
+
+    monkeypatch.setattr(result_services, "confirm_match_result", fake_confirm)
+    client = _player_client(_user())
+
+    response = client.post(
+        f"/api/v1/seasons/{uuid.uuid4()}/matches/{uuid.uuid4()}/result/confirm",
+        json={"entry_version": "2099-06-02T12:00:00Z"},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "result_entry_changed"
+
+
+def test_a_confirmation_takes_no_note() -> None:
+    client = _player_client(_user())
+
+    response = client.post(
+        f"/api/v1/seasons/{uuid.uuid4()}/matches/{uuid.uuid4()}/result/confirm",
+        json={"entry_version": "2099-06-02T12:00:00Z", "note": "Sneaky."},
+    )
+
+    assert response.status_code == 422
 
 
 def test_list_standings_requires_standings_read_permission() -> None:

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import ANY
 
 import pytest
@@ -27,6 +29,7 @@ from app.modules.seasons.models import (
     SeasonParticipantStatus,
     SeasonResultSubmission,
     SeasonResultSubmissionDeckCard,
+    SeasonResultSubmissionKind,
     SeasonSchedule,
     SeasonScheduleKind,
     SeasonScheduleRound,
@@ -36,8 +39,12 @@ from app.modules.seasons.models import (
 )
 from app.modules.seasons.results import (
     MatchResultScore,
+    ResultConflictError,
+    ResultForbiddenError,
     SubmittedDeckCardResult,
     cancel_match,
+    confirm_match_result,
+    dispute_match_result,
     forfeit_match,
     get_match_result_context,
     reset_match_result,
@@ -51,7 +58,7 @@ from tests.support.db_fakes import FakeExecuteResult
 
 
 class FakeResultsSession:
-    def __init__(self, execute_results: list[list[object]]) -> None:
+    def __init__(self, execute_results: list[Any]) -> None:
         self.execute_results = execute_results
         self.added: list[object] = []
         self.flush_count = 0
@@ -63,7 +70,9 @@ class FakeResultsSession:
 
     async def execute(self, statement: object) -> FakeExecuteResult:
         del statement
-        return FakeExecuteResult(self.execute_results.pop(0))
+        values = self.execute_results.pop(0)
+        # A callable answers with rows the service has made by then, such as a deck snapshot.
+        return FakeExecuteResult(values() if callable(values) else values)
 
     async def flush(self) -> None:
         self.flush_count += 1
@@ -73,6 +82,9 @@ class FakeResultsSession:
 
     async def rollback(self) -> None:
         self.rollback_count += 1
+
+
+ENTERED_AT = datetime(2099, 6, 2, 12, 0, tzinfo=UTC)
 
 
 def _user(**overrides: object) -> User:
@@ -191,6 +203,7 @@ def _submission(
     player_one_game_wins: int,
     player_two_game_wins: int,
     note: str | None = None,
+    kind: SeasonResultSubmissionKind = SeasonResultSubmissionKind.ENTRY,
 ) -> SeasonResultSubmission:
     return SeasonResultSubmission(
         id=uuid.uuid4(),
@@ -199,11 +212,13 @@ def _submission(
         match_id=match.id,
         user_id=user_id,
         attempt_number=1,
+        kind=kind,
         winner_user_id=winner_user_id,
         player_one_game_wins=player_one_game_wins,
         player_two_game_wins=player_two_game_wins,
         note=note,
-        submitted_at=datetime(2099, 6, 2, 12, 0, tzinfo=UTC),
+        submitted_at=ENTERED_AT,
+        updated_at=ENTERED_AT,
     )
 
 
@@ -265,141 +280,304 @@ def _deck_card_row(
     return submission_id, deck_name, snapshot, card, card_set
 
 
-def test_first_result_submission_stays_private_and_does_not_complete_match() -> None:
-    actor = _user(username="player-one")
-    opponent = _user(username="player-two")
-    season = _season(actor.id)
-    schedule = _published_schedule(season.id)
-    actor_participant = _participant(season_id=season.id, user_id=actor.id)
-    opponent_participant = _participant(season_id=season.id, user_id=opponent.id)
+def _two_players(
+    *, catch_up_state: str = "never", kind: SeasonScheduleKind = SeasonScheduleKind.REGULAR_SEASON
+) -> SimpleNamespace:
+    """Player One enters against Player Two; a commissioner who doesn't play manages the season."""
+    one = _user(username="player-one", display_name="Player One")
+    two = _user(username="player-two", display_name="Player Two")
+    commissioner = _user(username="commish")
+    season = _season_in_state(one.id, catch_up_state)
+    schedule = _published_schedule(season.id, kind)
+    one_participant = _participant(season_id=season.id, user_id=one.id)
+    two_participant = _participant(season_id=season.id, user_id=two.id)
+    commissioner_participant = _participant(
+        season_id=season.id, user_id=commissioner.id, role=SeasonParticipantRole.COMMISSIONER
+    )
     match = _match(
+        season=season, schedule=schedule, player_one=one_participant, player_two=two_participant
+    )
+    return SimpleNamespace(
+        one=one,
+        two=two,
+        commissioner=commissioner,
         season=season,
         schedule=schedule,
-        player_one=actor_participant,
-        player_two=opponent_participant,
+        one_participant=one_participant,
+        two_participant=two_participant,
+        commissioner_participant=commissioner_participant,
+        match=match,
+        silent=catch_up_state == "in_catch_up" and kind is SeasonScheduleKind.REGULAR_SEASON,
     )
-    db = FakeResultsSession(
+
+
+def _pending_result(world: SimpleNamespace) -> SeasonMatchResult:
+    return SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=world.season.id,
+        schedule_id=world.schedule.id,
+        match_id=world.match.id,
+        status=SeasonMatchResultStatus.PENDING,
+        attempt_number=1,
+    )
+
+
+def _entry(world: SimpleNamespace, **overrides: Any) -> SeasonResultSubmission:
+    values: dict[str, Any] = {
+        "season": world.season,
+        "schedule": world.schedule,
+        "match": world.match,
+        "user_id": world.one.id,
+        "winner_user_id": world.one.id,
+        "player_one_game_wins": 2,
+        "player_two_game_wins": 1,
+    }
+    values.update(overrides)
+    return _submission(**values)
+
+
+def _one_wins(world: SimpleNamespace) -> MatchResultScore:
+    return MatchResultScore(
+        winner_user_id=world.one.id, player_one_game_wins=2, player_two_game_wins=1
+    )
+
+
+def _entering(world: SimpleNamespace, *lookups: Any) -> FakeResultsSession:
+    """The queries entering takes, with no result or entry yet, then the given lookups."""
+    return FakeResultsSession(
         execute_results=[
-            [season],
-            [match],
-            [schedule],
-            [actor_participant],
+            [world.season],
+            [world.match],
+            [world.schedule],
+            [world.one_participant],
             [],
             [],
-            [],
+            *lookups,
         ]
     )
 
-    result = asyncio.run(
+
+def _answering(
+    world: SimpleNamespace, result: SeasonMatchResult, *lookups: Any
+) -> FakeResultsSession:
+    """The queries Player Two's answer takes, with Player One's entry in, then the lookups."""
+    return FakeResultsSession(
+        execute_results=[
+            [world.season],
+            [world.match],
+            [world.schedule],
+            [world.two_participant],
+            [result],
+            [_entry(world)],
+            *lookups,
+        ]
+    )
+
+
+def test_entering_a_result_keeps_the_match_open_and_tells_the_other_player() -> None:
+    world = _two_players()
+    db = _entering(
+        world,
+        [date(2099, 6, 1)],
+        [_round(world.match, SeasonScheduleKind.REGULAR_SEASON)],
+        [world.one, world.two],
+        [],
+    )
+
+    context = asyncio.run(
         submit_match_result(
             db,
-            season_id=season.id,
-            match_id=match.id,
-            actor_user_id=actor.id,
+            season_id=world.season.id,
+            match_id=world.match.id,
+            actor_user_id=world.one.id,
             actor_global_roles=(),
-            score=MatchResultScore(
-                winner_user_id=actor.id,
-                player_one_game_wins=2,
-                player_two_game_wins=1,
-            ),
+            score=_one_wins(world),
             note="Close match.",
             request_id="request-123",
-            now=datetime(2099, 6, 2, 12, 0, tzinfo=UTC),
+            now=ENTERED_AT,
         )
     )
 
     created_result = next(item for item in db.added if isinstance(item, SeasonMatchResult))
-    submission = next(item for item in db.added if isinstance(item, SeasonResultSubmission))
-    assert result.result is created_result
-    assert result.result.status is SeasonMatchResultStatus.PENDING
-    assert result.visible_submissions == (submission,)
-    assert result.all_submissions == (submission,)
-    assert submission.note == "Close match."
-    # No deck chosen: the side names none and saves no deck snapshot rows.
-    assert (submission.season_deck_id, submission.season_deck_name) == (None, None)
+    entry = next(item for item in db.added if isinstance(item, SeasonResultSubmission))
+    assert context.result is created_result
+    assert created_result.status is SeasonMatchResultStatus.PENDING
+    assert context.visible_submissions == context.all_submissions == (entry,)
+    assert (entry.kind, entry.note, entry.submitted_at, entry.updated_at) == (
+        SeasonResultSubmissionKind.ENTRY,
+        "Close match.",
+        ENTERED_AT,
+        ENTERED_AT,
+    )
+    # No deck chosen: the entry names none and saves no deck snapshot rows.
+    assert (entry.season_deck_id, entry.season_deck_name) == (None, None)
     assert not any(isinstance(item, SeasonResultSubmissionDeckCard) for item in db.added)
-    assert match.status is SeasonMatchStatus.SCHEDULED
-    assert match.result_activity_started_at == datetime(2099, 6, 2, 12, 0, tzinfo=UTC)
-    assert [item for item in db.added if isinstance(item, Notification)] == []
+    assert world.match.status is SeasonMatchStatus.SCHEDULED
+    assert world.match.result_activity_started_at == ENTERED_AT
+    # Unanswered, it confirms when the week ends: midnight New York time a week after it began.
+    assert context.auto_confirm_at == datetime(2099, 6, 8, 4, 0, tzinfo=UTC)
+    [notice] = [item for item in db.added if isinstance(item, Notification)]
+    assert (notice.user_id, notice.type, notice.title, notice.actor_user_id) == (
+        world.two.id,
+        NotificationType.MATCH_RESULT_ENTERED,
+        "Match result entered",
+        world.one.id,
+    )
+    assert notice.body == (
+        "Player One entered the result of your Week 1 match vs Player One: Player One won 2-1."
+        " Confirm or dispute it by Mon, Jun 8, 12:00 AM EDT."
+    )
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
-    assert [audit.action for audit in audit_logs] == ["match.result_submit"]
-    assert audit_logs[0].request_id == "request-123"
+    assert [(audit.action, audit.request_id) for audit in audit_logs] == [
+        ("match.result_submit", "request-123")
+    ]
     assert db.commit_count == 1
 
 
 @pytest.mark.parametrize("in_catch_up", [False, True])
-def test_result_submission_snapshots_selected_season_deck_cards(in_catch_up: bool) -> None:
-    actor = _user(username="player-one")
-    opponent = _user(username="player-two")
-    # A catch-up season takes a past week's result the same way.
-    season = _season(actor.id, catch_up=in_catch_up)
-    schedule = _published_schedule(season.id)
-    actor_participant = _participant(season_id=season.id, user_id=actor.id)
-    opponent_participant = _participant(season_id=season.id, user_id=opponent.id)
-    match = _match(
-        season=season,
-        schedule=schedule,
-        player_one=actor_participant,
-        player_two=opponent_participant,
-    )
+def test_an_entry_snapshots_the_chosen_season_deck(in_catch_up: bool) -> None:
+    # A catch-up season takes a past week's result the same way, silently.
+    world = _two_players(catch_up_state="in_catch_up" if in_catch_up else "never")
     deck = SeasonDeck(
         id=uuid.uuid4(),
-        season_id=season.id,
-        user_id=actor.id,
+        season_id=world.season.id,
+        user_id=world.one.id,
         name="Week One Tempo",
         sort_order=0,
     )
     card, card_set = _printing()
     card_printing_id = card.id
-    db = FakeResultsSession(
-        execute_results=[
-            [season],
-            [match],
-            [schedule],
-            [actor_participant],
-            [],
-            [],
-            [],
-            [deck],
-            [(card, card_set)],
-        ]
+
+    def snapshot_rows() -> list[object]:
+        entry = next(item for item in db.added if isinstance(item, SeasonResultSubmission))
+        snapshot = next(
+            item for item in db.added if isinstance(item, SeasonResultSubmissionDeckCard)
+        )
+        return [(entry.id, deck.name, snapshot, card, card_set)]
+
+    notice_lookups: list[Any] = (
+        []
+        if in_catch_up
+        else [[_round(world.match, SeasonScheduleKind.REGULAR_SEASON)], [world.one, world.two]]
+    )
+    db = _entering(
+        world, [deck], [(card, card_set)], [date(2099, 6, 1)], *notice_lookups, snapshot_rows
     )
 
-    result = asyncio.run(
+    context = asyncio.run(
         submit_match_result(
             db,
-            season_id=season.id,
-            match_id=match.id,
-            actor_user_id=actor.id,
+            season_id=world.season.id,
+            match_id=world.match.id,
+            actor_user_id=world.one.id,
             actor_global_roles=(),
-            score=MatchResultScore(
-                winner_user_id=actor.id,
-                player_one_game_wins=2,
-                player_two_game_wins=1,
-            ),
+            score=_one_wins(world),
             season_deck_id=deck.id,
             request_id="request-deck",
-            now=datetime(2099, 6, 2, 12, 0, tzinfo=UTC),
+            now=ENTERED_AT,
         )
     )
 
-    submission = next(item for item in db.added if isinstance(item, SeasonResultSubmission))
+    entry = next(item for item in db.added if isinstance(item, SeasonResultSubmission))
     snapshot = next(item for item in db.added if isinstance(item, SeasonResultSubmissionDeckCard))
-    assert submission.season_deck_id == deck.id
-    assert submission.season_deck_name == "Week One Tempo"
-    assert snapshot.submission_id == submission.id
+    assert (entry.season_deck_id, entry.season_deck_name) == (deck.id, "Week One Tempo")
+    assert snapshot.submission_id == entry.id
     assert snapshot.season_deck_id == deck.id
     assert snapshot.card_printing_id == card_printing_id
-    assert snapshot.card_name == "Lightning Bolt"
-    assert snapshot.set_code == "clu"
-    assert snapshot.collector_number == "141"
-    assert result.submitted_deck_cards[submission.id] == (
+    assert (snapshot.card_name, snapshot.set_code, snapshot.collector_number) == (
+        "Lightning Bolt",
+        "clu",
+        "141",
+    )
+    assert context.submitted_deck_cards[entry.id] == (
         SubmittedDeckCardResult(
             snapshot=snapshot, printing=CardSearchResult(card=card, set_record=card_set)
         ),
     )
-    response = MatchResultResponse.from_context(result).model_dump(mode="json")
+    response = MatchResultResponse.from_context(context).model_dump(mode="json")
     assert response["submissions"][0]["submitted_deck"]["current_deck_name"] == "Week One Tempo"
+    assert response["submissions"][0]["season_deck_name"] == "Week One Tempo"
+    assert len([item for item in db.added if isinstance(item, Notification)]) == (
+        0 if in_catch_up else 1
+    )
+
+
+@pytest.mark.parametrize("actor", ["one", "two"])
+def test_a_second_entry_is_refused_so_the_player_confirms_or_disputes_instead(actor: str) -> None:
+    world = _two_players()
+    actor_participant = world.one_participant if actor == "one" else world.two_participant
+    db = FakeResultsSession(
+        execute_results=[
+            [world.season],
+            [world.match],
+            [world.schedule],
+            [actor_participant],
+            [_pending_result(world)],
+            [_entry(world)],
+        ]
+    )
+
+    with pytest.raises(ResultConflictError) as refused:
+        asyncio.run(
+            submit_match_result(
+                db,
+                season_id=world.season.id,
+                match_id=world.match.id,
+                actor_user_id=getattr(world, actor).id,
+                actor_global_roles=(),
+                score=_one_wins(world),
+                now=ENTERED_AT,
+            )
+        )
+
+    assert (refused.value.status_code, refused.value.code) == (409, "result_already_entered")
+    assert db.added == []
+    assert db.rollback_count == 1
+
+
+@pytest.mark.parametrize("answer", [confirm_match_result, dispute_match_result])
+@pytest.mark.parametrize("problem", ["changed", "own_entry"])
+def test_an_answer_to_a_changed_entry_or_to_ones_own_entry_is_refused(
+    answer: Any, problem: str
+) -> None:
+    world = _two_players()
+    actor, participant = (
+        (world.two, world.two_participant)
+        if problem == "changed"
+        else (world.one, world.one_participant)
+    )
+    db = FakeResultsSession(
+        execute_results=[
+            [world.season],
+            [world.match],
+            [world.schedule],
+            [participant],
+            [_pending_result(world)],
+            [_entry(world)],
+        ]
+    )
+
+    with pytest.raises((ResultConflictError, ResultForbiddenError)) as refused:
+        asyncio.run(
+            answer(
+                db,
+                season_id=world.season.id,
+                match_id=world.match.id,
+                actor_user_id=actor.id,
+                actor_global_roles=(),
+                # The version this player saw: an earlier one when the entry changed since.
+                entry_version=ENTERED_AT - timedelta(minutes=5)
+                if problem == "changed"
+                else ENTERED_AT,
+            )
+        )
+
+    if problem == "changed":
+        assert (refused.value.status_code, refused.value.code) == (409, "result_entry_changed")
+    else:
+        assert isinstance(refused.value, ResultForbiddenError)
+    assert db.added == []
+    assert db.rollback_count == 1
 
 
 @pytest.mark.parametrize(
@@ -407,8 +585,9 @@ def test_result_submission_snapshots_selected_season_deck_cards(in_catch_up: boo
     [
         # Once confirmed, every season member sees both decks played.
         (SeasonMatchResultStatus.CONFIRMED, "member", {"one", "two"}, {"one", "two"}),
-        # Before that, a player sees their own deck, never the opponent's submission (D-115).
+        # Before that, both players see the entry, and only its author sees its deck (#498, D-115).
         (SeasonMatchResultStatus.PENDING, "one", {"one"}, {"one"}),
+        (SeasonMatchResultStatus.PENDING, "two", {"one"}, set()),
         # A member who isn't playing sees nothing yet (#494).
         (SeasonMatchResultStatus.PENDING, "member", set(), set()),
         # A dispute shows managers both decks and each player only their own (D-115).
@@ -469,6 +648,12 @@ def test_match_result_shows_submitted_decks_only_to_allowed_viewers(
         submission.season_deck_id = uuid.uuid4()
         submission.season_deck_name = f"Deck {name}"
         submissions[name] = submission
+    pending = status is SeasonMatchResultStatus.PENDING
+    if pending:
+        # A pending result has player one's entry only.
+        del submissions["two"]
+    else:
+        submissions["two"].kind = SeasonResultSubmissionKind.CONFIRM
     # The fake session answers with every snapshot row; the service must keep only the ones it may show.
     deck_cards = [
         _deck_card_row(submission.id, f"Deck {name}", f"Card of {name}")
@@ -481,8 +666,11 @@ def test_match_result_shows_submitted_decks_only_to_allowed_viewers(
             [schedule],
             [participants[viewer]] if viewer in participants else [],
             [result],
-            [submissions["one"], submissions["two"]],
-            [*deck_cards],
+            list(submissions.values()),
+            # Looked up only for the decks this viewer may see.
+            *([[*deck_cards]] if shown_decks else []),
+            # The round's start date, for the deadline of an entry the viewer sees (#498).
+            *([[date(2099, 6, 1)]] if pending and shown_submitters else []),
         ]
     )
 
@@ -502,6 +690,7 @@ def test_match_result_shows_submitted_decks_only_to_allowed_viewers(
         name_by_user_id[submission["user_id"]]: submission for submission in response["submissions"]
     }
     assert set(by_submitter) == shown_submitters
+    assert (context.auto_confirm_at is not None) == (pending and bool(shown_submitters))
     assert {
         name for name, submission in by_submitter.items() if submission["submitted_deck"] is not None
     } == shown_decks
@@ -733,339 +922,229 @@ def _season_in_state(actor_user_id: uuid.UUID, catch_up_state: str) -> Season:
 
 
 @pytest.mark.parametrize(("catch_up_state", "kind"), CATCH_UP_CASES)
-def test_matching_second_submission_auto_confirms_and_notifies(
+def test_confirming_the_entry_confirms_the_result_and_notifies(
     catch_up_state: str, kind: SeasonScheduleKind, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _skip_playoff_advance(monkeypatch)
+    world = _two_players(catch_up_state=catch_up_state, kind=kind)
     # A player without a display name is named by username.
-    actor = _user(username="player-two", display_name="Player Two")
-    opponent = _user(username="player-one", display_name=None)
-    commissioner = _user(username="commish")
+    world.one.display_name = None
     admin = _user(username="admin")
-    season = _season_in_state(actor.id, catch_up_state)
-    silent = catch_up_state == "in_catch_up" and kind is SeasonScheduleKind.REGULAR_SEASON
-    schedule = _published_schedule(season.id, kind)
-    actor_participant = _participant(season_id=season.id, user_id=actor.id)
-    opponent_participant = _participant(season_id=season.id, user_id=opponent.id)
-    commissioner_participant = _participant(
-        season_id=season.id,
-        user_id=commissioner.id,
-        role=SeasonParticipantRole.COMMISSIONER,
-    )
-    match = _match(
-        season=season,
-        schedule=schedule,
-        player_one=opponent_participant,
-        player_two=actor_participant,
-    )
-    existing_result = SeasonMatchResult(
-        id=uuid.uuid4(),
-        season_id=season.id,
-        schedule_id=schedule.id,
-        match_id=match.id,
-        status=SeasonMatchResultStatus.PENDING,
-        attempt_number=1,
-    )
-    first_submission = _submission(
-        season=season,
-        schedule=schedule,
-        match=match,
-        user_id=opponent.id,
-        winner_user_id=opponent.id,
-        player_one_game_wins=2,
-        player_two_game_wins=1,
-    )
-    # The opponent named a deck and this side names none: the score alone confirms.
-    first_submission.season_deck_id = uuid.uuid4()
-    first_submission.season_deck_name = "Week One Tempo"
-    # Catch-up sends no notifications, so it never looks up the match or managers to notify.
-    notice_lookups: list[list[object]] = [] if silent else [[_round(match, kind)], [opponent, actor]]
-    manager_lookups: list[list[object]] = (
-        [] if silent else [[actor_participant, opponent_participant, commissioner_participant], [admin]]
-    )
+    result = _pending_result(world)
+    # Player One's entry names a deck and Player Two's confirmation none.
+    deck_id = uuid.uuid4()
     regular = kind is SeasonScheduleKind.REGULAR_SEASON
+    participants = [world.one_participant, world.two_participant, world.commissioner_participant]
+    # Catch-up sends no notifications, so it never looks up the match or managers to notify.
+    notify_lookups: list[Any] = (
+        []
+        if world.silent
+        else [[_round(world.match, kind)], [world.one, world.two], participants, [admin]]
+    )
     # A regular-season result looks up the players' rounds for the Weekly Add line: a round 1
-    # match, and a round 2 bye for the opponent.
+    # match, and a round 2 bye for Player One.
     scheduled = SeasonMatchStatus.SCHEDULED
-    weekly_add_lookups: list[list[object]] = (
+    weekly_add_lookups: list[Any] = (
         [
             [
-                (1, match.id, None, opponent.id, actor.id, scheduled),
-                (2, uuid.uuid4(), opponent.id, None, None, scheduled),
+                (1, world.match.id, None, world.one.id, world.two.id, scheduled),
+                (2, uuid.uuid4(), world.one.id, None, None, scheduled),
             ]
         ]
-        if regular and not silent
+        if regular and not world.silent
         else []
     )
-    db = FakeResultsSession(
-        execute_results=[
-            [season],
-            [match],
-            [schedule],
-            [actor_participant],
-            [existing_result],
-            [],
-            [first_submission],
-            *notice_lookups,
-            *manager_lookups,
-            *weekly_add_lookups,
-            [],
-        ]
-    )
+    db = _answering(world, result, *notify_lookups, *weekly_add_lookups, [])
+    entry = db.execute_results[5][0]
+    entry.season_deck_id = deck_id
+    entry.season_deck_name = "Week One Tempo"
 
-    result = asyncio.run(
-        submit_match_result(
+    context = asyncio.run(
+        confirm_match_result(
             db,
-            season_id=season.id,
-            match_id=match.id,
-            actor_user_id=actor.id,
+            season_id=world.season.id,
+            match_id=world.match.id,
+            actor_user_id=world.two.id,
             actor_global_roles=(),
-            score=MatchResultScore(
-                winner_user_id=opponent.id,
-                player_one_game_wins=2,
-                player_two_game_wins=1,
-            ),
-            note=None,
+            entry_version=ENTERED_AT,
             request_id="request-456",
             now=datetime(2099, 6, 2, 13, 0, tzinfo=UTC),
         )
     )
 
-    assert result.result is existing_result
-    assert existing_result.status is SeasonMatchResultStatus.CONFIRMED
-    assert existing_result.winner_user_id == opponent.id
-    assert existing_result.player_one_game_wins == 2
-    assert existing_result.player_two_game_wins == 1
-    assert match.status is SeasonMatchStatus.COMPLETED
+    assert context.result is result
+    assert (result.status, result.resolution_source, result.resolved_by_user_id) == (
+        SeasonMatchResultStatus.CONFIRMED,
+        "player_confirm",
+        None,
+    )
+    assert (result.winner_user_id, result.player_one_game_wins, result.player_two_game_wins) == (
+        world.one.id,
+        2,
+        1,
+    )
+    assert world.match.status is SeasonMatchStatus.COMPLETED
+    confirmation = next(item for item in db.added if isinstance(item, SeasonResultSubmission))
+    assert (confirmation.kind, confirmation.user_id, confirmation.winner_user_id) == (
+        SeasonResultSubmissionKind.CONFIRM,
+        world.two.id,
+        world.one.id,
+    )
     assert {
-        submission.user_id: submission.season_deck_id for submission in result.visible_submissions
-    } == {actor.id: None, opponent.id: first_submission.season_deck_id}
+        submission.user_id: submission.season_deck_id for submission in context.visible_submissions
+    } == {world.one.id: deck_id, world.two.id: None}
     notifications = [item for item in db.added if isinstance(item, Notification)]
     assert {notification.type for notification in notifications} == (
-        set() if silent else {NotificationType.MATCH_RESULT}
+        set() if world.silent else {NotificationType.MATCH_RESULT}
     )
     # Each player reads their own match and opponent; the managers read both players (#272).
     week = _week(kind)
-    for_opponent = f"The result of your {week} match vs Player Two is confirmed: player-one won 2-1."
-    for_actor = f"The result of your {week} match vs player-one is confirmed: player-one won 2-1."
+    for_one = f"The result of your {week} match vs Player Two is confirmed: player-one won 2-1."
+    for_two = f"The result of your {week} match vs player-one is confirmed: player-one won 2-1."
     for_managers = (
         f"The result of the {week} match player-one vs Player Two is confirmed: player-one won 2-1."
     )
-    # The result opens the opponent's Week 1, and their round 2 bye week with it (#451).
-    # The submitting player hears about their own Week 1 too (AID-334); a playoff result
-    # opens no Weekly Add, so they get no notice of their own submission.
+    # The result opens Player One's Week 1, and their round 2 bye week with it (#451). The
+    # confirming player hears about their own Week 1 too (AID-334); a playoff result opens no
+    # Weekly Add, so they get no notice of their own confirmation.
     expected_bodies = (
         {}
-        if silent
+        if world.silent
         else {
-            opponent.id: f"{for_opponent} Your Week 1 and Week 2 Weekly Adds are open.",
-            actor.id: f"{for_actor} Your Week 1 Weekly Add is open.",
-            commissioner.id: for_managers,
+            world.one.id: f"{for_one} Your Week 1 and Week 2 Weekly Adds are open.",
+            world.two.id: f"{for_two} Your Week 1 Weekly Add is open.",
+            world.commissioner.id: for_managers,
             admin.id: for_managers,
         }
         if regular
-        else {opponent.id: for_opponent, commissioner.id: for_managers, admin.id: for_managers}
+        else {world.one.id: for_one, world.commissioner.id: for_managers, admin.id: for_managers}
     )
     assert {
         notification.user_id: notification.body for notification in notifications
     } == expected_bodies
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
-    assert [audit.action for audit in audit_logs] == [
-        "match.result_submit",
-        "match.result_auto_confirm",
+    assert [(audit.action, audit.actor_user_id) for audit in audit_logs] == [
+        ("match.result_confirm", world.two.id)
     ]
     assert db.commit_count == 1
 
 
 @pytest.mark.parametrize(("catch_up_state", "kind"), CATCH_UP_CASES)
-def test_mismatched_second_submission_creates_visible_dispute(
+def test_disputing_the_entry_records_the_other_side_for_the_commissioner(
     catch_up_state: str, kind: SeasonScheduleKind
 ) -> None:
-    actor = _user(username="player-two", display_name="Player Two")
-    opponent = _user(username="player-one", display_name="Player One")
-    commissioner = _user(username="commish")
-    season = _season_in_state(actor.id, catch_up_state)
-    silent = catch_up_state == "in_catch_up" and kind is SeasonScheduleKind.REGULAR_SEASON
-    schedule = _published_schedule(season.id, kind)
-    actor_participant = _participant(season_id=season.id, user_id=actor.id)
-    opponent_participant = _participant(season_id=season.id, user_id=opponent.id)
-    commissioner_participant = _participant(
-        season_id=season.id,
-        user_id=commissioner.id,
-        role=SeasonParticipantRole.COMMISSIONER,
+    world = _two_players(catch_up_state=catch_up_state, kind=kind)
+    result = _pending_result(world)
+    participants = [world.one_participant, world.two_participant, world.commissioner_participant]
+    notify_lookups: list[Any] = (
+        []
+        if world.silent
+        else [[_round(world.match, kind)], [world.one, world.two], participants, []]
     )
-    match = _match(
-        season=season,
-        schedule=schedule,
-        player_one=opponent_participant,
-        player_two=actor_participant,
-    )
-    existing_result = SeasonMatchResult(
-        id=uuid.uuid4(),
-        season_id=season.id,
-        schedule_id=schedule.id,
-        match_id=match.id,
-        status=SeasonMatchResultStatus.PENDING,
-        attempt_number=1,
-    )
-    first_submission = _submission(
-        season=season,
-        schedule=schedule,
-        match=match,
-        user_id=opponent.id,
-        winner_user_id=opponent.id,
-        player_one_game_wins=2,
-        player_two_game_wins=0,
-        note="I won.",
-    )
-    notice_lookups: list[list[object]] = [] if silent else [[_round(match, kind)], [opponent, actor]]
-    manager_lookups: list[list[object]] = (
-        [] if silent else [[actor_participant, opponent_participant, commissioner_participant]]
-    )
-    db = FakeResultsSession(
-        execute_results=[
-            [season],
-            [match],
-            [schedule],
-            [actor_participant],
-            [existing_result],
-            [],
-            [first_submission],
-            *notice_lookups,
-            *manager_lookups,
-            [],
-        ]
-    )
+    db = _answering(world, result, *notify_lookups, [])
 
-    result = asyncio.run(
-        submit_match_result(
+    context = asyncio.run(
+        dispute_match_result(
             db,
-            season_id=season.id,
-            match_id=match.id,
-            actor_user_id=actor.id,
+            season_id=world.season.id,
+            match_id=world.match.id,
+            actor_user_id=world.two.id,
             actor_global_roles=(),
-            score=MatchResultScore(
-                winner_user_id=actor.id,
-                player_one_game_wins=1,
-                player_two_game_wins=2,
-            ),
-            note="I won this one.",
+            entry_version=ENTERED_AT,
+            note="He conceded game three.",
             request_id="request-789",
             now=datetime(2099, 6, 2, 14, 0, tzinfo=UTC),
         )
     )
 
-    assert result.result.status is SeasonMatchResultStatus.DISPUTED
-    assert result.result.winner_user_id is None
-    assert match.status is SeasonMatchStatus.SCHEDULED
-    assert {submission.user_id for submission in result.visible_submissions} == {
-        actor.id,
-        opponent.id,
+    assert context.result.status is SeasonMatchResultStatus.DISPUTED
+    assert context.result.winner_user_id is None
+    assert world.match.status is SeasonMatchStatus.SCHEDULED
+    dispute = next(item for item in db.added if isinstance(item, SeasonResultSubmission))
+    # A dispute keeps the disputing player's note and no score.
+    assert (dispute.kind, dispute.user_id, dispute.note) == (
+        SeasonResultSubmissionKind.DISPUTE,
+        world.two.id,
+        "He conceded game three.",
+    )
+    assert (dispute.winner_user_id, dispute.player_one_game_wins, dispute.player_two_game_wins) == (
+        None,
+        None,
+        None,
+    )
+    assert {submission.user_id for submission in context.visible_submissions} == {
+        world.one.id,
+        world.two.id,
     }
     notifications = [item for item in db.added if isinstance(item, Notification)]
-    assert {notification.user_id for notification in notifications} == (
-        set() if silent else {opponent.id, commissioner.id}
-    )
     assert {notification.type for notification in notifications} == (
-        set() if silent else {NotificationType.MATCH_DISPUTE}
+        set() if world.silent else {NotificationType.MATCH_DISPUTE}
     )
     week = _week(kind)
     assert {notification.user_id: notification.body for notification in notifications} == (
         {}
-        if silent
+        if world.silent
         else {
-            opponent.id: (
+            world.one.id: (
                 f"The results reported for your {week} match vs Player Two disagree and need review."
             ),
-            commissioner.id: (
+            world.commissioner.id: (
                 f"The results reported for the {week} match Player One vs Player Two disagree and"
                 " need review."
             ),
         }
     )
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
-    assert [audit.action for audit in audit_logs] == ["match.result_submit", "dispute.create"]
+    assert [(audit.action, audit.actor_user_id) for audit in audit_logs] == [
+        ("dispute.create", world.two.id)
+    ]
 
 
 @pytest.mark.parametrize(
     ("actor_kind", "shows_opponent_deck"),
     [("commissioner", True), ("admin", True), ("member", False)],
 )
-def test_conflicting_submission_response_shows_decks_like_the_match_page(
+def test_a_dispute_response_shows_decks_like_the_match_page(
     actor_kind: str, shows_opponent_deck: bool
 ) -> None:
-    actor = _user(username="player-two")
-    opponent = _user(username="player-one")
-    # A regular catch-up match sends no notifications, so the session answers only the result lookups.
-    season = _season_in_state(actor.id, "in_catch_up")
-    schedule = _published_schedule(season.id, SeasonScheduleKind.REGULAR_SEASON)
+    # A regular catch-up match sends no notifications, so the session answers only the lookups.
+    world = _two_players(catch_up_state="in_catch_up")
     # A commissioner or admin can play in the match too; managers see both decks in a dispute (D-115).
-    actor_participant = _participant(
-        season_id=season.id,
-        user_id=actor.id,
-        role=(
-            SeasonParticipantRole.COMMISSIONER
-            if actor_kind == "commissioner"
-            else SeasonParticipantRole.MEMBER
-        ),
-    )
-    opponent_participant = _participant(season_id=season.id, user_id=opponent.id)
-    match = _match(
-        season=season,
-        schedule=schedule,
-        player_one=opponent_participant,
-        player_two=actor_participant,
-    )
-    existing_result = SeasonMatchResult(
-        id=uuid.uuid4(),
-        season_id=season.id,
-        schedule_id=schedule.id,
-        match_id=match.id,
-        status=SeasonMatchResultStatus.PENDING,
-        attempt_number=1,
-    )
-    first_submission = _submission(
-        season=season,
-        schedule=schedule,
-        match=match,
-        user_id=opponent.id,
-        winner_user_id=opponent.id,
-        player_one_game_wins=2,
-        player_two_game_wins=0,
-    )
-    first_submission.season_deck_id = uuid.uuid4()
-    first_submission.season_deck_name = "Opponent deck"
+    if actor_kind == "commissioner":
+        world.two_participant.role = SeasonParticipantRole.COMMISSIONER
+    result = _pending_result(world)
     actor_deck = SeasonDeck(
-        id=uuid.uuid4(), season_id=season.id, user_id=actor.id, name="Actor deck", sort_order=0
+        id=uuid.uuid4(),
+        season_id=world.season.id,
+        user_id=world.two.id,
+        name="Actor deck",
+        sort_order=0,
     )
-    opponent_card = _deck_card_row(first_submission.id, "Opponent deck")
-    db = FakeResultsSession(
-        execute_results=[
-            [season],
-            [match],
-            [schedule],
-            [actor_participant],
-            [existing_result],
-            [],
-            [first_submission],
-            [actor_deck],
-            [_printing("Shock", "9")],
-            [opponent_card],
-        ]
-    )
+    shock, shock_set = _printing("Shock", "9")
+    entry_card: list[Any] = []
+
+    def deck_rows() -> list[object]:
+        # Every snapshot row; the service keeps only the ones this viewer may see.
+        dispute = next(item for item in db.added if isinstance(item, SeasonResultSubmission))
+        snapshot = next(
+            item for item in db.added if isinstance(item, SeasonResultSubmissionDeckCard)
+        )
+        return [*entry_card, (dispute.id, "Actor deck", snapshot, shock, shock_set)]
+
+    db = _answering(world, result, [actor_deck], [(shock, shock_set)], deck_rows)
+    entry = db.execute_results[5][0]
+    entry.season_deck_id = uuid.uuid4()
+    entry.season_deck_name = "Opponent deck"
+    entry_card.append(_deck_card_row(entry.id, "Opponent deck"))
 
     context = asyncio.run(
-        submit_match_result(
+        dispute_match_result(
             db,
-            season_id=season.id,
-            match_id=match.id,
-            actor_user_id=actor.id,
+            season_id=world.season.id,
+            match_id=world.match.id,
+            actor_user_id=world.two.id,
             actor_global_roles=(GlobalRole.ADMIN,) if actor_kind == "admin" else (),
-            score=MatchResultScore(
-                winner_user_id=actor.id,
-                player_one_game_wins=1,
-                player_two_game_wins=2,
-            ),
+            entry_version=ENTERED_AT,
             season_deck_id=actor_deck.id,
             request_id="request-conflict",
             now=datetime(2099, 6, 2, 14, 0, tzinfo=UTC),
@@ -1074,20 +1153,21 @@ def test_conflicting_submission_response_shows_decks_like_the_match_page(
     response = MatchResultResponse.from_context(context).model_dump(mode="json")
 
     assert context.result.status is SeasonMatchResultStatus.DISPUTED
-    decks_by_user = {
-        submission["user_id"]: submission["submitted_deck"] for submission in response["submissions"]
-    }
-    assert decks_by_user[str(actor.id)]["season_deck_name"] == "Actor deck"
-    assert decks_by_user[str(actor.id)]["cards"][0]["card_name"] == "Shock"
-    assert decks_by_user[str(actor.id)]["cards"][0]["card"]["name"] == "Shock"
+    by_user = {submission["user_id"]: submission for submission in response["submissions"]}
+    actor_side, entry_side = by_user[str(world.two.id)], by_user[str(world.one.id)]
+    assert actor_side["kind"] == "dispute"
+    assert actor_side["submitted_deck"]["season_deck_name"] == "Actor deck"
+    assert actor_side["submitted_deck"]["cards"][0]["card_name"] == "Shock"
+    assert actor_side["submitted_deck"]["cards"][0]["card"]["name"] == "Shock"
     if shows_opponent_deck:
-        assert decks_by_user[str(opponent.id)] == {
-            "season_deck_id": str(first_submission.season_deck_id),
+        assert entry_side["season_deck_name"] == "Opponent deck"
+        assert entry_side["submitted_deck"] == {
+            "season_deck_id": str(entry.season_deck_id),
             "season_deck_name": "Opponent deck",
             "current_deck_name": "Opponent deck",
             "cards": [
                 {
-                    "card_printing_id": str(opponent_card[3].id),
+                    "card_printing_id": str(entry_card[0][3].id),
                     "card_name": "Lightning Bolt",
                     "set_code": "clu",
                     "collector_number": "141",
@@ -1096,8 +1176,8 @@ def test_conflicting_submission_response_shows_decks_like_the_match_page(
             ],
         }
     else:
-        # A plain player sees only their own deck until the dispute is resolved.
-        assert decks_by_user[str(opponent.id)] is None
+        # A plain player sees only their own deck, not even its name, until it's resolved.
+        assert (entry_side["season_deck_name"], entry_side["submitted_deck"]) == (None, None)
 
 
 def test_regular_season_standings_use_confirmed_results_only_and_points_formula() -> None:

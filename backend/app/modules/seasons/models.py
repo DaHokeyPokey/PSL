@@ -88,6 +88,13 @@ class SeasonMatchResultStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+class SeasonResultSubmissionKind(StrEnum):
+    # One player enters the result; the other confirms or disputes it (#498).
+    ENTRY = "entry"
+    CONFIRM = "confirm"
+    DISPUTE = "dispute"
+
+
 class SeasonPlayoffBracketStatus(StrEnum):
     DRAFT = "draft"
     PUBLISHED = "published"
@@ -106,6 +113,8 @@ class NotificationType(StrEnum):
     MATCH_TIME_UPDATED = "match_time_updated"
     MATCH_RESULT = "match_result"
     MATCH_RESULT_RESET = "match_result_reset"
+    # A result entered, edited or withdrawn, sent to the other player (#498).
+    MATCH_RESULT_ENTERED = "match_result_entered"
     MATCH_CANCELLED = "match_cancelled"
     PLAYOFFS = "playoffs"
     SEASON_FINALIZED = "season_finalized"
@@ -792,10 +801,22 @@ class SeasonResultSubmission(Base):
             name="season_result_submissions_match_user_attempt_uq",
         ),
         CheckConstraint("attempt_number > 0", name="season_result_submissions_attempt_ck"),
+        # An entry or a confirmation carries the score; a dispute carries none (#498).
         CheckConstraint(
-            "player_one_game_wins IN (0, 1, 2) "
+            "("
+            "kind IN ('entry', 'confirm') "
+            "AND winner_user_id IS NOT NULL "
+            "AND player_one_game_wins IS NOT NULL "
+            "AND player_two_game_wins IS NOT NULL "
+            "AND player_one_game_wins IN (0, 1, 2) "
             "AND player_two_game_wins IN (0, 1, 2) "
-            "AND player_one_game_wins + player_two_game_wins IN (2, 3)",
+            "AND player_one_game_wins + player_two_game_wins IN (2, 3)"
+            ") OR ("
+            "kind = 'dispute' "
+            "AND winner_user_id IS NULL "
+            "AND player_one_game_wins IS NULL "
+            "AND player_two_game_wins IS NULL"
+            ")",
             name="season_result_submissions_score_ck",
         ),
         Index(
@@ -833,13 +854,23 @@ class SeasonResultSubmission(Base):
         default=1,
         server_default=text("1"),
     )
-    winner_user_id: Mapped[uuid.UUID] = mapped_column(
+    kind: Mapped[SeasonResultSubmissionKind] = mapped_column(
+        SqlEnum(
+            SeasonResultSubmissionKind,
+            name="season_result_submission_kind",
+            values_callable=_enum_values,
+        ),
+        nullable=False,
+        default=SeasonResultSubmissionKind.ENTRY,
+        server_default=SeasonResultSubmissionKind.ENTRY.value,
+    )
+    winner_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id"),
-        nullable=False,
+        nullable=True,
     )
-    player_one_game_wins: Mapped[int] = mapped_column(Integer, nullable=False)
-    player_two_game_wins: Mapped[int] = mapped_column(Integer, nullable=False)
+    player_one_game_wins: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    player_two_game_wins: Mapped[int | None] = mapped_column(Integer, nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     season_deck_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
@@ -848,6 +879,13 @@ class SeasonResultSubmission(Base):
     )
     season_deck_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     submitted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    # The entry's version: set on entry and on each edit. Confirm and Dispute send the version
+    # the player saw, so an entry changed underneath is refused (#498).
+    updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
         server_default=func.now(),
@@ -1501,6 +1539,7 @@ __all__ = [
     "SeasonPlayoffSeed",
     "SeasonResultSubmission",
     "SeasonResultSubmissionDeckCard",
+    "SeasonResultSubmissionKind",
     "SEASON_RULES_MAX_LENGTH",
     "SeasonRulesVersion",
     "SeasonSchedule",
