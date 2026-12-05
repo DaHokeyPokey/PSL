@@ -1,5 +1,6 @@
 import { Save } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useParams, useSearchParams } from "react-router-dom";
 
 import {
   listSeasonRulesVersions,
@@ -11,6 +12,15 @@ import {
   type SeasonRulesVersion
 } from "../../api/seasons";
 import { formatLocalDate, formatLogTime } from "../../app/formatTime";
+import {
+  announce,
+  OPENER_UNREACHABLE,
+  openViewerWindow,
+  PAGE_ID,
+  useAnnouncements,
+  ViewerWindowFrame,
+  WindowBlockedNote
+} from "../../app/viewerWindows";
 import { ToastNotification } from "../../components/ToastNotification";
 import { useConfirmAction } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
@@ -21,6 +31,8 @@ import { SeasonRulesEditor } from "./SeasonRulesEditor";
 interface ViewedVersion {
   rulesText: string;
   version: SeasonRulesVersion;
+  // The pop-up stands in for a window the browser blocked.
+  windowBlocked: boolean;
 }
 
 // The commissioner portal's Rules section for one season: edit, preview, save, and past versions.
@@ -38,7 +50,7 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
   const historyRequestRef = useRef(0);
   const isArchived = season?.status === "archived";
   const isUnchanged = rulesText === (savedRules?.rulesText ?? "");
-  const { confirmAction, confirmElements } = useConfirmAction();
+  const { confirmAction, confirmElements, showSuccess } = useConfirmAction();
   const leaveWarning = useUnsavedChangesWarning(savedRules !== null && !isArchived && !isUnchanged, "the season rules");
 
   useEffect(() => {
@@ -106,25 +118,57 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
     }
   }
 
+  // A version's own Restore, from its window: only for this page and this season. The window asked first and closes,
+  // so this page says it worked (#361).
+  useAnnouncements((message) => {
+    if (message.type === "rules-version-restore" && message.pageId === PAGE_ID && message.seasonId === seasonId) {
+      setRulesText(message.rulesText);
+      showSuccess(RULES_VERSION_RESTORED);
+    }
+  });
+
+  // Its own window (#475); the in-page pop-up when the browser blocks it or the screen is narrow.
   async function viewVersion(version: SeasonRulesVersion) {
+    const outcome = openViewerWindow(
+      "rules",
+      `/window/seasons/${encodeURIComponent(seasonId)}/rules/versions/${encodeURIComponent(version.id)}?opener=${PAGE_ID}`
+    );
+    if (outcome === "window") {
+      return;
+    }
     setError(null);
     try {
-      setViewedVersion({ rulesText: await loadSeasonRulesVersionText(seasonId, version.id), version });
+      setViewedVersion({
+        rulesText: await loadSeasonRulesVersionText(seasonId, version.id),
+        version,
+        windowBlocked: outcome === "blocked"
+      });
     } catch (caught) {
       setError(safeSeasonError(caught, "We could not load that version."));
     }
   }
 
+  // Restore replaces the editor's text, so it asks first, as a discard when the editor has unsaved changes (#361).
   function restoreViewedVersion() {
     if (viewedVersion) {
-      setRulesText(viewedVersion.rulesText);
-      setViewedVersion(null);
+      confirmAction({
+        confirmLabel: "Restore",
+        danger: !isUnchanged,
+        message: `Replace the current rules text with the version from ${formatLogTime(
+          viewedVersion.version.createdAt
+        )}? Save rules to keep it.`,
+        run: () => {
+          setRulesText(viewedVersion.rulesText);
+          setViewedVersion(null);
+        },
+        success: RULES_VERSION_RESTORED,
+        title: "Restore rules version"
+      });
     }
   }
 
   return (
     <div className="psl-commissioner-panel">
-      {confirmElements}
       {leaveWarning}
       {success ? (
         <ToastNotification onDismiss={() => setSuccess(null)} tone="success">
@@ -216,13 +260,8 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
               </h2>
             </header>
             <section className="modal-card-body psl-playoff-rules-content">
-              <div className="content">
-                {viewedVersion.rulesText.trim() ? (
-                  <SeasonRulesMarkdown text={viewedVersion.rulesText} />
-                ) : (
-                  <p>This version has no rules text.</p>
-                )}
-              </div>
+              {viewedVersion.windowBlocked ? <WindowBlockedNote /> : null}
+              <RulesVersionText rulesText={viewedVersion.rulesText} />
             </section>
             <footer className="modal-card-foot buttons">
               {isArchived ? null : (
@@ -237,7 +276,101 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
           </div>
         </div>
       ) : null}
+      {/* After the version pop-up, so the Restore step opens over it. */}
+      {confirmElements}
     </div>
+  );
+}
+
+const RULES_VERSION_RESTORED = "Rules version restored. Save rules to keep this.";
+
+function RulesVersionText({ rulesText }: { rulesText: string }) {
+  return (
+    <div className="content">
+      {rulesText.trim() ? <SeasonRulesMarkdown text={rulesText} /> : <p>This version has no rules text.</p>}
+    </div>
+  );
+}
+
+// A saved rules version in its own window (#475). Restore hands the text to the Rules section that opened it.
+export function SeasonRulesVersionWindow() {
+  const { seasonId, versionId } = useParams();
+  const [searchParams] = useSearchParams();
+  const openerId = searchParams.get("opener");
+  const [viewed, setViewed] = useState<{ isArchived: boolean; rulesText: string; version: SeasonRulesVersion } | null>(
+    null
+  );
+  const [error, setError] = useState<string | null>(null);
+  const { confirmAction, confirmElements } = useConfirmAction();
+
+  useEffect(() => {
+    if (!seasonId || !versionId) {
+      return;
+    }
+    let isMounted = true;
+    Promise.all([loadSeason(seasonId), listSeasonRulesVersions(seasonId), loadSeasonRulesVersionText(seasonId, versionId)])
+      .then(([season, versions, rulesText]) => {
+        const version = versions.find((item) => item.id === versionId);
+        if (isMounted) {
+          if (version) {
+            setViewed({ isArchived: season.status === "archived", rulesText, version });
+          } else {
+            setError("We could not load that version.");
+          }
+        }
+      })
+      .catch((caught: unknown) => {
+        if (isMounted) {
+          setError(safeSeasonError(caught, "We could not load that version."));
+        }
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, [seasonId, versionId]);
+
+  // Asks first; the page that opened the window says it worked, and an unreachable one keeps the step open (#361).
+  function restore() {
+    if (viewed && openerId && seasonId) {
+      confirmAction({
+        confirmLabel: "Restore",
+        message: "Replace the rules text in the editor that opened this window with this version? Save rules there to keep it.",
+        run: () => {
+          if (!announce({ pageId: openerId, rulesText: viewed.rulesText, seasonId, type: "rules-version-restore" })) {
+            throw new Error(`${OPENER_UNREACHABLE} Restore this version from there.`);
+          }
+          window.close();
+          return null;
+        },
+        title: "Restore rules version"
+      });
+    }
+  }
+
+  return (
+    <ViewerWindowFrame
+      isLoading={viewed === null}
+      loadError={error}
+      title={viewed ? `Version from ${formatLogTime(viewed.version.createdAt)}` : "Rules version"}
+    >
+      {viewed ? (
+        <section className="box psl-playoff-rules-content">
+          <RulesVersionText rulesText={viewed.rulesText} />
+          <div className="buttons">
+            {/* Restore fills the editor that opened this window, so it needs one. */}
+            {viewed.isArchived || !openerId ? null : (
+              <button className="button psl-vault-action-button" onClick={restore} type="button">
+                Restore
+              </button>
+            )}
+            <button className="button psl-vault-action-button" onClick={() => window.close()} type="button">
+              Close
+            </button>
+          </div>
+        </section>
+      ) : null}
+      {confirmElements}
+    </ViewerWindowFrame>
   );
 }
 

@@ -2272,6 +2272,384 @@ describe("Vault and season persistence", () => {
     expect(within(poolPanel).getAllByRole("article", { name: "Lightning Bolt" })).toHaveLength(1);
   });
 
+  it("opens Weekly Add in its own window, and reloads the Season Pool, its decks and the allowance when it saves", async () => {
+    const pool: SeasonPoolFixture = { quantity: 2 };
+    const deck: SeasonDeckFixture = { copies: 2 };
+    const opened = { focus: vi.fn() } as unknown as Window;
+    vi.mocked(window.open).mockReturnValue(opened);
+    const { fetchMock, user, weeklyAddButton } = await mountWeeklyAddVault({
+      deck,
+      pool,
+      submission: TWO_BOLTS_SUBMISSION
+    });
+    const poolPanel = screen.getByRole("region", { name: "Season Pool" });
+    const submissionLoads = () =>
+      fetchMock.mock.calls.filter(
+        ([input, init]) =>
+          requestUrl(input).pathname.endsWith("/card-pool/weekly-submission") && init?.method !== "PUT"
+      ).length;
+
+    await user.click(weeklyAddButton);
+    expect(window.open).toHaveBeenCalledWith(
+      "/window/seasons/season-1/weekly-add?week=1",
+      "psl-weekly-add",
+      "popup,width=1200,height=900"
+    );
+    expect(opened.focus).toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // The window saves, which takes a Lightning Bolt out of the pool and out of Deck X, and says so.
+    pool.quantity = 1;
+    deck.copies = 1;
+    const loadsBefore = submissionLoads();
+    const weeklyAddWindow = new BroadcastChannel("psl");
+    weeklyAddWindow.postMessage({ deckIds: ["season-deck-1"], from: "weekly-add-window", seasonId: "season-2", type: "season-pool-changed" });
+    weeklyAddWindow.postMessage({ deckIds: ["season-deck-1"], from: "weekly-add-window", seasonId: "season-1", type: "season-pool-changed" });
+
+    const deckStatus = within(screen.getByRole("region", { name: "Deck X" })).getByRole("list", { name: "Deck status" });
+    expect(await within(deckStatus).findByText("1 / 40 cards")).toBeTruthy();
+    await waitFor(() => {
+      expect(within(poolPanel).queryByLabelText("2 cards in Lightning Bolt stack")).toBeNull();
+    });
+    await waitFor(() => expect(submissionLoads()).toBe(loadsBefore + 1));
+    weeklyAddWindow.close();
+  });
+
+  it("shows the in-page Weekly Add with a note when the browser blocks its window", async () => {
+    const { dialog } = await openWeeklyAddVault({ submission: TWO_BOLTS_SUBMISSION });
+
+    expect(within(dialog).getByText("Your browser blocked the window, so it's shown here.")).toBeTruthy();
+  });
+
+  it("shows Weekly Add alone in its window, which warns about unsaved picks and tells other pages about a save", async () => {
+    const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-1")) {
+        return weekTwoSeasonResponse({ seasonStartDate: null });
+      }
+      if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+        return jsonResponse(
+          init?.method === "PUT"
+            ? {
+                ...weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 1 }], {
+                  ...EMPTY_WEEK_ALLOWANCE,
+                  submitted_cards: 1,
+                  remaining_cards: 5
+                }),
+                deck_changes: [seasonDeckChange("removed", "Lightning Bolt", null)]
+              }
+            : weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
+        );
+      }
+      return vaultRouteFetch()(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const otherPage = new BroadcastChannel("psl");
+    const heard = vi.fn();
+    otherPage.onmessage = (event: MessageEvent) => heard(event.data);
+    onTestFinished(() => otherPage.close());
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    onTestFinished(() => close.mockRestore());
+    const user = userEvent.setup();
+    const closeWithWarning = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    render(
+      <MemoryDataRouter initialEntries={["/window/seasons/season-1/weekly-add?week=1"]}>
+        <AppRoutes />
+      </MemoryDataRouter>
+    );
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Weekly Add · Pre-Week 1" })).toBeTruthy();
+    await waitFor(() => expect(document.title).toBe("Weekly Add · Pre-Week 1 · PSL"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "main navigation" })).toBeNull();
+    expect(await screen.findByText("Pre-Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+    expect(closeWithWarning()).toBe(false);
+    // The window hosts its own Import.
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    expect(await screen.findByRole("dialog", { name: "Import cards" })).toBeTruthy();
+    expect(window.open).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Close import" }));
+
+    await user.click(await screen.findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    expect(closeWithWarning()).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
+
+    expect(await screen.findByText(/^Weekly Add saved: 1 of 6 cards for Pre-Week 1\./)).toBeTruthy();
+    await waitFor(() => {
+      expect(heard).toHaveBeenCalledWith(
+        expect.objectContaining({ deckIds: ["season-deck-1"], seasonId: "season-1", type: "season-pool-changed" })
+      );
+    });
+    // The window stays open on the saved picks, which close without a warning; Cancel closes it.
+    expect(screen.getByText("Pre-Week 1: 6 allowed, 1 used, 5 left.")).toBeTruthy();
+    expect(closeWithWarning()).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(close).toHaveBeenCalled();
+  });
+
+  it("keeps a Weekly Add window on saves made elsewhere: clean picks follow them, unsaved picks stay", async () => {
+    const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    let served = weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE);
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-1")) {
+        return weekTwoSeasonResponse({ seasonStartDate: null });
+      }
+      if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+        return jsonResponse(served);
+      }
+      return vaultRouteFetch()(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const submissionLoads = () =>
+      fetchMock.mock.calls.filter(([input]) => requestUrl(input).pathname.endsWith("/card-pool/weekly-submission")).length;
+    const otherPage = new BroadcastChannel("psl");
+    onTestFinished(() => otherPage.close());
+    const user = userEvent.setup();
+
+    render(
+      <MemoryDataRouter initialEntries={["/window/seasons/season-1/weekly-add?week=1"]}>
+        <AppRoutes />
+      </MemoryDataRouter>
+    );
+    expect(await screen.findByText("Pre-Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+    expect(screen.getByText("Selected: 0 cards.")).toBeTruthy();
+
+    // Another page saved a Lightning Bolt for this week; another season's save changes nothing here.
+    served = weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 1 }], {
+      ...EMPTY_WEEK_ALLOWANCE,
+      submitted_cards: 1,
+      remaining_cards: 5
+    });
+    const loadsBefore = submissionLoads();
+    otherPage.postMessage({ deckIds: [], from: "season-page", seasonId: "season-2", type: "season-pool-changed" });
+    otherPage.postMessage({ deckIds: [], from: "season-page", seasonId: "season-1", type: "season-pool-changed" });
+    expect(await screen.findByText("Pre-Week 1: 6 allowed, 1 used, 5 left.")).toBeTruthy();
+    expect(screen.getByText("Selected: 1 card.")).toBeTruthy();
+    expect(submissionLoads()).toBe(loadsBefore + 1);
+
+    // Unsaved picks (the Lightning Bolt taken out) stay through the next save elsewhere; its allowance shows.
+    await user.click(await screen.findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await confirmStep(user, "Remove pick");
+    expect(screen.getByText("Selected: 0 cards.")).toBeTruthy();
+    served = weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 2 }], {
+      ...EMPTY_WEEK_ALLOWANCE,
+      submitted_cards: 2,
+      remaining_cards: 4
+    });
+    otherPage.postMessage({ deckIds: [], from: "season-page", seasonId: "season-1", type: "season-pool-changed" });
+    expect(await screen.findByText("Pre-Week 1: 6 allowed, 2 used, 4 left.")).toBeTruthy();
+    expect(screen.getByText("Selected: 0 cards.")).toBeTruthy();
+  });
+
+  it("keeps a Weekly Add window's own save when a refresh sent before it answers after it", async () => {
+    const window = mountHeldWeeklyAddWindow();
+    expect(await screen.findByText("Pre-Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+
+    // Another page's save starts a refresh, which answers with the picks as they stood: none.
+    window.holdLoads();
+    window.otherPage.postMessage({ deckIds: [], from: "season-page", seasonId: "season-1", type: "season-pool-changed" });
+    await waitFor(() => expect(window.heldLoads).toHaveLength(1));
+    await window.user.click(await screen.findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await window.user.click(screen.getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(window.user, "Save Weekly Add");
+    expect(await screen.findByText(/^Weekly Add saved: 1 of 6 cards/)).toBeTruthy();
+    expect(screen.getByText("Pre-Week 1: 6 allowed, 1 used, 5 left.")).toBeTruthy();
+
+    await act(async () => {
+      window.heldLoads[0]?.();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(screen.getByText("Pre-Week 1: 6 allowed, 1 used, 5 left.")).toBeTruthy();
+    expect(screen.getByText("Selected: 1 card.")).toBeTruthy();
+  });
+
+  it("keeps the newer of two Weekly Add refreshes when the older one answers last", async () => {
+    const window = mountHeldWeeklyAddWindow();
+    expect(await screen.findByText("Pre-Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+
+    window.holdLoads();
+    window.serve(1);
+    window.otherPage.postMessage({ deckIds: [], from: "season-page", seasonId: "season-1", type: "season-pool-changed" });
+    await waitFor(() => expect(window.heldLoads).toHaveLength(1));
+    window.serve(2);
+    window.otherPage.postMessage({ deckIds: [], from: "season-page", seasonId: "season-1", type: "season-pool-changed" });
+    await waitFor(() => expect(window.heldLoads).toHaveLength(2));
+
+    window.heldLoads[1]?.();
+    expect(await screen.findByText("Pre-Week 1: 6 allowed, 2 used, 4 left.")).toBeTruthy();
+    await act(async () => {
+      window.heldLoads[0]?.();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(screen.getByText("Pre-Week 1: 6 allowed, 2 used, 4 left.")).toBeTruthy();
+    expect(screen.getByText("Selected: 2 cards.")).toBeTruthy();
+  });
+
+  it("keeps a Weekly Add window's own save when its first load answers after a refresh and the save", async () => {
+    const window = mountHeldWeeklyAddWindow({ holdFirstLoad: true });
+    await waitFor(() => expect(window.heldLoads).toHaveLength(1));
+
+    // Another page's save starts a refresh, which answers first; the player then picks and saves.
+    window.otherPage.postMessage({ deckIds: [], from: "season-page", seasonId: "season-1", type: "season-pool-changed" });
+    await waitFor(() => expect(window.heldLoads).toHaveLength(2));
+    window.heldLoads[1]?.();
+    expect(await screen.findByText("Pre-Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+    await window.user.click(await screen.findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await window.user.click(screen.getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(window.user, "Save Weekly Add");
+    expect(await screen.findByText(/^Weekly Add saved: 1 of 6 cards/)).toBeTruthy();
+
+    await act(async () => {
+      window.heldLoads[0]?.();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(screen.getByText("Pre-Week 1: 6 allowed, 1 used, 5 left.")).toBeTruthy();
+    expect(screen.getByText("Selected: 1 card.")).toBeTruthy();
+  });
+
+  it("shows no load error in the open in-page Weekly Add when a week's first load fails after a refresh", async () => {
+    const openWeeks = [1, 2].map((week_number) => ({
+      week_number,
+      closes_at: "2026-06-09T04:00:00Z",
+      eligible: true,
+      submitted_cards: 0
+    }));
+    let failNextLoad = false;
+    const failHeldLoads: Array<() => void> = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-1")) {
+        return weekTwoSeasonResponse({ seasonStartDate: null, weeklyAddCurrentWeek: 2 });
+      }
+      if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+        if (failNextLoad) {
+          failNextLoad = false;
+          return new Promise<Response>((_resolve, reject) => {
+            failHeldLoads.push(() => reject(new TypeError("Failed to fetch")));
+          });
+        }
+        const week = Number(url.searchParams.get("week_number"));
+        return jsonResponse(weeklySubmissionEnvelope([], { ...EMPTY_WEEK_ALLOWANCE, open_weeks: openWeeks, week_number: week }));
+      }
+      return vaultRouteFetch()(input, init);
+    }) as unknown as typeof fetch;
+    const otherPage = new BroadcastChannel("psl");
+    onTestFinished(() => otherPage.close());
+    const user = userEvent.setup();
+    renderSeasonVaultRoute();
+    const weeklyAddButton = await screen.findByRole("button", { name: "Weekly Add" });
+    await waitFor(() => expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false"));
+    await user.click(weeklyAddButton);
+    const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    expect(await within(dialog).findByText("Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+
+    // Pre-Week 1's first load is held, to fail; another page's save meanwhile starts a refresh, which answers.
+    failNextLoad = true;
+    await user.selectOptions(within(dialog).getByLabelText("Week"), "1");
+    await waitFor(() => expect(failHeldLoads).toHaveLength(1));
+    otherPage.postMessage({ deckIds: [], from: "season-page", seasonId: "season-1", type: "season-pool-changed" });
+    expect(await within(dialog).findByText("Pre-Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+
+    await act(async () => {
+      failHeldLoads[0]?.();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(screen.queryByText("Weekly Add status is unavailable.")).toBeNull();
+    expect(within(dialog).getByText("Pre-Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+  });
+
+  it("keeps unsaved picks in the open in-page Weekly Add when a save elsewhere changes its allowance", async () => {
+    const served = { ...TWO_BOLTS_SUBMISSION };
+    const { dialog, user } = await openWeeklyAddVault({ submission: served });
+    expect(await within(dialog).findByText("Pre-Week 1: 6 allowed, 2 used, 4 left.")).toBeTruthy();
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await confirmStep(user, "Remove pick");
+    expect(within(dialog).getByText("Selected: 0 cards.")).toBeTruthy();
+
+    served.submission = weeklySubmissionEnvelope([{ card: BASE_SEARCH_CARDS[0], finish: "nonfoil", quantity: 3 }], {
+      ...EMPTY_WEEK_ALLOWANCE,
+      submitted_cards: 3,
+      remaining_cards: 3
+    }).submission;
+    const weeklyAddWindow = new BroadcastChannel("psl");
+    onTestFinished(() => weeklyAddWindow.close());
+    weeklyAddWindow.postMessage({ deckIds: [], from: "weekly-add-window", seasonId: "season-1", type: "season-pool-changed" });
+
+    expect(await within(dialog).findByText("Pre-Week 1: 6 allowed, 3 used, 3 left.")).toBeTruthy();
+    expect(within(dialog).getByText("Selected: 0 cards.")).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Weekly Add" })).toBe(dialog);
+  });
+
+  it("shows a Weekly Add save as saved when other windows cannot be told, with a note that they may not update", async () => {
+    // No BroadcastChannel, and storage refuses the message, as a full or denied localStorage does.
+    vi.stubGlobal("BroadcastChannel", undefined);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const setItem = Storage.prototype.setItem;
+    const refuse = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(function (this: Storage, key: string, value: string) {
+        if (key === "psl") {
+          throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        }
+        setItem.call(this, key, value);
+      });
+    onTestFinished(() => refuse.mockRestore());
+    const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-1")) {
+        return weekTwoSeasonResponse({ seasonStartDate: null });
+      }
+      if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+        return jsonResponse(
+          init?.method === "PUT"
+            ? {
+                ...weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 1 }], {
+                  ...EMPTY_WEEK_ALLOWANCE,
+                  submitted_cards: 1,
+                  remaining_cards: 5
+                }),
+                deck_changes: []
+              }
+            : weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
+        );
+      }
+      return vaultRouteFetch()(input, init);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    render(
+      <MemoryDataRouter initialEntries={["/window/seasons/season-1/weekly-add?week=1"]}>
+        <AppRoutes />
+      </MemoryDataRouter>
+    );
+    await user.click(await screen.findByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await user.click(screen.getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
+
+    expect(
+      await screen.findByText(
+        "Weekly Add saved: 1 of 6 cards for Pre-Week 1. Other open PSL windows may not show this change until you reload them."
+      )
+    ).toBeTruthy();
+    expect(screen.getByText("Pre-Week 1: 6 allowed, 1 used, 5 left.")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("keeps the reloaded deck when the deck load sent before a Weekly Add save answers after it", async () => {
     const pool: SeasonPoolFixture = { quantity: 2 };
     const deck: SeasonDeckFixture = { copies: 2 };
@@ -3320,7 +3698,14 @@ describe("Vault and season persistence", () => {
     await user.type(copies, "2");
     await user.click(within(form).getByRole("button", { name: "Change finish" }));
 
-    expect(await within(form).findByRole("status")).toHaveProperty("textContent", "Moved 2 copies to foil.");
+    // Change finish asks first, and sends nothing until it's confirmed (#361).
+    const changeStep = await screen.findByRole("dialog", { name: "Change finish" });
+    expect(within(changeStep).getByText("Move 2 copies of Lightning Bolt from nonfoil to foil?")).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+    await confirmStep(user, "Change finish");
+
+    expect((await screen.findByText("Moved 2 copies to foil.")).closest(".psl-toast-notification-success")).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Change finish" })).toBeNull();
     const postCall = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
     expect(requestUrl(postCall?.[0] as RequestInfo).pathname).toBe("/api/v1/seasons/season-1/card-pool/finish-changes");
     expect(postCall?.[1]?.body).toBe(
@@ -3359,10 +3744,14 @@ describe("Vault and season persistence", () => {
     });
 
     await user.click(within(form).getByRole("button", { name: "Change finish" }));
+    await confirmStep(user, "Change finish");
 
-    expect((await within(form).findByRole("alert")).textContent).toBe(
+    // The reason shows in the confirm step, which stays open with no success message (#361).
+    const changeStep = screen.getByRole("dialog", { name: "Change finish" });
+    expect((await within(changeStep).findByRole("alert")).textContent).toBe(
       "Change this card's finish in this week's Weekly Add."
     );
+    expect(screen.queryByText(/^Moved /)).toBeNull();
     expect(within(poolPanel).getAllByRole("article", { name: "Lightning Bolt" })).toHaveLength(1);
     expect(within(poolPanel).getByLabelText("3 cards in Lightning Bolt stack")).toBeTruthy();
   });
@@ -3396,7 +3785,8 @@ describe("Vault and season persistence", () => {
       name: "Change finish"
     });
     await user.click(within(form).getByRole("button", { name: "Change finish" }));
-    expect((await within(form).findByRole("status")).textContent).toBe("Moved 1 copy to foil.");
+    await confirmStep(user, "Change finish");
+    expect(await screen.findByText("Moved 1 copy to foil.")).toBeTruthy();
     expect(boltStacks()).toHaveLength(2);
 
     // The older load answers with the pool as it was before the change: the change stays.
@@ -3405,7 +3795,6 @@ describe("Vault and season persistence", () => {
     expect(within(poolPanel).queryByLabelText("2 cards in Lightning Bolt stack")).toBeNull();
     await settlePoolLoads(() => heldLoads.slice(1).forEach((load) => load.release()));
     expect(boltStacks()).toHaveLength(2);
-    expect(within(form).getByRole("status").textContent).toBe("Moved 1 copy to foil.");
   });
 
   it("keeps Change finish off while a change is still out, even in a closed and reopened pop-up", async () => {
@@ -3427,6 +3816,7 @@ describe("Vault and season persistence", () => {
 
     const first = await openChangeFinish();
     await user.click(first.button);
+    await confirmStep(user, "Change finish");
     await user.click(within(first.dialog).getAllByRole("button", { name: "Close card details" })[0]!);
     const reopened = await openChangeFinish();
 
@@ -4220,7 +4610,72 @@ function weeklyAddPreviewEnvelope(rows: Record<string, unknown>[]) {
   };
 }
 
-async function openWeeklyAddVault({
+async function openWeeklyAddVault(options: Parameters<typeof mountWeeklyAddVault>[0]) {
+  const { fetchMock, user, weeklyAddButton } = await mountWeeklyAddVault(options);
+  await user.click(weeklyAddButton);
+  const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+  return {
+    decksPanel: screen.queryByRole("region", { name: "Decks" }) as HTMLElement,
+    dialog,
+    fetchMock,
+    poolPanel: screen.queryByRole("region", { name: "Season Pool" }) as HTMLElement,
+    user
+  };
+}
+
+// A Weekly Add window for Pre-Week 1 whose loads answer with this many saved Lightning Bolts, as served when asked.
+// After holdLoads, or from the window's first load with holdFirstLoad, each load waits in heldLoads until the test
+// lets it answer; a save stores one Lightning Bolt.
+function mountHeldWeeklyAddWindow({ holdFirstLoad = false } = {}) {
+  const bolts = (quantity: number) =>
+    weeklySubmissionEnvelope(quantity > 0 ? [{ card: BASE_SEARCH_CARDS[0], finish: "nonfoil", quantity }] : [], {
+      ...EMPTY_WEEK_ALLOWANCE,
+      submitted_cards: quantity,
+      remaining_cards: 6 - quantity
+    });
+  let served = bolts(0);
+  let isHolding = holdFirstLoad;
+  const heldLoads: Array<() => void> = [];
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input);
+    if (url.pathname.endsWith("/seasons/season-1")) {
+      return weekTwoSeasonResponse({ seasonStartDate: null });
+    }
+    if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+      if (init?.method === "PUT") {
+        return jsonResponse({ ...bolts(1), deck_changes: [] });
+      }
+      const response = jsonResponse(served);
+      if (isHolding) {
+        await new Promise<void>((resolve) => heldLoads.push(resolve));
+      }
+      return response;
+    }
+    return vaultRouteFetch()(input, init);
+  }) as unknown as typeof fetch;
+  const otherPage = new BroadcastChannel("psl");
+  onTestFinished(() => otherPage.close());
+  const user = userEvent.setup();
+  render(
+    <MemoryDataRouter initialEntries={["/window/seasons/season-1/weekly-add?week=1"]}>
+      <AppRoutes />
+    </MemoryDataRouter>
+  );
+  return {
+    heldLoads,
+    holdLoads: () => {
+      isHolding = true;
+    },
+    otherPage,
+    serve: (quantity: number) => {
+      served = bolts(quantity);
+    },
+    user
+  };
+}
+
+// The season workspace with its Weekly Add ready to open, and the Season Pool and Decks open when asked for.
+async function mountWeeklyAddVault({
   additionalSets = [],
   deck,
   importPreview,
@@ -4310,15 +4765,7 @@ async function openWeeklyAddVault({
       await screen.findByText(`${deck.copies} / 40 cards`);
     }
   }
-  await user.click(weeklyAddButton);
-  const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-  return {
-    decksPanel: screen.queryByRole("region", { name: "Decks" }) as HTMLElement,
-    dialog,
-    fetchMock,
-    poolPanel: screen.queryByRole("region", { name: "Season Pool" }) as HTMLElement,
-    user
-  };
+  return { fetchMock, user, weeklyAddButton };
 }
 
 // From Deck home: creates an empty season deck, which opens.

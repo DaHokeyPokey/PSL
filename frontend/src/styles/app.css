@@ -10917,3 +10917,20 @@ textarea.textarea:focus-visible,
     transform: none;
   }
 }
+
+/* A viewer in its own browser window (#475): a slim PSL header over the viewer, with no navbar. */
+.psl-viewer-window {
+  display: grid;
+  gap: 1rem;
+}
+
+.psl-viewer-window-header {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.psl-viewer-window-header .title {
+  flex: 1;
+  margin-bottom: 0;
+}

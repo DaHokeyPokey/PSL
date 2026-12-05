@@ -37,6 +37,8 @@ export function useUnsavedChangesWarning(isDirty: boolean, label: string): React
     }
     function warn(event: BeforeUnloadEvent) {
       event.preventDefault();
+      // Browsers before the preventDefault form (Chrome 119) ask only when returnValue is set (#475).
+      event.returnValue = true;
     }
     const unsaved: UnsavedChanges = {
       label,

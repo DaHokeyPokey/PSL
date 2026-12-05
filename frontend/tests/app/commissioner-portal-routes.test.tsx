@@ -7,6 +7,7 @@ import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
+import { PAGE_ID } from "../../src/app/viewerWindows";
 import { SEASON_SETTING_DEFAULTS } from "../../src/features/seasons/seasonSettings";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
@@ -3909,8 +3910,79 @@ describe("Commissioner season rules", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "Restore" }));
 
+    // Restore replaces the editor's text, so it asks first; Cancel keeps the editor and the version open (#361).
+    const restoreStep = await screen.findByRole("dialog", { name: "Restore rules version" });
+    expect(
+      within(restoreStep).getByText(
+        /^Replace the current rules text with the version from Nov 20, 2026, 10:30\sAM EST\? Save rules to keep it\.$/
+      )
+    ).toBeTruthy();
+    expect(within(restoreStep).getByRole("button", { name: "Restore" }).className).toContain("is-primary");
+    await user.click(within(restoreStep).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "Restore rules version" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: /^Version from / })).toBe(dialog);
+    expect(editor.value).not.toBe("# First rules\n\n- **Forty** cards");
+
+    await user.click(within(dialog).getByRole("button", { name: "Restore" }));
+    await confirmStep(user, "Restore");
+
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(editor.value).toBe("# First rules\n\n- **Forty** cards");
+    expect(
+      (await screen.findByText("Rules version restored. Save rules to keep this.")).closest(".psl-toast-notification-success")
+    ).toBeTruthy();
+    expect(rulesWrites(fetchMock)).toHaveLength(0);
+  });
+
+  it("asks with a danger button before a restore replaces unsaved rules", async () => {
+    globalThis.fetch = rulesFetchMock({}, (_method, path) =>
+      path === "/api/v1/seasons/season-1/rules/versions/version-1"
+        ? jsonResponse(rulesVersion("version-1", "2026-11-20T15:30:00Z", "Admin Helper", "# First rules"))
+        : undefined
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    const editor = await openRulesEditor();
+    await user.type(editor, " edited");
+    const history = screen.getByRole("region", { name: "Version history" });
+    await user.click(within(within(history).getAllByRole("listitem")[1]).getByRole("button", { name: "View" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Restore" }));
+
+    const restoreStep = await screen.findByRole("dialog", { name: "Restore rules version" });
+    expect(within(restoreStep).getByRole("button", { name: "Restore" }).className).toContain("is-danger");
+  });
+
+  it("opens a saved version in its own window, whose Restore fills this page's editor", async () => {
+    const fetchMock = rulesFetchMock();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const opened = { focus: vi.fn() } as unknown as Window;
+    vi.mocked(window.open).mockReturnValue(opened);
+    const user = userEvent.setup();
+
+    const editor = await openRulesEditor();
+    const history = screen.getByRole("region", { name: "Version history" });
+    const versions = await within(history).findAllByRole("listitem");
+    await user.click(within(versions[1]).getByRole("button", { name: "View" }));
+
+    expect(window.open).toHaveBeenCalledWith(
+      `/window/seasons/season-1/rules/versions/version-1?opener=${PAGE_ID}`,
+      "psl-rules",
+      "popup,width=760,height=850"
+    );
+    expect(opened.focus).toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // The window's Restore, from another page: only the page that opened it, for its season, takes the text.
+    const versionWindow = new BroadcastChannel("psl");
+    const restore = { from: "version-window", seasonId: "season-1", type: "rules-version-restore" };
+    versionWindow.postMessage({ ...restore, pageId: "another-page", rulesText: "# Not this page" });
+    versionWindow.postMessage({ ...restore, pageId: PAGE_ID, rulesText: "# First rules" });
+    await waitFor(() => {
+      expect(editor.value).toBe("# First rules");
+    });
+    // The window confirmed the restore and closes, so this page says it worked (#361).
+    expect(await screen.findByText("Rules version restored. Save rules to keep this.")).toBeTruthy();
+    versionWindow.close();
     expect(rulesWrites(fetchMock)).toHaveLength(0);
   });
 
@@ -4007,6 +4079,7 @@ describe("Commissioner season rules", () => {
     const history = screen.getByRole("region", { name: "Version history" });
     await user.click(within(within(history).getAllByRole("listitem")[1]).getByRole("button", { name: "View" }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Restore" }));
+    await confirmStep(user, "Restore");
     expect(editor.value).toBe("# First rules");
 
     copy.release();

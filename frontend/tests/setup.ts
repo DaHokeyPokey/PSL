@@ -1,6 +1,6 @@
 /// <reference types="vitest/jsdom" />
 
-import { afterEach, vi } from "vitest";
+import { afterEach, beforeEach, vi } from "vitest";
 
 import { setViewerTimeZone } from "../src/app/formatTime";
 
@@ -26,6 +26,12 @@ vi.mock("../src/api/profile", async (importOriginal) => ({
     throw new Error("The sign-in profile load is not part of this test.");
   })
 }));
+
+// jsdom has no window.open. Viewers open their own windows (#475), so every test starts with the browser
+// blocking them, which shows the in-page pop-up; a test that wants a window sets the return value.
+beforeEach(() => {
+  vi.spyOn(window, "open").mockClear().mockReturnValue(null);
+});
 
 // The signed-in user's profile timezone is module state: start every test on the browser's zone.
 afterEach(() => {

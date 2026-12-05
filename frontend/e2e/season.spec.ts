@@ -229,11 +229,14 @@ test.describe("season journeys", () => {
     for (const player of [playerOne, playerTwo]) {
       const deckName = deckNames.get(player.id) ?? "";
       expect(deckName, `${player.username}'s deck`).not.toBe("");
+      // The deck opens in its own window (#475), signed in with the same session.
+      const deckWindowOpened = page.waitForEvent("popup");
       await deckUsed.getByRole("button", { name: deckName, exact: true }).click();
-      const deck = page.getByRole("dialog", { name: `${shownName(player)}'s deck: ${deckName}` });
-      await expect(deck).toBeVisible();
-      await page.keyboard.press("Escape");
-      await expect(deck).toHaveCount(0);
+      const deckWindow = await deckWindowOpened;
+      const title = `${shownName(player)}'s deck: ${deckName}`;
+      await expect(deckWindow.getByRole("heading", { level: 1, name: title })).toBeVisible();
+      await expect(deckWindow).toHaveTitle(`${title} · PSL`);
+      await deckWindow.close();
     }
   });
 

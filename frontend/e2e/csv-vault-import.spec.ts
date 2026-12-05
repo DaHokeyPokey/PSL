@@ -85,6 +85,11 @@ test("adds an uploaded CSV to My Vault after a required printing choice, merging
     }
   });
 
+  // This journey covers the import itself, so the browser blocks the Import window and the wizard opens in-page
+  // (#475); e2e/viewer-windows.spec.ts covers the windows.
+  await page.addInitScript(() => {
+    window.open = () => null;
+  });
   await page.goto("/vault");
   const leftPane = page.getByRole("region", { name: "Left pane", exact: true });
   const vaultPanel = leftPane.getByRole("region", { name: "Vault", exact: true });
@@ -162,7 +167,8 @@ test("adds an uploaded CSV to My Vault after a required printing choice, merging
   // `ok()` only: Chromium can evict a response body (AID-092), so the Vault is read through the API below.
   expect((await committed).ok()).toBe(true);
   await expect(dialog.getByRole("heading", { name: "Added to My Vault" })).toBeVisible();
-  await expect(dialog.getByRole("status")).toHaveText("Added 4 rows, 6 cards in total, to My Vault.");
+  // The result is a success message beside the dialog (#361).
+  await expect(page.getByText("Added 4 rows, 6 cards in total, to My Vault.")).toBeVisible();
   expect(importPaths).toEqual([previewPath, commitPath]);
 
   await dialog.getByRole("button", { name: "Open Vault" }).click();

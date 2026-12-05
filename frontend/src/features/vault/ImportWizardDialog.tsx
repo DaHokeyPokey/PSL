@@ -1,5 +1,6 @@
-import { useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from "react";
 import { flushSync } from "react-dom";
+import { useSearchParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
 import type { ProfileDeckSummary } from "../../api/decks";
@@ -12,7 +13,16 @@ import {
   type ImportPreview
 } from "../../api/imports";
 import type { ProfileVaultDetail } from "../../api/profile";
+import {
+  ANNOUNCEMENT_LOST_NOTE,
+  announce,
+  OPENER_UNREACHABLE,
+  useAnnouncements,
+  ViewerWindowFrame,
+  WindowBlockedNote
+} from "../../app/viewerWindows";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
+import { ToastNotification } from "../../components/ToastNotification";
 import { ImportPreviewReview } from "./ImportPreviewReview";
 import {
   importCommitRows,
@@ -93,7 +103,14 @@ export type WeeklyAddImport = {
   onConfirm: (rows: ImportedPrintingRow[]) => void;
 };
 
-export function ImportWizardDialog(props: { onClose: () => void } & (ProfileImport | { weeklyAdd: WeeklyAddImport })) {
+export function ImportWizardDialog(
+  props: {
+    // In the Import's own window (#475), or in-page standing in for a window the browser blocked.
+    inWindow?: boolean;
+    onClose: () => void;
+    windowBlocked?: boolean;
+  } & (ProfileImport | { weeklyAdd: WeeklyAddImport })
+) {
   const { onClose, weeklyAdd } = props;
   const [source, setSource] = useState<ImportSource>("text");
   const [text, setText] = useState("");
@@ -323,11 +340,6 @@ export function ImportWizardDialog(props: { onClose: () => void } & (ProfileImpo
         <h3 className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
           {result.destination === "profile_vault" ? "Added to My Vault" : "Profile Deck created"}
         </h3>
-        <p role="status">
-          {result.destination === "profile_vault"
-            ? `Added ${countOf(result.rows, "row")}, ${countOf(result.quantity, "card")} in total, to My Vault.`
-            : `Created ${result.deck.name} with ${countOf(result.deck.cardCount, "card")}.`}
-        </p>
       </div>
     );
   } else if (preview?.status === "worksheet_required") {
@@ -413,12 +425,13 @@ export function ImportWizardDialog(props: { onClose: () => void } & (ProfileImpo
         >
           Back
         </button>
-        <button className="button psl-vault-action-button" disabled={isPending} onClick={onClose} type="button">
+        {/* Cancel and the confirm button as in the shared confirm step (#361). */}
+        <button className="button" disabled={isPending} onClick={onClose} type="button">
           Cancel
         </button>
         {/* Its own key, so React never reuses the review's Continue button: the click that opened this step would submit it. */}
         <button
-          className="button psl-vault-action-button"
+          className="button is-primary"
           disabled={isPending || !canCommit}
           form="import-confirm-form"
           key="commit"
@@ -657,16 +670,79 @@ export function ImportWizardDialog(props: { onClose: () => void } & (ProfileImpo
   }
 
   return (
-    <ConfirmationDialog
-      actions={actions}
-      closeAriaLabel="Close import"
-      headingId="import-wizard-heading"
-      isOpen
-      isPending={isPending}
-      onClose={onClose}
-      title="Import cards"
-    >
-      {content}
-    </ConfirmationDialog>
+    <>
+      <ConfirmationDialog
+        actions={actions}
+        closeAriaLabel="Close import"
+        headingId="import-wizard-heading"
+        inWindow={props.inWindow}
+        isOpen
+        isPending={isPending}
+        onClose={onClose}
+        title="Import cards"
+      >
+        {props.windowBlocked ? <WindowBlockedNote /> : null}
+        {content}
+      </ConfirmationDialog>
+      {/* The result's success message, as for every other change (#361). */}
+      {result && props.weeklyAdd === undefined ? (
+        <ToastNotification tone="success">
+          {result.destination === "profile_vault"
+            ? `Added ${countOf(result.rows, "row")}, ${countOf(result.quantity, "card")} in total, to My Vault.`
+            : `Created ${result.deck.name} with ${countOf(result.deck.cardCount, "card")}.`}
+        </ToastNotification>
+      ) : null}
+    </>
+  );
+}
+
+// The profile Import in its own window (#475). It asks the page that opened it whether that page's Vault has
+// unsaved changes, and tells every PSL page what it imported; Open Deck opens the deck on the opener.
+export function ImportWindow() {
+  const [searchParams] = useSearchParams();
+  const openerId = searchParams.get("opener");
+  // No answer means no opener with unsaved changes: it was closed, or the window was opened on its own.
+  const [vaultIsDirty, setVaultIsDirty] = useState(false);
+  // The import saved, but the other pages could not be told about it.
+  const [wasAnnouncementLost, setWasAnnouncementLost] = useState(false);
+  const [openDeckError, setOpenDeckError] = useState<string | null>(null);
+
+  useAnnouncements((message) => {
+    if (message.type === "vault-draft" && message.pageId === openerId) {
+      setVaultIsDirty(message.dirty);
+    }
+  });
+
+  useEffect(() => {
+    if (openerId) {
+      announce({ pageId: openerId, type: "vault-draft-query" });
+    }
+  }, [openerId]);
+
+  function openDeck(deckId: string) {
+    if (openerId && !announce({ deckId, pageId: openerId, type: "open-deck" })) {
+      setOpenDeckError(`${OPENER_UNREACHABLE} Open the deck from there.`);
+      return;
+    }
+    window.close();
+  }
+
+  return (
+    <ViewerWindowFrame title="Import cards">
+      {wasAnnouncementLost ? <p className="notification is-warning is-light">{ANNOUNCEMENT_LOST_NOTE}</p> : null}
+      {openDeckError ? (
+        <p className="notification is-warning is-light" role="alert">
+          {openDeckError}
+        </p>
+      ) : null}
+      <ImportWizardDialog
+        inWindow
+        onClose={() => window.close()}
+        onDeckImported={(deck) => setWasAnnouncementLost(!announce({ deck, type: "profile-deck-imported" }))}
+        onOpenDeck={openDeck}
+        onVaultImported={() => setWasAnnouncementLost(!announce({ type: "vault-changed" }))}
+        vaultIsDirty={vaultIsDirty}
+      />
+    </ViewerWindowFrame>
   );
 }

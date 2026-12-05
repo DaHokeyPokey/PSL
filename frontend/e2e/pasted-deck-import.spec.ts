@@ -52,6 +52,11 @@ test("imports a pasted deck list into a new Profile Deck with a changed printing
     }
   });
 
+  // This journey covers the import itself, so the browser blocks the Import window and the wizard opens in-page
+  // (#475); e2e/viewer-windows.spec.ts covers the windows.
+  await page.addInitScript(() => {
+    window.open = () => null;
+  });
   await page.goto("/vault");
   const leftPane = page.getByRole("region", { name: "Left pane", exact: true });
   await leftPane.getByRole("button", { name: "Open left Vault", exact: true }).click();
@@ -134,6 +139,8 @@ test("imports a pasted deck list into a new Profile Deck with a changed printing
   const commit = await committed;
   expect(commit.ok()).toBe(true);
   await expect(dialog.getByRole("heading", { name: "Profile Deck created" })).toBeVisible();
+  // The result is a success message beside the dialog (#361).
+  await expect(page.getByText(`Created ${deckName} with 5 cards.`)).toBeVisible();
   // The id comes from the API, not the commit body: Chromium can evict a response body (AID-092).
   const beforeIds = new Set(decksBefore.decks.map((deck) => deck.id));
   const newIds = (await readApi<DeckList>(page, "/api/v1/profile/me/decks")).decks
@@ -141,7 +148,6 @@ test("imports a pasted deck list into a new Profile Deck with a changed printing
     .filter((id) => !beforeIds.has(id));
   expect(newIds, "exactly one new deck").toHaveLength(1);
   const [createdId] = newIds;
-  await expect(dialog.getByRole("status")).toHaveText(`Created ${deckName} with 5 cards.`);
   expect(importPaths).toEqual(["/api/v1/imports/preview", commitPath]);
 
   // Open Deck loads the deck the commit created, by its id.
