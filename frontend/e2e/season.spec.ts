@@ -12,6 +12,7 @@ type ScheduleMatch = {
   player_one: SchedulePlayer | null;
   player_two: SchedulePlayer | null;
   result_summary: { status: string } | null;
+  agreed_match_time_at: string | null;
 };
 type PlayedMatch = ScheduleMatch & { player_one: SchedulePlayer; player_two: SchedulePlayer };
 type MatchResult = {
@@ -64,8 +65,31 @@ async function newSeasonDeck(page: Page, seasonPath: string, player: SchedulePla
   return deck.id;
 }
 
-// Player one enters the result (player one won 2-1), unless an earlier attempt already did.
+// The match page's own rule (hasMatchStarted in ScheduleViews.tsx): a match has started once its
+// agreed time has passed, and one with no agreed time never has. Until then the page offers no
+// Confirm or Dispute.
+function hasStarted(match: ScheduleMatch): boolean {
+  return match.agreed_match_time_at !== null && new Date(match.agreed_match_time_at).getTime() <= Date.now();
+}
+
+// The seed agrees no match times, so player one agrees one an hour ago, as players do on the match
+// page, unless an earlier attempt already did.
+async function startMatch(page: Page, seasonPath: string, match: PlayedMatch): Promise<void> {
+  if (hasStarted(match)) {
+    return;
+  }
+  const path = `${seasonPath}/schedule/matches/${match.id}/agreed-time`;
+  const response = await page.request.put(path, {
+    data: { agreed_match_time_at: new Date(Date.now() - 60 * 60 * 1000).toISOString() },
+    headers: { Origin: new URL(page.url()).origin }
+  });
+  expect(response.ok(), `${path} ${response.status()}`).toBe(true);
+}
+
+// Player one starts the match and enters the result (player one won 2-1), unless an earlier attempt
+// already did.
 async function enterResult(page: Page, seasonPath: string, match: PlayedMatch, withDeck: boolean): Promise<void> {
+  await startMatch(page, seasonPath, match);
   const matchPath = `${seasonPath}/matches/${match.id}`;
   // No result yet answers 404.
   const existing = await page.request.get(`${matchPath}/result`);
