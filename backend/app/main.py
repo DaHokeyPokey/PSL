@@ -23,6 +23,7 @@ from app.core.errors import (
     request_id_from_request,
 )
 from app.db.session import get_sessionmaker
+from app.jobs.result_auto_confirm import run_result_auto_confirm_loop
 from app.jobs.scryfall_sync import run_scryfall_sync_loop
 from app.modules.sandbox.middleware import SandboxClockMiddleware
 from app.modules.sandbox.routes import router as sandbox_router
@@ -167,13 +168,16 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
             if settings.scryfall_sync_mode == "worker"
             else None
         )
+        # Unanswered match results confirm at their deadline, whatever the sync mode (D-137).
+        auto_confirm_loop = asyncio.create_task(run_result_auto_confirm_loop())
         try:
             yield
         finally:
-            if sync_loop is not None:
-                sync_loop.cancel()
-                with suppress(asyncio.CancelledError):
-                    await sync_loop
+            for loop in (sync_loop, auto_confirm_loop):
+                if loop is not None:
+                    loop.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await loop
 
     app = FastAPI(
         title=settings.app_name,

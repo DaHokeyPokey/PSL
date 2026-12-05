@@ -49,6 +49,8 @@ from app.modules.seasons.schemas import (
     PlayoffGenerateRequest,
     PlayoffSeedAdjustmentRequest,
     RegularSeasonSnapshotEnvelope,
+    ResultConfirmRequest,
+    ResultDisputeRequest,
     ResultForfeitRequest,
     ResultResolutionRequest,
     ResultSubmissionRequest,
@@ -1034,7 +1036,7 @@ async def set_agreed_match_time(
 
 
 @router.post(
-    "/{season_id}/matches/{match_id}/result-submissions",
+    "/{season_id}/matches/{match_id}/result",
     response_model=MatchResultEnvelope,
     status_code=status.HTTP_201_CREATED,
 )
@@ -1055,6 +1057,121 @@ async def submit_match_result(
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
             score=payload.to_score(),
+            note=payload.note,
+            season_deck_id=payload.season_deck_id,
+            request_id=request_context.request_id,
+        )
+    except result_services.ResultServiceError as exc:
+        _raise_result_api_error(exc)
+    return MatchResultEnvelope.from_context(result)
+
+
+@router.patch(
+    "/{season_id}/matches/{match_id}/result",
+    response_model=MatchResultEnvelope,
+)
+async def edit_match_result(
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    payload: ResultSubmissionRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("results.write")),
+    db: result_services.ResultDbSession = Depends(get_db_session),
+) -> MatchResultEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await result_services.edit_match_result(
+            db,
+            season_id=season_id,
+            match_id=match_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            score=payload.to_score(),
+            note=payload.note,
+            season_deck_id=payload.season_deck_id,
+            request_id=request_context.request_id,
+        )
+    except result_services.ResultServiceError as exc:
+        _raise_result_api_error(exc)
+    return MatchResultEnvelope.from_context(result)
+
+
+@router.delete(
+    "/{season_id}/matches/{match_id}/result",
+    response_model=MatchResultEnvelope,
+)
+async def withdraw_match_result(
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("results.write")),
+    db: result_services.ResultDbSession = Depends(get_db_session),
+) -> MatchResultEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await result_services.withdraw_match_result(
+            db,
+            season_id=season_id,
+            match_id=match_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            request_id=request_context.request_id,
+        )
+    except result_services.ResultServiceError as exc:
+        _raise_result_api_error(exc)
+    return MatchResultEnvelope.from_context(result)
+
+
+@router.post(
+    "/{season_id}/matches/{match_id}/result/confirm",
+    response_model=MatchResultEnvelope,
+)
+async def confirm_match_result(
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    payload: ResultConfirmRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("results.write")),
+    db: result_services.ResultDbSession = Depends(get_db_session),
+) -> MatchResultEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await result_services.confirm_match_result(
+            db,
+            season_id=season_id,
+            match_id=match_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            entry_version=payload.entry_version,
+            season_deck_id=payload.season_deck_id,
+            request_id=request_context.request_id,
+        )
+    except result_services.ResultServiceError as exc:
+        _raise_result_api_error(exc)
+    return MatchResultEnvelope.from_context(result)
+
+
+@router.post(
+    "/{season_id}/matches/{match_id}/result/dispute",
+    response_model=MatchResultEnvelope,
+)
+async def dispute_match_result(
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    payload: ResultDisputeRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("results.write")),
+    db: result_services.ResultDbSession = Depends(get_db_session),
+) -> MatchResultEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await result_services.dispute_match_result(
+            db,
+            season_id=season_id,
+            match_id=match_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            entry_version=payload.entry_version,
             note=payload.note,
             season_deck_id=payload.season_deck_id,
             request_id=request_context.request_id,

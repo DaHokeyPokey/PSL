@@ -407,6 +407,11 @@ function resultNotFoundResponse(): Response {
   return jsonResponse({ code: "result_not_found" }, { status: 404 });
 }
 
+// An unanswered entry confirms itself when its week ends (#498).
+const ENTRY_DEADLINE = "2026-06-08T04:00:00Z";
+const ENTRY_DEADLINE_TEXT = "Mon, Jun 8, 12:00 AM EDT";
+const ENTRY_VERSION = "2026-06-07T20:30:00.123456Z";
+
 function matchResultEnvelope(
   status: "cancelled" | "confirmed" | "disputed" | "forfeit" | "pending",
   submissions: unknown[] = []
@@ -421,24 +426,41 @@ function matchResultEnvelope(
       player_one_game_wins: hasFinal ? 2 : null,
       player_two_game_wins: hasFinal ? (status === "forfeit" ? 0 : 1) : null,
       attempt_number: 1,
+      auto_confirm_at: status === "pending" && submissions.length > 0 ? ENTRY_DEADLINE : null,
       submissions
     }
   };
 }
 
-function resultSubmissionEnvelope(note = "Close games."): unknown {
+function resultSubmissionEnvelope(note: string | null = "Close games.", overrides: Record<string, unknown> = {}): unknown {
   return {
     id: "submission-1",
     user_id: "user-1",
+    kind: "entry",
     winner_user_id: "user-1",
     player_one_game_wins: 2,
     player_two_game_wins: 0,
     note,
     season_deck_id: "deck-1",
     season_deck_name: "Week One Tempo",
+    has_deck: true,
     submitted_deck: null,
-    submitted_at: "2026-06-07T20:30:00Z"
+    submitted_at: "2026-06-07T20:30:00Z",
+    updated_at: ENTRY_VERSION,
+    ...overrides
   };
+}
+
+// Member (user-2) entered the result; the signed-in Planeswalker (user-1) answers it. Member's
+// deck is hidden from them: no id or name, only that Member chose one (AID-400).
+function memberEntry(overrides: Record<string, unknown> = {}): unknown {
+  return resultSubmissionEnvelope("GG.", {
+    id: "submission-2",
+    user_id: "user-2",
+    season_deck_id: null,
+    season_deck_name: null,
+    ...overrides
+  });
 }
 
 function seasonDecksEnvelope(): unknown {
@@ -3303,6 +3325,38 @@ describe("season routes", () => {
     expect(within(roundList).getByText("Commissioner vs Member")).toBeTruthy();
   });
 
+  it.each([
+    ["entered", "Awaiting confirmation"],
+    ["tbd", "Result pending"],
+    ["dispute", "Result pending"],
+    [null, "Result pending"]
+  ])("shows a playoff match with result status %s as %s", async (resultStatus, shown) => {
+    // An entered result waits for confirmation on the playoff cards too (#498).
+    const envelope = playInBracketEnvelope() as { playoff_bracket: { matches: Record<string, unknown>[] } };
+    const [playIn, quarterfinal] = envelope.playoff_bracket.matches;
+    playIn.result_status = "confirmed";
+    quarterfinal.result_status = resultStatus;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(envelope));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/details");
+
+    const card = (await screen.findByRole("heading", { name: "Quarterfinal 1", level: 5 })).closest(
+      "article"
+    ) as HTMLElement;
+    expect(within(card).getByText(new RegExp(` - ${shown}$`))).toBeTruthy();
+    // A match with a winner still shows the winner.
+    const playInCard = screen.getByRole("heading", { name: "Play-in", level: 5 }).closest("article") as HTMLElement;
+    expect(within(playInCard).getByText(/ - Winner: Member$/)).toBeTruthy();
+  });
+
   it("shows finalized playoff placements to season members without manager controls", async () => {
     const fetchMock = vi
       .fn()
@@ -3379,11 +3433,13 @@ describe("season routes", () => {
             {
               id: "submission-2",
               user_id: "user-2",
+              kind: "confirm",
               winner_user_id: "user-1",
               player_one_game_wins: 2,
               player_two_game_wins: 1,
-              note: "Confirmed.",
-              submitted_at: "2026-06-07T20:31:00Z"
+              note: null,
+              submitted_at: "2026-06-07T20:31:00Z",
+              updated_at: "2026-06-07T20:31:00Z"
             }
           ])
         )
@@ -3630,7 +3686,11 @@ describe("season routes", () => {
     expect(await screen.findByText("Result dispute open")).toBeTruthy();
   });
 
-  it("lets participants submit private results without revealing opponent entries", async () => {
+  it("lets the first player enter the result, then edit or withdraw it until it is answered", async () => {
+    const editedEntry = resultSubmissionEnvelope("Kept my note.", {
+      player_two_game_wins: 1,
+      updated_at: "2026-06-07T21:00:00Z"
+    });
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
@@ -3639,10 +3699,10 @@ describe("season routes", () => {
       .mockResolvedValueOnce(resultNotFoundResponse())
       .mockResolvedValueOnce(jsonResponse(seasonDecksEnvelope()))
       .mockResolvedValueOnce(
-        jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope("Kept my note private.")]), {
-          status: 201
-        })
-      );
+        jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope("Kept my note.")]), { status: 201 })
+      )
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending", [editedEntry])))
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending")));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
@@ -3653,27 +3713,254 @@ describe("season routes", () => {
     await user.selectOptions(screen.getByLabelText("Deck played (optional)"), "deck-1");
     await user.selectOptions(screen.getByLabelText("Winner"), "user-1");
     await user.selectOptions(screen.getByLabelText("Score"), "2-0");
-    await user.type(screen.getByLabelText("Result note"), "Kept my note private.");
+    await user.type(screen.getByLabelText("Result note"), "Kept my note.");
     await user.click(screen.getByRole("button", { name: "Submit result" }));
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenLastCalledWith(
-        "/api/v1/seasons/season-1/matches/match-1/result-submissions",
+        "/api/v1/seasons/season-1/matches/match-1/result",
         expect.objectContaining({
           body: JSON.stringify({
             winner_user_id: "user-1",
             player_one_game_wins: 2,
             player_two_game_wins: 0,
-            note: "Kept my note private.",
+            note: "Kept my note.",
             season_deck_id: "deck-1"
           }),
           method: "POST"
         })
       );
     });
-    expect(await screen.findByText("Waiting for opponent submission.")).toBeTruthy();
-    expect(screen.getByText("Your submitted result is locked.")).toBeTruthy();
-    expect(screen.queryByText("Member submitted")).toBeNull();
+    expect(await screen.findByText("You entered: Planeswalker won 2-0")).toBeTruthy();
+    expect(screen.getByText("Kept my note.")).toBeTruthy();
+    expect(
+      screen.getByText(
+        `Waiting for Member to confirm. It confirms automatically on ${ENTRY_DEADLINE_TEXT}, unless they dispute it.`
+      )
+    ).toBeTruthy();
+    expect(screen.queryByText("Waiting for opponent submission.")).toBeNull();
+    expect(screen.queryByText("Your submitted result is locked.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Submit result" })).toBeNull();
+
+    // Edit reopens the form filled in with the entry.
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect((screen.getByLabelText("Deck played (optional)") as HTMLSelectElement).value).toBe("deck-1");
+    expect((screen.getByLabelText("Winner") as HTMLSelectElement).value).toBe("user-1");
+    expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-0");
+    expect((screen.getByLabelText("Result note") as HTMLTextAreaElement).value).toBe("Kept my note.");
+    await user.selectOptions(screen.getByLabelText("Score"), "2-1");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/v1/seasons/season-1/matches/match-1/result",
+        expect.objectContaining({
+          body: JSON.stringify({
+            winner_user_id: "user-1",
+            player_one_game_wins: 2,
+            player_two_game_wins: 1,
+            note: "Kept my note.",
+            season_deck_id: "deck-1"
+          }),
+          method: "PATCH"
+        })
+      );
+    });
+    expect(await screen.findByText("You entered: Planeswalker won 2-1")).toBeTruthy();
+    expect(screen.getByText("Result updated.")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Withdraw" }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/v1/seasons/season-1/matches/match-1/result",
+        expect.objectContaining({ method: "DELETE" })
+      );
+    });
+    expect(await screen.findByText("Result withdrawn.")).toBeTruthy();
+    expect(screen.getByText("No result submitted yet.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Submit result" })).toBeTruthy();
+  });
+
+  describe("answering the other player's entry", () => {
+    // Answers each request by method and path, so the order of the page's loads doesn't matter.
+    function renderEntryAnswer(answer: (method: string, url: string) => Response | undefined) {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(verifiedUserResponse())
+        .mockImplementation((url: string, init?: RequestInit) =>
+        Promise.resolve().then(() => {
+          const method = init?.method ?? "GET";
+          const answered = answer(method, url);
+          if (answered) {
+            return answered;
+          }
+          if (url.endsWith("/seasons/season-1")) {
+            return jsonResponse(seasonEnvelope("member", "scheduled"));
+          }
+          if (url.includes("/schedule")) {
+            return jsonResponse(scheduleEnvelope());
+          }
+          if (url.includes("/decks/")) {
+            return jsonResponse(seasonDecksEnvelope());
+          }
+          if (method === "GET" && url.endsWith("/matches/match-1/result")) {
+            return jsonResponse(matchResultEnvelope("pending", [memberEntry()]));
+          }
+          throw new Error(`Unexpected request: ${method} ${url}`);
+        })
+      );
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      renderAt("/seasons/season-1/matches/match-1");
+      return fetchMock;
+    }
+
+    function lastCall(fetchMock: ReturnType<typeof vi.fn>, path: string) {
+      return fetchMock.mock.calls.filter(([url]) => url === `/api/v1/seasons/season-1/matches/match-1/${path}`).at(-1);
+    }
+
+    it("shows the entered result with Confirm and Dispute instead of the form", async () => {
+      renderEntryAnswer(() => undefined);
+
+      expect(await screen.findByText("Member entered the result: Planeswalker won 2-0")).toBeTruthy();
+      expect(screen.getByText("GG.")).toBeTruthy();
+      expect(
+        screen.getByText(`It confirms automatically on ${ENTRY_DEADLINE_TEXT}, unless you dispute it.`)
+      ).toBeTruthy();
+      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
+      expect((screen.getByLabelText("Deck played (optional)") as HTMLSelectElement).value).toBe("");
+      expect(screen.getByRole("button", { name: "Confirm" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Dispute" })).toBeTruthy();
+      expect(screen.queryByLabelText("Winner")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Submit result" })).toBeNull();
+      // Member's deck stays hidden until the result is confirmed (#494).
+      expect(within(screen.getByRole("region", { name: "Deck used" })).getAllByRole("listitem").map((line) => line.textContent)).toEqual([
+        "Planeswalker: Not submitted yet",
+        "Member: Shown when the result is confirmed"
+      ]);
+    });
+
+    it("confirms the version the player saw, with their deck", async () => {
+      const confirmation = resultSubmissionEnvelope(null, {
+        id: "submission-3",
+        kind: "confirm",
+        season_deck_id: "deck-1",
+        updated_at: "2026-06-07T22:00:00Z"
+      });
+      const fetchMock = renderEntryAnswer((method, url) =>
+        method === "POST" && url.endsWith("/result/confirm")
+          ? jsonResponse(matchResultEnvelope("confirmed", [memberEntry(), confirmation]))
+          : undefined
+      );
+      const user = userEvent.setup();
+
+      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
+      await user.selectOptions(screen.getByLabelText("Deck played (optional)"), "deck-1");
+      await user.click(screen.getByRole("button", { name: "Confirm" }));
+
+      expect(await screen.findByText("Result confirmed.")).toBeTruthy();
+      expect(lastCall(fetchMock, "result/confirm")?.[1]).toMatchObject({
+        body: JSON.stringify({ entry_version: ENTRY_VERSION, season_deck_id: "deck-1" }),
+        method: "POST"
+      });
+      expect(screen.getByText("Final result")).toBeTruthy();
+      // The confirmation shows as Confirmed, not as a score.
+      const own = screen.getByRole("heading", { name: "You" }).closest("article") as HTMLElement;
+      expect(within(own).getByText("Confirmed")).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "Member submitted" })).toBeTruthy();
+    });
+
+    it.each([
+      ["with a note", "He conceded game three.", "He conceded game three."],
+      ["without a note", "", null]
+    ])("disputes the version the player saw %s", async (_case, typed, sentNote) => {
+      const dispute = resultSubmissionEnvelope(sentNote, {
+        id: "submission-3",
+        kind: "dispute",
+        winner_user_id: null,
+        player_one_game_wins: null,
+        player_two_game_wins: null,
+        season_deck_id: null,
+        season_deck_name: null,
+        has_deck: false
+      });
+      const fetchMock = renderEntryAnswer((method, url) =>
+        method === "POST" && url.endsWith("/result/dispute")
+          ? jsonResponse(matchResultEnvelope("disputed", [memberEntry(), dispute]))
+          : undefined
+      );
+      const user = userEvent.setup();
+
+      await user.click(await screen.findByRole("button", { name: "Dispute" }));
+      if (typed) {
+        await user.type(screen.getByLabelText("Note (optional)"), typed);
+      }
+      await user.click(screen.getByRole("button", { name: "Submit dispute" }));
+
+      expect(await screen.findByText("Dispute submitted.")).toBeTruthy();
+      expect(lastCall(fetchMock, "result/dispute")?.[1]).toMatchObject({
+        body: JSON.stringify({ entry_version: ENTRY_VERSION, season_deck_id: null, note: sentNote }),
+        method: "POST"
+      });
+      expect(screen.getByText("Result dispute open")).toBeTruthy();
+      // The dispute shows as Disputed with its note, not as a score.
+      const own = screen.getByRole("heading", { name: "You" }).closest("article") as HTMLElement;
+      expect(within(own).getByText("Disputed")).toBeTruthy();
+      if (sentNote) {
+        expect(within(own).getByText(sentNote)).toBeTruthy();
+      }
+    });
+
+    it("reloads with a message when the entry changed before the answer", async () => {
+      let changed = false;
+      renderEntryAnswer((method, url) => {
+        if (method === "POST" && url.endsWith("/result/confirm")) {
+          changed = true;
+          return jsonResponse(
+            { error: { code: "result_entry_changed", message: "The result was changed. Check it again." } },
+            { status: 409 }
+          );
+        }
+        if (changed && method === "GET" && url.endsWith("/matches/match-1/result")) {
+          return jsonResponse(
+            matchResultEnvelope("pending", [memberEntry({ player_two_game_wins: 1, updated_at: "2026-06-07T23:00:00Z" })])
+          );
+        }
+        return undefined;
+      });
+      const user = userEvent.setup();
+
+      await user.click(await screen.findByRole("button", { name: "Confirm" }));
+
+      expect(await screen.findByText("The result was changed. Check it again.")).toBeTruthy();
+      expect(await screen.findByText("Member entered the result: Planeswalker won 2-1")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Confirm" })).toBeTruthy();
+    });
+
+    it("reloads into Confirm and Dispute when the other player entered first", async () => {
+      let entered = false;
+      renderEntryAnswer((method, url) => {
+        if (method === "POST" && url.endsWith("/matches/match-1/result")) {
+          entered = true;
+          return jsonResponse(
+            { error: { code: "result_already_entered", message: "The result was already entered. Confirm or dispute it." } },
+            { status: 409 }
+          );
+        }
+        if (method === "GET" && url.endsWith("/matches/match-1/result")) {
+          return entered ? jsonResponse(matchResultEnvelope("pending", [memberEntry()])) : resultNotFoundResponse();
+        }
+        return undefined;
+      });
+      const user = userEvent.setup();
+
+      await user.click(await screen.findByRole("button", { name: "Submit result" }));
+
+      expect(await screen.findByText("The result was already entered. Confirm or dispute it.")).toBeTruthy();
+      expect(await screen.findByText("Member entered the result: Planeswalker won 2-0")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Confirm" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Submit result" })).toBeNull();
+    });
   });
 
   it.each([
@@ -3709,7 +3996,12 @@ describe("season routes", () => {
       warning: "We could not load your season decks. You can still submit without one."
     }
   ])("lets a participant submit a result without a deck $name", async ({ decksResponse, deckOptions, warning }) => {
-    const decklessSubmission = { ...(resultSubmissionEnvelope() as object), season_deck_id: null, season_deck_name: null };
+    const decklessSubmission = {
+      ...(resultSubmissionEnvelope() as object),
+      season_deck_id: null,
+      season_deck_name: null,
+      has_deck: false
+    };
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
@@ -3737,7 +4029,7 @@ describe("season routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenLastCalledWith(
-        "/api/v1/seasons/season-1/matches/match-1/result-submissions",
+        "/api/v1/seasons/season-1/matches/match-1/result",
         expect.objectContaining({
           body: JSON.stringify({
             winner_user_id: "user-1",
@@ -3751,14 +4043,14 @@ describe("season routes", () => {
       );
     });
     expect(await screen.findByText("Result submitted.")).toBeTruthy();
-    // The submitted result reaches Deck used too; the submission itself carries no deck line (#490).
+    // The entered result reaches Deck used too; the entry itself carries no deck line (#490).
     const deckUsed = screen.getByRole("region", { name: "Deck used" });
     expect(within(deckUsed).getAllByRole("listitem").map((line) => line.textContent)).toEqual([
       "Planeswalker: No deck submitted",
       "Member: Not submitted yet"
     ]);
-    const ownSubmission = screen.getByRole("heading", { name: "Your submitted result" }).closest("article");
-    expect(within(ownSubmission as HTMLElement).queryByText("No deck submitted")).toBeNull();
+    expect(screen.getByText("You entered: Planeswalker won 2-0")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Result" })).queryByText("No deck submitted")).toBeNull();
   });
 
   it("lets season participants browse selected-set cards and view card pools", async () => {
@@ -4895,7 +5187,7 @@ describe("season page weekly board match details", () => {
     week: 1 | 2,
     [playerOne, playerTwo]: [string, string],
     matchStatus: "cancelled" | "completed" | "forfeit" | "scheduled",
-    summaryStatus: "cancelled" | "confirmed" | "dispute" | "forfeit" | "tbd"
+    summaryStatus: "cancelled" | "confirmed" | "dispute" | "entered" | "forfeit" | "tbd"
   ): Record<string, unknown> {
     const hasWinner = summaryStatus === "confirmed" || summaryStatus === "forfeit";
     return {
@@ -4916,7 +5208,7 @@ describe("season page weekly board match details", () => {
         winner_user_id: hasWinner ? boardPlayer(playerOne).id : null,
         player_one_game_wins: hasWinner ? 2 : null,
         player_two_game_wins: hasWinner ? (summaryStatus === "forfeit" ? 0 : 1) : null,
-        display_text: "TBD"
+        display_text: summaryStatus === "entered" ? "Awaiting confirmation" : "TBD"
       }
     };
   }
@@ -4935,8 +5227,8 @@ describe("season page weekly board match details", () => {
           boardMatch("match-confirmed", 1, ["Ana", "Ben"], "completed", "confirmed"),
           boardMatch("match-forfeit", 1, ["Cal", "Dee"], "forfeit", "forfeit"),
           boardMatch("match-cancelled", 1, ["Eve", "Fay"], "cancelled", "cancelled"),
-          // A match still to play and one waiting on the second submission both read "tbd".
-          boardMatch("match-pending", 1, ["Gus", "Hal"], "scheduled", "tbd"),
+          // A match still to play reads "tbd"; an entered result waits for confirmation (#498).
+          boardMatch("match-pending", 1, ["Gus", "Hal"], "scheduled", "entered"),
           boardMatch("match-disputed", 1, ["Ivy", "Jon"], "scheduled", "dispute"),
           byeMatchFixture("match-bye", boardPlayer("Kim")),
           boardMatch("match-own-disputed", 2, ["Member", "Planeswalker"], "scheduled", "dispute"),
@@ -5008,6 +5300,16 @@ describe("season page weekly board match details", () => {
     renderBoard();
 
     expectWeekOneRule(await screen.findByLabelText("Week 1 pairings"));
+  });
+
+  it("shows Awaiting confirmation for a result entered but not yet confirmed", async () => {
+    renderBoard();
+
+    const board = await screen.findByLabelText("Week 1 pairings");
+    const entered = within(board).getByRole("article", { name: /: Gus vs Hal$/ });
+    expect(within(entered).getByText("Awaiting confirmation")).toBeTruthy();
+    const open = within(board).getByRole("article", { name: /: Planeswalker vs Member$/ });
+    expect(within(open).queryByText("Awaiting confirmation")).toBeNull();
   });
 
   it("applies the same rule to every week in the week picker", async () => {
@@ -5103,10 +5405,13 @@ describe("match page decks played", () => {
       note: null,
       season_deck_id: deckId,
       season_deck_name: deckName,
+      has_deck: deckName !== null,
       submitted_deck: deckName
         ? { season_deck_id: deckId, season_deck_name: deckName, current_deck_name: currentDeckName, cards }
         : null,
-      submitted_at: "2026-06-07T20:30:00Z"
+      submitted_at: "2026-06-07T20:30:00Z",
+      kind: "entry",
+      updated_at: "2026-06-07T20:30:00Z"
     };
   }
 
@@ -5411,12 +5716,52 @@ describe("match page decks played", () => {
     expect(within(deckUsedPanel()).getByRole("button", { name: "Burn" })).toBeTruthy();
     expect(screen.queryByText("Member submitted")).toBeNull();
     expect(screen.queryByText("Control")).toBeNull();
-    expect(await submissionCard("Your submitted result")).toBeTruthy();
+    expect(await screen.findByText("You entered: Planeswalker won 2-1")).toBeTruthy();
+    expectNoDeckLinesInResult();
+  });
+
+  it("shows a confirmation as Confirmed in Deck used and the entries list", async () => {
+    renderMatchPage(matchResultEnvelope("confirmed", [burnDeck, { ...(controlDeck as object), kind: "confirm" }]));
+
+    expect(await deckUsedLines()).toEqual(["Planeswalker: Deck: Burn", "Member: Deck: Control · Confirmed"]);
+    expect(within(await submissionCard("Member")).getByText("Confirmed")).toBeTruthy();
+    expect(within(await submissionCard("Your submitted result")).getByText("Planeswalker wins 2-1")).toBeTruthy();
+    expectNoDeckLinesInResult();
+  });
+
+  it("shows a dispute as Disputed with its note, and offers only the entry to the commissioner", async () => {
+    const dispute = {
+      ...(controlDeck as object),
+      kind: "dispute",
+      note: "He conceded game three.",
+      winner_user_id: null,
+      player_one_game_wins: null,
+      player_two_game_wins: null
+    };
+    renderMatchPage(matchResultEnvelope("disputed", [burnDeck, dispute]), {
+      matchStatus: "scheduled",
+      path: "/seasons/season-1/matches/match-1?from=commissioner",
+      role: "commissioner"
+    });
+
+    expect(await screen.findByRole("button", { name: "Resolve with Planeswalker submission" })).toBeTruthy();
+    // A dispute row has no score, so it is never a result to pick.
+    expect(screen.queryByRole("button", { name: "Resolve with Member submission" })).toBeNull();
+    expect(await deckUsedLines()).toEqual(["Planeswalker: Deck: Burn", "Member: Deck: Control · Disputed"]);
+    const disputeCard = await submissionCard("Member");
+    expect(within(disputeCard).getByText("Disputed")).toBeTruthy();
+    expect(within(disputeCard).getByText("He conceded game three.")).toBeTruthy();
     expectNoDeckLinesInResult();
   });
 
   it("shows a player their own deck and holds back the opponent's chosen deck in a dispute", async () => {
-    const hiddenControlDeck = { ...(controlDeck as Record<string, unknown>), submitted_deck: null };
+    // As the API sends it to the other player: no id, name or cards, only that a deck was chosen (AID-400).
+    const hiddenControlDeck = {
+      ...(controlDeck as Record<string, unknown>),
+      season_deck_id: null,
+      season_deck_name: null,
+      submitted_deck: null
+    };
     renderMatchPage(matchResultEnvelope("disputed", [burnDeck, hiddenControlDeck]), { matchStatus: "scheduled" });
 
     expect(await deckUsedLines()).toEqual(["Planeswalker: Deck: Burn", "Member: Shown when the result is confirmed"]);

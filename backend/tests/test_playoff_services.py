@@ -752,6 +752,8 @@ def test_publish_playoff_bracket_approves_regular_season_captures_snapshot_and_k
             [],
             # The playoff schedule's matches, which a reopened bracket keeps with their agreed times.
             [playoff_match],
+            # Their results, for each card's result status: none yet.
+            [],
         ]
     )
     timestamp = datetime(2099, 9, 2, 12, 0, tzinfo=UTC)
@@ -1000,7 +1002,8 @@ def test_playoff_bracket_response_carries_linked_match_agreed_time(by_id: bool) 
         bracket_stage="placement",
     )
     db = FakePlayoffSession(
-        execute_results=[[season], [bracket], [schedule], [], [linked, unlinked], [season_match]]
+        # The last read is the linked match's result (none): its status is "tbd".
+        execute_results=[[season], [bracket], [schedule], [], [linked, unlinked], [season_match], []]
     )
     kwargs: dict[str, Any] = {
         "season_id": season.id,
@@ -1019,6 +1022,128 @@ def test_playoff_bracket_response_carries_linked_match_agreed_time(by_id: bool) 
     assert matches[0].agreed_match_time_set_by_user_id == player_one.id
     assert matches[1].agreed_match_time_at is None
     assert matches[1].agreed_match_time_set_by_user_id is None
+
+
+@pytest.mark.parametrize("by_id", [False, True], ids=["current", "by-id"])
+def test_playoff_bracket_response_carries_each_linked_matchs_result_status(by_id: bool) -> None:
+    # A playoff card shows "Awaiting confirmation" for an entered result, as the weekly board
+    # does (#498): the bracket gives each linked match its result status, and nothing more.
+    actor = _user(0, username="admin")
+    season = _season(actor.id)
+    schedule = _playoff_schedule(season.id, SeasonScheduleStatus.PUBLISHED)
+    bracket = _bracket(season, schedule, status=SeasonPlayoffBracketStatus.PUBLISHED)
+    season_matches = [
+        SeasonMatch(
+            id=uuid.uuid4(),
+            season_id=season.id,
+            schedule_id=schedule.id,
+            round_id=uuid.uuid4(),
+            status=SeasonMatchStatus.SCHEDULED,
+            is_bye=False,
+            player_one_user_id=_user(1).id,
+            player_two_user_id=_user(2).id,
+        )
+        for _ in range(3)
+    ]
+    entered, disputed, open_match = season_matches
+    playoff_matches = [
+        SeasonPlayoffMatch(
+            id=uuid.uuid4(),
+            bracket_id=bracket.id,
+            schedule_id=schedule.id,
+            round_number=1,
+            match_number=number,
+            label=f"Semifinal {number}",
+            bracket_stage="semifinal",
+            match_id=season_match.id if season_match is not None else None,
+        )
+        for number, season_match in enumerate([entered, disputed, open_match, None], start=1)
+    ]
+    results = [
+        SeasonMatchResult(
+            id=uuid.uuid4(),
+            season_id=season.id,
+            schedule_id=schedule.id,
+            match_id=season_match.id,
+            status=status,
+            attempt_number=1,
+        )
+        for season_match, status in [
+            (entered, SeasonMatchResultStatus.PENDING),
+            (disputed, SeasonMatchResultStatus.DISPUTED),
+        ]
+    ]
+    db = FakePlayoffSession(
+        execute_results=[
+            [season],
+            [bracket],
+            [schedule],
+            [],
+            list(playoff_matches),
+            list(season_matches),
+            list(results),
+            # The entry rows of the pending results: match id and attempt.
+            [(entered.id, 1)],
+        ]
+    )
+    kwargs: dict[str, Any] = {
+        "season_id": season.id,
+        "actor_user_id": actor.id,
+        "actor_global_roles": (GlobalRole.ADMIN,),
+    }
+
+    result = asyncio.run(
+        get_playoff_bracket_by_id(db, playoff_id=bracket.id, **kwargs)
+        if by_id
+        else get_playoff_bracket(db, **kwargs)
+    )
+
+    matches = PlayoffBracketResponse.from_result(result).matches
+    assert [match.result_status for match in matches] == ["entered", "dispute", "tbd", None]
+    assert db.execute_results == []
+
+
+def test_a_draft_playoff_bracket_gives_no_result_status() -> None:
+    actor = _user(0, username="admin")
+    season = _season(actor.id)
+    schedule = _playoff_schedule(season.id, SeasonScheduleStatus.DRAFT)
+    bracket = _bracket(season, schedule, status=SeasonPlayoffBracketStatus.DRAFT)
+    season_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        round_id=uuid.uuid4(),
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_user_id=_user(1).id,
+        player_two_user_id=_user(2).id,
+    )
+    linked = SeasonPlayoffMatch(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        schedule_id=schedule.id,
+        round_number=1,
+        match_number=1,
+        label="Final",
+        bracket_stage="championship",
+        match_id=season_match.id,
+    )
+    # No result is read for a draft.
+    db = FakePlayoffSession(
+        execute_results=[[season], [bracket], [schedule], [], [linked], [season_match]]
+    )
+
+    result = asyncio.run(
+        get_playoff_bracket_by_id(
+            db,
+            season_id=season.id,
+            playoff_id=bracket.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(GlobalRole.ADMIN,),
+        )
+    )
+
+    assert PlayoffBracketResponse.from_result(result).matches[0].result_status is None
 
 
 def test_adjust_draft_playoff_seeds_updates_slots_schedule_matches_and_audits() -> None:
@@ -1802,6 +1927,8 @@ def test_finalize_playoff_bracket_records_playoff_completion_outputs_and_audits(
             # The season's card pool: no cards to move into the Vaults.
             [],
             [championship_match],
+            # Its result, for the card's result status (not the point here).
+            [],
         ]
     )
     timestamp = datetime(2099, 9, 10, 12, 0, tzinfo=UTC)

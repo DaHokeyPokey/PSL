@@ -58,6 +58,7 @@ const NOTIFICATION_HEADINGS: Record<NotificationType, string> = {
   match_cancelled: "Match cancelled",
   match_dispute: "Result disputed",
   match_result: "Match result",
+  match_result_entered: "Result entered",
   match_result_reset: "Result reset",
   match_time_updated: "Match time",
   playoffs: "Playoffs",

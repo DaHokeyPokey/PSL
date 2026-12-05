@@ -210,6 +210,10 @@ Live backend API areas under `/api/v1` include:
 - `/seasons/*` for seasons, invites, notifications, schedules, results, standings, playoffs, season decks, and selected-set browsing.
 - `/seasons/{season_id}/card-pool/*` and `/seasons/{season_id}/card-pools/{owner_user_id}` for season card-pool reads/writes.
 
+## Match results
+
+One player enters a match result on the match page: winner, score, an optional note and the deck they played. The other player confirms it, which makes it the final result, or disputes it, with an optional note, which leaves it to the commissioner. Until it is answered, the entering player can edit or withdraw the entry, and the weekly board and the playoff cards show "Awaiting confirmation". An entry nobody answers confirms itself at the end of its week (midnight America/New_York); one made or last edited after that confirms itself 48 hours later. See `backend/README.md` for the endpoints.
+
 ## Auth and permissions
 
 PSL uses cookie-backed authenticated sessions. The default cookie name is `psl_session`; it is HttpOnly, SameSite=Lax, and Secure outside local/development/test environments.

@@ -41,7 +41,7 @@ from app.modules.seasons.results import (
     _load_attempt_submissions,
     _load_published_schedule,
     _load_season,
-    _submission_score,
+    confirm_match_result,
     submit_match_result,
 )
 from app.modules.seasons.shared import _lifecycle_state
@@ -71,7 +71,7 @@ class WeekResultsOutcome:
     disputed_match_ids: tuple[uuid.UUID, ...] = ()
     # Left open because a submission failed: (match id, user id, error code).
     failed_matches: tuple[tuple[uuid.UUID, uuid.UUID, str], ...] = ()
-    # Each side this call submitted: (match id, user id).
+    # Each side this call entered or confirmed: (match id, user id).
     submissions: tuple[tuple[uuid.UUID, uuid.UUID], ...] = ()
     playoffs_finalized: bool = False
 
@@ -125,7 +125,7 @@ async def _locked_match_state(
     season_id: uuid.UUID,
     match_id: uuid.UUID,
 ) -> tuple[SeasonMatchResultStatus, tuple[SeasonResultSubmission, ...]]:
-    """Re-reads the match under the row locks submit_match_result takes, in its order.
+    """Re-reads the match under the row locks entering and confirming take, in their order.
 
     A manual report is then either already committed here or waits for this transaction.
     populate_existing refreshes rows this session loaded earlier, which the submission reuses.
@@ -211,13 +211,14 @@ async def report_week_results(
     It attempts the matches that are ready when the call starts: in the regular season the
     current week's round, in the playoffs every match whose two players are known, which is
     not necessarily one round label. Matches the bracket creates during the call wait for the
-    next call. Each side goes through the normal submission path, acting as that player, so
-    matching sides confirm, deck snapshots are saved and playoff winners advance.
+    next call. One player enters the result and the other confirms it (#498), through the
+    normal result path, acting as each player, so deck snapshots are saved and playoff
+    winners advance.
 
-    Before each side, the match is re-read under the row locks the submission takes. A side
-    that is already in (a manual report, or an earlier call's) sets the score, so this never
-    submits a conflicting score, and a retry keeps every side already committed. A failed
-    side is listed in `failed_matches` and the other matches still run. The playoff bracket
+    Before each side, the match is re-read under the row locks the result path takes. An
+    entry that is already in (a manual one, or an earlier call's) is confirmed as it stands,
+    so this never enters a conflicting score, and a retry keeps every side already committed.
+    A failed side is listed in `failed_matches` and the other matches still run. The playoff bracket
     is finalized only once every placement match has a winner and an active commissioner
     exists to act as. The same seed gives the same scores only for the same ordered inputs
     (matches and existing submissions); it is not a replay guarantee.
@@ -292,23 +293,34 @@ async def report_week_results(
                     excluded.append(match_id)
                 break
             user_id = unsubmitted[0]
-            score = (
-                _submission_score(submissions[0]) if submissions else _random_score(*players, rng)
-            )
             try:
-                await submit_match_result(
-                    db,
-                    season_id=season_id,
-                    match_id=match_id,
-                    actor_user_id=user_id,
-                    actor_global_roles=(),
-                    score=score,
-                    season_deck_id=deck_ids.get(user_id),
-                    request_id=request_id,
-                    now=now,
-                )
+                if submissions:
+                    # The other player's entry is in; this player confirms it as it stands.
+                    await confirm_match_result(
+                        db,
+                        season_id=season_id,
+                        match_id=match_id,
+                        actor_user_id=user_id,
+                        actor_global_roles=(),
+                        entry_version=submissions[0].updated_at,
+                        season_deck_id=deck_ids.get(user_id),
+                        request_id=request_id,
+                        now=now,
+                    )
+                else:
+                    await submit_match_result(
+                        db,
+                        season_id=season_id,
+                        match_id=match_id,
+                        actor_user_id=user_id,
+                        actor_global_roles=(),
+                        score=_random_score(*players, rng),
+                        season_deck_id=deck_ids.get(user_id),
+                        request_id=request_id,
+                        now=now,
+                    )
             except ResultServiceError as exc:
-                # submit_match_result has rolled back; sides committed before stay.
+                # The result path has rolled back; sides committed before stay.
                 failed.append((match_id, user_id, _error_code(exc)))
                 break
             submitted.append((match_id, user_id))

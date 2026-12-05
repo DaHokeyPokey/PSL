@@ -106,6 +106,7 @@ const MEMBER_STANDING: StandingRow = {
 function matchResult(status: MatchResult["status"]): MatchResult {
   return {
     attemptNumber: 1,
+    autoConfirmAt: null,
     id: "result-1",
     matchId: "match-1",
     playerOneGameWins: 2,
@@ -113,7 +114,9 @@ function matchResult(status: MatchResult["status"]): MatchResult {
     status,
     submissions: [
       {
+        hasDeck: true,
         id: "submission-2",
+        kind: "entry",
         note: null,
         playerOneGameWins: 2,
         playerTwoGameWins: 1,
@@ -134,6 +137,7 @@ function matchResult(status: MatchResult["status"]): MatchResult {
           seasonDeckId: "deck-2",
           seasonDeckName: "Red Deck"
         },
+        updatedAt: "2026-06-07T20:30:00Z",
         userId: "user-2",
         winnerUserId: "user-2"
       }

@@ -1357,6 +1357,10 @@ function renderMatchResult(match: ScheduleMatch) {
   if (match.resultSummary?.status === "dispute") {
     return "Dispute";
   }
+  // One player entered the result; the other hasn't confirmed or disputed it yet (#498).
+  if (match.resultSummary?.status === "entered") {
+    return "Awaiting confirmation";
+  }
   if (match.status === "forfeit" || match.status === "cancelled") {
     return formatLifecyclePhase(match.status);
   }

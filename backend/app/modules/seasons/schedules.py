@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import random
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Protocol, cast
@@ -23,6 +24,8 @@ from app.modules.seasons.models import (
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonResultSubmission,
+    SeasonResultSubmissionKind,
     SeasonSchedule,
     SeasonScheduleKind,
     SeasonScheduleParticipant,
@@ -654,6 +657,28 @@ async def _load_match_results_by_match_id(
     return {match_result.match_id: match_result for match_result in result.scalars().all()}
 
 
+async def _load_entered_match_ids(
+    db: ScheduleDbSession,
+    *,
+    match_results: Iterable[SeasonMatchResult],
+) -> set[uuid.UUID]:
+    """Pending results whose current attempt has an entry waiting for confirmation (#498)."""
+    attempts = {
+        match_result.match_id: match_result.attempt_number
+        for match_result in match_results
+        if match_result.status is SeasonMatchResultStatus.PENDING
+    }
+    if not attempts:
+        return set()
+    rows = await db.execute(
+        select(SeasonResultSubmission.match_id, SeasonResultSubmission.attempt_number).where(
+            SeasonResultSubmission.match_id.in_(attempts),
+            SeasonResultSubmission.kind == SeasonResultSubmissionKind.ENTRY,
+        )
+    )
+    return {match_id for match_id, attempt in rows.all() if attempts[match_id] == attempt}
+
+
 def _display_name(user: User | None) -> str:
     if user is None:
         return "Player"
@@ -665,7 +690,16 @@ def _result_summary_for_match(
     match_result: SeasonMatchResult | None,
     player_one: User | None,
     player_two: User | None,
+    entered: bool = False,
 ) -> ScheduleResultSummary:
+    if entered:
+        return ScheduleResultSummary(
+            status="entered",
+            winner_user_id=None,
+            player_one_game_wins=None,
+            player_two_game_wins=None,
+            display_text="Awaiting confirmation",
+        )
     if match_result is None or match_result.status is SeasonMatchResultStatus.PENDING:
         return ScheduleResultSummary(
             status="tbd",
@@ -736,6 +770,9 @@ async def _build_schedule_result(
         db,
         match_ids={match.id for match in matches if not match.is_bye},
     )
+    entered_match_ids = await _load_entered_match_ids(
+        db, match_results=match_results_by_match_id.values()
+    )
     rounds_by_id = {round_record.id: round_record for round_record in rounds}
     validation = _validation_from_records(
         participant_user_ids=tuple(participant.user_id for participant in participants),
@@ -771,6 +808,7 @@ async def _build_schedule_result(
                         match_result=match_results_by_match_id.get(match.id),
                         player_one=player_one,
                         player_two=player_two,
+                        entered=match.id in entered_match_ids,
                     )
                 ),
             )
