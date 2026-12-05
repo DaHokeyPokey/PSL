@@ -247,6 +247,23 @@ Migration `20261202_0036` adds nullable `users.timezone` (`String(64)`) with no 
 1. Run `alembic upgrade head`.
 2. On the profile page, under **Site Settings**, pick a timezone other than the browser's, save, and check that a season page's match times show that zone's name.
 
+### Migration 0040 result entry
+
+Migration `20261204_0040` moves match results to one entry per match (#498): one player enters the result, the other confirms or disputes it. The upgrade:
+
+- Adds `season_result_submissions.kind` (new enum type `season_result_submission_kind`: `entry`, `confirm` or `dispute`; server default `entry`) and `updated_at` (server default `now()`; existing rows copy `submitted_at`). `updated_at` is the entry's version that Confirm and Dispute send back.
+- Labels existing rows: on a confirmed result, the later of two rows with the same winner and score becomes `confirm`; every other row stays `entry`.
+- Makes `winner_user_id`, `player_one_game_wins` and `player_two_game_wins` nullable. The new `season_result_submissions_score_ck` requires them on `entry` and `confirm` rows and requires them empty on `dispute` rows.
+- Adds `match_result_entered` to `notification_type` with `ALTER TYPE ... ADD VALUE IF NOT EXISTS`. That step commits on its own, so the value stays even if the rest of the upgrade fails, and a rerun skips it. The upgrade then moves `system` notifications titled "Match result entered", "Match result edited" or "Match result withdrawn" (left by an earlier downgrade) onto it.
+
+The auto-confirm check for unanswered entries starts with the web service, in every process, so there is no extra service to run.
+
+The downgrade loses data, so like any downgrade it needs a verified backup and explicit operator approval ([Migration failure recovery](#migration-failure-recovery)). It deletes every `dispute` row, open or settled, with its deck snapshot rows; a result disputed since the upgrade keeps its status with only its entry row. It then makes the score columns required again, restores the old score check, drops `kind`, `updated_at` and the `season_result_submission_kind` type, and turns `match_result_entered` notifications into `system` ones. PostgreSQL can't drop an enum value, so `match_result_entered` stays in `notification_type`, unused.
+
+Rolling back only the image: right after the upgrade, before the new image serves traffic, an older image still runs. It doesn't read the new columns, and its inserts always carry a score and get `kind` and `updated_at` from the server defaults. Once the new image has taken a result entry or a dispute, rolling back only the image is unsafe: older code fails to read `match_result_entered` notifications (the notification list of every player who has one fails to load) and dispute rows, which have no score (that match's result fails to load). Roll forward, or downgrade as above.
+
+Old clients: `POST .../result` replaces `POST .../result-submissions`, which now returns `404 not_found`. A browser tab opened before the deploy gets an error when it submits a result, until it reloads.
+
 ### Distributed Scryfall sync lock
 
 Scryfall bulk sync uses PostgreSQL session-level advisory lock key `16001016`. Key is fixed in application code and is not derived from request data or runtime hashing. Lock scope is one PostgreSQL database, so every web worker and scheduled job must use the same database to coordinate.
