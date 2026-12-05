@@ -14,6 +14,7 @@ import {
   type SandboxUserSummary
 } from "../api/sandbox";
 import { ToastNotification } from "../components/ToastNotification";
+import { CANNOT_UNDO, useConfirmAction } from "../components/useConfirmAction";
 import { safeSeasonError } from "../features/seasons/seasonErrors";
 import { reloadWithSandboxOffset } from "./sandboxClock";
 
@@ -36,6 +37,7 @@ export function SandboxToolbar({ status }: { status: SandboxStatus }) {
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [weekResult, setWeekResult] = useState<SandboxCompleteWeekResult | null>(null);
+  const { confirmAction, confirmElements } = useConfirmAction();
   const season = status.seasons.find((item) => item.id === seasonId) ?? null;
 
   // Requests that end in a reload keep the buttons disabled until the page goes.
@@ -50,16 +52,36 @@ export function SandboxToolbar({ status }: { status: SandboxStatus }) {
     }
   }
 
-  function changeClock(update: SandboxClockUpdate) {
-    void runRequest(async () => {
-      const clock = await updateSandboxClock(update);
-      reloadWithSandboxOffset(clock.offsetSeconds);
-    }, "The sandbox clock could not be changed.");
+  // Runs a confirmed change; a failure stays in the confirm step (#361). Requests that end in a
+  // reload keep the buttons disabled until the page goes, and the reload shows the result.
+  async function runConfirmed<T>(request: () => Promise<T>, fallback: string): Promise<T> {
+    setIsBusy(true);
+    setError(null);
+    try {
+      return await request();
+    } catch (caught) {
+      setIsBusy(false);
+      throw new Error(safeSeasonError(caught, fallback));
+    }
+  }
+
+  function changeClock(update: SandboxClockUpdate, message: string) {
+    confirmAction({
+      confirmLabel: "Set clock",
+      message: `${message} The page reloads.`,
+      run: () =>
+        runConfirmed(async () => {
+          const clock = await updateSandboxClock(update);
+          reloadWithSandboxOffset(clock.offsetSeconds);
+          return null;
+        }, "The sandbox clock could not be changed."),
+      title: "Set sandbox clock"
+    });
   }
 
   function handleDateSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    changeClock({ targetDate });
+    changeClock({ targetDate }, `Set the sandbox date to ${targetDate}?`);
   }
 
   function selectSeason(nextSeasonId: string) {
@@ -67,11 +89,19 @@ export function SandboxToolbar({ status }: { status: SandboxStatus }) {
     writeStored(SEASON_STORAGE_KEY, nextSeasonId);
   }
 
-  function completeWeek(selectedSeasonId: string) {
-    void runRequest(async () => {
-      setWeekResult(await completeSandboxWeek(selectedSeasonId, includeMe));
-      setIsBusy(false);
-    }, "This week could not be completed.");
+  function completeWeek(selected: SandboxSeasonSummary) {
+    confirmAction({
+      confirmLabel: "Complete week",
+      message: `Complete this week of ${selected.name}${includeMe ? ", including you" : ""}? ${CANNOT_UNDO}`,
+      run: () =>
+        runConfirmed(async () => {
+          const result = await completeSandboxWeek(selected.id, includeMe);
+          setWeekResult(result);
+          setIsBusy(false);
+          return result.weekCompleted === null ? "Playoff week completed." : `Week ${result.weekCompleted} completed.`;
+        }, "This week could not be completed."),
+      title: "Complete this week"
+    });
   }
 
   // The week may have moved the clock. Storing the server's offset first stops the sign-in
@@ -88,10 +118,18 @@ export function SandboxToolbar({ status }: { status: SandboxStatus }) {
   }
 
   function switchUser() {
-    void runRequest(async () => {
-      await switchSandboxUser(switchUserId);
-      window.location.reload();
-    }, "The user could not be switched.");
+    const target = status.users.find((user) => user.id === switchUserId);
+    confirmAction({
+      confirmLabel: "Switch user",
+      message: `Switch to ${target?.username ?? "this user"}? The page reloads signed in as them.`,
+      run: () =>
+        runConfirmed(async () => {
+          await switchSandboxUser(switchUserId);
+          window.location.reload();
+          return null;
+        }, "The user could not be switched."),
+      title: "Switch user"
+    });
   }
 
   function toggleCollapsed() {
@@ -101,6 +139,7 @@ export function SandboxToolbar({ status }: { status: SandboxStatus }) {
 
   return (
     <section aria-label="Sandbox tools" className="psl-sandbox-toolbar">
+      {confirmElements}
       {error ? (
         <ToastNotification onDismiss={() => setError(null)} tone="danger">
           {error}
@@ -134,7 +173,7 @@ export function SandboxToolbar({ status }: { status: SandboxStatus }) {
             <button
               className="button is-small"
               disabled={isBusy}
-              onClick={() => changeClock({ advanceDays: 1 })}
+              onClick={() => changeClock({ advanceDays: 1 }, "Move the sandbox clock forward 1 day?")}
               type="button"
             >
               +1 day
@@ -142,7 +181,7 @@ export function SandboxToolbar({ status }: { status: SandboxStatus }) {
             <button
               className="button is-small"
               disabled={isBusy}
-              onClick={() => changeClock({ advanceDays: 7 })}
+              onClick={() => changeClock({ advanceDays: 7 }, "Move the sandbox clock forward 7 days?")}
               type="button"
             >
               +1 week
@@ -163,7 +202,7 @@ export function SandboxToolbar({ status }: { status: SandboxStatus }) {
             <button
               className="button is-small"
               disabled={isBusy}
-              onClick={() => changeClock({ reset: true })}
+              onClick={() => changeClock({ reset: true }, "Reset the sandbox clock to real time?")}
               type="button"
             >
               Reset to real time
@@ -193,7 +232,7 @@ export function SandboxToolbar({ status }: { status: SandboxStatus }) {
                     className="button is-small"
                     disabled={isBusy}
                     key={target.key}
-                    onClick={() => changeClock({ targetDate: target.targetDate })}
+                    onClick={() => changeClock({ targetDate: target.targetDate }, `Set the sandbox date to ${target.targetDate}?`)}
                     title={target.targetDate}
                     type="button"
                   >
@@ -212,7 +251,7 @@ export function SandboxToolbar({ status }: { status: SandboxStatus }) {
                   <button
                     className="button is-small is-warning"
                     disabled={isBusy}
-                    onClick={() => completeWeek(season.id)}
+                    onClick={() => completeWeek(season)}
                     type="button"
                   >
                     Complete this week

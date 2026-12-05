@@ -143,6 +143,8 @@ export interface VaultDeckBuilderPageProps {
   seasonId?: string;
   // The season's set and additional sets, whose unowned printings the Season Pool can show and filter by.
   seasonSets?: VaultSetSearchItem[];
+  // The season page's open Weekly Add has unsaved picks, so leaving warns (#361).
+  weeklyAddIsDirty?: boolean;
   workspaceMode?: DeckWorkspaceMode;
 }
 

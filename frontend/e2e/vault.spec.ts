@@ -31,6 +31,8 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
   await createDialog.getByLabel("Deck name").fill(deckName);
   await createDialog.getByLabel("Deck size").selectOption("40");
   await createDialog.getByRole("button", { name: "Save", exact: true }).click();
+  // Creating the deck confirms first (#361).
+  await page.getByRole("dialog", { name: "Create deck", exact: true }).getByRole("button", { name: "Create deck" }).click();
 
   const deck = page.getByRole("region", { name: deckName });
   await expect(deck).toBeVisible();
@@ -207,7 +209,7 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
 
   await page.getByRole("button", { name: `Delete ${deckName}` }).click();
   const deleteDialog = page.getByRole("dialog", { name: `Delete ${deckName}` });
-  await deleteDialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await deleteDialog.getByRole("button", { name: "Delete deck", exact: true }).click();
   await expect(page.getByRole("button", { name: new RegExp(`^${deckName}`) })).toHaveCount(0);
 
   // Reuse this login so density coverage does not consume another auth-rate-limit slot.

@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { confirmStep } from "../confirmStep";
 
 import { loadCurrentUser, loginUser } from "../../src/api/auth";
 import { loadCard, type CardSearchItem } from "../../src/api/cards";
@@ -464,8 +465,13 @@ describe("viewer window routes", () => {
 
     const form = within(card).getByRole("form", { name: "Change finish" });
     await user.click(within(form).getByRole("button", { name: "Change finish" }));
+    // Asks first in the window too, and sends nothing until it's confirmed (#361).
+    const changeStep = await screen.findByRole("dialog", { name: "Change finish" });
+    expect(within(changeStep).getByText("Move 1 copy of Lightning Bolt from nonfoil to foil?")).toBeTruthy();
+    expect(changeCardPoolFinish).not.toHaveBeenCalled();
+    await confirmStep(user, "Change finish");
 
-    expect(await within(form).findByRole("status")).toHaveProperty("textContent", "Moved 1 copy to foil.");
+    expect((await screen.findByText("Moved 1 copy to foil.")).closest(".psl-toast-notification-success")).toBeTruthy();
     expect(changeCardPoolFinish).toHaveBeenCalledWith({
       cardPrintingId: "printing-bolt",
       fromFinish: "nonfoil",
@@ -529,7 +535,8 @@ describe("viewer window routes", () => {
     otherPage.channel.postMessage({ deckIds: [], from: "other-page", seasonId: "season-1", type: "season-pool-changed" });
     await waitFor(() => expect(loadCompleteCardPool).toHaveBeenCalledTimes(2));
     await user.click(within(form).getByRole("button", { name: "Change finish" }));
-    expect(await within(form).findByRole("status")).toHaveProperty("textContent", "Moved 1 copy to foil.");
+    await confirmStep(user, "Change finish");
+    expect(await screen.findByText("Moved 1 copy to foil.")).toBeTruthy();
     expect(within(form).getByRole("spinbutton").getAttribute("max")).toBe("2");
 
     await act(async () => {
@@ -773,6 +780,16 @@ describe("viewer window routes", () => {
     expect(loadSeasonRulesVersionText).toHaveBeenCalledWith("season-1", "version-1");
 
     await user.click(screen.getByRole("button", { name: "Restore" }));
+    // Restore asks first, and tells the opener nothing until it's confirmed (#361).
+    const restoreStep = await screen.findByRole("dialog", { name: "Restore rules version" });
+    expect(
+      within(restoreStep).getByText(
+        "Replace the rules text in the editor that opened this window with this version? Save rules there to keep it."
+      )
+    ).toBeTruthy();
+    expect(restored).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    await confirmStep(user, "Restore");
     await waitFor(() => {
       expect(restored).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -801,8 +818,11 @@ describe("viewer window routes", () => {
 
     renderAt("/window/seasons/season-1/rules/versions/version-1?opener=opener-page");
     await user.click(await screen.findByRole("button", { name: "Restore" }));
+    await confirmStep(user, "Restore");
 
-    expect((await screen.findByRole("alert")).textContent).toBe(
+    // The reason shows in the confirm step, which stays open (#361).
+    const restoreStep = screen.getByRole("dialog", { name: "Restore rules version" });
+    expect((await within(restoreStep).findByRole("alert")).textContent).toBe(
       "Couldn't reach the PSL page that opened this window. Restore this version from there."
     );
     expect(close).not.toHaveBeenCalled();

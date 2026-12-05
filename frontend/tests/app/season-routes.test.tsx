@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 import { useEffect } from "react";
-import { MemoryRouter, useLocation, useNavigate, useNavigationType, type NavigationType } from "react-router-dom";
+import { useLocation, useNavigate, useNavigationType, type NavigationType } from "react-router-dom";
+import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
 
 import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
 import { AppRoutes } from "../../src/routes/AppRoutes";
@@ -904,10 +906,10 @@ function inviteEnvelope(status = "pending"): unknown {
 function renderAt(path: string, onPathChange?: PathChangeHandler) {
   const initialEntries = [path];
   return render(
-    <MemoryRouter initialEntries={initialEntries}>
+    <MemoryDataRouter initialEntries={initialEntries}>
       {onPathChange ? <PathRecorder onPathChange={onPathChange} /> : null}
       <AppRoutes />
-    </MemoryRouter>
+    </MemoryDataRouter>
   );
 }
 
@@ -1112,10 +1114,10 @@ describe("season routes", () => {
     const requestedUrls = () => fetchMock.mock.calls.map(([url]) => url as string);
 
     render(
-      <MemoryRouter initialEntries={["/seasons/season-1"]}>
+      <MemoryDataRouter initialEntries={["/seasons/season-1"]}>
         <NavigationHandle />
         <AppRoutes />
-      </MemoryRouter>
+      </MemoryDataRouter>
     );
     await screen.findByRole("region", { name: "Card Pool" });
 
@@ -1168,10 +1170,10 @@ describe("season routes", () => {
     const requestedUrls = () => fetchMock.mock.calls.map(([url]) => url as string);
 
     render(
-      <MemoryRouter initialEntries={["/seasons/season-1"]}>
+      <MemoryDataRouter initialEntries={["/seasons/season-1"]}>
         <NavigationHandle />
         <AppRoutes />
-      </MemoryRouter>
+      </MemoryDataRouter>
     );
     await waitFor(() => {
       expect(requestedUrls().filter((url) => url.includes("/seasons/season-1/card-pool"))).toHaveLength(1);
@@ -1824,10 +1826,10 @@ describe("season routes", () => {
       );
 
     render(
-      <MemoryRouter initialEntries={["/seasons/season-1"]}>
+      <MemoryDataRouter initialEntries={["/seasons/season-1"]}>
         <NavigationHandle />
         <AppRoutes />
-      </MemoryRouter>
+      </MemoryDataRouter>
     );
     await screen.findByRole("region", { name: "Card Pool" });
     // Season 1's Card Pool opens on its current week, Week 1; the other two tables move to Week 2.
@@ -2461,10 +2463,10 @@ describe("season routes", () => {
     const user = userEvent.setup();
     globalThis.fetch = seasonWorkspaceFetch("active") as unknown as typeof fetch;
     render(
-      <MemoryRouter initialEntries={["/seasons/season-1/season-vault-deck-builder?open=pool"]}>
+      <MemoryDataRouter initialEntries={["/seasons/season-1/season-vault-deck-builder?open=pool"]}>
         <NavigationHandle />
         <AppRoutes />
-      </MemoryRouter>
+      </MemoryDataRouter>
     );
     const leftPane = await screen.findByRole("region", { name: "Left pane" });
     await within(leftPane).findByRole("region", { name: "Season Pool" });
@@ -2589,6 +2591,8 @@ describe("season routes", () => {
     expect(screen.getByText(/publishes the playoff bracket/i)).toBeTruthy();
     expect(screen.getByText(/freezes the regular-season snapshot/i)).toBeTruthy();
     expect(screen.getByText(/reopen playoff approval only before playoff results or submissions/i)).toBeTruthy();
+    // The shared confirm step's layout: Cancel, then the action (#361).
+    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" })).toBeTruthy();
 
     await user.click(
       within(screen.getByRole("dialog")).getByRole("button", {
@@ -2604,6 +2608,64 @@ describe("season routes", () => {
         expect.objectContaining({ method: "POST" })
       );
     });
+  });
+
+  it("asks before saving a changed seed order, and warns before leaving it unsaved (#361)", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["playoffs.write"]))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft")))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft")));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/playoffs/bracket-1");
+
+    await user.selectOptions(await screen.findByLabelText("Seed 1 player"), "user-2");
+    await user.selectOptions(screen.getByLabelText("Seed 2 player"), "user-1");
+    await user.click(screen.getByRole("link", { name: "Go to Profile" }));
+    const leaveDialog = await findLeaveDialog();
+    expect(within(leaveDialog).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
+    await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
+
+    await user.click(screen.getByRole("button", { name: "Save seed order" }));
+    const saveDialog = await findStepDialog("Save seed order");
+    expect(within(saveDialog).getByText("Save the draft seed order?")).toBeTruthy();
+    await user.click(within(saveDialog).getByRole("button", { name: "Cancel" }));
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    await user.click(screen.getByRole("button", { name: "Save seed order" }));
+    await confirmStep(user, "Save seed order");
+    expect(await screen.findByText("Draft seed order saved.")).toBeTruthy();
+  });
+
+  it("asks before finalizing the season with a danger button (#361)", async () => {
+    const user = userEvent.setup();
+    // A published bracket whose placement matches all have winners can be finalized.
+    const finalizedEnvelope = playoffBracketEnvelope("finalized") as { playoff_bracket: Record<string, unknown> };
+    const readyToFinalize = {
+      ...finalizedEnvelope,
+      playoff_bracket: { ...finalizedEnvelope.playoff_bracket, champion_user_id: null, status: "published" }
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_lifecycle.write"]))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
+      .mockResolvedValueOnce(jsonResponse(readyToFinalize));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/playoffs/bracket-1");
+
+    const finalize = (await screen.findByRole("button", { name: "Finalize season" })) as HTMLButtonElement;
+    await waitFor(() => expect(finalize.disabled).toBe(false));
+    await user.click(finalize);
+    const dialog = await findStepDialog("Finalize season");
+    expect(within(dialog).getByText("Finalize Friday Sealed? This can't be undone in the app.")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Finalize season" }).className).toContain("is-danger");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
   it("shows a safe reopen blocker when playoff activity already started", async () => {
@@ -2622,6 +2684,7 @@ describe("season routes", () => {
     renderAt("/seasons/season-1/playoffs/bracket-1");
 
     await user.click(await screen.findByRole("button", { name: "Reopen playoff approval" }));
+    await confirmStep(user, "Reopen playoff approval");
 
     expect(
       await screen.findByText(
@@ -3008,17 +3071,34 @@ describe("season routes", () => {
     ).toBeTruthy();
     await user.clear(screen.getByLabelText("Deck minimum size"));
     await user.type(screen.getByLabelText("Deck minimum size"), "45");
+    // Leaving with the settings unsaved asks first; Stay keeps them (#361).
+    await user.click(screen.getByRole("link", { name: "Go to Profile" }));
+    const leaveDialog = await findLeaveDialog();
+    expect(within(leaveDialog).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
+    await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
+    expect((screen.getByLabelText("Deck minimum size") as HTMLInputElement).value).toBe("45");
     await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(within(await findStepDialog("Save settings")).getByText("Save settings for Friday Sealed?")).toBeTruthy();
+    await confirmStep(user, "Save settings");
     expect(await screen.findByText("Season settings saved.")).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/seasons/season-1/settings",
       expect.objectContaining({ body: expect.stringContaining("\"playoff_slots\":4") })
     );
     await user.click(screen.getByRole("button", { name: "Publish" }));
+    expect(within(await findStepDialog("Publish season")).getByText("Publish Friday Sealed?")).toBeTruthy();
+    await confirmStep(user, "Publish season");
     expect(await screen.findByText("Season published.")).toBeTruthy();
     await user.type(await screen.findByLabelText("Invitee user id"), "user-2");
     await user.click(screen.getByRole("button", { name: "Send invite" }));
+    expect(within(await findStepDialog("Send invite")).getByText("Send a season invite to user-2?")).toBeTruthy();
+    await confirmStep(user, "Send invite");
+    expect(await screen.findByText("Invite sent.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Remove Member" }));
+    const removeDialog = await findStepDialog("Remove player");
+    expect(within(removeDialog).getByText("Remove Member from Friday Sealed? This can't be undone in the app.")).toBeTruthy();
+    expect(within(removeDialog).getByRole("button", { name: "Remove player" }).className).toContain("is-danger");
+    await confirmStep(user, "Remove player");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenLastCalledWith(
@@ -3027,6 +3107,26 @@ describe("season routes", () => {
       );
     });
     expect(await screen.findByText("Participant removed.")).toBeTruthy();
+  });
+
+  it("asks before archiving a season with a danger button, and Cancel sends nothing (#361)", async () => {
+    const archivable = (seasonEnvelope() as { season: Record<string, unknown> }).season;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse({ season: { ...archivable, can_archive: true } }))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/details");
+
+    await user.click(await screen.findByRole("button", { name: "Archive" }));
+    const dialog = await findStepDialog("Archive season");
+    expect(within(dialog).getByText("Archive Friday Sealed? This can't be undone in the app.")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Archive season" }).className).toContain("is-danger");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/archive"))).toBe(false);
   });
 
   it("lets commissioners change a running season's pack totals down to what the pools allow", async () => {
@@ -3087,15 +3187,21 @@ describe("season routes", () => {
     await user.clear(seasonPacks);
     await user.type(seasonPacks, "11");
     await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await confirmStep(user, "Save settings");
 
     await waitFor(() => {
       expect(describedBy(seasonPacks)).toBe(`Include 1 pack per bye week. Lowest allowed now: 12. ${belowPool}`);
     });
     expect(seasonPacks.getAttribute("aria-invalid")).toBe("true");
+    // The refused save keeps the confirm step open with the reason (#361).
+    const refused = await findStepDialog("Save settings");
+    expect(within(refused).getByRole("alert").textContent).toBe(belowPool);
+    await user.click(within(refused).getByRole("button", { name: "Cancel" }));
 
     await user.clear(seasonPacks);
     await user.type(seasonPacks, "16");
     await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await confirmStep(user, "Save settings");
 
     expect(await screen.findByText("Season settings saved.")).toBeTruthy();
     expect(within(settingsForm).queryByText(belowPool)).toBeNull();
@@ -3138,6 +3244,7 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
       .mockResolvedValueOnce(jsonResponse(participantsResponse()))
       .mockResolvedValueOnce(jsonResponse(selectedSetCardsResponse()))
+      .mockResolvedValueOnce(jsonResponse({ error: { code: "pool_locked", message: "The season pool is locked." } }, { status: 409 }))
       .mockResolvedValueOnce(jsonResponse(cardPoolEntryEnvelope(3)));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -3154,10 +3261,19 @@ describe("season routes", () => {
     await user.clear(screen.getByLabelText("Quantity for Helpful Hunter"));
     await user.type(screen.getByLabelText("Quantity for Helpful Hunter"), "3");
     await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
+    // Saving a quantity confirms first; an error keeps the step open (#361).
+    const dialog = await findStepDialog("Save quantity");
+    expect(within(dialog).getByText("Set Helpful Hunter (Foil) to 3 in this season pool?")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    await confirmStep(user, "Save quantity");
+    expect(await within(await findStepDialog("Save quantity")).findByText("The season pool is locked.")).toBeTruthy();
+    expect(screen.queryByText("Quantity saved.")).toBeNull();
+    await confirmStep(user, "Save quantity");
+    expect(await screen.findByText("Quantity saved.")).toBeTruthy();
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        5,
+        6,
         "/api/v1/seasons/season-1/card-pool/entries",
         expect.objectContaining({
           body: JSON.stringify({
@@ -3225,8 +3341,10 @@ describe("season routes", () => {
     await user.clear(screen.getByLabelText("Quantity for Helpful Hunter"));
     await user.type(screen.getByLabelText("Quantity for Helpful Hunter"), "3");
     await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
+    await confirmStep(user, "Save quantity");
 
     await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
       expect((screen.getByLabelText("Quantity for Helpful Hunter") as HTMLInputElement).value).toBe("0");
     });
     expect((screen.getByLabelText("Finish for Helpful Hunter") as HTMLSelectElement).value).toBe("nonfoil");
@@ -3465,7 +3583,13 @@ describe("season routes", () => {
     const agreedTimeInput = screen.getByLabelText(`Agreed match time (${zoneName})`) as HTMLInputElement;
     await user.clear(agreedTimeInput);
     await user.type(agreedTimeInput, "2026-06-07T19:30");
+    // Leaving with the typed time unsaved asks first; Stay keeps it (#361).
+    await user.click(screen.getByRole("link", { name: "Go to Profile" }));
+    await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Stay" }));
+    expect(agreedTimeInput.value).toBe("2026-06-07T19:30");
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+    expect(within(await findStepDialog("Save agreed time")).getByText(`Save agreed time: ${savedAgreed}?`)).toBeTruthy();
+    await confirmStep(user, "Save agreed time");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenLastCalledWith(
@@ -3499,6 +3623,7 @@ describe("season routes", () => {
     const agreedTimeInput = (await screen.findByLabelText(/^Agreed match time/)) as HTMLInputElement;
     expect(agreedTimeInput.value).toBe("2027-10-31T02:30");
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+    await confirmStep(user, "Save agreed time");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenLastCalledWith(
@@ -3549,6 +3674,8 @@ describe("season routes", () => {
     expect(agreedTimeInput.value).toBe("2027-03-13T15:00");
     await user.clear(agreedTimeInput);
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+    expect(within(await findStepDialog("Save agreed time")).getByText("Clear the agreed time?")).toBeTruthy();
+    await confirmStep(user, "Save agreed time");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenLastCalledWith(
@@ -3715,6 +3842,15 @@ describe("season routes", () => {
     await user.selectOptions(screen.getByLabelText("Score"), "2-0");
     await user.type(screen.getByLabelText("Result note"), "Kept my note.");
     await user.click(screen.getByRole("button", { name: "Submit result" }));
+    // Submit result asks first; Cancel keeps the form as it was (#361).
+    const submitDialog = await findStepDialog("Submit result");
+    expect(within(submitDialog).getByText("Submit this result: Planeswalker won 2-0?")).toBeTruthy();
+    await user.click(within(submitDialog).getByRole("button", { name: "Cancel" }));
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+    expect((screen.getByLabelText("Result note") as HTMLTextAreaElement).value).toBe("Kept my note.");
+    await user.click(screen.getByRole("button", { name: "Submit result" }));
+    await confirmStep(user, "Submit result");
+    expect(await screen.findByText("Result submitted.")).toBeTruthy();
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenLastCalledWith(
@@ -3750,6 +3886,8 @@ describe("season routes", () => {
     expect((screen.getByLabelText("Result note") as HTMLTextAreaElement).value).toBe("Kept my note.");
     await user.selectOptions(screen.getByLabelText("Score"), "2-1");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(within(await findStepDialog("Save changes")).getByText("Save your changed result: Planeswalker won 2-1?")).toBeTruthy();
+    await confirmStep(user, "Save changes");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenLastCalledWith(
@@ -3770,6 +3908,9 @@ describe("season routes", () => {
     expect(screen.getByText("Result updated.")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Withdraw" }));
+    const withdrawDialog = await findStepDialog("Withdraw result");
+    expect(within(withdrawDialog).getByRole("button", { name: "Withdraw result" }).className).toContain("is-danger");
+    await confirmStep(user, "Withdraw result");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenLastCalledWith(
@@ -3780,6 +3921,129 @@ describe("season routes", () => {
     expect(await screen.findByText("Result withdrawn.")).toBeTruthy();
     expect(screen.getByText("No result submitted yet.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Submit result" })).toBeTruthy();
+  });
+
+  it("opens the leave warning on Back over a result's open confirm step, and Stay keeps both", async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope("Kept my note.")])))
+      .mockResolvedValueOnce(jsonResponse(seasonDecksEnvelope())) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    // The browser's Back button.
+    let goBack = () => undefined as void;
+    function BackButton() {
+      const navigate = useNavigate();
+      goBack = () => void navigate(-1);
+      return null;
+    }
+    render(
+      <MemoryDataRouter initialEntries={["/", "/seasons/season-1/matches/match-1"]}>
+        <BackButton />
+        <AppRoutes />
+      </MemoryDataRouter>
+    );
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.selectOptions(screen.getByLabelText("Score"), "2-1");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await findStepDialog("Save changes");
+
+    // #361: the leave warning is the dialog on top, so Stay can be clicked.
+    act(() => goBack());
+    await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Stay" }));
+    expect(await findStepDialog("Save changes")).toBeTruthy();
+    expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-1");
+  });
+
+  it("keeps a stale edit's step open with the error and the editor's edits when the result cannot be reloaded", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope("Kept my note.")])))
+      .mockResolvedValueOnce(jsonResponse(seasonDecksEnvelope()))
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "result_entry_changed", message: "The result changed." } }, { status: 409 })
+      )
+      .mockResolvedValueOnce(new Response("Server error", { status: 500 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.selectOptions(screen.getByLabelText("Score"), "2-1");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await confirmStep(user, "Save changes");
+
+    // The edit was refused as stale and the reload failed too: the step stays open and says so (#361).
+    const step = await findStepDialog("Save changes");
+    expect((await within(step).findByRole("alert")).textContent).toContain("The result was changed. Check it again.");
+    expect(fetchMock).toHaveBeenCalledTimes(7);
+    await user.click(within(step).getByRole("button", { name: "Cancel" }));
+    expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-1");
+    expect(screen.queryByText("Result updated.")).toBeNull();
+  });
+
+  it("keeps an edited result through Cancel and a failed save, and warns before leaving it unsaved", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope("Kept my note.")])))
+      .mockResolvedValueOnce(jsonResponse(seasonDecksEnvelope()))
+      .mockResolvedValueOnce(jsonResponse({ error: { code: "server_error", message: "Boom" } }, { status: 500 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const leaveWarns = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const patches = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH");
+    const expectDraft = () => {
+      expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-1");
+      expect((screen.getByLabelText("Result note") as HTMLTextAreaElement).value).toBe("Kept my note. Changed.");
+      expect((screen.getByLabelText("Deck played (optional)") as HTMLSelectElement).value).toBe("");
+    };
+
+    renderAt("/seasons/season-1/matches/match-1");
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(leaveWarns()).toBe(false);
+    await user.selectOptions(screen.getByLabelText("Score"), "2-1");
+    await user.type(screen.getByLabelText("Result note"), " Changed.");
+    await user.selectOptions(screen.getByLabelText("Deck played (optional)"), "");
+
+    // An edited result warns before leaving; Stay keeps the edits (#361).
+    expect(leaveWarns()).toBe(true);
+    await user.click(screen.getByRole("link", { name: "Go to Profile" }));
+    const leaveDialog = await findLeaveDialog();
+    expect(within(leaveDialog).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
+    await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
+    expectDraft();
+
+    // Cancel in the confirm step keeps the editor and its edits, and sends nothing.
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await user.click(within(await findStepDialog("Save changes")).getByRole("button", { name: "Cancel" }));
+    expectDraft();
+    expect(patches()).toHaveLength(0);
+
+    // A failed save keeps the step open with the error, and the editor with its edits.
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await confirmStep(user, "Save changes");
+    expect(await within(await findStepDialog("Save changes")).findByRole("alert")).toBeTruthy();
+    expect(patches()).toHaveLength(1);
+    expect(screen.queryByText("Result updated.")).toBeNull();
+    await user.click(within(await findStepDialog("Save changes")).getByRole("button", { name: "Cancel" }));
+    expectDraft();
+    expect(leaveWarns()).toBe(true);
+
+    // The editor's own Cancel drops the edits, and leaving no longer asks.
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(leaveWarns()).toBe(false);
   });
 
   describe("answering the other player's entry", () => {
@@ -3857,6 +4121,7 @@ describe("season routes", () => {
       expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
       await user.selectOptions(screen.getByLabelText("Deck played (optional)"), "deck-1");
       await user.click(screen.getByRole("button", { name: "Confirm" }));
+      await confirmStep(user, "Confirm result");
 
       expect(await screen.findByText("Result confirmed.")).toBeTruthy();
       expect(lastCall(fetchMock, "result/confirm")?.[1]).toMatchObject({
@@ -3896,6 +4161,7 @@ describe("season routes", () => {
         await user.type(screen.getByLabelText("Note (optional)"), typed);
       }
       await user.click(screen.getByRole("button", { name: "Submit dispute" }));
+      await confirmStep(user, "Submit dispute");
 
       expect(await screen.findByText("Dispute submitted.")).toBeTruthy();
       expect(lastCall(fetchMock, "result/dispute")?.[1]).toMatchObject({
@@ -3931,6 +4197,7 @@ describe("season routes", () => {
       const user = userEvent.setup();
 
       await user.click(await screen.findByRole("button", { name: "Confirm" }));
+      await confirmStep(user, "Confirm result");
 
       expect(await screen.findByText("The result was changed. Check it again.")).toBeTruthy();
       expect(await screen.findByText("Member entered the result: Planeswalker won 2-1")).toBeTruthy();
@@ -3955,6 +4222,7 @@ describe("season routes", () => {
       const user = userEvent.setup();
 
       await user.click(await screen.findByRole("button", { name: "Submit result" }));
+      await confirmStep(user, "Submit result");
 
       expect(await screen.findByText("The result was already entered. Confirm or dispute it.")).toBeTruthy();
       expect(await screen.findByText("Member entered the result: Planeswalker won 2-0")).toBeTruthy();
@@ -4026,6 +4294,7 @@ describe("season routes", () => {
       expect(await screen.findByText(warning)).toBeTruthy();
     }
     await user.click(screen.getByRole("button", { name: "Submit result" }));
+    await confirmStep(user, "Submit result");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenLastCalledWith(
@@ -4097,6 +4366,7 @@ describe("season routes", () => {
     renderAt("/season-invites#token=raw-token", (path) => paths.push(path));
 
     await user.click(await screen.findByRole("button", { name: "Accept invite" }));
+    await confirmStep(user, "Accept invite");
 
     await waitFor(() => {
       expect(paths.at(-1)).toBe("/season-invites");
@@ -4321,6 +4591,7 @@ describe("season details card pools panel", () => {
     await user.clear(screen.getByLabelText("Quantity for Helpful Hunter"));
     await user.type(screen.getByLabelText("Quantity for Helpful Hunter"), "3");
     await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
+    await confirmStep(user, "Save quantity");
     expect(await within(panel).findByRole("heading", { name: "Commissioner pool" })).toBeTruthy();
 
     await act(async () => {
@@ -5960,10 +6231,10 @@ describe("match page decks played", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     render(
-      <MemoryRouter initialEntries={["/seasons/season-1/matches/match-1"]}>
+      <MemoryDataRouter initialEntries={["/seasons/season-1/matches/match-1"]}>
         <NavigationHandle />
         <AppRoutes />
-      </MemoryRouter>
+      </MemoryDataRouter>
     );
     await openDeck(user, "Burn", "Planeswalker's deck: Burn");
 
@@ -6002,10 +6273,32 @@ describe("match page decks played", () => {
     });
 
     await user.click(await screen.findByRole("button", { name: action }));
+    await confirmStep(user, action);
     const { dialog } = await openDeck(user, "Burn", "Planeswalker's deck: Burn");
     finishAction();
     return dialog;
   }
+
+  it("asks before a commissioner records a forfeit, and Cancel sends nothing (#361)", async () => {
+    const user = userEvent.setup();
+    const sent: string[] = [];
+    renderMatchPage(matchResultEnvelope("confirmed", [burnDeck, controlDeck]), {
+      path: "/seasons/season-1/matches/match-1?from=commissioner",
+      respond: (url) => {
+        sent.push(url);
+        return undefined;
+      },
+      role: "commissioner"
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Record forfeit" }));
+    const forfeitDialog = await findStepDialog("Record forfeit");
+    expect(within(forfeitDialog).getByText("Record a forfeit win for Planeswalker? This can't be undone in the app.")).toBeTruthy();
+    expect(within(forfeitDialog).getByRole("button", { name: "Record forfeit" }).className).toContain("is-danger");
+    await user.click(within(forfeitDialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(sent.some((url) => url.includes("/result/forfeit"))).toBe(false);
+  });
 
   it("closes the deck pop-up and focuses Deck used when a cancel takes the deck away", async () => {
     await openDeckWhileManagerActionSaves(

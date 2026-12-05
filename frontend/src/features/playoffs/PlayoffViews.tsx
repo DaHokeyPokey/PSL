@@ -33,8 +33,8 @@ import { useAuthSession } from "../../app/AuthSessionContext";
 import { formatDateRange, formatLogTime } from "../../app/formatTime";
 import { playerName, slotPlayerName } from "../../app/playerName";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
-import { ConfirmationDialog } from "../../components/ConfirmationDialog";
-import { ToastNotification } from "../../components/ToastNotification";
+import { CANNOT_UNDO, useConfirmAction, type ConfirmActionRequest } from "../../components/useConfirmAction";
+import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { safeSeasonError } from "../seasons/seasonErrors";
 
 const PLAY_IN_STAGE = "play_in";
@@ -54,10 +54,14 @@ export function PlayoffBracketPage() {
   const [participants, setParticipants] = useState<SeasonParticipant[]>([]);
   const [seedOrder, setSeedOrder] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
-  const [isApproveDialogOpen, setIsApproveDialogOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isMutating, setIsMutating] = useState(false);
+  const { confirmAction, confirmElements } = useConfirmAction();
+  // A changed but unsaved draft seed order warns before leaving (#361).
+  const leaveWarning = useUnsavedChangesWarning(
+    bracket?.status === "draft" && seedOrder.join() !== seedOrderFromBracket(bracket).join(),
+    "this form"
+  );
 
   useEffect(() => {
     if (!seasonId || !playoffId) {
@@ -157,48 +161,82 @@ export function PlayoffBracketPage() {
     );
   }
 
-  async function mutateBracket(action: () => Promise<PlayoffBracket>, message: string) {
+  // Every playoff action confirms first; a refused one keeps the step open with the reason (#361).
+  function mutateBracket(
+    step: Omit<ConfirmActionRequest, "run" | "success">,
+    action: () => Promise<PlayoffBracket>,
+    message: string
+  ) {
     setError(null);
-    setSuccess(null);
-    setIsMutating(true);
-    try {
-      const nextBracket = await action();
-      setBracket(nextBracket);
-      setSeedOrder(seedOrderFromBracket(nextBracket));
-      setSuccess(message);
-      navigate(`/seasons/${encodeURIComponent(currentSeason.id)}/playoffs/${encodeURIComponent(nextBracket.id)}`, {
-        replace: true
-      });
-    } catch (caught) {
-      setError(safePlayoffMutationError(caught, "We could not update this playoff page."));
-    } finally {
-      setIsMutating(false);
-    }
+    confirmAction({
+      ...step,
+      run: async () => {
+        setIsMutating(true);
+        try {
+          const nextBracket = await action();
+          setBracket(nextBracket);
+          setSeedOrder(seedOrderFromBracket(nextBracket));
+          navigate(`/seasons/${encodeURIComponent(currentSeason.id)}/playoffs/${encodeURIComponent(nextBracket.id)}`, {
+            replace: true
+          });
+        } catch (caught) {
+          throw new Error(safePlayoffMutationError(caught, "We could not update this playoff page."));
+        } finally {
+          setIsMutating(false);
+        }
+      },
+      success: message
+    });
   }
 
-  async function handleSaveSeedOrder() {
+  function handleSaveSeedOrder() {
     if (!hasValidSeedOrder(seedOrder, bracket)) {
       setError("Choose each playoff seed exactly once before saving.");
-      setSuccess(null);
       return;
     }
-    await mutateBracket(() => adjustDraftPlayoffSeeds(currentSeason.id, seedOrder), "Draft seed order saved.");
+    mutateBracket(
+      { confirmLabel: "Save seed order", message: "Save the draft seed order?", title: "Save seed order" },
+      () => adjustDraftPlayoffSeeds(currentSeason.id, seedOrder),
+      "Draft seed order saved."
+    );
   }
 
-  async function handleApprove() {
-    setIsApproveDialogOpen(false);
-    await mutateBracket(
+  function handleApprove() {
+    mutateBracket(
+      {
+        confirmLabel: "Approve Playoffs & Complete Regular Season",
+        message:
+          "This publishes the playoff bracket, freezes the regular-season snapshot, and moves members onto the dedicated playoff page. You can reopen playoff approval only before playoff results or submissions are recorded.",
+        title: "Approve Playoffs & Complete Regular Season"
+      },
       () => publishPlayoffBracket(currentSeason.id),
       "Playoffs approved and the regular season is complete."
     );
   }
 
-  async function handleFinalize() {
-    await mutateBracket(() => finalizePlayoffBracket(currentSeason.id), "Season finalized.");
+  function handleFinalize() {
+    mutateBracket(
+      {
+        confirmLabel: "Finalize season",
+        danger: true,
+        message: `Finalize ${currentSeason.name}? ${CANNOT_UNDO}`,
+        title: "Finalize season"
+      },
+      () => finalizePlayoffBracket(currentSeason.id),
+      "Season finalized."
+    );
   }
 
-  async function handleReopen() {
-    await mutateBracket(() => reopenPlayoffBracket(currentSeason.id), "Playoff approval reopened.");
+  function handleReopen() {
+    mutateBracket(
+      {
+        confirmLabel: "Reopen playoff approval",
+        message: "Reopen playoff approval? The bracket goes back to draft review.",
+        title: "Reopen playoff approval"
+      },
+      () => reopenPlayoffBracket(currentSeason.id),
+      "Playoff approval reopened."
+    );
   }
 
   const activeView = bracket.status === "draft" ? "bracket" : "bracket";
@@ -214,11 +252,6 @@ export function PlayoffBracketPage() {
         />
 
         <div className="psl-playoff-main-column">
-          {success ? (
-            <ToastNotification onDismiss={() => setSuccess(null)} tone="success">
-              {success}
-            </ToastNotification>
-          ) : null}
           {error ? <div className="notification is-warning is-light">{error}</div> : null}
 
           <section className="psl-commissioner-panel" aria-labelledby="playoff-page-heading">
@@ -242,7 +275,7 @@ export function PlayoffBracketPage() {
                   <button
                     className="button is-primary"
                     disabled={isMutating}
-                    onClick={() => setIsApproveDialogOpen(true)}
+                    onClick={handleApprove}
                     type="button"
                   >
                     <Rocket aria-hidden="true" size={18} />
@@ -254,7 +287,7 @@ export function PlayoffBracketPage() {
                     <button
                       className="button is-primary"
                       disabled={isMutating || !canFinalize}
-                      onClick={() => void handleFinalize()}
+                      onClick={handleFinalize}
                       type="button"
                     >
                       <Crown aria-hidden="true" size={18} />
@@ -263,7 +296,7 @@ export function PlayoffBracketPage() {
                     <button
                       className="button is-light"
                       disabled={isMutating}
-                      onClick={() => void handleReopen()}
+                      onClick={handleReopen}
                       type="button"
                     >
                       <RefreshCcw aria-hidden="true" size={18} />
@@ -287,7 +320,7 @@ export function PlayoffBracketPage() {
                 <button
                   className="button is-primary"
                   disabled={isMutating || !canSaveSeedOrder}
-                  onClick={() => void handleSaveSeedOrder()}
+                  onClick={handleSaveSeedOrder}
                   type="button"
                 >
                   <Save aria-hidden="true" size={18} />
@@ -307,29 +340,8 @@ export function PlayoffBracketPage() {
         </div>
       </div>
 
-      <ConfirmationDialog
-        actions={
-          <>
-            <button className="button is-light" onClick={() => setIsApproveDialogOpen(false)} type="button">
-              Keep reviewing
-            </button>
-            <button className="button is-primary" onClick={() => void handleApprove()} type="button">
-              Approve Playoffs & Complete Regular Season
-            </button>
-          </>
-        }
-        closeAriaLabel="Close approval confirmation"
-        headingId="playoff-approval-heading"
-        isOpen={isApproveDialogOpen}
-        onClose={() => setIsApproveDialogOpen(false)}
-        title="Approve Playoffs & Complete Regular Season"
-      >
-        <p>
-          This publishes the playoff bracket, freezes the regular-season snapshot, and moves
-          members onto the dedicated playoff page. You can reopen playoff approval only before
-          playoff results or submissions are recorded.
-        </p>
-      </ConfirmationDialog>
+      {confirmElements}
+      {leaveWarning}
     </section>
   );
 }

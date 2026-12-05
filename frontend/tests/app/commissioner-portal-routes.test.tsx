@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { confirmStep, fireConfirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
+import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
@@ -450,9 +451,9 @@ function createSeasonWithSetSearchFetchMock(drafts: Record<string, unknown>[] = 
 
 function renderAt(path: string) {
   return render(
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryDataRouter initialEntries={[path]}>
       <AppRoutes />
-    </MemoryRouter>
+    </MemoryDataRouter>
   );
 }
 
@@ -786,6 +787,7 @@ describe("Commissioner portal routes", () => {
       expect((within(panel).getByRole("button", { name: "Generate playoff bracket" }) as HTMLButtonElement).disabled).toBe(false);
     });
     fireEvent.click(within(panel).getByRole("button", { name: "Generate playoff bracket" }));
+    await fireConfirmStep("Generate playoff bracket");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
@@ -798,6 +800,8 @@ describe("Commissioner portal routes", () => {
       );
     });
     expect(await screen.findByRole("heading", { name: "Playoffs" })).toBeTruthy();
+    // The bracket page says it worked (#361).
+    expect(await screen.findByText("Playoff bracket generated.")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Draft review" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Approve Playoffs & Complete Regular Season" })).toBeTruthy();
     await waitFor(() => {
@@ -868,6 +872,7 @@ describe("Commissioner portal routes", () => {
     ).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(5);
 
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Generate again" }));
 
     await waitFor(() => {
@@ -909,6 +914,7 @@ describe("Commissioner portal routes", () => {
       .mockResolvedValueOnce(
         jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
       )
+      .mockResolvedValueOnce(jsonResponse({ error: { code: "season_locked", message: "This season cannot be canceled now." } }, { status: 409 }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -926,12 +932,17 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(within(firstDialog).getByRole("button", { name: "Continue" }));
 
     const finalDialog = screen.getByRole("dialog", { name: "Cancel Current Season Permanently" });
-    expect(within(finalDialog).getByText(/action is final/i)).toBeTruthy();
+    expect(within(finalDialog).getByText("This can't be undone in the app.")).toBeTruthy();
+    expect(within(finalDialog).getByRole("button", { name: "Cancel and delete season" }).className).toContain("is-danger");
+    fireEvent.click(within(finalDialog).getByRole("button", { name: "Cancel and delete season" }));
+    // A failure stays in the dialog with the error (#361).
+    expect(await within(finalDialog).findByText("This season cannot be canceled now.")).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: /Permanently/ })).toBeTruthy();
     fireEvent.click(within(finalDialog).getByRole("button", { name: "Cancel and delete season" }));
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        6,
+        7,
         "/api/v1/seasons/season-1/cancel",
         expect.objectContaining({ method: "POST" })
       );
@@ -1058,7 +1069,18 @@ describe("Commissioner portal routes", () => {
     fireEvent.change(within(schedule).getByLabelText("Match week"), { target: { value: "3" } });
     fireEvent.change(within(schedule).getByLabelText("Player one"), { target: { value: "user-2" } });
     fireEvent.change(within(schedule).getByLabelText("Player two"), { target: { value: "user-1" } });
+    // Leaving with the match edit unsaved asks first; Stay keeps it (#361).
+    fireEvent.click(screen.getByRole("link", { name: "Go to Profile" }));
+    fireEvent.click(within(await findLeaveDialog()).getByRole("button", { name: "Stay" }));
+    expect((within(schedule).getByLabelText("Match week") as HTMLSelectElement).value).toBe("3");
+    // Edit match again would start over from the saved match, so it asks first too; Stay keeps the edits.
+    fireEvent.click(within(schedule).getByRole("button", { name: "Edit match Commissioner vs Ember Mage" }));
+    fireEvent.click(within(await findLeaveDialog()).getByRole("button", { name: "Stay" }));
+    expect((within(schedule).getByLabelText("Match week") as HTMLSelectElement).value).toBe("3");
+    expect((within(schedule).getByLabelText("Player one") as HTMLSelectElement).value).toBe("user-2");
     fireEvent.click(within(schedule).getByRole("button", { name: "Save match" }));
+    expect(within(await findStepDialog("Save match")).getByText("Save match: Week 3, Ember Mage vs Commissioner?")).toBeTruthy();
+    await fireConfirmStep("Save match");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
@@ -1074,7 +1096,9 @@ describe("Commissioner portal routes", () => {
         })
       );
     });
-    expect(await within(schedule).findByText("Match updated.")).toBeTruthy();
+    // The message is a toast now, not inline text (#361).
+    expect((await screen.findByText("Match updated.")).closest(".psl-toast-notification")).toBeTruthy();
+    expect(within(schedule).queryByText("Match updated.")).toBeNull();
     fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
     expect(within(schedule).getByText("Week 3 of 3")).toBeTruthy();
     expect(within(schedule).getByText("Week 3")).toBeTruthy();
@@ -1171,6 +1195,7 @@ describe("Commissioner portal routes", () => {
         ],
         missing_weekly_adds: [{ user_id: "user-2", display_name: "Ember Mage", week_numbers: [1, 3] }]
       }),
+      jsonResponse({ error: { code: "catch_up_conflict", message: "Catch-up changed; try again." } }, { status: 409 }),
       jsonResponse({
         season: seasonDetail({
           active_participant_count: 2,
@@ -1205,10 +1230,15 @@ describe("Commissioner portal routes", () => {
     // Stored week 1 is Pre-Week 1 and stored week 3 is Week 2 (#451).
     expect(within(dialog).getByText("Ember Mage: Pre-Week 1, Week 2")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Finish catch-up" }));
+    // A failure stays in the dialog with the error, so the commissioner can retry (#361).
+    expect(await within(dialog).findByText("Catch-up changed; try again.")).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Finish catch-up" })).toBe(dialog);
+    expect(screen.queryByText("Catch-up finished.")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Finish catch-up" }));
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        7,
+        8,
         "/api/v1/seasons/season-1/catch-up/finish",
         expect.objectContaining({ method: "POST" })
       );
@@ -1358,6 +1388,7 @@ describe("Commissioner portal routes", () => {
     expect(Array.from(playerTwo.options, (option) => option.value)).toContain("user-1");
     fireEvent.change(playerOne, { target: { value: "user-1" } });
     fireEvent.click(within(schedule).getByRole("button", { name: "Save match" }));
+    await fireConfirmStep("Save match");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
@@ -1562,6 +1593,7 @@ describe("Commissioner portal routes", () => {
     expect(within(schedule).queryByRole("alert")).toBeNull();
 
     fireEvent.click(regenerate);
+    await fireConfirmStep("Regenerate schedule");
 
     expect(await within(schedule).findByText("Week 1 of 3")).toBeTruthy();
     expect(within(schedule).queryByRole("button", { name: "Regenerate schedule" })).toBeNull();
@@ -1610,6 +1642,8 @@ describe("Commissioner portal routes", () => {
     expect(within(schedule).queryByRole("button", { name: "Regenerate schedule" })).toBeNull();
 
     fireEvent.click(generate);
+    expect(within(await findStepDialog("Generate schedule")).getByText("Generate the schedule for this season?")).toBeTruthy();
+    await fireConfirmStep("Generate schedule");
     expect(generate.hasAttribute("disabled")).toBe(true);
 
     expect(await within(schedule).findByText("Week 1 of 3")).toBeTruthy();
@@ -1632,8 +1666,10 @@ describe("Commissioner portal routes", () => {
 
     const schedule = await screen.findByLabelText("Current season schedule");
     fireEvent.click(await within(schedule).findByRole("button", { name: "Generate schedule" }));
+    await fireConfirmStep("Generate schedule");
 
-    expect((await within(schedule).findByRole("alert")).textContent).toContain("A draft schedule already exists.");
+    // A refused generate keeps the confirm step open with the reason (#361).
+    expect((await within(await findStepDialog("Generate schedule")).findByRole("alert")).textContent).toContain("A draft schedule already exists.");
     expect(within(schedule).getByRole("button", { name: "Generate schedule" }).hasAttribute("disabled")).toBe(false);
   });
 
@@ -1728,6 +1764,7 @@ describe("Commissioner portal routes", () => {
     });
 
     fireEvent.click(await within(invites).findByRole("button", { name: "Invite embermage" }));
+    await fireConfirmStep("Send invite");
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/seasons/season-1/invites",
@@ -1835,6 +1872,7 @@ describe("Commissioner portal routes", () => {
 
     const schedule = await screen.findByLabelText("Current season schedule");
     fireEvent.click(await within(schedule).findByRole("button", { name: "Generate schedule" }));
+    await fireConfirmStep("Generate schedule");
     expect(await within(schedule).findByText(/Week \d of 3/)).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledWith(weekOneParticipantsUrl, expect.objectContaining({ credentials: "include" }));
 
@@ -1855,6 +1893,7 @@ describe("Commissioner portal routes", () => {
     expect(await screen.findByLabelText("Member invite search")).toBeTruthy();
     const schedule = screen.getByLabelText("Current season schedule");
     fireEvent.click(await within(schedule).findByRole("button", { name: "Generate schedule" }));
+    await fireConfirmStep("Generate schedule");
     expect(await within(schedule).findByText(/Week \d of 3/)).toBeTruthy();
     await settleRequests();
 
@@ -1979,6 +2018,7 @@ describe("Commissioner portal routes", () => {
     expect(secondMainTable.checked).toBe(false);
 
     fireEvent.click(secondMainTable);
+    await fireConfirmStep("Set main table");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
@@ -1990,7 +2030,9 @@ describe("Commissioner portal routes", () => {
         })
       );
     });
-    expect(await within(schedule).findByText("Main table updated.")).toBeTruthy();
+    // The message is a toast now, not inline text (#361).
+    expect((await screen.findByText("Main table updated.")).closest(".psl-toast-notification")).toBeTruthy();
+    expect(within(schedule).queryByText("Main table updated.")).toBeNull();
     expect(firstMainTable.checked).toBe(false);
     expect(secondMainTable.checked).toBe(true);
   });
@@ -2055,6 +2097,7 @@ describe("Commissioner portal routes", () => {
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write"]))
       .mockResolvedValueOnce(upcomingListResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
+      .mockResolvedValueOnce(jsonResponse({ error: { code: "season_locked", message: "Settings are locked." } }, { status: 409 }))
       .mockResolvedValueOnce(
         seasonEnvelope({
           active_participant_count: 1,
@@ -2145,7 +2188,7 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close upcoming season settings editor" }));
 
     const cancelDialog = screen.getByRole("dialog", { name: "Save Upcoming Season changes" });
-    fireEvent.click(within(cancelDialog).getByRole("button", { name: "Cancel save" }));
+    fireEvent.click(within(cancelDialog).getByRole("button", { name: "Cancel" }));
     expect((screen.getByLabelText("Participant limit") as HTMLSelectElement).value).toBe("9");
 
     fireEvent.click(screen.getByRole("button", { name: "Close upcoming season settings editor" }));
@@ -2156,9 +2199,21 @@ describe("Commissioner portal routes", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Edit upcoming season settings" }));
     fireEvent.change(screen.getByLabelText("Participant limit"), { target: { value: "10" } });
+    // Leaving with the edit unsaved asks first; Stay keeps it (#361).
+    fireEvent.click(screen.getByRole("link", { name: "Go to Profile" }));
+    const leaveDialog = await findLeaveDialog();
+    expect(within(leaveDialog).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
+    fireEvent.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
+    expect((screen.getByLabelText("Participant limit") as HTMLSelectElement).value).toBe("10");
     fireEvent.click(screen.getByRole("button", { name: "Close upcoming season settings editor" }));
     const confirmDialog = screen.getByRole("dialog", { name: "Save Upcoming Season changes" });
-    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Confirm changes" }));
+    // The shared layout: Cancel, Discard changes, and Save changes; an error stays in the dialog (#361).
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Save changes" }));
+    expect(await within(confirmDialog).findByText("Settings are locked.")).toBeTruthy();
+    expect(screen.queryByText("Upcoming season settings saved.")).toBeNull();
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Upcoming season settings saved.")).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Save Upcoming Season changes" })).toBeNull();
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -2203,7 +2258,7 @@ describe("Commissioner portal routes", () => {
     expect(screen.getByText("All players make the playoffs. With 8 players: an 8-player bracket.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close upcoming season settings editor" }));
     const confirmDialog = screen.getByRole("dialog", { name: "Save Upcoming Season changes" });
-    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Confirm changes" }));
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -2341,6 +2396,7 @@ describe("Commissioner portal routes", () => {
     expect(within(schedule).getByRole("button", { name: "Shuffle schedule" }).hasAttribute("disabled")).toBe(true);
 
     fireEvent.click(generate);
+    await fireConfirmStep("Generate schedule");
     expect(generate.hasAttribute("disabled")).toBe(true);
 
     expect(await within(schedule).findByText("Commissioner vs Ember Mage")).toBeTruthy();
@@ -2398,6 +2454,7 @@ describe("Commissioner portal routes", () => {
     const julySchedule = screen.getByLabelText("Upcoming season schedule");
     fireEvent.click(within(julySchedule).getByRole("button", { name: "Expand schedule" }));
     fireEvent.click(await within(julySchedule).findByRole("button", { name: "Generate schedule" }));
+    await fireConfirmStep("Generate schedule");
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
         6,
@@ -2510,18 +2567,14 @@ describe("Commissioner portal routes", () => {
     expect(within(schedule).queryByText("Commissioner vs Ember Mage")).toBeNull();
 
     fireEvent.click(within(schedule).getByRole("button", { name: "Shuffle schedule" }));
-    const shuffleDialog = screen.getByRole("dialog", { name: "Save Upcoming Schedule changes" });
-    expect(within(shuffleDialog).getByText(/replace this draft round robin/i)).toBeTruthy();
-    fireEvent.click(within(shuffleDialog).getByRole("button", { name: "Cancel save" }));
-    expect(screen.queryByRole("dialog", { name: "Save Upcoming Schedule changes" })).toBeNull();
+    const shuffleDialog = await findStepDialog("Shuffle schedule");
+    expect(within(shuffleDialog).getByText("Replace this draft round robin with a shuffled version?")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    fireEvent.click(within(shuffleDialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "Shuffle schedule" })).toBeNull();
 
     fireEvent.click(within(schedule).getByRole("button", { name: "Shuffle schedule" }));
-    fireEvent.click(
-      within(screen.getByRole("dialog", { name: "Save Upcoming Schedule changes" })).getByRole(
-        "button",
-        { name: "Confirm changes" }
-      )
-    );
+    await fireConfirmStep("Shuffle schedule");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
@@ -2586,6 +2639,7 @@ describe("Commissioner portal routes", () => {
       )
       .mockResolvedValueOnce(upcomingListResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
+      .mockResolvedValueOnce(jsonResponse({ error: { code: "season_locked", message: "This season cannot be canceled now." } }, { status: 409 }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -2606,12 +2660,17 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(within(firstDialog).getByRole("button", { name: "Continue" }));
 
     const finalDialog = screen.getByRole("dialog", { name: "Cancel Upcoming Season Permanently" });
-    expect(within(finalDialog).getByText(/action is final/i)).toBeTruthy();
+    expect(within(finalDialog).getByText("This can't be undone in the app.")).toBeTruthy();
+    expect(within(finalDialog).getByRole("button", { name: "Cancel and delete season" }).className).toContain("is-danger");
+    fireEvent.click(within(finalDialog).getByRole("button", { name: "Cancel and delete season" }));
+    // A failure stays in the dialog with the error (#361).
+    expect(await within(finalDialog).findByText("This season cannot be canceled now.")).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: /Permanently/ })).toBeTruthy();
     fireEvent.click(within(finalDialog).getByRole("button", { name: "Cancel and delete season" }));
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        4,
+        5,
         "/api/v1/seasons/season-1/cancel",
         expect.objectContaining({ method: "POST" })
       );
@@ -2720,6 +2779,10 @@ describe("Commissioner portal routes", () => {
     );
 
     fireEvent.click(pendingInvite);
+    const cancelDialog = await findStepDialog("Cancel invite");
+    expect(within(cancelDialog).getByText("Cancel the invite to sentmage?")).toBeTruthy();
+    expect(within(cancelDialog).getByRole("button", { name: "Cancel invite" }).className).toContain("is-danger");
+    await fireConfirmStep("Cancel invite");
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
         5,
@@ -2731,6 +2794,8 @@ describe("Commissioner portal routes", () => {
     expect(screen.getByRole("button", { name: "Invite sentmage" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Invite embermage" }));
+    expect(within(await findStepDialog("Send invite")).getByText("Send a season invite to embermage?")).toBeTruthy();
+    await fireConfirmStep("Send invite");
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
         6,
@@ -2746,6 +2811,8 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(screen.getByLabelText("Select declinedmage"));
     fireEvent.click(screen.getByLabelText("Select failmage"));
     fireEvent.click(screen.getByRole("button", { name: "Send selected invites" }));
+    expect(within(await findStepDialog("Send 2 invites")).getByText("Send 2 invites?")).toBeTruthy();
+    await fireConfirmStep("Send 2 invites");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
@@ -2765,7 +2832,7 @@ describe("Commissioner portal routes", () => {
         })
       );
     });
-    expect(screen.getByText("1 invite sent. 1 failed.")).toBeTruthy();
+    expect(await screen.findByText("1 invite sent. 1 failed.")).toBeTruthy();
     // Only the invite that went through turns pending; the failed one can be retried.
     expect(screen.getByRole("button", { name: "Cancel invite declinedmage" }).textContent).toContain("Invite sent");
     expect(screen.queryByRole("button", { name: "Invite again declinedmage" })).toBeNull();
@@ -2793,6 +2860,7 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(includeCommissioner);
     fireEvent.change(seasonName, { target: { value: "Friday Sealed" } });
     fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await fireConfirmStep("Save draft");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
@@ -2833,6 +2901,7 @@ describe("Commissioner portal routes", () => {
     });
     fireEvent.change(savedDrafts, { target: { value: "season-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    await fireConfirmStep("Load draft");
     const seasonName = screen.getByLabelText("Season name") as HTMLInputElement;
     const initialPackCount = screen.getByLabelText("Initial pack count") as HTMLInputElement;
     const seasonPackCount = screen.getByLabelText("Season packs") as HTMLInputElement;
@@ -2844,6 +2913,7 @@ describe("Commissioner portal routes", () => {
     fireEvent.change(seasonName, { target: { value: "Saturday Sealed" } });
     fireEvent.change(seasonPackCount, { target: { value: "14" } });
     fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await fireConfirmStep("Save draft");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
@@ -2893,9 +2963,11 @@ describe("Commissioner portal routes", () => {
 
     fireEvent.change(savedDrafts, { target: { value: "season-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    await fireConfirmStep("Load draft");
     expect(saveAndPublish.disabled).toBe(false);
 
     fireEvent.click(saveAndPublish);
+    await fireConfirmStep("Save and publish");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
@@ -2913,6 +2985,7 @@ describe("Commissioner portal routes", () => {
     expect((await screen.findAllByText("Friday Sealed")).length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByLabelText("Saved drafts")).toBeNull();
     expect(screen.queryByRole("option", { name: "Friday Sealed" })).toBeNull();
+    expect(await screen.findByText("Season saved and published.")).toBeTruthy();
   });
 
   it("opens the Dashboard after publishing a season that starts today", async () => {
@@ -2947,9 +3020,15 @@ describe("Commissioner portal routes", () => {
     });
     fireEvent.change(savedDrafts, { target: { value: "season-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    await fireConfirmStep("Load draft");
+    // An edited form publishes without the leave warning.
+    fireEvent.change(screen.getByLabelText("Season name"), { target: { value: "Friday Sealed II" } });
     fireEvent.click(screen.getByRole("button", { name: "Save and publish" }));
+    await fireConfirmStep("Save and publish");
 
     expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    expect(await screen.findByText("Season saved and published.")).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
     expect(fetchMock).toHaveBeenNthCalledWith(
       6,
       "/api/v1/seasons/commissioner/dashboard",
@@ -2979,6 +3058,7 @@ describe("Commissioner portal routes", () => {
 
     fireEvent.change(savedDrafts, { target: { value: "season-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    await fireConfirmStep("Load draft");
     fireEvent.change(screen.getByLabelText("Playoff start date"), {
       target: { value: "2026-08-29" }
     });
@@ -3008,17 +3088,18 @@ describe("Commissioner portal routes", () => {
 
     fireEvent.change(savedDrafts, { target: { value: "season-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    await fireConfirmStep("Load draft");
     const seasonName = screen.getByLabelText("Season name") as HTMLInputElement;
     fireEvent.change(seasonName, { target: { value: "Changed Draft Name" } });
 
     fireEvent.click(screen.getByRole("button", { name: "Clear draft" }));
-    const firstDialog = screen.getByRole("dialog", { name: "Clear draft form" });
-    expect(within(firstDialog).getByText("Discard unsaved changes to this draft form?")).toBeTruthy();
+    const firstDialog = await findStepDialog("Clear draft");
+    expect(within(firstDialog).getByText("Discard unsaved changes to this draft form? This clears the form and keeps any saved drafts unchanged.")).toBeTruthy();
     fireEvent.click(within(firstDialog).getByRole("button", { name: "Cancel" }));
     expect((screen.getByLabelText("Season name") as HTMLInputElement).value).toBe("Changed Draft Name");
 
     fireEvent.click(screen.getByRole("button", { name: "Clear draft" }));
-    const confirmedDialog = screen.getByRole("dialog", { name: "Clear draft form" });
+    const confirmedDialog = await findStepDialog("Clear draft");
     fireEvent.click(within(confirmedDialog).getByRole("button", { name: "Clear draft" }));
 
     expect((screen.getByLabelText("Season name") as HTMLInputElement).value).toBe("");
@@ -3046,6 +3127,7 @@ describe("Commissioner portal routes", () => {
     });
     fireEvent.change(savedDrafts, { target: { value: "season-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    await fireConfirmStep("Load draft");
 
     const seasonName = screen.getByLabelText("Season name") as HTMLInputElement;
     expect(seasonName.value).toBe("Friday Sealed");
@@ -3056,14 +3138,15 @@ describe("Commissioner portal routes", () => {
     fireEvent.change(savedDrafts, { target: { value: "season-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     const dialog = screen.getByRole("dialog", { name: "Delete Friday Sealed" });
-    expect(within(dialog).getByText("Are you sure you want to delete this season draft?")).toBeTruthy();
+    expect(within(dialog).getByText("Delete this season draft? This removes the saved draft and keeps published seasons unchanged. This can't be undone in the app.")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Delete draft" }).className).toContain("is-danger");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog", { name: "Delete Friday Sealed" })).toBeNull();
 
     fireEvent.change(savedDrafts, { target: { value: "season-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     const confirmedDialog = screen.getByRole("dialog", { name: "Delete Friday Sealed" });
-    fireEvent.click(within(confirmedDialog).getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(confirmedDialog).getByRole("button", { name: "Delete draft" }));
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
@@ -3075,6 +3158,72 @@ describe("Commissioner portal routes", () => {
     expect(screen.getByText("Draft deleted.")).toBeTruthy();
     expect(screen.getByLabelText("Saved drafts")).toBeTruthy();
     expect(screen.queryByRole("option", { name: "Friday Sealed" })).toBeNull();
+  });
+
+  it("confirms Load, Clear draft and Save draft, says what changed, and warns before leaving an unsaved form", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
+      .mockResolvedValueOnce(draftListResponse([seasonDetail()]))
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "season_name_taken", message: "That season name is taken." } }, { status: 409 })
+      )
+      .mockResolvedValueOnce(seasonEnvelope({ name: "Sunday Sealed", selected_set: null, selected_set_id: null }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+    await waitFor(() => expect(savedDrafts.disabled).toBe(false));
+    const seasonName = () => (screen.getByLabelText("Season name") as HTMLInputElement).value;
+
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    const loadDialog = await findStepDialog("Load draft");
+    expect(within(loadDialog).getByText("Load draft Friday Sealed? It replaces what's in the form now.")).toBeTruthy();
+    fireEvent.click(within(loadDialog).getByRole("button", { name: "Cancel" }));
+    expect(seasonName()).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    await fireConfirmStep("Load draft");
+    expect(seasonName()).toBe("Friday Sealed");
+    expect(await screen.findByText("Draft Friday Sealed loaded.")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Season name"), { target: { value: "Changed Draft Name" } });
+    // Leaving with the form unsaved asks first; Stay keeps the edits (#361).
+    fireEvent.click(screen.getByRole("link", { name: "Go to Profile" }));
+    const leaveDialog = await findLeaveDialog();
+    expect(within(leaveDialog).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
+    fireEvent.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
+    expect(seasonName()).toBe("Changed Draft Name");
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear draft" }));
+    const clearDialog = await findStepDialog("Clear draft");
+    expect(within(clearDialog).getByRole("button", { name: "Clear draft" }).className).toContain("is-danger");
+    await fireConfirmStep("Clear draft");
+    expect(seasonName()).toBe("");
+    expect(await screen.findByText("Draft form cleared.")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Season name"), { target: { value: "Sunday Sealed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    const saveDialog = await findStepDialog("Save draft");
+    expect(within(saveDialog).getByText("Save the draft Sunday Sealed?")).toBeTruthy();
+    fireEvent.click(within(saveDialog).getByRole("button", { name: "Cancel" }));
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(seasonName()).toBe("Sunday Sealed");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await fireConfirmStep("Save draft");
+    expect(await within(await findStepDialog("Save draft")).findByText("That season name is taken.")).toBeTruthy();
+    expect(screen.queryByText("Draft saved.")).toBeNull();
+    await fireConfirmStep("Save draft");
+    expect(await screen.findByText("Draft saved.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(seasonName()).toBe("");
+
+    // Saved, so leaving no longer asks.
+    fireEvent.click(screen.getByRole("link", { name: "Go to Profile" }));
+    expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
   });
 
   it("cleans the Create a Season form controls and clears after saving drafts", async () => {
@@ -3096,6 +3245,7 @@ describe("Commissioner portal routes", () => {
 
     fireEvent.change(savedDrafts, { target: { value: "season-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    await fireConfirmStep("Load draft");
 
     expect(savedDrafts.value).toBe("");
     expect(screen.getByText("Editing draft: Friday Sealed")).toBeTruthy();
@@ -3141,6 +3291,7 @@ describe("Commissioner portal routes", () => {
 
     fireEvent.change(screen.getByLabelText("Season packs"), { target: { value: "20" } });
     fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await fireConfirmStep("Save draft");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
@@ -3340,6 +3491,7 @@ describe("Commissioner portal routes", () => {
     expect((screen.getByLabelText("Foundations (FDN)") as HTMLInputElement).checked).toBe(false);
 
     await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await fireConfirmStep("Save draft");
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/seasons",
@@ -3366,6 +3518,7 @@ describe("Commissioner portal routes", () => {
     });
     fireEvent.change(savedDrafts, { target: { value: "season-1" } });
     await user.click(screen.getByRole("button", { name: "Load" }));
+    await fireConfirmStep("Load draft");
     expect(screen.getByLabelText("Primary deck set").textContent).toContain("Foundations (FDN)");
 
     await user.click(screen.getByLabelText("Additional sets"));
@@ -3380,6 +3533,7 @@ describe("Commissioner portal routes", () => {
     expect(screen.getByLabelText("Primary deck set").textContent).toContain("Aetherdrift (DFT)");
 
     await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await fireConfirmStep("Save draft");
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/seasons/season-1/settings",
@@ -3413,6 +3567,7 @@ describe("Commissioner portal routes", () => {
       expect((screen.getByLabelText(filterLabel) as HTMLInputElement).value).toBe("Foun");
 
       await user.click(screen.getByRole("button", { name: "Save draft" }));
+      await fireConfirmStep("Save draft");
 
       await waitFor(() => {
         expect(fetchMock).toHaveBeenCalledWith(
@@ -3667,15 +3822,20 @@ describe("Commissioner season rules", () => {
   });
 
   it("edits, previews and saves the rules from the season's Rules section", async () => {
-    const fetchMock = rulesFetchMock({}, (method, path, body) =>
-      method === "PUT" && path === "/api/v1/seasons/season-1/rules"
-        ? jsonResponse({
+    let rulesSaves = 0;
+    const fetchMock = rulesFetchMock({}, (method, path, body) => {
+      if (method !== "PUT" || path !== "/api/v1/seasons/season-1/rules") {
+        return undefined;
+      }
+      rulesSaves += 1;
+      return rulesSaves === 1
+        ? jsonResponse({ error: { code: "season_locked", message: "The rules are locked." } }, { status: 409 })
+        : jsonResponse({
             rules_text: (body as { rules_text: string }).rules_text,
             rules_updated_at: "2026-12-01T17:00:00Z",
             rules_updated_by_name: "Commissioner"
-          })
-        : undefined
-    );
+          });
+    });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
@@ -3691,7 +3851,22 @@ describe("Commissioner season rules", () => {
     expect(within(preview).getByText("fair").tagName).toBe("STRONG");
     expect(within(preview).getByRole("listitem").textContent).toBe("No proxies");
 
+    // Unsaved rules warn before leaving; Stay keeps them (#361).
+    await user.click(screen.getByRole("link", { name: "Go to Profile" }));
+    const leaveDialog = await findLeaveDialog();
+    expect(within(leaveDialog).getByText("You have unsaved changes to the season rules. Leave without saving?")).toBeTruthy();
+    await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
+    expect(editor.value).toBe(newRules);
+
     await user.click(screen.getByRole("button", { name: "Save rules" }));
+    // Saving confirms first; an error stays in the dialog.
+    const dialog = await findStepDialog("Save rules");
+    expect(within(dialog).getByText("Save the rules for Friday Sealed?")).toBeTruthy();
+    expect(rulesWrites(fetchMock)).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: "Save rules" }));
+    expect(await within(dialog).findByText("The rules are locked.")).toBeTruthy();
+    expect(screen.queryByText("Rules saved.")).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Save rules" }));
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -3706,6 +3881,10 @@ describe("Commissioner season rules", () => {
         fetchMock.mock.calls.filter(([path]) => path === "/api/v1/seasons/season-1/rules/versions")
       ).toHaveLength(2);
     });
+    // Saved rules no longer warn.
+    await user.click(screen.getByRole("link", { name: "Go to Profile" }));
+    await waitFor(() => expect(screen.queryByLabelText("Rules text")).toBeNull());
+    expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
   });
 
   it("lists the saved versions, opens one read-only and restores it into the editor", async () => {
@@ -3736,9 +3915,46 @@ describe("Commissioner season rules", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "Restore" }));
 
+    // Restore replaces the editor's text, so it asks first; Cancel keeps the editor and the version open (#361).
+    const restoreStep = await screen.findByRole("dialog", { name: "Restore rules version" });
+    expect(
+      within(restoreStep).getByText(
+        /^Replace the current rules text with the version from Nov 20, 2026, 10:30\sAM EST\? Save rules to keep it\.$/
+      )
+    ).toBeTruthy();
+    expect(within(restoreStep).getByRole("button", { name: "Restore" }).className).toContain("is-primary");
+    await user.click(within(restoreStep).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "Restore rules version" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: /^Version from / })).toBe(dialog);
+    expect(editor.value).not.toBe("# First rules\n\n- **Forty** cards");
+
+    await user.click(within(dialog).getByRole("button", { name: "Restore" }));
+    await confirmStep(user, "Restore");
+
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(editor.value).toBe("# First rules\n\n- **Forty** cards");
+    expect(
+      (await screen.findByText("Rules version restored. Save rules to keep this.")).closest(".psl-toast-notification-success")
+    ).toBeTruthy();
     expect(rulesWrites(fetchMock)).toHaveLength(0);
+  });
+
+  it("asks with a danger button before a restore replaces unsaved rules", async () => {
+    globalThis.fetch = rulesFetchMock({}, (_method, path) =>
+      path === "/api/v1/seasons/season-1/rules/versions/version-1"
+        ? jsonResponse(rulesVersion("version-1", "2026-11-20T15:30:00Z", "Admin Helper", "# First rules"))
+        : undefined
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    const editor = await openRulesEditor();
+    await user.type(editor, " edited");
+    const history = screen.getByRole("region", { name: "Version history" });
+    await user.click(within(within(history).getAllByRole("listitem")[1]).getByRole("button", { name: "View" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Restore" }));
+
+    const restoreStep = await screen.findByRole("dialog", { name: "Restore rules version" });
+    expect(within(restoreStep).getByRole("button", { name: "Restore" }).className).toContain("is-danger");
   });
 
   it("opens a saved version in its own window, whose Restore fills this page's editor", async () => {
@@ -3769,6 +3985,8 @@ describe("Commissioner season rules", () => {
     await waitFor(() => {
       expect(editor.value).toBe("# First rules");
     });
+    // The window confirmed the restore and closes, so this page says it worked (#361).
+    expect(await screen.findByText("Rules version restored. Save rules to keep this.")).toBeTruthy();
     versionWindow.close();
     expect(rulesWrites(fetchMock)).toHaveLength(0);
   });
@@ -3838,6 +4056,7 @@ describe("Commissioner season rules", () => {
     const editor = await openRulesEditor();
     fireEvent.change(editor, { target: { value: "# New rules" } });
     await user.click(screen.getByRole("button", { name: "Save rules" }));
+    await confirmStep(user, "Save rules");
 
     expect(await screen.findByText("Version history could not be refreshed.")).toBeTruthy();
     expect(screen.getByText("Rules saved.")).toBeTruthy();
@@ -3865,6 +4084,7 @@ describe("Commissioner season rules", () => {
     const history = screen.getByRole("region", { name: "Version history" });
     await user.click(within(within(history).getAllByRole("listitem")[1]).getByRole("button", { name: "View" }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Restore" }));
+    await confirmStep(user, "Restore");
     expect(editor.value).toBe("# First rules");
 
     copy.release();
@@ -3908,6 +4128,7 @@ describe("Commissioner season rules", () => {
     for (const rulesText of ["# A", "# B"]) {
       fireEvent.change(editor, { target: { value: rulesText } });
       await user.click(screen.getByRole("button", { name: "Save rules" }));
+      await confirmStep(user, "Save rules");
       await waitFor(() => expect(versionListLoads).toBe(rulesText === "# A" ? 2 : 3));
     }
 
@@ -3930,8 +4151,11 @@ describe("Commissioner season rules", () => {
     expect(screen.queryByRole("button", { name: "Copy rules from" })).toBeNull();
   });
 
-  function createSeasonRulesFetchMock(drafts: Record<string, unknown>[] = [], rulesSaveFails = false) {
+  function createSeasonRulesFetchMock(drafts: Record<string, unknown>[] = [], rulesSaveFails = false, canPublish = false) {
     return rulesFetchMock({}, (method, path, body) => {
+      if (canPublish && path === "/api/v1/auth/me") {
+        return verifiedUserResponse(["season_settings.write", "season_lifecycle.write"]);
+      }
       if (path === "/api/v1/seasons/defaults/create") {
         return createSeasonDefaultsResponse();
       }
@@ -3981,6 +4205,7 @@ describe("Commissioner season rules", () => {
     ).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await fireConfirmStep("Save draft");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -4045,6 +4270,7 @@ describe("Commissioner season rules", () => {
 
     fireEvent.change(savedDrafts, { target: { value: "season-1" } });
     await user.click(screen.getByRole("button", { name: "Load" }));
+    await fireConfirmStep("Load draft");
     expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).value).toBe(oldRules);
 
     copy.release();
@@ -4052,6 +4278,7 @@ describe("Commissioner season rules", () => {
 
     expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).value).toBe(oldRules);
     await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await fireConfirmStep("Save draft");
     expect(await screen.findByText("Draft saved.")).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/seasons/season-1/settings",
@@ -4072,11 +4299,13 @@ describe("Commissioner season rules", () => {
     await waitFor(() => expect(savedDrafts.disabled).toBe(false));
     fireEvent.change(savedDrafts, { target: { value: "season-1" } });
     await user.click(screen.getByRole("button", { name: "Load" }));
+    await fireConfirmStep("Load draft");
     const editor = screen.getByLabelText("Rules text") as HTMLTextAreaElement;
     expect(editor.value).toBe(oldRules);
 
     fireEvent.change(editor, { target: { value: "# Draft rules" } });
     await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await fireConfirmStep("Save draft");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -4087,31 +4316,37 @@ describe("Commissioner season rules", () => {
     expect(await screen.findByText("Draft saved.")).toBeTruthy();
   });
 
-  it("keeps a loaded draft's rules in the editor when its settings save but its rules do not", async () => {
-    const fetchMock = createSeasonRulesFetchMock([seasonDetail(savedRules)], true);
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const user = userEvent.setup();
+  it.each(["Save draft", "Save and publish"])(
+    "keeps %s's step open with the error and the rules in the editor when the settings save but the rules do not",
+    async (action) => {
+      const fetchMock = createSeasonRulesFetchMock([seasonDetail(savedRules)], true, true);
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
 
-    renderAt("/commissioner/create-season");
+      renderAt("/commissioner/create-season");
 
-    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
-    await waitFor(() => expect(savedDrafts.disabled).toBe(false));
-    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
-    await user.click(screen.getByRole("button", { name: "Load" }));
-    fireEvent.change(screen.getByLabelText("Rules text"), { target: { value: "# Draft rules" } });
-    await user.click(screen.getByRole("button", { name: "Save draft" }));
+      const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+      await waitFor(() => expect(savedDrafts.disabled).toBe(false));
+      fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+      await user.click(screen.getByRole("button", { name: "Load" }));
+      await fireConfirmStep("Load draft");
+      fireEvent.change(screen.getByLabelText("Rules text"), { target: { value: "# Draft rules" } });
+      await user.click(screen.getByRole("button", { name: action }));
+      await fireConfirmStep(action);
 
-    const message = await screen.findByText(
-      "Season settings were saved, but the rules could not be saved. Try again."
-    );
-    expect(message.className).toContain("is-danger");
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/v1/seasons/season-1/settings",
-      expect.objectContaining({ method: "PUT" })
-    );
-    expect(screen.queryByText("We could not save this draft.")).toBeNull();
-    expect(screen.queryByText("Draft saved.")).toBeNull();
-    expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).value).toBe("# Draft rules");
-    expect(screen.getByText("Editing draft: Friday Sealed")).toBeTruthy();
-  });
+      // The partial save is a failure: the confirm step stays open and says so (#361).
+      const step = await findStepDialog(action);
+      expect(
+        (await within(step).findByRole("alert")).textContent
+      ).toBe("Season settings were saved, but the rules could not be saved. Try again.");
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/settings",
+        expect.objectContaining({ method: "PUT" })
+      );
+      expect(fetchMock.mock.calls.some(([path]) => String(path).endsWith("/publish"))).toBe(false);
+      expect(screen.queryByText("Draft saved.")).toBeNull();
+      expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).value).toBe("# Draft rules");
+      expect(screen.getByText("Editing draft: Friday Sealed")).toBeTruthy();
+    }
+  );
 });

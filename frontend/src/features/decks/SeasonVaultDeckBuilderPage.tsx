@@ -51,6 +51,7 @@ export function SeasonVaultDeckBuilderPage() {
         poolReloadKey={weeklyAdd.poolReloadKey}
         seasonId={seasonId}
         seasonSets={weeklyAdd.seasonSets ?? undefined}
+        weeklyAddIsDirty={weeklyAdd.isDirty}
         workspaceMode="season"
       />
     </>

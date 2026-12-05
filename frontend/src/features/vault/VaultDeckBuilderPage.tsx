@@ -23,6 +23,8 @@ import { SeasonWorkspaceModulesContext } from "../../app/AppShell";
 import { useAuthSession, useCurrentSeason, type CurrentSeason } from "../../app/AuthSessionContext";
 import { announce, openViewerWindow, PAGE_ID, useAnnouncements } from "../../app/viewerWindows";
 import { ToastNotification } from "../../components/ToastNotification";
+import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
+import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { ChevronLeft, ChevronRight, Save } from "lucide-react";
 import { appendCardsToDraft, buildDeckDraftSummary, saveDeckCardsFromDraft } from "../decks/deckDrafts";
 import { useDeckOwnershipCheck } from "../decks/useDeckOwnershipCheck";
@@ -30,6 +32,8 @@ import { useWeeklyAdd } from "../decks/useWeeklyAdd";
 import {
   cloneDeckCards,
   deckCardsMatch,
+  deckDraftChanges,
+  profileVaultDraftChanges,
   profileVaultDraftIsDirty,
   syncSelectedCardQuantities
 } from "./vaultDeckBuilderState";
@@ -42,7 +46,6 @@ import { ImportWizardDialog } from "./ImportWizardDialog";
 import { openCardWindow, VaultCardInspector, withChangedPoolRows } from "./VaultCardInspector";
 import { createVaultCardInteractions } from "./VaultCardInteractions";
 import {
-  VaultConfirmationDialog,
   cardMatchesManaColor,
   cardMatchesManaValue,
   cardMatchesVaultFilters,
@@ -178,6 +181,7 @@ export function VaultDeckBuilderPage({
   poolReloadKey,
   seasonId,
   seasonSets,
+  weeklyAddIsDirty = false,
   workspaceMode = "profile"
 }: VaultDeckBuilderPageProps) {
   const reportSeasonWorkspaceModules = useContext(SeasonWorkspaceModulesContext);
@@ -215,6 +219,15 @@ export function VaultDeckBuilderPage({
     sourceActions: weeklyAdd.renderButton("button psl-vault-toolbar-button"),
     workspaceMode: "season"
   });
+  const unsavedChanges = [
+    ...workspace.unsavedChanges,
+    ...seasonModules.unsavedChanges,
+    ...(weeklyAddIsDirty || weeklyAdd.isDirty ? ["this Weekly Add"] : [])
+  ];
+  const leaveWarning = useUnsavedChangesWarning(
+    unsavedChanges.length > 0,
+    new Intl.ListFormat("en", { type: "conjunction" }).format(unsavedChanges)
+  );
 
   // A link's module stays where it is already open, or opens in a free pane (left first),
   // so the other pane's open deck or pool view is not replaced.
@@ -505,6 +518,8 @@ export function VaultDeckBuilderPage({
           {dropRefusal}
         </ToastNotification>
       ) : null}
+      {/* Last, so Back or a link opens it over any dialog still open with unsaved changes (#361). */}
+      {leaveWarning}
     </section>
   );
 }
@@ -646,9 +661,6 @@ function useVaultWorkspace({
   const [isImportWindowBlocked, setIsImportWindowBlocked] = useState(false);
   // Bumped when another PSL page or window changed the saved Vault (#475), so it loads again.
   const [vaultReloadKey, setVaultReloadKey] = useState(0);
-  const [deckPendingDelete, setDeckPendingDelete] = useState<VaultDeck | null>(null);
-  const [isDeleteDeckDialogOpen, setIsDeleteDeckDialogOpen] = useState(false);
-  const [isDeleteSelectedDeckCardsDialogOpen, setIsDeleteSelectedDeckCardsDialogOpen] = useState(false);
   const [deckNameDraft, setDeckNameDraft] = useState("");
   const [deckSizeDraft, setDeckSizeDraft] = useState<VaultDeckSize>(40);
   const [selectedCard, setSelectedCard] = useState<VaultCardSummary | null>(null);
@@ -836,6 +848,7 @@ function useVaultWorkspace({
   // Bumped by every Vault save or import this page takes in, so a load sent before it knows it is stale.
   const vaultWriteRef = useRef(0);
   const deckIsDirty = activeDeck ? !deckCardsMatch(activeDeck.cards, activeDeck.savedCards) : false;
+  const { confirmAction, confirmElements } = useConfirmAction();
 
   useEffect(() => {
     setSearchPage(1);
@@ -1390,15 +1403,7 @@ function useVaultWorkspace({
   }
 
   function openDeleteSelectedDeckCardsDialog() {
-    if (!activeDeck || deckSelectedCardIds.length === 0) {
-      return;
-    }
-
-    setIsDeleteSelectedDeckCardsDialogOpen(true);
-  }
-
-  function closeDeleteSelectedDeckCardsDialog() {
-    setIsDeleteSelectedDeckCardsDialogOpen(false);
+    deleteSelectedDeckCardStacks();
   }
 
   async function createDeck(event: FormEvent<HTMLFormElement>) {
@@ -1415,6 +1420,16 @@ function useVaultWorkspace({
 
     setDeckError(null);
     setDeckSuccess(null);
+    confirmAction({
+      confirmLabel: "Create deck",
+      message: `Create deck ${nextDeckName}?`,
+      run: () => createDeckNamed(nextDeckName),
+      success: `Deck ${nextDeckName} created.`,
+      title: "Create deck"
+    });
+  }
+
+  async function createDeckNamed(nextDeckName: string) {
     try {
       const nextDeck = isSeasonWorkspace
         ? seasonVaultDeckFromSummary(
@@ -1434,7 +1449,7 @@ function useVaultWorkspace({
       setDeckPaneView("workspace");
       closeCreateDeckDialog();
     } catch (caught) {
-      setDeckError(safeDeckPersistenceError(caught, "We could not create this deck."));
+      throw new Error(safeDeckPersistenceError(caught, "We could not create this deck."));
     }
   }
 
@@ -1489,7 +1504,7 @@ function useVaultWorkspace({
       }
       setDeckSuccess("Deck saved.");
     } catch (caught) {
-      setDeckError(safeDeckPersistenceError(caught, "We could not save this deck."));
+      throw new Error(safeDeckPersistenceError(caught, "We could not save this deck."));
     } finally {
       savingDeckIdsRef.current.delete(activeDeck.deckId);
       setIsSavingDeck(false);
@@ -1530,7 +1545,7 @@ function useVaultWorkspace({
       setDecks((currentDecks) => [...currentDecks, copiedDeck]);
       setDeckSuccess("Deck copied.");
     } catch (caught) {
-      setDeckError(safeDeckPersistenceError(caught, "We could not copy this deck."));
+      throw new Error(safeDeckPersistenceError(caught, "We could not copy this deck."));
     } finally {
       setIsCopyingDeck(false);
     }
@@ -1560,30 +1575,68 @@ function useVaultWorkspace({
       }
       setDeckSuccess("Deck deleted.");
     } catch (caught) {
-      setDeckError(safeDeckPersistenceError(caught, "We could not delete this deck."));
+      throw new Error(safeDeckPersistenceError(caught, "We could not delete this deck."));
     } finally {
       setIsDeletingDeck(false);
     }
   }
 
+  // Deck actions confirm first (#361); their success messages stay the deck toasts set above.
   function openDeleteDeckDialog(deckToDelete: VaultDeck) {
-    setDeckPendingDelete(deckToDelete);
-    setIsDeleteDeckDialogOpen(true);
+    confirmAction({
+      confirmLabel: "Delete deck",
+      danger: true,
+      message: `Delete ${deckToDelete.name}? This removes the full deck and its current draft cards. ${CANNOT_UNDO}`,
+      run: () => handleDeleteDeck(deckToDelete),
+      title: `Delete ${deckToDelete.name}`
+    });
   }
 
-  function closeDeleteDeckDialog() {
-    setDeckPendingDelete(null);
-    setIsDeleteDeckDialogOpen(false);
-  }
-
-  function confirmDeleteDeck() {
-    if (!deckPendingDelete) {
+  function confirmSaveDeck() {
+    if (!activeDeck) {
       return;
     }
+    confirmAction({
+      confirmLabel: "Save Deck",
+      message: `Save ${activeDeck.name}? ${deckDraftChanges(activeDeck.savedCards, activeDeck.cards)}`,
+      run: handleSaveDeck,
+      title: "Save Deck"
+    });
+  }
 
-    const deckToDelete = deckPendingDelete;
-    closeDeleteDeckDialog();
-    void handleDeleteDeck(deckToDelete);
+  function confirmDiscardDeck() {
+    if (!activeDeck) {
+      return;
+    }
+    confirmAction({
+      confirmLabel: "Discard Deck",
+      danger: true,
+      message: `Discard your unsaved changes to ${activeDeck.name}?`,
+      run: discardDeckDraft,
+      success: "Deck changes discarded.",
+      title: "Discard Deck"
+    });
+  }
+
+  function confirmCopyDeck(deckToCopy: VaultDeck) {
+    confirmAction({
+      confirmLabel: "Copy Deck",
+      message: `Copy ${deckToCopy.name} into a new deck?`,
+      run: () => handleCopyDeck(deckToCopy),
+      title: "Copy Deck"
+    });
+  }
+
+  function confirmExportDeck() {
+    if (!activeDeck) {
+      return;
+    }
+    confirmAction({
+      confirmLabel: "Export to Profile",
+      message: `Export ${activeDeck.name} to your profile decks?`,
+      run: handleExportDeck,
+      title: "Export to Profile"
+    });
   }
 
   async function handleExportDeck() {
@@ -1599,9 +1652,7 @@ function useVaultWorkspace({
       setDeckSuccess(`Exported to profile deck ${exportedDeck.name}.`);
       onDeckExported?.(exportedDeck);
     } catch (caught) {
-      setDeckError(
-        safeDeckPersistenceError(caught, "We could not export this season deck.")
-      );
+      throw new Error(safeDeckPersistenceError(caught, "We could not export this season deck."));
     } finally {
       setIsExportingDeck(false);
     }
@@ -1692,12 +1743,22 @@ function useVaultWorkspace({
     setVaultNotice,
     setIsSavingProfileVault,
     setVaultPage,
-    setIsDeleteSelectedDeckCardsDialogOpen,
+    confirmAction,
     setDecks,
     addCardsToDeck,
     setPaneModule: panes.set,
     paneModule: panes.module,
   });
+
+  function confirmSaveVault() {
+    confirmAction({
+      confirmLabel: "Save Vault",
+      message: `Save your Vault? ${profileVaultDraftChanges(savedOwnedCards, ownedCards)}`,
+      run: handleSaveVault,
+      success: "Vault saved.",
+      title: "Save Vault"
+    });
+  }
 
 function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault">, value: string) {
     sourceFilterStateForModule(module).setQuery(value);
@@ -1998,7 +2059,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     deleteDeckCardStack,
     deleteSelectedVaultCards,
     deleteVaultCard,
-    discardDeckDraft,
+    discardDeckDraft: confirmDiscardDeck,
     dropSourceCardsIntoDeck,
     dropSourceCardsIntoVault,
     enterDeckDropTarget,
@@ -2006,10 +2067,10 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     filteredDeckCardTotal,
     finishDeckCardDrag,
     finishSourceCardDrag,
-    handleCopyDeck,
-    handleExportDeck,
-    handleSaveDeck,
-    handleSaveVault,
+    handleCopyDeck: confirmCopyDeck,
+    handleExportDeck: confirmExportDeck,
+    handleSaveDeck: confirmSaveDeck,
+    handleSaveVault: confirmSaveVault,
     isCopyingDeck,
     isDeletingDeck,
     isExportingDeck,
@@ -2227,30 +2288,6 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
           </section>
         </div>
       ) : null}
-      <VaultConfirmationDialog
-        closeAriaLabel="Close delete deck confirmation"
-        confirmLabel="Delete"
-        headingId="delete-deck-dialog-heading"
-        isOpen={isDeleteDeckDialogOpen}
-        onCancel={closeDeleteDeckDialog}
-        onConfirm={confirmDeleteDeck}
-        title={deckPendingDelete ? `Delete ${deckPendingDelete.name}` : "Delete deck"}
-      >
-        <p>Are you sure you want to delete this deck?</p>
-        <p>This removes the full deck and its current draft cards.</p>
-      </VaultConfirmationDialog>
-      <VaultConfirmationDialog
-        closeAriaLabel="Close delete selected deck cards confirmation"
-        confirmLabel="Delete"
-        headingId="delete-selected-deck-cards-dialog-heading"
-        isOpen={isDeleteSelectedDeckCardsDialogOpen}
-        onCancel={closeDeleteSelectedDeckCardsDialog}
-        onConfirm={deleteSelectedDeckCardStacks}
-        title="Delete selected deck cards"
-      >
-        <p>Are you sure you want to delete the selected cards from this deck?</p>
-        <p>This removes the selected deck stacks from the current draft.</p>
-      </VaultConfirmationDialog>
       {selectedCard ? (
         <VaultCardInspector
           card={selectedCard}
@@ -2287,6 +2324,8 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
           windowBlocked={isImportWindowBlocked}
         />
       ) : null}
+      {/* Last, so a confirm step opens over the dialog it came from, such as Create Deck's name and size (#361). */}
+      {confirmElements}
     </>
   );
 
@@ -2294,6 +2333,12 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     // An imported or exported profile deck joins this profile workspace's Decks.
     addProfileDeck: addImportedDeck,
     cardDragIsOut,
+    // What leaving now would drop: the Vault, every deck with unsaved changes, open or not, and a typed new deck (#361).
+    unsavedChanges: [
+      ...(vaultIsDirty ? ["your Vault"] : []),
+      ...decks.filter((deck) => !deckCardsMatch(deck.cards, deck.savedCards)).map((deck) => deck.name),
+      ...(isCreateDeckDialogOpen && (deckNameDraft.trim() !== "" || deckSizeDraft !== 40) ? ["the new deck"] : [])
+    ],
     clearModuleSelection,
     dialogs,
     finishUnhandledPointerDrag,

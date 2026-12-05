@@ -8,6 +8,7 @@ import {
   searchSeasonInviteCandidates,
   sendSeasonInvite
 } from "../../api/seasons";
+import { useConfirmAction } from "../../components/useConfirmAction";
 import { safeSeasonError } from "../seasons/seasonErrors";
 
 // shortcut: shows the first 100 members by name and the search box finds the rest, page on hasMore if the league outgrows that.
@@ -31,6 +32,7 @@ export function useSeasonInvites(
   const [invitingUserIds, setInvitingUserIds] = useState<Set<string>>(() => new Set());
   const [cancelingInviteIds, setCancelingInviteIds] = useState<Set<string>>(() => new Set());
   const [isSendingSelectedInvites, setIsSendingSelectedInvites] = useState(false);
+  const { confirmAction, confirmElements } = useConfirmAction();
 
   useEffect(() => {
     let isMounted = true;
@@ -122,19 +124,30 @@ export function useSeasonInvites(
     });
   }
 
-  async function inviteCandidate(candidate: SeasonInviteCandidate) {
+  // Invite, Invite again, Send selected and Cancel invite confirm first; a refused one keeps the step open (#361).
+  function inviteCandidate(candidate: SeasonInviteCandidate) {
     if (!season || !candidate.canInvite) {
       return;
     }
-    setInvitingUserIds((current) => new Set(current).add(candidate.userId));
+    const seasonId = season.id;
     setError(null);
     setNotice(null);
+    confirmAction({
+      confirmLabel: "Send invite",
+      message: `Send a season invite to ${candidate.username}?`,
+      run: () => sendCandidateInvite(seasonId, candidate),
+      success: `Invite sent to ${candidate.username}.`,
+      title: "Send invite"
+    });
+  }
+
+  async function sendCandidateInvite(seasonId: string, candidate: SeasonInviteCandidate) {
+    setInvitingUserIds((current) => new Set(current).add(candidate.userId));
     try {
-      const invite = await sendSeasonInvite(season.id, candidate.userId);
+      const invite = await sendSeasonInvite(seasonId, candidate.userId);
       markCandidatePending(candidate.userId, invite.id);
-      setNotice(`Invite sent to ${candidate.username}.`);
     } catch (caught) {
-      setError(safeSeasonError(caught, `Invite could not be sent to ${candidate.username}.`));
+      throw new Error(safeSeasonError(caught, `Invite could not be sent to ${candidate.username}.`));
     } finally {
       setInvitingUserIds((current) => {
         const next = new Set(current);
@@ -144,25 +157,35 @@ export function useSeasonInvites(
     }
   }
 
-  async function sendSelectedInvites() {
+  function sendSelectedInvites() {
     if (!season) {
       return;
     }
+    const seasonId = season.id;
     const selectedCandidates = candidates.filter(
       (candidate) => selectedCandidateIds.has(candidate.userId) && candidate.canInvite
     );
     if (selectedCandidates.length === 0) {
       return;
     }
-
-    setIsSendingSelectedInvites(true);
+    const countLabel = `${selectedCandidates.length} ${selectedCandidates.length === 1 ? "invite" : "invites"}`;
     setError(null);
     setNotice(null);
+    confirmAction({
+      confirmLabel: `Send ${countLabel}`,
+      message: `Send ${countLabel}?`,
+      run: () => sendInvites(seasonId, selectedCandidates),
+      title: "Send selected invites"
+    });
+  }
+
+  async function sendInvites(seasonId: string, selectedCandidates: SeasonInviteCandidate[]) {
+    setIsSendingSelectedInvites(true);
     let sentCount = 0;
     let failedCount = 0;
     for (const candidate of selectedCandidates) {
       try {
-        const invite = await sendSeasonInvite(season.id, candidate.userId);
+        const invite = await sendSeasonInvite(seasonId, candidate.userId);
         sentCount += 1;
         markCandidatePending(candidate.userId, invite.id);
       } catch (caught) {
@@ -172,23 +195,37 @@ export function useSeasonInvites(
     }
     setIsSendingSelectedInvites(false);
     setSelectedCandidateIds(new Set());
-    setNotice(batchInviteMessage(sentCount, failedCount));
+    if (sentCount === 0) {
+      throw new Error(batchInviteMessage(sentCount, failedCount));
+    }
+    return batchInviteMessage(sentCount, failedCount);
   }
 
-  async function cancelCandidateInvite(candidate: SeasonInviteCandidate) {
+  function cancelCandidateInvite(candidate: SeasonInviteCandidate) {
     if (!season || candidate.inviteStatus !== "pending" || !candidate.inviteId) {
       return;
     }
+    const seasonId = season.id;
     const inviteId = candidate.inviteId;
-    setCancelingInviteIds((current) => new Set(current).add(inviteId));
     setError(null);
     setNotice(null);
+    confirmAction({
+      confirmLabel: "Cancel invite",
+      danger: true,
+      message: `Cancel the invite to ${candidate.username}?`,
+      run: () => cancelInvite(seasonId, inviteId, candidate),
+      success: `Invite canceled for ${candidate.username}.`,
+      title: "Cancel invite"
+    });
+  }
+
+  async function cancelInvite(seasonId: string, inviteId: string, candidate: SeasonInviteCandidate) {
+    setCancelingInviteIds((current) => new Set(current).add(inviteId));
     try {
-      await cancelSeasonInvite(season.id, inviteId);
+      await cancelSeasonInvite(seasonId, inviteId);
       markCandidateInviteable(candidate.userId);
-      setNotice(`Invite canceled for ${candidate.username}.`);
     } catch (caught) {
-      setError(safeSeasonError(caught, `Invite could not be canceled for ${candidate.username}.`));
+      throw new Error(safeSeasonError(caught, `Invite could not be canceled for ${candidate.username}.`));
     } finally {
       setCancelingInviteIds((current) => {
         const next = new Set(current);
@@ -231,6 +268,7 @@ export function useSeasonInvites(
   return {
     cancelCandidateInvite,
     cancelingInviteIds,
+    confirmElements,
     candidates,
     handleSearchMembers,
     hasLoadedCandidates,
@@ -253,6 +291,7 @@ export function SeasonInvitePanel({ invites, seasonId }: { invites: SeasonInvite
   const {
     cancelCandidateInvite,
     cancelingInviteIds,
+    confirmElements,
     candidates,
     handleSearchMembers,
     hasLoadedCandidates,
@@ -270,6 +309,7 @@ export function SeasonInvitePanel({ invites, seasonId }: { invites: SeasonInvite
 
   return (
     <section className="psl-upcoming-invite-section" aria-label="Member invite search">
+      {confirmElements}
       <div className="psl-upcoming-section-heading">
         <div className="psl-upcoming-collapsible-heading">
           <button
@@ -295,7 +335,7 @@ export function SeasonInvitePanel({ invites, seasonId }: { invites: SeasonInvite
           <button
             className="button psl-vault-action-button"
             disabled={isSendingSelectedInvites || selectedInviteCount === 0}
-            onClick={() => void sendSelectedInvites()}
+            onClick={sendSelectedInvites}
             type="button"
           >
             <Send aria-hidden="true" size={16} />
@@ -348,8 +388,8 @@ export function SeasonInvitePanel({ invites, seasonId }: { invites: SeasonInvite
                   candidate={candidate}
                   isCanceling={candidate.inviteId ? cancelingInviteIds.has(candidate.inviteId) : false}
                   isInviting={invitingUserIds.has(candidate.userId)}
-                  onCancel={() => void cancelCandidateInvite(candidate)}
-                  onInvite={() => void inviteCandidate(candidate)}
+                  onCancel={() => cancelCandidateInvite(candidate)}
+                  onInvite={() => inviteCandidate(candidate)}
                 />
               </div>
             ))}

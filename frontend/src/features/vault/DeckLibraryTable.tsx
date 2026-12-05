@@ -16,7 +16,7 @@ export interface DeckLibraryTableProps {
   decks: VaultDeck[];
   dropSourceCardsIntoDeck: (event: DragEvent<HTMLElement>, deckId: string) => void;
   enterDeckDropTarget: (event: DragEvent<HTMLElement>, deckId: string) => void;
-  handleCopyDeck: (deckToCopy: VaultDeck) => Promise<void>;
+  handleCopyDeck: (deckToCopy: VaultDeck) => void;
   isCopyingDeck: boolean;
   isDeletingDeck: boolean;
   leaveDeckDropTarget: (event: DragEvent<HTMLElement>, deckId: string) => void;

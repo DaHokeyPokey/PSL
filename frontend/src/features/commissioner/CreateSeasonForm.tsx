@@ -19,8 +19,8 @@ import {
   saveSeasonRules,
   updateSeasonDraft
 } from "../../api/seasons";
-import { ConfirmationDialog } from "../../components/ConfirmationDialog";
-import { ToastNotification } from "../../components/ToastNotification";
+import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
+import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { playoffFormatSummary } from "../playoffs/playoffFormat";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { numberField, SEASON_SETTING_DEFAULTS } from "../seasons/seasonSettings";
@@ -76,6 +76,13 @@ const DEFAULT_FORM: CreateSeasonFormState = {
   rulesText: ""
 };
 const PLAYOFF_DATE_ORDER_ERROR = "Playoff start date must be after regular season end date.";
+
+// A draft whose settings saved but whose rules did not: the save failed, with its own safe message (#361).
+class RulesNotSavedError extends Error {
+  constructor() {
+    super("Season settings were saved, but the rules could not be saved. Try again.");
+  }
+}
 const CATCH_UP_START_HELP =
   "This date is in the past. The season opens in catch-up: you can build past rounds, and players can enter past results and Weekly Adds, until you finish catch-up.";
 const DATE_INPUT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -126,8 +133,6 @@ export function CreateSeasonForm() {
   const [createDefaults, setCreateDefaults] = useState<CreateSeasonDefaults | null>(null);
   const [hasEditedPlayoffStartDate, setHasEditedPlayoffStartDate] = useState(false);
   const [selectedDraftId, setSelectedDraftId] = useState("");
-  const [pendingDeleteDraft, setPendingDeleteDraft] = useState<SeasonDetail | null>(null);
-  const [isClearDraftConfirmationOpen, setIsClearDraftConfirmationOpen] = useState(false);
   const [primarySetSearchQuery, setPrimarySetSearchQuery] = useState("");
   const [primarySetSearchResults, setPrimarySetSearchResults] = useState<SetSearchResponse | null>(null);
   const [secondarySetSearchQuery, setSecondarySetSearchQuery] = useState("");
@@ -143,7 +148,14 @@ export function CreateSeasonForm() {
   const [isSearchingSecondarySets, setIsSearchingSecondarySets] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+  const [publishedPath, setPublishedPath] = useState<string | null>(null);
+  const { confirmAction, confirmElements } = useConfirmAction();
+  const activeDraft = drafts.find((draft) => draft.id === activeDraftId);
+  // The form differs from the loaded draft, or from a new form; leaving with edits warns (#361).
+  const isFormDirty =
+    JSON.stringify(form) !==
+    JSON.stringify(activeDraft ? formFromSeason(activeDraft) : formWithCreateDefaults(createDefaults));
+  const leaveWarning = useUnsavedChangesWarning(isFormDirty, "this form");
   const canPublishSeason =
     session.status === "authenticated" &&
     hasPermission(session.user.permissions, "season_lifecycle.write");
@@ -152,6 +164,13 @@ export function CreateSeasonForm() {
   const publishReadinessError =
     publishValidationError === PLAYOFF_DATE_ORDER_ERROR ? publishValidationError : null;
   const isBusy = isSaving || isPublishing || isDeletingDraft;
+
+  // Goes on a render after a publish, once the cleared form no longer holds the leave warning.
+  useEffect(() => {
+    if (publishedPath) {
+      navigate(publishedPath, { state: { successMessage: "Season saved and published." } });
+    }
+  }, [navigate, publishedPath]);
 
   useEffect(() => {
     let isMounted = true;
@@ -303,8 +322,8 @@ export function CreateSeasonForm() {
     setExpandedSecondarySetGroups([]);
   }
 
-  // Null when the draft's settings saved but its rules did not; the form keeps its edits for a retry.
-  async function persistDraft(): Promise<SeasonDetail | null> {
+  // Throws RulesNotSavedError when the draft's settings saved but its rules did not; the form keeps its edits for a retry.
+  async function persistDraft(): Promise<SeasonDetail> {
     const payload = toPayload(form);
     if (activeDraftId === null) {
       return await createSeason(payload);
@@ -318,8 +337,7 @@ export function CreateSeasonForm() {
       return { ...savedSeason, ...(await saveSeasonRules(activeDraftId, form.rulesText)) };
     } catch {
       setDrafts((current) => upsertDraft(current, savedSeason));
-      setError("Season settings were saved, but the rules could not be saved. Try again.");
-      return null;
+      throw new RulesNotSavedError();
     }
   }
 
@@ -338,49 +356,51 @@ export function CreateSeasonForm() {
     setExpandedPrimarySetGroups([]);
     setExpandedSecondarySetGroups([]);
     setError(null);
-    setSuccess(null);
   }
 
   function handleLoadSelectedDraft() {
     const draft = drafts.find((candidate) => candidate.id === selectedDraftId);
     if (draft) {
-      handleReloadDraft(draft);
+      // Loading replaces the form, so it confirms first, as a discard when the form has edits (#361).
+      confirmAction({
+        confirmLabel: "Load draft",
+        danger: isFormDirty,
+        message: `Load draft ${draft.name}? It replaces what's in the form now.`,
+        run: () => handleReloadDraft(draft),
+        success: `Draft ${draft.name} loaded.`,
+        title: "Load draft"
+      });
     }
   }
 
   function openDeleteSelectedDraft() {
     const draft = drafts.find((candidate) => candidate.id === selectedDraftId);
-    if (draft) {
-      setPendingDeleteDraft(draft);
-      setError(null);
-      setSuccess(null);
-    }
-  }
-
-  async function confirmDeleteDraft() {
-    if (!pendingDeleteDraft) {
+    if (!draft) {
       return;
     }
-
-    const draftToDelete = pendingDeleteDraft;
-    setIsDeletingDraft(true);
     setError(null);
-    setSuccess(null);
-    try {
-      await deleteSeasonDraft(draftToDelete.id);
-      const nextDrafts = drafts.filter((draft) => draft.id !== draftToDelete.id);
-      setDrafts(nextDrafts);
-      setSelectedDraftId("");
-      if (activeDraftId === draftToDelete.id) {
-        resetFormState();
-      }
-      setPendingDeleteDraft(null);
-      setSuccess("Draft deleted.");
-    } catch (caught) {
-      setError(safeSeasonError(caught, "We could not delete this draft."));
-    } finally {
-      setIsDeletingDraft(false);
-    }
+    confirmAction({
+      confirmLabel: "Delete draft",
+      danger: true,
+      message: `Delete this season draft? This removes the saved draft and keeps published seasons unchanged. ${CANNOT_UNDO}`,
+      run: async () => {
+        setIsDeletingDraft(true);
+        try {
+          await deleteSeasonDraft(draft.id);
+          setDrafts((current) => current.filter((candidate) => candidate.id !== draft.id));
+          setSelectedDraftId("");
+          if (activeDraftIdRef.current === draft.id) {
+            resetFormState();
+          }
+        } catch (caught) {
+          throw new Error(safeSeasonError(caught, "We could not delete this draft."));
+        } finally {
+          setIsDeletingDraft(false);
+        }
+      },
+      success: "Draft deleted.",
+      title: `Delete ${draft.name}`
+    });
   }
 
   function handleSelectPrimarySet(set: SetSearchItem) {
@@ -463,83 +483,92 @@ export function CreateSeasonForm() {
     setOpenSetPicker(null);
   }
 
-  async function handleSaveDraft(event: FormEvent<HTMLFormElement>) {
+  function handleSaveDraft(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const validationError = validateDraftForm(form);
     if (validationError) {
       setError(validationError);
-      setSuccess(null);
       return;
     }
 
     setError(null);
-    setSuccess(null);
-    setIsSaving(true);
-    try {
-      const savedSeason = await persistDraft();
-      if (savedSeason === null) {
-        return;
-      }
-      setDrafts((current) => upsertDraft(current, savedSeason));
-      resetFormState();
-      setSuccess("Draft saved.");
-    } catch (caught) {
-      setError(safeSeasonError(caught, "We could not save this draft."));
-    } finally {
-      setIsSaving(false);
-    }
+    confirmAction({
+      confirmLabel: "Save draft",
+      message: `Save the draft ${form.name.trim()}?`,
+      run: async () => {
+        setIsSaving(true);
+        try {
+          const savedSeason = await persistDraft();
+          setDrafts((current) => upsertDraft(current, savedSeason));
+          resetFormState();
+          return undefined;
+        } catch (caught) {
+          throw caught instanceof RulesNotSavedError
+            ? caught
+            : new Error(safeSeasonError(caught, "We could not save this draft."));
+        } finally {
+          setIsSaving(false);
+        }
+      },
+      success: "Draft saved.",
+      title: "Save draft"
+    });
   }
 
-  async function handleSaveAndPublish() {
+  function handleSaveAndPublish() {
     if (!canPublishSeason) {
       setError("You do not have permission to publish seasons.");
-      setSuccess(null);
       return;
     }
     const validationError = validatePublishForm(form);
     if (validationError) {
       setError(validationError);
-      setSuccess(null);
       return;
     }
 
     setError(null);
-    setSuccess(null);
-    setIsPublishing(true);
-    try {
-      const savedSeason = await persistDraft();
-      if (savedSeason === null) {
-        return;
-      }
-      setDrafts((current) => upsertDraft(current, savedSeason));
-      setActiveDraftId(savedSeason.id);
-      setActiveDraftName(savedSeason.name);
-      const publishedSeason = await publishSeason(savedSeason.id);
-      setDrafts((current) => current.filter((draft) => draft.id !== savedSeason.id));
-      resetFormState();
-      // A season starting today publishes straight to active, which only the Dashboard shows.
-      navigate(publishedSeason.status === "active" ? "/commissioner" : "/commissioner/upcoming-seasons");
-    } catch (caught) {
-      setError(safeSeasonError(caught, "We could not publish this season."));
-    } finally {
-      setIsPublishing(false);
-    }
+    confirmAction({
+      confirmLabel: "Save and publish",
+      message: `Save and publish ${form.name.trim()}?`,
+      run: async () => {
+        setIsPublishing(true);
+        try {
+          const savedSeason = await persistDraft();
+          setDrafts((current) => upsertDraft(current, savedSeason));
+          setActiveDraftId(savedSeason.id);
+          setActiveDraftName(savedSeason.name);
+          const publishedSeason = await publishSeason(savedSeason.id);
+          setDrafts((current) => current.filter((draft) => draft.id !== savedSeason.id));
+          resetFormState();
+          // A season starting today publishes straight to active, which only the Dashboard shows.
+          setPublishedPath(publishedSeason.status === "active" ? "/commissioner" : "/commissioner/upcoming-seasons");
+          return null;
+        } catch (caught) {
+          throw caught instanceof RulesNotSavedError
+            ? caught
+            : new Error(safeSeasonError(caught, "We could not publish this season."));
+        } finally {
+          setIsPublishing(false);
+        }
+      },
+      title: "Save and publish"
+    });
   }
 
   function confirmClearDraftForm() {
-    resetFormState();
-    setIsClearDraftConfirmationOpen(false);
     setError(null);
-    setSuccess(null);
+    confirmAction({
+      confirmLabel: "Clear draft",
+      danger: true,
+      message: "Discard unsaved changes to this draft form? This clears the form and keeps any saved drafts unchanged.",
+      run: resetFormState,
+      success: "Draft form cleared.",
+      title: "Clear draft form"
+    });
   }
 
   return (
     <div className="psl-create-season-workspace">
-      {success ? (
-        <ToastNotification onDismiss={() => setSuccess(null)} tone="success">
-          {success}
-        </ToastNotification>
-      ) : null}
       <form className="psl-commissioner-panel psl-create-season-form" onSubmit={handleSaveDraft}>
         <div className="psl-create-season-command-bar">
           <div>
@@ -557,7 +586,7 @@ export function CreateSeasonForm() {
             <button
               className="button psl-vault-action-button"
               disabled={isBusy || !canPublishSeason || !isFormReadyToPublish}
-              onClick={() => void handleSaveAndPublish()}
+              onClick={handleSaveAndPublish}
               type="button"
             >
               <Send aria-hidden="true" size={16} />
@@ -566,11 +595,7 @@ export function CreateSeasonForm() {
             <button
               className="button psl-vault-action-button"
               disabled={isBusy}
-              onClick={() => {
-                setError(null);
-                setSuccess(null);
-                setIsClearDraftConfirmationOpen(true);
-              }}
+              onClick={confirmClearDraftForm}
               type="button"
             >
               <RefreshCw aria-hidden="true" size={16} />
@@ -837,31 +862,8 @@ export function CreateSeasonForm() {
           </div>
         </div>
       </form>
-      <CreateSeasonConfirmationDialog
-        closeAriaLabel="Close clear draft confirmation"
-        confirmIcon={<RefreshCw aria-hidden="true" size={15} />}
-        confirmLabel="Clear draft"
-        headingId="clear-season-draft-form-dialog-heading"
-        isOpen={isClearDraftConfirmationOpen}
-        onCancel={() => setIsClearDraftConfirmationOpen(false)}
-        onConfirm={confirmClearDraftForm}
-        title="Clear draft form"
-      >
-        <p>Discard unsaved changes to this draft form?</p>
-        <p>This clears the form and keeps any saved drafts unchanged.</p>
-      </CreateSeasonConfirmationDialog>
-      <CreateSeasonConfirmationDialog
-        closeAriaLabel="Close delete draft confirmation"
-        confirmLabel={isDeletingDraft ? "Deleting" : "Delete"}
-        headingId="delete-season-draft-dialog-heading"
-        isOpen={pendingDeleteDraft !== null}
-        onCancel={() => setPendingDeleteDraft(null)}
-        onConfirm={() => void confirmDeleteDraft()}
-        title={pendingDeleteDraft ? `Delete ${pendingDeleteDraft.name}` : "Delete draft"}
-      >
-        <p>Are you sure you want to delete this season draft?</p>
-        <p>This removes the saved draft and keeps published seasons unchanged.</p>
-      </CreateSeasonConfirmationDialog>
+      {confirmElements}
+      {leaveWarning}
     </div>
   );
 }
@@ -1151,55 +1153,6 @@ function CreateSeasonSetFilterOption({
         {set.name} ({set.code.toUpperCase()})
       </span>
     </label>
-  );
-}
-
-function CreateSeasonConfirmationDialog({
-  children,
-  closeAriaLabel,
-  confirmIcon,
-  confirmLabel,
-  headingId,
-  isOpen,
-  onCancel,
-  onConfirm,
-  title
-}: {
-  children: ReactNode;
-  closeAriaLabel: string;
-  confirmIcon?: ReactNode;
-  confirmLabel: string;
-  headingId: string;
-  isOpen: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-  title: string;
-}) {
-  if (!isOpen) {
-    return null;
-  }
-
-  return (
-    <ConfirmationDialog
-      actions={
-        <>
-          <button className="button psl-vault-action-button" onClick={onCancel} type="button">
-            Cancel
-          </button>
-          <button className="button psl-vault-action-button" onClick={onConfirm} type="button">
-            {confirmIcon ?? <Trash2 aria-hidden="true" size={15} />}
-            <span>{confirmLabel}</span>
-          </button>
-        </>
-      }
-      closeAriaLabel={closeAriaLabel}
-      headingId={headingId}
-      isOpen={isOpen}
-      onClose={onCancel}
-      title={title}
-    >
-      {children}
-    </ConfirmationDialog>
   );
 }
 

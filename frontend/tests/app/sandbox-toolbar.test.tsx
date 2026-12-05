@@ -1,10 +1,11 @@
 /// <reference types="node" />
 
 import { StrictMode } from "react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
+import { confirmStep, findStepDialog } from "../confirmStep";
 import { readFileSync } from "node:fs";
 
 import type { SandboxStatus } from "../../src/api/sandbox";
@@ -185,6 +186,9 @@ describe("SandboxToolbar", () => {
     renderToolbar();
 
     await user.click(screen.getByRole("button", { name: buttonName }));
+    // Every clock change confirms first (#361).
+    expect(fetchMock).not.toHaveBeenCalled();
+    await confirmStep(user, "Set clock");
 
     await waitFor(() => {
       expect(reload).toHaveBeenCalledTimes(1);
@@ -206,6 +210,9 @@ describe("SandboxToolbar", () => {
     await user.clear(dateInput);
     await user.type(dateInput, "2026-06-13");
     await user.click(screen.getByRole("button", { name: "Go to date" }));
+    const dialog = await findStepDialog("Set clock");
+    expect(within(dialog).getByText("Set the sandbox date to 2026-06-13? The page reloads.")).toBeTruthy();
+    await confirmStep(user, "Set clock");
 
     await waitFor(() => {
       expect(reload).toHaveBeenCalledTimes(1);
@@ -228,6 +235,7 @@ describe("SandboxToolbar", () => {
     expect(within(toolbar).getByRole("button", { name: "Last regular-season day" })).toBeTruthy();
 
     await user.click(within(toolbar).getByRole("button", { name: "Start of week 3" }));
+    await confirmStep(user, "Set clock");
 
     await waitFor(() => {
       expect(reload).toHaveBeenCalledTimes(1);
@@ -268,6 +276,11 @@ describe("SandboxToolbar", () => {
     expect(completeGroup?.contains(includeMe)).toBe(true);
     expect(completeGroup && within(completeGroup).queryByRole("button", { name: "Start of week 3" })).toBeNull();
     await user.click(within(toolbar).getByRole("button", { name: "Complete this week" }));
+    const dialog = await findStepDialog("Complete week");
+    expect(within(dialog).getByText("Complete this week of Alpha Season? This can't be undone in the app.")).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+    await confirmStep(user, "Complete week");
+    expect(await screen.findByText("Week 2 completed.")).toBeTruthy();
 
     const summary = await within(toolbar).findByRole("region", { name: "Week summary" });
     expect(sentBody(fetchMock, "/api/v1/sandbox/seasons/season-1/complete-week")).toEqual({
@@ -296,6 +309,7 @@ describe("SandboxToolbar", () => {
     const toolbar = renderToolbar();
 
     await user.click(within(toolbar).getByRole("button", { name: "Complete this week" }));
+    await confirmStep(user, "Complete week");
     const summary = await within(toolbar).findByRole("region", { name: "Week summary" });
     // Another user is picked, so only the lock can disable Switch.
     await user.selectOptions(within(toolbar).getByLabelText("Switch user"), "user-2");
@@ -333,8 +347,10 @@ describe("SandboxToolbar", () => {
     const toolbar = renderToolbar();
 
     await user.click(within(toolbar).getByRole("button", { name: "Complete this week" }));
+    await confirmStep(user, "Complete week");
     const summary = await within(toolbar).findByRole("region", { name: "Week summary" });
     await user.click(within(toolbar).getByRole("button", { name: "+1 day" }));
+    await confirmStep(user, "Set clock");
 
     expect(isDisabled(summary, "Reload page")).toBe(true);
     expect(reload).not.toHaveBeenCalled();
@@ -354,6 +370,7 @@ describe("SandboxToolbar", () => {
     renderToolbar();
 
     await user.click(screen.getByRole("button", { name: "Complete this week" }));
+    await confirmStep(user, "Complete week");
     const summary = await screen.findByRole("region", { name: "Week summary" });
     await user.click(within(summary).getByRole("button", { name: "Reload page" }));
     expect(reload).not.toHaveBeenCalled();
@@ -374,6 +391,7 @@ describe("SandboxToolbar", () => {
 
     await user.click(screen.getByRole("checkbox", { name: "Include me" }));
     await user.click(screen.getByRole("button", { name: "Complete this week" }));
+    await confirmStep(user, "Complete week");
 
     await screen.findByRole("region", { name: "Week summary" });
     expect(sentBody(fetchMock, "/api/v1/sandbox/seasons/season-1/complete-week")).toEqual({
@@ -398,9 +416,10 @@ describe("SandboxToolbar", () => {
     renderToolbar();
 
     await user.click(screen.getByRole("button", { name: "Complete this week" }));
+    await confirmStep(user, "Complete week");
 
-    const toast = await screen.findByRole("status");
-    expect(toast.textContent).toContain("Generate and publish the playoff bracket, then jump to Playoffs start.");
+    const dialog = await findStepDialog("Complete week");
+    expect(await within(dialog).findByText("Generate and publish the playoff bracket, then jump to Playoffs start.")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Week summary" })).toBeNull();
     expect(reload).not.toHaveBeenCalled();
     expect((screen.getByRole("button", { name: "Complete this week" }) as HTMLButtonElement).disabled).toBe(false);
@@ -419,6 +438,7 @@ describe("SandboxToolbar", () => {
     const toolbar = renderToolbar();
 
     await user.click(within(toolbar).getByRole("button", { name: "+1 day" }));
+    await confirmStep(user, "Set clock");
 
     for (const name of ["+1 day", "+1 week", "Reset to real time", "Complete this week", "Start of week 3"]) {
       expect((within(toolbar).getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
@@ -447,6 +467,10 @@ describe("SandboxToolbar", () => {
 
     await user.selectOptions(picker, "user-2");
     await user.click(switchButton);
+    const dialog = await findStepDialog("Switch user");
+    expect(within(dialog).getByText("Switch to commish? The page reloads signed in as them.")).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+    await confirmStep(user, "Switch user");
 
     await waitFor(() => {
       expect(reload).toHaveBeenCalledTimes(1);
@@ -544,9 +568,9 @@ describe("sandbox toolbar in the app shell", () => {
   async function renderAndSignIn(user: UserEvent) {
     render(
       <StrictMode>
-        <MemoryRouter initialEntries={["/login"]}>
+        <MemoryDataRouter initialEntries={["/login"]}>
           <AppRoutes />
-        </MemoryRouter>
+        </MemoryDataRouter>
       </StrictMode>
     );
     const form = await screen.findByRole("form", { name: "Log in" });

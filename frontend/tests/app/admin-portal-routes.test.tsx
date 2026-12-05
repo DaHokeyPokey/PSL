@@ -1,4 +1,5 @@
-import { MemoryRouter } from "react-router-dom";
+import { MemoryDataRouter } from "../dataRouter";
+import { findStepDialog, fireConfirmStep } from "../confirmStep";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
@@ -215,9 +216,9 @@ function auditLogsResponse(): Response {
 
 function renderAt(path: string) {
   return render(
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryDataRouter initialEntries={[path]}>
       <AppRoutes />
-    </MemoryRouter>
+    </MemoryDataRouter>
   );
 }
 
@@ -330,6 +331,11 @@ describe("Admin portal routes", () => {
       target: { value: "new-player@example.test" }
     });
     fireEvent.click(screen.getByRole("button", { name: "Send signup invite" }));
+    // Sending the invite confirms first (#361).
+    const inviteDialog = await findStepDialog("Send invite");
+    expect(within(inviteDialog).getByText("Send a signup invite to new-player@example.test?")).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/v1/admin/account-invites", expect.anything());
+    await fireConfirmStep("Send invite");
 
     expect(await screen.findByText("Signup invite sent to new-player@example.test.")).toBeTruthy();
     await waitFor(() => {
@@ -397,6 +403,7 @@ describe("Admin portal routes", () => {
       expect.stringContaining("/admin/account-invites/"),
       expect.objectContaining({ method: "DELETE" })
     );
+    expect(within(dialog).getByRole("button", { name: "Delete invite" }).className).toContain("is-danger");
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete invite" }));
 
     expect(await screen.findByText("Signup invite deleted.")).toBeTruthy();
@@ -557,7 +564,7 @@ describe("Admin portal routes", () => {
     fireEvent.change(within(memberRow).getByLabelText("Role to assign"), { target: { value: "commissioner" } });
     fireEvent.click(within(memberRow).getByRole("button", { name: "Assign Role" }));
     expect(screen.getByRole("dialog", { name: "Assign member role" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Confirm assignment" }));
+    await fireConfirmStep("Assign role");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -711,6 +718,104 @@ describe("Admin portal routes", () => {
 
     expect(await screen.findByRole("status", { name: "Loading roles and permissions" })).toBeTruthy();
     expect(screen.queryByText("No roles returned.")).toBeNull();
+  });
+
+  it("confirms Create role, Grant, Remove permission and Delete role, and says what changed", async () => {
+    const scorekeeper = {
+      id: "role-9",
+      slug: "scorekeeper",
+      display_name: "Scorekeeper",
+      description: "Records results.",
+      is_protected: false,
+      is_system: false,
+      is_default: false,
+      is_admin_role: false,
+      deleted_at: null,
+      permissions: [] as string[]
+    };
+    let failCreate = true;
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(verifiedUserResponse(["role_management.read", "role_management.write"]));
+      }
+      if (url.endsWith("/admin/rbac/roles") && method === "POST") {
+        if (failCreate) {
+          failCreate = false;
+          return Promise.resolve(
+            jsonResponse({ error: { code: "role_exists", message: "That role already exists." } }, { status: 409 })
+          );
+        }
+        return Promise.resolve(jsonResponse({ role: scorekeeper }));
+      }
+      if (url.endsWith("/admin/rbac/roles/scorekeeper/permissions") && method === "POST") {
+        return Promise.resolve(jsonResponse({ role: { ...scorekeeper, permissions: ["role_management.read"] } }));
+      }
+      if (url.endsWith("/admin/rbac/roles/scorekeeper/permissions/role_management.read") && method === "DELETE") {
+        return Promise.resolve(jsonResponse({ role: scorekeeper }));
+      }
+      if (method === "DELETE") {
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (url.includes("/admin/rbac/roles")) {
+        return Promise.resolve(rolesResponse());
+      }
+      if (url.includes("/admin/rbac/permissions")) {
+        return Promise.resolve(permissionsResponse());
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const writes = () => fetchMock.mock.calls.filter(([, init]) => init?.method && init.method !== "GET").length;
+
+    renderAt("/admin/roles-permissions");
+
+    expect(await screen.findByText("role_management.read")).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText("scorekeeper"), { target: { value: "scorekeeper" } });
+    fireEvent.change(screen.getByPlaceholderText("Scorekeeper"), { target: { value: "Scorekeeper" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create role" }));
+    const createDialog = await findStepDialog(/^Create role$/);
+    expect(within(createDialog).getByText("Create the role Scorekeeper (scorekeeper)?")).toBeTruthy();
+    fireEvent.click(within(createDialog).getByRole("button", { name: "Cancel" }));
+    expect(writes()).toBe(0);
+    expect((screen.getByPlaceholderText("scorekeeper") as HTMLInputElement).value).toBe("scorekeeper");
+
+    fireEvent.click(screen.getByRole("button", { name: "Create role" }));
+    await fireConfirmStep(/^Create role$/);
+    expect(await within(await findStepDialog(/^Create role$/)).findByText("That role already exists.")).toBeTruthy();
+    expect(screen.queryByText("Role Scorekeeper created.")).toBeNull();
+    await fireConfirmStep(/^Create role$/);
+    expect(await screen.findByText("Role Scorekeeper created.")).toBeTruthy();
+
+    const grantButtons = await screen.findAllByRole("button", { name: "Grant" });
+    fireEvent.click(grantButtons[0]);
+    const grantDialog = await findStepDialog("Grant permission");
+    expect(
+      within(grantDialog).getByText(
+        "Grant role_management.read to Scorekeeper? Members with this role may immediately gain access tied to that permission."
+      )
+    ).toBeTruthy();
+    expect(writes()).toBe(2);
+    await fireConfirmStep("Grant permission");
+    expect(await screen.findByText("role_management.read granted to Scorekeeper.")).toBeTruthy();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    const removeDialog = await findStepDialog("Remove permission");
+    expect(within(removeDialog).getByRole("button", { name: "Remove permission" }).className).toContain("is-danger");
+    await fireConfirmStep("Remove permission");
+    expect(await screen.findByText("role_management.read removed from Scorekeeper.")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Scorekeeper" }));
+    const deleteDialog = await findStepDialog("Delete role");
+    expect(
+      within(deleteDialog).getByText(
+        "Delete the custom role Scorekeeper? This removes the role from future assignment and is recorded by the backend audit flow. This can't be undone in the app."
+      )
+    ).toBeTruthy();
+    expect(within(deleteDialog).getByRole("button", { name: "Delete role" }).className).toContain("is-danger");
+    await fireConfirmStep("Delete role");
+    expect(await screen.findByText("Role Scorekeeper deleted.")).toBeTruthy();
+    expect(writes()).toBe(5);
   });
 
   it("loads existing RBAC roles and permissions in the portal shell", async () => {

@@ -97,6 +97,64 @@ export function profileVaultDraftIsDirty(
   );
 }
 
+
+// "3 cards added, 2 removed." for the confirm steps and messages (#361); "" when nothing changed.
+export function countedCardChanges(changes: Array<[count: number, verb: string]>): string {
+  const parts = changes
+    .filter(([count]) => count > 0)
+    .map(([count, verb], index) => (index === 0 ? `${count} ${count === 1 ? "card" : "cards"} ${verb}` : `${count} ${verb}`));
+  return parts.length > 0 ? `${parts.join(", ")}.` : "";
+}
+
+export function profileVaultDraftChanges(
+  savedOwnedCards: VaultQuantityCard[],
+  draftOwnedCards: VaultQuantityCard[]
+): string {
+  const savedQuantities = new Map(savedOwnedCards.map((ownedCard) => [ownedCard.cardId, ownedCard.personalQuantity]));
+  let added = 0;
+  let removed = 0;
+  for (const ownedCard of draftOwnedCards) {
+    const change = ownedCard.personalQuantity - (savedQuantities.get(ownedCard.cardId) ?? 0);
+    savedQuantities.delete(ownedCard.cardId);
+    if (change > 0) {
+      added += change;
+    } else {
+      removed -= change;
+    }
+  }
+  for (const quantity of savedQuantities.values()) {
+    removed += quantity;
+  }
+  return countedCardChanges([
+    [added, "added"],
+    [removed, "removed"]
+  ]);
+}
+
+
+export function deckDraftChanges(savedCards: DeckCardState[], draftCards: DeckCardState[]): string {
+  const changes = new Map<string, number>();
+  for (const deckCard of draftCards) {
+    changes.set(deckCard.card.cardId, (changes.get(deckCard.card.cardId) ?? 0) + 1);
+  }
+  for (const deckCard of savedCards) {
+    changes.set(deckCard.card.cardId, (changes.get(deckCard.card.cardId) ?? 0) - 1);
+  }
+  let added = 0;
+  let removed = 0;
+  for (const change of changes.values()) {
+    if (change > 0) {
+      added += change;
+    } else {
+      removed -= change;
+    }
+  }
+  return countedCardChanges([
+    [added, "added"],
+    [removed, "removed"]
+  ]);
+}
+
 export function repeatSelectedCard<T>(card: T, quantity: number): T[] {
   return Array.from({ length: normalizeSelectedCardQuantity(quantity) }, () => card);
 }

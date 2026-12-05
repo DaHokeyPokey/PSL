@@ -33,6 +33,8 @@ import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionCont
 import { formatOptionalDate } from "../../app/formatTime";
 import { playerName } from "../../app/playerName";
 import { MagicSymbol } from "../../components/MagicSymbol";
+import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
+import { leaveWarningMessage, useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import {
   DashboardDeckSpotlightPanel,
   DashboardLeagueInsights,
@@ -110,14 +112,26 @@ export function ProfilePage() {
   const [selectedNotification, setSelectedNotification] = useState<SeasonNotification | null>(null);
   const [selectedInviteActionStatus, setSelectedInviteActionStatus] =
     useState<ResolvedInviteActionStatus | null>(null);
+  const { confirmAction, confirmElements, showSuccess } = useConfirmAction();
   const [isLoadingNotifications, setIsLoadingNotifications] = useState(false);
   const [notificationError, setNotificationError] = useState<string | null>(null);
   const [isSubmittingInviteAction, setIsSubmittingInviteAction] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
-  const [passwordChangeMessage, setPasswordChangeMessage] = useState<string | null>(null);
   const [passwordChangeError, setPasswordChangeError] = useState<string | null>(null);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
+  // Set while the timezone form holds a zone that isn't saved.
+  const [isTimezoneUnsaved, setIsTimezoneUnsaved] = useState(false);
+  // An unsaved profile summary edit, a typed password or an unsaved timezone warns before leaving (#361).
+  const isProfileSummaryDirty =
+    isEditingProfileSummary &&
+    profile !== null &&
+    (draftUsername.trim() !== profile.username || (draftTitleId || null) !== (profile.selectedTitle?.id ?? null));
+  const isPasswordTyped = currentPassword !== "" || newPassword !== "";
+  const leaveWarning = useUnsavedChangesWarning(
+    isProfileSummaryDirty || isPasswordTyped || isTimezoneUnsaved,
+    isProfileSummaryDirty ? "your profile summary" : isPasswordTyped ? "your password change" : "your timezone"
+  );
 
   useEffect(() => {
     if (session.status !== "authenticated") {
@@ -204,6 +218,26 @@ export function ProfilePage() {
     setError(null);
   }
 
+  // Leaving Site Settings drops the timezone form and its unsaved zone, so that asks first, like leaving the page (#361).
+  // The password fields and the profile summary are kept by the page, so they survive the switch.
+  function leaveSettings(next: () => void) {
+    if (!isTimezoneUnsaved) {
+      next();
+      return;
+    }
+    confirmAction({
+      cancelLabel: "Stay",
+      confirmLabel: "Leave without saving",
+      danger: true,
+      message: leaveWarningMessage("your timezone"),
+      run: () => {
+        next();
+        return null;
+      },
+      title: "Leave without saving?"
+    });
+  }
+
   async function openNotifications() {
     setActiveView("notifications");
     setNotificationError(null);
@@ -227,7 +261,6 @@ export function ProfilePage() {
   function showSettings() {
     setActiveView("settings");
     setPasswordChangeError(null);
-    setPasswordChangeMessage(null);
   }
 
   async function selectNotification(notification: SeasonNotification) {
@@ -244,6 +277,8 @@ export function ProfilePage() {
           readAt: readNotification.readAt,
           status: readNotification.status
         });
+        // Opening it is the confirmation, so it says so (#361).
+        showSuccess("Notification marked as read.");
       } catch (caught) {
         setNotificationError(safeProfileError(caught, "We could not mark this notification read."));
         return;
@@ -255,49 +290,70 @@ export function ProfilePage() {
     }
   }
 
-  async function handlePasswordChange(event: FormEvent<HTMLFormElement>) {
+  function handlePasswordChange(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setPasswordChangeError(null);
-    setPasswordChangeMessage(null);
 
     if (!currentPassword || !newPassword) {
       setPasswordChangeError("Enter your current password and a new password.");
       return;
     }
 
-    setIsChangingPassword(true);
-    try {
-      const message = await changePassword({ currentPassword, newPassword });
-      setPasswordChangeMessage(message);
-      setCurrentPassword("");
-      setNewPassword("");
-    } catch (caught) {
-      setPasswordChangeError(safeProfileError(caught, "We could not change your password."));
-    } finally {
-      setIsChangingPassword(false);
-    }
+    // The server's answer shows as a toast, not inline text (#361).
+    confirmAction({
+      confirmLabel: "Change password",
+      message: "Change your password? You'll use the new password the next time you sign in.",
+      run: async () => {
+        setIsChangingPassword(true);
+        try {
+          const message = await changePassword({ currentPassword, newPassword });
+          setCurrentPassword("");
+          setNewPassword("");
+          return message;
+        } catch (caught) {
+          throw new Error(safeProfileError(caught, "We could not change your password."));
+        } finally {
+          setIsChangingPassword(false);
+        }
+      },
+      title: "Change password"
+    });
   }
 
-  async function handleInviteAction(action: InviteAction) {
+  function handleInviteAction(action: InviteAction) {
     const inviteId = selectedNotification?.resourceId;
     if (!inviteId) {
       setNotificationError("This invite notification is missing its invite reference.");
       return;
     }
 
-    setIsSubmittingInviteAction(true);
     setNotificationError(null);
+    const label = action === "accept" ? "Accept invite" : "Decline invite";
+    // The answer confirms first and shows as a toast, not inline text (#361).
+    confirmAction({
+      confirmLabel: label,
+      danger: action === "decline",
+      message: `${action === "accept" ? "Accept" : "Decline"} the invite to ${notificationSubject(selectedNotification)}?`,
+      run: () => answerInvite(inviteId, action),
+      title: label
+    });
+  }
+
+  async function answerInvite(inviteId: string, action: InviteAction) {
+    setIsSubmittingInviteAction(true);
     try {
       const invite =
         action === "accept"
           ? await acceptSeasonInviteById(inviteId)
           : await declineSeasonInviteById(inviteId);
-      setSelectedInviteActionStatus(resolveInviteActionStatus(invite.status));
+      const status = resolveInviteActionStatus(invite.status);
+      setSelectedInviteActionStatus(status);
       if (action === "accept") {
         refreshMenuProfile();
       }
+      return status ? inviteActionMessage(status) : "Invite updated.";
     } catch (caught) {
-      setNotificationError(
+      throw new Error(
         safeProfileError(
           caught,
           action === "accept" ? "We could not accept this invite." : "We could not decline this invite."
@@ -310,7 +366,7 @@ export function ProfilePage() {
 
   function handleProfileSummaryEditClick() {
     if (isEditingProfileSummary) {
-      void saveProfileSummary();
+      saveProfileSummary();
       return;
     }
 
@@ -319,10 +375,10 @@ export function ProfilePage() {
 
   function submitProfileSummary(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void saveProfileSummary();
+    saveProfileSummary();
   }
 
-  async function saveProfileSummary() {
+  function saveProfileSummary() {
     if (!profile) {
       return;
     }
@@ -349,23 +405,33 @@ export function ProfilePage() {
       return;
     }
 
-    setIsSavingProfileSummary(true);
     setError(null);
-    try {
-      const updatedProfile = await updateProfile(payload);
-      if (!isSaveStillCurrent()) {
-        return;
-      }
-      setProfile(updatedProfile);
-      setDraftUsername(updatedProfile.username);
-      setDraftTitleId(updatedProfile.selectedTitle?.id ?? "");
-      setIsEditingProfileSummary(false);
-      syncSessionUser(updatedProfile);
-    } catch (caught) {
-      setError(safeProfileError(caught, "We could not save your profile."));
-    } finally {
-      setIsSavingProfileSummary(false);
-    }
+    const titleName = profile.availableTitles.find((title) => title.id === nextSelectedTitleId)?.name;
+    confirmAction({
+      confirmLabel: "Save profile summary",
+      message: `Save your profile summary? Username ${normalizedUsername}, ${titleName ? `title ${titleName}` : "no title"}.`,
+      run: async () => {
+        setIsSavingProfileSummary(true);
+        try {
+          const updatedProfile = await updateProfile(payload);
+          if (!isSaveStillCurrent()) {
+            return null;
+          }
+          setProfile(updatedProfile);
+          setDraftUsername(updatedProfile.username);
+          setDraftTitleId(updatedProfile.selectedTitle?.id ?? "");
+          setIsEditingProfileSummary(false);
+          syncSessionUser(updatedProfile);
+          return undefined;
+        } catch (caught) {
+          throw new Error(safeProfileError(caught, "We could not save your profile."));
+        } finally {
+          setIsSavingProfileSummary(false);
+        }
+      },
+      success: "Profile summary saved.",
+      title: "Save profile summary"
+    });
   }
 
   function handleProfilePictureFileSelect(event: ChangeEvent<HTMLInputElement>) {
@@ -393,52 +459,69 @@ export function ProfilePage() {
     setProfilePictureFileName(file?.name ?? "");
   }
 
-  async function handleUploadProfilePicture() {
-    if (!profilePictureFile) {
+  function handleUploadProfilePicture() {
+    const file = profilePictureFile;
+    if (!file) {
       return;
     }
 
-    setIsUploadingProfilePicture(true);
     setError(null);
-    try {
-      const updatedProfile = await uploadProfileAvatar(profilePictureFile);
-      if (!isSaveStillCurrent()) {
-        return;
-      }
-      setProfile(updatedProfile);
-      setProfilePictureFile(null);
-      setProfilePictureFileName("");
-      setIsProfilePictureDialogOpen(false);
-      syncSessionUser(updatedProfile);
-    } catch (caught) {
-      setError(safeProfileError(caught, "We could not update your profile picture."));
-    } finally {
-      setIsUploadingProfilePicture(false);
-    }
+    confirmAction({
+      confirmLabel: "Upload picture",
+      message: `Upload ${file.name} as your profile picture?`,
+      run: async () => {
+        setIsUploadingProfilePicture(true);
+        try {
+          const updatedProfile = await uploadProfileAvatar(file);
+          return applyProfilePicture(updatedProfile);
+        } catch (caught) {
+          throw new Error(safeProfileError(caught, "We could not update your profile picture."));
+        } finally {
+          setIsUploadingProfilePicture(false);
+        }
+      },
+      success: "Profile picture saved.",
+      title: "Upload profile picture"
+    });
   }
 
-  async function handleRemoveProfilePicture() {
+  function handleRemoveProfilePicture() {
     if (!profile?.avatarUrl) {
       return;
     }
 
-    setIsRemovingProfilePicture(true);
     setError(null);
-    try {
-      const updatedProfile = await removeProfileAvatar();
-      if (!isSaveStillCurrent()) {
-        return;
-      }
-      setProfile(updatedProfile);
-      setProfilePictureFile(null);
-      setProfilePictureFileName("");
-      setIsProfilePictureDialogOpen(false);
-      syncSessionUser(updatedProfile);
-    } catch (caught) {
-      setError(safeProfileError(caught, "We could not remove your profile picture."));
-    } finally {
-      setIsRemovingProfilePicture(false);
+    confirmAction({
+      confirmLabel: "Remove picture",
+      danger: true,
+      message: `Remove your profile picture? ${CANNOT_UNDO}`,
+      run: async () => {
+        setIsRemovingProfilePicture(true);
+        try {
+          const updatedProfile = await removeProfileAvatar();
+          return applyProfilePicture(updatedProfile);
+        } catch (caught) {
+          throw new Error(safeProfileError(caught, "We could not remove your profile picture."));
+        } finally {
+          setIsRemovingProfilePicture(false);
+        }
+      },
+      success: "Profile picture removed.",
+      title: "Remove profile picture"
+    });
+  }
+
+  // Null closes the confirm step silently when a newer profile load has replaced this one.
+  function applyProfilePicture(updatedProfile: ProfileDetail): null | undefined {
+    if (!isSaveStillCurrent()) {
+      return null;
     }
+    setProfile(updatedProfile);
+    setProfilePictureFile(null);
+    setProfilePictureFileName("");
+    setIsProfilePictureDialogOpen(false);
+    syncSessionUser(updatedProfile);
+    return undefined;
   }
 
   if (profile === null && !error) {
@@ -551,7 +634,7 @@ export function ProfilePage() {
                       ? "psl-profile-sidebar-item is-active"
                       : "psl-profile-sidebar-item"
                   }
-                  onClick={() => void openNotifications()}
+                  onClick={() => leaveSettings(() => void openNotifications())}
                   type="button"
                 >
                   Notifications
@@ -581,7 +664,7 @@ export function ProfilePage() {
               isSubmittingInviteAction={isSubmittingInviteAction}
               notifications={notifications}
               onBack={showDashboard}
-              onInviteAction={(action) => void handleInviteAction(action)}
+              onInviteAction={handleInviteAction}
               onSelectNotification={(notification) => void selectNotification(notification)}
               selectedNotification={selectedNotification}
               selectedInviteActionStatus={selectedInviteActionStatus}
@@ -591,14 +674,14 @@ export function ProfilePage() {
               currentPassword={currentPassword}
               error={passwordChangeError}
               isSubmitting={isChangingPassword}
-              message={passwordChangeMessage}
               newPassword={newPassword}
-              onBack={showDashboard}
+              onBack={() => leaveSettings(showDashboard)}
               onCurrentPasswordChange={setCurrentPassword}
               onNewPasswordChange={setNewPassword}
-              onSubmit={(event) => void handlePasswordChange(event)}
+              onSubmit={handlePasswordChange}
             >
               <TimezoneSettingsForm
+                onUnsavedChange={setIsTimezoneUnsaved}
                 onSaved={(updatedProfile) => {
                   if (!isSaveStillCurrent()) {
                     return;
@@ -709,7 +792,7 @@ export function ProfilePage() {
               <button
                 className="button theme-toggle"
                 disabled={!profilePictureFile || isUploadingProfilePicture || isRemovingProfilePicture}
-                onClick={() => void handleUploadProfilePicture()}
+                onClick={handleUploadProfilePicture}
                 type="button"
               >
                 {isUploadingProfilePicture ? "Uploading profile picture" : "Upload profile picture"}
@@ -720,7 +803,7 @@ export function ProfilePage() {
                 <button
                   className="button logout-button"
                   disabled={isUploadingProfilePicture || isRemovingProfilePicture}
-                  onClick={() => void handleRemoveProfilePicture()}
+                  onClick={handleRemoveProfilePicture}
                   type="button"
                 >
                   {isRemovingProfilePicture ? "Removing profile picture" : "Remove profile picture"}
@@ -730,6 +813,8 @@ export function ProfilePage() {
           </section>
         </div>
       ) : null}
+      {confirmElements}
+      {leaveWarning}
     </section>
   );
 }
@@ -759,7 +844,6 @@ function AccountSettingsPanel({
   currentPassword,
   error,
   isSubmitting,
-  message,
   newPassword,
   onBack,
   onCurrentPasswordChange,
@@ -770,7 +854,6 @@ function AccountSettingsPanel({
   currentPassword: string;
   error: string | null;
   isSubmitting: boolean;
-  message: string | null;
   newPassword: string;
   onBack: () => void;
   onCurrentPasswordChange: (value: string) => void;
@@ -824,7 +907,6 @@ function AccountSettingsPanel({
           </p>
         </div>
         {error ? <p className="help is-danger">{error}</p> : null}
-        {message ? <p className="help is-success">{message}</p> : null}
         <button className="button is-primary" disabled={isSubmitting} type="submit">
           {isSubmitting ? "Changing password" : "Change password"}
         </button>
@@ -836,9 +918,11 @@ function AccountSettingsPanel({
 
 function TimezoneSettingsForm({
   onSaved,
+  onUnsavedChange,
   timezone
 }: {
   onSaved: (updatedProfile: ProfileDetail) => void;
+  onUnsavedChange: (isUnsaved: boolean) => void;
   timezone: string | null;
 }) {
   // "" is the browser's own zone, saved as null.
@@ -851,33 +935,47 @@ function TimezoneSettingsForm({
     setDraftTimezone(savedTimezone);
   }
   const [isSaving, setIsSaving] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { confirmAction, confirmElements } = useConfirmAction();
   const browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const savedOption = TIME_ZONE_OPTIONS.find((option) => option.value === savedTimezone);
   // The server accepts any IANA name, so a zone saved in another browser may be missing from this list.
   const isSavedOptionMissing = savedTimezone !== "" && !savedOption;
   const isUnsaved = draftTimezone !== savedTimezone;
+  useEffect(() => {
+    onUnsavedChange(isUnsaved);
+    // A closed form holds nothing unsaved.
+    return () => onUnsavedChange(false);
+  }, [isUnsaved, onUnsavedChange]);
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  // Saving confirms first; an error stays in the confirm step (#361).
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError(null);
-    setMessage(null);
-    setIsSaving(true);
-    try {
-      const updatedProfile = await updateProfile({ timezone: draftTimezone || null });
-      setDraftTimezone(updatedProfile.timezone ?? "");
-      onSaved(updatedProfile);
-      setMessage("Timezone saved.");
-    } catch (caught) {
-      setError(safeProfileError(caught, "We could not save your timezone."));
-    } finally {
-      setIsSaving(false);
-    }
+    const draftLabel = draftTimezone
+      ? (TIME_ZONE_OPTIONS.find((option) => option.value === draftTimezone)?.label ?? draftTimezone)
+      : `your browser's time zone (${browserTimezone})`;
+    confirmAction({
+      confirmLabel: "Save timezone",
+      message: `Save your timezone as ${draftLabel}?`,
+      run: async () => {
+        setIsSaving(true);
+        try {
+          const updatedProfile = await updateProfile({ timezone: draftTimezone || null });
+          setDraftTimezone(updatedProfile.timezone ?? "");
+          onSaved(updatedProfile);
+        } catch (caught) {
+          throw new Error(safeProfileError(caught, "We could not save your timezone."));
+        } finally {
+          setIsSaving(false);
+        }
+      },
+      success: "Timezone saved.",
+      title: "Save timezone"
+    });
   }
 
   return (
-    <form className="box psl-auth-form" onSubmit={(event) => void handleSubmit(event)}>
+    <form className="box psl-auth-form" onSubmit={handleSubmit}>
+      {confirmElements}
       <div className="field">
         <label className="label" htmlFor="profile-timezone">
           Timezone
@@ -888,10 +986,7 @@ function TimezoneSettingsForm({
               aria-describedby="profile-timezone-saved"
               disabled={isSaving}
               id="profile-timezone"
-              onChange={(event) => {
-                setDraftTimezone(event.target.value);
-                setMessage(null);
-              }}
+              onChange={(event) => setDraftTimezone(event.target.value)}
               value={draftTimezone}
             >
               <option value="">Use my browser's time zone ({browserTimezone})</option>
@@ -911,8 +1006,6 @@ function TimezoneSettingsForm({
         </p>
         {isUnsaved ? <p className="help is-warning">Not saved yet</p> : null}
       </div>
-      {error ? <p className="help is-danger">{error}</p> : null}
-      {message ? <p className="help is-success">{message}</p> : null}
       <button className="button is-primary" disabled={isSaving || !isUnsaved} type="submit">
         {isSaving ? "Saving timezone" : "Save timezone"}
       </button>
@@ -996,11 +1089,7 @@ function ProfileNotificationsPanel({
               <NotificationActionLink notification={selectedNotification} />
               {isSeasonInviteNotification(selectedNotification) &&
               !selectedNotification.inviteClosed ? (
-                selectedInviteActionStatus ? (
-                  <p className="psl-profile-notifications-success" role="status">
-                    {inviteActionMessage(selectedInviteActionStatus)}
-                  </p>
-                ) : (
+                selectedInviteActionStatus ? null : (
                   <div className="psl-profile-notification-actions">
                     <button
                       className="button psl-vault-action-button"

@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 
 import { searchCards, type CardSearchItem, type CardSearchOrder, type CardSearchResponse } from "../../api/cards";
 import type { CardFinish } from "../../api/vault";
+import type { ConfirmActionRequest } from "../../components/useConfirmAction";
 import {
   filterSetsForQuery,
   groupSetFilterItems,
@@ -43,10 +44,13 @@ const PICKS_PAGE_SIZE = 100;
 
 // A compact Vault of the season's own sets: browse, multiselect and set a quantity per card.
 export function WeeklyAddVault({
+  confirmAction,
   draftItems,
   onDraftItemsChange,
   seasonSets
 }: {
+  // Removing a pick confirms first; the owner renders the step outside the Weekly Add dialog (#361).
+  confirmAction: (request: ConfirmActionRequest) => void;
   draftItems: WeeklyAddDraft;
   onDraftItemsChange: Dispatch<SetStateAction<WeeklyAddDraft>>;
   // Null until the season loads; empty when it has no sets or could not load.
@@ -153,21 +157,36 @@ export function WeeklyAddVault({
     }
   }
 
-  function removeCard(cardId: string) {
-    onDraftItemsChange((current) =>
-      Object.fromEntries(Object.entries(current).filter(([, item]) => item.card.id !== cardId))
+  function confirmRemovePick(name: string, remove: () => void) {
+    confirmAction({
+      confirmLabel: "Remove pick",
+      danger: true,
+      message: `Remove ${name} from this Weekly Add?`,
+      run: remove,
+      success: "Pick removed from Weekly Add. Save Weekly Add to keep this.",
+      title: "Remove pick"
+    });
+  }
+
+  function removeCard(card: CardSearchItem) {
+    confirmRemovePick(card.name, () =>
+      onDraftItemsChange((current) =>
+        Object.fromEntries(Object.entries(current).filter(([, item]) => item.card.id !== card.id))
+      )
     );
   }
 
   // Remove deletes the row holding the focused button, so focus the next row's Remove, else the previous row's.
   // A page left empty falls back to page 1 or the empty text, so focus the card toggle instead.
-  function removePick(key: string, row: number) {
-    const pageEmpties = pagePicks.length === 1;
-    flushSync(() =>
-      onDraftItemsChange((current) => Object.fromEntries(Object.entries(current).filter(([pickKey]) => pickKey !== key)))
-    );
-    const buttons = pageEmpties ? [] : Array.from(picksBodyRef.current?.querySelectorAll("button") ?? []);
-    (buttons[row] ?? buttons[row - 1] ?? cardsToggleRef.current)?.focus();
+  function removePick(key: string, row: number, item: WeeklyAddDraftItem) {
+    confirmRemovePick(pickLabel(item), () => {
+      const pageEmpties = pagePicks.length === 1;
+      flushSync(() =>
+        onDraftItemsChange((current) => Object.fromEntries(Object.entries(current).filter(([pickKey]) => pickKey !== key)))
+      );
+      const buttons = pageEmpties ? [] : Array.from(picksBodyRef.current?.querySelectorAll("button") ?? []);
+      (buttons[row] ?? buttons[row - 1] ?? cardsToggleRef.current)?.focus();
+    });
   }
 
   // A pick keeps its place and copies in its new finish, joining a pick already in that finish; the count stays.
@@ -304,10 +323,10 @@ export function WeeklyAddVault({
                 isSelected={isSelected(card.id)}
                 key={card.id}
                 onDecreaseQuantity={() => decreaseCard(card)}
-                onDelete={() => removeCard(card.id)}
+                onDelete={() => removeCard(card)}
                 onIncreaseQuantity={() => increaseCard(card)}
-                onSelect={() => (isSelected(card.id) ? removeCard(card.id) : selectCard(card))}
-                onSelectionChange={(checked) => (checked ? selectCard(card) : removeCard(card.id))}
+                onSelect={() => (isSelected(card.id) ? removeCard(card) : selectCard(card))}
+                onSelectionChange={(checked) => (checked ? selectCard(card) : removeCard(card))}
                 selectedQuantity={cardQuantity(card.id)}
                 selectionMode={true}
               />
@@ -366,7 +385,7 @@ export function WeeklyAddVault({
                       <button
                         aria-label={`Remove ${pickLabel(item)} from Weekly Add`}
                         className="button is-small psl-vault-toolbar-button"
-                        onClick={() => removePick(key, row)}
+                        onClick={() => removePick(key, row, item)}
                         type="button"
                       >
                         Remove

@@ -1,6 +1,7 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { confirmStep, findStepDialog } from "../confirmStep";
 
 import { PAGE_ID } from "../../src/app/viewerWindows";
 import {
@@ -366,6 +367,7 @@ describe("Active deck workspace", () => {
     const actions = within(deckPanel).getByRole("group", { name: "Deck actions" });
     expect(within(actions).queryByRole("button", { name: "Export to Profile" })).toBeNull();
     await user.click(within(actions).getByRole("button", { name: "Discard Deck" }));
+    await confirmStep(user, "Discard Deck");
 
     expect(within(deckStatus(deckPanel)).getByText("0 / 60 cards")).toBeTruthy();
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
@@ -522,6 +524,7 @@ describe("Active deck workspace", () => {
       expect(saveVault).toHaveProperty("disabled", false);
     });
     await user.click(saveVault);
+    await confirmStep(user, "Save Vault");
     // The save alone sends the deck's draft to be checked again.
     await waitFor(() => {
       expect(checksAfterSave).toBe(1);
@@ -607,6 +610,7 @@ describe("Active deck workspace", () => {
     fireEvent.mouseDown(handle, { clientX: 10, clientY: 10 });
     fireEvent.mouseUp(searchPanel, { clientX: 80, clientY: 80 });
     fireEvent.dragEnd(handle, drag);
+    await confirmStep(user, "Remove card");
     await waitFor(() => {
       expect(within(deckStatus(deckPanel)).getByText("3 / 60 cards")).toBeTruthy();
     });
@@ -614,7 +618,7 @@ describe("Active deck workspace", () => {
     await user.click(within(deckListRow(deckPanel, "Counterspell")).getByRole("checkbox", { name: "Select Counterspell" }));
     await user.click(within(deckPanel).getByRole("button", { name: "Delete selected deck cards" }));
     await user.click(
-      within(screen.getByRole("dialog", { name: "Delete selected deck cards" })).getByRole("button", { name: "Delete" })
+      within(screen.getByRole("dialog", { name: "Delete selected deck cards" })).getByRole("button", { name: "Delete card" })
     );
     await waitFor(() => {
       expect(within(deckList(deckPanel)).queryByRole("button", { name: "View details for Counterspell" })).toBeNull();
@@ -622,6 +626,9 @@ describe("Active deck workspace", () => {
     expect(within(deckListRow(deckPanel, "Lightning Bolt")).getByText("1")).toBeTruthy();
 
     await user.click(within(deckListRow(deckPanel, "Serra Angel")).getByRole("button", { name: "Delete Serra Angel" }));
+    expect(within(await findStepDialog("Delete card")).getByText("Remove Serra Angel from Burn?")).toBeTruthy();
+    await confirmStep(user, "Delete card");
+    expect(await screen.findByText("1 card removed from Burn. Save Deck to keep this.")).toBeTruthy();
 
     expect(deckListGroupNames(deckPanel)).toEqual(["Instants"]);
     expect(within(deckStatus(deckPanel)).getByText("1 / 60 cards")).toBeTruthy();
@@ -685,6 +692,7 @@ describe("Active deck workspace", () => {
 
     const actions = within(deckPanel).getByRole("group", { name: "Deck actions" });
     await user.click(within(actions).getByRole("button", { name: "Discard Deck" }));
+    await confirmStep(user, "Discard Deck");
     expect(within(deckPanel).queryByText("Deck composition")).toBeNull();
   }, 15000);
 
@@ -756,6 +764,7 @@ describe("Active deck workspace", () => {
 
     await addSearchCardToDeck(user, searchPanel, deckPanel, COUNTERSPELL_CARD);
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+    await confirmStep(user, "Save Deck");
     await waitFor(() => expect(save.answer).toBeDefined());
     await act(async () =>
       save.answer?.(jsonResponse(profileDeckDetailEnvelope({ cards: [...savedCards, savedCounterspell] })))
@@ -1557,6 +1566,7 @@ describe("Season Pool ownership", () => {
         fireEvent.mouseDown(boltTile, { clientX: 10, clientY: 10 });
         fireEvent.mouseUp(document.body, { clientX: 80, clientY: 80 });
       }
+      await confirmStep(user, "Remove card");
 
       const keptBolt = within(vaultPanel).getByRole("article", { name: "Lightning Bolt" });
       expect(within(keptBolt).getByLabelText("2 cards in Lightning Bolt stack")).toBeTruthy();
@@ -1609,6 +1619,7 @@ describe("Edits made while a save runs", () => {
       await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" });
       await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD);
       await user.click(within(vaultPanel).getByRole("button", { name: "Save Vault" }));
+      await confirmStep(user, "Save Vault");
       await waitFor(() => expect(save.answer).toBeDefined());
 
       if (addedDuringSave) {
@@ -1625,6 +1636,7 @@ describe("Edits made while a save runs", () => {
       if (addedDuringSave) {
         // The next save is made against the version the server acknowledged and still carries the kept card.
         await user.click(saveButton);
+        await confirmStep(user, "Save Vault");
         await waitFor(() =>
           expect(globalThis.fetch).toHaveBeenCalledWith(
             "/api/v1/profile/me/vault",
@@ -1655,6 +1667,7 @@ describe("Edits made while a save runs", () => {
       const deckPanel = await createDeckFromHome(user, "Burn");
       await addSearchCardToDeck(user, searchPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD);
       await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+      await confirmStep(user, "Save Deck");
       await waitFor(() => expect(save.answer).toBeDefined());
 
       if (addedDuringSave) {
@@ -1688,6 +1701,7 @@ describe("Edits made while a save runs", () => {
     await addPooledBolt();
     expect(await within(deckStatus(deckPanel)).findByText("4 / 40 cards")).toBeTruthy();
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+    await confirmStep(user, "Save Deck");
     await waitFor(() => expect(save.answer).toBeDefined());
     await addPooledBolt();
     expect(await within(deckStatus(deckPanel)).findByText("5 / 40 cards")).toBeTruthy();
@@ -1699,6 +1713,7 @@ describe("Edits made while a save runs", () => {
 
     // Discard goes back to the deck the server acknowledged, not to the one from before the save.
     await user.click(within(deckPanel).getByRole("button", { name: "Discard Deck" }));
+    await confirmStep(user, "Discard Deck");
     expect(within(deckStatus(deckPanel)).getByText("4 / 40 cards")).toBeTruthy();
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
   });
@@ -1719,6 +1734,7 @@ describe("Edits made while a save runs", () => {
     expect(await within(deckStatus(deckPanel)).findByText("2 / 60 cards")).toBeTruthy();
     expect(within(deckStatus(deckPanel)).getByText("Unsaved changes")).toBeTruthy();
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+    await confirmStep(user, "Save Deck");
     await waitFor(() => expect(save.answer).toBeDefined());
     return { deckPanel, save, searchPanel, user };
   }
@@ -1747,6 +1763,7 @@ describe("Edits made while a save runs", () => {
 
     // The saved Serra Angel and Lightning Bolt survive Discard; only the card added during the save goes.
     await user.click(within(deckPanel).getByRole("button", { name: "Discard Deck" }));
+    await confirmStep(user, "Discard Deck");
     expect(within(deckStatus(deckPanel)).getByText("2 / 60 cards")).toBeTruthy();
     expect(within(deckPanel).queryByRole("article", { name: "Counterspell" })).toBeNull();
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
@@ -1756,6 +1773,7 @@ describe("Edits made while a save runs", () => {
     const { deckPanel, save, user } = await saveDeckAfterTileDrop();
     await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
     await user.click(within(deckListRow(deckPanel, "Serra Angel")).getByRole("button", { name: "Delete Serra Angel" }));
+    await confirmStep(user, "Delete card");
     // Any load landing now would bring back the Serra Angel the server still holds.
     const reopenedPanel = await openDeckFromHome(user, "Deck 1");
     await waitFor(() => expect(within(reopenedPanel).queryByText("Loading deck.")).toBeNull());
@@ -1767,8 +1785,16 @@ describe("Edits made while a save runs", () => {
     expect(within(reopenedPanel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
     expect(within(deckStatus(reopenedPanel)).getByText("Unsaved changes")).toBeTruthy();
 
-    // The Serra Angel the save stored comes back on Discard.
+    // The Serra Angel the save stored comes back on Discard, after the confirm step (#361).
     await user.click(within(reopenedPanel).getByRole("button", { name: "Discard Deck" }));
+    const discardDialog = await findStepDialog("Discard Deck");
+    expect(within(discardDialog).getByText("Discard your unsaved changes to Deck 1?")).toBeTruthy();
+    expect(within(discardDialog).getByRole("button", { name: "Discard Deck" }).className).toContain("is-danger");
+    await user.click(within(discardDialog).getByRole("button", { name: "Cancel" }));
+    expect(within(deckStatus(reopenedPanel)).getByText("Unsaved changes")).toBeTruthy();
+    await user.click(within(reopenedPanel).getByRole("button", { name: "Discard Deck" }));
+    await confirmStep(user, "Discard Deck");
+    expect(await screen.findByText("Deck changes discarded.")).toBeTruthy();
     expect(within(deckStatus(reopenedPanel)).getByText("2 / 60 cards")).toBeTruthy();
     expect(within(deckStatus(reopenedPanel)).queryByText("Unsaved changes")).toBeNull();
   });
@@ -1795,6 +1821,7 @@ describe("Drops on a deck before it loads", () => {
     const deckPanel = await openDeckFromHome(user, "Deck 1");
     expect(await within(deckStatus(deckPanel)).findByText("2 / 60 cards")).toBeTruthy();
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+    await confirmStep(user, "Save Deck");
 
     await waitFor(() => expect(sentDeckCards(SAVE_PATH)).toEqual([SENT_SAVED_SERRA, SENT_DROPPED_BOLT]));
     expect(within(deckPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
@@ -1833,6 +1860,7 @@ describe("Drops on a deck before it loads", () => {
     // The drop waited for the load already out instead of sending another.
     expect(deckLoads()).toBe(1);
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+    await confirmStep(user, "Save Deck");
     await waitFor(() => expect(sentDeckCards(SAVE_PATH)).toEqual([SENT_SAVED_SERRA, SENT_DROPPED_BOLT]));
   });
 
@@ -1880,6 +1908,7 @@ describe("Drops on a deck before it loads", () => {
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
     expect(await within(deckStatus(deckPanel)).findByText("4 / 40 cards")).toBeTruthy();
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+    await confirmStep(user, "Save Deck");
 
     const savedBolt = (copy: number) => ({ card_printing_id: SEASON_BOLT_SUMMARY.id, selected_card_id: `selected-bolt-${copy}` });
     await waitFor(() =>

@@ -30,7 +30,7 @@ export interface DeckLibraryPanelProps {
   decks: VaultDeck[];
   dropSourceCardsIntoDeck: (event: DragEvent<HTMLElement>, deckId: string) => void;
   enterDeckDropTarget: (event: DragEvent<HTMLElement>, deckId: string) => void;
-  handleCopyDeck: (deckToCopy: VaultDeck) => Promise<void>;
+  handleCopyDeck: (deckToCopy: VaultDeck) => void;
   headerActions: ReactNode;
   isCopyingDeck: boolean;
   isDeletingDeck: boolean;

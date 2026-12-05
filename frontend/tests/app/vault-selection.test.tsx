@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { confirmStep, findStepDialog } from "../confirmStep";
 
 import {
   normalizedAppStyles,
@@ -223,6 +224,20 @@ describe("Vault selection and quantities", () => {
     fireEvent.mouseUp(searchPanel, { clientX: 80, clientY: 80 });
     fireEvent.dragEnd(vaultLightningTile, vaultDrag);
 
+    // The drop asks first; on Cancel the card stays where it was (#361).
+    const removeDialog = await findStepDialog("Remove card");
+    expect(within(removeDialog).getByText("Remove 1 card from your Vault?")).toBeTruthy();
+    expect(within(removeDialog).getByRole("button", { name: "Remove card" }).className).toContain("is-danger");
+    await user.click(within(removeDialog).getByRole("button", { name: "Cancel" }));
+    expect(within(getNamedCardTile(vaultPanel, BASE_LIGHTNING_BOLT_CARD)).getByLabelText("3 cards in Lightning Bolt stack")).toBeTruthy();
+
+    fireEvent.dragStart(vaultLightningTile, vaultDrag);
+    fireEvent.mouseDown(vaultLightningTile, { clientX: 10, clientY: 10 });
+    fireEvent.mouseUp(searchPanel, { clientX: 80, clientY: 80 });
+    fireEvent.dragEnd(vaultLightningTile, vaultDrag);
+    await confirmStep(user, "Remove card");
+    expect(await screen.findByText("1 card removed. Save Vault to keep this.")).toBeTruthy();
+
     await waitFor(() => {
       vaultLightningTile = getNamedCardTile(vaultPanel, BASE_LIGHTNING_BOLT_CARD);
       expect(within(vaultLightningTile).getByLabelText("2 cards in Lightning Bolt stack").textContent).toBe("x2");
@@ -254,6 +269,18 @@ describe("Vault selection and quantities", () => {
     fireEvent.mouseDown(deckLightningTile, { clientX: 10, clientY: 10 });
     fireEvent.mouseUp(vaultPanel, { clientX: 80, clientY: 80 });
     fireEvent.dragEnd(deckLightningTile, deckDrag);
+
+    const removeDialog = await findStepDialog("Remove card");
+    expect(within(removeDialog).getByText("Remove 1 card from Drag Out Deck?")).toBeTruthy();
+    await user.click(within(removeDialog).getByRole("button", { name: "Cancel" }));
+    expect(within(getNamedCardTile(deckPanel, BASE_LIGHTNING_BOLT_CARD)).getByLabelText("3 cards in Lightning Bolt stack")).toBeTruthy();
+
+    fireEvent.dragStart(deckLightningTile, deckDrag);
+    fireEvent.mouseDown(deckLightningTile, { clientX: 10, clientY: 10 });
+    fireEvent.mouseUp(vaultPanel, { clientX: 80, clientY: 80 });
+    fireEvent.dragEnd(deckLightningTile, deckDrag);
+    await confirmStep(user, "Remove card");
+    expect(await screen.findByText("1 card removed from Drag Out Deck. Save Deck to keep this.")).toBeTruthy();
 
     await waitFor(() => {
       deckLightningTile = getNamedCardTile(deckPanel, BASE_LIGHTNING_BOLT_CARD);

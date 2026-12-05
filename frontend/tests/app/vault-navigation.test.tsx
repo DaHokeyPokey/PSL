@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useNavigate } from "react-router-dom";
+import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
+import { MemoryDataRouter } from "../dataRouter";
+import { AppRoutes } from "../../src/routes/AppRoutes";
 import { ToastNotification } from "../../src/components/ToastNotification";
 
 import {
@@ -21,6 +25,7 @@ import {
   addSearchCardToVault,
   addSearchCardToDeck,
   createDeckFromHome,
+  openDeckFromHome,
 
 } from "./vault-test-support";
 
@@ -365,6 +370,12 @@ describe("Vault navigation and home", () => {
     expect(within(deckOneCard as HTMLElement).getByRole("button", { name: "Delete Deck 1" })).toBeTruthy();
 
     await user.click(within(deckOneCard as HTMLElement).getByRole("button", { name: "Copy Deck 1" }));
+    const copyDialog = await findStepDialog("Copy Deck");
+    expect(within(copyDialog).getByText("Copy Deck 1 into a new deck?")).toBeTruthy();
+    await user.click(within(copyDialog).getByRole("button", { name: "Cancel" }));
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/copy"))).toBe(false);
+    await user.click(within(deckOneCard as HTMLElement).getByRole("button", { name: "Copy Deck 1" }));
+    await confirmStep(user, "Copy Deck");
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/profile/me/decks/deck-1/copy",
@@ -378,14 +389,20 @@ describe("Vault navigation and home", () => {
     expect(deckOneCardAfterCopy).toBeTruthy();
     await user.click(within(deckOneCardAfterCopy as HTMLElement).getByRole("button", { name: "Delete Deck 1" }));
     const deleteDeckDialog = screen.getByRole("dialog", { name: "Delete Deck 1" });
-    expect(within(deleteDeckDialog).getByText("Are you sure you want to delete this deck?")).toBeTruthy();
+    expect(
+      within(deleteDeckDialog).getByText(
+        "Delete Deck 1? This removes the full deck and its current draft cards. This can't be undone in the app."
+      )
+    ).toBeTruthy();
+    expect(within(deleteDeckDialog).getByRole("button", { name: "Delete deck" }).className).toContain("is-danger");
     await user.click(within(deleteDeckDialog).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog", { name: "Delete Deck 1" })).toBeNull();
     expect(screen.getByText("Deck 1", { selector: ".psl-deck-box-card-name" })).toBeTruthy();
 
     await user.click(within(deckOneCardAfterCopy as HTMLElement).getByRole("button", { name: "Delete Deck 1" }));
     const confirmedDeleteDeckDialog = screen.getByRole("dialog", { name: "Delete Deck 1" });
-    await user.click(within(confirmedDeleteDeckDialog).getByRole("button", { name: "Delete" }));
+    await user.click(within(confirmedDeleteDeckDialog).getByRole("button", { name: "Delete deck" }));
+    expect(await screen.findByText("Deck deleted.")).toBeTruthy();
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/profile/me/decks/deck-1",
@@ -416,6 +433,7 @@ describe("Vault navigation and home", () => {
 
     await user.type(screen.getByLabelText("Deck name"), "Forty Deck");
     await user.click(screen.getByRole("button", { name: "Save" }));
+    await confirmStep(user, "Create deck");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -426,6 +444,75 @@ describe("Vault navigation and home", () => {
         })
       );
     });
+  });
+
+  it("confirms a new deck over its name and size, keeps them on Cancel, and warns before leaving them unsaved", async () => {
+    const fetchMock = vaultRouteFetch();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const leaveWarns = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    // The browser's Back button, from the Vault to the Profile page before it.
+    let goBack = () => undefined as void;
+    function BackButton() {
+      const navigate = useNavigate();
+      goBack = () => void navigate(-1);
+      return null;
+    }
+    render(
+      <MemoryDataRouter initialEntries={["/profile", "/vault"]}>
+        <BackButton />
+        <AppRoutes />
+      </MemoryDataRouter>
+    );
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await openPaneModule(user, "right", "Decks");
+    await user.click(screen.getByRole("button", { name: "Create deck" }));
+    expect(leaveWarns()).toBe(false);
+    await user.type(screen.getByLabelText("Deck name"), "Sixty Deck");
+    await user.selectOptions(screen.getByLabelText("Deck size"), "60");
+
+    // A typed new deck warns on Back, over its still-open form; Stay keeps the name and size (#361).
+    expect(leaveWarns()).toBe(true);
+    act(() => goBack());
+    const leaveDialog = await findLeaveDialog();
+    expect(within(leaveDialog).getByText("You have unsaved changes to the new deck. Leave without saving?")).toBeTruthy();
+    await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
+    expect((screen.getByLabelText("Deck name") as HTMLInputElement).value).toBe("Sixty Deck");
+    expect((screen.getByLabelText("Deck size") as HTMLSelectElement).value).toBe("60");
+
+    // The confirm step opens over the name and size, and its Cancel keeps them (#361).
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const createStep = await findStepDialog("Create deck");
+    expect(within(createStep).getByText("Create deck Sixty Deck?")).toBeTruthy();
+    await user.click(within(createStep).getByRole("button", { name: "Cancel" }));
+    expect((screen.getByLabelText("Deck name") as HTMLInputElement).value).toBe("Sixty Deck");
+    expect((screen.getByLabelText("Deck size") as HTMLSelectElement).value).toBe("60");
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+
+    // Back again, then Leave without saving, goes back to the Profile page.
+    act(() => goBack());
+    await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Leave without saving" }));
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Workspace panes" })).toBeNull());
+    expect(screen.queryByLabelText("Deck name")).toBeNull();
+    expect(leaveWarns()).toBe(false);
+  });
+
+  it("drops a typed new deck with the form's own Cancel, and leaving no longer asks", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await openPaneModule(user, "right", "Decks");
+    await user.click(screen.getByRole("button", { name: "Create deck" }));
+    await user.type(screen.getByLabelText("Deck name"), "Sixty Deck");
+    await user.click(within(screen.getByRole("dialog", { name: "Create Deck" })).getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("link", { name: "Go to Profile" }));
+    expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Workspace panes" })).toBeNull());
   });
 
   it("renders Vault result tiles and creates decks from the deck home", async () => {
@@ -510,9 +597,60 @@ describe("Vault navigation and home", () => {
     await user.type(screen.getByLabelText("Deck name"), "League Practice");
     await user.selectOptions(screen.getByLabelText("Deck size"), "40");
     await user.click(saveButton);
+    await confirmStep(user, "Create deck");
     const createdDeckPanel = screen.getByRole("region", { name: "League Practice" });
     expect(createdDeckPanel.textContent).toContain("League Practice");
     expect(createdDeckPanel.textContent).toContain("0 cards");
     expect(screen.getByText("Empty deck")).toBeTruthy();
   }, 20000);
+});
+
+describe("Leaving the Vault with unsaved changes (#361)", () => {
+  it("asks before a navbar link drops an unsaved Vault: Stay keeps the edits, Leave without saving goes", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const vaultPanel = await openSourceFromHome(user, "Vault", "right");
+    await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD);
+
+    const beforeUnload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(beforeUnload);
+    expect(beforeUnload.defaultPrevented).toBe(true);
+
+    await user.click(screen.getByRole("link", { name: "Go to Profile" }));
+    const leaveDialog = await findLeaveDialog();
+    expect(within(leaveDialog).getByText("You have unsaved changes to your Vault. Leave without saving?")).toBeTruthy();
+    await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
+    expect(screen.getByRole("button", { name: "Save Vault" })).toHaveProperty("disabled", false);
+
+    await user.click(screen.getByRole("link", { name: "Go to Profile" }));
+    await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Leave without saving" }));
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Workspace panes" })).toBeNull());
+  });
+
+  it("asks for a deck with unsaved changes that is not the open deck, and not after it is discarded", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const deckPanel = await createDeckFromHome(user, "Deck 1");
+    await addSearchCardToDeck(user, searchPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD);
+    await user.click(screen.getByRole("button", { name: "Deck home" }));
+
+    await user.click(screen.getByRole("link", { name: "Go to Profile" }));
+    const leaveDialog = await findLeaveDialog();
+    expect(within(leaveDialog).getByText("You have unsaved changes to Deck 1. Leave without saving?")).toBeTruthy();
+    await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
+
+    await openDeckFromHome(user, "Deck 1");
+    await user.click(screen.getByRole("button", { name: "Discard Deck" }));
+    await confirmStep(user, "Discard Deck");
+    expect(await screen.findByText("Deck changes discarded.")).toBeTruthy();
+    await user.click(screen.getByRole("link", { name: "Go to Profile" }));
+    expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Workspace panes" })).toBeNull());
+  });
 });

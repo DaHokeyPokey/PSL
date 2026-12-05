@@ -1,7 +1,8 @@
-import { MemoryRouter } from "react-router-dom";
+import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, expect, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { confirmStep } from "../confirmStep";
 import { readFileSync } from "node:fs";
 
 import { AppRoutes } from "../../src/routes/AppRoutes";
@@ -796,17 +797,17 @@ export function rarityRank(rarity: string): number {
 
 export function renderVaultRoute() {
   return render(
-    <MemoryRouter initialEntries={["/vault"]}>
+    <MemoryDataRouter initialEntries={["/vault"]}>
       <AppRoutes />
-    </MemoryRouter>
+    </MemoryDataRouter>
   );
 }
 
 export function renderSeasonVaultRoute(seasonId = "season-1") {
   return render(
-    <MemoryRouter initialEntries={[`/seasons/${seasonId}/season-vault-deck-builder`]}>
+    <MemoryDataRouter initialEntries={[`/seasons/${seasonId}/season-vault-deck-builder`]}>
       <AppRoutes />
-    </MemoryRouter>
+    </MemoryDataRouter>
   );
 }
 
@@ -1043,6 +1044,7 @@ export async function createDeckFromHome(
   await user.type(screen.getByLabelText("Deck name"), deckName);
   await user.selectOptions(screen.getByLabelText("Deck size"), deckSize);
   await user.click(screen.getByRole("button", { name: "Save" }));
+  await confirmStep(user, "Create deck");
   return screen.getByRole("region", { name: deckName });
 }
 
