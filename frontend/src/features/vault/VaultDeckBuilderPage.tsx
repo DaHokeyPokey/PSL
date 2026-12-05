@@ -828,6 +828,11 @@ function useVaultWorkspace({
     vaultFilters.filtersAreActive() || Object.values(submittedVaultFilters).some((value) => value.length > 0);
   const deckFiltersAreActive = deckFilters.filtersAreActive();
   const vaultIsDirty = !isSeasonWorkspace && profileVaultDraftIsDirty(savedOwnedCards, ownedCards);
+  // Read when a Vault reload answers, which may be after the player changed the Vault.
+  const vaultIsDirtyRef = useRef(false);
+  useEffect(() => {
+    vaultIsDirtyRef.current = vaultIsDirty;
+  });
   const deckIsDirty = activeDeck ? !deckCardsMatch(activeDeck.cards, activeDeck.savedCards) : false;
 
   useEffect(() => {
@@ -929,12 +934,14 @@ function useVaultWorkspace({
     }
 
     let isCurrent = true;
+    // A reload for another window's change (#475) leaves edits made while it was out; their save meets the 409.
+    const keepsEdits = () => vaultReloadKey > 0 && vaultIsDirtyRef.current;
 
     async function loadSavedVault() {
       setIsLoadingProfileVault(true);
       try {
         const vault = await loadProfileVault();
-        if (!isCurrent) {
+        if (!isCurrent || keepsEdits()) {
           return;
         }
 
@@ -945,7 +952,7 @@ function useVaultWorkspace({
         setIsWorkspaceVaultLoaded(true);
         setProfileVaultError(null);
       } catch (caught) {
-        if (!isCurrent) {
+        if (!isCurrent || keepsEdits()) {
           return;
         }
 

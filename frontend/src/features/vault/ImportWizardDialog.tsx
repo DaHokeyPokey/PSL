@@ -13,7 +13,13 @@ import {
   type ImportPreview
 } from "../../api/imports";
 import type { ProfileVaultDetail } from "../../api/profile";
-import { announce, useAnnouncements, ViewerWindowFrame, WindowBlockedNote } from "../../app/viewerWindows";
+import {
+  ANNOUNCEMENT_LOST_NOTE,
+  announce,
+  useAnnouncements,
+  ViewerWindowFrame,
+  WindowBlockedNote
+} from "../../app/viewerWindows";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ImportPreviewReview } from "./ImportPreviewReview";
 import {
@@ -689,6 +695,8 @@ export function ImportWindow() {
   const openerId = searchParams.get("opener");
   // No answer means no opener with unsaved changes: it was closed, or the window was opened on its own.
   const [vaultIsDirty, setVaultIsDirty] = useState(false);
+  // The import saved, but the other pages could not be told about it.
+  const [wasAnnouncementLost, setWasAnnouncementLost] = useState(false);
 
   useAnnouncements((message) => {
     if (message.type === "vault-draft" && message.pageId === openerId) {
@@ -711,12 +719,13 @@ export function ImportWindow() {
 
   return (
     <ViewerWindowFrame title="Import cards">
+      {wasAnnouncementLost ? <p className="notification is-warning is-light">{ANNOUNCEMENT_LOST_NOTE}</p> : null}
       <ImportWizardDialog
         inWindow
         onClose={() => window.close()}
-        onDeckImported={(deck) => announce({ deck, type: "profile-deck-imported" })}
+        onDeckImported={(deck) => setWasAnnouncementLost(!announce({ deck, type: "profile-deck-imported" }))}
         onOpenDeck={openDeck}
-        onVaultImported={() => announce({ type: "vault-changed" })}
+        onVaultImported={() => setWasAnnouncementLost(!announce({ type: "vault-changed" }))}
         vaultIsDirty={vaultIsDirty}
       />
     </ViewerWindowFrame>

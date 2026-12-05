@@ -22,6 +22,7 @@ import {
   announce,
   openViewerWindow,
   PAGE_ID,
+  useAnnouncements,
   ViewerWindowFrame,
   WindowBlockedNote,
   type ViewerWindowOutcome
@@ -81,6 +82,7 @@ export function VaultCardInspector({
   const keywordTags = faceDetails.keywords;
   const hasUsage = usage !== undefined;
   const usageSeasonId = usage?.seasonId;
+  const usageReloadKey = usage?.reloadKey;
 
   // Same focus contract as ConfirmationDialog: focus moves in on open and back to the opener on close.
   useEffect(() => {
@@ -117,7 +119,7 @@ export function VaultCardInspector({
     return () => {
       isCurrent = false;
     };
-  }, [card.name, hasUsage, usageSeasonId]);
+  }, [card.name, hasUsage, usageReloadKey, usageSeasonId]);
 
   function toggleFace() {
     setShownFaceIndex((current) => (current > 0 ? 0 : 1));
@@ -333,6 +335,20 @@ export function CardWindow() {
   const [ownedCards, setOwnedCards] = useState<OwnedVaultCard[] | null>(null);
   const [ownedCardsError, setOwnedCardsError] = useState<string | null>(null);
   const [isChangingFinish, setIsChangingFinish] = useState(false);
+  // Bumped when another page or window changed what the usage counts: the copies and decks load again.
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useAnnouncements((message) => {
+    const isChanged = seasonId
+      ? message.type === "season-pool-changed" && message.seasonId === seasonId
+      : // The Vault: imports, and Weekly Add saves, which change its season holds; imported decks may hold the card.
+        message.type === "vault-changed" ||
+        message.type === "season-pool-changed" ||
+        message.type === "profile-deck-imported";
+    if (hasUsage && isChanged) {
+      setReloadKey((key) => key + 1);
+    }
+  });
 
   useEffect(() => {
     let isCurrent = true;
@@ -383,7 +399,7 @@ export function CardWindow() {
     return () => {
       isCurrent = false;
     };
-  }, [currentUserId, hasUsage, seasonId]);
+  }, [currentUserId, hasUsage, reloadKey, seasonId]);
 
   const poolEntry = poolEntryId
     ? ownedCards?.find((owned) => owned.ownershipId === poolEntryId)?.poolEntry
@@ -433,6 +449,7 @@ export function CardWindow() {
                   ownedCardsError,
                   seasonId,
                   onOpenDeck: openerId ? openDeck : undefined,
+                  reloadKey,
                   finishChange: poolEntry
                     ? {
                         entry: poolEntry,
@@ -469,6 +486,8 @@ export interface VaultCardInspectorUsage {
   onOpenDeck?: (deckId: string) => void;
   // Set for a stored Season Pool row: Change finish moves its copies to another finish (#334).
   finishChange?: ChangeFinishFormProps;
+  // Bumped when another page or window changed the player's decks, so the card's decks load again (#475).
+  reloadKey?: number;
 }
 
 interface ChangeFinishFormProps {

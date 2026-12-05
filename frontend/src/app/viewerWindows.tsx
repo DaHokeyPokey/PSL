@@ -58,18 +58,27 @@ export type PslAnnouncement =
 
 const CHANNEL_NAME = "psl";
 
-// Tells every other open PSL page and window, never this one, that something changed.
-export function announce(message: PslAnnouncement) {
+// Shown after a save whose announcement could not go out: the save stands, only other windows miss it.
+export const ANNOUNCEMENT_LOST_NOTE = "Other open PSL windows may not show this change until you reload them.";
+
+// Tells every other open PSL page and window, never this one, that something changed. Never throws: false means
+// the message could not go out (no BroadcastChannel and storage refused it, full or denied).
+export function announce(message: PslAnnouncement): boolean {
   const sent = { ...message, from: PAGE_ID };
-  if (typeof BroadcastChannel === "function") {
-    const channel = new BroadcastChannel(CHANNEL_NAME);
-    channel.postMessage(sent);
-    channel.close();
-    return;
+  try {
+    if (typeof BroadcastChannel === "function") {
+      const channel = new BroadcastChannel(CHANNEL_NAME);
+      channel.postMessage(sent);
+      channel.close();
+      return true;
+    }
+    // Without BroadcastChannel, setting the key fires the storage event in the other pages; removing it stores nothing.
+    localStorage.setItem(CHANNEL_NAME, JSON.stringify(sent));
+    localStorage.removeItem(CHANNEL_NAME);
+    return true;
+  } catch {
+    return false;
   }
-  // Without BroadcastChannel, setting the key fires the storage event in the other pages; removing it stores nothing.
-  localStorage.setItem(CHANNEL_NAME, JSON.stringify(sent));
-  localStorage.removeItem(CHANNEL_NAME);
 }
 
 // Calls onAnnouncement with what other PSL pages and windows announce.

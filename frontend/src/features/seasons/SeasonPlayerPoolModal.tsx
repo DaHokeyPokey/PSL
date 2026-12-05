@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from
 import { useParams } from "react-router-dom";
 
 import { loadCompleteCardPool } from "../../api/vault";
-import { ViewerWindowFrame, WindowBlockedNote } from "../../app/viewerWindows";
+import { useAnnouncements, ViewerWindowFrame, WindowBlockedNote } from "../../app/viewerWindows";
 import { LibraryViewToggle, type LibraryView } from "../vault/LibraryPrimitives";
 import {
   cardMatchesVaultFilters,
@@ -60,6 +60,8 @@ export function SeasonPlayerPoolModal({
   const [view, setView] = useState<LibraryView>("grid");
   const [inspectedCard, setInspectedCard] = useState<OwnedVaultCard | null>(null);
   const [isCardWindowBlocked, setIsCardWindowBlocked] = useState(false);
+  // Bumped when a save in another page or window changed this season's pool, which then loads again (#475).
+  const [reloadKey, setReloadKey] = useState(0);
   const dialogRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -85,6 +87,13 @@ export function SeasonPlayerPoolModal({
     return () => document.removeEventListener("keydown", closeOnEscape);
   }, [inWindow, onClose]);
 
+  // Announcements name no owner, so any pool of the season loads again.
+  useAnnouncements((message) => {
+    if (message.type === "season-pool-changed" && message.seasonId === seasonId) {
+      setReloadKey((key) => key + 1);
+    }
+  });
+
   useEffect(() => {
     let isCurrent = true;
     loadCompleteCardPool(seasonId, ownerUserId).then(
@@ -102,7 +111,7 @@ export function SeasonPlayerPoolModal({
     return () => {
       isCurrent = false;
     };
-  }, [ownerUserId, seasonId]);
+  }, [ownerUserId, reloadKey, seasonId]);
 
   const poolCards = cards ?? [];
   // The included basic land copies are not part of the pool's count (#333).

@@ -114,6 +114,17 @@ const BOLT: CardPoolCard = {
   typeLine: "Instant"
 };
 
+const NO_RECORD = {
+  gameLosses: 0,
+  gameWinRate: null,
+  gameWins: 0,
+  lastPlayedAt: null,
+  matchLosses: 0,
+  matchWinRate: null,
+  matchWins: 0,
+  matchesPlayed: 0
+};
+
 // Lightning Bolt as card search lists it, which the card window loads by id.
 const BOLT_ITEM: CardSearchItem = {
   ...BOLT,
@@ -292,6 +303,18 @@ describe("announcements", () => {
     expect(received).toHaveBeenCalledWith(expect.objectContaining({ type: "vault-changed" }));
     setItem.mockRestore();
   });
+
+  it("say whether they went out, and never throw when storage refuses them", () => {
+    expect(announce({ type: "vault-changed" })).toBe(true);
+
+    vi.stubGlobal("BroadcastChannel", undefined);
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+    });
+    onTestFinished(() => setItem.mockRestore());
+
+    expect(announce({ type: "vault-changed" })).toBe(false);
+  });
 });
 
 describe("viewer window routes", () => {
@@ -454,6 +477,81 @@ describe("viewer window routes", () => {
     expect(close).toHaveBeenCalled();
   });
 
+  it("load a Season Pool card's copies and decks again when this season's pool changes elsewhere, not another's", async () => {
+    const entry: CardPoolEntry = {
+      card: BOLT,
+      finish: "nonfoil",
+      id: "entry-1",
+      includedBasicLand: false,
+      ownerUserId: "user-1",
+      quantity: 3,
+      seasonId: "season-1",
+      updatedAt: "2026-06-07T20:30:00Z"
+    };
+    vi.mocked(loadCard).mockResolvedValue(BOLT_ITEM);
+    vi.mocked(loadCompleteCardPool).mockResolvedValue([entry]);
+    vi.mocked(loadSeasonCardUsage).mockResolvedValue({
+      decks: [{ copyCount: 3, deckId: "season-deck-1", name: "Red Deck" }],
+      record: { ...NO_RECORD }
+    });
+    const otherPage = listenAsAnotherPage();
+
+    renderAt("/window/cards/printing-bolt?opener=opener-page&season=season-1");
+    const card = await screen.findByRole("region", { name: "Lightning Bolt details" });
+    expect(await within(card).findByText("You own 3")).toBeTruthy();
+    expect(await within(card).findByRole("button", { name: "Open Red Deck, 3 copies" })).toBeTruthy();
+
+    // A Weekly Add save elsewhere took a copy out of the pool and out of Red Deck.
+    vi.mocked(loadCompleteCardPool).mockResolvedValue([{ ...entry, quantity: 2 }]);
+    vi.mocked(loadSeasonCardUsage).mockResolvedValue({
+      decks: [{ copyCount: 2, deckId: "season-deck-1", name: "Red Deck" }],
+      record: { ...NO_RECORD }
+    });
+    otherPage.channel.postMessage({ deckIds: [], from: "other-page", seasonId: "season-2", type: "season-pool-changed" });
+    otherPage.channel.postMessage({ deckIds: ["season-deck-1"], from: "other-page", seasonId: "season-1", type: "season-pool-changed" });
+
+    expect(await within(card).findByText("You own 2")).toBeTruthy();
+    expect(await within(card).findByRole("button", { name: "Open Red Deck, 2 copies" })).toBeTruthy();
+    expect(loadCompleteCardPool).toHaveBeenCalledTimes(2);
+    expect(loadSeasonCardUsage).toHaveBeenCalledTimes(2);
+  });
+
+  it("load a Vault card's copies again when the Vault changes elsewhere, through the storage event too", async () => {
+    vi.stubGlobal("BroadcastChannel", undefined);
+    const vaultWith = (totalQuantity: number) => ({
+      items: [
+        {
+          card: BOLT,
+          id: "vault-entry-1",
+          ownerUserId: "user-1",
+          personalQuantity: totalQuantity,
+          seasonFloorQuantity: 0,
+          seasonHolds: [],
+          totalQuantity,
+          updatedAt: "2026-06-07T20:30:00Z"
+        }
+      ],
+      owner: { displayName: "Planeswalker", id: "user-1", username: "planeswalker" },
+      version: "vault-v1"
+    });
+    vi.mocked(loadCard).mockResolvedValue(BOLT_ITEM);
+    vi.mocked(loadProfileVault).mockResolvedValue(vaultWith(2));
+    vi.mocked(loadProfileDeckCardUsage).mockResolvedValue([]);
+
+    renderAt("/window/cards/printing-bolt?opener=opener-page&vault=profile");
+    const card = await screen.findByRole("region", { name: "Lightning Bolt details" });
+    expect(await within(card).findByText("You own 2")).toBeTruthy();
+
+    // An Import window added two more.
+    vi.mocked(loadProfileVault).mockResolvedValue(vaultWith(4));
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: "psl", newValue: JSON.stringify({ from: "import-window", type: "vault-changed" }) })
+    );
+
+    expect(await within(card).findByText("You own 4")).toBeTruthy();
+    expect(loadProfileDeckCardUsage).toHaveBeenCalledTimes(2);
+  });
+
   it("say so when the card cannot load", async () => {
     vi.mocked(loadCard).mockRejectedValue(new Error("Card not found."));
 
@@ -506,6 +604,31 @@ describe("viewer window routes", () => {
     const card = await screen.findByRole("dialog", { name: "Lightning Bolt details" });
     expect(within(card).queryByRole("group", { name: "Card use" })).toBeNull();
     expect(within(card).queryByText(/You own/)).toBeNull();
+  });
+
+  it("load the card pool again when this season's pool changes elsewhere, not another season's", async () => {
+    const poolEntry = (quantity: number) => ({
+      card: BOLT,
+      finish: "nonfoil" as const,
+      id: "entry-1",
+      includedBasicLand: false,
+      ownerUserId: "user-2",
+      quantity,
+      seasonId: "season-1",
+      updatedAt: "2026-06-07T20:30:00Z"
+    });
+    vi.mocked(loadCompleteCardPool).mockResolvedValue([poolEntry(3)]);
+    const otherPage = listenAsAnotherPage();
+
+    renderAt("/window/seasons/season-1/pools/user-2");
+    expect(await screen.findByText("3 cards")).toBeTruthy();
+
+    vi.mocked(loadCompleteCardPool).mockResolvedValue([poolEntry(4)]);
+    otherPage.channel.postMessage({ deckIds: [], from: "other-page", seasonId: "season-2", type: "season-pool-changed" });
+    otherPage.channel.postMessage({ deckIds: [], from: "other-page", seasonId: "season-1", type: "season-pool-changed" });
+
+    expect(await screen.findByText("4 cards")).toBeTruthy();
+    expect(loadCompleteCardPool).toHaveBeenCalledTimes(2);
   });
 
   it("show a match's played deck alone, titled with the player and the deck", async () => {

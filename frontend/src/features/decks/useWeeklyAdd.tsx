@@ -12,7 +12,13 @@ import {
 } from "../../api/vault";
 import { formatDate, formatMatchTime } from "../../app/formatTime";
 import { todayDateString } from "../../app/sandboxClock";
-import { announce, openViewerWindow, useAnnouncements, WindowBlockedNote } from "../../app/viewerWindows";
+import {
+  ANNOUNCEMENT_LOST_NOTE,
+  announce,
+  openViewerWindow,
+  useAnnouncements,
+  WindowBlockedNote
+} from "../../app/viewerWindows";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { safeSeasonError } from "../seasons/seasonErrors";
@@ -155,17 +161,38 @@ export function useWeeklyAdd(
   }, [seasonId, currentWeekNumber, submissionReloadKey]);
 
   // A save in another page or window (the Weekly Add's own, #475) changed this season's pool, decks and allowance.
-  // The open in-page dialog keeps its picks; it was not the one that saved.
+  // An open dialog or window loads the allowance again without starting over, so the player's picks stay.
   useAnnouncements((message) => {
-    if (inWindow || message.type !== "season-pool-changed" || message.seasonId !== seasonId) {
+    if (message.type !== "season-pool-changed" || message.seasonId !== seasonId) {
       return;
     }
     setChangedDeckIds(message.deckIds);
     setPoolReloadKey((key) => key + 1);
-    if (!isWeeklyAddDialogOpen) {
+    if (isWeeklyAddOpen) {
+      refreshOpenSubmission(seasonId);
+    } else {
       setSubmissionReloadKey((key) => key + 1);
     }
   });
+
+  // The saved picks and allowance as the server has them now; picks the player changed and has not saved stay.
+  function refreshOpenSubmission(refreshSeasonId: string) {
+    const period = weeklyPeriodRef.current;
+    void loadWeeklySubmission({ seasonId: refreshSeasonId, weekNumber: currentWeekNumber }).then(
+      (submission) => {
+        if (weeklyPeriodRef.current !== period) {
+          return;
+        }
+        setWeeklySubmission(submission);
+        setOpenWeeks(submission.allowance.openWeeks);
+        if (!picksDifferRef.current) {
+          setWeeklyDraftItems(draftItemsFromSubmission(submission));
+        }
+      },
+      // The open picks keep the allowance they show; their save is checked against the server's.
+      () => undefined
+    );
+  }
 
   const allowance = weeklySubmission?.allowance ?? null;
   const hasSavedPicks = (weeklySubmission?.items.length ?? 0) > 0;
@@ -203,13 +230,17 @@ export function useWeeklyAdd(
   // Saved picks keep the picker so they can still be changed.
   const showWeeklyAddPicker = canAddCards || hasSavedPicks;
 
-  // The window's picks differ from the saved ones.
+  // The picks differ from the saved ones.
   const savedPicks = weeklySubmission ? draftItemsFromSubmission(weeklySubmission) : {};
-  const hasUnsavedPicks =
-    inWindow !== undefined &&
-    Object.keys({ ...savedPicks, ...weeklyDraftItems }).some(
-      (key) => (weeklyDraftItems[key]?.quantity ?? 0) !== (savedPicks[key]?.quantity ?? 0)
-    );
+  const picksDiffer = Object.keys({ ...savedPicks, ...weeklyDraftItems }).some(
+    (key) => (weeklyDraftItems[key]?.quantity ?? 0) !== (savedPicks[key]?.quantity ?? 0)
+  );
+  const hasUnsavedPicks = inWindow !== undefined && picksDiffer;
+  // Read when a reload lands, so it never replaces picks the player changed while it was out.
+  const picksDifferRef = useRef(false);
+  useEffect(() => {
+    picksDifferRef.current = picksDiffer;
+  });
 
   // Closing or reloading the window with unsaved picks asks first (#475).
   useEffect(() => {
@@ -284,14 +315,11 @@ export function useWeeklyAdd(
         setChangedDeckIds(deckIds);
         setPoolReloadKey((key) => key + 1);
         // Every other open PSL page and window reloads the pool, these decks and the allowance (#475).
-        announce({ deckIds, seasonId, type: "season-pool-changed" });
+        const isAnnounced = announce({ deckIds, seasonId, type: "season-pool-changed" });
         const { allowanceCards, submittedCards, weekNumber } = submission.allowance;
         const saved = `Weekly Add saved: ${submittedCards} of ${allowanceCards} cards for ${weeklyAddWeekLabel(weekNumber)}`;
-        setWeeklyAddNotice(
-          submission.deckChanges.length === 0
-            ? saved
-            : [`${saved}.`, ...submission.deckChanges.map(deckChangeSentence)].join(" ")
-        );
+        const notes = [...submission.deckChanges.map(deckChangeSentence), ...(isAnnounced ? [] : [ANNOUNCEMENT_LOST_NOTE])];
+        setWeeklyAddNotice(notes.length === 0 ? saved : [`${saved}.`, ...notes].join(" "));
       })
       .catch((error: unknown) => {
         if (isStillThisPeriod()) {

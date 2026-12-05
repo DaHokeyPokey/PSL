@@ -40,10 +40,17 @@ function countLoads(page: Page, pattern: RegExp): () => number {
   return () => count;
 }
 
-// Viewers open in their own browser windows (#475).
-test.describe("viewer windows", () => {
-  test("member opens a card from the Vault in its own card window", async ({ page }) => {
-    await loginAs(page, users.member);
+// Viewers open in their own browser windows (#475). One test with one login: sign-ins are rate-limited per account
+// across the whole suite, so each extra login here risks the member's later sign-ins.
+test("member opens viewers in their own windows", async ({ context, page }) => {
+  await context.route("**/api/v1/seasons/*/card-pool/weekly-submission**", serveOpenWeek);
+  await loginAs(page, users.member);
+  const seasonHref =
+    (await page.getByRole("link", { name: new RegExp(`Continue ${activeSeasonName}`, "i") }).getAttribute("href")) ??
+    "";
+  expect(seasonHref).toMatch(/^\/seasons\/[0-9a-f-]+$/i);
+
+  await test.step("opens a card from the Vault in its own card window", async () => {
     await page.goto("/vault");
     const leftPane = page.getByRole("region", { name: "Left pane", exact: true });
     await leftPane.getByRole("button", { name: "Open left Card Search", exact: true }).click();
@@ -63,18 +70,10 @@ test.describe("viewer windows", () => {
     await expect(cardWindow.getByRole("navigation", { name: "main navigation" })).toHaveCount(0);
     await expect(cardWindow.getByRole("region", { name: `${emberScout} details` }).getByText(/^You own \d+$/)).toBeVisible();
     await expect(page.getByRole("dialog", { name: `${emberScout} details` })).toHaveCount(0);
+    await cardWindow.close();
   });
 
-  test("member saves a Weekly Add in its own window and the season workspace beside it reloads", async ({
-    context,
-    page
-  }) => {
-    await context.route("**/api/v1/seasons/*/card-pool/weekly-submission**", serveOpenWeek);
-    await loginAs(page, users.member);
-    const seasonHref =
-      (await page.getByRole("link", { name: new RegExp(`Continue ${activeSeasonName}`, "i") }).getAttribute("href")) ??
-      "";
-    expect(seasonHref).toMatch(/^\/seasons\/[0-9a-f-]+$/i);
+  await test.step("saves a Weekly Add in its own window and the season workspace beside it reloads", async () => {
     const allowanceLoads = countLoads(page, /\/card-pool\/weekly-submission$/);
     const poolLoads = countLoads(page, /\/card-pools\/[^/]+$/);
 
