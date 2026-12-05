@@ -1155,6 +1155,12 @@ class ResultSubmissionResponse(BaseModel):
     season_deck_name: str | None = Field(
         description="Null unless this viewer may see the deck, as for submitted_deck."
     )
+    current_deck_name: str | None = Field(
+        description=(
+            "The deck's name now, which a later rename can change; null once the deck is gone, "
+            "and unless this viewer may see the deck."
+        )
+    )
     has_deck: bool = Field(
         description="Whether the player chose a deck, for every viewer; never which one."
     )
@@ -1213,6 +1219,8 @@ class MatchResultResponse(BaseModel):
                         if submission.id in context.submitted_deck_cards
                         else None
                     ),
+                    # Loaded only for the decks this viewer may see.
+                    current_deck_name=context.current_deck_names.get(submission.id),
                     has_deck=submission.season_deck_id is not None,
                     submitted_deck=(
                         SubmittedDeckResponse(

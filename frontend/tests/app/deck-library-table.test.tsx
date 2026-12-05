@@ -490,10 +490,14 @@ function panelDeck(index: number, overrides: Partial<PanelDeck> = {}): PanelDeck
 
 function renderPanel({
   decks,
+  isCopyingDeck = false,
+  isDeletingDeck = false,
   isSeasonWorkspace = false,
   libraryView = "table"
 }: {
   decks: PanelDeck[];
+  isCopyingDeck?: boolean;
+  isDeletingDeck?: boolean;
   isSeasonWorkspace?: boolean;
   libraryView?: LibraryView;
 }) {
@@ -507,8 +511,8 @@ function renderPanel({
       enterDeckDropTarget={vi.fn()}
       handleCopyDeck={vi.fn()}
       headerActions={null}
-      isCopyingDeck={false}
-      isDeletingDeck={false}
+      isCopyingDeck={isCopyingDeck}
+      isDeletingDeck={isDeletingDeck}
       isLoadingDecks={false}
       isSeasonWorkspace={isSeasonWorkspace}
       leaveDeckDropTarget={vi.fn()}
@@ -551,6 +555,28 @@ const COLUMNS_STORAGE_KEY = "psl.deckLibrary.columns";
 describe("Deck Library table columns, sorting, and pages", () => {
   afterEach(() => {
     window.localStorage.removeItem(COLUMNS_STORAGE_KEY);
+  });
+
+  it("labels Copy and Delete briefly in both views, keeping the deck name for screen readers (#466)", () => {
+    for (const libraryView of ["grid", "table"] as const) {
+      for (const [isBusy, labels] of [
+        [false, ["Copy", "Delete"]],
+        [true, ["Copying…", "Deleting…"]]
+      ] as const) {
+        const { library, view } = renderPanel({
+          decks: [panelDeck(1, { name: "Burn" })],
+          isCopyingDeck: isBusy,
+          isDeletingDeck: isBusy,
+          libraryView
+        });
+
+        expect([
+          within(library).getByRole("button", { name: "Copy Burn" }).textContent,
+          within(library).getByRole("button", { name: "Delete Burn" }).textContent
+        ]).toEqual(labels);
+        view.unmount();
+      }
+    }
   });
 
   it("shows the season stats columns in the season workspace only", () => {

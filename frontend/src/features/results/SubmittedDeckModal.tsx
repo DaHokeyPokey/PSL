@@ -5,6 +5,7 @@ import { loadMatchResult, type ResultSubmission, type SubmittedDeck } from "../.
 import { ViewerWindowFrame, WindowBlockedNote } from "../../app/viewerWindows";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { useSeasonPlayerName } from "../seasons/useSeasonPlayerName";
+import { resultDeckTitle } from "./ResultDeckName";
 import { DeckAnalyticsPanel } from "../vault/DeckAnalyticsPanel";
 import { LibraryViewToggle, type LibraryView } from "../vault/LibraryPrimitives";
 import {
@@ -83,7 +84,7 @@ export function SubmittedDeckModal({
   // The pop-up stands in for a window the browser blocked.
   windowBlocked?: boolean;
 }) {
-  const title = `${playerName}'s deck: ${deck.seasonDeckName}`;
+  const title = `${playerName}'s deck: ${resultDeckTitle(deck.seasonDeckName, deck.currentDeckName)}`;
   const filters = useVaultCardFilters();
   const { manaColors, manaValues, order, pageSize, query, rarities, selectedSetCodes, setPage } = filters;
   const stacks = submittedDeckStacks(deck);
@@ -424,7 +425,9 @@ export function SubmittedDeckWindow() {
     <ViewerWindowFrame
       isLoading={deck === null}
       loadError={error}
-      title={deck ? `${playerName ?? "Player"}'s deck: ${deck.seasonDeckName}` : "Deck"}
+      title={
+        deck ? `${playerName ?? "Player"}'s deck: ${resultDeckTitle(deck.seasonDeckName, deck.currentDeckName)}` : "Deck"
+      }
     >
       {deck ? (
         <SubmittedDeckModal deck={deck} inWindow onClose={() => window.close()} playerName={playerName ?? "Player"} />

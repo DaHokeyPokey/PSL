@@ -222,6 +222,12 @@ class CreateProfileDeckRequest(BaseModel):
     minimum_legal_card_count: int = Field(ge=1, le=MAX_DECK_CARDS)
 
 
+class RenameDeckRequest(BaseModel):
+    """A profile or season deck's new name, held to deck creation's name rules."""
+
+    name: str = Field(min_length=1, max_length=120)
+
+
 class SaveProfileDeckCardRequest(BaseModel):
     selected_card_id: uuid.UUID | None = None
     card_printing_id: uuid.UUID
@@ -535,6 +541,7 @@ __all__ = [
     "ProfileDeckListEnvelope",
     "ProfileDeckResponse",
     "ProfileDeckSelectedCardResponse",
+    "RenameDeckRequest",
     "ReorderProfileDecksRequest",
     "CreateSeasonDeckRequest",
     "ReorderSeasonDecksRequest",

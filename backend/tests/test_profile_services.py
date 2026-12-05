@@ -1834,14 +1834,24 @@ def test_recent_matches_are_the_last_five_newest_first_with_the_deck_used() -> N
         records[3].match_id: "Spare",
     }
 
-    recent = profile_dashboard._recent_matches(records, deck_names=deck_names)
+    # Spare was renamed since (#466).
+    current_deck_names: dict[uuid.UUID, str | None] = {
+        records[5].match_id: "Main",
+        records[3].match_id: "Big Spare",
+    }
 
-    assert [(match.record.round_label, match.deck_name) for match in recent] == [
-        ("Final", None),
-        ("Week 6", "Main"),
-        ("Week 5", None),
-        ("Week 4", "Spare"),
-        ("Week 3", None),
+    recent = profile_dashboard._recent_matches(
+        records, deck_names=deck_names, current_deck_names=current_deck_names
+    )
+
+    assert [
+        (match.record.round_label, match.deck_name, match.current_deck_name) for match in recent
+    ] == [
+        ("Final", None, None),
+        ("Week 6", "Main", "Main"),
+        ("Week 5", None, None),
+        ("Week 4", "Spare", "Big Spare"),
+        ("Week 3", None, None),
     ]
 
 

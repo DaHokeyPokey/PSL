@@ -195,6 +195,7 @@ def test_submit_result_returns_privacy_filtered_submission(
                     "note": "Close match.",
                     "season_deck_id": None,
                     "season_deck_name": None,
+                    "current_deck_name": None,
                     "has_deck": False,
                     "submitted_deck": None,
                     "submitted_at": "2099-06-02T12:00:00Z",

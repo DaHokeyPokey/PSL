@@ -87,6 +87,7 @@ function recentMatch(overrides: Partial<ProfileRecentMatch>): ProfileRecentMatch
     gameWins: 2,
     gameLosses: 1,
     deckName: "Izzet Tempo",
+    currentDeckName: "Izzet Tempo",
     ...overrides
   };
 }
@@ -107,11 +108,17 @@ function seasonMatch(overrides: Partial<ProfileSeasonMatch>): ProfileSeasonMatch
     gameWins: 2,
     gameLosses: 1,
     deckName: "Izzet Tempo",
+    currentDeckName: "Izzet Tempo",
     ...overrides
   };
 }
 
-const UPCOMING = { result: null, gameWins: null, gameLosses: null, deckName: null };
+const UPCOMING = { result: null, gameWins: null, gameLosses: null, deckName: null, currentDeckName: null };
+
+// The deck name shown in each row's deck column.
+function deckColumns(rows: HTMLElement[]): (string | null | undefined)[] {
+  return rows.map((row) => row.querySelector(".psl-profile-recent-match-deck")?.textContent);
+}
 
 // Week 1 before any result.
 const WEEK_ONE_PROGRESS: ProfileSeasonProgress = {
@@ -250,6 +257,26 @@ describe("profile dashboard panels", () => {
     expect(loss.textContent).toContain("vs Ember Mage");
     expect(loss.textContent).toContain("L 1-2");
     expect(loss.textContent).toContain("Izzet Tempo");
+  });
+
+  it("shows a renamed deck under the name it was played with, then its name now in small brackets (#466)", () => {
+    renderWithRouter(
+      <DashboardRecentMatchesPanel
+        matches={[
+          recentMatch({ matchId: "renamed", currentDeckName: "Izzet Control" }),
+          recentMatch({ matchId: "same" }),
+          // The deck is gone: only the name it was played under.
+          recentMatch({ matchId: "gone", currentDeckName: null })
+        ]}
+      />
+    );
+
+    expect(deckColumns(screen.getAllByRole("link"))).toEqual([
+      "Izzet Tempo (Izzet Control)",
+      "Izzet Tempo",
+      "Izzet Tempo"
+    ]);
+    expect(screen.getByText("(Izzet Control)").tagName).toBe("SMALL");
   });
 
   it("shows no recent matches for a new player", () => {
@@ -461,6 +488,25 @@ describe("profile dashboard panels", () => {
       "/seasons/season-1/matches/match-2",
       "/seasons/season-1/matches/match-4"
     ]);
+  });
+
+  it("shows a renamed deck in This Season's Matches under the name it was played with, then its name now (#466)", () => {
+    renderWithRouter(
+      <DashboardSeasonProgress
+        progress={{
+          ...WEEK_ONE_PROGRESS,
+          matches: [
+            seasonMatch({ currentDeckName: "Izzet Control" }),
+            seasonMatch({ matchId: "match-2", roundLabel: "Week 2" })
+          ]
+        }}
+        seasonId="season-1"
+      />
+    );
+
+    const rows = within(screen.getByRole("list", { name: "This Season's Matches" })).getAllByRole("listitem");
+    expect(deckColumns(rows)).toEqual(["Izzet Tempo (Izzet Control)", "Izzet Tempo"]);
+    expect(within(rows[0]).getByText("(Izzet Control)").tagName).toBe("SMALL");
   });
 
   it("shows the season streak, the weekly win-rate trend, the current deck and pool progress", () => {

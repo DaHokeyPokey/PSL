@@ -730,6 +730,20 @@ describe("viewer window routes", () => {
     expect(loadMatchResult).toHaveBeenCalledWith("season-1", "match-1");
   });
 
+  it("title a renamed deck with the name it was played under, then its name now (#466)", async () => {
+    const renamed = matchResult("confirmed");
+    renamed.submissions = renamed.submissions.map((submission) => ({
+      ...submission,
+      submittedDeck: submission.submittedDeck && { ...submission.submittedDeck, currentDeckName: "Red Aggro" }
+    }));
+    vi.mocked(loadMatchResult).mockResolvedValue(renamed);
+
+    renderAt("/window/seasons/season-1/matches/match-1/decks/submission-2");
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Member's deck: Red Deck (Red Aggro)" })).toBeTruthy();
+    await waitFor(() => expect(document.title).toBe("Member's deck: Red Deck (Red Aggro) · PSL"));
+  });
+
   it("show no deck for a forfeit, as Deck used does", async () => {
     vi.mocked(loadMatchResult).mockResolvedValue(matchResult("forfeit"));
 

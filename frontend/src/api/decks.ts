@@ -231,6 +231,15 @@ export async function copyProfileDeck(deckId: string): Promise<ProfileDeckSummar
   return normalizeProfileDeckEnvelope(response);
 }
 
+// The server trims the name and refuses one another of the player's decks has (#466).
+export async function renameProfileDeck(deckId: string, name: string): Promise<ProfileDeckSummary> {
+  const response = await apiFetch<unknown>(`/profile/me/decks/${encodeURIComponent(deckId)}`, {
+    body: { name },
+    method: "PATCH"
+  });
+  return normalizeProfileDeckEnvelope(response);
+}
+
 export async function deleteProfileDeck(deckId: string): Promise<void> {
   await apiFetch(`/profile/me/decks/${encodeURIComponent(deckId)}`, { method: "DELETE" });
 }
@@ -324,6 +333,21 @@ export async function exportSeasonDeckToProfile(
     }
   );
   return normalizeProfileDeckEnvelope(response);
+}
+
+export async function renameSeasonDeck(
+  seasonId: string,
+  deckId: string,
+  name: string
+): Promise<SeasonDeckSummary> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/decks/${encodeURIComponent(deckId)}`,
+    {
+      body: { name },
+      method: "PATCH"
+    }
+  );
+  return normalizeSeasonDeckEnvelope(response);
 }
 
 export async function deleteSeasonDeck(seasonId: string, deckId: string): Promise<void> {

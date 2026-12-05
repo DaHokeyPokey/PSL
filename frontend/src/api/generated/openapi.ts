@@ -602,7 +602,8 @@ export interface paths {
         delete: operations["delete_profile_deck_api_v1_profile_me_decks__deck_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Rename Profile Deck */
+        patch: operations["rename_profile_deck_api_v1_profile_me_decks__deck_id__patch"];
         trace?: never;
     };
     "/api/v1/profile/me/decks/{deck_id}/cards": {
@@ -995,7 +996,8 @@ export interface paths {
         delete: operations["delete_season_deck_api_v1_seasons__season_id__decks__deck_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Rename Season Deck */
+        patch: operations["rename_season_deck_api_v1_seasons__season_id__decks__deck_id__patch"];
         trace?: never;
     };
     "/api/v1/seasons/{season_id}/decks/{deck_id}/cards": {
@@ -3507,6 +3509,11 @@ export interface components {
         /** ProfileRecentMatchResponse */
         ProfileRecentMatchResponse: {
             /**
+             * Current Deck Name
+             * @description The deck's name now, which a later rename can change; null once the deck is gone.
+             */
+            current_deck_name: string | null;
+            /**
              * Deck Name
              * @description The deck the player named; none for a forfeit.
              */
@@ -3614,6 +3621,11 @@ export interface components {
         };
         /** ProfileSeasonMatchResponse */
         ProfileSeasonMatchResponse: {
+            /**
+             * Current Deck Name
+             * @description The deck's name now, which a later rename can change; null once the deck is gone.
+             */
+            current_deck_name: string | null;
             /**
              * Deck Name
              * @description The deck the player named; none for a forfeit.
@@ -3897,6 +3909,14 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * RenameDeckRequest
+         * @description A profile or season deck's new name, held to deck creation's name rules.
+         */
+        RenameDeckRequest: {
+            /** Name */
+            name: string;
+        };
         /** ReorderProfileDecksRequest */
         ReorderProfileDecksRequest: {
             /** Deck Ids */
@@ -3968,6 +3988,11 @@ export interface components {
         };
         /** ResultSubmissionResponse */
         ResultSubmissionResponse: {
+            /**
+             * Current Deck Name
+             * @description The deck's name now, which a later rename can change; null once the deck is gone, and unless this viewer may see the deck.
+             */
+            current_deck_name: string | null;
             /**
              * Has Deck
              * @description Whether the player chose a deck, for every viewer; never which one.
@@ -10383,6 +10408,131 @@ export interface operations {
             };
         };
     };
+    rename_profile_deck_api_v1_profile_me_decks__deck_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                deck_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameDeckRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileDeckEnvelope"];
+                };
+            };
+            /** @description PSL error envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
     save_profile_deck_cards_api_v1_profile_me_decks__deck_id__cards_put: {
         parameters: {
             query?: never;
@@ -13349,6 +13499,132 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description PSL error envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    rename_season_deck_api_v1_seasons__season_id__decks__deck_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                deck_id: string;
+                season_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameDeckRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeasonDeckEnvelope"];
+                };
             };
             /** @description PSL error envelope. */
             400: {

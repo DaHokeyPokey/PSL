@@ -44,6 +44,7 @@ import { formatLifecyclePhase } from "../seasons/seasonSettings";
 import { ToastNotification } from "../../components/ToastNotification";
 import { hasPermission } from "../../auth/permissions";
 import { safeSeasonError } from "../seasons/seasonErrors";
+import { ResultDeckCurrentName } from "./ResultDeckName";
 import { SubmittedDeckModal } from "./SubmittedDeckModal";
 
 type ScoreChoice = "2-0" | "2-1";
@@ -336,13 +337,7 @@ function MatchDeckUsedPanel({
                     >
                       {deck.seasonDeckName}
                     </button>
-                    {/* The deck as it is called now, after a rename (#466); a deck that is gone has no current name. */}
-                    {deck.currentDeckName !== null && deck.currentDeckName !== deck.seasonDeckName ? (
-                      <>
-                        {" "}
-                        <small className="psl-result-note">(now {deck.currentDeckName})</small>
-                      </>
-                    ) : null}
+                    <ResultDeckCurrentName currentName={deck.currentDeckName} name={deck.seasonDeckName} />
                   </>
                 ) : (
                   deckUsedNote(result, submission)

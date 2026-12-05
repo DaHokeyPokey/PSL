@@ -228,7 +228,7 @@ export function DeckLibraryTable({
                     type="button"
                   >
                     <Copy aria-hidden="true" size={14} />
-                    <span>{isCopyingDeck ? "Copying Deck" : "Copy Deck"}</span>
+                    <span>{isCopyingDeck ? "Copying…" : "Copy"}</span>
                   </button>
                   <button
                     aria-label={`Delete ${deck.name}`}
@@ -241,7 +241,7 @@ export function DeckLibraryTable({
                     type="button"
                   >
                     <Trash2 aria-hidden="true" size={14} />
-                    <span>{isDeletingDeck ? "Deleting Deck" : "Delete Deck"}</span>
+                    <span>{isDeletingDeck ? "Deleting…" : "Delete"}</span>
                   </button>
                 </div>
               </td>

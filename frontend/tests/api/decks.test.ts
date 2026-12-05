@@ -16,6 +16,8 @@ import {
   loadSeasonCardUsage,
   loadSeasonDeck,
   loadSeasonDecks,
+  renameProfileDeck,
+  renameSeasonDeck,
   reorderProfileDecks,
   reorderSeasonDecks,
   saveProfileDeckCards,
@@ -653,6 +655,40 @@ describe("deck API", () => {
       "/api/v1/seasons/season-1/decks/season-deck-1",
       expect.objectContaining({ method: "DELETE" })
     );
+  });
+
+  it("renames profile and season decks, and a taken name rejects with the server's error (#466)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(profileDeckEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(seasonDeckEnvelope()))
+      .mockResolvedValueOnce(
+        jsonResponse(
+          { error: { code: "season_deck_name_exists", message: "Deck name already exists." } },
+          { status: 422 }
+        )
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const profileDeck = await renameProfileDeck("deck-1", "Profile Burn");
+    const seasonDeck = await renameSeasonDeck("season-1", "season-deck-1", "Season Main");
+
+    expect(profileDeck.name).toBe("Profile Burn");
+    expect(seasonDeck.name).toBe("Season Main");
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/profile/me/decks/deck-1",
+      expect.objectContaining({ body: JSON.stringify({ name: "Profile Burn" }), method: "PATCH" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/season-1/decks/season-deck-1",
+      expect.objectContaining({ body: JSON.stringify({ name: "Season Main" }), method: "PATCH" })
+    );
+    await expect(renameSeasonDeck("season-1", "season-deck-1", "Season Main")).rejects.toMatchObject({
+      status: 422,
+      error: { code: "season_deck_name_exists", message: "Deck name already exists." }
+    });
   });
 });
 
