@@ -5,6 +5,17 @@ import type { CardPoolEntry } from "../../api/vault";
 import type { VaultCardFilterName, VaultCardFilterSnapshot } from "./useVaultCardFilters";
 
 export type VaultModule = "Search" | "Vault" | "Deck";
+// A module in a page pane: the workspace's own, or on /vault the current season's Season Pool ("season:Vault")
+// and Season Decks ("season:Deck") (#471).
+export type VaultPaneModuleId = VaultModule | `season:${Exclude<VaultModule, "Search">}`;
+// A module card on a pane's home, or a switch button in a module's header.
+export interface VaultModuleOption {
+  id: VaultPaneModuleId;
+  module: VaultModule;
+  label: string;
+  // Shown under the label: the season of /vault's season modules.
+  detail?: string;
+}
 export type VaultPane = "left" | "right";
 export type DeckPaneView = "home" | "workspace";
 export type DeckWorkspaceMode = "profile" | "season";

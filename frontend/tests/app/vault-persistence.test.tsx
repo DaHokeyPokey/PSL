@@ -1,5 +1,5 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useNavigate } from "react-router-dom";
 
@@ -33,9 +33,10 @@ import {
   ownershipCheckDraft,
   ownershipCheckGroup,
   paneContent,
-  submitPaneSearch
-
+  submitPaneSearch,
+  findNamedCardTile
 } from "./vault-test-support";
+import { loadSignInProfile, type ProfileDetail } from "../../src/api/profile";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 import { switchTimeZone } from "../timeZone";
 
@@ -3301,6 +3302,381 @@ describe("Vault and season persistence", () => {
     }
   });
 });
+
+describe("Season Pool and Season Decks on /vault (#471)", () => {
+  it("shows Season Pool and Season Decks cards named for the current season, and none without one", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const noSeason = renderVaultRoute();
+    expect(homeCardNames(await screen.findByRole("region", { name: "left module home" }))).toEqual([
+      "Open left Card Search",
+      "Open left Vault",
+      "Open left Decks"
+    ]);
+    noSeason.unmount();
+
+    const { fetchMock } = renderVaultWithSeason();
+    const home = await screen.findByRole("region", { name: "left module home" });
+    const poolCard = await within(home).findByRole("button", { name: "Open left Season Pool: Week Two Season" });
+    expect(homeCardNames(home)).toEqual([
+      "Open left Card Search",
+      "Open left Vault",
+      "Open left Decks",
+      "Open left Season Pool: Week Two Season",
+      "Open left Season Decks: Week Two Season"
+    ]);
+    // The season's name sits under the module name.
+    expect(within(poolCard).getByText("Week Two Season").className).toBe("psl-source-home-card-detail");
+    expect(normalizedAppStyles).toMatch(/\.psl-source-home-card-text \{\n {2}display: grid;/);
+    // The season's data loads only when one of its modules first opens.
+    expect(seasonRequests(fetchMock)).toEqual([]);
+  });
+
+  it("shows the same Season Pool cards and counts as the season workspace", async () => {
+    const items = [
+      seasonPoolEntry({ quantity: 2 }),
+      seasonPoolEntry({
+        card: { ...BASE_SEARCH_CARDS[0], id: "plains-m10-230", name: "Plains" },
+        id: "included-plains",
+        included_basic_land: true,
+        quantity: 1
+      }),
+      seasonPoolEntry({ card: BASE_SEARCH_CARDS[4], id: "ornithopter", quantity: 3 })
+    ];
+    const workspace = await openSeasonPool({ items });
+    await within(workspace.poolPanel).findAllByRole("article", { name: "Lightning Bolt" });
+    const workspacePool = poolSummary(workspace.poolPanel);
+    cleanup();
+
+    const { user } = renderVaultWithSeason({ pool: { items } });
+    const poolPanel = await openVaultSeasonModule(user, "left", "Season Pool");
+    await within(poolPanel).findAllByRole("article", { name: "Lightning Bolt" });
+
+    expect(poolSummary(poolPanel)).toEqual(workspacePool);
+  });
+
+  it("saves a Weekly Add from the Season Pool and reloads the pool and the open season deck", async () => {
+    const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    const pool = { items: [seasonPoolEntry({ quantity: 2 })] };
+    const deck: SeasonDeckFixture = { copies: 2 };
+    const { fetchMock, user } = renderVaultWithSeason({
+      deck,
+      pool,
+      putResponse: () => {
+        // The save took one Lightning Bolt out of the pool, and so out of the deck.
+        pool.items = [seasonPoolEntry({ quantity: 1 })];
+        deck.copies = 1;
+        return jsonResponse({
+          ...weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 1 }], {
+            ...EMPTY_WEEK_ALLOWANCE,
+            submitted_cards: 1,
+            remaining_cards: 5
+          }),
+          deck_changes: [seasonDeckChange("removed", "Lightning Bolt", null)]
+        });
+      },
+      submission: weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 2 }], {
+        ...EMPTY_WEEK_ALLOWANCE,
+        submitted_cards: 2,
+        remaining_cards: 4
+      })
+    });
+    const poolPanel = await openVaultSeasonModule(user, "left", "Season Pool");
+    await openVaultSeasonModule(user, "right", "Season Decks");
+    await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
+    await screen.findByText("2 / 40 cards");
+    const weeklyAddButton = within(poolPanel).getByRole("button", { name: "Weekly Add" });
+    await waitFor(() => {
+      expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false");
+    });
+
+    await user.click(weeklyAddButton);
+    const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+
+    expect(
+      await screen.findByText(
+        "Weekly Add saved: 1 of 6 cards for Pre-Week 1. Removed 1 Lightning Bolt from Deck X: it's no longer in your pool."
+      )
+    ).toBeTruthy();
+    const deckPanel = screen.getByRole("region", { name: "Deck X" });
+    expect(await within(within(deckPanel).getByRole("list", { name: "Deck status" })).findByText("1 / 40 cards")).toBeTruthy();
+    await waitFor(() => {
+      expect(within(poolPanel).queryByLabelText("2 cards in Lightning Bolt stack")).toBeNull();
+    });
+    expect(
+      fetchMock.mock.calls.filter(([input]) => requestUrl(input).pathname.endsWith("/seasons/season-1/card-pools/user-1"))
+    ).toHaveLength(2);
+  });
+
+  it("copies, deletes and creates season decks from the Season Decks module", async () => {
+    const { fetchMock, user } = renderVaultWithSeason({ deck: { copies: 1 } });
+    const library = await openVaultSeasonModule(user, "right", "Season Decks");
+    await within(library).findByRole("button", { name: /^Deck X.*cards/ });
+
+    await user.click(within(library).getByRole("button", { name: "Copy Deck X" }));
+    expect(await screen.findByText("Deck copied.")).toBeTruthy();
+    await user.click(await within(library).findByRole("button", { name: "Delete Deck X Copy" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Delete Deck X Copy" })).getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText("Deck deleted.")).toBeTruthy();
+    expect(within(library).queryByRole("button", { name: /^Deck X Copy.*cards/ })).toBeNull();
+
+    await user.click(within(library).getByRole("button", { name: "Create deck" }));
+    const createDialog = screen.getByRole("dialog", { name: "Create Deck" });
+    expect(within(createDialog).getByText("Season decks use the current season minimum-size rule.")).toBeTruthy();
+    await user.type(within(createDialog).getByLabelText("Deck name"), "Deck Z");
+    await user.click(within(createDialog).getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("region", { name: "Deck Z" })).toBeTruthy();
+
+    expect(seasonDeckWrites(fetchMock)).toEqual([
+      "POST /api/v1/seasons/season-1/decks/season-deck-1/copy",
+      "DELETE /api/v1/seasons/season-1/decks/season-deck-copy",
+      "POST /api/v1/seasons/season-1/decks"
+    ]);
+  });
+
+  it("saves and exports a season deck built from the Season Pool, checking ownership against the season", async () => {
+    const { fetchMock, user } = renderVaultWithSeason({ deck: { copies: 1 } });
+    const poolPanel = await openVaultSeasonModule(user, "left", "Season Pool");
+    await openVaultSeasonModule(user, "right", "Season Decks");
+    await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
+    const deckPanel = await screen.findByRole("region", { name: "Deck X" });
+    await within(deckPanel).findByText("1 / 40 cards");
+
+    dragSelectedTileToTarget(await findNamedCardTile(poolPanel, { name: "Lightning Bolt" }), deckPanel);
+    expect(await within(deckPanel).findByText("2 / 40 cards")).toBeTruthy();
+    await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+    expect(await screen.findByText("Deck saved.")).toBeTruthy();
+    await user.click(within(deckPanel).getByRole("button", { name: "Export to Profile" }));
+    expect(await screen.findByText("Exported to profile deck Deck X.")).toBeTruthy();
+
+    expect(seasonDeckWrites(fetchMock)).toEqual([
+      "PUT /api/v1/seasons/season-1/decks/season-deck-1/cards",
+      "POST /api/v1/seasons/season-1/decks/season-deck-1/export"
+    ]);
+    const ownershipChecks = () =>
+      fetchMock.mock.calls
+        .map(([input]) => requestUrl(input).pathname)
+        .filter((path) => path.endsWith("/ownership-check"));
+    await waitFor(() => {
+      expect(ownershipChecks()).toContain("/api/v1/seasons/season-1/decks/ownership-check");
+    });
+    expect(ownershipChecks()).not.toContain("/api/v1/profile/me/decks/ownership-check");
+  });
+
+  it("refuses a Season Pool card on a profile deck with a message, while the Vault still fills it", async () => {
+    const { user } = renderVaultWithSeason();
+    const poolPanel = await openVaultSeasonModule(user, "left", "Season Pool");
+    await user.click(screen.getByRole("button", { name: "Open right Decks" }));
+    await user.click(await screen.findByRole("button", { name: /^Profile Deck.*cards/ }));
+    const deckPanel = await screen.findByRole("region", { name: "Profile Deck" });
+    await within(deckPanel).findByText("Empty deck");
+
+    const boltTile = await findNamedCardTile(poolPanel, { name: "Lightning Bolt" });
+    await user.click(within(boltTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    // The profile deck is not offered as a place for Season Pool cards.
+    expect(deckPanel.className).not.toContain("psl-deck-drop-target");
+    dragSelectedTileToTarget(boltTile, deckPanel);
+
+    expect(await screen.findByText("Profile decks can only use cards from Card Search and your Vault.")).toBeTruthy();
+    expect(within(deckPanel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
+    expect(within(deckPanel).getByText("Empty deck")).toBeTruthy();
+
+    await user.click(within(poolPanel).getByRole("button", { name: "Vault" }));
+    const vaultPanel = await screen.findByRole("region", { name: "Vault" });
+    dragSelectedTileToTarget(await findNamedCardTile(vaultPanel, { name: "Serra Angel" }), deckPanel);
+    expect(await within(deckPanel).findByRole("article", { name: "Serra Angel" })).toBeTruthy();
+  });
+
+  it("refuses a Vault card on a season deck with a message and leaves the Vault and the deck as they were", async () => {
+    const { user } = renderVaultWithSeason({ deck: { copies: 1 } });
+    await user.click(await screen.findByRole("button", { name: "Open left Vault" }));
+    const vaultPanel = await screen.findByRole("region", { name: "Vault" });
+    await openVaultSeasonModule(user, "right", "Season Decks");
+    await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
+    const deckPanel = await screen.findByRole("region", { name: "Deck X" });
+    await within(deckPanel).findByText("1 / 40 cards");
+
+    const serraTile = await findNamedCardTile(vaultPanel, { name: "Serra Angel" });
+    dragSelectedTileToTarget(serraTile, deckPanel);
+    expect(await screen.findByText("Season decks can only use cards from your Season Pool.")).toBeTruthy();
+    // A pointer drag is refused the same way.
+    fireEvent.mouseDown(serraTile, { clientX: 10, clientY: 10 });
+    fireEvent.mouseUp(deckPanel, { clientX: 80, clientY: 80 });
+
+    expect(within(deckPanel).getByText("1 / 40 cards")).toBeTruthy();
+    expect(within(deckPanel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
+    // A Vault card dragged out and dropped elsewhere leaves the Vault; a refused one stays.
+    expect(within(vaultPanel).getByLabelText("2 cards in Serra Angel stack")).toBeTruthy();
+    expect((within(vaultPanel).getByRole("button", { name: "Save Vault" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("refuses a season deck's card on a profile deck and keeps it in the season deck", async () => {
+    const { user } = renderVaultWithSeason({ deck: { copies: 1 } });
+    await openVaultSeasonModule(user, "left", "Season Decks");
+    await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
+    const seasonDeckPanel = await screen.findByRole("region", { name: "Deck X" });
+    await within(seasonDeckPanel).findByText("1 / 40 cards");
+    await user.click(screen.getByRole("button", { name: "Open right Decks" }));
+    await user.click(await screen.findByRole("button", { name: /^Profile Deck.*cards/ }));
+    const profileDeckPanel = await screen.findByRole("region", { name: "Profile Deck" });
+    await within(profileDeckPanel).findByText("Empty deck");
+
+    const boltTile = await findNamedCardTile(seasonDeckPanel, { name: "Lightning Bolt" });
+    dragSelectedTileToTarget(boltTile, profileDeckPanel);
+    expect(await screen.findByText("Profile decks can only use cards from Card Search and your Vault.")).toBeTruthy();
+    fireEvent.mouseDown(boltTile, { clientX: 10, clientY: 10 });
+    fireEvent.mouseUp(profileDeckPanel, { clientX: 80, clientY: 80 });
+
+    expect(within(seasonDeckPanel).getByText("1 / 40 cards")).toBeTruthy();
+    expect(within(seasonDeckPanel).queryByText("Unsaved changes")).toBeNull();
+    expect(within(profileDeckPanel).getByText("Empty deck")).toBeTruthy();
+  });
+
+  it("keeps an unsaved season deck marked Unsaved changes when its pane switches away and back", async () => {
+    // The leave-page warning from #361 is not built yet; this is the unsaved-deck warning the season workspace has.
+    const { user } = renderVaultWithSeason({ deck: { copies: 1 } });
+    const poolPanel = await openVaultSeasonModule(user, "left", "Season Pool");
+    await openVaultSeasonModule(user, "right", "Season Decks");
+    await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
+    const deckPanel = await screen.findByRole("region", { name: "Deck X" });
+    await within(deckPanel).findByText("1 / 40 cards");
+    dragSelectedTileToTarget(await findNamedCardTile(poolPanel, { name: "Lightning Bolt" }), deckPanel);
+    expect(await within(deckPanel).findByText("Unsaved changes")).toBeTruthy();
+
+    const rightPane = screen.getByRole("region", { name: "Right pane" });
+    await user.click(within(rightPane).getByRole("button", { name: "Vault" }));
+    await within(rightPane).findByRole("region", { name: "Vault" });
+    await user.click(within(rightPane).getByRole("button", { name: "Season Decks" }));
+    await user.click(await within(rightPane).findByRole("button", { name: /^Deck X.*cards/ }));
+
+    const reopenedDeck = await screen.findByRole("region", { name: "Deck X" });
+    expect(within(reopenedDeck).getByText("Unsaved changes")).toBeTruthy();
+    expect(within(reopenedDeck).getByText("2 / 40 cards")).toBeTruthy();
+  });
+});
+
+// The /vault page for a player whose current season is season-1 ("Week Two Season"): a profile Vault of two
+// Serra Angels and an empty "Profile Deck", plus the season's pool, deck X and Weekly Add (#471).
+function renderVaultWithSeason({
+  deck,
+  pool = { items: [seasonPoolEntry({ quantity: 2 })] },
+  putResponse,
+  submission = weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
+}: {
+  deck?: SeasonDeckFixture;
+  pool?: SeasonPoolRowsFixture;
+  putResponse?: () => Response;
+  submission?: unknown;
+} = {}) {
+  vi.mocked(loadSignInProfile).mockResolvedValueOnce({
+    avatarUrl: null,
+    currentSeason: { seasonId: "season-1", seasonName: "Week Two Season", state: "current" }
+  } as unknown as ProfileDetail);
+  const profileDeck = (profileDeckEnvelope({ name: "Profile Deck" }) as { deck: unknown }).deck;
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input);
+    const path = url.pathname;
+    const method = init?.method ?? "GET";
+    if (path.endsWith("/seasons/season-1/card-pools/user-1")) {
+      return jsonResponse({
+        pool: {
+          season_id: "season-1",
+          owner: { id: "user-1", username: "planeswalker", display_name: "Planeswalker" },
+          items: pool.items,
+          pagination: { limit: 100, offset: 0, has_more: false }
+        }
+      });
+    }
+    if (path.endsWith("/seasons/season-1/decks/user-1")) {
+      return jsonResponse({ decks: deck ? [seasonDeckSummary(deck.copies)] : [] });
+    }
+    if (deck && path.endsWith("/seasons/season-1/decks/user-1/season-deck-1")) {
+      return jsonResponse(seasonDeckDetailEnvelope(deck.copies));
+    }
+    if (path.endsWith("/seasons/season-1/decks") && method === "POST") {
+      const { name } = JSON.parse(String(init?.body)) as { name: string };
+      return jsonResponse({ deck: { ...seasonDeckSummary(0), id: "season-deck-3", name, position: 2 } });
+    }
+    if (deck && path.endsWith("/seasons/season-1/decks/season-deck-1/copy")) {
+      return jsonResponse({ deck: { ...seasonDeckSummary(deck.copies), id: "season-deck-copy", name: "Deck X Copy", position: 1 } });
+    }
+    if (deck && path.endsWith("/seasons/season-1/decks/season-deck-1/cards") && method === "PUT") {
+      // The tests that save add one Lightning Bolt to the deck's one.
+      return jsonResponse(seasonDeckDetailEnvelope(2));
+    }
+    if (deck && path.endsWith("/seasons/season-1/decks/season-deck-1/export")) {
+      return jsonResponse(profileDeckEnvelope({ deckId: "deck-exported", name: "Deck X" }), { status: 201 });
+    }
+    if (path.includes("/seasons/season-1/decks/") && method === "DELETE") {
+      return new Response(null, { status: 204 });
+    }
+    if (path.endsWith("/seasons/season-1/card-usage")) {
+      return jsonResponse({ decks: [], record: null });
+    }
+    if (path.endsWith("/seasons/season-1")) {
+      return weekTwoSeasonResponse({ seasonStartDate: null });
+    }
+    if (path.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+      return method === "PUT" && putResponse ? putResponse() : jsonResponse(submission);
+    }
+    if (path.endsWith("/profile/me/vault")) {
+      return jsonResponse(
+        profileVaultEnvelope({ card: PROFILE_VAULT_SERRA_ANGEL_CARD, personalQuantity: 2, seasonFloorQuantity: 0 })
+      );
+    }
+    if (path.endsWith("/profile/me/decks") && method === "GET") {
+      return jsonResponse(profileDeckListEnvelope([profileDeck]));
+    }
+    if (path.endsWith("/profile/me/decks/deck-1") && method === "GET") {
+      return jsonResponse(profileDeckDetailEnvelope({ name: "Profile Deck" }));
+    }
+    return vaultRouteFetch()(input, init);
+  });
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  const user = userEvent.setup();
+
+  renderVaultRoute();
+  return { fetchMock, user };
+}
+
+// Opens a season module from the pane's home card; returns the Season Pool or the Season Decks library.
+async function openVaultSeasonModule(
+  user: ReturnType<typeof userEvent.setup>,
+  pane: "left" | "right",
+  module: "Season Pool" | "Season Decks"
+) {
+  await user.click(await screen.findByRole("button", { name: `Open ${pane} ${module}: Week Two Season` }));
+  const paneRegion = screen.getByRole("region", { name: pane === "left" ? "Left pane" : "Right pane" });
+  return within(paneRegion).findByRole("region", { name: module === "Season Pool" ? "Season Pool" : "Decks" });
+}
+
+function homeCardNames(home: HTMLElement) {
+  return within(home)
+    .getAllByRole("button")
+    .map((button) => button.getAttribute("aria-label"));
+}
+
+function seasonRequests(fetchMock: ReturnType<typeof vi.fn>) {
+  return fetchMock.mock.calls
+    .map(([input]) => requestUrl(input as RequestInfo | URL).pathname)
+    .filter((path) => path.includes("/seasons/"));
+}
+
+// Season deck changes sent to the server, as "METHOD path"; ownership checks only read.
+function seasonDeckWrites(fetchMock: ReturnType<typeof vi.fn>) {
+  return fetchMock.mock.calls
+    .map(([input, init]) => ({ method: (init as RequestInit | undefined)?.method ?? "GET", path: requestUrl(input as RequestInfo | URL).pathname }))
+    .filter(({ method, path }) => method !== "GET" && path.includes("/seasons/season-1/decks") && !path.endsWith("/ownership-check"))
+    .map(({ method, path }) => `${method} ${path}`);
+}
+
+// The pool's card list and its totals line, as a player reads them.
+function poolSummary(poolPanel: HTMLElement) {
+  return {
+    cards: poolPanel.querySelector(".psl-vault-card-list")?.textContent,
+    total: poolPanel.querySelector(".psl-vault-source-total")?.textContent
+  };
+}
 
 type SeasonSetFixture = { id: string; code: string; name: string };
 

@@ -64,7 +64,9 @@ import {
   type VaultFilterFacet,
   type VaultFilterName,
   type VaultModule,
+  type VaultModuleOption,
   type VaultPane,
+  type VaultPaneModuleId,
   type VaultSetFilterItem,
   type VaultSetSearchItem
 } from "./vaultDeckBuilderTypes";
@@ -103,7 +105,7 @@ export interface VaultWorkspaceRendererModel {
   ) => void;
   allVisibleDeckCardsSelected: boolean;
   allVisibleVaultCardsSelected: boolean;
-  availableModulesForPaneHome: (pane: VaultPane) => VaultModule[];
+  availableModulesForPaneHome: (pane: VaultPane) => VaultModuleOption[];
   clearModuleManaColors: (module: SourceModule) => void;
   clearModuleManaValues: (module: SourceModule) => void;
   clearModuleRarities: (module: SourceModule) => void;
@@ -179,7 +181,7 @@ export interface VaultWorkspaceRendererModel {
   openDeleteDeckDialog: (deckToDelete: VaultDeck) => void;
   openDeleteSelectedDeckCardsDialog: () => void;
   openImportWizard: () => void;
-  openPaneModule: (pane: VaultPane, module: VaultModule) => void;
+  openPaneModule: (pane: VaultPane, module: VaultPaneModuleId) => void;
   ownedCards: OwnedVaultCard[];
   paginatedDeckCardStacks: DeckCardStack[];
   paginatedSearchCards: VaultCardSummary[];
@@ -210,7 +212,9 @@ export interface VaultWorkspaceRendererModel {
     selectionId: string,
     module: SourceModule
   ) => void;
-  switchableModules: (pane: VaultPane, currentModule: VaultModule) => VaultModule[];
+  switchableModules: (pane: VaultPane, currentModule: VaultModule) => VaultModuleOption[];
+  // More Season Pool toolbar controls: the Weekly Add on /vault (#471).
+  sourceActions?: ReactNode;
   toggleDeckCardSelection: (selectionId: string, isSelected: boolean) => void;
   toggleDeckExpandedSetGroup: (groupKey: string) => void;
   toggleDeckFilter: (filter: VaultFilterFacet) => void;
@@ -309,7 +313,7 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
     vaultExpandedSetGroups, vaultOpenFilter, vaultOrder, vaultPageSize, vaultSelectedCardIds,
     vaultSelectedManaColors, vaultSelectedManaValues, vaultSelectedRarities, vaultSelectedSetCodes,
     vaultSetFilterQuery, vaultDropTargetClassName, vaultTotalsText, showUnownedCards, setShowUnownedCards,
-    hideLands, updateHideLands, unownedCardsStatus } = model;
+    hideLands, updateHideLands, unownedCardsStatus, sourceActions } = model;
 
 function renderPaneHome(pane: VaultPane): ReactNode {
     const availableModules = availableModulesForPaneHome(pane);
@@ -325,34 +329,45 @@ function renderPaneHome(pane: VaultPane): ReactNode {
           className="psl-source-home-grid"
           style={{ "--psl-source-home-columns": availableModules.length } as CSSProperties}
         >
-          {availableModules.map((module) => (
-            <button
-              aria-label={`Open ${pane} ${vaultModuleLabel(module, isSeasonWorkspace)}`}
-              className={[
-                "psl-source-home-card",
-                module === "Vault" ? vaultDropTargetClassName(pane) : null
-              ]
-                .filter(Boolean)
-                .join(" ")}
-              key={`${pane}-${module}`}
-              onDragEnter={module === "Vault" ? (event) => enterVaultDropTarget(event, pane) : undefined}
-              onDragLeave={module === "Vault" ? (event) => leaveVaultDropTarget(event, pane) : undefined}
-              onDragOver={module === "Vault" ? (event) => enterVaultDropTarget(event, pane) : undefined}
-              onDrop={module === "Vault" ? (event) => dropSourceCardsIntoVault(event, pane) : undefined}
-              onMouseUp={module === "Vault" ? (event) => releaseSourceCardsIntoVault(event, pane) : undefined}
-              onClick={() => openPaneModule(pane, module)}
-              type="button"
-            >
-              {module === "Search" ? (
-                <Search aria-hidden="true" size={24} />
-              ) : module === "Vault" ? (
-                <Archive aria-hidden="true" size={24} />
-              ) : (
-                <WalletCards aria-hidden="true" size={24} />
-              )}
-              <span>{vaultModuleLabel(module, isSeasonWorkspace)}</span>
-            </button>
-          ))}
+          {availableModules.map(({ detail, id, label, module }) => {
+            // Only this workspace's own Vault takes cards dropped on its card.
+            const isVaultCard = id === "Vault";
+            return (
+              <button
+                aria-label={`Open ${pane} ${label}${detail ? `: ${detail}` : ""}`}
+                className={[
+                  "psl-source-home-card",
+                  isVaultCard ? vaultDropTargetClassName(pane) : null
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                key={`${pane}-${id}`}
+                onDragEnter={isVaultCard ? (event) => enterVaultDropTarget(event, pane) : undefined}
+                onDragLeave={isVaultCard ? (event) => leaveVaultDropTarget(event, pane) : undefined}
+                onDragOver={isVaultCard ? (event) => enterVaultDropTarget(event, pane) : undefined}
+                onDrop={isVaultCard ? (event) => dropSourceCardsIntoVault(event, pane) : undefined}
+                onMouseUp={isVaultCard ? (event) => releaseSourceCardsIntoVault(event, pane) : undefined}
+                onClick={() => openPaneModule(pane, id)}
+                type="button"
+              >
+                {module === "Search" ? (
+                  <Search aria-hidden="true" size={24} />
+                ) : module === "Vault" ? (
+                  <Archive aria-hidden="true" size={24} />
+                ) : (
+                  <WalletCards aria-hidden="true" size={24} />
+                )}
+                {detail ? (
+                  <span className="psl-source-home-card-text">
+                    <span>{label}</span>
+                    <span className="psl-source-home-card-detail">{detail}</span>
+                  </span>
+                ) : (
+                  <span>{label}</span>
+                )}
+              </button>
+            );
+          })}
         </div>
       </section>
     );
@@ -406,6 +421,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
               actions={
                 <LibraryToolbar>
                   <div className="psl-vault-card-header-actions">
+              {!isSearchModule ? sourceActions : null}
               {!isSearchModule && !isSeasonWorkspace ? (
                 <>
                   <button
@@ -467,7 +483,6 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                 value={libraryDensity}
               />
               <VaultModuleSwitchButtons
-                isSeasonWorkspace={isSeasonWorkspace}
                 modules={switchableModules(pane, module)}
                 onOpenModule={(nextModule) => openPaneModule(pane, nextModule)}
               />
@@ -726,7 +741,6 @@ function renderPaneHome(pane: VaultPane): ReactNode {
           headerActions={
             <>
               <VaultModuleSwitchButtons
-                isSeasonWorkspace={isSeasonWorkspace}
                 modules={switchableModules(pane, "Deck")}
                 onOpenModule={(nextModule) => openPaneModule(pane, nextModule)}
               />
@@ -799,7 +813,6 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                   value={deckCardView}
                 />
                 <VaultModuleSwitchButtons
-                  isSeasonWorkspace={isSeasonWorkspace}
                   modules={switchableModules(pane, "Deck")}
                   onOpenModule={(nextModule) => openPaneModule(pane, nextModule)}
                 />

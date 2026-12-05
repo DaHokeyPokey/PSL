@@ -9011,6 +9011,19 @@ td > .psl-included-tag {
   font-size: 1.12rem;
 }
 
+/* /vault's season modules name their season under the module name (#471). */
+.psl-source-home-card-text {
+  display: grid;
+  gap: 0.2rem;
+}
+
+/* The card is dark in both themes, so its own light text color, not the theme's. */
+.psl-source-home-card-detail {
+  color: #fff8e6;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
 .psl-deck-home-create-card {
   display: inline-flex;
   align-items: center;

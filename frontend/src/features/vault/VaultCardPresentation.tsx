@@ -56,7 +56,8 @@ import {
   type VaultDeck,
   type VaultSearchResults,
   type VaultFilterFacet,
-  type VaultModule,
+  type VaultModuleOption,
+  type VaultPaneModuleId,
   type VaultSetFilterItem,
   type VaultSetSearchItem
 } from "./vaultDeckBuilderTypes";
@@ -69,16 +70,6 @@ import { cloneDeckCards } from "./vaultDeckBuilderState";
 import type { CardPoolEntry } from "../../api/vault";
 import type { ProfileVaultEntry } from "../../api/profile";
 
-function vaultModuleLabel(module: VaultModule, isSeasonWorkspace = false): string {
-  switch (module) {
-    case "Search":
-      return "Card Search";
-    case "Vault":
-      return isSeasonWorkspace ? "Season Pool" : "Vault";
-    case "Deck":
-      return isSeasonWorkspace ? "Season Decks" : "Decks";
-  }
-}
 
 export function VaultConfirmationDialog({
   children,
@@ -382,13 +373,11 @@ export function VaultSelectedCardOverlay({
 }
 
 export function VaultModuleSwitchButtons({
-  isSeasonWorkspace = false,
   modules,
   onOpenModule
 }: {
-  isSeasonWorkspace?: boolean;
-  modules: VaultModule[];
-  onOpenModule: (module: VaultModule) => void;
+  modules: VaultModuleOption[];
+  onOpenModule: (module: VaultPaneModuleId) => void;
 }) {
   if (modules.length === 0) {
     return null;
@@ -396,11 +385,11 @@ export function VaultModuleSwitchButtons({
 
   return (
     <>
-      {modules.map((module) => (
+      {modules.map(({ id, label, module }) => (
         <button
           className="button psl-vault-toolbar-button psl-vault-source-switch-button"
-          key={module}
-          onClick={() => onOpenModule(module)}
+          key={id}
+          onClick={() => onOpenModule(id)}
           type="button"
         >
           {module === "Search" ? (
@@ -410,7 +399,7 @@ export function VaultModuleSwitchButtons({
           ) : (
             <WalletCards aria-hidden="true" size={15} />
           )}
-          <span>{vaultModuleLabel(module, isSeasonWorkspace)}</span>
+          <span>{label}</span>
         </button>
       ))}
     </>

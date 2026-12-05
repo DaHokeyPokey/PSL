@@ -757,6 +757,30 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     event.stopPropagation();
   }
 
+  // A source or deck card drag (or a pressed card) is out, so the other workspace on /vault can refuse its drop (#471).
+  function cardDragIsOut(): boolean {
+    return (
+      sourceDragModuleRef.current !== null ||
+      sourcePointerDragStartRef.current !== null ||
+      deckDragSelectionIdsRef.current.length > 0 ||
+      deckPointerDragStartRef.current !== null
+    );
+  }
+
+  function pointerDragMovedTo(clientX: number, clientY: number): boolean {
+    const dragStart = sourcePointerDragStartRef.current ?? deckPointerDragStartRef.current;
+    return dragStart !== null && Math.hypot(clientX - dragStart.x, clientY - dragStart.y) >= 16;
+  }
+
+  // Ends a drag another workspace refused: nothing is added, and the card stays in its Vault or deck,
+  // where a missed drop would take it out.
+  function refuseCardDrop() {
+    sourceDropHandledRef.current = true;
+    clearSourceDragState();
+    deckDragFinishedRef.current = true;
+    clearDeckDragState();
+  }
+
   function deckDropTargetClassName(deckId: string): string {
     return [
       sourceDropTargetIsAvailable ? "psl-deck-drop-target" : null,
@@ -774,5 +798,5 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
       .filter(Boolean)
       .join(" ");
   }
-  return { toggleSearchCardSelection, toggleVaultCardSelection, toggleDeckCardSelection, selectedSourceCardQuantity, adjustSourceCardQuantity, deleteVaultCards, deleteVaultCard, subtractVaultSourceCards, deleteSelectedVaultCards, handleSaveVault, deleteDeckCardStack, subtractDeckCardStacks, deleteSelectedDeckCardStacks, selectAllVisibleSearchCards, selectAllVisibleVaultCards, selectAllVisibleDeckCards, selectedSourceCards, selectedCardIdsForModule, sourceDragSelectionIdsFor, startSourceCardDrag, startSourceCardPointerDrag, clearSourceDragState, finishSourceCardDrag, currentSourceSelectionIds, deckDragSelectionIdsFor, startDeckCardDrag, startDeckCardPointerDrag, clearDeckDragState, finishDeckCardDrag, finishUnhandledPointerDrag, finishUnhandledPointerDragAt, enterDeckDropTarget, leaveDeckDropTarget, enterVaultDropTarget, leaveVaultDropTarget, addSourceCardsToDeck, addSourceCardsToVault, dropSourceCardsIntoDeck, dropSourceCardsIntoVault, releaseSourceCardsIntoDeck, releaseSourceCardsIntoVault, deckDropTargetClassName, vaultDropTargetClassName };
+  return { toggleSearchCardSelection, toggleVaultCardSelection, toggleDeckCardSelection, selectedSourceCardQuantity, adjustSourceCardQuantity, deleteVaultCards, deleteVaultCard, subtractVaultSourceCards, deleteSelectedVaultCards, handleSaveVault, deleteDeckCardStack, subtractDeckCardStacks, deleteSelectedDeckCardStacks, selectAllVisibleSearchCards, selectAllVisibleVaultCards, selectAllVisibleDeckCards, selectedSourceCards, selectedCardIdsForModule, sourceDragSelectionIdsFor, startSourceCardDrag, startSourceCardPointerDrag, clearSourceDragState, finishSourceCardDrag, currentSourceSelectionIds, deckDragSelectionIdsFor, startDeckCardDrag, startDeckCardPointerDrag, clearDeckDragState, finishDeckCardDrag, finishUnhandledPointerDrag, finishUnhandledPointerDragAt, enterDeckDropTarget, leaveDeckDropTarget, enterVaultDropTarget, leaveVaultDropTarget, addSourceCardsToDeck, addSourceCardsToVault, dropSourceCardsIntoDeck, dropSourceCardsIntoVault, releaseSourceCardsIntoDeck, releaseSourceCardsIntoVault, cardDragIsOut, pointerDragMovedTo, refuseCardDrop, deckDropTargetClassName, vaultDropTargetClassName };
 }
