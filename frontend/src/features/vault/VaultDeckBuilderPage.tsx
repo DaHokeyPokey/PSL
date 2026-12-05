@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useContext, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 
 import { searchCards, type CardSearchOrder } from "../../api/cards";
 import {
@@ -19,6 +19,7 @@ import {
 } from "../../api/decks";
 import { loadProfileVault, type ProfileVaultDetail } from "../../api/profile";
 import { changeCardPoolFinish, loadCompleteCardPool, type CardFinish, type CardPoolEntry } from "../../api/vault";
+import { SeasonWorkspaceModulesContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { ChevronLeft, ChevronRight, Save } from "lucide-react";
 import { appendCardsToDraft, buildDeckDraftSummary, saveDeckCardsFromDraft } from "../decks/deckDrafts";
@@ -124,12 +125,15 @@ function deckWithCardsAdded(deck: VaultDeck, cardsToAdd: VaultCardSummary[]): Va
 
 export function VaultDeckBuilderPage({
   changedDeckIds = [],
+  openModule,
+  openRequestKey,
   poolReloadKey = 0,
   seasonId,
   seasonSets,
   workspaceMode = "profile"
 }: VaultDeckBuilderPageProps) {
   const session = useAuthSession();
+  const reportSeasonWorkspaceModules = useContext(SeasonWorkspaceModulesContext);
   const currentUserId = session.status === "authenticated" ? session.user.id : null;
   const isSeasonWorkspace = workspaceMode === "season";
   const sourceLabel = isSeasonWorkspace ? "Season Pool" : "Vault";
@@ -635,6 +639,42 @@ export function VaultDeckBuilderPage({
   // Runs when a card opens, not on every load-state change.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedCard]);
+
+  // A link's module stays where it is already open, or opens in a free pane (left first),
+  // so the other pane's open deck or pool view is not replaced.
+  useEffect(() => {
+    if (!openModule) {
+      return;
+    }
+    const openPane: VaultPane | null =
+      leftPaneModule === openModule ? "left" : rightPaneModule === openModule ? "right" : null;
+    const pane: VaultPane = openPane ?? (leftPaneModule === null ? "left" : "right");
+    if (!openPane) {
+      openPaneModule(pane, openModule);
+    }
+    // A collapsed pane hides its module on desktop, so expand it.
+    if (collapsedPane === pane) {
+      setCollapsedPane(null);
+    }
+    // Small screens show only the active pane, so the module's pane becomes it.
+    setMobilePane(pane);
+  // Runs for each link that asks for a module, even the same one again, not on every pane change.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openModule, openRequestKey]);
+
+  // The user menu hides Season Pool and Season Decks while their module is open here, in either pane.
+  useEffect(() => {
+    if (!isSeasonWorkspace || !seasonId) {
+      return;
+    }
+    const openModules = [leftPaneModule, rightPaneModule];
+    reportSeasonWorkspaceModules({
+      decks: openModules.includes("Deck"),
+      pool: openModules.includes("Vault"),
+      seasonId
+    });
+    return () => reportSeasonWorkspaceModules(null);
+  }, [isSeasonWorkspace, leftPaneModule, reportSeasonWorkspaceModules, rightPaneModule, seasonId]);
 
   function openDeck(deckId: string) {
     setActiveDeckId(deckId);

@@ -1,5 +1,5 @@
 import { type MouseEvent, useContext, useEffect, useId, useRef, useState } from "react";
-import { Link, useLocation, useParams } from "react-router-dom";
+import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
 import { loadSeason } from "../../api/seasons";
@@ -25,6 +25,10 @@ import { addImportedRows, WeeklyAddVault, weeklyAddPickKey, type WeeklyAddDraft 
 export function SeasonVaultDeckBuilderPage() {
   const location = useLocation();
   const { seasonId } = useParams();
+  // The season page and the user menu link here with the module to open; without one, the player picks.
+  const [searchParams] = useSearchParams();
+  const open = searchParams.get("open");
+  const openModule = open === "pool" ? "Vault" : open === "decks" ? "Deck" : undefined;
   const routeSeasonName = routeSeasonNameFromState(location.state);
   const setNavbarTitle = useContext(NavbarTitleContext);
   const [seasonName, setSeasonName] = useState<string | null>(routeSeasonName);
@@ -397,8 +401,12 @@ export function SeasonVaultDeckBuilderPage() {
           }}
         />
       ) : null}
+      {/* Keyed by season: another season's workspace starts fresh, without this season's pool, decks or loads. */}
       <VaultDeckBuilderPage
         changedDeckIds={changedDeckIds}
+        key={seasonId}
+        openModule={openModule}
+        openRequestKey={location.key}
         poolReloadKey={poolReloadKey}
         seasonId={seasonId}
         seasonSets={seasonSets ?? undefined}

@@ -25,6 +25,12 @@ type NavbarPageConfig = {
 
 export const NavbarTitleContext = createContext<(title: string | null) => void>(() => undefined);
 
+// Which modules a season workspace has open, in either pane; the user menu hides their entries.
+export type SeasonWorkspaceModules = { decks: boolean; pool: boolean; seasonId: string };
+export const SeasonWorkspaceModulesContext = createContext<(modules: SeasonWorkspaceModules | null) => void>(
+  () => undefined
+);
+
 export function AppShell() {
   const [session, setSessionState] = useState<AuthSessionState>({ status: "loading" });
   const [isLoggingOut, setIsLoggingOut] = useState(false);
@@ -35,6 +41,7 @@ export function AppShell() {
     title: string;
   } | null>(null);
   const [sandboxStatus, setSandboxStatus] = useState<SandboxStatus | null>(null);
+  const [workspaceModules, setWorkspaceModules] = useState<SeasonWorkspaceModules | null>(null);
   const location = useLocation();
   const navigate = useNavigate();
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
@@ -84,7 +91,13 @@ export function AppShell() {
     setMenuProfile({ avatarUrl: profile.avatarUrl, currentSeason: profile.currentSeason });
   }, []);
 
-  // Each signed-in period loads the menu profile once, so the button shows the picture at once.
+  // A season joined or left since changes the Season link and the menu's season entries.
+  const refreshMenuProfile = useCallback(() => {
+    void loadMenuProfile(loadSignInProfile);
+  }, [loadMenuProfile]);
+
+  // Each signed-in period loads the menu profile once, so the button shows the picture and the top bar
+  // its Season link at once.
   const authenticatedUserId = session.status === "authenticated" ? session.user.id : null;
   useEffect(() => {
     if (authenticatedUserId) {
@@ -180,8 +193,8 @@ export function AppShell() {
   }, [isUserMenuOpen]);
 
   const authContext = useMemo(
-    () => ({ refreshSession, session, setSession, syncMenuProfile }),
-    [refreshSession, session, setSession, syncMenuProfile]
+    () => ({ refreshMenuProfile, refreshSession, session, setSession, syncMenuProfile }),
+    [refreshMenuProfile, refreshSession, session, setSession, syncMenuProfile]
   );
   const showNavbar = session.status === "authenticated" || session.status === "unverified";
   const navbarPage = getNavbarPageConfig(location.pathname);
@@ -245,10 +258,18 @@ export function AppShell() {
         : "PSL";
   const seasonPath = menuProfile ? currentSeasonPath(menuProfile.currentSeason) : null;
   const seasonState = menuProfile ? currentSeasonState(menuProfile.currentSeason) : undefined;
+  const seasonLinkLabel = seasonState?.seasonName ? `Season: ${seasonState.seasonName}` : "Season";
+  const isOnCurrentSeason =
+    seasonPath !== null && (location.pathname === seasonPath || location.pathname.startsWith(`${seasonPath}/`));
   const menuItems =
     session.status === "authenticated"
       ? buildUserMenuItems({
           currentPath: location.pathname,
+          // Only the current season's workspace hides that season's module entries.
+          openModules:
+            workspaceModules && workspaceModules.seasonId === menuProfile?.currentSeason.seasonId
+              ? workspaceModules
+              : null,
           seasonPath,
           seasonState
         })
@@ -297,8 +318,21 @@ export function AppShell() {
                   >
                     Profile
                   </Link>
+                  {seasonPath ? (
+                    <Link
+                      aria-current={isOnCurrentSeason ? "page" : undefined}
+                      aria-label={seasonLinkLabel}
+                      className="navbar-item"
+                      state={seasonState}
+                      title={seasonLinkLabel}
+                      to={seasonPath}
+                    >
+                      Season
+                    </Link>
+                  ) : null}
                   <Link
-                    aria-current={isVaultPage ? "page" : undefined}
+                    // The current season's workspace marks the Season link instead.
+                    aria-current={isVaultPage && !isOnCurrentSeason ? "page" : undefined}
                     aria-label="Go to Vault / Deck Builder"
                     className="navbar-item"
                     to="/vault"
@@ -339,9 +373,8 @@ export function AppShell() {
                         {menuItems.map((item) => (
                           <button
                             className="psl-profile-menu-item"
-                            disabled={item.path === null}
                             key={item.label}
-                            onClick={() => item.path && handleUserMenuNavigation(item.path, item.state)}
+                            onClick={() => handleUserMenuNavigation(item.path, item.state)}
                             role="menuitem"
                             type="button"
                           >
@@ -370,9 +403,11 @@ export function AppShell() {
         <main className={mainClassName}>
           <div className="container">
             <NavbarTitleContext.Provider value={setNavbarTitle}>
-              <Suspense fallback={<RouteLoadingState />}>
-                <Outlet />
-              </Suspense>
+              <SeasonWorkspaceModulesContext.Provider value={setWorkspaceModules}>
+                <Suspense fallback={<RouteLoadingState />}>
+                  <Outlet />
+                </Suspense>
+              </SeasonWorkspaceModulesContext.Provider>
             </NavbarTitleContext.Provider>
           </div>
         </main>
@@ -434,7 +469,7 @@ function getNavbarPageConfig(pathname: string): NavbarPageConfig | null {
     return {
       iconClass: "ms-r",
       manaClass: "mana-red",
-      title: "Season Vault / Deck Builder"
+      title: "Season Pool / Decks"
     };
   }
 
@@ -530,24 +565,37 @@ function currentSeasonState(currentSeason: ProfileCurrentSeason): { seasonName: 
 
 function buildUserMenuItems({
   currentPath,
+  openModules,
   seasonPath,
   seasonState
 }: {
   currentPath: string;
+  openModules: SeasonWorkspaceModules | null;
   seasonPath: string | null;
   seasonState?: { seasonName: string | null };
 }) {
   const currentSection = currentMenuSection(currentPath);
   type UserMenuItem = {
     label: string;
-    path: string | null;
+    path: string;
     state?: { seasonName: string | null };
   };
 
   const items: Array<UserMenuItem | null> = [
     currentSection === "home" ? null : { label: "Home", path: "/home" },
     currentSection === "profile" ? null : { label: "Profile", path: "/profile" },
-    currentSection === "season" ? null : { label: "Season / Playoffs", path: seasonPath, state: seasonState },
+    // Without a current or upcoming season the season entries are left out, as the top bar's Season link is.
+    ...(seasonPath
+      ? [
+          currentSection === "season" ? null : { label: "Season", path: seasonPath, state: seasonState },
+          openModules?.pool
+            ? null
+            : { label: "Season Pool", path: `${seasonPath}/season-vault-deck-builder?open=pool`, state: seasonState },
+          openModules?.decks
+            ? null
+            : { label: "Season Decks", path: `${seasonPath}/season-vault-deck-builder?open=decks`, state: seasonState }
+        ]
+      : []),
     currentSection === "vault" ? null : { label: "Vault / Deck Builder", path: "/vault" }
   ];
 

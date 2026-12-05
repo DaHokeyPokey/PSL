@@ -88,7 +88,7 @@ const TIME_ZONE_OPTIONS = [
 
 export function ProfilePage() {
   const session = useAuthSession();
-  const { setSession, syncMenuProfile } = useAuthSessionActions();
+  const { refreshMenuProfile, setSession, syncMenuProfile } = useAuthSessionActions();
   const sessionUserId = session.status === "authenticated" ? session.user.id : null;
   const [profile, setProfile] = useState<ProfileDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -292,6 +292,9 @@ export function ProfilePage() {
           ? await acceptSeasonInviteById(inviteId)
           : await declineSeasonInviteById(inviteId);
       setSelectedInviteActionStatus(resolveInviteActionStatus(invite.status));
+      if (action === "accept") {
+        refreshMenuProfile();
+      }
     } catch (caught) {
       setNotificationError(
         safeProfileError(

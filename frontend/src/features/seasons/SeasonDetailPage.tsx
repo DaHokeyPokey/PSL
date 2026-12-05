@@ -27,7 +27,7 @@ import {
 } from "../../api/seasons";
 import { CardPoolEntry, loadCompleteCardPool } from "../../api/vault";
 import { NavbarTitleContext } from "../../app/AppShell";
-import { useAuthSession } from "../../app/AuthSessionContext";
+import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionContext";
 import { formatDate, formatLogTime, formatOptionalDate } from "../../app/formatTime";
 import { playerName } from "../../app/playerName";
 import { formatLifecyclePhase, numberField, SEASON_SETTING_DEFAULTS } from "./seasonSettings";
@@ -74,6 +74,7 @@ export function SeasonDetailPage() {
   const { seasonId } = useParams();
   const setNavbarTitle = useContext(NavbarTitleContext);
   const session = useAuthSession();
+  const { refreshMenuProfile } = useAuthSessionActions();
   const [season, setSeason] = useState<SeasonDetail | null>(null);
   const [settingsForm, setSettingsForm] = useState<SeasonSettingsForm | null>(null);
   const [participants, setParticipants] = useState<SeasonParticipantsResponse | null>(null);
@@ -369,6 +370,10 @@ export function SeasonDetailPage() {
           : current
       );
       setSuccess("Participant removed.");
+      // Removing yourself leaves the season.
+      if (participant.user.id === currentUserId) {
+        refreshMenuProfile();
+      }
     } catch (caught) {
       setError(safeSeasonError(caught, "We could not remove this participant."));
     } finally {
@@ -625,7 +630,7 @@ function SeasonDecksModule({ seasonId }: { seasonId: string }) {
           className="button is-light is-small"
           to={`/seasons/${encodeURIComponent(seasonId)}/season-vault-deck-builder`}
         >
-          Open Season Vault / Deck Builder
+          Open Season Pool / Decks
         </Link>
       </div>
     </article>

@@ -76,7 +76,7 @@ function vaultModuleLabel(module: VaultModule, isSeasonWorkspace = false): strin
     case "Vault":
       return isSeasonWorkspace ? "Season Pool" : "Vault";
     case "Deck":
-      return "Decks";
+      return isSeasonWorkspace ? "Season Decks" : "Decks";
   }
 }
 

@@ -262,8 +262,9 @@ export async function loadProfile(): Promise<ProfileDetail> {
   return normalizeProfileEnvelope(response);
 }
 
-// The user menu's load when a signed-in period starts: the same request, as its own export so app
-// tests that queue fetch responses in call order can leave it out (tests/setup.ts).
+// The app shell's own loads, when a signed-in period starts and after joining or leaving a season: the
+// same request, as its own export so app tests that queue fetch responses in call order can leave it out
+// (tests/setup.ts).
 export function loadSignInProfile(): Promise<ProfileDetail> {
   return loadProfile();
 }

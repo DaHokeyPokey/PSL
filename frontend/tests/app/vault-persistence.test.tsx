@@ -3508,7 +3508,7 @@ async function openWeeklyAddVault({
   });
   if (pool) {
     await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
-    await user.click(screen.getByRole("button", { name: "Open right Decks" }));
+    await user.click(screen.getByRole("button", { name: "Open right Season Decks" }));
   }
   if (pool && deck) {
     await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));

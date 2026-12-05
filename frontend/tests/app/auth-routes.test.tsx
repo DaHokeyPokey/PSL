@@ -401,7 +401,7 @@ describe("auth route behavior", () => {
     expect(screen.queryByRole("menuitem", { name: "Home" })).toBeNull();
     expect(screen.getByRole("menuitem", { name: "Profile" })).toBeTruthy();
 
-    await user.click(await screen.findByRole("menuitem", { name: /Season \/ Playoffs/i }));
+    await user.click(await screen.findByRole("menuitem", { name: "Season" }));
     await waitFor(() => {
       expect(paths.at(-1)).toBe("/seasons/season-current");
     });

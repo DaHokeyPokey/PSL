@@ -392,6 +392,15 @@ export function SeasonPage() {
     );
   }
 
+  // The season workspace opens with the button's module already open.
+  const openSeasonWorkspace = (open: "pool" | "decks") => {
+    if (seasonId) {
+      navigate(`/seasons/${seasonId}/season-vault-deck-builder?open=${open}`, {
+        state: { seasonName: data.season.name }
+      });
+    }
+  };
+
   if (isUpcomingPage) {
     return (
       <section className="section psl-page-section">
@@ -414,16 +423,17 @@ export function SeasonPage() {
             <div className="psl-playoff-actions">
               <button
                 className="button psl-profile-sidebar-item psl-playoff-action-button"
-                onClick={() => {
-                  if (seasonId) {
-                    navigate(`/seasons/${seasonId}/season-vault-deck-builder`, {
-                      state: { seasonName: data.season.name }
-                    });
-                  }
-                }}
+                onClick={() => openSeasonWorkspace("pool")}
                 type="button"
               >
-                Season Vault / Decks
+                Season Pool
+              </button>
+              <button
+                className="button psl-profile-sidebar-item psl-playoff-action-button"
+                onClick={() => openSeasonWorkspace("decks")}
+                type="button"
+              >
+                Season Decks
               </button>
               <button
                 className="button psl-profile-sidebar-item psl-playoff-action-button"
@@ -501,16 +511,17 @@ export function SeasonPage() {
           <div className="psl-playoff-actions">
             <button
               className="button psl-profile-sidebar-item psl-playoff-action-button"
-              onClick={() => {
-                if (seasonId) {
-                  navigate(`/seasons/${seasonId}/season-vault-deck-builder`, {
-                    state: { seasonName: data.season.name }
-                  });
-                }
-              }}
+              onClick={() => openSeasonWorkspace("pool")}
               type="button"
             >
-              Season Vault / Decks
+              Season Pool
+            </button>
+            <button
+              className="button psl-profile-sidebar-item psl-playoff-action-button"
+              onClick={() => openSeasonWorkspace("decks")}
+              type="button"
+            >
+              Season Decks
             </button>
             <button
               className="button psl-profile-sidebar-item psl-playoff-action-button"
