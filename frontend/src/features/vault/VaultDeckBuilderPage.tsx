@@ -2212,7 +2212,6 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
 
   const dialogs = (
     <>
-      {confirmElements}
       {isCreateDeckDialogOpen ? (
         <div className="psl-vault-modal-backdrop">
           <section
@@ -2324,6 +2323,8 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
           windowBlocked={isImportWindowBlocked}
         />
       ) : null}
+      {/* Last, so a confirm step opens over the dialog it came from, such as Create Deck's name and size (#361). */}
+      {confirmElements}
     </>
   );
 
@@ -2331,10 +2332,11 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     // An imported or exported profile deck joins this profile workspace's Decks.
     addProfileDeck: addImportedDeck,
     cardDragIsOut,
-    // What leaving now would drop: the Vault and every deck with unsaved changes, open or not (#361).
+    // What leaving now would drop: the Vault, every deck with unsaved changes, open or not, and a typed new deck (#361).
     unsavedChanges: [
       ...(vaultIsDirty ? ["your Vault"] : []),
-      ...decks.filter((deck) => !deckCardsMatch(deck.cards, deck.savedCards)).map((deck) => deck.name)
+      ...decks.filter((deck) => !deckCardsMatch(deck.cards, deck.savedCards)).map((deck) => deck.name),
+      ...(isCreateDeckDialogOpen && (deckNameDraft.trim() !== "" || deckSizeDraft !== 40) ? ["the new deck"] : [])
     ],
     clearModuleSelection,
     dialogs,

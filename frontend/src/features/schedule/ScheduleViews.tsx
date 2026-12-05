@@ -114,9 +114,11 @@ export function SeasonMatchPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const { confirmAction, confirmElements } = useConfirmAction();
-  // A typed but unsaved agreed time warns before leaving (#361).
+  // Set while a result form below holds unsaved edits.
+  const [hasUnsavedResult, setHasUnsavedResult] = useState(false);
+  // A typed but unsaved agreed time or result warns before leaving (#361).
   const leaveWarning = useUnsavedChangesWarning(
-    match !== null && agreedTimeInput !== toDatetimeLocalValue(match.agreedMatchTimeAt),
+    (match !== null && agreedTimeInput !== toDatetimeLocalValue(match.agreedMatchTimeAt)) || hasUnsavedResult,
     "this form"
   );
 
@@ -333,6 +335,7 @@ export function SeasonMatchPage() {
           currentUserId={currentUserId}
           isResultEntryLocked={!matchHasStarted}
           match={match}
+          onUnsavedChange={setHasUnsavedResult}
           season={season}
         />
       </div>

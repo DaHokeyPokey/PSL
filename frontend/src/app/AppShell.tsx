@@ -450,8 +450,9 @@ export function AppShell() {
               <SeasonWorkspaceModulesContext.Provider value={setWorkspaceModules}>
                 <Suspense fallback={<RouteLoadingState />}>
                   <NavigationSuccessToast />
-                  {confirmElements}
                   <Outlet />
+                  {/* After the page, so Sign out's confirm step opens over any dialog the page has open (#361). */}
+                  {confirmElements}
                 </Suspense>
               </SeasonWorkspaceModulesContext.Provider>
             </NavbarTitleContext.Provider>

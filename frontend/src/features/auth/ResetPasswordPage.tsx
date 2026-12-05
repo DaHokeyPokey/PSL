@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import { requestPasswordReset, resetPasswordWithToken } from "../../api/auth";
 import { ApiClientError } from "../../api/client";
 import { useConfirmAction } from "../../components/useConfirmAction";
+import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 
 export function ResetPasswordPage() {
   const [email, setEmail] = useState("");
@@ -14,6 +15,8 @@ export function ResetPasswordPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const { confirmAction, confirmElements } = useConfirmAction();
+  // A typed email or new password warns before leaving; only whether one is typed is kept, never the text (#361).
+  const leaveWarning = useUnsavedChangesWarning(email !== "" || newPassword !== "", "this form");
   const [resetToken] = useState(
     () =>
       new URLSearchParams(location.hash.slice(1)).get("token")?.trim() ??
@@ -54,7 +57,13 @@ export function ResetPasswordPage() {
     confirmAction({
       confirmLabel: "Send reset instructions",
       message: `Send password reset instructions to ${email.trim()}?`,
-      run: () => runConfirmed(() => requestPasswordReset(email)),
+      run: () =>
+        runConfirmed(async () => {
+          const message = await requestPasswordReset(email);
+          // Sent, so nothing is left unsaved.
+          setEmail("");
+          return message;
+        }),
       title: "Send reset instructions"
     });
   }
@@ -90,6 +99,7 @@ export function ResetPasswordPage() {
     return (
       <section className="section psl-page-section psl-auth-page">
         {confirmElements}
+        {leaveWarning}
         <div className="content">
           <p className="is-size-7 has-text-weight-semibold psl-eyebrow">Account recovery</p>
           <h1>Set new password</h1>
@@ -136,6 +146,7 @@ export function ResetPasswordPage() {
   return (
     <section className="section psl-page-section psl-auth-page">
       {confirmElements}
+      {leaveWarning}
       <div className="content">
         <p className="is-size-7 has-text-weight-semibold psl-eyebrow">Account recovery</p>
         <h1>Reset password</h1>

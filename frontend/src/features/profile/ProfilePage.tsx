@@ -120,14 +120,17 @@ export function ProfilePage() {
   const [newPassword, setNewPassword] = useState("");
   const [passwordChangeError, setPasswordChangeError] = useState<string | null>(null);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
-  // An unsaved profile summary edit or a typed password warns before leaving (#361).
+  // Set while the timezone form holds a zone that isn't saved.
+  const [isTimezoneUnsaved, setIsTimezoneUnsaved] = useState(false);
+  // An unsaved profile summary edit, a typed password or an unsaved timezone warns before leaving (#361).
   const isProfileSummaryDirty =
     isEditingProfileSummary &&
     profile !== null &&
     (draftUsername.trim() !== profile.username || (draftTitleId || null) !== (profile.selectedTitle?.id ?? null));
+  const isPasswordTyped = currentPassword !== "" || newPassword !== "";
   const leaveWarning = useUnsavedChangesWarning(
-    isProfileSummaryDirty || currentPassword !== "" || newPassword !== "",
-    isProfileSummaryDirty ? "your profile summary" : "your password change"
+    isProfileSummaryDirty || isPasswordTyped || isTimezoneUnsaved,
+    isProfileSummaryDirty ? "your profile summary" : isPasswordTyped ? "your password change" : "your timezone"
   );
 
   useEffect(() => {
@@ -658,6 +661,7 @@ export function ProfilePage() {
               onSubmit={handlePasswordChange}
             >
               <TimezoneSettingsForm
+                onUnsavedChange={setIsTimezoneUnsaved}
                 onSaved={(updatedProfile) => {
                   if (!isSaveStillCurrent()) {
                     return;
@@ -894,9 +898,11 @@ function AccountSettingsPanel({
 
 function TimezoneSettingsForm({
   onSaved,
+  onUnsavedChange,
   timezone
 }: {
   onSaved: (updatedProfile: ProfileDetail) => void;
+  onUnsavedChange: (isUnsaved: boolean) => void;
   timezone: string | null;
 }) {
   // "" is the browser's own zone, saved as null.
@@ -915,6 +921,11 @@ function TimezoneSettingsForm({
   // The server accepts any IANA name, so a zone saved in another browser may be missing from this list.
   const isSavedOptionMissing = savedTimezone !== "" && !savedOption;
   const isUnsaved = draftTimezone !== savedTimezone;
+  useEffect(() => {
+    onUnsavedChange(isUnsaved);
+    // A closed form holds nothing unsaved.
+    return () => onUnsavedChange(false);
+  }, [isUnsaved, onUnsavedChange]);
 
   // Saving confirms first; an error stays in the confirm step (#361).
   function handleSubmit(event: FormEvent<HTMLFormElement>) {

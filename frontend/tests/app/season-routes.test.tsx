@@ -3923,6 +3923,65 @@ describe("season routes", () => {
     expect(screen.getByRole("button", { name: "Submit result" })).toBeTruthy();
   });
 
+  it("keeps an edited result through Cancel and a failed save, and warns before leaving it unsaved", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope("Kept my note.")])))
+      .mockResolvedValueOnce(jsonResponse(seasonDecksEnvelope()))
+      .mockResolvedValueOnce(jsonResponse({ error: { code: "server_error", message: "Boom" } }, { status: 500 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const leaveWarns = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const patches = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH");
+    const expectDraft = () => {
+      expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-1");
+      expect((screen.getByLabelText("Result note") as HTMLTextAreaElement).value).toBe("Kept my note. Changed.");
+      expect((screen.getByLabelText("Deck played (optional)") as HTMLSelectElement).value).toBe("");
+    };
+
+    renderAt("/seasons/season-1/matches/match-1");
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(leaveWarns()).toBe(false);
+    await user.selectOptions(screen.getByLabelText("Score"), "2-1");
+    await user.type(screen.getByLabelText("Result note"), " Changed.");
+    await user.selectOptions(screen.getByLabelText("Deck played (optional)"), "");
+
+    // An edited result warns before leaving; Stay keeps the edits (#361).
+    expect(leaveWarns()).toBe(true);
+    await user.click(screen.getByRole("link", { name: "Go to Profile" }));
+    const leaveDialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    expect(within(leaveDialog).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
+    await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
+    expectDraft();
+
+    // Cancel in the confirm step keeps the editor and its edits, and sends nothing.
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await user.click(within(await findStepDialog("Save changes")).getByRole("button", { name: "Cancel" }));
+    expectDraft();
+    expect(patches()).toHaveLength(0);
+
+    // A failed save keeps the step open with the error, and the editor with its edits.
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await confirmStep(user, "Save changes");
+    expect(await within(await findStepDialog("Save changes")).findByRole("alert")).toBeTruthy();
+    expect(patches()).toHaveLength(1);
+    expect(screen.queryByText("Result updated.")).toBeNull();
+    await user.click(within(await findStepDialog("Save changes")).getByRole("button", { name: "Cancel" }));
+    expectDraft();
+    expect(leaveWarns()).toBe(true);
+
+    // The editor's own Cancel drops the edits, and leaving no longer asks.
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(leaveWarns()).toBe(false);
+  });
+
   describe("answering the other player's entry", () => {
     // Answers each request by method and path, so the order of the page's loads doesn't matter.
     function renderEntryAnswer(answer: (method: string, url: string) => Response | undefined) {

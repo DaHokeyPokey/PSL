@@ -76,6 +76,13 @@ const DEFAULT_FORM: CreateSeasonFormState = {
   rulesText: ""
 };
 const PLAYOFF_DATE_ORDER_ERROR = "Playoff start date must be after regular season end date.";
+
+// A draft whose settings saved but whose rules did not: the save failed, with its own safe message (#361).
+class RulesNotSavedError extends Error {
+  constructor() {
+    super("Season settings were saved, but the rules could not be saved. Try again.");
+  }
+}
 const CATCH_UP_START_HELP =
   "This date is in the past. The season opens in catch-up: you can build past rounds, and players can enter past results and Weekly Adds, until you finish catch-up.";
 const DATE_INPUT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -315,8 +322,8 @@ export function CreateSeasonForm() {
     setExpandedSecondarySetGroups([]);
   }
 
-  // Null when the draft's settings saved but its rules did not; the form keeps its edits for a retry.
-  async function persistDraft(): Promise<SeasonDetail | null> {
+  // Throws RulesNotSavedError when the draft's settings saved but its rules did not; the form keeps its edits for a retry.
+  async function persistDraft(): Promise<SeasonDetail> {
     const payload = toPayload(form);
     if (activeDraftId === null) {
       return await createSeason(payload);
@@ -330,8 +337,7 @@ export function CreateSeasonForm() {
       return { ...savedSeason, ...(await saveSeasonRules(activeDraftId, form.rulesText)) };
     } catch {
       setDrafts((current) => upsertDraft(current, savedSeason));
-      setError("Season settings were saved, but the rules could not be saved. Try again.");
-      return null;
+      throw new RulesNotSavedError();
     }
   }
 
@@ -493,14 +499,13 @@ export function CreateSeasonForm() {
         setIsSaving(true);
         try {
           const savedSeason = await persistDraft();
-          if (savedSeason === null) {
-            return null;
-          }
           setDrafts((current) => upsertDraft(current, savedSeason));
           resetFormState();
           return undefined;
         } catch (caught) {
-          throw new Error(safeSeasonError(caught, "We could not save this draft."));
+          throw caught instanceof RulesNotSavedError
+            ? caught
+            : new Error(safeSeasonError(caught, "We could not save this draft."));
         } finally {
           setIsSaving(false);
         }
@@ -529,9 +534,6 @@ export function CreateSeasonForm() {
         setIsPublishing(true);
         try {
           const savedSeason = await persistDraft();
-          if (savedSeason === null) {
-            return null;
-          }
           setDrafts((current) => upsertDraft(current, savedSeason));
           setActiveDraftId(savedSeason.id);
           setActiveDraftName(savedSeason.name);
@@ -542,7 +544,9 @@ export function CreateSeasonForm() {
           setPublishedPath(publishedSeason.status === "active" ? "/commissioner" : "/commissioner/upcoming-seasons");
           return null;
         } catch (caught) {
-          throw new Error(safeSeasonError(caught, "We could not publish this season."));
+          throw caught instanceof RulesNotSavedError
+            ? caught
+            : new Error(safeSeasonError(caught, "We could not publish this season."));
         } finally {
           setIsPublishing(false);
         }

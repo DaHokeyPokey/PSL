@@ -443,6 +443,45 @@ describe("Vault navigation and home", () => {
     });
   });
 
+  it("confirms a new deck over its name and size, keeps them on Cancel, and warns before leaving them unsaved", async () => {
+    const fetchMock = vaultRouteFetch();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const leaveWarns = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await openPaneModule(user, "right", "Decks");
+    await user.click(screen.getByRole("button", { name: "Create deck" }));
+    expect(leaveWarns()).toBe(false);
+    await user.type(screen.getByLabelText("Deck name"), "Sixty Deck");
+    await user.selectOptions(screen.getByLabelText("Deck size"), "60");
+
+    // A typed new deck warns before leaving; Stay keeps it (#361).
+    expect(leaveWarns()).toBe(true);
+    await user.click(screen.getByRole("link", { name: "Go to Profile" }));
+    const leaveDialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    expect(within(leaveDialog).getByText("You have unsaved changes to the new deck. Leave without saving?")).toBeTruthy();
+    await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
+    expect((screen.getByLabelText("Deck name") as HTMLInputElement).value).toBe("Sixty Deck");
+
+    // The confirm step opens over the name and size, and its Cancel keeps them (#361).
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const createStep = await findStepDialog("Create deck");
+    expect(within(createStep).getByText("Create deck Sixty Deck?")).toBeTruthy();
+    await user.click(within(createStep).getByRole("button", { name: "Cancel" }));
+    expect((screen.getByLabelText("Deck name") as HTMLInputElement).value).toBe("Sixty Deck");
+    expect((screen.getByLabelText("Deck size") as HTMLSelectElement).value).toBe("60");
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+
+    // The form's own Cancel drops it, and leaving no longer asks.
+    await user.click(within(screen.getByRole("dialog", { name: "Create Deck" })).getByRole("button", { name: "Cancel" }));
+    expect(leaveWarns()).toBe(false);
+  });
+
   it("renders Vault result tiles and creates decks from the deck home", async () => {
     globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
     const user = userEvent.setup();

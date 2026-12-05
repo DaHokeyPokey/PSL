@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import { registerUser } from "../../api/auth";
 import { ApiClientError } from "../../api/client";
 import { useConfirmAction } from "../../components/useConfirmAction";
+import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 
 const USERNAME_HELP = "Username must be 6 to 15 letters or numbers.";
 const PASSWORD_HELP =
@@ -19,6 +20,11 @@ export function SignupPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const { confirmAction, confirmElements } = useConfirmAction();
+  // Typed entries warn before leaving; only whether one is typed is kept, never the text (#361).
+  const leaveWarning = useUnsavedChangesWarning(
+    username !== "" || password !== "" || confirmPassword !== "",
+    "this form"
+  );
   const [inviteToken] = useState(
     () =>
       new URLSearchParams(location.hash.slice(1)).get("token")?.trim() ??
@@ -77,6 +83,7 @@ export function SignupPage() {
   return (
     <section className="section psl-page-section psl-auth-page">
       {confirmElements}
+      {leaveWarning}
       {!inviteToken ? (
         <div className="box psl-auth-form arcane-card">
           <div className="has-text-centered mb-5">

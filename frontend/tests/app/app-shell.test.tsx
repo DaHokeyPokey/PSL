@@ -990,6 +990,47 @@ describe("AppShell", () => {
   // The browser is pinned to New York, so EST below means the browser's zone and PST the profile's.
   const WINTER = new Date("2026-12-06T02:00:00Z");
 
+  it("warns before leaving or signing out with only an unsaved timezone, and Stay keeps the session and the zone", async () => {
+    const fetchMock = timezoneFetchMock(null, () => profileResponse({ timezone: "America/Los_Angeles" }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const leaveWarns = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    renderProfileShell();
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    const select = screen.getByLabelText("Timezone") as HTMLSelectElement;
+    expect(leaveWarns()).toBe(false);
+    await user.selectOptions(select, "America/Los_Angeles");
+
+    // A timezone-only edit warns on refresh, on Sign out and on Home (#361).
+    expect(leaveWarns()).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
+    const signOutLeave = await findStepDialog("Leave without saving");
+    expect(within(signOutLeave).getByText("You have unsaved changes to your timezone. Leave without saving?")).toBeTruthy();
+    await user.click(within(signOutLeave).getByRole("button", { name: "Stay" }));
+    expect(screen.getByRole("button", { name: "Open user menu" })).toBeTruthy();
+    expect(select.value).toBe("America/Los_Angeles");
+
+    await user.click(screen.getByRole("link", { name: "Go to Home" }));
+    const leaveDialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    expect(within(leaveDialog).getByText("You have unsaved changes to your timezone. Leave without saving?")).toBeTruthy();
+    await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
+    expect(select.value).toBe("America/Los_Angeles");
+
+    // A saved timezone no longer warns.
+    await user.click(screen.getByRole("button", { name: "Save timezone" }));
+    await confirmStep(user, "Save timezone");
+    expect(await screen.findByText("Timezone saved.")).toBeTruthy();
+    // The saved zone reaches the page's warning through the form's report, a render later.
+    await waitFor(() => expect(leaveWarns()).toBe(false));
+  });
+
   it("saves a profile timezone from Site Settings and shows every time in it at once", async () => {
     const fetchMock = timezoneFetchMock(null, () => profileResponse({ timezone: "America/Los_Angeles" }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;

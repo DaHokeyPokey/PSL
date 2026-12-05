@@ -158,6 +158,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+// Whether a refresh or tab close would ask first.
+function leaveWarns(): boolean {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
 describe("auth route behavior", () => {
   it("uses login as the unauthenticated landing route", async () => {
     globalThis.fetch = vi.fn(async () =>
@@ -251,6 +258,56 @@ describe("auth route behavior", () => {
       })
     );
     expect(screen.getByRole("link", { name: "Back to log in" })).toBeTruthy();
+  });
+
+  it("warns before leaving a typed reset email, and Stay keeps it until it is sent", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }))
+      .mockResolvedValueOnce(
+        jsonResponse({ message: "If an account exists, reset instructions were sent." }, { status: 202 })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/reset-password");
+    expect(await screen.findByRole("heading", { name: "Reset password" })).toBeTruthy();
+    expect(leaveWarns()).toBe(false);
+    await user.type(screen.getByLabelText("Email"), "Player@Example.com");
+
+    // A typed email warns on refresh and on Back to log in; Stay keeps it (#361).
+    expect(leaveWarns()).toBe(true);
+    await user.click(screen.getByRole("link", { name: "Back to log in" }));
+    const leaveDialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    expect(within(leaveDialog).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
+    await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
+    expect((screen.getByLabelText("Email") as HTMLInputElement).value).toBe("Player@Example.com");
+
+    // Once the instructions are sent, nothing is left to lose.
+    await user.click(screen.getByRole("button", { name: "Send reset instructions" }));
+    await confirmStep(user, "Send reset instructions");
+    expect(await screen.findByText("If an account exists, reset instructions were sent.")).toBeTruthy();
+    expect(leaveWarns()).toBe(false);
+  });
+
+  it("warns before leaving a typed new password until the reset succeeds", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }))
+      .mockResolvedValueOnce(jsonResponse({ message: "Password reset." }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/reset-password#token=raw-reset-token");
+    expect(await screen.findByRole("heading", { name: "Set new password" })).toBeTruthy();
+    expect(leaveWarns()).toBe(false);
+    await user.type(screen.getByLabelText("New password"), "Passw0rd!");
+    // #361
+    expect(leaveWarns()).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Reset password" }));
+    await confirmStep(user, "Reset password");
+    expect(await screen.findByText("Password reset.")).toBeTruthy();
+    expect(leaveWarns()).toBe(false);
   });
 
   it("submits reset tokens and scrubs the reset URL", async () => {
@@ -552,6 +609,28 @@ describe("auth route behavior", () => {
         method: "POST"
       })
     );
+  });
+
+  it("warns before leaving a typed signup until the account is created", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }))
+      .mockResolvedValueOnce(verifiedUserResponse("Pending Player"));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/signup#token=signup-invite-token");
+    expect(await screen.findByLabelText("Username")).toBeTruthy();
+    expect(leaveWarns()).toBe(false);
+    await user.type(screen.getByLabelText("Username"), "Pending1");
+    // #361
+    expect(leaveWarns()).toBe(true);
+    await user.type(screen.getByLabelText("Password"), "correct horse battery staple");
+    await user.type(screen.getByLabelText("Confirm password"), "correct horse battery staple");
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+    await confirmStep(user, "Create account");
+    expect(await screen.findByText("Account created. You can now log in.")).toBeTruthy();
+    expect(leaveWarns()).toBe(false);
   });
 
   it("scrubs signup token URLs after capturing the token", async () => {

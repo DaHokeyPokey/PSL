@@ -41,6 +41,7 @@ type StateSetter<T> = Dispatch<SetStateAction<T>>;
 
 const STALE_VAULT_NOTICE =
   "Your Vault changed since this page loaded it. It has been reloaded; please make your change again.";
+const STALE_VAULT_RELOAD_FAILED = "Your Vault changed since this page loaded it, and we could not reload it. Try again.";
 
 function deckStackKeys(selectionIds: string[]): string[] {
   return selectionIds
@@ -281,7 +282,8 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     setSubmittedVaultFilters({ ...submittedVaultFilters });
   }
 
-  // Throws the error for the Save Vault confirm step to show; null when the Vault was stale and reloaded (#361).
+  // Throws the error for the Save Vault confirm step to show, also when a stale Vault could not be reloaded:
+  // the edits stay for a retry. Null when the Vault was stale and reloaded (#361).
   async function handleSaveVault(): Promise<null | void> {
     const sentOwnedCards = ownedCards;
     setIsSavingProfileVault(true);
@@ -299,10 +301,10 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
       // save); the server refused the whole save, so start over from what it holds now.
       try {
         takeSavedVault(await loadProfileVault());
-        setVaultNotice(STALE_VAULT_NOTICE);
-      } catch (reloadCaught) {
-        setProfileVaultError(safeVaultPersistenceError(reloadCaught, "We could not load your Vault."));
+      } catch {
+        throw new Error(STALE_VAULT_RELOAD_FAILED);
       }
+      setVaultNotice(STALE_VAULT_NOTICE);
       return null;
     } finally {
       setIsSavingProfileVault(false);

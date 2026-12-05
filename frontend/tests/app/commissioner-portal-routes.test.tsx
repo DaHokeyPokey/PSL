@@ -4146,8 +4146,11 @@ describe("Commissioner season rules", () => {
     expect(screen.queryByRole("button", { name: "Copy rules from" })).toBeNull();
   });
 
-  function createSeasonRulesFetchMock(drafts: Record<string, unknown>[] = [], rulesSaveFails = false) {
+  function createSeasonRulesFetchMock(drafts: Record<string, unknown>[] = [], rulesSaveFails = false, canPublish = false) {
     return rulesFetchMock({}, (method, path, body) => {
+      if (canPublish && path === "/api/v1/auth/me") {
+        return verifiedUserResponse(["season_settings.write", "season_lifecycle.write"]);
+      }
       if (path === "/api/v1/seasons/defaults/create") {
         return createSeasonDefaultsResponse();
       }
@@ -4308,33 +4311,37 @@ describe("Commissioner season rules", () => {
     expect(await screen.findByText("Draft saved.")).toBeTruthy();
   });
 
-  it("keeps a loaded draft's rules in the editor when its settings save but its rules do not", async () => {
-    const fetchMock = createSeasonRulesFetchMock([seasonDetail(savedRules)], true);
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const user = userEvent.setup();
+  it.each(["Save draft", "Save and publish"])(
+    "keeps %s's step open with the error and the rules in the editor when the settings save but the rules do not",
+    async (action) => {
+      const fetchMock = createSeasonRulesFetchMock([seasonDetail(savedRules)], true, true);
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
 
-    renderAt("/commissioner/create-season");
+      renderAt("/commissioner/create-season");
 
-    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
-    await waitFor(() => expect(savedDrafts.disabled).toBe(false));
-    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
-    await user.click(screen.getByRole("button", { name: "Load" }));
-    await fireConfirmStep("Load draft");
-    fireEvent.change(screen.getByLabelText("Rules text"), { target: { value: "# Draft rules" } });
-    await user.click(screen.getByRole("button", { name: "Save draft" }));
-    await fireConfirmStep("Save draft");
+      const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+      await waitFor(() => expect(savedDrafts.disabled).toBe(false));
+      fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+      await user.click(screen.getByRole("button", { name: "Load" }));
+      await fireConfirmStep("Load draft");
+      fireEvent.change(screen.getByLabelText("Rules text"), { target: { value: "# Draft rules" } });
+      await user.click(screen.getByRole("button", { name: action }));
+      await fireConfirmStep(action);
 
-    const message = await screen.findByText(
-      "Season settings were saved, but the rules could not be saved. Try again."
-    );
-    expect(message.className).toContain("is-danger");
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/v1/seasons/season-1/settings",
-      expect.objectContaining({ method: "PUT" })
-    );
-    expect(screen.queryByText("We could not save this draft.")).toBeNull();
-    expect(screen.queryByText("Draft saved.")).toBeNull();
-    expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).value).toBe("# Draft rules");
-    expect(screen.getByText("Editing draft: Friday Sealed")).toBeTruthy();
-  });
+      // The partial save is a failure: the confirm step stays open and says so (#361).
+      const step = await findStepDialog(action);
+      expect(
+        (await within(step).findByRole("alert")).textContent
+      ).toBe("Season settings were saved, but the rules could not be saved. Try again.");
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/settings",
+        expect.objectContaining({ method: "PUT" })
+      );
+      expect(fetchMock.mock.calls.some(([path]) => String(path).endsWith("/publish"))).toBe(false);
+      expect(screen.queryByText("Draft saved.")).toBeNull();
+      expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).value).toBe("# Draft rules");
+      expect(screen.getByText("Editing draft: Friday Sealed")).toBeTruthy();
+    }
+  );
 });

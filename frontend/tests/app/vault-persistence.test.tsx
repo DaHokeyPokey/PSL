@@ -409,6 +409,64 @@ describe("Vault and season persistence", () => {
     expect(within(vaultPanel).queryByRole("button", { name: "Discard Vault" })).toBeNull();
   });
 
+  it("keeps Save Vault's step open with the error and the edits when a stale Vault cannot be reloaded", async () => {
+    let vaultLoads = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/profile/me/vault") && init?.method === "PUT") {
+        return jsonResponse(
+          { error: { code: "profile_vault_stale", message: "Your Vault changed since this page loaded it." } },
+          { status: 409 }
+        );
+      }
+      if (url.pathname.endsWith("/profile/me/vault")) {
+        vaultLoads += 1;
+        // The reload after the refused save fails.
+        return vaultLoads === 1
+          ? jsonResponse(
+              profileVaultEnvelope({
+                items: [{ card: PROFILE_VAULT_SERRA_ANGEL_CARD, personalQuantity: 1, seasonFloorQuantity: 0 }],
+                version: "vault-1"
+              })
+            )
+          : new Response("Server error", { status: 500 });
+      }
+      if (url.pathname.endsWith("/cards/sets/search")) {
+        return setSearchResponse(url);
+      }
+      if (url.pathname.endsWith("/cards/search")) {
+        return cardSearchResponse(url);
+      }
+      return verifiedUserResponse();
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const vaultPanel = await openSourceFromHome(user, "Vault");
+    await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    const serraTile = await within(vaultPanel).findByRole("article", { name: "Serra Angel" });
+    await user.click(within(serraTile).getByRole("checkbox", { name: "Select Serra Angel" }));
+    await user.click(within(vaultPanel).getByRole("button", { name: "Bulk delete selected Vault cards" }));
+    await confirmStep(user, "Delete card");
+    await waitFor(() => {
+      expect(within(vaultPanel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
+    });
+    await user.click(within(vaultPanel).getByRole("button", { name: "Save Vault" }));
+    await confirmStep(user, "Save Vault");
+
+    // Nothing was saved or reloaded: the step stays open and says so, and the delete is still there to save (#361).
+    const step = await findStepDialog("Save Vault");
+    expect((await within(step).findByRole("alert")).textContent).toBe(
+      "Your Vault changed since this page loaded it, and we could not reload it. Try again."
+    );
+    expect(vaultLoads).toBe(2);
+    await user.click(within(step).getByRole("button", { name: "Cancel" }));
+    expect(within(vaultPanel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
+    expect((within(vaultPanel).getByRole("button", { name: "Save Vault" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("shows Loading Vault. while the Vault loads, then lists its cards without a search", async () => {
     const heldVault: { release?: (response: Response) => void } = {};
     const routeFetch = vaultRouteFetch();
