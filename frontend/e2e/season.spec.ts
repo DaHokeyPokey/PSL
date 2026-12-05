@@ -12,12 +12,13 @@ type ScheduleMatch = {
   player_one: SchedulePlayer | null;
   player_two: SchedulePlayer | null;
   result_summary: { status: string } | null;
+  agreed_match_time_at: string | null;
 };
 type PlayedMatch = ScheduleMatch & { player_one: SchedulePlayer; player_two: SchedulePlayer };
 type MatchResult = {
   result: {
     status: string;
-    submissions: { user_id: string; submitted_deck: { season_deck_name: string } | null }[];
+    submissions: { user_id: string; kind: string; submitted_deck: { season_deck_name: string } | null }[];
   };
 };
 
@@ -39,38 +40,88 @@ async function postApi<T>(page: Page, path: string, data: unknown): Promise<T> {
   return (await response.json()) as T;
 }
 
-// Submits the player's result with a new, empty season deck, unless an earlier attempt already did.
-async function submitWithDeck(
+// Signs the player in, in a browser context of their own, and runs the step there.
+async function asPlayer(
   browser: Browser,
   baseURL: string | undefined,
-  seasonPath: string,
-  match: PlayedMatch,
-  player: SchedulePlayer
+  player: SchedulePlayer,
+  step: (page: Page) => Promise<void>
 ): Promise<void> {
   const context = await browser.newContext({ baseURL });
   try {
     const page = await context.newPage();
     // The login field takes a username too.
     await loginAs(page, { email: player.username, username: player.username });
-    const matchPath = `${seasonPath}/matches/${match.id}`;
-    // No result yet answers 404.
-    const existing = await page.request.get(`${matchPath}/result`);
-    const submissions = existing.ok() ? ((await existing.json()) as MatchResult).result.submissions : [];
-    if (submissions.some((submission) => submission.user_id === player.id)) {
-      return;
-    }
-    const { deck } = await postApi<{ deck: { id: string } }>(page, `${seasonPath}/decks`, {
-      name: `Deck used ${player.username} ${Date.now()}`
-    });
-    await postApi(page, `${matchPath}/result-submissions`, {
-      winner_user_id: match.player_one.id,
-      player_one_game_wins: 2,
-      player_two_game_wins: 1,
-      season_deck_id: deck.id
-    });
+    await step(page);
   } finally {
     await context.close();
   }
+}
+
+async function newSeasonDeck(page: Page, seasonPath: string, player: SchedulePlayer): Promise<string> {
+  const { deck } = await postApi<{ deck: { id: string } }>(page, `${seasonPath}/decks`, {
+    name: `Deck used ${player.username} ${Date.now()}`
+  });
+  return deck.id;
+}
+
+// The match page's own rule (hasMatchStarted in ScheduleViews.tsx): a match has started once its
+// agreed time has passed, and one with no agreed time never has. Until then the page offers no
+// Confirm or Dispute.
+function hasStarted(match: ScheduleMatch): boolean {
+  return match.agreed_match_time_at !== null && new Date(match.agreed_match_time_at).getTime() <= Date.now();
+}
+
+// The seed agrees no match times, so player one agrees one an hour ago, as players do on the match
+// page, unless an earlier attempt already did.
+async function startMatch(page: Page, seasonPath: string, match: PlayedMatch): Promise<void> {
+  if (hasStarted(match)) {
+    return;
+  }
+  const path = `${seasonPath}/schedule/matches/${match.id}/agreed-time`;
+  const response = await page.request.put(path, {
+    data: { agreed_match_time_at: new Date(Date.now() - 60 * 60 * 1000).toISOString() },
+    headers: { Origin: new URL(page.url()).origin }
+  });
+  expect(response.ok(), `${path} ${response.status()}`).toBe(true);
+}
+
+// Player one starts the match and enters the result (player one won 2-1), unless an earlier attempt
+// already did.
+async function enterResult(page: Page, seasonPath: string, match: PlayedMatch, withDeck: boolean): Promise<void> {
+  await startMatch(page, seasonPath, match);
+  const matchPath = `${seasonPath}/matches/${match.id}`;
+  // No result yet answers 404.
+  const existing = await page.request.get(`${matchPath}/result`);
+  const submissions = existing.ok() ? ((await existing.json()) as MatchResult).result.submissions : [];
+  if (submissions.some((submission) => submission.kind === "entry")) {
+    return;
+  }
+  await postApi(page, `${matchPath}/result`, {
+    winner_user_id: match.player_one.id,
+    player_one_game_wins: 2,
+    player_two_game_wins: 1,
+    season_deck_id: withDeck ? await newSeasonDeck(page, seasonPath, match.player_one) : null
+  });
+}
+
+// Pairs outside the accounts other specs sign in as, so their decks and results stay untouched.
+async function freePairs(page: Page, seasonPath: string): Promise<PlayedMatch[]> {
+  const { schedule } = await readApi<{ schedule: { matches: ScheduleMatch[] } }>(page, `${seasonPath}/schedule`);
+  const otherSpecUsers = new Set(Object.values(users).map((user) => user.username));
+  return schedule.matches.filter(
+    (match): match is PlayedMatch =>
+      !match.is_bye &&
+      [match.player_one, match.player_two].every((player) => player && !otherSpecUsers.has(player.username))
+  );
+}
+
+async function activeSeasonHref(page: Page): Promise<string> {
+  const seasonHref =
+    (await page.getByRole("link", { name: new RegExp(`Continue ${activeSeasonName}`, "i") }).getAttribute("href")) ??
+    "";
+  expect(seasonHref).toMatch(/^\/seasons\/[0-9a-f-]+$/i);
+  return seasonHref;
 }
 
 test.describe("season journeys", () => {
@@ -113,63 +164,66 @@ test.describe("season journeys", () => {
     await expect(savedDrafts).not.toContainText(draftName);
   });
 
-  test("member opens another pair's confirmed match from the weekly board and sees both decks", async ({
+  test("one player enters a result, the other confirms it, and the board shows the final score and both decks", async ({
     baseURL,
     browser,
     page
   }) => {
     await loginAs(page, users.member);
-    const seasonHref =
-      (await page.getByRole("link", { name: new RegExp(`Continue ${activeSeasonName}`, "i") }).getAttribute("href")) ??
-      "";
-    expect(seasonHref).toMatch(/^\/seasons\/[0-9a-f-]+$/i);
+    const seasonHref = await activeSeasonHref(page);
     const seasonPath = `/api/v1${seasonHref}`;
-    const { schedule } = await readApi<{ schedule: { matches: ScheduleMatch[] } }>(page, `${seasonPath}/schedule`);
 
-    // A pair outside the accounts other specs sign in as, so their decks and results stay untouched.
-    const otherSpecUsers = new Set(Object.values(users).map((user) => user.username));
-    const candidates = schedule.matches.filter(
-      (match): match is PlayedMatch =>
-        !match.is_bye &&
-        [match.player_one, match.player_two].every((player) => player && !otherSpecUsers.has(player.username))
-    );
-    // A pending match, or the one an earlier attempt (a CI retry) already confirmed with both decks.
+    // A pending match, or the one an earlier attempt (a CI retry) entered or confirmed with both decks.
     let match: PlayedMatch | undefined;
-    for (const candidate of candidates) {
+    for (const candidate of await freePairs(page, seasonPath)) {
       const status = candidate.result_summary?.status;
       if (status === "confirmed") {
         // The seed confirms some matches with no submissions at all.
         const { result } = await readApi<MatchResult>(page, `${seasonPath}/matches/${candidate.id}/result`);
         if (result.submissions.filter((submission) => submission.submitted_deck).length < 2) continue;
-      } else if (status !== "tbd") {
+      } else if (status !== "tbd" && status !== "entered") {
         continue;
       }
       match = candidate;
       break;
     }
     if (!match) throw new Error("No pending match between two players free for this spec.");
-    const players = [match.player_one, match.player_two];
+    const played = match;
+    const [playerOne, playerTwo] = [played.player_one, played.player_two];
 
-    // The same score from both players confirms the result.
-    for (const player of players) {
-      await submitWithDeck(browser, baseURL, seasonPath, match, player);
+    if (played.result_summary?.status !== "confirmed") {
+      await asPlayer(browser, baseURL, playerOne, (playerPage) => enterResult(playerPage, seasonPath, played, true));
+      // The other player confirms the entry on the match page, with the deck they played.
+      await asPlayer(browser, baseURL, playerTwo, async (playerPage) => {
+        const deckId = await newSeasonDeck(playerPage, seasonPath, playerTwo);
+        await playerPage.goto(`${seasonHref}/matches/${played.id}`);
+        await expect(playerPage.getByText(`${shownName(playerOne)} entered the result: ${shownName(playerOne)} won 2-1`)).toBeVisible();
+        await playerPage.getByLabel("Deck played (optional)").selectOption(deckId);
+        await playerPage.getByRole("button", { name: "Confirm", exact: true }).click();
+        await expect(playerPage.getByText("Result confirmed.")).toBeVisible();
+      });
     }
-    const { result } = await readApi<MatchResult>(page, `${seasonPath}/matches/${match.id}/result`);
+    const { result } = await readApi<MatchResult>(page, `${seasonPath}/matches/${played.id}/result`);
     expect(result.status).toBe("confirmed");
 
     await page.goto(seasonHref);
     const board = page.getByRole("region", { name: "Weekly Matches" });
-    await board.getByRole("combobox", { name: "Weekly Matches week" }).selectOption(`round-${match.round_number}`);
-    await board
-      .getByRole("link", { name: `Match details for ${shownName(match.player_one)} vs ${shownName(match.player_two)}` })
-      .click();
-    await expect(page).toHaveURL(new RegExp(`/matches/${match.id}$`));
+    await board.getByRole("combobox", { name: "Weekly Matches week" }).selectOption(`round-${played.round_number}`);
+    const detailsLinkName = `Match details for ${shownName(playerOne)} vs ${shownName(playerTwo)}`;
+    // A has: locator is looked up inside each article, so it must not start from the board.
+    const row = board.getByRole("article").filter({ has: page.getByRole("link", { name: detailsLinkName }) });
+    // The Result cell is the winner's name and a score pill: two spans in one <strong>, with no
+    // space between them in the text, so check each part rather than one joined string.
+    const resultCell = row.locator("strong", { hasText: "2-1" });
+    await expect(resultCell).toContainText(shownName(playerOne));
+    await board.getByRole("link", { name: detailsLinkName }).click();
+    await expect(page).toHaveURL(new RegExp(`/matches/${played.id}$`));
 
     const deckNames = new Map(
       result.submissions.map((submission) => [submission.user_id, submission.submitted_deck?.season_deck_name ?? ""])
     );
     const deckUsed = page.getByRole("region", { name: "Deck used" });
-    for (const player of players) {
+    for (const player of [playerOne, playerTwo]) {
       const deckName = deckNames.get(player.id) ?? "";
       expect(deckName, `${player.username}'s deck`).not.toBe("");
       await deckUsed.getByRole("button", { name: deckName, exact: true }).click();
@@ -178,5 +232,46 @@ test.describe("season journeys", () => {
       await page.keyboard.press("Escape");
       await expect(deck).toHaveCount(0);
     }
+  });
+
+  test("the other player disputes an entered result with a note, and the commissioner picks the entry", async ({
+    baseURL,
+    browser,
+    page
+  }) => {
+    const note = "E2E dispute: game three went the other way.";
+    await loginAs(page, users.commissioner);
+    const seasonHref = await activeSeasonHref(page);
+    const seasonPath = `/api/v1${seasonHref}`;
+
+    // Taken from the end of the schedule, away from the confirm journey's match: a pending match, or
+    // the one an earlier attempt (a CI retry) entered or disputed.
+    const match = (await freePairs(page, seasonPath))
+      .reverse()
+      .find((candidate) => ["tbd", "entered", "dispute"].includes(candidate.result_summary?.status ?? ""));
+    if (!match) throw new Error("No pending match between two players free for this spec.");
+    const [playerOne, playerTwo] = [match.player_one, match.player_two];
+
+    if (match.result_summary?.status !== "dispute") {
+      await asPlayer(browser, baseURL, playerOne, (playerPage) => enterResult(playerPage, seasonPath, match, false));
+      await asPlayer(browser, baseURL, playerTwo, async (playerPage) => {
+        await playerPage.goto(`${seasonHref}/matches/${match.id}`);
+        await playerPage.getByRole("button", { name: "Dispute", exact: true }).click();
+        await playerPage.getByLabel("Note (optional)").fill(note);
+        await playerPage.getByRole("button", { name: "Submit dispute" }).click();
+        await expect(playerPage.getByText("Dispute submitted.")).toBeVisible();
+      });
+    }
+
+    await page.goto(`${seasonHref}/matches/${match.id}?from=commissioner`);
+    await expect(page.getByText("Result dispute open")).toBeVisible();
+    await expect(page.getByText(note)).toBeVisible();
+    // The dispute has no score of its own, so only the entry is offered.
+    await expect(page.getByRole("button", { name: `Resolve with ${shownName(playerTwo)} submission` })).toHaveCount(0);
+    await page.getByRole("button", { name: `Resolve with ${shownName(playerOne)} submission` }).click();
+    await expect(page.getByText("Result resolved.")).toBeVisible();
+
+    const { result } = await readApi<MatchResult>(page, `${seasonPath}/matches/${match.id}/result`);
+    expect(result.status).toBe("confirmed");
   });
 });

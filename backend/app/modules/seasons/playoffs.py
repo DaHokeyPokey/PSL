@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Literal, Protocol, cast
 
@@ -33,6 +33,11 @@ from app.modules.seasons.models import (
     SeasonScheduleRound,
     SeasonScheduleStatus,
     SeasonStatus,
+)
+from app.modules.seasons.schedules import (
+    _load_entered_match_ids,
+    _load_match_results_by_match_id,
+    _result_summary_for_match,
 )
 from app.modules.seasons.shared import (
     ARCHIVE_GRACE_PERIOD,
@@ -80,6 +85,8 @@ class PlayoffBracketResult:
     warnings: tuple[str, ...] = ()
     # The schedule matches the bracket links to, for their agreed times.
     season_matches: tuple[SeasonMatch, ...] = ()
+    # Each linked schedule match's result status, as the weekly board shows it (#498).
+    result_statuses: dict[uuid.UUID, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -350,6 +357,29 @@ async def _load_schedule_matches(
 ) -> tuple[SeasonMatch, ...]:
     result = await db.execute(select(SeasonMatch).where(SeasonMatch.schedule_id == schedule_id))
     return tuple(cast(list[SeasonMatch], result.scalars().all()))
+
+
+async def _load_result_statuses(
+    db: PlayoffDbSession,
+    *,
+    bracket: SeasonPlayoffBracket,
+    season_matches: tuple[SeasonMatch, ...],
+) -> dict[uuid.UUID, str]:
+    """The status only, never a pending score, note or deck; none for a draft bracket."""
+    if bracket.status is SeasonPlayoffBracketStatus.DRAFT:
+        return {}
+    match_ids = {match.id for match in season_matches if not match.is_bye}
+    results = await _load_match_results_by_match_id(db, match_ids=match_ids)
+    entered = await _load_entered_match_ids(db, match_results=results.values())
+    return {
+        match_id: _result_summary_for_match(
+            match_result=results.get(match_id),
+            player_one=None,
+            player_two=None,
+            entered=match_id in entered,
+        ).status
+        for match_id in match_ids
+    }
 
 
 async def _load_playoff_match_by_match_id(
@@ -1077,12 +1107,18 @@ async def get_playoff_bracket(
     schedule = await _load_schedule(db, schedule_id=bracket.schedule_id)
     if schedule is None:
         raise PlayoffNotFoundError()
+    seeds = await _load_bracket_seeds(db, bracket_id=bracket.id)
+    matches = await _load_bracket_matches(db, bracket_id=bracket.id)
+    season_matches = await _load_schedule_matches(db, schedule_id=schedule.id)
     return PlayoffBracketResult(
         bracket=bracket,
         schedule=schedule,
-        seeds=await _load_bracket_seeds(db, bracket_id=bracket.id),
-        matches=await _load_bracket_matches(db, bracket_id=bracket.id),
-        season_matches=await _load_schedule_matches(db, schedule_id=schedule.id),
+        seeds=seeds,
+        matches=matches,
+        season_matches=season_matches,
+        result_statuses=await _load_result_statuses(
+            db, bracket=bracket, season_matches=season_matches
+        ),
     )
 
 
@@ -1119,12 +1155,18 @@ async def get_playoff_bracket_by_id(
     schedule = await _load_schedule(db, schedule_id=bracket.schedule_id)
     if schedule is None:
         raise PlayoffNotFoundError()
+    seeds = await _load_bracket_seeds(db, bracket_id=bracket.id)
+    matches = await _load_bracket_matches(db, bracket_id=bracket.id)
+    season_matches = await _load_schedule_matches(db, schedule_id=schedule.id)
     return PlayoffBracketResult(
         bracket=bracket,
         schedule=schedule,
-        seeds=await _load_bracket_seeds(db, bracket_id=bracket.id),
-        matches=await _load_bracket_matches(db, bracket_id=bracket.id),
-        season_matches=await _load_schedule_matches(db, schedule_id=schedule.id),
+        seeds=seeds,
+        matches=matches,
+        season_matches=season_matches,
+        result_statuses=await _load_result_statuses(
+            db, bracket=bracket, season_matches=season_matches
+        ),
     )
 
 
@@ -1364,12 +1406,17 @@ async def publish_playoff_bracket(
         )
         await db.flush()
         await db.commit()
+        matches = await _load_bracket_matches(db, bracket_id=bracket.id)
+        season_matches = await _load_schedule_matches(db, schedule_id=schedule.id)
         return PlayoffBracketResult(
             bracket=bracket,
             schedule=schedule,
             seeds=seeds,
-            matches=await _load_bracket_matches(db, bracket_id=bracket.id),
-            season_matches=await _load_schedule_matches(db, schedule_id=schedule.id),
+            matches=matches,
+            season_matches=season_matches,
+            result_statuses=await _load_result_statuses(
+                db, bracket=bracket, season_matches=season_matches
+            ),
         )
     except Exception:
         await db.rollback()
@@ -1647,6 +1694,7 @@ async def finalize_playoff_bracket(
                 db, season_id=season.id, timestamp=timestamp
             )
         await db.commit()
+        season_matches = await _load_schedule_matches(db, schedule_id=bracket.schedule_id)
         return PlayoffBracketResult(
             bracket=bracket,
             schedule=SeasonSchedule(
@@ -1658,7 +1706,10 @@ async def finalize_playoff_bracket(
             ),
             seeds=seeds,
             matches=matches,
-            season_matches=await _load_schedule_matches(db, schedule_id=bracket.schedule_id),
+            season_matches=season_matches,
+            result_statuses=await _load_result_statuses(
+                db, bracket=bracket, season_matches=season_matches
+            ),
         )
     except Exception:
         await db.rollback()

@@ -22,6 +22,7 @@ from app.modules.seasons.models import (
     SeasonParticipantRole,
     SeasonParticipantStatus,
     SeasonPlayoffBracketStatus,
+    SeasonResultSubmissionKind,
     SeasonScheduleKind,
     SeasonScheduleStatus,
     SeasonStatus,
@@ -1050,6 +1051,13 @@ class ScheduleMatchEnvelope(BaseModel):
         return cls(match=ScheduleMatchResponse.from_result(result))
 
 
+def _normalized_note(value: str | None) -> str | None:
+    if value is None:
+        return None
+    normalized = value.strip()
+    return normalized or None
+
+
 class ResultSubmissionRequest(BaseModel):
     winner_user_id: uuid.UUID
     player_one_game_wins: int = Field(ge=0, le=2)
@@ -1060,10 +1068,7 @@ class ResultSubmissionRequest(BaseModel):
     @field_validator("note")
     @classmethod
     def normalize_note(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        normalized = value.strip()
-        return normalized or None
+        return _normalized_note(value)
 
     def to_score(self) -> MatchResultScore:
         return MatchResultScore(
@@ -1071,6 +1076,24 @@ class ResultSubmissionRequest(BaseModel):
             player_one_game_wins=self.player_one_game_wins,
             player_two_game_wins=self.player_two_game_wins,
         )
+
+
+class ResultConfirmRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    entry_version: datetime = Field(
+        description="The entry's updated_at as the player saw it; a changed entry is refused."
+    )
+    season_deck_id: uuid.UUID | None = None
+
+
+class ResultDisputeRequest(ResultConfirmRequest):
+    note: str | None = Field(default=None, max_length=5000)
+
+    @field_validator("note")
+    @classmethod
+    def normalize_note(cls, value: str | None) -> str | None:
+        return _normalized_note(value)
 
 
 class ResultResolutionRequest(BaseModel):
@@ -1116,16 +1139,30 @@ class SubmittedDeckResponse(BaseModel):
 
 
 class ResultSubmissionResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
     id: uuid.UUID
     user_id: uuid.UUID
-    winner_user_id: uuid.UUID
-    player_one_game_wins: int
-    player_two_game_wins: int
+    kind: SeasonResultSubmissionKind
+    # An entry or a confirmation carries the score; a dispute carries none.
+    winner_user_id: uuid.UUID | None
+    player_one_game_wins: int | None
+    player_two_game_wins: int | None
     note: str | None
-    season_deck_id: uuid.UUID | None
-    season_deck_name: str | None
+    season_deck_id: uuid.UUID | None = Field(
+        description="Null unless this viewer may see the deck, as for submitted_deck."
+    )
+    season_deck_name: str | None = Field(
+        description="Null unless this viewer may see the deck, as for submitted_deck."
+    )
+    has_deck: bool = Field(
+        description="Whether the player chose a deck, for every viewer; never which one."
+    )
     submitted_deck: SubmittedDeckResponse | None
     submitted_at: datetime
+    updated_at: datetime = Field(
+        description="The entry's version, which Confirm and Dispute send back."
+    )
 
 
 class MatchResultResponse(BaseModel):
@@ -1138,6 +1175,9 @@ class MatchResultResponse(BaseModel):
     player_one_game_wins: int | None
     player_two_game_wins: int | None
     attempt_number: int
+    auto_confirm_at: datetime | None = Field(
+        description="When the unanswered entry confirms itself, for those who see it."
+    )
     submissions: list[ResultSubmissionResponse]
 
     @classmethod
@@ -1151,16 +1191,29 @@ class MatchResultResponse(BaseModel):
             player_one_game_wins=result.player_one_game_wins,
             player_two_game_wins=result.player_two_game_wins,
             attempt_number=result.attempt_number,
+            auto_confirm_at=context.auto_confirm_at,
             submissions=[
                 ResultSubmissionResponse(
                     id=submission.id,
                     user_id=submission.user_id,
+                    kind=submission.kind,
                     winner_user_id=submission.winner_user_id,
                     player_one_game_wins=submission.player_one_game_wins,
                     player_two_game_wins=submission.player_two_game_wins,
                     note=submission.note,
-                    season_deck_id=submission.season_deck_id,
-                    season_deck_name=submission.season_deck_name,
+                    # A deck this viewer may not see keeps its id and name hidden too (#494,
+                    # #498): an id seen on an earlier confirmed result would give its name away.
+                    season_deck_id=(
+                        submission.season_deck_id
+                        if submission.id in context.submitted_deck_cards
+                        else None
+                    ),
+                    season_deck_name=(
+                        submission.season_deck_name
+                        if submission.id in context.submitted_deck_cards
+                        else None
+                    ),
+                    has_deck=submission.season_deck_id is not None,
                     submitted_deck=(
                         SubmittedDeckResponse(
                             season_deck_id=submission.season_deck_id,
@@ -1184,6 +1237,7 @@ class MatchResultResponse(BaseModel):
                         else None
                     ),
                     submitted_at=submission.submitted_at,
+                    updated_at=submission.updated_at,
                 )
                 for submission in context.visible_submissions
             ],
@@ -1317,6 +1371,9 @@ class PlayoffMatchResponse(BaseModel):
     loser_place: int | None
     agreed_match_time_at: datetime | None
     agreed_match_time_set_by_user_id: uuid.UUID | None
+    # The linked match's result status, as on the weekly board (#498): tbd, entered, dispute,
+    # confirmed, forfeit or cancelled. Null in a draft bracket and before a match is linked.
+    result_status: str | None = None
 
 
 class PlayoffBracketResponse(BaseModel):
@@ -1400,6 +1457,9 @@ class PlayoffBracketResponse(BaseModel):
                     agreed_match_time_set_by_user_id=(
                         linked.agreed_match_time_set_by_user_id if linked is not None else None
                     ),
+                    result_status=(
+                        result.result_statuses.get(linked.id) if linked is not None else None
+                    ),
                 )
                 for match in result.matches
                 # The schedule match the bracket slot links to, once it has both players.
@@ -1437,6 +1497,8 @@ __all__ = [
     "PlayoffGenerateRequest",
     "PlayoffSeedAdjustmentRequest",
     "RegularSeasonSnapshotEnvelope",
+    "ResultConfirmRequest",
+    "ResultDisputeRequest",
     "ResultForfeitRequest",
     "ResultResolutionRequest",
     "ResultSubmissionRequest",
