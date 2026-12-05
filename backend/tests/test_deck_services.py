@@ -1650,6 +1650,12 @@ def test_the_owner_renames_a_season_deck_and_its_results_keep_the_name_used_then
         "Izzet Tempo",
         "Izzet Control",
     )
+    # The deck spotlight, also the most-played deck insight, describes the deck as it is now.
+    assert dashboard.deck_spotlight is not None
+    assert (dashboard.deck_spotlight.deck_id, dashboard.deck_spotlight.name) == (
+        izzet.id,
+        "Izzet Control",
+    )
 
 
 @pytest.mark.parametrize(

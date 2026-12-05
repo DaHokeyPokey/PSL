@@ -609,7 +609,8 @@ async def _load_deck_spotlight(
         deck_id=deck_id,
         season_id=latest.season_id,
         season_name=season_names.get(latest.season_id),
-        name=latest.deck_name,
+        # The deck as it is called now (#466); once it is gone, the name its last result kept.
+        name=latest.current_deck_name or latest.deck_name,
         representative_card=metadata.representative_card if metadata else None,
         representative_set=metadata.representative_set if metadata else None,
         color_identity=metadata.color_identity if metadata else (),

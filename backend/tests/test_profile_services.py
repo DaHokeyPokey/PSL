@@ -1746,8 +1746,10 @@ def make_deck_match(
     game_losses: int,
     played_at: datetime = datetime(2026, 6, 13, 20, 0, tzinfo=UTC),
     deck_name: str = "Main",
+    current_deck_name: str | None = None,
 ) -> SeasonDeckMatch:
     return SeasonDeckMatch(
+        current_deck_name=current_deck_name,
         match_id=uuid.uuid4(),
         week_number=1,
         is_playoff=False,
@@ -2059,6 +2061,41 @@ def test_most_played_deck_breaks_ties_by_the_most_recent_match() -> None:
 
     assert most_played is not None and most_played[0] == newer
     assert profile_dashboard._most_played_deck([]) is None
+
+
+@pytest.mark.parametrize(
+    ("current_deck_name", "shown"),
+    [
+        # Renamed: the spotlight, which is the most-played deck insight, shows the name now (#466).
+        ("Izzet Control", "Izzet Control"),
+        # The deck is gone: the name its last result was submitted with.
+        (None, "Izzet Tempo"),
+    ],
+)
+def test_the_deck_spotlight_shows_the_deck_name_now_or_its_last_stored_name(
+    monkeypatch: pytest.MonkeyPatch, current_deck_name: str | None, shown: str
+) -> None:
+    async def no_metadata(db: object, *, deck_ids: object) -> dict[uuid.UUID, object]:
+        return {}
+
+    monkeypatch.setattr(profile_dashboard, "_load_season_deck_summary_metadata", no_metadata)
+    played = make_deck_match(
+        won=True,
+        game_wins=2,
+        game_losses=0,
+        deck_name="Izzet Tempo",
+        current_deck_name=current_deck_name,
+    )
+
+    spotlight = asyncio.run(
+        profile_dashboard._load_deck_spotlight(
+            cast(profile_services.ProfileDbSession, FakeSession()),
+            counted=[(uuid.uuid4(), played)],
+            season_names={},
+        )
+    )
+
+    assert spotlight is not None and spotlight.name == shown
 
 
 def test_profile_dashboard_is_empty_for_a_new_player() -> None:
