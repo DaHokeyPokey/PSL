@@ -45,3 +45,8 @@ export async function confirmStep(user: UserEvent, buttonName: string | RegExp) 
 export async function fireConfirmStep(buttonName: string | RegExp) {
   fireEvent.click(within(await findStepDialog(buttonName)).getByRole("button", { name: buttonName }));
 }
+
+// The page's "Leave without saving?" warning, which must also be the dialog on top (#361).
+export function findLeaveDialog(): Promise<HTMLElement> {
+  return findStepDialog("Leave without saving");
+}

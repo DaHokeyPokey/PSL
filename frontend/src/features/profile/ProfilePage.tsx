@@ -34,7 +34,7 @@ import { formatOptionalDate } from "../../app/formatTime";
 import { playerName } from "../../app/playerName";
 import { MagicSymbol } from "../../components/MagicSymbol";
 import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
-import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
+import { leaveWarningMessage, useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import {
   DashboardDeckSpotlightPanel,
   DashboardLeagueInsights,
@@ -216,6 +216,26 @@ export function ProfilePage() {
     setDraftTitleId(profile.selectedTitle?.id ?? "");
     setIsEditingProfileSummary(true);
     setError(null);
+  }
+
+  // Leaving Site Settings drops the timezone form and its unsaved zone, so that asks first, like leaving the page (#361).
+  // The password fields and the profile summary are kept by the page, so they survive the switch.
+  function leaveSettings(next: () => void) {
+    if (!isTimezoneUnsaved) {
+      next();
+      return;
+    }
+    confirmAction({
+      cancelLabel: "Stay",
+      confirmLabel: "Leave without saving",
+      danger: true,
+      message: leaveWarningMessage("your timezone"),
+      run: () => {
+        next();
+        return null;
+      },
+      title: "Leave without saving?"
+    });
   }
 
   async function openNotifications() {
@@ -614,7 +634,7 @@ export function ProfilePage() {
                       ? "psl-profile-sidebar-item is-active"
                       : "psl-profile-sidebar-item"
                   }
-                  onClick={() => void openNotifications()}
+                  onClick={() => leaveSettings(() => void openNotifications())}
                   type="button"
                 >
                   Notifications
@@ -655,7 +675,7 @@ export function ProfilePage() {
               error={passwordChangeError}
               isSubmitting={isChangingPassword}
               newPassword={newPassword}
-              onBack={showDashboard}
+              onBack={() => leaveSettings(showDashboard)}
               onCurrentPasswordChange={setCurrentPassword}
               onNewPasswordChange={setNewPassword}
               onSubmit={handlePasswordChange}

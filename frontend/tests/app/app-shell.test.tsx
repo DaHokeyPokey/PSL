@@ -6,7 +6,7 @@ import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { confirmStep, findStepDialog } from "../confirmStep";
+import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
 import { readFileSync } from "node:fs";
 
 import { AppShell } from "../../src/app/AppShell";
@@ -836,7 +836,7 @@ describe("AppShell", () => {
 
     // Leaving with a typed password asks first; Stay keeps it (#361).
     await user.click(within(screen.getByRole("navigation", { name: "main navigation" })).getByRole("link", { name: "Home" }));
-    const leaveDialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    const leaveDialog = await findLeaveDialog();
     expect(within(leaveDialog).getByText("You have unsaved changes to your password change. Leave without saving?")).toBeTruthy();
     await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
     expect((screen.getByLabelText("New password") as HTMLInputElement).value).toBe("Passw0rd!");
@@ -893,7 +893,7 @@ describe("AppShell", () => {
 
     // Leaving with the edit unsaved asks first; Stay keeps it (#361).
     await user.click(within(screen.getByRole("navigation", { name: "main navigation" })).getByRole("link", { name: "Home" }));
-    const leaveDialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    const leaveDialog = await findLeaveDialog();
     expect(within(leaveDialog).getByText("You have unsaved changes to your profile summary. Leave without saving?")).toBeTruthy();
     await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
     expect((screen.getByLabelText("Username") as HTMLInputElement).value).toBe("deckmaster");
@@ -990,6 +990,35 @@ describe("AppShell", () => {
   // The browser is pinned to New York, so EST below means the browser's zone and PST the profile's.
   const WINTER = new Date("2026-12-06T02:00:00Z");
 
+  it("asks before Dashboard or Notifications drops an unsaved timezone: Stay keeps it, Leave drops it", async () => {
+    const fetchMock = timezoneFetchMock(null, () => profileResponse({ timezone: "America/Los_Angeles" }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    await user.selectOptions(screen.getByLabelText("Timezone"), "America/Los_Angeles");
+
+    // Switching views would drop the selection, so it asks first (#361); Stay keeps the exact zone.
+    for (const name of ["Dashboard", "Notifications"]) {
+      await user.click(screen.getByRole("button", { name }));
+      const leaveDialog = await findLeaveDialog();
+      expect(within(leaveDialog).getByText("You have unsaved changes to your timezone. Leave without saving?")).toBeTruthy();
+      await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
+      expect((screen.getByLabelText("Timezone") as HTMLSelectElement).value).toBe("America/Los_Angeles");
+    }
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
+
+    // Leave without saving goes to the Dashboard and drops the selection.
+    await user.click(screen.getByRole("button", { name: "Dashboard" }));
+    await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Leave without saving" }));
+    await waitFor(() => expect(screen.queryByLabelText("Timezone")).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    expect((screen.getByLabelText("Timezone") as HTMLSelectElement).value).toBe("");
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
+  });
+
   it("warns before leaving or signing out with only an unsaved timezone, and Stay keeps the session and the zone", async () => {
     const fetchMock = timezoneFetchMock(null, () => profileResponse({ timezone: "America/Los_Angeles" }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -1018,7 +1047,7 @@ describe("AppShell", () => {
     expect(select.value).toBe("America/Los_Angeles");
 
     await user.click(screen.getByRole("link", { name: "Go to Home" }));
-    const leaveDialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    const leaveDialog = await findLeaveDialog();
     expect(within(leaveDialog).getByText("You have unsaved changes to your timezone. Leave without saving?")).toBeTruthy();
     await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
     expect(select.value).toBe("America/Los_Angeles");

@@ -459,7 +459,6 @@ export function SeasonDetailPage() {
 
       {error ? <div className="notification is-warning is-light">{error}</div> : null}
       {confirmElements}
-      {leaveWarning}
 
       <SeasonSummary season={season} />
       <CurrentSeasonOverview
@@ -561,6 +560,8 @@ export function SeasonDetailPage() {
         participants={participants?.items ?? []}
         removingParticipantId={removingParticipantId}
       />
+      {/* Last, so Back or a link opens it over a card pool quantity step or pop-up (#361). */}
+      {leaveWarning}
     </section>
   );
 }

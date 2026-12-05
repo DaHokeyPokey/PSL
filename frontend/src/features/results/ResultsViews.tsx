@@ -175,7 +175,8 @@ export function MatchResultPanel({
   const canManageResults = allowManagerControls && canManageSeasonResults(session, season);
 
   // Every result action confirms first and says when it worked (#361); a refused one keeps the step open
-  // with the reason, and a stale one closes it and reloads as before.
+  // with the reason, and a stale one closes it and reloads as before. A stale one whose reload fails
+  // keeps the step open with both reasons, and the form keeps its edits for a retry.
   // onSaved runs only once the confirmed change succeeded, so a form can stay open with its edits until then.
   function mutateResult(
     step: Omit<ConfirmActionRequest, "run" | "success">,
@@ -196,12 +197,14 @@ export function MatchResultPanel({
           if (reloadMessage === undefined) {
             throw new Error(safeSeasonError(caught, "We could not update this result."));
           }
-          setError(reloadMessage);
+          let reloaded: MatchResult | null;
           try {
-            setResult(await loadOptionalMatchResult(season.id, match.id));
+            reloaded = await loadOptionalMatchResult(season.id, match.id);
           } catch (reloadError) {
-            setError(safeSeasonError(reloadError, "We could not load this match result."));
+            throw new Error(`${reloadMessage} ${safeSeasonError(reloadError, "We could not load this match result.")}`);
           }
+          setError(reloadMessage);
+          setResult(reloaded);
           return null;
         } finally {
           setIsMutating(false);

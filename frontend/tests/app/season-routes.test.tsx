@@ -5,7 +5,7 @@ import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { confirmStep, findStepDialog } from "../confirmStep";
+import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
 
 import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
 import { AppRoutes } from "../../src/routes/AppRoutes";
@@ -2626,7 +2626,7 @@ describe("season routes", () => {
     await user.selectOptions(await screen.findByLabelText("Seed 1 player"), "user-2");
     await user.selectOptions(screen.getByLabelText("Seed 2 player"), "user-1");
     await user.click(screen.getByRole("link", { name: "Go to Profile" }));
-    const leaveDialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    const leaveDialog = await findLeaveDialog();
     expect(within(leaveDialog).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
     await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
 
@@ -3073,7 +3073,7 @@ describe("season routes", () => {
     await user.type(screen.getByLabelText("Deck minimum size"), "45");
     // Leaving with the settings unsaved asks first; Stay keeps them (#361).
     await user.click(screen.getByRole("link", { name: "Go to Profile" }));
-    const leaveDialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    const leaveDialog = await findLeaveDialog();
     expect(within(leaveDialog).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
     await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
     expect((screen.getByLabelText("Deck minimum size") as HTMLInputElement).value).toBe("45");
@@ -3585,7 +3585,7 @@ describe("season routes", () => {
     await user.type(agreedTimeInput, "2026-06-07T19:30");
     // Leaving with the typed time unsaved asks first; Stay keeps it (#361).
     await user.click(screen.getByRole("link", { name: "Go to Profile" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Leave without saving?" })).getByRole("button", { name: "Stay" }));
+    await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Stay" }));
     expect(agreedTimeInput.value).toBe("2026-06-07T19:30");
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
     expect(within(await findStepDialog("Save agreed time")).getByText(`Save agreed time: ${savedAgreed}?`)).toBeTruthy();
@@ -3923,6 +3923,70 @@ describe("season routes", () => {
     expect(screen.getByRole("button", { name: "Submit result" })).toBeTruthy();
   });
 
+  it("opens the leave warning on Back over a result's open confirm step, and Stay keeps both", async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope("Kept my note.")])))
+      .mockResolvedValueOnce(jsonResponse(seasonDecksEnvelope())) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    // The browser's Back button.
+    let goBack = () => undefined as void;
+    function BackButton() {
+      const navigate = useNavigate();
+      goBack = () => void navigate(-1);
+      return null;
+    }
+    render(
+      <MemoryDataRouter initialEntries={["/", "/seasons/season-1/matches/match-1"]}>
+        <BackButton />
+        <AppRoutes />
+      </MemoryDataRouter>
+    );
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.selectOptions(screen.getByLabelText("Score"), "2-1");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await findStepDialog("Save changes");
+
+    // #361: the leave warning is the dialog on top, so Stay can be clicked.
+    act(() => goBack());
+    await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Stay" }));
+    expect(await findStepDialog("Save changes")).toBeTruthy();
+    expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-1");
+  });
+
+  it("keeps a stale edit's step open with the error and the editor's edits when the result cannot be reloaded", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope("Kept my note.")])))
+      .mockResolvedValueOnce(jsonResponse(seasonDecksEnvelope()))
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "result_entry_changed", message: "The result changed." } }, { status: 409 })
+      )
+      .mockResolvedValueOnce(new Response("Server error", { status: 500 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.selectOptions(screen.getByLabelText("Score"), "2-1");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await confirmStep(user, "Save changes");
+
+    // The edit was refused as stale and the reload failed too: the step stays open and says so (#361).
+    const step = await findStepDialog("Save changes");
+    expect((await within(step).findByRole("alert")).textContent).toContain("The result was changed. Check it again.");
+    expect(fetchMock).toHaveBeenCalledTimes(7);
+    await user.click(within(step).getByRole("button", { name: "Cancel" }));
+    expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-1");
+    expect(screen.queryByText("Result updated.")).toBeNull();
+  });
+
   it("keeps an edited result through Cancel and a failed save, and warns before leaving it unsaved", async () => {
     const fetchMock = vi
       .fn()
@@ -3956,7 +4020,7 @@ describe("season routes", () => {
     // An edited result warns before leaving; Stay keeps the edits (#361).
     expect(leaveWarns()).toBe(true);
     await user.click(screen.getByRole("link", { name: "Go to Profile" }));
-    const leaveDialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    const leaveDialog = await findLeaveDialog();
     expect(within(leaveDialog).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
     await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
     expectDraft();

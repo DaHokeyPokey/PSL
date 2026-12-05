@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { useNavigate } from "react-router-dom";
 import { MemoryDataRouter } from "../dataRouter";
-import { confirmStep, findStepDialog } from "../confirmStep";
+import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
 
 import {
   SearchCardFixture,
@@ -3117,7 +3117,7 @@ describe("Vault and season persistence", () => {
 
     // Leaving with the imported picks unsaved asks first (#361).
     await user.click(screen.getByRole("link", { name: "Back to season page" }));
-    const leaveDialog = screen.getByRole("dialog", { name: "Leave without saving?" });
+    const leaveDialog = await findLeaveDialog();
     expect(within(leaveDialog).getByText("You have unsaved changes to this Weekly Add. Leave without saving?")).toBeTruthy();
     await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
     expect(within(dialog).getByText("Selected: 4 cards.")).toBeTruthy();
@@ -3470,7 +3470,7 @@ describe("Vault and season persistence", () => {
     await user.click(screen.getByRole("button", { name: "Switch season" }));
     // Weekly Add still holds unsaved picks while its save runs, so leaving asks first (#361).
     await user.click(
-      within(screen.getByRole("dialog", { name: "Leave without saving?" })).getByRole("button", { name: "Leave without saving" })
+      within(await findLeaveDialog()).getByRole("button", { name: "Leave without saving" })
     );
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(

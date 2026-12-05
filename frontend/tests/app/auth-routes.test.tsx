@@ -4,7 +4,7 @@ import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { confirmStep, findStepDialog } from "../confirmStep";
+import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
 
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
@@ -278,7 +278,7 @@ describe("auth route behavior", () => {
     // A typed email warns on refresh and on Back to log in; Stay keeps it (#361).
     expect(leaveWarns()).toBe(true);
     await user.click(screen.getByRole("link", { name: "Back to log in" }));
-    const leaveDialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    const leaveDialog = await findLeaveDialog();
     expect(within(leaveDialog).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
     await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
     expect((screen.getByLabelText("Email") as HTMLInputElement).value).toBe("Player@Example.com");

@@ -275,7 +275,6 @@ export function SeasonMatchPage() {
         </div>
 
         {confirmElements}
-        {leaveWarning}
         {error ? <div className="notification is-warning is-light">{error}</div> : null}
 
         <section className="box psl-tool-panel" aria-labelledby="match-details-heading">
@@ -339,6 +338,8 @@ export function SeasonMatchPage() {
           season={season}
         />
       </div>
+      {/* Last, so Back or a link opens it over a result's confirm step or deck pop-up (#361). */}
+      {leaveWarning}
     </section>
   );
 }

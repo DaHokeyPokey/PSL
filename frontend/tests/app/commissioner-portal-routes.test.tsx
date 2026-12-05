@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { confirmStep, fireConfirmStep, findStepDialog } from "../confirmStep";
+import { confirmStep, fireConfirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
 import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -1071,8 +1071,13 @@ describe("Commissioner portal routes", () => {
     fireEvent.change(within(schedule).getByLabelText("Player two"), { target: { value: "user-1" } });
     // Leaving with the match edit unsaved asks first; Stay keeps it (#361).
     fireEvent.click(screen.getByRole("link", { name: "Go to Profile" }));
-    fireEvent.click(within(await screen.findByRole("dialog", { name: "Leave without saving?" })).getByRole("button", { name: "Stay" }));
+    fireEvent.click(within(await findLeaveDialog()).getByRole("button", { name: "Stay" }));
     expect((within(schedule).getByLabelText("Match week") as HTMLSelectElement).value).toBe("3");
+    // Edit match again would start over from the saved match, so it asks first too; Stay keeps the edits.
+    fireEvent.click(within(schedule).getByRole("button", { name: "Edit match Commissioner vs Ember Mage" }));
+    fireEvent.click(within(await findLeaveDialog()).getByRole("button", { name: "Stay" }));
+    expect((within(schedule).getByLabelText("Match week") as HTMLSelectElement).value).toBe("3");
+    expect((within(schedule).getByLabelText("Player one") as HTMLSelectElement).value).toBe("user-2");
     fireEvent.click(within(schedule).getByRole("button", { name: "Save match" }));
     expect(within(await findStepDialog("Save match")).getByText("Save match: Week 3, Ember Mage vs Commissioner?")).toBeTruthy();
     await fireConfirmStep("Save match");
@@ -2196,7 +2201,7 @@ describe("Commissioner portal routes", () => {
     fireEvent.change(screen.getByLabelText("Participant limit"), { target: { value: "10" } });
     // Leaving with the edit unsaved asks first; Stay keeps it (#361).
     fireEvent.click(screen.getByRole("link", { name: "Go to Profile" }));
-    const leaveDialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    const leaveDialog = await findLeaveDialog();
     expect(within(leaveDialog).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
     fireEvent.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
     expect((screen.getByLabelText("Participant limit") as HTMLSelectElement).value).toBe("10");
@@ -3187,7 +3192,7 @@ describe("Commissioner portal routes", () => {
     fireEvent.change(screen.getByLabelText("Season name"), { target: { value: "Changed Draft Name" } });
     // Leaving with the form unsaved asks first; Stay keeps the edits (#361).
     fireEvent.click(screen.getByRole("link", { name: "Go to Profile" }));
-    const leaveDialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    const leaveDialog = await findLeaveDialog();
     expect(within(leaveDialog).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
     fireEvent.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
     expect(seasonName()).toBe("Changed Draft Name");
@@ -3848,7 +3853,7 @@ describe("Commissioner season rules", () => {
 
     // Unsaved rules warn before leaving; Stay keeps them (#361).
     await user.click(screen.getByRole("link", { name: "Go to Profile" }));
-    const leaveDialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    const leaveDialog = await findLeaveDialog();
     expect(within(leaveDialog).getByText("You have unsaved changes to the season rules. Leave without saving?")).toBeTruthy();
     await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
     expect(editor.value).toBe(newRules);

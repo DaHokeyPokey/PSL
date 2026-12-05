@@ -46,7 +46,7 @@ import { todayDateString } from "../../app/sandboxClock";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
-import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
+import { leaveWarningMessage, useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { CatchUpBanner } from "../seasons/CatchUpBanner";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { weeklyAddWeekLabel } from "../seasons/weeklyAddWeeks";
@@ -200,10 +200,9 @@ function CommissionerDashboard() {
   const { confirmAction, confirmElements } = useConfirmAction();
   const editingMatch = schedule?.matches.find((match) => match.id === editingMatchId) ?? null;
   // A changed but unsaved match edit warns before leaving (#361).
-  const leaveWarning = useUnsavedChangesWarning(
-    editingMatch !== null && JSON.stringify(editForm) !== JSON.stringify(matchEditFormFromMatch(editingMatch)),
-    "this form"
-  );
+  const isMatchEditDirty =
+    editingMatch !== null && JSON.stringify(editForm) !== JSON.stringify(matchEditFormFromMatch(editingMatch));
+  const leaveWarning = useUnsavedChangesWarning(isMatchEditDirty, "this form");
 
   useEffect(() => {
     let isMounted = true;
@@ -458,9 +457,27 @@ function CommissionerDashboard() {
   }
 
   function startEditingMatch(match: ScheduleMatch) {
-    setEditingMatchId(match.id);
-    setEditForm(matchEditFormFromMatch(match));
-    setScheduleError(null);
+    const start = () => {
+      setEditingMatchId(match.id);
+      setEditForm(matchEditFormFromMatch(match));
+      setScheduleError(null);
+    };
+    if (!isMatchEditDirty) {
+      start();
+      return;
+    }
+    // Starting another edit drops the unsaved one, so it asks first, like leaving the page (#361).
+    confirmAction({
+      cancelLabel: "Stay",
+      confirmLabel: "Leave without saving",
+      danger: true,
+      message: leaveWarningMessage("this form"),
+      run: () => {
+        start();
+        return null;
+      },
+      title: "Leave without saving?"
+    });
   }
 
   function cancelEditingMatch() {
@@ -664,7 +681,6 @@ function CommissionerDashboard() {
         </ToastNotification>
       ) : null}
       {confirmElements}
-      {leaveWarning}
       {actionError ? (
         <p className="notification is-danger is-light" role="alert">
           {actionError}
@@ -867,6 +883,8 @@ function CommissionerDashboard() {
         onConfirm={() => void confirmFinishCatchUp(activeSeason.id)}
         status={catchUpStatus}
       />
+      {/* Last, so Back or a link opens it over any dialog still open (#361). */}
+      {leaveWarning}
     </section>
   );
 }

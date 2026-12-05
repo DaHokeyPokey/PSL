@@ -169,7 +169,6 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
 
   return (
     <div className="psl-commissioner-panel">
-      {leaveWarning}
       {success ? (
         <ToastNotification onDismiss={() => setSuccess(null)} tone="success">
           {success}
@@ -278,6 +277,8 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
       ) : null}
       {/* After the version pop-up, so the Restore step opens over it. */}
       {confirmElements}
+      {/* Last, so Back or a link opens it over the version pop-up or a confirm step (#361). */}
+      {leaveWarning}
     </div>
   );
 }

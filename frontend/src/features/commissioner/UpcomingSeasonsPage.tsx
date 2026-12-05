@@ -832,7 +832,6 @@ export function UpcomingSeasonsPage() {
       </section>
 
       {confirmElements}
-      {leaveWarning}
       <SaveChangesDialog
         error={saveSettingsError}
         isOpen={isSaveDialogOpen}
@@ -854,6 +853,8 @@ export function UpcomingSeasonsPage() {
         seasonName={selectedSeason?.name ?? ""}
         step={cancelSeasonDialogStep}
       />
+      {/* Last, so Back or a link opens it over the save or cancel dialog (#361). */}
+      {leaveWarning}
     </div>
   );
 }

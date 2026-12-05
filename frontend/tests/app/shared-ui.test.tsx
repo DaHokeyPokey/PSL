@@ -9,6 +9,7 @@ import { ConfirmationDialog } from "../../src/components/ConfirmationDialog";
 import { NavigationSuccessToast } from "../../src/components/NavigationSuccessToast";
 import { useConfirmAction } from "../../src/components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../src/components/useUnsavedChangesWarning";
+import { findLeaveDialog } from "../confirmStep";
 import { MemoryDataRouter } from "../dataRouter";
 
 function DialogHarness({ isPending = false, onClose = vi.fn() }) {
@@ -275,7 +276,7 @@ describe("useUnsavedChangesWarning", () => {
     renderUnsavedPage();
 
     await user.click(screen.getByRole("link", { name: "Home" }));
-    const dialog = screen.getByRole("dialog", { name: "Leave without saving?" });
+    const dialog = await findLeaveDialog();
     expect(within(dialog).getByText("You have unsaved changes to your Vault. Leave without saving?")).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: "Leave without saving" }).className).toContain("is-danger");
 

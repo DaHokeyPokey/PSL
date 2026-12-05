@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { confirmStep, findStepDialog } from "../confirmStep";
+import { useNavigate } from "react-router-dom";
+import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
+import { MemoryDataRouter } from "../dataRouter";
+import { AppRoutes } from "../../src/routes/AppRoutes";
 import { ToastNotification } from "../../src/components/ToastNotification";
 
 import {
@@ -452,7 +455,19 @@ describe("Vault navigation and home", () => {
       window.dispatchEvent(event);
       return event.defaultPrevented;
     };
-    renderVaultRoute();
+    // The browser's Back button, from the Vault to the Profile page before it.
+    let goBack = () => undefined as void;
+    function BackButton() {
+      const navigate = useNavigate();
+      goBack = () => void navigate(-1);
+      return null;
+    }
+    render(
+      <MemoryDataRouter initialEntries={["/profile", "/vault"]}>
+        <BackButton />
+        <AppRoutes />
+      </MemoryDataRouter>
+    );
     await screen.findByRole("group", { name: "Workspace panes" });
     await openPaneModule(user, "right", "Decks");
     await user.click(screen.getByRole("button", { name: "Create deck" }));
@@ -460,13 +475,14 @@ describe("Vault navigation and home", () => {
     await user.type(screen.getByLabelText("Deck name"), "Sixty Deck");
     await user.selectOptions(screen.getByLabelText("Deck size"), "60");
 
-    // A typed new deck warns before leaving; Stay keeps it (#361).
+    // A typed new deck warns on Back, over its still-open form; Stay keeps the name and size (#361).
     expect(leaveWarns()).toBe(true);
-    await user.click(screen.getByRole("link", { name: "Go to Profile" }));
-    const leaveDialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    act(() => goBack());
+    const leaveDialog = await findLeaveDialog();
     expect(within(leaveDialog).getByText("You have unsaved changes to the new deck. Leave without saving?")).toBeTruthy();
     await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
     expect((screen.getByLabelText("Deck name") as HTMLInputElement).value).toBe("Sixty Deck");
+    expect((screen.getByLabelText("Deck size") as HTMLSelectElement).value).toBe("60");
 
     // The confirm step opens over the name and size, and its Cancel keeps them (#361).
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -477,9 +493,26 @@ describe("Vault navigation and home", () => {
     expect((screen.getByLabelText("Deck size") as HTMLSelectElement).value).toBe("60");
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
 
-    // The form's own Cancel drops it, and leaving no longer asks.
-    await user.click(within(screen.getByRole("dialog", { name: "Create Deck" })).getByRole("button", { name: "Cancel" }));
+    // Back again, then Leave without saving, goes back to the Profile page.
+    act(() => goBack());
+    await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Leave without saving" }));
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Workspace panes" })).toBeNull());
+    expect(screen.queryByLabelText("Deck name")).toBeNull();
     expect(leaveWarns()).toBe(false);
+  });
+
+  it("drops a typed new deck with the form's own Cancel, and leaving no longer asks", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await openPaneModule(user, "right", "Decks");
+    await user.click(screen.getByRole("button", { name: "Create deck" }));
+    await user.type(screen.getByLabelText("Deck name"), "Sixty Deck");
+    await user.click(within(screen.getByRole("dialog", { name: "Create Deck" })).getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("link", { name: "Go to Profile" }));
+    expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Workspace panes" })).toBeNull());
   });
 
   it("renders Vault result tiles and creates decks from the deck home", async () => {
@@ -587,13 +620,13 @@ describe("Leaving the Vault with unsaved changes (#361)", () => {
     expect(beforeUnload.defaultPrevented).toBe(true);
 
     await user.click(screen.getByRole("link", { name: "Go to Profile" }));
-    const leaveDialog = screen.getByRole("dialog", { name: "Leave without saving?" });
+    const leaveDialog = await findLeaveDialog();
     expect(within(leaveDialog).getByText("You have unsaved changes to your Vault. Leave without saving?")).toBeTruthy();
     await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
     expect(screen.getByRole("button", { name: "Save Vault" })).toHaveProperty("disabled", false);
 
     await user.click(screen.getByRole("link", { name: "Go to Profile" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Leave without saving?" })).getByRole("button", { name: "Leave without saving" }));
+    await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Leave without saving" }));
     await waitFor(() => expect(screen.queryByRole("group", { name: "Workspace panes" })).toBeNull());
   });
 
@@ -608,7 +641,7 @@ describe("Leaving the Vault with unsaved changes (#361)", () => {
     await user.click(screen.getByRole("button", { name: "Deck home" }));
 
     await user.click(screen.getByRole("link", { name: "Go to Profile" }));
-    const leaveDialog = screen.getByRole("dialog", { name: "Leave without saving?" });
+    const leaveDialog = await findLeaveDialog();
     expect(within(leaveDialog).getByText("You have unsaved changes to Deck 1. Leave without saving?")).toBeTruthy();
     await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
 

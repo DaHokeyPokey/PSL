@@ -510,7 +510,6 @@ export function VaultDeckBuilderPage({
           </div>
         </section>
       </div>
-      {leaveWarning}
       {workspace.dialogs}
       {seasonModules.dialogs}
       {isSeasonWorkspace ? null : weeklyAdd.dialogs}
@@ -519,6 +518,8 @@ export function VaultDeckBuilderPage({
           {dropRefusal}
         </ToastNotification>
       ) : null}
+      {/* Last, so Back or a link opens it over any dialog still open with unsaved changes (#361). */}
+      {leaveWarning}
     </section>
   );
 }
