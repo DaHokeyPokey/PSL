@@ -3948,6 +3948,11 @@ export interface components {
         /** ResultSubmissionResponse */
         ResultSubmissionResponse: {
             /**
+             * Has Deck
+             * @description Whether the player chose a deck, for every viewer; never which one.
+             */
+            has_deck: boolean;
+            /**
              * Id
              * Format: uuid
              */
@@ -3959,7 +3964,10 @@ export interface components {
             player_one_game_wins: number | null;
             /** Player Two Game Wins */
             player_two_game_wins: number | null;
-            /** Season Deck Id */
+            /**
+             * Season Deck Id
+             * @description Null unless this viewer may see the deck, as for submitted_deck.
+             */
             season_deck_id: string | null;
             /**
              * Season Deck Name

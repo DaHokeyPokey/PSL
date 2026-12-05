@@ -246,6 +246,7 @@ function matchResultEnvelope(status = "pending"): unknown {
           note: "Close games.",
           season_deck_id: "deck-1",
           season_deck_name: "Week One Tempo",
+          has_deck: true,
           submitted_deck:
             status === "confirmed"
               ? {
@@ -314,6 +315,7 @@ function disputedResultEnvelope(): unknown {
           note: "He conceded game three.",
           season_deck_id: null,
           season_deck_name: null,
+          has_deck: false,
           submitted_deck: null,
           submitted_at: "2026-06-08T01:00:00Z",
           updated_at: "2026-06-08T01:00:00Z"
@@ -1318,6 +1320,7 @@ describe("season API", () => {
     expect(loadedResult.submissions[0]).toMatchObject({
       note: "Close games.",
       seasonDeckId: "deck-1",
+      hasDeck: true,
       submittedDeck: null,
       userId: "user-1"
     });
@@ -1417,6 +1420,7 @@ describe("season API", () => {
     expect(withdrawn).toMatchObject({ autoConfirmAt: null, submissions: [] });
     // A dispute row carries the disputing player's note and no score.
     expect(disputed.submissions[1]).toMatchObject({
+      hasDeck: false,
       kind: "dispute",
       note: "He conceded game three.",
       playerOneGameWins: null,

@@ -5524,6 +5524,11 @@
       },
       "ResultSubmissionResponse": {
         "properties": {
+          "has_deck": {
+            "description": "Whether the player chose a deck, for every viewer; never which one.",
+            "title": "Has Deck",
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -5575,6 +5580,7 @@
                 "type": "null"
               }
             ],
+            "description": "Null unless this viewer may see the deck, as for submitted_deck.",
             "title": "Season Deck Id"
           },
           "season_deck_name": {
@@ -5638,6 +5644,7 @@
           "note",
           "season_deck_id",
           "season_deck_name",
+          "has_deck",
           "submitted_deck",
           "submitted_at",
           "updated_at"

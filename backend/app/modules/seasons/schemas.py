@@ -1149,9 +1149,14 @@ class ResultSubmissionResponse(BaseModel):
     player_one_game_wins: int | None
     player_two_game_wins: int | None
     note: str | None
-    season_deck_id: uuid.UUID | None
+    season_deck_id: uuid.UUID | None = Field(
+        description="Null unless this viewer may see the deck, as for submitted_deck."
+    )
     season_deck_name: str | None = Field(
         description="Null unless this viewer may see the deck, as for submitted_deck."
+    )
+    has_deck: bool = Field(
+        description="Whether the player chose a deck, for every viewer; never which one."
     )
     submitted_deck: SubmittedDeckResponse | None
     submitted_at: datetime
@@ -1196,13 +1201,19 @@ class MatchResultResponse(BaseModel):
                     player_one_game_wins=submission.player_one_game_wins,
                     player_two_game_wins=submission.player_two_game_wins,
                     note=submission.note,
-                    season_deck_id=submission.season_deck_id,
-                    # A deck this viewer may not see keeps its name hidden too (#494, #498).
+                    # A deck this viewer may not see keeps its id and name hidden too (#494,
+                    # #498): an id seen on an earlier confirmed result would give its name away.
+                    season_deck_id=(
+                        submission.season_deck_id
+                        if submission.id in context.submitted_deck_cards
+                        else None
+                    ),
                     season_deck_name=(
                         submission.season_deck_name
                         if submission.id in context.submitted_deck_cards
                         else None
                     ),
+                    has_deck=submission.season_deck_id is not None,
                     submitted_deck=(
                         SubmittedDeckResponse(
                             season_deck_id=submission.season_deck_id,

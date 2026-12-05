@@ -11,7 +11,8 @@ again first, then drops it the same way when it finishes.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
+from collections import Counter
+from collections.abc import Coroutine, Iterator
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -43,6 +44,7 @@ from app.modules.seasons.models import (
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonResultSubmission,
     SeasonResultSubmissionDeckCard,
     SeasonResultSubmissionKind,
     SeasonSchedule,
@@ -611,8 +613,21 @@ def test_one_player_enters_the_result_and_the_other_player_sees_it_without_the_d
         "Close one.",
     )
     assert (bea_view.player_one_game_wins, bea_view.player_two_game_wins) == (2, 1)
-    assert (bea_view.season_deck_name, bea_view.submitted_deck) == (None, None)
+    # Not even the deck's id, which a name seen on an earlier confirmed result would give away;
+    # only that Ann chose one (AID-400).
+    assert (bea_view.season_deck_id, bea_view.season_deck_name, bea_view.submitted_deck) == (
+        None,
+        None,
+        None,
+    )
+    assert bea_view.has_deck is True
     assert bea_view.updated_at == DURING_WEEK_ONE
+    # Ann's own entry keeps its deck, which Edit fills in.
+    [ann_view] = MatchResultResponse.from_context(
+        run(_act(result_services.get_match_result_context, **_player(world, world.ann)))
+    ).submissions
+    assert (ann_view.season_deck_id, ann_view.season_deck_name) == (world.ann_deck.id, "Ann Red")
+    assert ann_view.submitted_deck is not None
     # Another member sees nothing of a pending result.
     seen_by_cal = MatchResultResponse.from_context(
         run(_act(result_services.get_match_result_context, **_player(world, world.cal)))
@@ -925,6 +940,26 @@ def test_a_dispute_records_the_other_side_and_the_commissioner_picks_the_entry(
     commissioner = _player(world, world.commissioner)
     seen_by_commissioner = run(_act(result_services.get_match_result_context, **commissioner))
     assert set(seen_by_commissioner.submitted_deck_cards) == {entry.id, dispute.id}
+    bea_deck_id = world.bea_deck.id if with_deck else None
+
+    def decks(context: Any) -> dict[UUID, tuple[UUID | None, bool]]:
+        return {
+            submission.id: (submission.season_deck_id, submission.has_deck)
+            for submission in MatchResultResponse.from_context(context).submissions
+        }
+
+    # In a dispute neither player sees the other's deck id, only whether they chose a deck
+    # (AID-400); the commissioner sees both.
+    assert decks(seen_by_bea) == {entry.id: (None, True), dispute.id: (bea_deck_id, with_deck)}
+    seen_by_ann = run(_act(result_services.get_match_result_context, **_player(world, world.ann)))
+    assert decks(seen_by_ann) == {
+        entry.id: (world.ann_deck.id, True),
+        dispute.id: (None, with_deck),
+    }
+    assert decks(seen_by_commissioner) == {
+        entry.id: (world.ann_deck.id, True),
+        dispute.id: (bea_deck_id, with_deck),
+    }
 
     # The dispute row has no score, so it is never the result to pick.
     with pytest.raises(result_services.ResultValidationError) as no_score:
@@ -1197,3 +1232,266 @@ def test_the_schedule_shows_an_entered_result_as_awaiting_confirmation(
 
     run(_act(result_services.withdraw_match_result, **_player(world, world.ann, entered)))
     assert summaries()[entered.id] == ("tbd", "TBD", None, None)
+
+
+# Competing writes (#498): every result write locks the season, match and result rows first, so
+# a write that starts while another holds them waits, then reads what the other committed.
+
+
+def _hold_the_next_write(
+    monkeypatch: pytest.MonkeyPatch, match: SeasonMatch
+) -> tuple[asyncio.Event, asyncio.Event]:
+    """Pauses the next write of this match's result at its audit row, with its change flushed
+    and its row locks held, until the returned release event is set. Returns (reached, release).
+    Only this match: the deadline pass also confirms other tests' due entries."""
+    reached, release = asyncio.Event(), asyncio.Event()
+    write_audit = result_services._write_result_audit
+
+    async def held(*args: Any, **kwargs: Any) -> Any:
+        if kwargs["match"].id == match.id and not reached.is_set():
+            reached.set()
+            await release.wait()
+        return await write_audit(*args, **kwargs)
+
+    monkeypatch.setattr(result_services, "_write_result_audit", held)
+    return reached, release
+
+
+def _count_playoff_advances(monkeypatch: pytest.MonkeyPatch) -> list[UUID]:
+    """The matches each confirmation took to the playoff advancement step."""
+    advanced: list[UUID] = []
+    advance = result_services._advance_playoff_if_needed
+
+    async def counted(db: Any, **kwargs: Any) -> Any:
+        advanced.append(kwargs["match"].id)
+        return await advance(db, **kwargs)
+
+    monkeypatch.setattr(result_services, "_advance_playoff_if_needed", counted)
+    return advanced
+
+
+async def _waiting_on_a_lock_or_done(task: asyncio.Task[Any]) -> None:
+    async with db_session.get_sessionmaker()() as observer:
+        for _ in range(200):
+            if task.done():
+                return
+            waiting = await observer.scalar(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                )
+            )
+            # A new transaction is needed for a fresh view of pg_stat_activity.
+            await observer.rollback()
+            if waiting:
+                return
+            await asyncio.sleep(0.05)
+    pytest.fail("The second write neither waited on a row lock nor finished.")
+
+
+async def _race(
+    first: Coroutine[Any, Any, Any],
+    second: Coroutine[Any, Any, Any],
+    held: tuple[asyncio.Event, asyncio.Event],
+) -> tuple[Any, Any]:
+    """Runs `first` until it holds its row locks, starts `second`, and lets `first` commit once
+    `second` waits on them. Returns each outcome: its value, or the error that refused it."""
+    reached, release = held
+    first_task = asyncio.create_task(first)
+    try:
+        await asyncio.wait_for(reached.wait(), timeout=30)
+        second_task = asyncio.create_task(second)
+        await _waiting_on_a_lock_or_done(second_task)
+    finally:
+        # Ends the first write even when the test fails, so no lock outlives it.
+        release.set()
+    return await asyncio.gather(first_task, second_task, return_exceptions=True)
+
+
+async def _stored_kinds(match_id: UUID) -> list[tuple[SeasonResultSubmissionKind, UUID]]:
+    async with db_session.get_sessionmaker()() as db:
+        rows = await db.execute(
+            select(SeasonResultSubmission.kind, SeasonResultSubmission.user_id)
+            .where(SeasonResultSubmission.match_id == match_id)
+            .order_by(SeasonResultSubmission.submitted_at)
+        )
+        return [(kind, user_id) for kind, user_id in rows.all()]
+
+
+@pytest.mark.parametrize("after_a_withdraw", [False, True], ids=["first_entry", "after_withdraw"])
+def test_two_players_entering_the_result_at_once_store_one_entry(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+    after_a_withdraw: bool,
+) -> None:
+    del postgres_engine
+    run = integration_loop.run_until_complete
+    world = _world()
+    run(_seed(world))
+    match = world.matches[0]
+    earlier_audits: list[str] = []
+    earlier_notices: dict[str, int] = {}
+    if after_a_withdraw:
+        # The result row exists now, so only the row locks keep a second entry out.
+        run(
+            _act(
+                result_services.submit_match_result,
+                **_player(world, world.ann),
+                score=_ann_wins(world),
+                now=DURING_WEEK_ONE,
+            )
+        )
+        run(_act(result_services.withdraw_match_result, **_player(world, world.ann)))
+        earlier_audits = ["match.result_submit", "match.result_withdraw"]
+        earlier_notices = {"Match result entered": 1, "Match result withdrawn": 1}
+
+    ann_entry, bea_entry = run(
+        _race(
+            _act(
+                result_services.submit_match_result,
+                **_player(world, world.ann),
+                score=_ann_wins(world),
+                now=DURING_WEEK_ONE,
+            ),
+            _act(
+                result_services.submit_match_result,
+                **_player(world, world.bea),
+                score=_bea_wins(world),
+                now=DURING_WEEK_ONE,
+            ),
+            _hold_the_next_write(monkeypatch, match),
+        )
+    )
+
+    assert not isinstance(ann_entry, BaseException)
+    assert isinstance(bea_entry, result_services.ResultConflictError)
+    assert (bea_entry.status_code, bea_entry.code) == (409, "result_already_entered")
+    assert run(_stored_kinds(match.id)) == [(SeasonResultSubmissionKind.ENTRY, world.ann.id)]
+    assert [audit.action for audit in run(_audits(match.id))] == [
+        *earlier_audits,
+        "match.result_submit",
+    ]
+    notices = Counter(notice.title for notice in run(_notifications(world.season.id)))
+    assert notices == Counter(earlier_notices) + Counter({"Match result entered": 1})
+
+
+def _rival_write(world: SimpleNamespace, rival: str) -> Coroutine[Any, Any, Any]:
+    """The write that competes with Bea's Confirm: Ann's edit or withdrawal, Bea's Dispute in
+    another tab, or the deadline pass."""
+    if rival == "edit":
+        return _act(
+            result_services.edit_match_result,
+            **_player(world, world.ann),
+            score=_bea_wins(world),
+            now=WEEK_ONE_ENDS,
+        )
+    if rival == "withdraw":
+        return _act(result_services.withdraw_match_result, **_player(world, world.ann))
+    if rival == "dispute":
+        return _act(
+            result_services.dispute_match_result,
+            **_player(world, world.bea),
+            entry_version=DURING_WEEK_ONE,
+            now=WEEK_ONE_ENDS,
+        )
+    return _act(result_services.auto_confirm_due_results, now=WEEK_ONE_ENDS)
+
+
+_ENTRY = SeasonResultSubmissionKind.ENTRY
+# What the winning write leaves: the result's status, the stored submissions, its audit action
+# and its notifications by title.
+_CONFIRM_OUTCOME = (
+    SeasonMatchResultStatus.CONFIRMED,
+    [_ENTRY, SeasonResultSubmissionKind.CONFIRM],
+    "match.result_confirm",
+    {"Match result confirmed": 3},
+)
+_RIVAL_OUTCOMES = {
+    "edit": (
+        SeasonMatchResultStatus.PENDING,
+        [_ENTRY],
+        "match.result_edit",
+        {"Match result edited": 1},
+    ),
+    "withdraw": (
+        SeasonMatchResultStatus.PENDING,
+        [],
+        "match.result_withdraw",
+        {"Match result withdrawn": 1},
+    ),
+    "dispute": (
+        SeasonMatchResultStatus.DISPUTED,
+        [_ENTRY, SeasonResultSubmissionKind.DISPUTE],
+        "dispute.create",
+        {"Match result dispute": 2},
+    ),
+    "auto_confirm": (
+        SeasonMatchResultStatus.CONFIRMED,
+        [_ENTRY],
+        "match.result_auto_confirm",
+        {"Match result confirmed": 3},
+    ),
+}
+
+
+@pytest.mark.parametrize("rival_first", [False, True], ids=["confirm_first", "rival_first"])
+@pytest.mark.parametrize("rival", sorted(_RIVAL_OUTCOMES))
+def test_a_confirmation_and_a_competing_write_end_in_one_outcome(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+    rival: str,
+    rival_first: bool,
+) -> None:
+    del postgres_engine
+    run = integration_loop.run_until_complete
+    world = _world()
+    run(_seed(world))
+    match = world.matches[0]
+    run(
+        _act(
+            result_services.submit_match_result,
+            **_player(world, world.ann),
+            score=_ann_wins(world),
+            now=DURING_WEEK_ONE,
+        )
+    )
+    advanced = _count_playoff_advances(monkeypatch)
+    confirm = _act(
+        result_services.confirm_match_result,
+        **_player(world, world.bea),
+        entry_version=DURING_WEEK_ONE,
+        now=WEEK_ONE_ENDS,
+    )
+    held = _hold_the_next_write(monkeypatch, match)
+
+    if rival_first:
+        winner, loser = run(_race(_rival_write(world, rival), confirm, held))
+    else:
+        winner, loser = run(_race(confirm, _rival_write(world, rival), held))
+
+    assert not isinstance(winner, BaseException)
+    if rival == "auto_confirm" and not rival_first:
+        # The pass skips a result another write holds rather than wait. The checks below show
+        # it left this one alone; its count includes other tests' due entries.
+        assert not isinstance(loser, BaseException)
+    else:
+        # The write that waited reads the committed outcome, and the page reloads it.
+        assert isinstance(loser, result_services.ResultConflictError)
+        assert (loser.status_code, loser.code) == (409, "result_entry_changed")
+    status, kinds, audit_action, notices = (
+        _RIVAL_OUTCOMES[rival] if rival_first else _CONFIRM_OUTCOME
+    )
+    assert run(_stored_result(match.id)).status is status
+    assert [kind for kind, _user_id in run(_stored_kinds(match.id))] == kinds
+    assert [audit.action for audit in run(_audits(match.id))] == [
+        "match.result_submit",
+        audit_action,
+    ]
+    assert Counter(notice.title for notice in run(_notifications(world.season.id))) == Counter(
+        {"Match result entered": 1, **notices}
+    )
+    # Only a confirmation reaches the playoff advancement step, and only once. The deadline pass
+    # also confirms other tests' due entries, so count this match only.
+    assert advanced.count(match.id) == (1 if status is SeasonMatchResultStatus.CONFIRMED else 0)

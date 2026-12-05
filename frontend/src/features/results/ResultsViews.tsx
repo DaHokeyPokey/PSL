@@ -362,7 +362,7 @@ function deckUsedNote(result: MatchResult | null, submission: ResultSubmission |
     return isFinalResult(result) ? "No deck submitted" : "Not submitted yet";
   }
   // A chosen deck without submittedDeck stays hidden from this viewer until the result is confirmed.
-  return submission.seasonDeckId ? "Shown when the result is confirmed" : "No deck submitted";
+  return submission.hasDeck ? "Shown when the result is confirmed" : "No deck submitted";
 }
 
 export function SeasonStandingsPanel({ season }: { season: SeasonDetail }) {

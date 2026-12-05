@@ -443,6 +443,7 @@ function resultSubmissionEnvelope(note: string | null = "Close games.", override
     note,
     season_deck_id: "deck-1",
     season_deck_name: "Week One Tempo",
+    has_deck: true,
     submitted_deck: null,
     submitted_at: "2026-06-07T20:30:00Z",
     updated_at: ENTRY_VERSION,
@@ -450,12 +451,13 @@ function resultSubmissionEnvelope(note: string | null = "Close games.", override
   };
 }
 
-// Member (user-2) entered the result; the signed-in Planeswalker (user-1) answers it.
+// Member (user-2) entered the result; the signed-in Planeswalker (user-1) answers it. Member's
+// deck is hidden from them: no id or name, only that Member chose one (AID-400).
 function memberEntry(overrides: Record<string, unknown> = {}): unknown {
   return resultSubmissionEnvelope("GG.", {
     id: "submission-2",
     user_id: "user-2",
-    season_deck_id: "deck-2",
+    season_deck_id: null,
     season_deck_name: null,
     ...overrides
   });
@@ -3454,7 +3456,8 @@ describe("season routes", () => {
         player_one_game_wins: null,
         player_two_game_wins: null,
         season_deck_id: null,
-        season_deck_name: null
+        season_deck_name: null,
+        has_deck: false
       });
       const fetchMock = renderEntryAnswer((method, url) =>
         method === "POST" && url.endsWith("/result/dispute")
@@ -3568,7 +3571,12 @@ describe("season routes", () => {
       warning: "We could not load your season decks. You can still submit without one."
     }
   ])("lets a participant submit a result without a deck $name", async ({ decksResponse, deckOptions, warning }) => {
-    const decklessSubmission = { ...(resultSubmissionEnvelope() as object), season_deck_id: null, season_deck_name: null };
+    const decklessSubmission = {
+      ...(resultSubmissionEnvelope() as object),
+      season_deck_id: null,
+      season_deck_name: null,
+      has_deck: false
+    };
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
@@ -4938,6 +4946,7 @@ describe("match page decks played", () => {
       note: null,
       season_deck_id: deckId,
       season_deck_name: deckName,
+      has_deck: deckName !== null,
       submitted_deck: deckName
         ? { season_deck_id: deckId, season_deck_name: deckName, current_deck_name: currentDeckName, cards }
         : null,
@@ -5264,7 +5273,13 @@ describe("match page decks played", () => {
   });
 
   it("shows a player their own deck and holds back the opponent's chosen deck in a dispute", async () => {
-    const hiddenControlDeck = { ...(controlDeck as Record<string, unknown>), submitted_deck: null };
+    // As the API sends it to the other player: no id, name or cards, only that a deck was chosen (AID-400).
+    const hiddenControlDeck = {
+      ...(controlDeck as Record<string, unknown>),
+      season_deck_id: null,
+      season_deck_name: null,
+      submitted_deck: null
+    };
     renderMatchPage(matchResultEnvelope("disputed", [burnDeck, hiddenControlDeck]), { matchStatus: "scheduled" });
 
     expect(await deckUsedLines()).toEqual(["Planeswalker: Deck: Burn", "Member: Shown when the result is confirmed"]);

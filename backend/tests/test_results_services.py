@@ -1156,10 +1156,14 @@ def test_a_dispute_response_shows_decks_like_the_match_page(
     by_user = {submission["user_id"]: submission for submission in response["submissions"]}
     actor_side, entry_side = by_user[str(world.two.id)], by_user[str(world.one.id)]
     assert actor_side["kind"] == "dispute"
+    assert actor_side["season_deck_id"] == str(actor_deck.id)
+    # Whoever looks, each side says it chose a deck, but not which one (AID-400).
+    assert (actor_side["has_deck"], entry_side["has_deck"]) == (True, True)
     assert actor_side["submitted_deck"]["season_deck_name"] == "Actor deck"
     assert actor_side["submitted_deck"]["cards"][0]["card_name"] == "Shock"
     assert actor_side["submitted_deck"]["cards"][0]["card"]["name"] == "Shock"
     if shows_opponent_deck:
+        assert entry_side["season_deck_id"] == str(entry.season_deck_id)
         assert entry_side["season_deck_name"] == "Opponent deck"
         assert entry_side["submitted_deck"] == {
             "season_deck_id": str(entry.season_deck_id),
@@ -1176,8 +1180,12 @@ def test_a_dispute_response_shows_decks_like_the_match_page(
             ],
         }
     else:
-        # A plain player sees only their own deck, not even its name, until it's resolved.
-        assert (entry_side["season_deck_name"], entry_side["submitted_deck"]) == (None, None)
+        # A plain player sees only their own deck, not even its id or name, until it's resolved.
+        assert (
+            entry_side["season_deck_id"],
+            entry_side["season_deck_name"],
+            entry_side["submitted_deck"],
+        ) == (None, None, None)
 
 
 def test_regular_season_standings_use_confirmed_results_only_and_points_formula() -> None:

@@ -366,8 +366,10 @@ export interface ResultSubmission {
   playerOneGameWins: number | null;
   playerTwoGameWins: number | null;
   note: string | null;
+  // Null unless this viewer may see the deck; hasDeck says only whether one was chosen.
   seasonDeckId: string | null;
   seasonDeckName: string | null;
+  hasDeck: boolean;
   submittedDeck: SubmittedDeck | null;
   submittedAt: string;
   // The entry's version, which Confirm and Dispute send back.
@@ -1698,6 +1700,7 @@ function normalizeResultSubmission(value: ApiSchema<"ResultSubmissionResponse">)
     note: readNullableString(submission, "note"),
     seasonDeckId: readNullableString(submission, "season_deck_id"),
     seasonDeckName: readNullableString(submission, "season_deck_name"),
+    hasDeck: readBoolean(submission, "has_deck"),
     submittedDeck: normalizeNullableSubmittedDeck(submission.submitted_deck),
     submittedAt: readString(submission, "submitted_at", "Invalid match result response."),
     updatedAt: readString(submission, "updated_at", "Invalid match result response.")
