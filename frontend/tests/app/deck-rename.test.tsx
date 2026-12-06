@@ -4,9 +4,13 @@ import userEvent from "@testing-library/user-event";
 
 import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
 import {
+  BASE_LIGHTNING_BOLT_CARD,
+  addSearchCardToDeck,
+  cardSearchResponse,
   jsonResponse,
   openDeckFromHome,
   openPaneModule,
+  openSourceFromHome,
   ownershipCheckBody,
   profileDeckDetailEnvelope,
   profileDeckEnvelope,
@@ -14,6 +18,7 @@ import {
   profileVaultEnvelope,
   renderVaultRoute,
   requestUrl,
+  setSearchResponse,
   verifiedUserResponse
 } from "./vault-test-support";
 
@@ -30,12 +35,13 @@ function deckListItem(id: string, name: string, position: number) {
 }
 
 // Two profile decks; a rename to the other deck's name is refused as the server does (#466).
-function renameFetch() {
+// `names` is the server's list; `beforeRenameAnswer` runs after a rename commits, before it answers.
+function renameFetch({ beforeRenameAnswer }: { beforeRenameAnswer?: () => void } = {}) {
   const names = new Map([
     ["deck-burn", "Burn"],
     ["deck-angels", "Angels"]
   ]);
-  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
     const method = init?.method ?? "GET";
     if (url.pathname.endsWith("/ownership-check")) {
@@ -43,6 +49,12 @@ function renameFetch() {
     }
     if (url.pathname.endsWith("/profile/me/vault")) {
       return jsonResponse(profileVaultEnvelope());
+    }
+    if (url.pathname.endsWith("/cards/sets/search")) {
+      return setSearchResponse(url);
+    }
+    if (url.pathname.endsWith("/cards/search")) {
+      return cardSearchResponse(url);
     }
     if (url.pathname.endsWith("/profile/me/decks") && method === "GET") {
       return jsonResponse(
@@ -59,6 +71,7 @@ function renameFetch() {
         );
       }
       names.set(deckMatch[1], name);
+      beforeRenameAnswer?.();
       return jsonResponse(profileDeckEnvelope({ deckId: deckMatch[1], name }));
     }
     if (deckMatch && method === "GET") {
@@ -66,6 +79,13 @@ function renameFetch() {
     }
     return verifiedUserResponse();
   });
+  return Object.assign(fetchMock, { names });
+}
+
+function deckListRequests(fetchMock: ReturnType<typeof renameFetch>): number {
+  return fetchMock.mock.calls.filter(
+    ([input, init]) => (init?.method ?? "GET") === "GET" && requestUrl(input).pathname.endsWith("/profile/me/decks")
+  ).length;
 }
 
 function renameRequests(fetchMock: ReturnType<typeof renameFetch>): string[] {
@@ -223,9 +243,102 @@ describe("Renaming decks (#466)", () => {
     expect(leaveWarns()).toBe(false);
   });
 
-  it("shows a deck renamed in another page or window, for this workspace's decks only", async () => {
-    const { library } = await openDeckLibrary(renameFetch());
+  it("keeps a typed name when Rename starts again for its deck, and asks before another deck's Rename drops it", async () => {
+    const fetchMock = renameFetch();
+    const { user } = await openDeckLibrary(fetchMock);
+    const typeHeaderName = async () => {
+      const deckPanel = await openDeckFromHome(user, "Burn");
+      await user.click(within(deckPanel).getByRole("button", { name: "Burn", description: "Rename deck" }));
+      await user.clear(within(deckPanel).getByLabelText("Deck name"));
+      await user.type(within(deckPanel).getByLabelText("Deck name"), "Red Burn");
+      // Deck home only switches the view: the typed name is held.
+      await user.click(screen.getByRole("button", { name: "Deck home" }));
+      return screen.getByRole("region", { name: "Decks" });
+    };
+
+    // Another deck's Rename asks first; Stay keeps the typed name exactly (#361).
+    let library = await typeHeaderName();
+    await user.click(within(library).getByRole("button", { name: "Rename Angels" }));
+    const stayStep = await findLeaveDialog();
+    expect(within(stayStep).getByText("You have unsaved changes to the name of Burn. Leave without saving?")).toBeTruthy();
+    await user.click(within(stayStep).getByRole("button", { name: "Stay" }));
+    expect(screen.queryByRole("dialog", { name: "Rename Deck" })).toBeNull();
+    expect(leaveWarns()).toBe(true);
+
+    // Rename on the same deck, here from the library, takes the typed name with it.
+    await user.click(within(library).getByRole("button", { name: "Rename Burn" }));
+    const sameDeck = screen.getByRole("dialog", { name: "Rename Deck" });
+    expect((within(sameDeck).getByLabelText("Deck name") as HTMLInputElement).value).toBe("Red Burn");
+    await user.click(within(sameDeck).getByRole("button", { name: "Cancel" }));
+    expect(leaveWarns()).toBe(false);
+
+    // Leave without saving drops it and starts the other deck's name.
+    library = await typeHeaderName();
+    await user.click(within(library).getByRole("button", { name: "Rename Angels" }));
+    await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Leave without saving" }));
+    const otherDeck = await screen.findByRole("dialog", { name: "Rename Deck" });
+    expect((within(otherDeck).getByLabelText("Deck name") as HTMLInputElement).value).toBe("Angels");
+    expect(leaveWarns()).toBe(false);
+    await user.click(within(otherDeck).getByRole("button", { name: "Cancel" }));
+    const burnPanel = await openDeckFromHome(user, "Burn");
+    expect(within(burnPanel).getByRole("heading", { name: "Burn" })).toBeTruthy();
+
+    // Nothing was renamed and no rename message showed.
+    expect(renameRequests(fetchMock)).toEqual([]);
+    expect(screen.queryByText(/^Deck renamed to/)).toBeNull();
+  });
+
+  it("settles on the server's name when an older rename's answer arrives late (AID-414)", async () => {
+    // A rename in another window commits after this one, before this one answers.
+    const fetchMock = renameFetch({
+      beforeRenameAnswer: () => {
+        fetchMock.names.set("deck-angels", "Charlie");
+      }
+    });
+    const { library, user } = await openDeckLibrary(fetchMock);
+
+    await user.click(within(library).getByRole("button", { name: "Rename Angels" }));
+    const field = within(screen.getByRole("dialog", { name: "Rename Deck" })).getByLabelText("Deck name");
+    await user.clear(field);
+    await user.type(field, "Bravo{Enter}");
+    await confirmStep(user, "Rename deck");
+
+    expect(await within(library).findByRole("button", { name: "Rename Charlie" })).toBeTruthy();
+    expect(within(library).queryByRole("button", { name: "Rename Bravo" })).toBeNull();
+  });
+
+  it("settles on the server's name when an older rename is announced after a newer one, keeping drafts (AID-414)", async () => {
+    const fetchMock = renameFetch();
+    const { user } = await openDeckLibrary(fetchMock);
     const otherPage = listenAsAnotherPage();
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const deckPanel = await openDeckFromHome(user, "Burn");
+    await addSearchCardToDeck(user, searchPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD);
+    await user.click(within(deckPanel).getByRole("button", { name: "Burn", description: "Rename deck" }));
+    await user.clear(within(deckPanel).getByLabelText("Deck name"));
+    await user.type(within(deckPanel).getByLabelText("Deck name"), "Red Burn");
+    const listLoadsBefore = deckListRequests(fetchMock);
+
+    // The server holds Charlie, the later rename; Bravo's message arrives after Charlie's.
+    fetchMock.names.set("deck-burn", "Charlie");
+    otherPage.channel.postMessage({ deckId: "deck-burn", from: "other-page", name: "Charlie", type: "deck-renamed" });
+    await screen.findByRole("region", { name: "Charlie" });
+    otherPage.channel.postMessage({ deckId: "deck-burn", from: "other-page", name: "Bravo", type: "deck-renamed" });
+
+    await waitFor(() => expect(deckListRequests(fetchMock)).toBe(listLoadsBefore + 2));
+    const settled = await screen.findByRole("region", { name: "Charlie" });
+    // Only the name changed: the unsaved card and the typed name stay.
+    expect(within(settled).getByText("Unsaved changes")).toBeTruthy();
+    expect(within(settled).getByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeTruthy();
+    expect((within(settled).getByLabelText("Deck name") as HTMLInputElement).value).toBe("Red Burn");
+  });
+
+  it("shows a deck renamed in another page or window, for this workspace's decks only", async () => {
+    const fetchMock = renameFetch();
+    const { library } = await openDeckLibrary(fetchMock);
+    const otherPage = listenAsAnotherPage();
+    // The other window's rename is on the server.
+    fetchMock.names.set("deck-angels", "Angel Wings");
 
     // A season deck with the same id is not this profile deck.
     otherPage.channel.postMessage({

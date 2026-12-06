@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import cast
 
 from sqlalchemy import ColumnElement, case, delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from app.core.security import utc_now
@@ -79,6 +80,8 @@ from app.modules.vault.models import SeasonCardPoolEntry
 from app.modules.vault.services import _load_allowed_season_set_ids, _lock_owner_intake
 
 SEASON_DECK_EXPORT_SUFFIX = " (Season Copy)"
+# The unique name constraint on a player's decks in one season (models.py).
+SEASON_DECK_NAME_CONSTRAINT = "season_decks_scope_name_uq"
 
 
 @dataclass(frozen=True)
@@ -227,14 +230,16 @@ async def _load_season_deck(
     season_id: uuid.UUID,
     user_id: uuid.UUID,
     deck_id: uuid.UUID,
+    for_update: bool = False,
 ) -> SeasonDeck | None:
-    result = await db.execute(
-        select(SeasonDeck).where(
-            SeasonDeck.season_id == season_id,
-            SeasonDeck.user_id == user_id,
-            SeasonDeck.id == deck_id,
-        )
+    statement = select(SeasonDeck).where(
+        SeasonDeck.season_id == season_id,
+        SeasonDeck.user_id == user_id,
+        SeasonDeck.id == deck_id,
     )
+    if for_update:
+        statement = statement.with_for_update()
+    result = await db.execute(statement)
     return cast(SeasonDeck | None, result.scalars().first())
 
 
@@ -1310,11 +1315,13 @@ async def rename_season_deck(
             season_id=season_id,
             actor_user_id=actor_user_id,
         )
+        # Locked first, so a rename racing this one waits and audits the name this one leaves.
         deck = await _load_season_deck(
             db,
             season_id=season.id,
             user_id=actor_user_id,
             deck_id=deck_id,
+            for_update=True,
         )
         if deck is None:
             raise SeasonDeckNotFoundError()
@@ -1334,7 +1341,16 @@ async def rename_season_deck(
         old_name = deck.name
         deck.name = normalized_name
         deck.updated_at = now or utc_now()
-        await db.flush()
+        try:
+            await db.flush()
+        except IntegrityError as exc:
+            # Another deck took the name after the check above: the same clash, not a server error.
+            if SEASON_DECK_NAME_CONSTRAINT not in str(exc.orig):
+                raise
+            raise SeasonDeckValidationError(
+                code="season_deck_name_exists",
+                message="Deck name already exists.",
+            ) from exc
         await write_audit_event(
             db,
             action="season_deck.rename",

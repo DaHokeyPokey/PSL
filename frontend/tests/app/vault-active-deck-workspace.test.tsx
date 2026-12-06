@@ -428,9 +428,16 @@ describe("Active deck workspace", () => {
 
   it("renames a season deck in place from its header through the confirm step, and tells other windows (#466)", async () => {
     const seasonResponses = seasonFetch();
+    let isRenamed = false;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (init?.method === "PATCH" && requestUrl(input).pathname.endsWith("/seasons/season-1/decks/season-deck-1")) {
+      const pathname = requestUrl(input).pathname;
+      if (init?.method === "PATCH" && pathname.endsWith("/seasons/season-1/decks/season-deck-1")) {
+        isRenamed = true;
         return jsonResponse({ deck: { ...SEASON_DECK_SUMMARY, name: "Bolt Tribal" } });
+      }
+      // The deck list the rename settles its name on (AID-414).
+      if (isRenamed && !init?.method && pathname.endsWith("/seasons/season-1/decks/user-1")) {
+        return jsonResponse({ decks: [{ ...SEASON_DECK_SUMMARY, name: "Bolt Tribal" }] });
       }
       return seasonResponses(input, init);
     });

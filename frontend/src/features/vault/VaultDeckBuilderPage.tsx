@@ -27,7 +27,7 @@ import { useAuthSession, useCurrentSeason, type CurrentSeason } from "../../app/
 import { ANNOUNCEMENT_LOST_NOTE, announce, openViewerWindow, PAGE_ID, useAnnouncements } from "../../app/viewerWindows";
 import { ToastNotification } from "../../components/ToastNotification";
 import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
-import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
+import { leaveWarningMessage, useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { ChevronLeft, ChevronRight, Save } from "lucide-react";
 import { appendCardsToDraft, buildDeckDraftSummary, saveDeckCardsFromDraft } from "../decks/deckDrafts";
 import { useDeckOwnershipCheck } from "../decks/useDeckOwnershipCheck";
@@ -650,6 +650,8 @@ function useVaultWorkspace({
   const deckDetailRequestRef = useRef<Record<string, number>>({});
   // Decks whose own save is out; only a Weekly Add reload loads one before that save answers.
   const savingDeckIdsRef = useRef(new Set<string>());
+  // Bumped by each deck name reload after a rename, so only the latest one applies (AID-414).
+  const deckNameReloadRef = useRef(0);
   // The request number of each deck's detail load still out; a Weekly Add reset moves the counter past it.
   const deckDetailLoadOutRef = useRef<Record<string, number>>({});
   // Cards dropped on a deck before its detail loaded; its latest load adds them when it lands (#440).
@@ -1028,6 +1030,9 @@ function useVaultWorkspace({
         setDecks((currentDecks) =>
           currentDecks.map((deck) => (deck.deckId === message.deckId ? { ...deck, name: message.name } : deck))
         );
+        if (areDecksLoaded) {
+          void settleDeckNames();
+        }
       }
       return;
     }
@@ -1659,8 +1664,28 @@ function useVaultWorkspace({
   const renamingDeck = renameDraft ? decks.find((deck) => deck.deckId === renameDraft.deckId) ?? null : null;
   const renameIsUnsaved = renamingDeck !== null && renameDraft !== null && renameDraft.name.trim() !== renamingDeck.name;
 
+  // A typed, unsaved name is never dropped silently (AID-414): Rename on its deck takes it to the new place,
+  // and Rename on another deck asks first, as leaving does (#361).
   function startDeckRename(deckToRename: VaultDeck, inHeader: boolean) {
-    setRenameDraft({ deckId: deckToRename.deckId, error: null, inHeader, name: deckToRename.name });
+    const startNew = () =>
+      setRenameDraft({ deckId: deckToRename.deckId, error: null, inHeader, name: deckToRename.name });
+    if (!renameDraft || !renameIsUnsaved || !renamingDeck) {
+      startNew();
+    } else if (renameDraft.deckId === deckToRename.deckId) {
+      setRenameDraft({ ...renameDraft, inHeader });
+    } else {
+      confirmAction({
+        cancelLabel: "Stay",
+        confirmLabel: "Leave without saving",
+        danger: true,
+        message: leaveWarningMessage(`the name of ${renamingDeck.name}`),
+        run: () => {
+          startNew();
+          return null;
+        },
+        title: "Leave without saving?"
+      });
+    }
   }
 
   function changeDeckRename(name: string) {
@@ -1691,6 +1716,32 @@ function useVaultWorkspace({
     });
   }
 
+  // Renames racing in other windows can answer or announce out of commit order (AID-414), so the names settle on
+  // the server's deck list. Only names change: cards, card drafts and a typed name stay as they are.
+  async function settleDeckNames() {
+    if (isSeasonWorkspace && (!seasonId || !currentUserId)) {
+      return;
+    }
+    const sequence = ++deckNameReloadRef.current;
+    try {
+      const summaries = isSeasonWorkspace
+        ? await loadSeasonDecks(seasonId!, currentUserId!)
+        : await loadProfileDecks();
+      if (sequence !== deckNameReloadRef.current) {
+        return;
+      }
+      const names = new Map(summaries.map((summary) => [summary.id, summary.name]));
+      setDecks((currentDecks) =>
+        currentDecks.map((deck) => {
+          const name = names.get(deck.deckId);
+          return name === undefined || name === deck.name ? deck : { ...deck, name };
+        })
+      );
+    } catch {
+      // The names already shown stay until the next load.
+    }
+  }
+
   async function renameDeck(deckToRename: VaultDeck, nextName: string) {
     if (isSeasonWorkspace && !seasonId) {
       throw new Error("We could not rename this season deck.");
@@ -1706,6 +1757,7 @@ function useVaultWorkspace({
         currentDecks.map((deck) => (deck.deckId === renamed.id ? { ...deck, name: renamed.name } : deck))
       );
       setRenameDraft(null);
+      void settleDeckNames();
       const isAnnounced = announce({
         deckId: renamed.id,
         name: renamed.name,

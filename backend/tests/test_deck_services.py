@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import Delete
+from sqlalchemy.exc import IntegrityError
 
 from app.modules.audit.models import AuditLog
 from app.modules.cards.models import CardPrinting, ScryfallSet
@@ -1574,6 +1575,63 @@ def test_a_profile_deck_rename_refuses_a_taken_blank_or_long_name(name: str, cod
     assert (refusal.value.status_code, refusal.value.code) == (422, code)
     world.db.session.expire_all()
     assert world.db.session.get(ProfileDeck, burn.id).name == "Burn"
+    assert _rename_audits(world) == []
+
+
+@pytest.mark.parametrize("kind", ["profile", "season"])
+@pytest.mark.parametrize(
+    ("constraint", "is_name_clash"),
+    [
+        # A racing rename took the name after the check (#466, AID-414): the usual clash error.
+        ("{kind}_name_uq", True),
+        # Any other database error is no name clash and still raises.
+        ("profile_decks_sort_order_ck", False),
+    ],
+)
+def test_a_rename_maps_only_the_name_constraint_to_the_name_clash(
+    monkeypatch: pytest.MonkeyPatch, kind: str, constraint: str, is_name_clash: bool
+) -> None:
+    world = _rename_world()
+    name_constraint = (
+        "profile_decks_user_name_uq" if kind == "profile" else "season_decks_scope_name_uq"
+    )
+    violated = constraint.replace("{kind}_name_uq", name_constraint)
+
+    async def racing_flush() -> None:
+        raise IntegrityError(
+            "UPDATE", {}, Exception(f'duplicate key value violates unique constraint "{violated}"')
+        )
+
+    rename: Coroutine[object, object, object]
+    if kind == "profile":
+        deck = make_deck(user_id=world.me.id, name="Burn")
+        _store_rows(world, deck)
+        rename = deck_services.rename_profile_deck(
+            world.db, user_id=world.me.id, deck_id=deck.id, name="Control"
+        )
+        clash: type[Exception] = deck_services.ProfileDeckValidationError
+    else:
+        season_deck = _season_deck(season_id=world.season.id, user_id=world.me.id, name="Burn")
+        _store_rows(world, season_deck)
+        rename = deck_services.rename_season_deck(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=world.me.id,
+            deck_id=season_deck.id,
+            name="Control",
+        )
+        clash = deck_services.SeasonDeckValidationError
+    monkeypatch.setattr(world.db, "flush", racing_flush)
+
+    with pytest.raises(clash if is_name_clash else IntegrityError) as refusal:
+        asyncio.run(rename)
+
+    if is_name_clash:
+        assert isinstance(
+            refusal.value,
+            deck_services.ProfileDeckServiceError | deck_services.SeasonDeckServiceError,
+        )
+        assert refusal.value.code == f"{kind}_deck_name_exists"
     assert _rename_audits(world) == []
 
 
