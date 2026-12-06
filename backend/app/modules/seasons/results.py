@@ -1132,18 +1132,27 @@ async def edit_match_result(
         deck, card_rows = await _load_chosen_deck(
             db, season_id=action.season.id, user_id=actor_user_id, season_deck_id=season_deck_id
         )
-        await db.execute(
-            delete(SeasonResultSubmissionDeckCard).where(
-                SeasonResultSubmissionDeckCard.submission_id == entry.id
-            )
+        # A deck deleted since the entry can't be picked again: an edit naming no deck keeps the
+        # name and cards it stored (#511, AID-415); picking a live deck replaces them.
+        keeps_deleted_deck = (
+            season_deck_id is None
+            and entry.season_deck_id is None
+            and entry.season_deck_name is not None
         )
+        if not keeps_deleted_deck:
+            await db.execute(
+                delete(SeasonResultSubmissionDeckCard).where(
+                    SeasonResultSubmissionDeckCard.submission_id == entry.id
+                )
+            )
         entry.winner_user_id = score.winner_user_id
         entry.player_one_game_wins = score.player_one_game_wins
         entry.player_two_game_wins = score.player_two_game_wins
         entry.note = note
         # The new version: an answer sent for the old one is refused.
         entry.updated_at = timestamp
-        _set_deck(db, entry, deck, card_rows)
+        if not keeps_deleted_deck:
+            _set_deck(db, entry, deck, card_rows)
         await db.flush()
         await _write_result_audit(
             db,

@@ -1803,6 +1803,84 @@ def test_deleting_a_deck_its_results_used_keeps_each_results_stored_deck(
     )
     assert (bea_deck.stats.match_wins, bea_deck.stats.match_losses) == (0, 1)
 
+    # An edit of the pending entry that names no deck keeps the deck it stored (AID-415).
+    run(
+        _act(
+            result_services.edit_match_result,
+            **_player(world, world.ann, world.matches[1]),
+            score=_ann_wins(world),
+            note="Edited.",
+            now=datetime(2026, 6, 4, 16, 0, tzinfo=UTC),
+        )
+    )
+    assert run(_snapshot_deck_ids(entries[1].id)) == [None]
+    assert run(_deck_links(world.ann.id)) == [(None, "Ann Red"), (None, "Ann Red")]
+
+
+def test_an_edit_keeps_a_deleted_decks_stored_deck_until_another_deck_is_picked(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # No #511 change loses stored data (D-146, AID-415): an edit that names no deck keeps the
+    # name and cards of the entry's deleted deck; picking a live deck replaces them as before.
+    del postgres_engine
+    run = integration_loop.run_until_complete
+    world = _world()
+    groups = _with_decks(world)
+    spare = _season_deck(season_id=world.season.id, user_id=world.ann.id, name="Ann Green")
+    groups[1].append(spare)
+    groups[2].append(
+        SeasonDeckCard(id=uuid4(), season_deck_id=spare.id, card_printing_id=groups[1][0].id)
+    )
+    run(_seed(world, *groups))
+    [entry] = run(
+        _act(
+            result_services.submit_match_result,
+            **_player(world, world.ann),
+            score=_ann_wins(world),
+            season_deck_id=world.ann_deck.id,
+            now=DURING_WEEK_ONE,
+        )
+    ).visible_submissions
+    run(
+        _act(
+            deck_services.delete_season_deck,
+            season_id=world.season.id,
+            actor_user_id=world.ann.id,
+            deck_id=world.ann_deck.id,
+        )
+    )
+
+    edited_at = datetime(2026, 6, 3, 16, 0, tzinfo=UTC)
+    [kept] = run(
+        _act(
+            result_services.edit_match_result,
+            **_player(world, world.ann),
+            score=_bea_wins(world),
+            note="Bea won.",
+            now=edited_at,
+        )
+    ).visible_submissions
+    assert (kept.winner_user_id, kept.note, kept.updated_at) == (
+        world.bea.id,
+        "Bea won.",
+        edited_at,
+    )
+    assert (kept.season_deck_id, kept.season_deck_name) == (None, "Ann Red")
+    assert run(_snapshot_deck_ids(entry.id)) == [None]
+
+    [switched] = run(
+        _act(
+            result_services.edit_match_result,
+            **_player(world, world.ann),
+            score=_bea_wins(world),
+            season_deck_id=spare.id,
+            now=edited_at + timedelta(hours=1),
+        )
+    ).visible_submissions
+    assert (switched.season_deck_id, switched.season_deck_name) == (spare.id, "Ann Green")
+    assert run(_snapshot_deck_ids(entry.id)) == [spare.id]
+
 
 _BEFORE_DECK_LINK_REVISION = "20261204_0040"
 _LINKS_BLOCK_A_DELETE = {
