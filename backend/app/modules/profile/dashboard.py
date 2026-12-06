@@ -571,12 +571,15 @@ def _league_insights(
 
 
 def _most_played_deck(
-    counted: Sequence[tuple[uuid.UUID, SeasonDeckMatch]],
+    counted: Sequence[tuple[uuid.UUID | None, SeasonDeckMatch]],
 ) -> tuple[uuid.UUID, list[SeasonDeckMatch]] | None:
     """The season deck with the most counted matches; a tie goes to the one played last."""
     matches_by_deck: dict[uuid.UUID, list[SeasonDeckMatch]] = defaultdict(list)
     for deck_id, deck_match in counted:
-        matches_by_deck[deck_id].append(deck_match)
+        # shortcut: a deleted deck (no id) can't be the spotlight, whose deck_id the API
+        # requires; group it by its stored name once deck_id may be null (#511).
+        if deck_id is not None:
+            matches_by_deck[deck_id].append(deck_match)
     return max(
         matches_by_deck.items(),
         key=lambda item: (len(item[1]), max(deck_match.played_at for deck_match in item[1])),
@@ -587,7 +590,7 @@ def _most_played_deck(
 async def _load_deck_spotlight(
     db: ProfileDbSession,
     *,
-    counted: Sequence[tuple[uuid.UUID, SeasonDeckMatch]],
+    counted: Sequence[tuple[uuid.UUID | None, SeasonDeckMatch]],
     season_names: Mapping[uuid.UUID, str],
 ) -> ProfileDeckSpotlight | None:
     most_played = _most_played_deck(counted)
@@ -723,7 +726,7 @@ async def _load_current_deck(
     *,
     user_id: uuid.UUID,
     season_id: uuid.UUID,
-    counted: Sequence[tuple[uuid.UUID, SeasonDeckMatch]],
+    counted: Sequence[tuple[uuid.UUID | None, SeasonDeckMatch]],
 ) -> ProfileCurrentDeck | None:
     """The deck on the player's latest submission this season.
 

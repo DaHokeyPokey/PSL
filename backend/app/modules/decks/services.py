@@ -340,11 +340,12 @@ async def _load_counted_matches(
     db: DeckDbSession,
     *conditions: ColumnElement[bool],
     user_id: uuid.UUID,
-) -> list[tuple[uuid.UUID, SeasonDeckMatch]]:
+) -> list[tuple[uuid.UUID | None, SeasonDeckMatch]]:
     """The player's matches that standings count, each with the deck the player named.
 
     One rule for deck stats, a deck's match list and a card's record, so they can't drift.
-    The conditions narrow the player's submissions.
+    The conditions narrow the player's submissions. A deleted deck's matches keep counting
+    under the name they stored, with no deck id (#511, AID-412).
     """
     player_one = aliased(SeasonParticipant)
     player_two = aliased(SeasonParticipant)
@@ -393,7 +394,7 @@ async def _load_counted_matches(
         ],
         result.all(),
     )
-    counted: list[tuple[uuid.UUID, SeasonDeckMatch]] = []
+    counted: list[tuple[uuid.UUID | None, SeasonDeckMatch]] = []
     for (
         submission,
         match_result,
@@ -419,7 +420,7 @@ async def _load_counted_matches(
             or finished.is_forfeit
             or schedule_status is not SeasonScheduleStatus.PUBLISHED
             or submission.attempt_number != match_result.attempt_number
-            or submission.season_deck_id is None
+            or submission.season_deck_name is None
         ):
             continue
         game_wins, game_losses = finished.games(user_id)
@@ -461,7 +462,9 @@ async def _load_season_deck_matches(
         SeasonResultSubmission.season_deck_id.in_(deck_ids),
         user_id=user_id,
     ):
-        matches_by_deck_id[deck_id].append(deck_match)
+        # The live ids filter the query, so a deleted deck's None never lands here.
+        if deck_id is not None:
+            matches_by_deck_id[deck_id].append(deck_match)
     # Playoff rounds restart at 1, so the regular season comes first.
     return {
         deck_id: sorted(

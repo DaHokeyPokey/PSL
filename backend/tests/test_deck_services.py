@@ -340,6 +340,8 @@ def make_deck_match_rows(
                 player_one_game_wins=player_one_games,
                 player_two_game_wins=player_two_games,
                 season_deck_id=season_deck_id,
+                # A submission stores its deck's name with the link, as the results flow does.
+                season_deck_name=None if season_deck_id is None else "Deck",
                 submitted_at=submitted_at,
             ),
             result,
@@ -617,6 +619,27 @@ def test_counted_matches_leave_out_a_side_submitted_without_a_deck() -> None:
     assert [
         (counted_deck_id, deck_match.submission_id) for counted_deck_id, deck_match in counted
     ] == [(deck_id, decked[0][0].id)]
+
+
+def test_counted_matches_keep_a_deleted_decks_side_under_its_stored_name() -> None:
+    # Deleting a deck clears the link but keeps the name it stored (#511, AID-412): the match
+    # still counts wherever history shows, with no live deck to count toward.
+    user_id = uuid.uuid4()
+    rows = make_deck_match_rows(
+        user_id=user_id,
+        submissions=[(None, 1)],
+        submitted_at=datetime(2026, 6, 13, 20, 0, tzinfo=UTC),
+    )
+    submission = rows[0][0]
+    submission.season_deck_name = "Gone"
+    db = FakeDeckSession(execute_results=[list(rows)])
+
+    counted = asyncio.run(deck_services._load_counted_matches(db, user_id=user_id))
+
+    assert [
+        (counted_deck_id, deck_match.submission_id, deck_match.deck_name)
+        for counted_deck_id, deck_match in counted
+    ] == [(None, submission.id, "Gone")]
 
 
 def test_get_season_deck_lists_its_counted_matches_by_week_then_time() -> None:

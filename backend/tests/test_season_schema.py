@@ -497,7 +497,10 @@ def test_result_tables_capture_private_submissions_and_match_resolution() -> Non
     assert submitted_deck_cards.c.schedule_id.nullable is False
     assert submitted_deck_cards.c.match_id.nullable is False
     assert submitted_deck_cards.c.submission_id.nullable is False
-    assert submitted_deck_cards.c.season_deck_id.nullable is False
+    # Deleting a deck clears both result tables' links to it (#511).
+    assert submitted_deck_cards.c.season_deck_id.nullable is True
+    for deck_link in (result_submissions.c.season_deck_id, submitted_deck_cards.c.season_deck_id):
+        assert [key.ondelete for key in deck_link.foreign_keys] == ["SET NULL"]
     assert submitted_deck_cards.c.card_printing_id.nullable is False
     assert submitted_deck_cards.c.card_name.nullable is False
     assert submitted_deck_cards.c.set_code.nullable is False

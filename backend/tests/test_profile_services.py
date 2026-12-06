@@ -2051,6 +2051,35 @@ def test_most_played_deck_breaks_ties_by_the_most_recent_match() -> None:
     assert profile_dashboard._most_played_deck([]) is None
 
 
+def test_most_played_deck_leaves_out_deleted_decks() -> None:
+    # A deleted deck's matches count with no deck id (#511); the spotlight needs a live deck.
+    live = uuid.uuid4()
+    counted: list[tuple[uuid.UUID | None, SeasonDeckMatch]] = [
+        (
+            None,
+            make_deck_match(
+                won=True, game_wins=2, game_losses=0, played_at=datetime(2026, 6, 13, tzinfo=UTC)
+            ),
+        ),
+        (
+            None,
+            make_deck_match(
+                won=True, game_wins=2, game_losses=1, played_at=datetime(2026, 6, 20, tzinfo=UTC)
+            ),
+        ),
+        (
+            live,
+            make_deck_match(
+                won=False, game_wins=0, game_losses=2, played_at=datetime(2026, 6, 6, tzinfo=UTC)
+            ),
+        ),
+    ]
+
+    most_played = profile_dashboard._most_played_deck(counted)
+
+    assert most_played is not None and most_played[0] == live
+
+
 def test_profile_dashboard_is_empty_for_a_new_player() -> None:
     db = FakeSession()
 

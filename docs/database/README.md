@@ -264,6 +264,19 @@ Rolling back only the image: whether an older image works depends on what the da
 
 Old clients: `POST .../result` replaces `POST .../result-submissions`, which now returns `404 not_found`. A browser tab opened before the deploy gets an error when it submits a result, until it reloads.
 
+### Migration 0041 season deck delete
+
+Migration `20261205_0041` lets a player delete a season deck that match results used (#511, D-144). Before it, both result tables linked to the live deck with no `ON DELETE` rule, so the delete failed with a server error. The upgrade:
+
+- Makes `season_result_submission_deck_cards.season_deck_id` nullable.
+- Recreates `season_result_submissions_season_deck_id_fkey` and `season_result_submission_deck_cards_season_deck_id_fkey` with `ON DELETE SET NULL`. Deleting a deck clears both links; each result keeps the deck name it stored (`season_deck_name`) and its snapshot cards.
+
+No rows change on upgrade.
+
+The downgrade deletes nothing (D-146: result snapshots are the league's history). Like any downgrade it needs a verified backup and explicit operator approval ([Migration failure recovery](#migration-failure-recovery)). While no snapshot card row has a null `season_deck_id`, it recreates both links without an `ON DELETE` rule and makes the snapshot link required again. Once a player has deleted a deck that results used, its snapshot cards have no deck to link, so the downgrade refuses and changes nothing; restore a database backup taken before `20261205_0041` instead. A result's own null link never blocks it: that column was optional before this migration.
+
+Rolling back only the image is safe: older code reads a cleared link as a result with no deck, and its deck delete succeeds on the new schema too.
+
 ### Distributed Scryfall sync lock
 
 Scryfall bulk sync uses PostgreSQL session-level advisory lock key `16001016`. Key is fixed in application code and is not derived from request data or runtime hashing. Lock scope is one PostgreSQL database, so every web worker and scheduled job must use the same database to coordinate.
