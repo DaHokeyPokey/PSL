@@ -5847,6 +5847,22 @@ describe("match page decks played", () => {
     expect(within(deckUsedPanel()).getByRole("button", { name: "Control" })).toBeTruthy();
   });
 
+  it("shows a deleted deck's stored name and snapshot cards (#511)", async () => {
+    const user = userEvent.setup();
+    // Deleting the deck clears its id; the result keeps the name and cards it stored.
+    const deletedControl: Record<string, unknown> = { ...(controlDeck as Record<string, unknown>), season_deck_id: null };
+    deletedControl.submitted_deck = {
+      ...(deletedControl.submitted_deck as Record<string, unknown>),
+      season_deck_id: null,
+      current_deck_name: null
+    };
+    renderMatchPage(matchResultEnvelope("confirmed", [burnDeck, deletedControl]));
+
+    expect(await deckUsedLines()).toEqual(["Planeswalker: Deck: Burn", "Member: Deck: Control"]);
+    const { dialog } = await openDeck(user, "Control", "Member's deck: Control");
+    expect(stackNames(dialog)).toEqual(expect.arrayContaining(["Counterspell", "Island"]));
+  });
+
   it("titles a renamed deck's pop-up with the name it was played under, then its name now (#466)", async () => {
     const user = userEvent.setup();
     const renamedBurn = { ...(burnDeck as Record<string, unknown>) };

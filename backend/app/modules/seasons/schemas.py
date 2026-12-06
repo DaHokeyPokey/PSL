@@ -1130,7 +1130,7 @@ class SubmittedDeckCardResponse(BaseModel):
 
 
 class SubmittedDeckResponse(BaseModel):
-    season_deck_id: uuid.UUID
+    season_deck_id: uuid.UUID | None = Field(description="Null once the deck is deleted.")
     season_deck_name: str
     current_deck_name: str | None = Field(
         description="The deck's name now, which a later rename can change; null once the deck is gone."
@@ -1221,7 +1221,8 @@ class MatchResultResponse(BaseModel):
                     ),
                     # Loaded only for the decks this viewer may see.
                     current_deck_name=context.current_deck_names.get(submission.id),
-                    has_deck=submission.season_deck_id is not None,
+                    # The stored name, not the link, which a deck delete clears (#511).
+                    has_deck=submission.season_deck_name is not None,
                     submitted_deck=(
                         SubmittedDeckResponse(
                             season_deck_id=submission.season_deck_id,
@@ -1240,7 +1241,6 @@ class MatchResultResponse(BaseModel):
                         )
                         # The service loads the deck cards only for decks this viewer may see.
                         if submission.id in context.submitted_deck_cards
-                        and submission.season_deck_id is not None
                         and submission.season_deck_name is not None
                         else None
                     ),

@@ -169,7 +169,8 @@ export interface ProfileLeagueInsights {
 
 // The most-played season deck, which is also the most-played deck insight.
 export interface ProfileDeckSpotlight {
-  deckId: string;
+  // Null once the deck is deleted; it can still be the most played (#511).
+  deckId: string | null;
   seasonId: string;
   seasonName: string | null;
   name: string | null;
@@ -444,7 +445,7 @@ function normalizeLeagueInsights(insights: Record<string, unknown>): ProfileLeag
 function normalizeDeckSpotlight(spotlight: Record<string, unknown>): ProfileDeckSpotlight {
   const card = spotlight.representative_card;
   return {
-    deckId: readString(spotlight, "deck_id", INVALID_PROFILE_RESPONSE),
+    deckId: readNullableString(spotlight, "deck_id"),
     seasonId: readString(spotlight, "season_id", INVALID_PROFILE_RESPONSE),
     seasonName: readNullableString(spotlight, "season_name"),
     name: readNullableString(spotlight, "name"),

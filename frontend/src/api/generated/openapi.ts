@@ -3376,9 +3376,9 @@ export interface components {
             color_identity: string[];
             /**
              * Deck Id
-             * Format: uuid
+             * @description Null once the deck is deleted.
              */
-            deck_id: string;
+            deck_id: string | null;
             /** Name */
             name: string | null;
             representative_card: components["schemas"]["ProfileDeckCardSummaryResponse"] | null;
@@ -5145,9 +5145,9 @@ export interface components {
             current_deck_name: string | null;
             /**
              * Season Deck Id
-             * Format: uuid
+             * @description Null once the deck is deleted.
              */
-            season_deck_id: string;
+            season_deck_id: string | null;
             /** Season Deck Name */
             season_deck_name: string;
         };

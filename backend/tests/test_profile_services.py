@@ -1747,6 +1747,7 @@ def make_deck_match(
     played_at: datetime = datetime(2026, 6, 13, 20, 0, tzinfo=UTC),
     deck_name: str = "Main",
     current_deck_name: str | None = None,
+    season_id: uuid.UUID | None = None,
 ) -> SeasonDeckMatch:
     return SeasonDeckMatch(
         current_deck_name=current_deck_name,
@@ -1758,7 +1759,7 @@ def make_deck_match(
         game_wins=game_wins,
         game_losses=game_losses,
         played_at=played_at,
-        season_id=uuid.uuid4(),
+        season_id=season_id or uuid.uuid4(),
         submission_id=uuid.uuid4(),
         deck_name=deck_name,
     )
@@ -2063,33 +2064,54 @@ def test_most_played_deck_breaks_ties_by_the_most_recent_match() -> None:
     assert profile_dashboard._most_played_deck([]) is None
 
 
-def test_most_played_deck_leaves_out_deleted_decks() -> None:
-    # A deleted deck's matches count with no deck id (#511); the spotlight needs a live deck.
-    live = uuid.uuid4()
-    counted: list[tuple[uuid.UUID | None, SeasonDeckMatch]] = [
+def _deleted_deck_matches(
+    deck_name: str, *days: int, season_id: uuid.UUID
+) -> list[tuple[uuid.UUID | None, SeasonDeckMatch]]:
+    # A deleted deck's matches count with no deck id, under the name they stored (#511).
+    return [
         (
             None,
             make_deck_match(
-                won=True, game_wins=2, game_losses=0, played_at=datetime(2026, 6, 13, tzinfo=UTC)
+                won=True,
+                game_wins=2,
+                game_losses=0,
+                played_at=datetime(2026, 6, day, tzinfo=UTC),
+                deck_name=deck_name,
+                season_id=season_id,
             ),
-        ),
+        )
+        for day in days
+    ]
+
+
+def test_a_deleted_deck_can_be_the_most_played_deck() -> None:
+    # Deleting a deck changes no history (D-146, AID-413).
+    season_id = uuid.uuid4()
+    gone = _deleted_deck_matches("Gone", 13, 20, season_id=season_id)
+    counted = [
+        *gone,
         (
-            None,
+            uuid.uuid4(),
             make_deck_match(
-                won=True, game_wins=2, game_losses=1, played_at=datetime(2026, 6, 20, tzinfo=UTC)
-            ),
-        ),
-        (
-            live,
-            make_deck_match(
-                won=False, game_wins=0, game_losses=2, played_at=datetime(2026, 6, 6, tzinfo=UTC)
+                won=False, game_wins=0, game_losses=2, played_at=datetime(2026, 6, 21, tzinfo=UTC)
             ),
         ),
     ]
 
     most_played = profile_dashboard._most_played_deck(counted)
 
-    assert most_played is not None and most_played[0] == live
+    assert most_played == (None, [deck_match for _, deck_match in gone])
+
+
+def test_deleted_decks_with_different_stored_names_stay_apart() -> None:
+    # No shared "no deck" bucket: each deleted deck keeps its own matches.
+    season_id = uuid.uuid4()
+    burn = _deleted_deck_matches("Old Burn", 6, 13, season_id=season_id)
+    control = _deleted_deck_matches("Old Control", 20, season_id=season_id)
+
+    most_played = profile_dashboard._most_played_deck([*burn, *control])
+
+    assert most_played == (None, [deck_match for _, deck_match in burn])
 
 
 @pytest.mark.parametrize(

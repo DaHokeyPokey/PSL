@@ -1291,6 +1291,26 @@ describe("season API", () => {
     );
   });
 
+  it("keeps a deleted deck's stored name and snapshot cards with no deck id (#511)", async () => {
+    const envelope = matchResultEnvelope("confirmed") as {
+      result: { submissions: Array<Record<string, unknown> & { submitted_deck: Record<string, unknown> }> };
+    };
+    const [submission] = envelope.result.submissions;
+    submission.season_deck_id = null;
+    submission.submitted_deck = { ...submission.submitted_deck, season_deck_id: null, current_deck_name: null };
+    globalThis.fetch = vi.fn().mockResolvedValueOnce(jsonResponse(envelope)) as unknown as typeof fetch;
+
+    const loaded = await loadMatchResult("season-1", "match-1");
+
+    expect(loaded.submissions[0]).toMatchObject({ seasonDeckId: null, hasDeck: true });
+    expect(loaded.submissions[0].submittedDeck).toMatchObject({
+      seasonDeckId: null,
+      seasonDeckName: "Week One Tempo",
+      currentDeckName: null
+    });
+    expect(loaded.submissions[0].submittedDeck?.cards.map((card) => card.cardName)).toEqual(["Lightning Bolt"]);
+  });
+
   it("loads and mutates result and standings endpoints", async () => {
     const fetchMock = vi
       .fn()

@@ -34,6 +34,7 @@ from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.decks import services as deck_services
 from app.modules.decks.models import SeasonDeckCard
 from app.modules.profile import dashboard as profile_dashboard
+from app.modules.profile.schemas import ProfileDeckSpotlightResponse
 from app.modules.sandbox import services as sandbox_services
 from app.modules.seasons import results as result_services
 from app.modules.seasons import schedules as schedule_services
@@ -1696,13 +1697,32 @@ async def _history(world: SimpleNamespace) -> dict[str, Any]:
     }
 
 
+async def _spotlight(world: SimpleNamespace) -> dict[str, Any] | None:
+    """Ann's profile deck spotlight, as the API shows it."""
+    async with db_session.get_sessionmaker()() as db:
+        dashboard = await profile_dashboard.build_profile_dashboard(db, user_id=world.ann.id)
+    spotlight = dashboard.deck_spotlight
+    if spotlight is None:
+        return None
+    return ProfileDeckSpotlightResponse.from_spotlight(spotlight).model_dump(mode="json")
+
+
+def _ann_submitted_deck(run: Callable[[Any], Any], world: SimpleNamespace) -> Any:
+    """Ann's submitted deck on the confirmed match, as the match page shows it to Cal."""
+    context = run(_act(result_services.get_match_result_context, **_player(world, world.cal)))
+    submissions = MatchResultResponse.from_context(context).model_dump(mode="json")["submissions"]
+    [ann_side] = [side for side in submissions if side["user_id"] == str(world.ann.id)]
+    return ann_side["submitted_deck"]
+
+
 def test_deleting_a_deck_its_results_used_keeps_each_results_stored_deck(
     postgres_engine: AsyncEngine,
     integration_loop: asyncio.AbstractEventLoop,
 ) -> None:
     # Ann's deck is on a confirmed result and on a submitted one. Deleting it clears both
     # results' links to it; each keeps the name and cards it stored, and no record moves. Her
-    # history still shows the confirmed match under the stored name (D-146, AID-412).
+    # history still shows the confirmed match under the stored name (D-146, AID-412), the match
+    # page still shows the deck it stored (D-145), and it can still be her spotlight (AID-413).
     del postgres_engine
     run = integration_loop.run_until_complete
     world = _world(match_count=2)
@@ -1714,6 +1734,19 @@ def test_deleting_a_deck_its_results_used_keeps_each_results_stored_deck(
     assert (confirmed_match, "Ann Red") in history_before["recent_matches"]
     assert (confirmed_match, "Ann Red") in history_before["season_progress"]
     assert history_before["card_record"].match_wins == 1
+    deck_before = _ann_submitted_deck(run, world)
+    assert (deck_before["season_deck_id"], deck_before["current_deck_name"]) == (
+        str(world.ann_deck.id),
+        "Ann Red",
+    )
+    assert [card["card_name"] for card in deck_before["cards"]] == ["Lightning Bolt"]
+    spotlight_before = run(_spotlight(world))
+    assert spotlight_before is not None
+    assert (spotlight_before["deck_id"], spotlight_before["name"]) == (
+        str(world.ann_deck.id),
+        "Ann Red",
+    )
+    assert spotlight_before["color_identity"] == ["R"]
 
     run(
         _act(
@@ -1738,6 +1771,19 @@ def test_deleting_a_deck_its_results_used_keeps_each_results_stored_deck(
     assert _records(run, world) == records_before
     assert records_before[world.ann.id] == "1-0"
     assert run(_history(world)) == history_before
+    # The stored name and cards stay; only the link to the live deck and its name now go.
+    assert _ann_submitted_deck(run, world) == {
+        **deck_before,
+        "season_deck_id": None,
+        "current_deck_name": None,
+    }
+    # Still the most played deck, by its stored name; no live cards are left to sum up.
+    assert run(_spotlight(world)) == {
+        **spotlight_before,
+        "deck_id": None,
+        "representative_card": None,
+        "color_identity": [],
+    }
     ann_decks = run(
         _act(
             deck_services.list_season_decks,

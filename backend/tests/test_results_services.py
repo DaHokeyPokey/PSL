@@ -907,6 +907,79 @@ def test_submitted_deck_carries_the_deck_current_name(
     }
 
 
+def test_a_deleted_decks_submission_still_shows_the_deck_it_stored() -> None:
+    # Deleting the deck clears the link (#511); the result keeps the stored name and cards
+    # (D-145), and with no deck left there is no name now either.
+    users = {name: _user(username=name) for name in ("one", "two", "member")}
+    season = _season(users["one"].id)
+    schedule = _published_schedule(season.id)
+    participants = {
+        name: _participant(season_id=season.id, user_id=user.id) for name, user in users.items()
+    }
+    match = _match(
+        season=season,
+        schedule=schedule,
+        player_one=participants["one"],
+        player_two=participants["two"],
+    )
+    result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        match_id=match.id,
+        status=SeasonMatchResultStatus.CONFIRMED,
+        attempt_number=1,
+    )
+    submission = _submission(
+        season=season,
+        schedule=schedule,
+        match=match,
+        user_id=users["one"].id,
+        winner_user_id=users["one"].id,
+        player_one_game_wins=2,
+        player_two_game_wins=1,
+    )
+    submission.season_deck_id = None
+    submission.season_deck_name = "Burn"
+    db = FakeResultsSession(
+        execute_results=[
+            [season],
+            [match],
+            [schedule],
+            [participants["member"]],
+            [result],
+            [submission],
+            [_deck_card_row(submission.id, None)],
+        ]
+    )
+
+    context = asyncio.run(
+        get_match_result_context(
+            db,
+            season_id=season.id,
+            match_id=match.id,
+            actor_user_id=users["member"].id,
+            actor_global_roles=(),
+        )
+    )
+    [shown] = MatchResultResponse.from_context(context).model_dump(mode="json")["submissions"]
+
+    assert (shown["has_deck"], shown["season_deck_id"], shown["season_deck_name"]) == (
+        True,
+        None,
+        "Burn",
+    )
+    assert shown["current_deck_name"] is None
+    deck = shown["submitted_deck"]
+    assert deck is not None
+    assert (deck["season_deck_id"], deck["season_deck_name"], deck["current_deck_name"]) == (
+        None,
+        "Burn",
+        None,
+    )
+    assert [card["card_name"] for card in deck["cards"]] == ["Lightning Bolt"]
+
+
 # Catch-up silences only regular-season results; playoff results notify as always.
 CATCH_UP_CASES = [
     ("never", SeasonScheduleKind.REGULAR_SEASON),

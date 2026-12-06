@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Generator
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -356,6 +357,45 @@ def test_a_confirmation_takes_no_note() -> None:
     )
 
     assert response.status_code == 422
+
+
+def test_a_result_shows_a_deleted_decks_stored_deck_with_no_deck_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Deleting a deck clears the link (#511); the result still names the deck it stored (D-145).
+    actor = _user(username="player-one")
+    season_id, match_id = uuid.uuid4(), uuid.uuid4()
+    context = _result_context(season_id=season_id, match_id=match_id, actor=actor)
+    submission = context.visible_submissions[0]
+    submission.season_deck_name = "Burn"
+    context = replace(
+        context,
+        submitted_deck_cards={submission.id: ()},
+        current_deck_names={submission.id: None},
+    )
+
+    async def fake_get_match_result_context(*args: object, **kwargs: object) -> MatchResultContext:
+        return context
+
+    monkeypatch.setattr(result_services, "get_match_result_context", fake_get_match_result_context)
+
+    response = _player_client(actor, ("results.read",)).get(
+        f"/api/v1/seasons/{season_id}/matches/{match_id}/result"
+    )
+
+    assert response.status_code == 200
+    [shown] = response.json()["result"]["submissions"]
+    assert (shown["season_deck_id"], shown["season_deck_name"], shown["has_deck"]) == (
+        None,
+        "Burn",
+        True,
+    )
+    assert shown["submitted_deck"] == {
+        "season_deck_id": None,
+        "season_deck_name": "Burn",
+        "current_deck_name": None,
+        "cards": [],
+    }
 
 
 def test_list_standings_requires_standings_read_permission() -> None:

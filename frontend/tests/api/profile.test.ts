@@ -473,6 +473,33 @@ describe("profile API", () => {
     });
   });
 
+  it("reads a deleted deck's spotlight, which has no deck id (#511)", async () => {
+    const envelope = profileEnvelope() as { profile: Record<string, unknown> };
+    envelope.profile.deck_spotlight = {
+      deck_id: null,
+      season_id: "season-1",
+      season_name: "League Season Alpha",
+      name: "Old Burn",
+      representative_card: null,
+      color_identity: [],
+      stats: {
+        matches_played: 2,
+        match_wins: 2,
+        match_losses: 0,
+        game_wins: 4,
+        game_losses: 1,
+        match_win_rate: "100%",
+        game_win_rate: "80%",
+        last_played_at: "2026-06-20T20:00:00Z"
+      }
+    };
+    globalThis.fetch = vi.fn(async () => jsonResponse(envelope)) as unknown as typeof fetch;
+
+    const profile = await loadProfile();
+
+    expect(profile.deckSpotlight).toMatchObject({ deckId: null, name: "Old Burn", representativeCard: null });
+  });
+
   it("gives a profile without dashboard fields empty dashboard panels", async () => {
     globalThis.fetch = vi.fn(async () => jsonResponse(profileEnvelope())) as unknown as typeof fetch;
 

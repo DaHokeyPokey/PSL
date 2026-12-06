@@ -402,7 +402,7 @@ class ProfileLeagueInsightsResponse(BaseModel):
 
 
 class ProfileDeckSpotlightResponse(BaseModel):
-    deck_id: uuid.UUID
+    deck_id: uuid.UUID | None = Field(description="Null once the deck is deleted.")
     season_id: uuid.UUID
     season_name: str | None
     name: str | None

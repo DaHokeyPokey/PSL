@@ -132,7 +132,8 @@ class ProfileInsights:
 
 @dataclass(frozen=True)
 class ProfileDeckSpotlight:
-    deck_id: uuid.UUID
+    # None once the deck is deleted (#511).
+    deck_id: uuid.UUID | None
     season_id: uuid.UUID
     season_name: str | None
     name: str | None
@@ -581,19 +582,27 @@ def _league_insights(
 
 def _most_played_deck(
     counted: Sequence[tuple[uuid.UUID | None, SeasonDeckMatch]],
-) -> tuple[uuid.UUID, list[SeasonDeckMatch]] | None:
-    """The season deck with the most counted matches; a tie goes to the one played last."""
-    matches_by_deck: dict[uuid.UUID, list[SeasonDeckMatch]] = defaultdict(list)
+) -> tuple[uuid.UUID | None, list[SeasonDeckMatch]] | None:
+    """The season deck with the most counted matches; a tie goes to the one played last.
+
+    A deleted deck has no id (#511), so its matches group by their season and the name they
+    stored, and it can still be the most played (AID-413).
+    """
+    matches_by_deck: dict[uuid.UUID | tuple[uuid.UUID, str | None], list[SeasonDeckMatch]] = (
+        defaultdict(list)
+    )
     for deck_id, deck_match in counted:
-        # shortcut: a deleted deck (no id) can't be the spotlight, whose deck_id the API
-        # requires; group it by its stored name once deck_id may be null (#511).
-        if deck_id is not None:
-            matches_by_deck[deck_id].append(deck_match)
-    return max(
+        key = deck_id if deck_id is not None else (deck_match.season_id, deck_match.deck_name)
+        matches_by_deck[key].append(deck_match)
+    most_played = max(
         matches_by_deck.items(),
         key=lambda item: (len(item[1]), max(deck_match.played_at for deck_match in item[1])),
         default=None,
     )
+    if most_played is None:
+        return None
+    key, matches = most_played
+    return (key if isinstance(key, uuid.UUID) else None), matches
 
 
 async def _load_deck_spotlight(
@@ -607,7 +616,12 @@ async def _load_deck_spotlight(
         return None
     deck_id, matches = most_played
     latest = max(matches, key=lambda deck_match: deck_match.played_at)
-    metadata = (await _load_season_deck_summary_metadata(db, deck_ids=[deck_id])).get(deck_id)
+    # A deleted deck has no live cards to sum up; it keeps its stored name below.
+    metadata = (
+        (await _load_season_deck_summary_metadata(db, deck_ids=[deck_id])).get(deck_id)
+        if deck_id is not None
+        else None
+    )
     return ProfileDeckSpotlight(
         deck_id=deck_id,
         season_id=latest.season_id,
