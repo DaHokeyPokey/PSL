@@ -153,6 +153,8 @@ def test_profile_current_season_response_serializes_the_season_progress() -> Non
                 opponent_display_name="Rival",
                 record=record,
                 deck_name="Main",
+                # Renamed since (#466).
+                current_deck_name="Big Main",
             ),
             profile_dashboard.ProfileSeasonMatch(
                 match_id=bye_id,
@@ -217,6 +219,7 @@ def test_profile_current_season_response_serializes_the_season_progress() -> Non
                 "game_wins": 2,
                 "game_losses": 1,
                 "deck_name": "Main",
+                "current_deck_name": "Big Main",
             },
             {
                 "match_id": str(bye_id),
@@ -229,6 +232,7 @@ def test_profile_current_season_response_serializes_the_season_progress() -> Non
                 "game_wins": None,
                 "game_losses": None,
                 "deck_name": None,
+                "current_deck_name": None,
             },
         ],
         "current_streak_result": "W",
@@ -300,7 +304,11 @@ def test_profile_response_serializes_the_dashboard() -> None:
             best_win_streak=1,
             worst_losing_streak=1,
         ),
-        recent_matches=(profile_dashboard.ProfileRecentMatch(record=record, deck_name="Main"),),
+        recent_matches=(
+            profile_dashboard.ProfileRecentMatch(
+                record=record, deck_name="Main", current_deck_name="Big Main"
+            ),
+        ),
         season_history=(
             profile_dashboard.ProfileSeasonHistoryRow(
                 season_id=season_id,
@@ -355,6 +363,7 @@ def test_profile_response_serializes_the_dashboard() -> None:
             "game_wins": 2,
             "game_losses": 1,
             "deck_name": "Main",
+            "current_deck_name": "Big Main",
         }
     ]
     assert body["season_history"] == [

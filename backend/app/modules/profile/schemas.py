@@ -74,6 +74,9 @@ class ProfileSeasonMatchResponse(BaseModel):
     game_wins: int | None
     game_losses: int | None
     deck_name: str | None = Field(description="The deck the player named; none for a forfeit.")
+    current_deck_name: str | None = Field(
+        description="The deck's name now, which a later rename can change; null once the deck is gone."
+    )
 
     @classmethod
     def from_match(cls, match: ProfileSeasonMatch) -> Self:
@@ -89,6 +92,7 @@ class ProfileSeasonMatchResponse(BaseModel):
             game_wins=None if record is None else record.game_wins,
             game_losses=None if record is None else record.game_losses,
             deck_name=match.deck_name,
+            current_deck_name=match.current_deck_name,
         )
 
 
@@ -307,6 +311,9 @@ class ProfileRecentMatchResponse(BaseModel):
     game_wins: int
     game_losses: int
     deck_name: str | None = Field(description="The deck the player named; none for a forfeit.")
+    current_deck_name: str | None = Field(
+        description="The deck's name now, which a later rename can change; null once the deck is gone."
+    )
 
     @classmethod
     def from_match(cls, match: ProfileRecentMatch) -> Self:
@@ -323,6 +330,7 @@ class ProfileRecentMatchResponse(BaseModel):
             game_wins=record.game_wins,
             game_losses=record.game_losses,
             deck_name=match.deck_name,
+            current_deck_name=match.current_deck_name,
         )
 
 

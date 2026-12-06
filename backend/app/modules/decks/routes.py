@@ -18,6 +18,7 @@ from app.modules.decks.schemas import (
     ProfileDeckDetailEnvelope,
     ProfileDeckEnvelope,
     ProfileDeckListEnvelope,
+    RenameDeckRequest,
     ReorderProfileDecksRequest,
     SaveProfileDeckCardsRequest,
 )
@@ -183,6 +184,28 @@ async def save_profile_deck_cards(
     except deck_services.ProfileDeckServiceError as exc:
         _raise_api_error(exc)
     return ProfileDeckDetailEnvelope.from_result(result)
+
+
+@router.patch("/{deck_id}", response_model=ProfileDeckEnvelope)
+async def rename_profile_deck(
+    deck_id: uuid.UUID,
+    payload: RenameDeckRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("profile_decks.write")),
+    db: deck_services.ProfileDeckDbSession = Depends(get_db_session),
+) -> ProfileDeckEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await deck_services.rename_profile_deck(
+            db,
+            user_id=context.user.id,
+            deck_id=deck_id,
+            name=payload.name,
+            request_id=request_context.request_id,
+        )
+    except deck_services.ProfileDeckServiceError as exc:
+        _raise_api_error(exc)
+    return ProfileDeckEnvelope.from_result(result)
 
 
 @router.delete("/{deck_id}", status_code=status.HTTP_204_NO_CONTENT)

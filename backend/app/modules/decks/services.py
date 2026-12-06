@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import cast
 
 from sqlalchemy import ColumnElement, case, delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from app.core.security import utc_now
@@ -53,6 +54,7 @@ from app.modules.decks.profile_decks import (
     get_profile_deck,
     list_profile_deck_card_usage,
     list_profile_decks,
+    rename_profile_deck,
     reorder_profile_decks,
     save_profile_deck_cards,
 )
@@ -78,6 +80,8 @@ from app.modules.vault.models import SeasonCardPoolEntry
 from app.modules.vault.services import _load_allowed_season_set_ids, _lock_owner_intake
 
 SEASON_DECK_EXPORT_SUFFIX = " (Season Copy)"
+# The unique name constraint on a player's decks in one season (models.py).
+SEASON_DECK_NAME_CONSTRAINT = "season_decks_scope_name_uq"
 
 
 @dataclass(frozen=True)
@@ -121,6 +125,8 @@ class SeasonDeckMatch:
     submission_id: uuid.UUID
     # The deck name the submission kept.
     deck_name: str | None
+    # The deck's name now, which a rename can change (#466); None once the deck is gone.
+    current_deck_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -224,14 +230,16 @@ async def _load_season_deck(
     season_id: uuid.UUID,
     user_id: uuid.UUID,
     deck_id: uuid.UUID,
+    for_update: bool = False,
 ) -> SeasonDeck | None:
-    result = await db.execute(
-        select(SeasonDeck).where(
-            SeasonDeck.season_id == season_id,
-            SeasonDeck.user_id == user_id,
-            SeasonDeck.id == deck_id,
-        )
+    statement = select(SeasonDeck).where(
+        SeasonDeck.season_id == season_id,
+        SeasonDeck.user_id == user_id,
+        SeasonDeck.id == deck_id,
     )
+    if for_update:
+        statement = statement.with_for_update()
+    result = await db.execute(statement)
     return cast(SeasonDeck | None, result.scalars().first())
 
 
@@ -366,6 +374,7 @@ async def _load_counted_matches(
             opponent.username,
             player_one,
             player_two,
+            SeasonDeck.name,
         )
         .join(SeasonMatchResult, SeasonMatchResult.match_id == SeasonResultSubmission.match_id)
         .join(SeasonMatch, SeasonMatch.id == SeasonResultSubmission.match_id)
@@ -374,6 +383,8 @@ async def _load_counted_matches(
         .join(opponent, opponent.id == opponent_user_id)
         .join(player_one, player_one.id == SeasonMatch.player_one_participant_id)
         .join(player_two, player_two.id == SeasonMatch.player_two_participant_id)
+        # Outer: a submission without a deck, or whose deck is gone, has no current name.
+        .outerjoin(SeasonDeck, SeasonDeck.id == SeasonResultSubmission.season_deck_id)
         .where(SeasonResultSubmission.user_id == user_id, *conditions)
     )
     rows = cast(
@@ -389,6 +400,7 @@ async def _load_counted_matches(
                 str,
                 SeasonParticipant,
                 SeasonParticipant,
+                str | None,
             ]
         ],
         result.all(),
@@ -405,6 +417,7 @@ async def _load_counted_matches(
         opponent_username,
         player_one_seat,
         player_two_seat,
+        current_deck_name,
     ) in rows:
         # The matches records count (#461), less forfeits: a forfeit plays no games, so deck stats
         # leave it out. Only the player's submission for the resolved attempt names the deck.
@@ -439,6 +452,7 @@ async def _load_counted_matches(
                     season_id=submission.season_id,
                     submission_id=submission.id,
                     deck_name=submission.season_deck_name,
+                    current_deck_name=current_deck_name,
                 ),
             )
         )
@@ -1282,6 +1296,93 @@ async def delete_season_deck(
         raise
 
 
+async def rename_season_deck(
+    db: DeckDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    deck_id: uuid.UUID,
+    name: str,
+    request_id: str | None = None,
+    now: datetime | None = None,
+) -> SeasonDeckResult:
+    normalized_name = _normalize_season_deck_name(name)
+
+    try:
+        # The check saving the deck's cards makes: the owner, an active member of the season.
+        season, _ = await _require_season_write_participant(
+            db,
+            season_id=season_id,
+            actor_user_id=actor_user_id,
+        )
+        # Locked first, so a rename racing this one waits and audits the name this one leaves.
+        deck = await _load_season_deck(
+            db,
+            season_id=season.id,
+            user_id=actor_user_id,
+            deck_id=deck_id,
+            for_update=True,
+        )
+        if deck is None:
+            raise SeasonDeckNotFoundError()
+        # Deck creation's name rule; the deck's own name is no clash.
+        same_name = await _load_season_deck_by_name(
+            db,
+            season_id=season.id,
+            user_id=actor_user_id,
+            name=normalized_name,
+        )
+        if same_name is not None and same_name.id != deck.id:
+            raise SeasonDeckValidationError(
+                code="season_deck_name_exists",
+                message="Deck name already exists.",
+            )
+
+        old_name = deck.name
+        deck.name = normalized_name
+        deck.updated_at = now or utc_now()
+        try:
+            await db.flush()
+        except IntegrityError as exc:
+            # Another deck took the name after the check above: the same clash, not a server error.
+            if SEASON_DECK_NAME_CONSTRAINT not in str(exc.orig):
+                raise
+            raise SeasonDeckValidationError(
+                code="season_deck_name_exists",
+                message="Deck name already exists.",
+            ) from exc
+        await write_audit_event(
+            db,
+            action="season_deck.rename",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor_user_id,
+            season_id=season.id,
+            resource_type="season_deck",
+            resource_id=deck.id,
+            request_id=request_id,
+            metadata={"old_name": old_name, "new_name": deck.name},
+        )
+        await db.commit()
+
+        counts_by_deck_id = await _load_season_deck_card_counts(db, deck_ids=[deck.id])
+        summary_metadata_by_deck_id = await _load_season_deck_summary_metadata(
+            db, deck_ids=[deck.id]
+        )
+        stats_by_deck_id = await _load_season_deck_stats(
+            db, user_id=actor_user_id, deck_ids=[deck.id]
+        )
+        return _summary_season_result(
+            deck,
+            season=season,
+            card_count=counts_by_deck_id.get(deck.id, 0),
+            summary_metadata=summary_metadata_by_deck_id.get(deck.id),
+            stats=stats_by_deck_id.get(deck.id),
+        )
+    except Exception:
+        await db.rollback()
+        raise
+
+
 async def reorder_season_decks(
     db: DeckDbSession,
     *,
@@ -1471,6 +1572,8 @@ __all__ = [
     "list_profile_deck_card_usage",
     "list_profile_decks",
     "list_season_decks",
+    "rename_profile_deck",
+    "rename_season_deck",
     "reorder_profile_decks",
     "reorder_season_decks",
     "save_profile_deck_cards",

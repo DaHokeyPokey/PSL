@@ -405,6 +405,61 @@ def test_delete_profile_deck_route_returns_204(monkeypatch: pytest.MonkeyPatch) 
     assert seen["deck_id"] == deck_id
 
 
+def test_rename_profile_deck_route_renames_the_current_users_deck(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    user = make_user()
+    deck = make_deck(user_id=user.id, name="Big Burn")
+    seen: dict[str, object] = {}
+
+    async def fake_rename_profile_deck(*args: object, **kwargs: object) -> ProfileDeckResult:
+        assert args == (fake_db,)
+        seen.update(kwargs)
+        return ProfileDeckResult(deck=deck, card_count=12)
+
+    monkeypatch.setattr(deck_services, "rename_profile_deck", fake_rename_profile_deck, raising=False)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+
+    response = TestClient(app).patch(f"/api/v1/profile/me/decks/{deck.id}", json={"name": " Big Burn "})
+
+    assert response.status_code == 200, response.text
+    assert seen == {"user_id": user.id, "deck_id": deck.id, "name": " Big Burn ", "request_id": ANY}
+    assert (response.json()["deck"]["name"], response.json()["deck"]["card_count"]) == ("Big Burn", 12)
+
+
+def test_rename_profile_deck_route_refuses_readers_bad_names_and_a_taken_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def refuse_taken(*args: object, **kwargs: object) -> ProfileDeckResult:
+        raise deck_services.ProfileDeckValidationError(
+            code="profile_deck_name_exists", message="Deck name already exists."
+        )
+
+    monkeypatch.setattr(deck_services, "rename_profile_deck", refuse_taken, raising=False)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    client = TestClient(app)
+    path = f"/api/v1/profile/me/decks/{uuid.uuid4()}"
+
+    app.dependency_overrides[require_verified_user] = lambda: make_context(
+        permissions=("profile_decks.read",)
+    )
+    assert client.patch(path, json={"name": "Burn"}).status_code == 403
+
+    app.dependency_overrides[require_verified_user] = lambda: make_context()
+    for bad_name in ("", "x" * 121):
+        refused = client.patch(path, json={"name": bad_name})
+        assert refused.status_code == 422
+        assert refused.json()["error"]["code"] == "validation_error"
+    taken = client.patch(path, json={"name": "Control"})
+    assert taken.status_code == 422
+    assert (taken.json()["error"]["code"], taken.json()["error"]["message"]) == (
+        "profile_deck_name_exists",
+        "Deck name already exists.",
+    )
+
+
 def test_reorder_profile_decks_route_returns_reordered_list(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

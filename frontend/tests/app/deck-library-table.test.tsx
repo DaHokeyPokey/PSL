@@ -492,12 +492,18 @@ function panelDeck(index: number, overrides: Partial<PanelDeck> = {}): PanelDeck
 
 function renderPanel({
   decks,
+  isCopyingDeck = false,
+  isDeletingDeck = false,
   isSeasonWorkspace = false,
-  libraryView = "table"
+  libraryView = "table",
+  openRenameDeckDialog = vi.fn()
 }: {
   decks: PanelDeck[];
+  isCopyingDeck?: boolean;
+  isDeletingDeck?: boolean;
   isSeasonWorkspace?: boolean;
   libraryView?: LibraryView;
+  openRenameDeckDialog?: (deck: PanelDeck) => void;
 }) {
   const view = render(
     <DeckLibraryPanel
@@ -509,8 +515,8 @@ function renderPanel({
       enterDeckDropTarget={vi.fn()}
       handleCopyDeck={vi.fn()}
       headerActions={null}
-      isCopyingDeck={false}
-      isDeletingDeck={false}
+      isCopyingDeck={isCopyingDeck}
+      isDeletingDeck={isDeletingDeck}
       isLoadingDecks={false}
       isSeasonWorkspace={isSeasonWorkspace}
       leaveDeckDropTarget={vi.fn()}
@@ -521,6 +527,7 @@ function renderPanel({
       openCreateDeckDialog={vi.fn()}
       openDeck={vi.fn()}
       openDeleteDeckDialog={vi.fn()}
+      openRenameDeckDialog={openRenameDeckDialog}
       releaseSourceCardsIntoDeck={vi.fn()}
       setDeckSuccess={vi.fn()}
     />
@@ -553,6 +560,33 @@ const COLUMNS_STORAGE_KEY = "psl.deckLibrary.columns";
 describe("Deck Library table columns, sorting, and pages", () => {
   afterEach(() => {
     window.localStorage.removeItem(COLUMNS_STORAGE_KEY);
+  });
+
+  it("labels Rename, Copy and Delete briefly in both views, keeping the deck name for screen readers (#466)", () => {
+    for (const libraryView of ["grid", "table"] as const) {
+      for (const [isBusy, labels] of [
+        [false, ["Rename", "Copy", "Delete"]],
+        [true, ["Rename", "Copying…", "Deleting…"]]
+      ] as const) {
+        const openRenameDeckDialog = vi.fn();
+        const { library, view } = renderPanel({
+          decks: [panelDeck(1, { name: "Burn" })],
+          isCopyingDeck: isBusy,
+          isDeletingDeck: isBusy,
+          libraryView,
+          openRenameDeckDialog
+        });
+
+        expect(
+          ["Rename Burn", "Copy Burn", "Delete Burn"].map(
+            (name) => within(library).getByRole("button", { name }).textContent
+          )
+        ).toEqual(labels);
+        fireEvent.click(within(library).getByRole("button", { name: "Rename Burn" }));
+        expect(openRenameDeckDialog).toHaveBeenCalledWith(expect.objectContaining({ deckId: "deck-1", name: "Burn" }));
+        view.unmount();
+      }
+    }
   });
 
   it("shows the season stats columns in the season workspace only", () => {

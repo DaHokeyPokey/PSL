@@ -5823,7 +5823,7 @@ describe("match page decks played", () => {
     // A link to the deck pop-up, not a list of its cards.
     expect(within(panel).queryByText(/Lightning Bolt/)).toBeNull();
     // The current name equals the submitted one, so no brackets.
-    expect(screen.queryByText(/\(now /)).toBeNull();
+    expect(within(panel).queryByText(/\(/)).toBeNull();
 
     expect(await submissionCard("Your submitted result")).toBeTruthy();
     expect(within(await submissionCard("Member submitted")).getByText("Planeswalker wins 2-1")).toBeTruthy();
@@ -5838,12 +5838,23 @@ describe("match page decks played", () => {
     goneControl.submitted_deck = { ...(goneControl.submitted_deck as Record<string, unknown>), current_deck_name: null };
     renderMatchPage(matchResultEnvelope("confirmed", [renamedBurn, goneControl]));
 
-    expect(await deckUsedLines()).toEqual(["Planeswalker: Deck: Burn (now Big Burn)", "Member: Deck: Control"]);
-    const currentName = within(deckUsedPanel()).getByText("(now Big Burn)");
+    // Old name (Current name), as the issue writes it (#466).
+    expect(await deckUsedLines()).toEqual(["Planeswalker: Deck: Burn (Big Burn)", "Member: Deck: Control"]);
+    const currentName = within(deckUsedPanel()).getByText("(Big Burn)");
     expect(currentName.tagName).toBe("SMALL");
     expect(currentName.className).toContain("psl-result-note");
     expect(within(deckUsedPanel()).getByRole("button", { name: "Burn" })).toBeTruthy();
     expect(within(deckUsedPanel()).getByRole("button", { name: "Control" })).toBeTruthy();
+  });
+
+  it("titles a renamed deck's pop-up with the name it was played under, then its name now (#466)", async () => {
+    const user = userEvent.setup();
+    const renamedBurn = { ...(burnDeck as Record<string, unknown>) };
+    renamedBurn.submitted_deck = { ...(renamedBurn.submitted_deck as Record<string, unknown>), current_deck_name: "Big Burn" };
+    renderMatchPage(matchResultEnvelope("confirmed", [renamedBurn, controlDeck]));
+
+    const { dialog } = await openDeck(user, "Burn", "Planeswalker's deck: Burn (Big Burn)");
+    expect(within(dialog).getByRole("heading", { name: "Planeswalker's deck: Burn (Big Burn)" })).toBeTruthy();
   });
 
   it("styles the deck name as a link", () => {

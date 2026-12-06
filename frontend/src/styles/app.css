@@ -8609,6 +8609,44 @@ td > .psl-included-tag {
   overflow-wrap: anywhere;
 }
 
+/* The name is a button that edits it in place (#466). */
+.psl-active-deck-name-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.psl-active-deck-name-button svg {
+  flex: none;
+  color: var(--accent-gold);
+}
+
+.psl-active-deck-rename {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.psl-active-deck-name-input {
+  width: auto;
+  min-width: 12rem;
+  flex: 1 1 12rem;
+}
+
+.psl-active-deck-rename .help {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 .psl-active-deck-status {
   display: flex;
   flex-wrap: wrap;
@@ -9057,7 +9095,7 @@ td > .psl-included-tag {
 .psl-deck-home-card-actions {
   display: grid;
   width: 100%;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.35rem;
 }
 

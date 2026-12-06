@@ -95,6 +95,8 @@ class ProfileRecentMatch:
     record: ProfileMatchRecord
     # None for a forfeit, or when the player named no deck.
     deck_name: str | None
+    # The deck's name now (#466); None also once the deck is gone.
+    current_deck_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -167,6 +169,8 @@ class ProfileSeasonMatch:
     record: ProfileMatchRecord | None
     # None for a forfeit, or when the player named no deck.
     deck_name: str | None
+    # The deck's name now (#466); None also once the deck is gone.
+    current_deck_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -355,9 +359,14 @@ def _recent_matches(
     records: Sequence[ProfileMatchRecord],
     *,
     deck_names: Mapping[uuid.UUID, str | None],
+    current_deck_names: Mapping[uuid.UUID, str | None],
 ) -> tuple[ProfileRecentMatch, ...]:
     return tuple(
-        ProfileRecentMatch(record=record, deck_name=deck_names.get(record.match_id))
+        ProfileRecentMatch(
+            record=record,
+            deck_name=deck_names.get(record.match_id),
+            current_deck_name=current_deck_names.get(record.match_id),
+        )
         for record in reversed(records[-RECENT_MATCHES_LIMIT:])
     )
 
@@ -600,7 +609,8 @@ async def _load_deck_spotlight(
         deck_id=deck_id,
         season_id=latest.season_id,
         season_name=season_names.get(latest.season_id),
-        name=latest.deck_name,
+        # The deck as it is called now (#466); once it is gone, the name its last result kept.
+        name=latest.current_deck_name or latest.deck_name,
         representative_card=metadata.representative_card if metadata else None,
         representative_set=metadata.representative_set if metadata else None,
         color_identity=metadata.color_identity if metadata else (),
@@ -626,6 +636,9 @@ async def build_profile_dashboard(
         recent_matches=_recent_matches(
             records,
             deck_names={deck_match.match_id: deck_match.deck_name for deck_match in deck_matches},
+            current_deck_names={
+                deck_match.match_id: deck_match.current_deck_name for deck_match in deck_matches
+            },
         ),
         season_history=await _load_season_history(db, user_id=user_id, records=records),
         insights=_league_insights(
@@ -786,6 +799,9 @@ async def build_season_progress(
     )
     records_by_match = {record.match_id: record for record in records}
     deck_names = {deck_match.match_id: deck_match.deck_name for _, deck_match in counted}
+    current_deck_names = {
+        deck_match.match_id: deck_match.current_deck_name for _, deck_match in counted
+    }
     season_matches = await _load_season_matches(db, user_id=user_id, season_id=season.id)
     return ProfileSeasonProgress(
         matches=tuple(
@@ -798,6 +814,7 @@ async def build_season_progress(
                 opponent_display_name=display_name or username,
                 record=records_by_match.get(match_id),
                 deck_name=deck_names.get(match_id),
+                current_deck_name=current_deck_names.get(match_id),
             )
             for match_id, is_bye, round_label, schedule_kind, display_name, username in (
                 season_matches

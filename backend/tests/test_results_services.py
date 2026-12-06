@@ -712,6 +712,10 @@ def test_match_result_shows_submitted_decks_only_to_allowed_viewers(
             ],
         }
         assert by_submitter[name]["submitted_deck"]["cards"][0]["card"]["id"] == str(card.id)
+    # The deck's name now hides with the deck, as the stored name does (#466).
+    assert {
+        name: submission["current_deck_name"] for name, submission in by_submitter.items()
+    } == {name: f"Deck {name}" if name in shown_decks else None for name in by_submitter}
 
 
 def test_confirmed_result_deck_cards_include_each_printing_summary() -> None:
@@ -892,6 +896,15 @@ def test_submitted_deck_carries_the_deck_current_name(
     assert len(decks[str(with_deck.id)]["cards"]) == (1 if has_cards else 0)
     # No deck submitted: no deck, so no name either.
     assert decks[str(without_deck.id)] is None
+    # Each submission carries the deck's name now beside the name it kept (#466).
+    names = {
+        submission["id"]: (submission["season_deck_name"], submission["current_deck_name"])
+        for submission in response["submissions"]
+    }
+    assert names == {
+        str(with_deck.id): ("Burn", current_deck_name),
+        str(without_deck.id): (None, None),
+    }
 
 
 # Catch-up silences only regular-season results; playoff results notify as always.

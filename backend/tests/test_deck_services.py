@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Coroutine
 from datetime import UTC, datetime
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import Delete
+from sqlalchemy.exc import IntegrityError
 
 from app.modules.audit.models import AuditLog
 from app.modules.cards.models import CardPrinting, ScryfallSet
@@ -14,6 +17,7 @@ from app.modules.decks import profile_decks
 from app.modules.decks import services as deck_services
 from app.modules.decks.models import ProfileDeck, ProfileDeckCard, SeasonDeck, SeasonDeckCard
 from app.modules.decks.schemas import SeasonDeckDetailEnvelope, SeasonDeckListEnvelope
+from app.modules.profile import dashboard as profile_dashboard
 from app.modules.seasons.models import (
     Season,
     SeasonMatch,
@@ -23,6 +27,7 @@ from app.modules.seasons.models import (
     SeasonParticipantRole,
     SeasonParticipantStatus,
     SeasonResultSubmission,
+    SeasonResultSubmissionDeckCard,
     SeasonScheduleKind,
     SeasonScheduleStatus,
     SeasonStatus,
@@ -30,8 +35,14 @@ from app.modules.seasons.models import (
 )
 from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
 from tests.support.db_fakes import FakeExecuteResult
-from tests.support.season_api_fixtures import _create_cancel_cleanup_sqlite_tables
-from tests.test_profile_services import _season_progress_world, _store_rows
+from tests.support.season_api_fixtures import _create_cancel_cleanup_sqlite_tables, _season_deck
+from tests.test_profile_services import (
+    _season_progress_world,
+    _store_rows,
+    _world_match,
+    _world_result,
+    _world_submission,
+)
 
 
 class FakeDeckSession:
@@ -269,6 +280,7 @@ DeckMatchRow = tuple[
     str,
     SeasonParticipant,
     SeasonParticipant,
+    str | None,
 ]
 
 
@@ -289,6 +301,7 @@ def make_deck_match_rows(
     round_number: int = 1,
     opponent_username: str = "opponent",
     opponent_display_name: str | None = "Opponent",
+    current_deck_name: str | None = None,
 ) -> list[DeckMatchRow]:
     """One match with the player's submissions, given as (season_deck_id, attempt_number)."""
     season_id = uuid.uuid4()
@@ -351,6 +364,7 @@ def make_deck_match_rows(
             opponent_username,
             player_one,
             player_two,
+            current_deck_name,
         )
         for season_deck_id, attempt_number in submissions
     ]
@@ -583,6 +597,8 @@ def test_counted_matches_carry_the_season_submission_and_deck_name() -> None:
         user_id=user_id,
         submissions=[(deck_id, 1)],
         submitted_at=datetime(2026, 6, 13, 20, 0, tzinfo=UTC),
+        # Renamed since (#466).
+        current_deck_name="Big Main",
     )
     submission = rows[0][0]
     submission.season_deck_name = "Main"
@@ -591,9 +607,15 @@ def test_counted_matches_carry_the_season_submission_and_deck_name() -> None:
     counted = asyncio.run(deck_services._load_counted_matches(db, user_id=user_id))
 
     assert [
-        (counted_deck_id, deck_match.season_id, deck_match.submission_id, deck_match.deck_name)
+        (
+            counted_deck_id,
+            deck_match.season_id,
+            deck_match.submission_id,
+            deck_match.deck_name,
+            deck_match.current_deck_name,
+        )
         for counted_deck_id, deck_match in counted
-    ] == [(deck_id, submission.season_id, submission.id, "Main")]
+    ] == [(deck_id, submission.season_id, submission.id, "Main", "Big Main")]
 
 
 def test_counted_matches_leave_out_a_side_submitted_without_a_deck() -> None:
@@ -1492,3 +1514,285 @@ def test_ownership_checks_answer_a_printing_that_lost_beta_permission_and_refuse
         check_season({uuid.uuid4(): 1})
     assert profile_refusal.value.code == season_refusal.value.code == "card_printing_not_available"
     assert profile_refusal.value.status_code == season_refusal.value.status_code == 422
+
+
+# Renames (#466) run real SQL: the season progress world plus the deck card tables.
+def _rename_world(status: SeasonStatus = SeasonStatus.ACTIVE) -> SimpleNamespace:
+    world = _season_progress_world(status=status)
+    _create_cancel_cleanup_sqlite_tables(
+        world.db.session,
+        models=(SeasonDeckCard, ProfileDeck, ProfileDeckCard, SeasonResultSubmissionDeckCard),
+    )
+    return world
+
+
+def _rename_audits(world: SimpleNamespace) -> list[tuple[str, str | None, uuid.UUID | None, object]]:
+    return [
+        (item.action, item.resource_type, item.resource_id, item.metadata_json)
+        for item in world.db.added
+        if isinstance(item, AuditLog) and item.action.endswith(".rename")
+    ]
+
+
+def test_the_owner_renames_a_profile_deck_and_the_audit_keeps_both_names() -> None:
+    world = _rename_world()
+    burn = make_deck(user_id=world.me.id, name="Burn")
+    _store_rows(world, burn)
+
+    result = asyncio.run(
+        deck_services.rename_profile_deck(
+            world.db, user_id=world.me.id, deck_id=burn.id, name="  Big Burn  "
+        )
+    )
+
+    assert result.deck.name == "Big Burn"
+    world.db.session.expire_all()
+    assert world.db.session.get(ProfileDeck, burn.id).name == "Big Burn"
+    assert _rename_audits(world) == [
+        ("profile_deck.rename", "profile_deck", burn.id, {"old_name": "Burn", "new_name": "Big Burn"})
+    ]
+
+
+@pytest.mark.parametrize(
+    ("name", "code"),
+    [
+        # The name another of the player's decks has: deck creation's conflict error.
+        ("Control", "profile_deck_name_exists"),
+        ("   ", "invalid_profile_deck_name"),
+        ("x" * 121, "invalid_profile_deck_name"),
+    ],
+)
+def test_a_profile_deck_rename_refuses_a_taken_blank_or_long_name(name: str, code: str) -> None:
+    world = _rename_world()
+    burn = make_deck(user_id=world.me.id, name="Burn")
+    _store_rows(world, burn, make_deck(user_id=world.me.id, name="Control", sort_order=1))
+
+    with pytest.raises(deck_services.ProfileDeckValidationError) as refusal:
+        asyncio.run(
+            deck_services.rename_profile_deck(world.db, user_id=world.me.id, deck_id=burn.id, name=name)
+        )
+
+    assert (refusal.value.status_code, refusal.value.code) == (422, code)
+    world.db.session.expire_all()
+    assert world.db.session.get(ProfileDeck, burn.id).name == "Burn"
+    assert _rename_audits(world) == []
+
+
+@pytest.mark.parametrize("kind", ["profile", "season"])
+@pytest.mark.parametrize(
+    ("constraint", "is_name_clash"),
+    [
+        # A racing rename took the name after the check (#466, AID-414): the usual clash error.
+        ("{kind}_name_uq", True),
+        # Any other database error is no name clash and still raises.
+        ("profile_decks_sort_order_ck", False),
+    ],
+)
+def test_a_rename_maps_only_the_name_constraint_to_the_name_clash(
+    monkeypatch: pytest.MonkeyPatch, kind: str, constraint: str, is_name_clash: bool
+) -> None:
+    world = _rename_world()
+    name_constraint = (
+        "profile_decks_user_name_uq" if kind == "profile" else "season_decks_scope_name_uq"
+    )
+    violated = constraint.replace("{kind}_name_uq", name_constraint)
+
+    async def racing_flush() -> None:
+        raise IntegrityError(
+            "UPDATE", {}, Exception(f'duplicate key value violates unique constraint "{violated}"')
+        )
+
+    rename: Coroutine[object, object, object]
+    if kind == "profile":
+        deck = make_deck(user_id=world.me.id, name="Burn")
+        _store_rows(world, deck)
+        rename = deck_services.rename_profile_deck(
+            world.db, user_id=world.me.id, deck_id=deck.id, name="Control"
+        )
+        clash: type[Exception] = deck_services.ProfileDeckValidationError
+    else:
+        season_deck = _season_deck(season_id=world.season.id, user_id=world.me.id, name="Burn")
+        _store_rows(world, season_deck)
+        rename = deck_services.rename_season_deck(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=world.me.id,
+            deck_id=season_deck.id,
+            name="Control",
+        )
+        clash = deck_services.SeasonDeckValidationError
+    monkeypatch.setattr(world.db, "flush", racing_flush)
+
+    with pytest.raises(clash if is_name_clash else IntegrityError) as refusal:
+        asyncio.run(rename)
+
+    if is_name_clash:
+        assert isinstance(
+            refusal.value,
+            deck_services.ProfileDeckServiceError | deck_services.SeasonDeckServiceError,
+        )
+        assert refusal.value.code == f"{kind}_deck_name_exists"
+    assert _rename_audits(world) == []
+
+
+def test_a_profile_deck_keeps_its_own_name_and_only_its_owner_renames_it() -> None:
+    world = _rename_world()
+    burn = make_deck(user_id=world.me.id, name="Burn")
+    _store_rows(world, burn)
+
+    # Its own name is no clash.
+    kept = asyncio.run(
+        deck_services.rename_profile_deck(world.db, user_id=world.me.id, deck_id=burn.id, name="Burn")
+    )
+    with pytest.raises(deck_services.ProfileDeckNotFoundError):
+        asyncio.run(
+            deck_services.rename_profile_deck(
+                world.db, user_id=world.ash.id, deck_id=burn.id, name="Ash's now"
+            )
+        )
+
+    assert kept.deck.name == "Burn"
+    world.db.session.expire_all()
+    assert world.db.session.get(ProfileDeck, burn.id).name == "Burn"
+
+
+def test_the_owner_renames_a_season_deck_and_its_results_keep_the_name_used_then() -> None:
+    world = _rename_world()
+    me = world.me
+    izzet = _season_deck(season_id=world.season.id, user_id=me.id, name="Izzet Tempo")
+    week_one = _world_match(world, world.weeks[0], world.ash)
+    _store_rows(world, izzet, week_one)
+    week_one_result = _world_result(world, week_one, winner=me, games=(2, 1))
+    _store_rows(
+        world,
+        week_one_result,
+        _world_submission(world, week_one_result, izzet, datetime(2026, 6, 6, 20, tzinfo=UTC)),
+    )
+
+    result = asyncio.run(
+        deck_services.rename_season_deck(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=me.id,
+            deck_id=izzet.id,
+            name=" Izzet Control ",
+        )
+    )
+
+    assert result.deck.name == "Izzet Control"
+    # The summary a deck library shows, its record included.
+    assert (result.card_count, result.stats.matches_played) == (0, 1)
+    assert _rename_audits(world) == [
+        (
+            "season_deck.rename",
+            "season_deck",
+            izzet.id,
+            {"old_name": "Izzet Tempo", "new_name": "Izzet Control"},
+        )
+    ]
+
+    world.db.session.expire_all()
+    progress = asyncio.run(
+        profile_dashboard.build_season_progress(world.db, user_id=me.id, season=world.season)
+    )
+    dashboard = asyncio.run(profile_dashboard.build_profile_dashboard(world.db, user_id=me.id))
+    progress_match = next(row for row in progress.matches if row.match_id == week_one.id)
+    recent_match = dashboard.recent_matches[0]
+
+    # The result keeps the name it was submitted with, and carries the deck's name now.
+    assert (progress_match.deck_name, progress_match.current_deck_name) == (
+        "Izzet Tempo",
+        "Izzet Control",
+    )
+    assert (recent_match.deck_name, recent_match.current_deck_name) == (
+        "Izzet Tempo",
+        "Izzet Control",
+    )
+    # The deck spotlight, also the most-played deck insight, describes the deck as it is now.
+    assert dashboard.deck_spotlight is not None
+    assert (dashboard.deck_spotlight.deck_id, dashboard.deck_spotlight.name) == (
+        izzet.id,
+        "Izzet Control",
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "code"),
+    [
+        ("Golgari Grind", "season_deck_name_exists"),
+        ("", "invalid_season_deck_name"),
+        ("x" * 121, "invalid_season_deck_name"),
+    ],
+)
+def test_a_season_deck_rename_refuses_a_taken_blank_or_long_name(name: str, code: str) -> None:
+    world = _rename_world()
+    izzet = _season_deck(season_id=world.season.id, user_id=world.me.id, name="Izzet Tempo")
+    golgari = _season_deck(
+        season_id=world.season.id, user_id=world.me.id, name="Golgari Grind", sort_order=1
+    )
+    _store_rows(world, izzet, golgari)
+
+    with pytest.raises(deck_services.SeasonDeckValidationError) as refusal:
+        asyncio.run(
+            deck_services.rename_season_deck(
+                world.db,
+                season_id=world.season.id,
+                actor_user_id=world.me.id,
+                deck_id=izzet.id,
+                name=name,
+            )
+        )
+
+    assert (refusal.value.status_code, refusal.value.code) == (422, code)
+    world.db.session.expire_all()
+    assert world.db.session.get(SeasonDeck, izzet.id).name == "Izzet Tempo"
+    assert _rename_audits(world) == []
+
+
+# Owner only, with the season rule saving the deck's cards has (D-143): whoever that save
+# refuses, the rename refuses alike.
+@pytest.mark.parametrize(
+    "season_status", [SeasonStatus.ACTIVE, SeasonStatus.COMPLETED, SeasonStatus.ARCHIVED]
+)
+@pytest.mark.parametrize(
+    ("actor", "seat_status"),
+    [
+        ("me", SeasonParticipantStatus.ACTIVE),
+        ("me", SeasonParticipantStatus.REMOVED),
+        # Another player in the season.
+        ("ash", SeasonParticipantStatus.ACTIVE),
+    ],
+)
+def test_a_season_deck_rename_follows_the_card_save_rule(
+    season_status: SeasonStatus, actor: str, seat_status: SeasonParticipantStatus
+) -> None:
+    world = _rename_world(status=season_status)
+    izzet = _season_deck(season_id=world.season.id, user_id=world.me.id, name="Izzet Tempo")
+    actor_id = getattr(world, actor).id
+    world.seats[actor_id].status = seat_status
+    _store_rows(world, izzet, world.seats[actor_id])
+
+    def outcome(write: Coroutine[object, object, object]) -> str:
+        try:
+            asyncio.run(write)
+        except deck_services.SeasonDeckServiceError as exc:
+            return exc.code
+        return "written"
+
+    saved = outcome(
+        deck_services.save_season_deck_cards(
+            world.db, season_id=world.season.id, actor_user_id=actor_id, deck_id=izzet.id, cards=[]
+        )
+    )
+    renamed = outcome(
+        deck_services.rename_season_deck(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=actor_id,
+            deck_id=izzet.id,
+            name="Izzet Control",
+        )
+    )
+
+    owner_may_write = actor == "me" and seat_status is SeasonParticipantStatus.ACTIVE
+    assert renamed == saved == ("written" if owner_may_write else "season_deck_not_found")
