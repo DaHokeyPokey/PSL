@@ -1,6 +1,7 @@
 import { useContext, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 
 import { searchCards, type CardSearchOrder } from "../../api/cards";
+import { ApiClientError } from "../../api/client";
 import {
   copyProfileDeck,
   copySeasonDeck,
@@ -13,6 +14,8 @@ import {
   loadProfileDecks,
   loadSeasonDeck,
   loadSeasonDecks,
+  renameProfileDeck,
+  renameSeasonDeck,
   saveProfileDeckCards,
   saveSeasonDeckCards,
   type ProfileDeckSummary
@@ -21,10 +24,10 @@ import { loadProfileVault, type ProfileVaultDetail } from "../../api/profile";
 import { changeCardPoolFinish, loadCompleteCardPool, type CardFinish, type CardPoolEntry } from "../../api/vault";
 import { SeasonWorkspaceModulesContext } from "../../app/AppShell";
 import { useAuthSession, useCurrentSeason, type CurrentSeason } from "../../app/AuthSessionContext";
-import { announce, openViewerWindow, PAGE_ID, useAnnouncements } from "../../app/viewerWindows";
+import { ANNOUNCEMENT_LOST_NOTE, announce, openViewerWindow, PAGE_ID, useAnnouncements } from "../../app/viewerWindows";
 import { ToastNotification } from "../../components/ToastNotification";
 import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
-import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
+import { leaveWarningMessage, useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { ChevronLeft, ChevronRight, Save } from "lucide-react";
 import { appendCardsToDraft, buildDeckDraftSummary, saveDeckCardsFromDraft } from "../decks/deckDrafts";
 import { useDeckOwnershipCheck } from "../decks/useDeckOwnershipCheck";
@@ -42,6 +45,7 @@ import type { LibraryDensity, LibraryView } from "./LibraryPrimitives";
 import { useDeckLibraryDensity } from "./useDeckLibraryView";
 import { isLandCard, useHideLands } from "./useHideLands";
 import { createVaultWorkspaceRenderers, vaultModuleLabel, vaultPaneHomeLabel } from "./VaultWorkspacePanels";
+import type { DeckNameDraft } from "./ActiveDeckHeader";
 import { ImportWizardDialog } from "./ImportWizardDialog";
 import { openCardWindow, VaultCardInspector, withChangedPoolRows } from "./VaultCardInspector";
 import { createVaultCardInteractions } from "./VaultCardInteractions";
@@ -112,6 +116,20 @@ import {
 
 // The Vault pane lists every card until a search narrows it, as the Weekly Add mini Vault does.
 const NO_VAULT_FILTERS: VaultCardFilters = { manaColors: [], manaValues: [], query: "", rarities: [], setCodes: [] };
+
+// Deck name refusals carry messages written for the player, such as a name the player's other deck has.
+const DECK_NAME_ERROR_CODES = [
+  "invalid_profile_deck_name",
+  "invalid_season_deck_name",
+  "profile_deck_name_exists",
+  "season_deck_name_exists"
+];
+
+function deckRenameError(caught: unknown): string {
+  return caught instanceof ApiClientError && caught.error && DECK_NAME_ERROR_CODES.includes(caught.code ?? "")
+    ? caught.error.message
+    : safeDeckPersistenceError(caught, "We could not rename this deck.");
+}
 
 function otherVaultPane(pane: VaultPane): VaultPane {
   return pane === "left" ? "right" : "left";
@@ -632,6 +650,8 @@ function useVaultWorkspace({
   const deckDetailRequestRef = useRef<Record<string, number>>({});
   // Decks whose own save is out; only a Weekly Add reload loads one before that save answers.
   const savingDeckIdsRef = useRef(new Set<string>());
+  // Bumped by each deck name reload after a rename, so only the latest one applies (AID-414).
+  const deckNameReloadRef = useRef(0);
   // The request number of each deck's detail load still out; a Weekly Add reset moves the counter past it.
   const deckDetailLoadOutRef = useRef<Record<string, number>>({});
   // Cards dropped on a deck before its detail loaded; its latest load adds them when it lands (#440).
@@ -663,6 +683,8 @@ function useVaultWorkspace({
   const [vaultReloadKey, setVaultReloadKey] = useState(0);
   const [deckNameDraft, setDeckNameDraft] = useState("");
   const [deckSizeDraft, setDeckSizeDraft] = useState<VaultDeckSize>(40);
+  // A deck name being typed (#466): in the Rename Deck dialog from the library, or in place in the open deck's header.
+  const [renameDraft, setRenameDraft] = useState<(DeckNameDraft & { deckId: string; inHeader: boolean }) | null>(null);
   const [selectedCard, setSelectedCard] = useState<VaultCardSummary | null>(null);
   const [isCardWindowBlocked, setIsCardWindowBlocked] = useState(false);
   const [searchSelectedCardIds, setSearchSelectedCardIds] = useState<string[]>([]);
@@ -999,6 +1021,18 @@ function useVaultWorkspace({
     if (message.type === "open-deck" && message.pageId === PAGE_ID) {
       if (isSeasonWorkspace ? Boolean(seasonId) && message.seasonId === seasonId : message.seasonId === undefined) {
         showDeck(message.deckId);
+      }
+      return;
+    }
+    // A deck renamed in another page or window (#466): only its name changes here, never its cards or draft.
+    if (message.type === "deck-renamed") {
+      if (isSeasonWorkspace ? Boolean(seasonId) && message.seasonId === seasonId : message.seasonId === undefined) {
+        setDecks((currentDecks) =>
+          currentDecks.map((deck) => (deck.deckId === message.deckId ? { ...deck, name: message.name } : deck))
+        );
+        if (areDecksLoaded) {
+          void settleDeckNames();
+        }
       }
       return;
     }
@@ -1627,6 +1661,118 @@ function useVaultWorkspace({
     });
   }
 
+  const renamingDeck = renameDraft ? decks.find((deck) => deck.deckId === renameDraft.deckId) ?? null : null;
+  const renameIsUnsaved = renamingDeck !== null && renameDraft !== null && renameDraft.name.trim() !== renamingDeck.name;
+
+  // A typed, unsaved name is never dropped silently (AID-414): Rename on its deck takes it to the new place,
+  // and Rename on another deck asks first, as leaving does (#361).
+  function startDeckRename(deckToRename: VaultDeck, inHeader: boolean) {
+    const startNew = () =>
+      setRenameDraft({ deckId: deckToRename.deckId, error: null, inHeader, name: deckToRename.name });
+    if (!renameDraft || !renameIsUnsaved || !renamingDeck) {
+      startNew();
+    } else if (renameDraft.deckId === deckToRename.deckId) {
+      setRenameDraft({ ...renameDraft, inHeader });
+    } else {
+      confirmAction({
+        cancelLabel: "Stay",
+        confirmLabel: "Leave without saving",
+        danger: true,
+        message: leaveWarningMessage(`the name of ${renamingDeck.name}`),
+        run: () => {
+          startNew();
+          return null;
+        },
+        title: "Leave without saving?"
+      });
+    }
+  }
+
+  function changeDeckRename(name: string) {
+    setRenameDraft((draft) => (draft ? { ...draft, error: null, name } : draft));
+  }
+
+  // Cancel, Escape and closing drop the typed name.
+  function cancelDeckRename() {
+    setRenameDraft(null);
+  }
+
+  // Renames confirm first (#361); a refusal stays in the step and by the field, which keeps the typed name.
+  function confirmDeckRename() {
+    const nextName = renameDraft?.name.trim() ?? "";
+    if (!renamingDeck || !nextName) {
+      return;
+    }
+    if (nextName === renamingDeck.name) {
+      setRenameDraft(null);
+      return;
+    }
+    const deckToRename = renamingDeck;
+    confirmAction({
+      confirmLabel: "Rename deck",
+      message: `Rename ${deckToRename.name} to ${nextName}?`,
+      run: () => renameDeck(deckToRename, nextName),
+      title: "Rename deck"
+    });
+  }
+
+  // Renames racing in other windows can answer or announce out of commit order (AID-414), so the names settle on
+  // the server's deck list. Only names change: cards, card drafts and a typed name stay as they are.
+  async function settleDeckNames() {
+    if (isSeasonWorkspace && (!seasonId || !currentUserId)) {
+      return;
+    }
+    const sequence = ++deckNameReloadRef.current;
+    try {
+      const summaries = isSeasonWorkspace
+        ? await loadSeasonDecks(seasonId!, currentUserId!)
+        : await loadProfileDecks();
+      if (sequence !== deckNameReloadRef.current) {
+        return;
+      }
+      const names = new Map(summaries.map((summary) => [summary.id, summary.name]));
+      setDecks((currentDecks) =>
+        currentDecks.map((deck) => {
+          const name = names.get(deck.deckId);
+          return name === undefined || name === deck.name ? deck : { ...deck, name };
+        })
+      );
+    } catch {
+      // The names already shown stay until the next load.
+    }
+  }
+
+  async function renameDeck(deckToRename: VaultDeck, nextName: string) {
+    if (isSeasonWorkspace && !seasonId) {
+      throw new Error("We could not rename this season deck.");
+    }
+    setDeckError(null);
+    setDeckSuccess(null);
+    try {
+      const renamed = isSeasonWorkspace
+        ? await renameSeasonDeck(seasonId!, deckToRename.deckId, nextName)
+        : await renameProfileDeck(deckToRename.deckId, nextName);
+      // Only the name changes: the deck's cards and any unsaved draft of them stay.
+      setDecks((currentDecks) =>
+        currentDecks.map((deck) => (deck.deckId === renamed.id ? { ...deck, name: renamed.name } : deck))
+      );
+      setRenameDraft(null);
+      void settleDeckNames();
+      const isAnnounced = announce({
+        deckId: renamed.id,
+        name: renamed.name,
+        seasonId: isSeasonWorkspace ? (seasonId ?? undefined) : undefined,
+        type: "deck-renamed"
+      });
+      const renamedMessage = `Deck renamed to ${renamed.name}.`;
+      return isAnnounced ? renamedMessage : `${renamedMessage} ${ANNOUNCEMENT_LOST_NOTE}`;
+    } catch (caught) {
+      const message = deckRenameError(caught);
+      setRenameDraft((draft) => (draft?.deckId === deckToRename.deckId ? { ...draft, error: message } : draft));
+      throw new Error(message);
+    }
+  }
+
   function confirmExportDeck() {
     if (!activeDeck) {
       return;
@@ -2067,6 +2213,13 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     filteredDeckCardTotal,
     finishDeckCardDrag,
     finishSourceCardDrag,
+    deckRename: {
+      activeDeckDraft: renameDraft?.inHeader && renameDraft.deckId === activeDeckId ? renameDraft : null,
+      cancel: cancelDeckRename,
+      change: changeDeckRename,
+      start: startDeckRename,
+      submit: confirmDeckRename
+    },
     handleCopyDeck: confirmCopyDeck,
     handleExportDeck: confirmExportDeck,
     handleSaveDeck: confirmSaveDeck,
@@ -2288,6 +2441,78 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
           </section>
         </div>
       ) : null}
+      {renameDraft && !renameDraft.inHeader && renamingDeck ? (
+        <div className="psl-vault-modal-backdrop">
+          <section
+            aria-labelledby="rename-deck-dialog-heading"
+            aria-modal="true"
+            className="psl-vault-modal"
+            role="dialog"
+          >
+            <div className="psl-vault-modal-header">
+              <h2 id="rename-deck-dialog-heading">Rename Deck</h2>
+              <button
+                aria-label="Close deck renamer"
+                className="psl-vault-modal-close"
+                onClick={cancelDeckRename}
+                type="button"
+              >
+                X
+              </button>
+            </div>
+            <form
+              className="psl-create-deck-form"
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  cancelDeckRename();
+                }
+              }}
+              onSubmit={(event) => {
+                event.preventDefault();
+                confirmDeckRename();
+              }}
+            >
+              <div className="field">
+                <label className="label" htmlFor="rename-deck-name">
+                  Deck name
+                </label>
+                <div className="control">
+                  <input
+                    aria-describedby={renameDraft.error ? "rename-deck-name-error" : undefined}
+                    aria-invalid={renameDraft.error ? true : undefined}
+                    className="input"
+                    id="rename-deck-name"
+                    maxLength={120}
+                    onChange={(event) => changeDeckRename(event.target.value)}
+                    type="text"
+                    value={renameDraft.name}
+                  />
+                </div>
+                {renameDraft.error ? (
+                  <p className="help is-danger" id="rename-deck-name-error">
+                    {renameDraft.error}
+                  </p>
+                ) : null}
+              </div>
+              <button
+                className="button psl-vault-action-button"
+                onClick={cancelDeckRename}
+                type="button"
+              >
+                Cancel
+              </button>
+              <button
+                className="button psl-vault-action-button"
+                disabled={renameDraft.name.trim().length === 0}
+                type="submit"
+              >
+                <Save aria-hidden="true" size={18} />
+                <span>Save</span>
+              </button>
+            </form>
+          </section>
+        </div>
+      ) : null}
       {selectedCard ? (
         <VaultCardInspector
           card={selectedCard}
@@ -2337,7 +2562,8 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     unsavedChanges: [
       ...(vaultIsDirty ? ["your Vault"] : []),
       ...decks.filter((deck) => !deckCardsMatch(deck.cards, deck.savedCards)).map((deck) => deck.name),
-      ...(isCreateDeckDialogOpen && (deckNameDraft.trim() !== "" || deckSizeDraft !== 40) ? ["the new deck"] : [])
+      ...(isCreateDeckDialogOpen && (deckNameDraft.trim() !== "" || deckSizeDraft !== 40) ? ["the new deck"] : []),
+      ...(renameIsUnsaved && renamingDeck ? [`the name of ${renamingDeck.name}`] : [])
     ],
     clearModuleSelection,
     dialogs,

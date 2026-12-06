@@ -304,6 +304,88 @@ def test_season_deck_ownership_check_refuses_whom_the_season_deck_save_refuses(
     assert checked.json()["error"]["code"] == saved.json()["error"]["code"] == "season_deck_not_found"
 
 
+def test_rename_season_deck_route_renames_the_current_users_deck(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = _user(username="member")
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id)
+    deck = _season_deck(season_id=season.id, user_id=actor.id, name="Izzet Control")
+    calls: list[dict[str, object]] = []
+
+    async def fake_rename(*args: object, **kwargs: object) -> deck_services.SeasonDeckResult:
+        calls.append({"args": args, **kwargs})
+        return deck_services.SeasonDeckResult(
+            deck=deck, season=season, minimum_legal_card_count=season.deck_minimum_size
+        )
+
+    monkeypatch.setattr(deck_services, "rename_season_deck", fake_rename, raising=False)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_decks.write",),
+        user=actor,
+    )
+
+    response = TestClient(app).patch(
+        f"/api/v1/seasons/{season.id}/decks/{deck.id}", json={"name": "Izzet Control"}
+    )
+
+    assert response.status_code == 200, response.text
+    assert calls == [
+        {
+            "args": (fake_db,),
+            "season_id": season.id,
+            "actor_user_id": actor.id,
+            "deck_id": deck.id,
+            "name": "Izzet Control",
+            "request_id": ANY,
+        }
+    ]
+    assert response.json()["deck"]["name"] == "Izzet Control"
+
+
+def test_season_deck_rename_refuses_whom_the_season_deck_save_refuses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def refuse(*args: object, **kwargs: object) -> object:
+        raise deck_services.SeasonDeckNotFoundError()
+
+    monkeypatch.setattr(deck_services, "rename_season_deck", refuse, raising=False)
+    monkeypatch.setattr(deck_services, "save_season_deck_cards", refuse, raising=False)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    client = TestClient(app)
+    path = f"/api/v1/seasons/{uuid.uuid4()}/decks/{uuid.uuid4()}"
+
+    def rename(name: str = "Renamed") -> Response:
+        response: Response = client.patch(path, json={"name": name})
+        return response
+
+    def save() -> Response:
+        response: Response = client.put(f"{path}/cards", json={"cards": []})
+        return response
+
+    # Not signed in.
+    assert rename().status_code == save().status_code == 401
+    # Signed in without the deck save permission.
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_decks.read",), user=_user(username="reader")
+    )
+    assert rename().status_code == save().status_code == 403
+    # Not the owner, or not an active member of the season: the services refuse both alike.
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_decks.write",), user=_user(username="outsider")
+    )
+    renamed, saved = rename(), save()
+    assert renamed.status_code == saved.status_code == 404
+    assert renamed.json()["error"]["code"] == saved.json()["error"]["code"] == "season_deck_not_found"
+    # Blank and over-long names never reach the service.
+    for bad_name in ("", "x" * 121):
+        refused = rename(bad_name)
+        assert refused.status_code == 422
+        assert refused.json()["error"]["code"] == "validation_error"
+
+
 def test_season_deck_ownership_check_rejects_a_draft_over_the_deck_card_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

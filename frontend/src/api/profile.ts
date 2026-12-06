@@ -56,6 +56,8 @@ export interface ProfileSeasonMatch {
   gameLosses: number | null;
   // None for a forfeit.
   deckName: string | null;
+  // The deck's name now, after a rename (#466); none once the deck is gone.
+  currentDeckName: string | null;
 }
 
 export interface ProfileSeasonTrendPoint {
@@ -137,6 +139,8 @@ export interface ProfileRecentMatch {
   gameLosses: number;
   // None for a forfeit.
   deckName: string | null;
+  // The deck's name now, after a rename (#466); none once the deck is gone.
+  currentDeckName: string | null;
 }
 
 export interface ProfileSeasonHistoryRow {
@@ -396,7 +400,8 @@ function normalizeRecentMatch(value: unknown): ProfileRecentMatch {
     isForfeit: match.is_forfeit === true,
     gameWins: readNumber(match, "game_wins", INVALID_PROFILE_RESPONSE),
     gameLosses: readNumber(match, "game_losses", INVALID_PROFILE_RESPONSE),
-    deckName: readNullableString(match, "deck_name")
+    deckName: readNullableString(match, "deck_name"),
+    currentDeckName: readNullableString(match, "current_deck_name")
   };
 }
 
@@ -608,7 +613,8 @@ function normalizeSeasonMatch(value: unknown): ProfileSeasonMatch {
     isForfeit: match.is_forfeit === true,
     gameWins: readNullableNumber(match, "game_wins"),
     gameLosses: readNullableNumber(match, "game_losses"),
-    deckName: readNullableString(match, "deck_name")
+    deckName: readNullableString(match, "deck_name"),
+    currentDeckName: readNullableString(match, "current_deck_name")
   };
 }
 

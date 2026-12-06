@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Copy, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, Pencil, Trash2 } from "lucide-react";
 import type { DragEvent, MouseEvent, ReactNode } from "react";
 
 import { formatLocalDate } from "../../app/formatTime";
@@ -23,6 +23,7 @@ export interface DeckLibraryTableProps {
   onSort: (field: DeckLibrarySortField) => void;
   openDeck: (deckId: string) => void;
   openDeleteDeckDialog: (deckToDelete: VaultDeck) => void;
+  openRenameDeckDialog: (deckToRename: VaultDeck) => void;
   releaseSourceCardsIntoDeck: (event: MouseEvent<HTMLElement>, deckId: string) => void;
   sortDirection: DeckLibrarySortDirection;
   sortField: DeckLibrarySortField;
@@ -137,6 +138,7 @@ export function DeckLibraryTable({
   onSort,
   openDeck,
   openDeleteDeckDialog,
+  openRenameDeckDialog,
   releaseSourceCardsIntoDeck,
   sortDirection,
   sortField
@@ -218,6 +220,18 @@ export function DeckLibraryTable({
               <td>
                 <div className="psl-deck-library-table-actions">
                   <button
+                    aria-label={`Rename ${deck.name}`}
+                    className="button psl-vault-toolbar-button psl-deck-home-action-button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      openRenameDeckDialog(deck);
+                    }}
+                    type="button"
+                  >
+                    <Pencil aria-hidden="true" size={14} />
+                    <span>Rename</span>
+                  </button>
+                  <button
                     aria-label={`Copy ${deck.name}`}
                     className="button psl-vault-toolbar-button psl-deck-home-action-button"
                     disabled={isCopyingDeck}
@@ -228,7 +242,7 @@ export function DeckLibraryTable({
                     type="button"
                   >
                     <Copy aria-hidden="true" size={14} />
-                    <span>{isCopyingDeck ? "Copying Deck" : "Copy Deck"}</span>
+                    <span>{isCopyingDeck ? "Copying…" : "Copy"}</span>
                   </button>
                   <button
                     aria-label={`Delete ${deck.name}`}
@@ -241,7 +255,7 @@ export function DeckLibraryTable({
                     type="button"
                   >
                     <Trash2 aria-hidden="true" size={14} />
-                    <span>{isDeletingDeck ? "Deleting Deck" : "Delete Deck"}</span>
+                    <span>{isDeletingDeck ? "Deleting…" : "Delete"}</span>
                   </button>
                 </div>
               </td>

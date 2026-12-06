@@ -352,12 +352,14 @@ export function CardWindow() {
   const [openDeckError, setOpenDeckError] = useState<string | null>(null);
 
   useAnnouncements((message) => {
+    // A renamed deck (#466) loads the deck tags again for its new name.
     const isChanged = seasonId
-      ? message.type === "season-pool-changed" && message.seasonId === seasonId
+      ? (message.type === "season-pool-changed" || message.type === "deck-renamed") && message.seasonId === seasonId
       : // The Vault: imports, and Weekly Add saves, which change its season holds; imported decks may hold the card.
         message.type === "vault-changed" ||
         message.type === "season-pool-changed" ||
-        message.type === "profile-deck-imported";
+        message.type === "profile-deck-imported" ||
+        (message.type === "deck-renamed" && message.seasonId === undefined);
     if (hasUsage && isChanged) {
       setReloadKey((key) => key + 1);
     }

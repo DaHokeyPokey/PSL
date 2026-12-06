@@ -12,6 +12,7 @@ import type {
   ProfileStreak,
   ProfileVaultSummary
 } from "../../api/profile";
+import { ResultDeckCurrentName } from "../results/ResultDeckName";
 import { COLOR_LABELS } from "../vault/DeckBoxCard";
 import { vaultCardImageUri } from "../vault/VaultCardPresentation";
 
@@ -127,7 +128,10 @@ export function DashboardRecentMatchesPanel({ matches }: { matches: ProfileRecen
                   {/* A forfeit plays no games. */}
                   {match.isForfeit ? "Forfeit" : `${match.gameWins}-${match.gameLosses}`}
                 </span>
-                <span className="psl-profile-recent-match-deck">{match.deckName ?? "No deck"}</span>
+                <span className="psl-profile-recent-match-deck">
+                  {match.deckName ?? "No deck"}
+                  <ResultDeckCurrentName currentName={match.currentDeckName} name={match.deckName} />
+                </span>
               </Link>
             </li>
           ))}
@@ -386,7 +390,12 @@ export function DashboardSeasonProgress({
                   </span>
                   <span className="psl-profile-recent-match-result">{seasonMatchResult(match)}</span>
                   <span className="psl-profile-recent-match-deck">
-                    {match.result ? (match.deckName ?? "No deck") : null}
+                    {match.result ? (
+                      <>
+                        {match.deckName ?? "No deck"}
+                        <ResultDeckCurrentName currentName={match.currentDeckName} name={match.deckName} />
+                      </>
+                    ) : null}
                   </span>
                 </>
               );

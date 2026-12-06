@@ -17,6 +17,7 @@ from datetime import datetime
 from typing import Any, Protocol, cast
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 
 from app.core.security import utc_now
 from app.modules.audit.models import AuditOutcome
@@ -29,6 +30,8 @@ from app.modules.vault.models import ProfileVaultEntry
 
 DECK_NAME_MAX_LENGTH = 120
 PROFILE_DECK_COPY_SUFFIX = " (Copy)"
+# The unique name constraint on a player's profile decks (models.py).
+PROFILE_DECK_NAME_CONSTRAINT = "profile_decks_user_name_uq"
 _COLLECTOR_NUMBER_RE = re.compile(r"^(\d+)(.*)$")
 # PSL has no commander zone, so commander rows count toward the deck (#113).
 _IMPORT_DECK_SECTIONS = frozenset({SourceSection.MAINBOARD, SourceSection.COMMANDER})
@@ -1246,6 +1249,69 @@ async def delete_profile_deck(
         raise
 
 
+async def rename_profile_deck(
+    db: DeckDbSession,
+    *,
+    user_id: uuid.UUID,
+    deck_id: uuid.UUID,
+    name: str,
+    request_id: str | None = None,
+    now: datetime | None = None,
+) -> ProfileDeckResult:
+    normalized_name = _normalize_profile_deck_name(name)
+
+    try:
+        # Locked first, so a rename racing this one waits and audits the name this one leaves.
+        deck = await _load_profile_deck(db, user_id=user_id, deck_id=deck_id, for_update=True)
+        if deck is None:
+            raise ProfileDeckNotFoundError()
+        # Deck creation's name rule; the deck's own name is no clash.
+        same_name = await _load_profile_deck_by_name(db, user_id=user_id, name=normalized_name)
+        if same_name is not None and same_name.id != deck.id:
+            raise ProfileDeckValidationError(
+                code="profile_deck_name_exists",
+                message="Deck name already exists.",
+            )
+
+        old_name = deck.name
+        deck.name = normalized_name
+        deck.updated_at = now or utc_now()
+        try:
+            await db.flush()
+        except IntegrityError as exc:
+            # Another deck took the name after the check above: the same clash, not a server error.
+            if PROFILE_DECK_NAME_CONSTRAINT not in str(exc.orig):
+                raise
+            raise ProfileDeckValidationError(
+                code="profile_deck_name_exists",
+                message="Deck name already exists.",
+            ) from exc
+        await write_audit_event(
+            db,
+            action="profile_deck.rename",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=user_id,
+            resource_type="profile_deck",
+            resource_id=deck.id,
+            request_id=request_id,
+            metadata={"old_name": old_name, "new_name": deck.name},
+        )
+        await db.commit()
+
+        counts_by_deck_id = await _load_profile_deck_card_counts(db, deck_ids=[deck.id])
+        summary_metadata_by_deck_id = await _load_profile_deck_summary_metadata(
+            db, deck_ids=[deck.id]
+        )
+        return _summary_result(
+            deck,
+            card_count=counts_by_deck_id.get(deck.id, 0),
+            summary_metadata=summary_metadata_by_deck_id.get(deck.id),
+        )
+    except Exception:
+        await db.rollback()
+        raise
+
+
 async def reorder_profile_decks(
     db: DeckDbSession,
     *,
@@ -1320,6 +1386,7 @@ __all__ = [
     "import_profile_deck",
     "list_profile_deck_card_usage",
     "list_profile_decks",
+    "rename_profile_deck",
     "reorder_profile_decks",
     "save_profile_deck_cards",
 ]

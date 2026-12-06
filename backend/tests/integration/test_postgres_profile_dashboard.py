@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.core.config import Settings
 from app.db import session as db_session
 from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.decks import services as deck_services
 from app.modules.decks.models import ProfileDeck, SeasonDeck, SeasonDeckCard
 from app.modules.profile import dashboard as profile_dashboard
 from app.modules.profile import services as profile_services
@@ -345,6 +346,17 @@ def test_profile_dashboard_counts_resolved_results_across_seasons_in_postgres(
                 session.add_all(group)
                 await session.flush()
 
+        # Renamed after its results (#466), which keep the name they were submitted with.
+        async with sessionmaker() as session:
+            renamed = await deck_services.rename_season_deck(
+                session,
+                season_id=summer.id,
+                actor_user_id=owner.id,
+                deck_id=summer_deck.id,
+                name=" Summer Control ",
+            )
+        assert (renamed.deck.name, renamed.stats.matches_played) == ("Summer Control", 2)
+
         async with sessionmaker() as session:
             view = await profile_services.get_profile(
                 session,
@@ -373,6 +385,7 @@ def test_profile_dashboard_counts_resolved_results_across_seasons_in_postgres(
             *,
             is_playoff: bool = False,
             is_forfeit: bool = False,
+            renamed_to: str | None = None,
         ) -> dict[str, object]:
             return {
                 "match_id": str(match.id),
@@ -386,11 +399,30 @@ def test_profile_dashboard_counts_resolved_results_across_seasons_in_postgres(
                 "game_wins": games[0],
                 "game_losses": games[1],
                 "deck_name": deck_name,
+                "current_deck_name": renamed_to or deck_name,
             }
 
         assert profile["recent_matches"] == [
-            recent(summer_loss_two, summer, "Week 2", "Rival", False, (1, 2), "Summer Deck"),
-            recent(summer_loss_one, summer, "Week 1", "Rival", False, (0, 2), "Summer Deck"),
+            recent(
+                summer_loss_two,
+                summer,
+                "Week 2",
+                "Rival",
+                False,
+                (1, 2),
+                "Summer Deck",
+                renamed_to="Summer Control",
+            ),
+            recent(
+                summer_loss_one,
+                summer,
+                "Week 1",
+                "Rival",
+                False,
+                (0, 2),
+                "Summer Deck",
+                renamed_to="Summer Control",
+            ),
             recent(playoff_final, spring, "Final", "Rival", True, (2, 0), "Main", is_playoff=True),
             # A forfeit names no deck.
             recent(forfeit, spring, "Week 3", "Rival", True, (2, 0), None, is_forfeit=True),

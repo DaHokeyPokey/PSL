@@ -207,10 +207,25 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     await expect(page.getByRole("button", { name: new RegExp(`^${deckName}`) })).toBeVisible();
   });
 
-  await page.getByRole("button", { name: `Delete ${deckName}` }).click();
-  const deleteDialog = page.getByRole("dialog", { name: `Delete ${deckName}` });
+  // Reuse this login: the deck renames through its confirm step, and the name holds after a reload (#466).
+  const renamedDeckName = `${deckName} Renamed`;
+  await test.step("renames the deck from the library and keeps the new name after a reload", async () => {
+    await page.getByRole("button", { name: `Rename ${deckName}` }).click();
+    const renameDialog = page.getByRole("dialog", { name: "Rename Deck", exact: true });
+    await renameDialog.getByLabel("Deck name").fill(renamedDeckName);
+    await renameDialog.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("dialog", { name: "Rename deck", exact: true }).getByRole("button", { name: "Rename deck" }).click();
+    await expect(page.getByText(`Deck renamed to ${renamedDeckName}.`)).toBeVisible();
+
+    await page.reload();
+    await page.getByRole("button", { name: "Open right decks" }).click();
+    await expect(page.getByRole("button", { name: `Rename ${renamedDeckName}` })).toBeVisible();
+  });
+
+  await page.getByRole("button", { name: `Delete ${renamedDeckName}` }).click();
+  const deleteDialog = page.getByRole("dialog", { name: `Delete ${renamedDeckName}` });
   await deleteDialog.getByRole("button", { name: "Delete deck", exact: true }).click();
-  await expect(page.getByRole("button", { name: new RegExp(`^${deckName}`) })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: new RegExp(`^${renamedDeckName}`) })).toHaveCount(0);
 
   // Reuse this login so density coverage does not consume another auth-rate-limit slot.
   await test.step("changes rendered card density in a half-width pane without changing API pagination", async () => {

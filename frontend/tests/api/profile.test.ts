@@ -220,7 +220,9 @@ describe("profile API", () => {
             is_forfeit: false,
             game_wins: 1,
             game_losses: 2,
-            deck_name: "Izzet Tempo"
+            deck_name: "Izzet Tempo",
+            // Renamed since (#466).
+            current_deck_name: "Izzet Control"
           },
           {
             match_id: "match-2",
@@ -232,7 +234,8 @@ describe("profile API", () => {
             is_forfeit: false,
             game_wins: null,
             game_losses: null,
-            deck_name: null
+            deck_name: null,
+            current_deck_name: null
           }
         ],
         current_streak_result: "L",
@@ -280,7 +283,8 @@ describe("profile API", () => {
           isForfeit: false,
           gameWins: 1,
           gameLosses: 2,
-          deckName: "Izzet Tempo"
+          deckName: "Izzet Tempo",
+          currentDeckName: "Izzet Control"
         },
         {
           matchId: "match-2",
@@ -292,7 +296,8 @@ describe("profile API", () => {
           isForfeit: false,
           gameWins: null,
           gameLosses: null,
-          deckName: null
+          deckName: null,
+          currentDeckName: null
         }
       ],
       currentStreakResult: "L",
@@ -345,7 +350,8 @@ describe("profile API", () => {
           is_forfeit: false,
           game_wins: 2,
           game_losses: 1,
-          deck_name: "Izzet Tempo"
+          deck_name: "Izzet Tempo",
+          current_deck_name: "Izzet Control"
         }
       ],
       season_history: [
@@ -417,7 +423,8 @@ describe("profile API", () => {
         isForfeit: false,
         gameWins: 2,
         gameLosses: 1,
-        deckName: "Izzet Tempo"
+        deckName: "Izzet Tempo",
+        currentDeckName: "Izzet Control"
       }
     ]);
     expect(profile.seasonHistory).toEqual([

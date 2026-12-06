@@ -48,6 +48,8 @@ export type PslAnnouncement =
   // A Vault import changed the saved Vault.
   | { type: "vault-changed" }
   | { type: "profile-deck-imported"; deck: ProfileDeckSummary }
+  // A deck renamed (#466), so open pages and windows show its new name. A season deck carries its season.
+  | { type: "deck-renamed"; deckId: string; name: string; seasonId?: string }
   // An Import window asks the page that opened it whether its Vault has unsaved changes; the page answers.
   | { type: "vault-draft-query"; pageId: string }
   | { type: "vault-draft"; pageId: string; dirty: boolean }
