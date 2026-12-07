@@ -10,9 +10,13 @@ export type DeckCoverDialogDeck = Pick<
 
 export interface DeckCoverDialogProps {
   deck: DeckCoverDialogDeck;
+  /** Why the deck's cards did not load; null while they load or once they have. */
+  loadError: string | null;
   /** A card in the deck, or null for the default cover. */
   onChoose: (card: VaultCardSummary | null) => void;
   onClose: () => void;
+  /** Loads the deck's cards again after a failure. */
+  onRetry: () => void;
 }
 
 // The deck's saved printings once each, each with its own art: key cards first, then by name (#467).
@@ -31,7 +35,7 @@ function deckCoverChoices(deck: DeckCoverDialogDeck): VaultCardSummary[] {
 }
 
 // The gallery a deck's cover is chosen from (#467); the caller confirms the choice (#361).
-export function DeckCoverDialog({ deck, onChoose, onClose }: DeckCoverDialogProps) {
+export function DeckCoverDialog({ deck, loadError, onChoose, onClose, onRetry }: DeckCoverDialogProps) {
   const headingId = useId();
   const hintId = useId();
   const choices = deckCoverChoices(deck);
@@ -65,7 +69,16 @@ export function DeckCoverDialog({ deck, onChoose, onClose }: DeckCoverDialogProp
         <p className="help" id={hintId}>
           Choose a card from {deck.name} for its deck box.
         </p>
-        {status ? (
+        {!deck.isLoaded && loadError !== null ? (
+          <div className="psl-deck-cover-load-error">
+            <p className="help is-danger" role="alert">
+              {loadError}
+            </p>
+            <button className="button psl-vault-action-button" onClick={onRetry} type="button">
+              Try again
+            </button>
+          </div>
+        ) : status ? (
           <p className="psl-vault-empty-state" role="status">
             {status}
           </p>

@@ -42,8 +42,11 @@ function cardJson(id: string) {
 }
 
 // The server's deck Burn: Zap is its top key card, so the default cover (#467). A refused card is not in the
-// deck any more, as when another window saved it without that card.
-function coverFetch(initialCover: string | null, refusedCard: string | null = null) {
+// deck any more, as when another window saved it without that card; the first failed card loads answer 503.
+function coverFetch(
+  initialCover: string | null,
+  { failedCardLoads = 0, refusedCard = null }: { failedCardLoads?: number; refusedCard?: string | null } = {}
+) {
   let cover = initialCover;
   const coverFields = () => ({
     cover_card_printing_id: cover,
@@ -90,6 +93,10 @@ function coverFetch(initialCover: string | null, refusedCard: string | null = nu
       return jsonResponse({ deck: summary() });
     }
     if (url.pathname.endsWith("/profile/me/decks/deck-burn")) {
+      if (failedCardLoads > 0) {
+        failedCardLoads -= 1;
+        return jsonResponse({}, { status: 503 });
+      }
       const detail = profileDeckDetailEnvelope({
         cards: DECK_CARDS.map(([cardId, name, collectorNumber]) => ({
           cardId,
@@ -182,7 +189,7 @@ describe("Choosing a deck cover (#467)", () => {
   });
 
   it("keeps the confirm step and the gallery open when the server refuses the card (#361)", async () => {
-    const fetchMock = coverFetch(null, "card-burst");
+    const fetchMock = coverFetch(null, { refusedCard: "card-burst" });
     const { library, user } = await openDeckLibrary(fetchMock);
 
     await user.click(within(library).getByRole("button", { name: "Change cover of Burn" }));
@@ -196,5 +203,23 @@ describe("Choosing a deck cover (#467)", () => {
     expect(gallery.isConnected).toBe(true);
     // The cover stays the default.
     expect(boxArt(library)).toBe("https://cards.example.test/card-zap-art.jpg");
+  });
+
+  it("shows a failed card load in the gallery instead of loading forever, and loads again on Try again", async () => {
+    const fetchMock = coverFetch(null, { failedCardLoads: 1 });
+    const { library, user } = await openDeckLibrary(fetchMock);
+
+    await user.click(within(library).getByRole("button", { name: "Change cover of Burn" }));
+    const gallery = screen.getByRole("dialog", { name: "Change cover" });
+
+    expect((await within(gallery).findByRole("alert")).textContent).toBe(
+      "The request could not be completed. Please try again."
+    );
+    expect(within(gallery).queryByText("Loading the deck's cards.")).toBeNull();
+    expect(within(gallery).getByRole("button", { name: "Close cover chooser" })).toBeTruthy();
+
+    await user.click(within(gallery).getByRole("button", { name: "Try again" }));
+    expect(await within(gallery).findByRole("button", { name: "Use Burst Lightning (FDN 2) as the cover" })).toBeTruthy();
+    expect(within(gallery).queryByRole("alert")).toBeNull();
   });
 });

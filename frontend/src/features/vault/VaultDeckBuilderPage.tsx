@@ -674,6 +674,8 @@ function useVaultWorkspace({
   const [renameDraft, setRenameDraft] = useState<(DeckNameDraft & { deckId: string; inHeader: boolean }) | null>(null);
   // The deck whose cover gallery is open (#467).
   const [coverDeckId, setCoverDeckId] = useState<string | null>(null);
+  // Its cards' failed load, per deck so a late failure never shows in another deck's gallery.
+  const [coverLoadError, setCoverLoadError] = useState<{ deckId: string; message: string } | null>(null);
   const [selectedCard, setSelectedCard] = useState<VaultCardSummary | null>(null);
   const [isCardWindowBlocked, setIsCardWindowBlocked] = useState(false);
   const [searchSelectedCardIds, setSearchSelectedCardIds] = useState<string[]>([]);
@@ -1330,7 +1332,8 @@ function useVaultWorkspace({
     }
   }
 
-  async function ensureDeckDetailLoaded(deckId: string, { reload = false } = {}) {
+  // Answers this load's failure message, which the cover gallery shows (#467).
+  async function ensureDeckDetailLoaded(deckId: string, { reload = false } = {}): Promise<string | undefined> {
     const deck = decks.find((candidate) => candidate.deckId === deckId);
     // A deck's own save loads it when it answers; a load landing first would hide what that save stored.
     const isSaving = savingDeckIdsRef.current.has(deckId);
@@ -1365,8 +1368,9 @@ function useVaultWorkspace({
       }
       if (!seasonId || !deck.ownerUserId) {
         takeDroppedCards();
-        setDeckError("We could not load this season deck.");
-        return;
+        const message = "We could not load this season deck.";
+        setDeckError(message);
+        return message;
       }
     }
 
@@ -1389,7 +1393,9 @@ function useVaultWorkspace({
     } catch (caught) {
       if (isLatest()) {
         takeDroppedCards();
-        setDeckError(safeDeckPersistenceError(caught, "We could not load this deck."));
+        const message = safeDeckPersistenceError(caught, "We could not load this deck.");
+        setDeckError(message);
+        return message;
       }
     } finally {
       if (isLatest()) {
@@ -1767,7 +1773,15 @@ function useVaultWorkspace({
   // The gallery lists the deck's cards, so it loads them (#467).
   function openDeckCoverDialog(deckToCover: VaultDeck) {
     setCoverDeckId(deckToCover.deckId);
-    void ensureDeckDetailLoaded(deckToCover.deckId);
+    void loadCoverDeckCards(deckToCover.deckId);
+  }
+
+  async function loadCoverDeckCards(deckId: string) {
+    setCoverLoadError(null);
+    const message = await ensureDeckDetailLoaded(deckId);
+    if (message) {
+      setCoverLoadError({ deckId, message });
+    }
   }
 
   // A cover changes after the confirm step (#361); a refusal stays in the step, over the gallery.
@@ -2586,7 +2600,13 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
         />
       ) : null}
       {coverDeck ? (
-        <DeckCoverDialog deck={coverDeck} onChoose={confirmDeckCover} onClose={() => setCoverDeckId(null)} />
+        <DeckCoverDialog
+          deck={coverDeck}
+          loadError={coverLoadError?.deckId === coverDeck.deckId ? coverLoadError.message : null}
+          onChoose={confirmDeckCover}
+          onClose={() => setCoverDeckId(null)}
+          onRetry={() => void loadCoverDeckCards(coverDeck.deckId)}
+        />
       ) : null}
       {/* Rendered here, outside the Vault pane, so file drops never reach the card drop targets. */}
       {isImportWizardOpen ? (

@@ -10952,6 +10952,12 @@ textarea.textarea:focus-visible,
   justify-content: flex-end;
 }
 
+.psl-deck-cover-load-error {
+  display: grid;
+  justify-items: start;
+  gap: 0.5rem;
+}
+
 .psl-deck-box-card-lid {
   position: absolute;
   inset: 0 0 auto;

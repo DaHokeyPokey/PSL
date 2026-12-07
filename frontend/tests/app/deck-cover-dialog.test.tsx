@@ -82,7 +82,7 @@ function coverOptions(dialog: HTMLElement): HTMLElement[] {
 
 describe("DeckCoverDialog", () => {
   it("lists the deck's cards' art crops, key cards first, then by name, and marks the cover", () => {
-    render(<DeckCoverDialog deck={deck} onChoose={vi.fn()} onClose={vi.fn()} />);
+    render(<DeckCoverDialog deck={deck} loadError={null} onChoose={vi.fn()} onClose={vi.fn()} onRetry={vi.fn()} />);
 
     const dialog = screen.getByRole("dialog", { name: "Change cover" });
     const options = coverOptions(dialog);
@@ -111,8 +111,10 @@ describe("DeckCoverDialog", () => {
     render(
       <DeckCoverDialog
         deck={{ ...deck, coverCardPrintingId: "card-1", representativeCard: keyCard("card-1", "Arid Mesa") }}
+        loadError={null}
         onChoose={onChoose}
         onClose={onClose}
+        onRetry={vi.fn()}
       />
     );
     const dialog = screen.getByRole("dialog", { name: "Change cover" });
@@ -131,7 +133,7 @@ describe("DeckCoverDialog", () => {
 
   it("waits for the deck's cards, and says when the deck has none", () => {
     const { rerender } = render(
-      <DeckCoverDialog deck={{ ...deck, isLoaded: false, savedCards: [] }} onChoose={vi.fn()} onClose={vi.fn()} />
+      <DeckCoverDialog deck={{ ...deck, isLoaded: false, savedCards: [] }} loadError={null} onChoose={vi.fn()} onClose={vi.fn()} onRetry={vi.fn()} />
     );
 
     expect(screen.getByRole("status").textContent).toBe("Loading the deck's cards.");
@@ -140,8 +142,10 @@ describe("DeckCoverDialog", () => {
     rerender(
       <DeckCoverDialog
         deck={{ ...deck, keyCards: [], representativeCard: null, savedCards: [] }}
+        loadError={null}
         onChoose={vi.fn()}
         onClose={vi.fn()}
+        onRetry={vi.fn()}
       />
     );
     expect(screen.getByRole("status").textContent).toBe("This deck has no cards to choose from.");
