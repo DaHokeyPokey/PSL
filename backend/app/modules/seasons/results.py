@@ -861,6 +861,7 @@ def _set_deck(
     card_rows: tuple[Any, ...],
 ) -> None:
     submission.season_deck_id = deck.id if deck is not None else None
+    submission.recorded_season_deck_id = submission.season_deck_id
     submission.season_deck_name = deck.name if deck is not None else None
     for card, set_record in card_rows:
         db.add(

@@ -1637,6 +1637,16 @@ async def _deck_links(user_id: UUID) -> list[tuple[UUID | None, str | None]]:
         return [(deck_id, name) for deck_id, name in rows.all()]
 
 
+async def _recorded_deck_ids(user_id: UUID) -> list[UUID | None]:
+    async with db_session.get_sessionmaker()() as db:
+        rows = await db.execute(
+            select(SeasonResultSubmission.recorded_season_deck_id)
+            .where(SeasonResultSubmission.user_id == user_id)
+            .order_by(SeasonResultSubmission.submitted_at)
+        )
+        return list(rows.scalars())
+
+
 def _records(run: Callable[[Any], Any], world: SimpleNamespace) -> dict[UUID, str]:
     standings = run(
         _act(
@@ -1866,7 +1876,11 @@ def test_an_edit_keeps_a_deleted_decks_stored_deck_until_another_deck_is_picked(
         "Bea won.",
         edited_at,
     )
-    assert (kept.season_deck_id, kept.season_deck_name) == (None, "Ann Red")
+    assert (kept.season_deck_id, kept.recorded_season_deck_id, kept.season_deck_name) == (
+        None,
+        world.ann_deck.id,
+        "Ann Red",
+    )
     assert run(_snapshot_deck_ids(entry.id)) == [None]
 
     [switched] = run(
@@ -1878,7 +1892,11 @@ def test_an_edit_keeps_a_deleted_decks_stored_deck_until_another_deck_is_picked(
             now=edited_at + timedelta(hours=1),
         )
     ).visible_submissions
-    assert (switched.season_deck_id, switched.season_deck_name) == (spare.id, "Ann Green")
+    assert (
+        switched.season_deck_id,
+        switched.recorded_season_deck_id,
+        switched.season_deck_name,
+    ) == (spare.id, spare.id, "Ann Green")
     assert run(_snapshot_deck_ids(entry.id)) == [spare.id]
 
 
@@ -1922,11 +1940,18 @@ async def _deck_link_rules(engine: AsyncEngine) -> dict[str, tuple[str, bool]]:
 _DECK_LINK_REVISION = "20261205_0041"
 
 
-async def _forget_deleted_decks_snapshot_cards() -> None:
-    # Other tests here delete decks, and the downgrade refuses while their cards remain.
+async def _forget_deleted_decks() -> None:
+    # Other tests here delete decks, and the downgrade refuses while their cards or the deck ids
+    # their results recorded remain.
     async with db_session.get_sessionmaker().begin() as session:
         await session.execute(
             text("DELETE FROM season_result_submission_deck_cards WHERE season_deck_id IS NULL")
+        )
+        await session.execute(
+            text(
+                "UPDATE season_result_submissions SET recorded_season_deck_id = NULL "
+                "WHERE season_deck_id IS NULL"
+            )
         )
 
 
@@ -1935,22 +1960,26 @@ def test_the_deck_link_migration_clears_links_on_delete_and_its_downgrade_keeps_
     integration_loop: asyncio.AbstractEventLoop,
 ) -> None:
     # On a database with results, the upgrade lets a deck go: each result's link to it turns
-    # null. With no deleted deck's cards the downgrade restores the old links; once a snapshot
-    # card has lost its deck, it refuses rather than lose that card (D-146).
+    # null, and the deck id each result recorded, filled in from its link, stays (D-149). With
+    # no deleted deck's cards the downgrade restores the old links; once a snapshot card has
+    # lost its deck, it refuses rather than lose that card (D-146).
     run = integration_loop.run_until_complete
     world = _world(match_count=2)
-    run(_forget_deleted_decks_snapshot_cards())
+    run(_seed(world, *_with_decks(world)))
+    entries, confirmation = _enter_and_confirm(run, world)
+    run(_forget_deleted_decks())
+    run(postgres_engine.dispose())
     downgraded = _run_alembic("downgrade", _BEFORE_DECK_LINK_REVISION)
     assert downgraded.returncode == 0, downgraded.stderr
     try:
-        run(postgres_engine.dispose())
-        run(_seed(world, *_with_decks(world)))
-        entries, confirmation = _enter_and_confirm(run, world)
         assert run(_deck_link_rules(postgres_engine)) == _LINKS_BLOCK_A_DELETE
     finally:
         upgraded = _run_alembic("upgrade", "head")
     assert upgraded.returncode == 0, upgraded.stderr
     assert run(_deck_link_rules(postgres_engine)) == _LINKS_CLEAR_ON_DELETE
+    # The downgrade dropped the recorded ids; the upgrade fills them in from each link.
+    assert run(_recorded_deck_ids(world.ann.id)) == [world.ann_deck.id, world.ann_deck.id]
+    assert run(_recorded_deck_ids(world.bea.id)) == [world.bea_deck.id]
 
     run(
         _act(
@@ -1961,6 +1990,8 @@ def test_the_deck_link_migration_clears_links_on_delete_and_its_downgrade_keeps_
         )
     )
     assert run(_deck_links(world.ann.id)) == [(None, "Ann Red"), (None, "Ann Red")]
+    # The delete clears the link only, never the recorded id.
+    assert run(_recorded_deck_ids(world.ann.id)) == [world.ann_deck.id, world.ann_deck.id]
 
     refused = _run_alembic("downgrade", _BEFORE_DECK_LINK_REVISION)
     try:
@@ -1973,6 +2004,52 @@ def test_the_deck_link_migration_clears_links_on_delete_and_its_downgrade_keeps_
             assert run(_snapshot_deck_ids(entry.id)) == [None]
         assert run(_deck_links(world.ann.id)) == [(None, "Ann Red"), (None, "Ann Red")]
         assert run(_snapshot_deck_ids(confirmation.id)) == [world.bea_deck.id]
+    finally:
+        rerun = _run_alembic("upgrade", "head")
+    assert rerun.returncode == 0, rerun.stderr
+
+
+def test_the_deck_link_downgrade_refuses_while_a_deleted_decks_result_remains(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # An empty deck leaves no snapshot card, yet its result recorded the deck's id. With the deck
+    # deleted, dropping that id would lose it, so the downgrade refuses (D-146, AID-423).
+    run = integration_loop.run_until_complete
+    world = _world()
+    groups = _with_decks(world)
+    empty = _season_deck(season_id=world.season.id, user_id=world.ann.id, name="Ann Empty")
+    groups[1].append(empty)
+    run(_seed(world, *groups))
+    [entry] = run(
+        _act(
+            result_services.submit_match_result,
+            **_player(world, world.ann),
+            score=_ann_wins(world),
+            season_deck_id=empty.id,
+            now=DURING_WEEK_ONE,
+        )
+    ).visible_submissions
+    run(_forget_deleted_decks())
+    run(
+        _act(
+            deck_services.delete_season_deck,
+            season_id=world.season.id,
+            actor_user_id=world.ann.id,
+            deck_id=empty.id,
+        )
+    )
+    assert run(_snapshot_deck_ids(entry.id)) == []
+    run(postgres_engine.dispose())
+
+    refused = _run_alembic("downgrade", _BEFORE_DECK_LINK_REVISION)
+    try:
+        assert refused.returncode != 0
+        assert "Restore a database backup taken before 20261205_0041" in refused.stderr
+        # Nothing changed: the revision, the link and the recorded id are as they were.
+        assert _DECK_LINK_REVISION in _run_alembic("current").stdout
+        assert run(_deck_links(world.ann.id)) == [(None, "Ann Empty")]
+        assert run(_recorded_deck_ids(world.ann.id)) == [empty.id]
     finally:
         rerun = _run_alembic("upgrade", "head")
     assert rerun.returncode == 0, rerun.stderr

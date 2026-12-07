@@ -410,7 +410,11 @@ def test_entering_a_result_keeps_the_match_open_and_tells_the_other_player() -> 
         ENTERED_AT,
     )
     # No deck chosen: the entry names none and saves no deck snapshot rows.
-    assert (entry.season_deck_id, entry.season_deck_name) == (None, None)
+    assert (entry.season_deck_id, entry.recorded_season_deck_id, entry.season_deck_name) == (
+        None,
+        None,
+        None,
+    )
     assert not any(isinstance(item, SeasonResultSubmissionDeckCard) for item in db.added)
     assert world.match.status is SeasonMatchStatus.SCHEDULED
     assert world.match.result_activity_started_at == ENTERED_AT
@@ -480,7 +484,12 @@ def test_an_entry_snapshots_the_chosen_season_deck(in_catch_up: bool) -> None:
 
     entry = next(item for item in db.added if isinstance(item, SeasonResultSubmission))
     snapshot = next(item for item in db.added if isinstance(item, SeasonResultSubmissionDeckCard))
-    assert (entry.season_deck_id, entry.season_deck_name) == (deck.id, "Week One Tempo")
+    # The recorded id outlives the link, which a deck delete clears (#511, D-149).
+    assert (entry.season_deck_id, entry.recorded_season_deck_id, entry.season_deck_name) == (
+        deck.id,
+        deck.id,
+        "Week One Tempo",
+    )
     assert snapshot.submission_id == entry.id
     assert snapshot.season_deck_id == deck.id
     assert snapshot.card_printing_id == card_printing_id

@@ -1748,9 +1748,11 @@ def make_deck_match(
     deck_name: str = "Main",
     current_deck_name: str | None = None,
     season_id: uuid.UUID | None = None,
+    recorded_deck_id: uuid.UUID | None = None,
 ) -> SeasonDeckMatch:
     return SeasonDeckMatch(
         current_deck_name=current_deck_name,
+        recorded_deck_id=recorded_deck_id,
         match_id=uuid.uuid4(),
         week_number=1,
         is_playoff=False,
@@ -2065,9 +2067,10 @@ def test_most_played_deck_breaks_ties_by_the_most_recent_match() -> None:
 
 
 def _deleted_deck_matches(
-    deck_name: str, *days: int, season_id: uuid.UUID
+    deck_name: str, *days: int, season_id: uuid.UUID, deck_id: uuid.UUID | None
 ) -> list[tuple[uuid.UUID | None, SeasonDeckMatch]]:
-    # A deleted deck's matches count with no deck id, under the name they stored (#511).
+    # A deleted deck's matches count with no live deck id, under the name they stored and the
+    # deck id they recorded (#511, D-149).
     return [
         (
             None,
@@ -2078,6 +2081,7 @@ def _deleted_deck_matches(
                 played_at=datetime(2026, 6, day, tzinfo=UTC),
                 deck_name=deck_name,
                 season_id=season_id,
+                recorded_deck_id=deck_id,
             ),
         )
         for day in days
@@ -2087,7 +2091,7 @@ def _deleted_deck_matches(
 def test_a_deleted_deck_can_be_the_most_played_deck() -> None:
     # Deleting a deck changes no history (D-146, AID-413).
     season_id = uuid.uuid4()
-    gone = _deleted_deck_matches("Gone", 13, 20, season_id=season_id)
+    gone = _deleted_deck_matches("Gone", 13, 20, season_id=season_id, deck_id=uuid.uuid4())
     counted = [
         *gone,
         (
@@ -2103,11 +2107,55 @@ def test_a_deleted_deck_can_be_the_most_played_deck() -> None:
     assert most_played == (None, [deck_match for _, deck_match in gone])
 
 
-def test_deleted_decks_with_different_stored_names_stay_apart() -> None:
-    # No shared "no deck" bucket: each deleted deck keeps its own matches.
+def test_a_renamed_deck_stays_the_most_played_once_deleted() -> None:
+    # Deck A played twice as Old and twice as New; deck B three times, last. A is the most
+    # played while it lives and after its delete: its results recorded one deck (D-149).
+    season_id, a_id, b_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    a_deleted = [
+        *_deleted_deck_matches("Old", 6, 7, season_id=season_id, deck_id=a_id),
+        *_deleted_deck_matches("New", 13, 14, season_id=season_id, deck_id=a_id),
+    ]
+    a_matches = [deck_match for _, deck_match in a_deleted]
+    b_live = [
+        (b_id, deck_match)
+        for _, deck_match in _deleted_deck_matches(
+            "B", 20, 21, 22, season_id=season_id, deck_id=b_id
+        )
+    ]
+
+    live = profile_dashboard._most_played_deck(
+        [*[(a_id, deck_match) for deck_match in a_matches], *b_live]
+    )
+    deleted = profile_dashboard._most_played_deck([*a_deleted, *b_live])
+
+    assert (live, deleted) == ((a_id, a_matches), (None, a_matches))
+
+
+def test_deleted_decks_that_reused_a_name_stay_apart() -> None:
+    # Two decks named Burn in turn, both deleted, and a live deck played twice, last. Merged
+    # by name the Burns would be the most played; each is its own deck (D-149).
+    season_id, live_id = uuid.uuid4(), uuid.uuid4()
+    first = _deleted_deck_matches("Burn", 6, 7, season_id=season_id, deck_id=uuid.uuid4())
+    second = _deleted_deck_matches("Burn", 13, season_id=season_id, deck_id=uuid.uuid4())
+    live = [
+        (live_id, deck_match)
+        for _, deck_match in _deleted_deck_matches(
+            "Control", 20, 21, season_id=season_id, deck_id=live_id
+        )
+    ]
+
+    most_played = profile_dashboard._most_played_deck([*first, *second, *live])
+
+    assert most_played == (live_id, [deck_match for _, deck_match in live])
+
+
+def test_deleted_decks_without_a_recorded_id_group_by_their_stored_name() -> None:
+    # A result an image without #511 took after 20261205_0041 ran has no recorded id; once its
+    # deck is deleted, its stored name still keeps each deck apart, with no shared "no deck"
+    # bucket.
     season_id = uuid.uuid4()
-    burn = _deleted_deck_matches("Old Burn", 6, 13, season_id=season_id)
-    control = _deleted_deck_matches("Old Control", 20, season_id=season_id)
+    burn = _deleted_deck_matches("Old Burn", 6, 13, season_id=season_id, deck_id=None)
+    control = _deleted_deck_matches("Old Control", 20, season_id=season_id, deck_id=None)
 
     most_played = profile_dashboard._most_played_deck([*burn, *control])
 

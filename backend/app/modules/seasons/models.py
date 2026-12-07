@@ -879,6 +879,11 @@ class SeasonResultSubmission(Base):
         nullable=True,
     )
     season_deck_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # The deck's id, kept after the deck is deleted (no link to clear), so a deleted deck's
+    # results still group as one deck whatever names they stored (#511, D-149).
+    recorded_season_deck_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
     submitted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

@@ -127,6 +127,8 @@ class SeasonDeckMatch:
     deck_name: str | None
     # The deck's name now, which a rename can change (#466); None once the deck is gone.
     current_deck_name: str | None = None
+    # The deck's id the submission recorded, kept once the deck is gone (#511, D-149).
+    recorded_deck_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -353,7 +355,8 @@ async def _load_counted_matches(
 
     One rule for deck stats, a deck's match list and a card's record, so they can't drift.
     The conditions narrow the player's submissions. A deleted deck's matches keep counting
-    under the name they stored, with no deck id (#511, AID-412).
+    under the name they stored, with no live deck id but the one they recorded (#511, AID-412,
+    D-149).
     """
     player_one = aliased(SeasonParticipant)
     player_two = aliased(SeasonParticipant)
@@ -454,6 +457,7 @@ async def _load_counted_matches(
                     submission_id=submission.id,
                     deck_name=submission.season_deck_name,
                     current_deck_name=current_deck_name,
+                    recorded_deck_id=submission.recorded_season_deck_id,
                 ),
             )
         )

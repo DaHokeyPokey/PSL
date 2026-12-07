@@ -654,14 +654,21 @@ def test_counted_matches_keep_a_deleted_decks_side_under_its_stored_name() -> No
     )
     submission = rows[0][0]
     submission.season_deck_name = "Gone"
+    # The deck's id the result recorded, which the delete never clears (D-149).
+    submission.recorded_season_deck_id = deleted_deck_id = uuid.uuid4()
     db = FakeDeckSession(execute_results=[list(rows)])
 
     counted = asyncio.run(deck_services._load_counted_matches(db, user_id=user_id))
 
     assert [
-        (counted_deck_id, deck_match.submission_id, deck_match.deck_name)
+        (
+            counted_deck_id,
+            deck_match.recorded_deck_id,
+            deck_match.submission_id,
+            deck_match.deck_name,
+        )
         for counted_deck_id, deck_match in counted
-    ] == [(None, submission.id, "Gone")]
+    ] == [(None, deleted_deck_id, submission.id, "Gone")]
 
 
 def test_get_season_deck_lists_its_counted_matches_by_week_then_time() -> None:

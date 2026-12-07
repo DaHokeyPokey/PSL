@@ -485,6 +485,9 @@ def test_result_tables_capture_private_submissions_and_match_resolution() -> Non
     assert result_submissions.c.note.nullable is True
     assert result_submissions.c.season_deck_id.nullable is True
     assert result_submissions.c.season_deck_name.nullable is True
+    # A deck delete clears the link, never this copy of the deck's id (#511, D-149).
+    assert result_submissions.c.recorded_season_deck_id.nullable is True
+    assert not result_submissions.c.recorded_season_deck_id.foreign_keys
     assert result_submissions.c.submitted_at.nullable is False
     assert result_submissions.c.updated_at.nullable is False
     assert {
