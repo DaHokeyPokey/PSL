@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.cards.schemas import CardSetSummary
+from app.modules.decks.models import ProfileDeck, SeasonDeck
 from app.modules.decks.services import (
     DeckCardUsage,
     DeckOwnershipCheckResult,
@@ -23,6 +24,14 @@ from app.modules.decks.services import (
     SeasonDeckStats,
 )
 from app.modules.imports.limits import MAX_DECK_CARDS
+
+
+def _shown_chosen_cover(
+    deck: ProfileDeck | SeasonDeck, cover: CardPrinting | None
+) -> uuid.UUID | None:
+    """The chosen cover while it shows; a chosen card that left the deck shows the default."""
+    chosen = deck.cover_card_printing_id
+    return chosen if cover is not None and cover.id == chosen else None
 
 
 class ProfileDeckCardSummaryResponse(BaseModel):
@@ -132,7 +141,10 @@ class ProfileDeckResponse(BaseModel):
     minimum_legal_card_count: int
     card_count: int
     position: int
+    # The deck's cover: the chosen card while it is in the deck, else the default (#467).
     representative_card: ProfileDeckCardSummaryResponse | None = None
+    # The card the player chose as the cover, while it shows; null while the default shows.
+    cover_card_printing_id: uuid.UUID | None = None
     color_identity: list[str] = Field(default_factory=list)
     key_cards: list[ProfileDeckCardSummaryResponse]
     mana_curve: list[int]
@@ -155,6 +167,7 @@ class ProfileDeckResponse(BaseModel):
                 if result.representative_card is not None and result.representative_set is not None
                 else None
             ),
+            cover_card_printing_id=_shown_chosen_cover(result.deck, result.representative_card),
             color_identity=list(result.color_identity),
             key_cards=[ProfileDeckCardSummaryResponse.from_card(*key_card) for key_card in result.key_cards],
             mana_curve=list(result.mana_curve),
@@ -183,6 +196,7 @@ class ProfileDeckDetailResponse(ProfileDeckResponse):
                 if result.representative_card is not None and result.representative_set is not None
                 else None
             ),
+            cover_card_printing_id=_shown_chosen_cover(result.deck, result.representative_card),
             color_identity=list(result.color_identity),
             key_cards=[ProfileDeckCardSummaryResponse.from_card(*key_card) for key_card in result.key_cards],
             mana_curve=list(result.mana_curve),
@@ -222,10 +236,19 @@ class CreateProfileDeckRequest(BaseModel):
     minimum_legal_card_count: int = Field(ge=1, le=MAX_DECK_CARDS)
 
 
-class RenameDeckRequest(BaseModel):
-    """A profile or season deck's new name, held to deck creation's name rules."""
+class UpdateDeckRequest(BaseModel):
+    """One change to a profile or season deck: a new name, held to deck creation's name rules, or
+    its cover (#467), a card in the deck, or null for the default cover."""
 
-    name: str = Field(min_length=1, max_length=120)
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    cover_card_printing_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _one_change(self) -> Self:
+        changes = self.model_fields_set & {"name", "cover_card_printing_id"}
+        if len(changes) != 1 or ("name" in changes and self.name is None):
+            raise ValueError("Send a new name or a cover.")
+        return self
 
 
 class SaveProfileDeckCardRequest(BaseModel):
@@ -330,7 +353,10 @@ class SeasonDeckResponse(BaseModel):
     max_copies_per_card: int | None
     card_count: int
     position: int
+    # The deck's cover: the chosen card while it is in the deck, else the default (#467).
     representative_card: ProfileDeckCardSummaryResponse | None = None
+    # The card the player chose as the cover, while it shows; null while the default shows.
+    cover_card_printing_id: uuid.UUID | None = None
     color_identity: list[str] = Field(default_factory=list)
     key_cards: list[ProfileDeckCardSummaryResponse]
     mana_curve: list[int]
@@ -357,6 +383,7 @@ class SeasonDeckResponse(BaseModel):
                 if result.representative_card is not None and result.representative_set is not None
                 else None
             ),
+            cover_card_printing_id=_shown_chosen_cover(result.deck, result.representative_card),
             color_identity=list(result.color_identity),
             key_cards=[ProfileDeckCardSummaryResponse.from_card(*key_card) for key_card in result.key_cards],
             mana_curve=list(result.mana_curve),
@@ -393,6 +420,7 @@ class SeasonDeckDetailResponse(SeasonDeckResponse):
                 if result.representative_card is not None and result.representative_set is not None
                 else None
             ),
+            cover_card_printing_id=_shown_chosen_cover(result.deck, result.representative_card),
             color_identity=list(result.color_identity),
             key_cards=[ProfileDeckCardSummaryResponse.from_card(*key_card) for key_card in result.key_cards],
             mana_curve=list(result.mana_curve),
@@ -541,7 +569,7 @@ __all__ = [
     "ProfileDeckListEnvelope",
     "ProfileDeckResponse",
     "ProfileDeckSelectedCardResponse",
-    "RenameDeckRequest",
+    "UpdateDeckRequest",
     "ReorderProfileDecksRequest",
     "CreateSeasonDeckRequest",
     "ReorderSeasonDecksRequest",

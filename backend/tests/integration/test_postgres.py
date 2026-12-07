@@ -7824,6 +7824,19 @@ async def _bye_player_picks_and_pool(
         )
 
 
+async def _set_deck_cover_columns(sessionmaker: Any, *, add: bool) -> None:
+    async with sessionmaker() as session:
+        for table in ("profile_decks", "season_decks"):
+            await session.execute(
+                text(
+                    f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS cover_card_printing_id uuid"
+                    if add
+                    else f"ALTER TABLE {table} DROP COLUMN IF EXISTS cover_card_printing_id"
+                )
+            )
+        await session.commit()
+
+
 @pytest.mark.usefixtures("postgres_engine")
 def test_bye_picks_migration_waits_for_a_weekly_add_save_that_read_the_picks_in_postgres(
     integration_loop: asyncio.AbstractEventLoop,
@@ -7863,7 +7876,7 @@ def test_bye_picks_migration_waits_for_a_weekly_add_save_that_read_the_picks_in_
         try:
             await asyncio.wait_for(save_read_the_picks.wait(), timeout=30)
             migration = subprocess.Popen(
-                [sys.executable, "-m", "alembic", "upgrade", "head"],
+                [sys.executable, "-m", "alembic", "upgrade", _BYE_PICKS_REVISION],
                 cwd=BACKEND_ROOT,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -7888,9 +7901,13 @@ def test_bye_picks_migration_waits_for_a_weekly_add_save_that_read_the_picks_in_
     downgraded = _run_alembic("downgrade", _CATCH_UP_REVISION)
     assert downgraded.returncode == 0, downgraded.stderr
     try:
+        # Today's deck code reads the deck cover columns, which come after the bye picks
+        # migration (#467): they stand in for the race, and go before the upgrade adds them.
+        integration_loop.run_until_complete(_set_deck_cover_columns(sessionmaker, add=True))
         world = integration_loop.run_until_complete(_seed_round_one_bye_picks(sessionmaker))
         integration_loop.run_until_complete(race(world))
     finally:
+        integration_loop.run_until_complete(_set_deck_cover_columns(sessionmaker, add=False))
         upgraded = _run_alembic("upgrade", "head")
     assert upgraded.returncode == 0, upgraded.stderr
 

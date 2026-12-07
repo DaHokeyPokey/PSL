@@ -42,7 +42,10 @@ const SPOTLIGHT: ProfileDeckSpotlight = {
   name: "Izzet Tempo",
   representativeCard: {
     name: "Counterspell",
-    imageUris: { normal: "https://cards.scryfall.io/normal/front/counterspell.jpg" }
+    imageUris: {
+      art_crop: "https://cards.scryfall.io/art_crop/front/counterspell.jpg",
+      normal: "https://cards.scryfall.io/normal/front/counterspell.jpg"
+    }
   },
   colorIdentity: ["U", "R"],
   stats: {
@@ -327,12 +330,24 @@ describe("profile dashboard panels", () => {
 
     expect(screen.getByRole("heading", { name: "Izzet Tempo" })).toBeTruthy();
     expect(screen.getByText("Spring League")).toBeTruthy();
+    // The card's art crop, as deck boxes show covers (#467).
     expect(screen.getByRole("img", { name: "Counterspell" }).getAttribute("src")).toBe(
-      "https://cards.scryfall.io/normal/front/counterspell.jpg"
+      "https://cards.scryfall.io/art_crop/front/counterspell.jpg"
     );
     expect(screen.getByText("Record").nextElementSibling?.textContent).toBe("7W - 2L");
     expect(screen.getByText("Match Win Rate").nextElementSibling?.textContent).toBe("78%");
     expect(screen.getByText("Game Win Rate").nextElementSibling?.textContent).toBe("71%");
+  });
+
+  it("falls back to the full card image when the spotlight card has no art crop", () => {
+    const normal = "https://cards.scryfall.io/normal/front/counterspell.jpg";
+    render(
+      <DashboardDeckSpotlightPanel
+        spotlight={{ ...SPOTLIGHT, representativeCard: { name: "Counterspell", imageUris: { normal } } }}
+      />
+    );
+
+    expect(screen.getByRole("img", { name: "Counterspell" }).getAttribute("src")).toBe(normal);
   });
 
   it("shows no deck spotlight for a new player", () => {

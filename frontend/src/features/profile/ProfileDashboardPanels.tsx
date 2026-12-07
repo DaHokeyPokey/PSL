@@ -14,7 +14,7 @@ import type {
 } from "../../api/profile";
 import { ResultDeckCurrentName } from "../results/ResultDeckName";
 import { COLOR_LABELS } from "../vault/DeckBoxCard";
-import { vaultCardImageUri } from "../vault/VaultCardPresentation";
+import { vaultCardArtUri } from "../vault/VaultCardPresentation";
 
 const NO_VALUE = "—";
 const VAULT_VALUE_NOT_AVAILABLE = "Not available";
@@ -218,7 +218,7 @@ function DeckRecordStats({ stats }: { stats: SeasonDeckStats }) {
 
 export function DashboardDeckSpotlightPanel({ spotlight }: { spotlight: ProfileDeckSpotlight | null }) {
   const imageUrl = spotlight?.representativeCard
-    ? vaultCardImageUri(spotlight.representativeCard.imageUris)
+    ? vaultCardArtUri(spotlight.representativeCard.imageUris)
     : null;
 
   return (

@@ -26,13 +26,13 @@ from app.modules.decks.schemas import (
     DeckOwnershipCheckRequest,
     DeckOwnershipCheckResponse,
     ProfileDeckEnvelope,
-    RenameDeckRequest,
     ReorderSeasonDecksRequest,
     SaveSeasonDeckCardsRequest,
     SeasonCardUsageEnvelope,
     SeasonDeckDetailEnvelope,
     SeasonDeckEnvelope,
     SeasonDeckListEnvelope,
+    UpdateDeckRequest,
 )
 from app.modules.seasons import playoffs as playoff_services
 from app.modules.seasons import results as result_services
@@ -651,24 +651,35 @@ async def save_season_deck_cards(
 
 
 @router.patch("/{season_id}/decks/{deck_id}", response_model=SeasonDeckEnvelope)
-async def rename_season_deck(
+async def update_season_deck(
     season_id: uuid.UUID,
     deck_id: uuid.UUID,
-    payload: RenameDeckRequest,
+    payload: UpdateDeckRequest,
     request: Request,
     context: AuthenticatedSessionContext = Depends(require_permission("season_decks.write")),
     db: deck_services.DeckDbSession = Depends(get_db_session),
 ) -> SeasonDeckEnvelope:
+    """Renames the deck (#466) or chooses its cover (#467): one change per request."""
     request_context = request_context_from_request(request)
     try:
-        result = await deck_services.rename_season_deck(
-            db,
-            season_id=season_id,
-            actor_user_id=context.user.id,
-            deck_id=deck_id,
-            name=payload.name,
-            request_id=request_context.request_id,
-        )
+        if payload.name is not None:
+            result = await deck_services.rename_season_deck(
+                db,
+                season_id=season_id,
+                actor_user_id=context.user.id,
+                deck_id=deck_id,
+                name=payload.name,
+                request_id=request_context.request_id,
+            )
+        else:
+            result = await deck_services.set_season_deck_cover(
+                db,
+                season_id=season_id,
+                actor_user_id=context.user.id,
+                deck_id=deck_id,
+                cover_card_printing_id=payload.cover_card_printing_id,
+                request_id=request_context.request_id,
+            )
     except deck_services.SeasonDeckServiceError as exc:
         _raise_deck_api_error(exc)
     return SeasonDeckEnvelope.from_result(result)

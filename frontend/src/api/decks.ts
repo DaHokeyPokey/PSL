@@ -54,7 +54,10 @@ export interface ProfileDeckSummary {
   minimumLegalCardCount: number;
   cardCount: number;
   position: number;
+  // The deck's cover: the chosen card while it is in the deck, else the top key card (#467).
   representativeCard: DeckCardSummary | null;
+  // The card the player chose as the cover, while it shows; null while the default shows.
+  coverCardPrintingId: string | null;
   colorIdentity: string[];
   keyCards: DeckCardSummary[];
   // Card counts by mana value 0 to 6, then 7+.
@@ -88,7 +91,10 @@ export interface SeasonDeckSummary {
   maxCopiesPerCard: number | null;
   cardCount: number;
   position: number;
+  // The deck's cover: the chosen card while it is in the deck, else the top key card (#467).
   representativeCard: DeckCardSummary | null;
+  // The card the player chose as the cover, while it shows; null while the default shows.
+  coverCardPrintingId: string | null;
   colorIdentity: string[];
   keyCards: DeckCardSummary[];
   manaCurve: number[];
@@ -240,6 +246,18 @@ export async function renameProfileDeck(deckId: string, name: string): Promise<P
   return normalizeProfileDeckEnvelope(response);
 }
 
+// A card in the deck, or null for the default cover; the server refuses a card outside the deck (#467).
+export async function setProfileDeckCover(
+  deckId: string,
+  cardPrintingId: string | null
+): Promise<ProfileDeckSummary> {
+  const response = await apiFetch<unknown>(`/profile/me/decks/${encodeURIComponent(deckId)}`, {
+    body: { cover_card_printing_id: cardPrintingId },
+    method: "PATCH"
+  });
+  return normalizeProfileDeckEnvelope(response);
+}
+
 export async function deleteProfileDeck(deckId: string): Promise<void> {
   await apiFetch(`/profile/me/decks/${encodeURIComponent(deckId)}`, { method: "DELETE" });
 }
@@ -350,6 +368,21 @@ export async function renameSeasonDeck(
   return normalizeSeasonDeckEnvelope(response);
 }
 
+export async function setSeasonDeckCover(
+  seasonId: string,
+  deckId: string,
+  cardPrintingId: string | null
+): Promise<SeasonDeckSummary> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(seasonId)}/decks/${encodeURIComponent(deckId)}`,
+    {
+      body: { cover_card_printing_id: cardPrintingId },
+      method: "PATCH"
+    }
+  );
+  return normalizeSeasonDeckEnvelope(response);
+}
+
 export async function deleteSeasonDeck(seasonId: string, deckId: string): Promise<void> {
   await apiFetch(
     `/seasons/${encodeURIComponent(seasonId)}/decks/${encodeURIComponent(deckId)}`,
@@ -430,6 +463,7 @@ function normalizeProfileDeckSummary(value: unknown): ProfileDeckSummary {
       deck.representative_card === null || deck.representative_card === undefined
         ? null
         : normalizeDeckCardSummary(deck.representative_card),
+    coverCardPrintingId: readNullableString(deck, "cover_card_printing_id"),
     colorIdentity: readStringArray(deck, "color_identity", INVALID_DECK_RESPONSE),
     keyCards: readArray(deck, "key_cards").map(normalizeDeckCardSummary),
     manaCurve: readArray(deck, "mana_curve").map((count) => (typeof count === "number" ? count : 0)),
@@ -462,6 +496,7 @@ function normalizeSeasonDeckSummary(value: unknown): SeasonDeckSummary {
       deck.representative_card === null || deck.representative_card === undefined
         ? null
         : normalizeDeckCardSummary(deck.representative_card),
+    coverCardPrintingId: readNullableString(deck, "cover_card_printing_id"),
     colorIdentity: readStringArray(deck, "color_identity", INVALID_DECK_RESPONSE),
     keyCards: readArray(deck, "key_cards").map(normalizeDeckCardSummary),
     manaCurve: readArray(deck, "mana_curve").map((count) => (typeof count === "number" ? count : 0)),

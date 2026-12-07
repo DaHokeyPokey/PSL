@@ -240,6 +240,7 @@ def test_create_profile_deck_route_uses_current_user(monkeypatch: pytest.MonkeyP
         "card_count": 0,
         "position": 0,
         "representative_card": None,
+        "cover_card_printing_id": None,
         "color_identity": [],
         "key_cards": [],
         "mana_curve": [0, 0, 0, 0, 0, 0, 0, 0],
@@ -458,6 +459,46 @@ def test_rename_profile_deck_route_refuses_readers_bad_names_and_a_taken_name(
         "profile_deck_name_exists",
         "Deck name already exists.",
     )
+
+
+def test_profile_deck_patch_chooses_or_clears_the_cover_one_change_at_a_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    user = make_user()
+    deck = make_deck(user_id=user.id, name="Burn")
+    card_id = uuid.uuid4()
+    seen: list[dict[str, object]] = []
+
+    async def fake_cover(*args: object, **kwargs: object) -> ProfileDeckResult:
+        assert args == (fake_db,)
+        seen.append(kwargs)
+        return ProfileDeckResult(deck=deck, card_count=3)
+
+    async def no_rename(*args: object, **kwargs: object) -> ProfileDeckResult:
+        raise AssertionError("A cover change is no rename.")
+
+    monkeypatch.setattr(deck_services, "set_profile_deck_cover", fake_cover, raising=False)
+    monkeypatch.setattr(deck_services, "rename_profile_deck", no_rename, raising=False)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+    client = TestClient(app)
+    path = f"/api/v1/profile/me/decks/{deck.id}"
+
+    chosen = client.patch(path, json={"cover_card_printing_id": str(card_id)})
+    cleared = client.patch(path, json={"cover_card_printing_id": None})
+
+    assert (chosen.status_code, cleared.status_code) == (200, 200), chosen.text
+    assert chosen.json()["deck"]["cover_card_printing_id"] is None
+    assert seen == [
+        {"user_id": user.id, "deck_id": deck.id, "cover_card_printing_id": card_id, "request_id": ANY},
+        {"user_id": user.id, "deck_id": deck.id, "cover_card_printing_id": None, "request_id": ANY},
+    ]
+    # A name and a cover together, or neither, never reach a service.
+    for body in ({"name": "Burn", "cover_card_printing_id": None}, {}, {"name": None}):
+        refused = client.patch(path, json=body)
+        assert refused.status_code == 422, body
+        assert refused.json()["error"]["code"] == "validation_error"
 
 
 def test_reorder_profile_decks_route_returns_reordered_list(

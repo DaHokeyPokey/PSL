@@ -18,9 +18,9 @@ from app.modules.decks.schemas import (
     ProfileDeckDetailEnvelope,
     ProfileDeckEnvelope,
     ProfileDeckListEnvelope,
-    RenameDeckRequest,
     ReorderProfileDecksRequest,
     SaveProfileDeckCardsRequest,
+    UpdateDeckRequest,
 )
 
 router = APIRouter(prefix="/profile/me/decks", tags=["profile-decks"])
@@ -187,22 +187,32 @@ async def save_profile_deck_cards(
 
 
 @router.patch("/{deck_id}", response_model=ProfileDeckEnvelope)
-async def rename_profile_deck(
+async def update_profile_deck(
     deck_id: uuid.UUID,
-    payload: RenameDeckRequest,
+    payload: UpdateDeckRequest,
     request: Request,
     context: AuthenticatedSessionContext = Depends(require_permission("profile_decks.write")),
     db: deck_services.ProfileDeckDbSession = Depends(get_db_session),
 ) -> ProfileDeckEnvelope:
+    """Renames the deck (#466) or chooses its cover (#467): one change per request."""
     request_context = request_context_from_request(request)
     try:
-        result = await deck_services.rename_profile_deck(
-            db,
-            user_id=context.user.id,
-            deck_id=deck_id,
-            name=payload.name,
-            request_id=request_context.request_id,
-        )
+        if payload.name is not None:
+            result = await deck_services.rename_profile_deck(
+                db,
+                user_id=context.user.id,
+                deck_id=deck_id,
+                name=payload.name,
+                request_id=request_context.request_id,
+            )
+        else:
+            result = await deck_services.set_profile_deck_cover(
+                db,
+                user_id=context.user.id,
+                deck_id=deck_id,
+                cover_card_printing_id=payload.cover_card_printing_id,
+                request_id=request_context.request_id,
+            )
     except deck_services.ProfileDeckServiceError as exc:
         _raise_api_error(exc)
     return ProfileDeckEnvelope.from_result(result)

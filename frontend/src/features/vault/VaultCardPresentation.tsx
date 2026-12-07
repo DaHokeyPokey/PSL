@@ -1763,6 +1763,7 @@ export function profileVaultDeckFromSummary(summary: ProfileDeckSummary): VaultD
     cards: [],
     cardCount: summary.cardCount,
     colorIdentity: summary.colorIdentity,
+    coverCardPrintingId: summary.coverCardPrintingId,
     deckId: summary.id,
     deckSize: summary.minimumLegalCardCount,
     isLoaded: false,
@@ -1786,6 +1787,7 @@ export function profileVaultDeckFromDetail(currentDeck: VaultDeck, detail: Profi
     cards: cloneDeckCards(cards),
     cardCount: detail.cardCount,
     colorIdentity: detail.colorIdentity,
+    coverCardPrintingId: detail.coverCardPrintingId,
     deckSize: detail.minimumLegalCardCount,
     isLoaded: true,
     keyCards: detail.keyCards,
@@ -1802,6 +1804,7 @@ export function seasonVaultDeckFromSummary(summary: SeasonDeckSummary): VaultDec
     cards: [],
     cardCount: summary.cardCount,
     colorIdentity: summary.colorIdentity,
+    coverCardPrintingId: summary.coverCardPrintingId,
     deckId: summary.id,
     deckSize: summary.minimumLegalCardCount,
     isLoaded: false,
@@ -1825,6 +1828,7 @@ export function seasonVaultDeckFromDetail(currentDeck: VaultDeck, detail: Season
     cards: cloneDeckCards(cards),
     cardCount: detail.cardCount,
     colorIdentity: detail.colorIdentity,
+    coverCardPrintingId: detail.coverCardPrintingId,
     deckSize: detail.minimumLegalCardCount,
     isLoaded: true,
     keyCards: detail.keyCards,
@@ -2243,6 +2247,11 @@ export function vaultCardImageUri(imageUris: Record<string, unknown>): string | 
     imageUri(imageUris, "small") ??
     imageUri(imageUris, "png")
   );
+}
+
+// A deck cover's image: Scryfall's art crop of the card, else the full card image (#467).
+export function vaultCardArtUri(imageUris: Record<string, unknown>): string | null {
+  return imageUri(imageUris, "art_crop") ?? vaultCardImageUri(imageUris);
 }
 
 export function imageUri(imageUris: Record<string, unknown>, key: string): string | null {

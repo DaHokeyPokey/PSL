@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
@@ -16,7 +16,12 @@ from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.decks import profile_decks
 from app.modules.decks import services as deck_services
 from app.modules.decks.models import ProfileDeck, ProfileDeckCard, SeasonDeck, SeasonDeckCard
-from app.modules.decks.schemas import SeasonDeckDetailEnvelope, SeasonDeckListEnvelope
+from app.modules.decks.schemas import (
+    ProfileDeckListEnvelope,
+    ProfileDeckResponse,
+    SeasonDeckDetailEnvelope,
+    SeasonDeckListEnvelope,
+)
 from app.modules.profile import dashboard as profile_dashboard
 from app.modules.seasons.models import (
     Season,
@@ -245,7 +250,7 @@ def test_list_season_decks_includes_visual_metadata() -> None:
             [participant],
             [deck],
             [(deck.id, 1)],
-            [(deck_card, card, set_record)],
+            [(deck_card, card, set_record, None)],
         ]
     )
 
@@ -1551,7 +1556,14 @@ def _rename_world(status: SeasonStatus = SeasonStatus.ACTIVE) -> SimpleNamespace
     world = _season_progress_world(status=status)
     _create_cancel_cleanup_sqlite_tables(
         world.db.session,
-        models=(SeasonDeckCard, ProfileDeck, ProfileDeckCard, SeasonResultSubmissionDeckCard),
+        models=(
+            SeasonDeckCard,
+            ProfileDeck,
+            ProfileDeckCard,
+            SeasonResultSubmissionDeckCard,
+            # A profile deck copy reads the owner's Vault.
+            ProfileVaultEntry,
+        ),
     )
     return world
 
@@ -1826,3 +1838,367 @@ def test_a_season_deck_rename_follows_the_card_save_rule(
 
     owner_may_write = actor == "me" and seat_status is SeasonParticipantStatus.ACTIVE
     assert renamed == saved == ("written" if owner_may_write else "season_deck_not_found")
+    covered = outcome(
+        deck_services.set_season_deck_cover(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=actor_id,
+            deck_id=izzet.id,
+            cover_card_printing_id=None,
+        )
+    )
+    assert covered == saved
+
+
+# Covers (#467) run real SQL like renames.
+def _cover_cards(world: SimpleNamespace) -> tuple[CardPrinting, CardPrinting, CardPrinting]:
+    """A land first by name, a common spell, and a rare spell: the top key card."""
+    mesa = make_card(world.main_set.id, name="Arid Mesa", collector_number="901", type_line="Land")
+    burst = make_card(world.main_set.id, name="Burst Lightning", collector_number="902")
+    zap = make_card(world.main_set.id, name="Zap", collector_number="903")
+    zap.rarity = "rare"
+    for card in (mesa, burst, zap):
+        # SQLite reads a stored mana value back as text, which a reload refuses.
+        card.cmc = None
+    _store_rows(world, mesa, burst, zap)
+    return mesa, burst, zap
+
+
+def _store_deck_cards(
+    world: SimpleNamespace, deck: ProfileDeck | SeasonDeck, *cards: CardPrinting
+) -> None:
+    created_at = datetime(2026, 6, 5, 12, tzinfo=UTC)
+    _store_rows(
+        world,
+        *(
+            ProfileDeckCard(
+                id=uuid.uuid4(), profile_deck_id=deck.id, card_printing_id=card.id, created_at=created_at
+            )
+            if isinstance(deck, ProfileDeck)
+            else SeasonDeckCard(
+                id=uuid.uuid4(), season_deck_id=deck.id, card_printing_id=card.id, created_at=created_at
+            )
+            for card in cards
+        ),
+    )
+
+
+def _cover_audits(world: SimpleNamespace) -> list[tuple[str, uuid.UUID | None, object]]:
+    return [
+        (item.action, item.resource_id, item.metadata_json)
+        for item in world.db.added
+        if isinstance(item, AuditLog) and item.action.endswith(".cover")
+    ]
+
+
+def _cover_change(old: CardPrinting | None, new: CardPrinting | None) -> dict[str, str | None]:
+    return {
+        "old_cover_card_printing_id": str(old.id) if old else None,
+        "new_cover_card_printing_id": str(new.id) if new else None,
+    }
+
+
+def test_the_default_cover_is_the_top_key_card_and_a_chosen_cover_wins_while_in_the_deck() -> None:
+    set_record = make_set()
+    mesa = make_card(set_record.id, name="Arid Mesa", collector_number="1", type_line="Land")
+    burst = make_card(set_record.id, name="Burst Lightning", collector_number="2")
+    zap = make_card(set_record.id, name="Zap", collector_number="3")
+    zap.rarity = "rare"
+    # By name, as the loaders order them: the land is the first row.
+    cards = [(mesa, set_record), (burst, set_record), (zap, set_record)]
+
+    def cover(
+        deck_cards: list[tuple[CardPrinting, ScryfallSet]], chosen: uuid.UUID | None = None
+    ) -> CardPrinting | None:
+        return profile_decks._summary_metadata_from_cards(
+            deck_cards, cover_card_printing_id=chosen
+        ).representative_card
+
+    assert cover(cards) is zap
+    assert cover(cards, burst.id) is burst
+    assert cover(cards, mesa.id) is mesa
+    # A chosen card no longer in the deck falls back to the default.
+    assert cover(cards, uuid.uuid4()) is zap
+    # An all-land or empty deck has no default cover: the deck box draws its empty box.
+    assert cover([(mesa, set_record)]) is None
+    assert cover([]) is None
+
+
+def test_the_owner_chooses_and_clears_a_profile_deck_cover_and_each_change_is_audited() -> None:
+    world = _rename_world()
+    mesa, burst, zap = _cover_cards(world)
+    burn = make_deck(user_id=world.me.id, name="Burn")
+    _store_rows(world, burn)
+    _store_deck_cards(world, burn, mesa, burst, zap)
+
+    def set_cover(card: CardPrinting | None) -> ProfileDeckResponse:
+        result = asyncio.run(
+            deck_services.set_profile_deck_cover(
+                world.db,
+                user_id=world.me.id,
+                deck_id=burn.id,
+                cover_card_printing_id=card.id if card else None,
+            )
+        )
+        return ProfileDeckResponse.from_result(result)
+
+    chosen = set_cover(burst)
+    assert chosen.representative_card is not None
+    assert (chosen.representative_card.id, chosen.cover_card_printing_id) == (burst.id, burst.id)
+    assert (chosen.name, chosen.card_count) == ("Burn", 3)
+    listed = ProfileDeckListEnvelope.from_results(
+        asyncio.run(deck_services.list_profile_decks(world.db, user_id=world.me.id))
+    ).decks[0]
+    assert listed.representative_card is not None
+    assert (listed.representative_card.id, listed.cover_card_printing_id) == (burst.id, burst.id)
+
+    # Use default: the top key card again.
+    cleared = set_cover(None)
+    assert cleared.representative_card is not None
+    assert (cleared.representative_card.id, cleared.cover_card_printing_id) == (zap.id, None)
+    world.db.session.expire_all()
+    assert world.db.session.get(ProfileDeck, burn.id).cover_card_printing_id is None
+    assert _cover_audits(world) == [
+        ("profile_deck.cover", burn.id, _cover_change(None, burst)),
+        ("profile_deck.cover", burn.id, _cover_change(burst, None)),
+    ]
+
+
+@pytest.mark.parametrize("kind", ["profile", "season"])
+def test_a_cover_must_be_a_card_in_the_deck(kind: str) -> None:
+    world = _rename_world()
+    _, burst, zap = _cover_cards(world)
+    cover: Coroutine[object, object, object]
+    deck: ProfileDeck | SeasonDeck
+    if kind == "profile":
+        deck = make_deck(user_id=world.me.id, name="Burn")
+        _store_rows(world, deck)
+        cover = deck_services.set_profile_deck_cover(
+            world.db, user_id=world.me.id, deck_id=deck.id, cover_card_printing_id=zap.id
+        )
+    else:
+        deck = _season_deck(season_id=world.season.id, user_id=world.me.id, name="Burn")
+        _store_rows(world, deck)
+        cover = deck_services.set_season_deck_cover(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=world.me.id,
+            deck_id=deck.id,
+            cover_card_printing_id=zap.id,
+        )
+    _store_deck_cards(world, deck, burst)
+
+    with pytest.raises(
+        (deck_services.ProfileDeckServiceError, deck_services.SeasonDeckServiceError)
+    ) as refusal:
+        asyncio.run(cover)
+
+    assert isinstance(
+        refusal.value, deck_services.ProfileDeckServiceError | deck_services.SeasonDeckServiceError
+    )
+    assert (refusal.value.status_code, refusal.value.code) == (422, "cover_card_not_in_deck")
+    world.db.session.expire_all()
+    assert world.db.session.get(type(deck), deck.id).cover_card_printing_id is None
+    assert _cover_audits(world) == []
+
+
+def test_the_owner_chooses_a_season_deck_cover_and_it_falls_back_once_the_card_leaves() -> None:
+    world = _rename_world()
+    mesa, burst, zap = _cover_cards(world)
+    izzet = _season_deck(season_id=world.season.id, user_id=world.me.id, name="Izzet Tempo")
+    _store_rows(world, izzet)
+    _store_deck_cards(world, izzet, mesa, burst, zap)
+
+    chosen = asyncio.run(
+        deck_services.set_season_deck_cover(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=world.me.id,
+            deck_id=izzet.id,
+            cover_card_printing_id=burst.id,
+        )
+    )
+
+    assert chosen.representative_card is not None
+    assert chosen.representative_card.id == burst.id
+    assert _cover_audits(world) == [("season_deck.cover", izzet.id, _cover_change(None, burst))]
+    # The card leaves the deck: the default cover shows, and no cover reads as chosen.
+    world.db.session.query(SeasonDeckCard).filter_by(card_printing_id=burst.id).delete()
+    world.db.session.commit()
+    listed = SeasonDeckListEnvelope.from_results(
+        asyncio.run(
+            deck_services.list_season_decks(
+                world.db, season_id=world.season.id, owner_user_id=world.me.id, actor_user_id=world.me.id
+            )
+        )
+    ).decks[0]
+    assert listed.representative_card is not None
+    assert (listed.representative_card.id, listed.cover_card_printing_id) == (zap.id, None)
+    detail = asyncio.run(
+        deck_services.get_season_deck(
+            world.db,
+            season_id=world.season.id,
+            owner_user_id=world.me.id,
+            actor_user_id=world.me.id,
+            deck_id=izzet.id,
+        )
+    )
+    assert detail.representative_card is not None
+    assert detail.representative_card.id == zap.id
+
+
+def test_copies_and_exports_keep_the_cover_their_cards_carry() -> None:
+    world = _rename_world()
+    mesa, burst, zap = _cover_cards(world)
+    burn = make_deck(user_id=world.me.id, name="Burn")
+    izzet = _season_deck(season_id=world.season.id, user_id=world.me.id, name="Izzet Tempo")
+    _store_rows(world, burn, izzet)
+    _store_deck_cards(world, burn, mesa, burst, zap)
+    _store_deck_cards(world, izzet, mesa, burst, zap)
+    burn.cover_card_printing_id = burst.id
+    izzet.cover_card_printing_id = burst.id
+    _store_rows(world, burn, izzet)
+    season_ids = {"season_id": world.season.id, "actor_user_id": world.me.id, "deck_id": izzet.id}
+
+    copies: list[profile_decks.ProfileDeckResult | deck_services.SeasonDeckResult] = [
+        asyncio.run(deck_services.copy_profile_deck(world.db, user_id=world.me.id, deck_id=burn.id)),
+        asyncio.run(deck_services.copy_season_deck(world.db, **season_ids)),
+        asyncio.run(deck_services.export_season_deck_to_profile(world.db, **season_ids)),
+    ]
+
+    for copy in copies:
+        assert copy.deck.id not in (burn.id, izzet.id)
+        assert copy.deck.cover_card_printing_id == burst.id
+        assert copy.representative_card is not None
+        assert copy.representative_card.id == burst.id
+
+
+def test_copies_and_exports_of_a_deck_with_no_chosen_cover_carry_none() -> None:
+    world = _rename_world()
+    mesa, burst, zap = _cover_cards(world)
+    burn = make_deck(user_id=world.me.id, name="Burn")
+    izzet = _season_deck(season_id=world.season.id, user_id=world.me.id, name="Izzet Tempo")
+    _store_rows(world, burn, izzet)
+    _store_deck_cards(world, burn, mesa, burst, zap)
+    _store_deck_cards(world, izzet, mesa, burst, zap)
+    season_ids = {"season_id": world.season.id, "actor_user_id": world.me.id, "deck_id": izzet.id}
+
+    copies: list[profile_decks.ProfileDeckResult | deck_services.SeasonDeckResult] = [
+        asyncio.run(deck_services.copy_profile_deck(world.db, user_id=world.me.id, deck_id=burn.id)),
+        asyncio.run(deck_services.copy_season_deck(world.db, **season_ids)),
+        asyncio.run(deck_services.export_season_deck_to_profile(world.db, **season_ids)),
+    ]
+
+    for copy in copies:
+        assert copy.deck.cover_card_printing_id is None
+        assert copy.representative_card is not None
+        assert copy.representative_card.id == zap.id
+
+
+def _cover_setter(
+    world: SimpleNamespace, kind: str, deck: ProfileDeck | SeasonDeck
+) -> Callable[[CardPrinting | None], profile_decks.ProfileDeckResult | deck_services.SeasonDeckResult]:
+    def set_cover(
+        card: CardPrinting | None,
+    ) -> profile_decks.ProfileDeckResult | deck_services.SeasonDeckResult:
+        card_id = card.id if card else None
+        if kind == "profile":
+            return asyncio.run(
+                deck_services.set_profile_deck_cover(
+                    world.db, user_id=world.me.id, deck_id=deck.id, cover_card_printing_id=card_id
+                )
+            )
+        return asyncio.run(
+            deck_services.set_season_deck_cover(
+                world.db,
+                season_id=world.season.id,
+                actor_user_id=world.me.id,
+                deck_id=deck.id,
+                cover_card_printing_id=card_id,
+            )
+        )
+
+    return set_cover
+
+
+def _cover_kind_deck(world: SimpleNamespace, kind: str) -> ProfileDeck | SeasonDeck:
+    deck: ProfileDeck | SeasonDeck = (
+        make_deck(user_id=world.me.id, name="Burn")
+        if kind == "profile"
+        else _season_deck(season_id=world.season.id, user_id=world.me.id, name="Burn")
+    )
+    deck.updated_at = datetime(2026, 6, 5, 12, tzinfo=UTC)
+    _store_rows(world, deck)
+    return deck
+
+
+@pytest.mark.parametrize("kind", ["profile", "season"])
+def test_use_default_clears_a_chosen_cover_whose_card_left_the_deck(kind: str) -> None:
+    # A chosen card that left the deck shows the default, yet stays stored: re-adding the card brings
+    # it back, unless Use default cleared it while the default showed (#467 R1, AID-430).
+    world = _rename_world()
+    mesa, burst, zap = _cover_cards(world)
+    deck = _cover_kind_deck(world, kind)
+    _store_deck_cards(world, deck, mesa, burst, zap)
+    set_cover = _cover_setter(world, kind, deck)
+    card_model = ProfileDeckCard if kind == "profile" else SeasonDeckCard
+
+    def shown_cover() -> uuid.UUID | None:
+        results: list[profile_decks.ProfileDeckResult] | list[deck_services.SeasonDeckResult] = (
+            asyncio.run(deck_services.list_profile_decks(world.db, user_id=world.me.id))
+            if kind == "profile"
+            else asyncio.run(
+                deck_services.list_season_decks(
+                    world.db,
+                    season_id=world.season.id,
+                    owner_user_id=world.me.id,
+                    actor_user_id=world.me.id,
+                )
+            )
+        )
+        cover = results[0].representative_card
+        return cover.id if cover else None
+
+    def remove_burst() -> None:
+        world.db.session.query(card_model).filter_by(card_printing_id=burst.id).delete()
+        world.db.session.commit()
+
+    set_cover(burst)
+    remove_burst()
+    assert shown_cover() == zap.id
+    # Not cleared: the card comes back, and so does its cover.
+    _store_deck_cards(world, deck, burst)
+    assert shown_cover() == burst.id
+
+    remove_burst()
+    cleared = set_cover(None)
+    assert cleared.representative_card is not None
+    assert cleared.representative_card.id == zap.id
+    _store_deck_cards(world, deck, burst)
+    assert shown_cover() == zap.id
+    world.db.session.expire_all()
+    assert world.db.session.get(type(deck), deck.id).cover_card_printing_id is None
+    action = f"{kind}_deck.cover"
+    assert _cover_audits(world) == [
+        (action, deck.id, _cover_change(None, burst)),
+        (action, deck.id, _cover_change(burst, None)),
+    ]
+
+
+@pytest.mark.parametrize("kind", ["profile", "season"])
+def test_use_default_with_no_chosen_cover_changes_nothing_and_writes_no_audit(kind: str) -> None:
+    # Use default is always offered (AID-430), so with nothing chosen it leaves the deck as it is.
+    world = _rename_world()
+    mesa, burst, zap = _cover_cards(world)
+    deck = _cover_kind_deck(world, kind)
+    _store_deck_cards(world, deck, mesa, burst, zap)
+    updated_at = world.db.session.get(type(deck), deck.id).updated_at
+
+    kept = _cover_setter(world, kind, deck)(None)
+
+    assert kept.representative_card is not None
+    assert kept.representative_card.id == zap.id
+    world.db.session.expire_all()
+    stored = world.db.session.get(type(deck), deck.id)
+    assert (stored.cover_card_printing_id, stored.updated_at) == (None, updated_at)
+    assert _cover_audits(world) == []

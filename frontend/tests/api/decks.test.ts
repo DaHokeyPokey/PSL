@@ -21,7 +21,9 @@ import {
   reorderProfileDecks,
   reorderSeasonDecks,
   saveProfileDeckCards,
-  saveSeasonDeckCards
+  saveSeasonDeckCards,
+  setProfileDeckCover,
+  setSeasonDeckCover
 } from "../../src/api/decks";
 
 const originalFetch = globalThis.fetch;
@@ -320,6 +322,8 @@ describe("deck API", () => {
 
     expect(profileDeck?.representativeCard?.id).toBe("card-1");
     expect(profileDeck?.colorIdentity).toEqual(["R"]);
+    // No chosen cover in the response: the default cover shows.
+    expect(profileDeck?.coverCardPrintingId).toBeNull();
     expect(seasonDeck?.representativeCard?.name).toBe("Lightning Bolt");
     expect(seasonDeck?.colorIdentity).toEqual(["R"]);
     // Responses without the fields map to no key cards and no curve.
@@ -688,6 +692,44 @@ describe("deck API", () => {
     await expect(renameSeasonDeck("season-1", "season-deck-1", "Season Main")).rejects.toMatchObject({
       status: 422,
       error: { code: "season_deck_name_exists", message: "Deck name already exists." }
+    });
+  });
+
+  it("chooses and clears profile and season deck covers, and maps the chosen cover (#467)", async () => {
+    const withCover = (envelope: unknown, cover: string | null) => {
+      const { deck } = envelope as { deck: Record<string, unknown> };
+      return { deck: { ...deck, cover_card_printing_id: cover } };
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(withCover(profileDeckEnvelope(), "card-zap")))
+      .mockResolvedValueOnce(jsonResponse(withCover(seasonDeckEnvelope(), null)))
+      .mockResolvedValueOnce(
+        jsonResponse(
+          { error: { code: "cover_card_not_in_deck", message: "That card is not in this deck." } },
+          { status: 422 }
+        )
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const profileDeck = await setProfileDeckCover("deck-1", "card-zap");
+    const seasonDeck = await setSeasonDeckCover("season-1", "season-deck-1", null);
+
+    expect(profileDeck.coverCardPrintingId).toBe("card-zap");
+    expect(seasonDeck.coverCardPrintingId).toBeNull();
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/profile/me/decks/deck-1",
+      expect.objectContaining({ body: JSON.stringify({ cover_card_printing_id: "card-zap" }), method: "PATCH" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/season-1/decks/season-deck-1",
+      expect.objectContaining({ body: JSON.stringify({ cover_card_printing_id: null }), method: "PATCH" })
+    );
+    await expect(setProfileDeckCover("deck-1", "card-elsewhere")).rejects.toMatchObject({
+      status: 422,
+      error: { code: "cover_card_not_in_deck" }
     });
   });
 });

@@ -473,6 +473,7 @@ function panelDeck(index: number, overrides: Partial<PanelDeck> = {}): PanelDeck
     cards: [],
     cardCount: 40,
     colorIdentity: ["R"],
+    coverCardPrintingId: null,
     deckId: `deck-${index}`,
     deckSize: 40,
     isLoaded: false,
@@ -526,6 +527,7 @@ function renderPanel({
       onLibraryViewChange={vi.fn()}
       openCreateDeckDialog={vi.fn()}
       openDeck={vi.fn()}
+      openDeckCoverDialog={vi.fn()}
       openDeleteDeckDialog={vi.fn()}
       openRenameDeckDialog={openRenameDeckDialog}
       releaseSourceCardsIntoDeck={vi.fn()}

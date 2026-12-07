@@ -254,6 +254,8 @@ def _removal_order_key(result: ProfileDeckCardResult) -> tuple[int, int, int, st
 
 def _summary_metadata_from_cards(
     cards: list[tuple[CardPrinting, ScryfallSet]],
+    *,
+    cover_card_printing_id: uuid.UUID | None = None,
 ) -> DeckSummaryMetadata:
     if not cards:
         return DeckSummaryMetadata()
@@ -267,11 +269,18 @@ def _summary_metadata_from_cards(
         # A missing mana value stays off the curve.
         if card.cmc is not None and card.cmc >= 0:
             mana_curve[min(int(card.cmc), len(mana_curve) - 1)] += 1
+    key_cards = _key_cards(spells)
+    # The chosen cover while its card is in the deck (#467); else the top key card, which is the
+    # top non-land card. An all-land deck has none: the deck box draws its empty box.
+    cover = next(
+        (row for row in cards if row[0].id == cover_card_printing_id),
+        key_cards[0] if key_cards else (None, None),
+    )
     return DeckSummaryMetadata(
-        representative_card=cards[0][0],
-        representative_set=cards[0][1],
+        representative_card=cover[0],
+        representative_set=cover[1],
         color_identity=tuple(color for color in ("W", "U", "B", "R", "G") if color in colors),
-        key_cards=_key_cards(spells),
+        key_cards=key_cards,
         mana_curve=tuple(mana_curve),
     )
 
@@ -390,9 +399,10 @@ async def _load_profile_deck_summary_metadata(
         return {}
 
     result = await db.execute(
-        select(ProfileDeckCard, CardPrinting, ScryfallSet)
+        select(ProfileDeckCard, CardPrinting, ScryfallSet, ProfileDeck.cover_card_printing_id)
         .join(CardPrinting, ProfileDeckCard.card_printing_id == CardPrinting.id)
         .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
+        .join(ProfileDeck, ProfileDeckCard.profile_deck_id == ProfileDeck.id)
         .where(ProfileDeckCard.profile_deck_id.in_(deck_ids))
         .order_by(
             ProfileDeckCard.profile_deck_id.asc(),
@@ -402,12 +412,18 @@ async def _load_profile_deck_summary_metadata(
             ProfileDeckCard.id.asc(),
         )
     )
-    rows = cast(list[tuple[ProfileDeckCard, CardPrinting, ScryfallSet]], result.all())
+    rows = cast(
+        list[tuple[ProfileDeckCard, CardPrinting, ScryfallSet, uuid.UUID | None]], result.all()
+    )
     cards_by_deck_id: defaultdict[uuid.UUID, list[tuple[CardPrinting, ScryfallSet]]] = defaultdict(list)
-    for deck_card, card, set_record in rows:
+    cover_by_deck_id: dict[uuid.UUID, uuid.UUID | None] = {}
+    for deck_card, card, set_record, cover_card_printing_id in rows:
         cards_by_deck_id[deck_card.profile_deck_id].append((card, set_record))
+        cover_by_deck_id[deck_card.profile_deck_id] = cover_card_printing_id
     return {
-        deck_id: _summary_metadata_from_cards(cards)
+        deck_id: _summary_metadata_from_cards(
+            cards, cover_card_printing_id=cover_by_deck_id[deck_id]
+        )
         for deck_id, cards in cards_by_deck_id.items()
     }
 
@@ -612,7 +628,8 @@ def _build_profile_deck_result(
         owned_quantity_by_printing_id=_profile_vault_quantities(vault_entries),
     )
     summary_metadata = _summary_metadata_from_cards(
-        [(card, set_record) for _, card, set_record in detail_rows]
+        [(card, set_record) for _, card, set_record in detail_rows],
+        cover_card_printing_id=deck.cover_card_printing_id,
     )
     return ProfileDeckResult(
         deck=deck,
@@ -1157,6 +1174,7 @@ async def copy_profile_deck(
             name=copied_name,
             minimum_legal_card_count=source.minimum_legal_card_count,
             sort_order=max((deck.sort_order for deck in decks), default=-1) + 1,
+            cover_card_printing_id=_kept_cover(source.cover_card_printing_id, source_rows),
             created_at=timestamp,
             updated_at=timestamp,
         )
@@ -1297,19 +1315,98 @@ async def rename_profile_deck(
             metadata={"old_name": old_name, "new_name": deck.name},
         )
         await db.commit()
-
-        counts_by_deck_id = await _load_profile_deck_card_counts(db, deck_ids=[deck.id])
-        summary_metadata_by_deck_id = await _load_profile_deck_summary_metadata(
-            db, deck_ids=[deck.id]
-        )
-        return _summary_result(
-            deck,
-            card_count=counts_by_deck_id.get(deck.id, 0),
-            summary_metadata=summary_metadata_by_deck_id.get(deck.id),
-        )
+        return await _load_profile_deck_summary(db, deck)
     except Exception:
         await db.rollback()
         raise
+
+
+def _cover_change_metadata(
+    old_cover: uuid.UUID | None, new_cover: uuid.UUID | None
+) -> dict[str, str | None]:
+    return {
+        "old_cover_card_printing_id": str(old_cover) if old_cover else None,
+        "new_cover_card_printing_id": str(new_cover) if new_cover else None,
+    }
+
+
+def _kept_cover(
+    cover_card_printing_id: uuid.UUID | None,
+    rows: Iterable[tuple[object, CardPrinting, ScryfallSet]],
+) -> uuid.UUID | None:
+    """A copied deck's cover: the source's chosen cover when its card is among the copied rows."""
+    return next((card.id for _, card, _ in rows if card.id == cover_card_printing_id), None)
+
+
+async def _profile_deck_holds_card(
+    db: DeckDbSession, *, deck_id: uuid.UUID, card_printing_id: uuid.UUID
+) -> bool:
+    result = await db.execute(
+        select(ProfileDeckCard.id)
+        .where(
+            ProfileDeckCard.profile_deck_id == deck_id,
+            ProfileDeckCard.card_printing_id == card_printing_id,
+        )
+        .limit(1)
+    )
+    return result.scalar_one_or_none() is not None
+
+
+async def set_profile_deck_cover(
+    db: DeckDbSession,
+    *,
+    user_id: uuid.UUID,
+    deck_id: uuid.UUID,
+    cover_card_printing_id: uuid.UUID | None,
+    request_id: str | None = None,
+    now: datetime | None = None,
+) -> ProfileDeckResult:
+    """Chooses the deck's cover from its cards (#467); None goes back to the default cover."""
+    try:
+        # Locked first, so a cover change racing this one waits and audits the cover this one leaves.
+        deck = await _load_profile_deck(db, user_id=user_id, deck_id=deck_id, for_update=True)
+        if deck is None:
+            raise ProfileDeckNotFoundError()
+        if cover_card_printing_id is not None and not await _profile_deck_holds_card(
+            db, deck_id=deck.id, card_printing_id=cover_card_printing_id
+        ):
+            raise ProfileDeckValidationError(
+                code="cover_card_not_in_deck",
+                message="That card is not in this deck.",
+            )
+
+        old_cover = deck.cover_card_printing_id
+        # Use default is always offered (AID-430): with nothing chosen it changes and audits nothing.
+        if old_cover is not None or cover_card_printing_id is not None:
+            deck.cover_card_printing_id = cover_card_printing_id
+            deck.updated_at = now or utc_now()
+            await db.flush()
+            await write_audit_event(
+                db,
+                action="profile_deck.cover",
+                outcome=AuditOutcome.SUCCEEDED,
+                actor_user_id=user_id,
+                resource_type="profile_deck",
+                resource_id=deck.id,
+                request_id=request_id,
+                metadata=_cover_change_metadata(old_cover, cover_card_printing_id),
+            )
+        await db.commit()
+        return await _load_profile_deck_summary(db, deck)
+    except Exception:
+        await db.rollback()
+        raise
+
+
+async def _load_profile_deck_summary(db: DeckDbSession, deck: ProfileDeck) -> ProfileDeckResult:
+    """The deck as a deck library lists it, cover included."""
+    counts_by_deck_id = await _load_profile_deck_card_counts(db, deck_ids=[deck.id])
+    summary_metadata_by_deck_id = await _load_profile_deck_summary_metadata(db, deck_ids=[deck.id])
+    return _summary_result(
+        deck,
+        card_count=counts_by_deck_id.get(deck.id, 0),
+        summary_metadata=summary_metadata_by_deck_id.get(deck.id),
+    )
 
 
 async def reorder_profile_decks(
@@ -1389,4 +1486,5 @@ __all__ = [
     "rename_profile_deck",
     "reorder_profile_decks",
     "save_profile_deck_cards",
+    "set_profile_deck_cover",
 ]

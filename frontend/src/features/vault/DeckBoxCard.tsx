@@ -1,12 +1,14 @@
+import type { CSSProperties } from "react";
+
 import type { ProfileDeckSummary, SeasonDeckStats } from "../../api/decks";
 import { MagicSymbol, type MagicSymbolClass } from "../../components/MagicSymbol";
-import { vaultCardImageUri } from "./VaultCardPresentation";
+import { vaultCardArtUri, vaultCardImageUri } from "./VaultCardPresentation";
 
 export type DeckBoxContext = "profile" | "season";
 
 export type DeckBoxCardDeck = Pick<
   ProfileDeckSummary,
-  "id" | "name" | "cardCount" | "minimumLegalCardCount" | "representativeCard" | "colorIdentity"
+  "id" | "name" | "cardCount" | "minimumLegalCardCount" | "representativeCard" | "colorIdentity" | "keyCards"
 > & {
   // Season decks only; profile decks have no match stats.
   stats?: SeasonDeckStats | null;
@@ -59,10 +61,38 @@ function deckBoxIdentityLabel(symbols: ColorIdentitySymbol[]): string {
   return `${symbols.map((symbol) => COLOR_LABELS[symbol]).join(" and ")} color identity`;
 }
 
+// An empty box's tint per identity color (#467); a colorless deck's box is neutral.
+const EMPTY_BOX_TINTS: Record<ColorIdentitySymbol, string> = {
+  B: "#5c5360",
+  C: "#8d9299",
+  G: "#4f8a55",
+  R: "#b8513d",
+  U: "#4d7fb8",
+  W: "#d9cfa6"
+};
+
+// Rhystic Tracker's deck boxes show up to three key cards peeking out (#467).
+const PEEK_CARD_LIMIT = 3;
+
+function emptyBoxStyle(symbols: ColorIdentitySymbol[]): CSSProperties {
+  const tints = symbols.map((symbol) => EMPTY_BOX_TINTS[symbol]);
+  // A gradient needs two stops: one color fades into itself.
+  const stops = tints.length > 1 ? tints : [tints[0], tints[0]];
+  return { "--psl-deck-box-tint": `linear-gradient(145deg, ${stops.join(", ")})` } as CSSProperties;
+}
+
 export function DeckBoxCard({ context, deck, onOpen }: DeckBoxCardProps) {
   const imageUrl = deck.representativeCard
-    ? vaultCardImageUri(deck.representativeCard.imageUris)
+    ? vaultCardArtUri(deck.representativeCard.imageUris)
     : null;
+  // Key cards behind the cover, never the cover card itself, by name so another printing of it stays out too.
+  const peekCards = deck.keyCards
+    .filter((card) => card.name !== deck.representativeCard?.name)
+    .slice(0, PEEK_CARD_LIMIT)
+    .flatMap((card) => {
+      const peekUrl = vaultCardImageUri(card.imageUris);
+      return peekUrl ? [{ id: card.id, url: peekUrl }] : [];
+    });
   const identitySymbols = deckBoxIdentitySymbols(deck.colorIdentity);
   const identityLabel = deckBoxIdentityLabel(identitySymbols);
   const contextLabel = context === "season" ? "Season" : "Profile";
@@ -74,6 +104,20 @@ export function DeckBoxCard({ context, deck, onOpen }: DeckBoxCardProps) {
       type="button"
     >
       <span aria-hidden="true" className="psl-deck-box-card-visual">
+        {peekCards.length > 0 ? (
+          <span className="psl-deck-box-card-peeks">
+            {peekCards.map((card, index) => (
+              <img
+                alt=""
+                className={`psl-deck-box-card-peek psl-deck-box-card-peek-${index + 1}`}
+                draggable={false}
+                key={card.id}
+                loading="lazy"
+                src={card.url}
+              />
+            ))}
+          </span>
+        ) : null}
         <span className="psl-deck-box-card-interior">
           {imageUrl ? (
             <img
@@ -84,7 +128,12 @@ export function DeckBoxCard({ context, deck, onOpen }: DeckBoxCardProps) {
               src={imageUrl}
             />
           ) : (
-            <span className="psl-deck-box-card-art-empty">No representative art</span>
+            // An empty or all-land deck has no cover card: an empty box in the deck's colors.
+            <span
+              className="psl-deck-box-card-empty-box"
+              data-identity={identitySymbols.join("")}
+              style={emptyBoxStyle(identitySymbols)}
+            />
           )}
         </span>
         <span aria-hidden="true" className="psl-deck-box-card-lid" />

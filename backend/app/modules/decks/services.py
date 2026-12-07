@@ -40,8 +40,10 @@ from app.modules.decks.profile_decks import (
     ProfileDeckValidationError,
     _build_group_results,
     _copy_name,
+    _cover_change_metadata,
     _draft_check_result,
     _is_basic_land,
+    _kept_cover,
     _load_card_printings,
     _load_draft_detail_rows,
     _load_profile_decks,
@@ -57,6 +59,7 @@ from app.modules.decks.profile_decks import (
     rename_profile_deck,
     reorder_profile_decks,
     save_profile_deck_cards,
+    set_profile_deck_cover,
 )
 from app.modules.profile.services import _format_win_rate
 from app.modules.seasons.models import (
@@ -324,9 +327,10 @@ async def _load_season_deck_summary_metadata(
         return {}
 
     result = await db.execute(
-        select(SeasonDeckCard, CardPrinting, ScryfallSet)
+        select(SeasonDeckCard, CardPrinting, ScryfallSet, SeasonDeck.cover_card_printing_id)
         .join(CardPrinting, SeasonDeckCard.card_printing_id == CardPrinting.id)
         .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
+        .join(SeasonDeck, SeasonDeckCard.season_deck_id == SeasonDeck.id)
         .where(SeasonDeckCard.season_deck_id.in_(deck_ids))
         .order_by(
             SeasonDeckCard.season_deck_id.asc(),
@@ -336,12 +340,18 @@ async def _load_season_deck_summary_metadata(
             SeasonDeckCard.id.asc(),
         )
     )
-    rows = cast(list[tuple[SeasonDeckCard, CardPrinting, ScryfallSet]], result.all())
+    rows = cast(
+        list[tuple[SeasonDeckCard, CardPrinting, ScryfallSet, uuid.UUID | None]], result.all()
+    )
     cards_by_deck_id: defaultdict[uuid.UUID, list[tuple[CardPrinting, ScryfallSet]]] = defaultdict(list)
-    for deck_card, card, set_record in rows:
+    cover_by_deck_id: dict[uuid.UUID, uuid.UUID | None] = {}
+    for deck_card, card, set_record, cover_card_printing_id in rows:
         cards_by_deck_id[deck_card.season_deck_id].append((card, set_record))
+        cover_by_deck_id[deck_card.season_deck_id] = cover_card_printing_id
     return {
-        deck_id: _summary_metadata_from_cards(cards)
+        deck_id: _summary_metadata_from_cards(
+            cards, cover_card_printing_id=cover_by_deck_id[deck_id]
+        )
         for deck_id, cards in cards_by_deck_id.items()
     }
 
@@ -627,7 +637,8 @@ def _build_season_deck_result(
     minimum_legal_card_count = season.deck_minimum_size
     minimum_size_shortfall = max(0, minimum_legal_card_count - len(detail_rows))
     summary_metadata = _summary_metadata_from_cards(
-        [(card, set_record) for _, card, set_record in detail_rows]
+        [(card, set_record) for _, card, set_record in detail_rows],
+        cover_card_printing_id=deck.cover_card_printing_id,
     )
     return SeasonDeckResult(
         deck=deck,
@@ -1215,6 +1226,7 @@ async def copy_season_deck(
             user_id=actor_user_id,
             name=copied_name,
             sort_order=max((deck.sort_order for deck in decks), default=-1) + 1,
+            cover_card_printing_id=_kept_cover(source.cover_card_printing_id, source_rows),
             created_at=timestamp,
             updated_at=timestamp,
         )
@@ -1249,7 +1261,16 @@ async def copy_season_deck(
             },
         )
         await db.commit()
-        return _summary_season_result(copied_deck, season=season, card_count=len(source_rows))
+        # The copy's cards are the source's, so its summary shows the cover it keeps.
+        return _summary_season_result(
+            copied_deck,
+            season=season,
+            card_count=len(source_rows),
+            summary_metadata=_summary_metadata_from_cards(
+                [(card, set_record) for _, card, set_record in source_rows],
+                cover_card_printing_id=copied_deck.cover_card_printing_id,
+            ),
+        )
     except SeasonDeckServiceError:
         await db.rollback()
         raise
@@ -1370,24 +1391,100 @@ async def rename_season_deck(
             metadata={"old_name": old_name, "new_name": deck.name},
         )
         await db.commit()
-
-        counts_by_deck_id = await _load_season_deck_card_counts(db, deck_ids=[deck.id])
-        summary_metadata_by_deck_id = await _load_season_deck_summary_metadata(
-            db, deck_ids=[deck.id]
-        )
-        stats_by_deck_id = await _load_season_deck_stats(
-            db, user_id=actor_user_id, deck_ids=[deck.id]
-        )
-        return _summary_season_result(
-            deck,
-            season=season,
-            card_count=counts_by_deck_id.get(deck.id, 0),
-            summary_metadata=summary_metadata_by_deck_id.get(deck.id),
-            stats=stats_by_deck_id.get(deck.id),
-        )
+        return await _load_season_deck_summary(db, deck, season=season)
     except Exception:
         await db.rollback()
         raise
+
+
+async def _season_deck_holds_card(
+    db: DeckDbSession, *, deck_id: uuid.UUID, card_printing_id: uuid.UUID
+) -> bool:
+    result = await db.execute(
+        select(SeasonDeckCard.id)
+        .where(
+            SeasonDeckCard.season_deck_id == deck_id,
+            SeasonDeckCard.card_printing_id == card_printing_id,
+        )
+        .limit(1)
+    )
+    return result.scalar_one_or_none() is not None
+
+
+async def set_season_deck_cover(
+    db: DeckDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    deck_id: uuid.UUID,
+    cover_card_printing_id: uuid.UUID | None,
+    request_id: str | None = None,
+    now: datetime | None = None,
+) -> SeasonDeckResult:
+    """Chooses the deck's cover from its cards (#467); None goes back to the default cover."""
+    try:
+        # The check saving the deck's cards makes: the owner, an active member of the season.
+        season, _ = await _require_season_write_participant(
+            db,
+            season_id=season_id,
+            actor_user_id=actor_user_id,
+        )
+        # Locked first, so a cover change racing this one waits and audits the cover this one leaves.
+        deck = await _load_season_deck(
+            db,
+            season_id=season.id,
+            user_id=actor_user_id,
+            deck_id=deck_id,
+            for_update=True,
+        )
+        if deck is None:
+            raise SeasonDeckNotFoundError()
+        if cover_card_printing_id is not None and not await _season_deck_holds_card(
+            db, deck_id=deck.id, card_printing_id=cover_card_printing_id
+        ):
+            raise SeasonDeckValidationError(
+                code="cover_card_not_in_deck",
+                message="That card is not in this deck.",
+            )
+
+        old_cover = deck.cover_card_printing_id
+        # Use default is always offered (AID-430): with nothing chosen it changes and audits nothing.
+        if old_cover is not None or cover_card_printing_id is not None:
+            deck.cover_card_printing_id = cover_card_printing_id
+            deck.updated_at = now or utc_now()
+            await db.flush()
+            await write_audit_event(
+                db,
+                action="season_deck.cover",
+                outcome=AuditOutcome.SUCCEEDED,
+                actor_user_id=actor_user_id,
+                season_id=season.id,
+                resource_type="season_deck",
+                resource_id=deck.id,
+                request_id=request_id,
+                metadata=_cover_change_metadata(old_cover, cover_card_printing_id),
+            )
+        await db.commit()
+        return await _load_season_deck_summary(db, deck, season=season)
+    except Exception:
+        await db.rollback()
+        raise
+
+
+async def _load_season_deck_summary(
+    db: DeckDbSession, deck: SeasonDeck, *, season: Season
+) -> SeasonDeckResult:
+    """The deck as a deck library lists it, cover and record included."""
+    counts_by_deck_id = await _load_season_deck_card_counts(db, deck_ids=[deck.id])
+    summary_metadata_by_deck_id = await _load_season_deck_summary_metadata(db, deck_ids=[deck.id])
+    stats_by_deck_id = await _load_season_deck_stats(db, user_id=deck.user_id, deck_ids=[deck.id])
+    return _summary_season_result(
+        deck,
+        season=season,
+        card_count=counts_by_deck_id.get(deck.id, 0),
+        summary_metadata=summary_metadata_by_deck_id.get(deck.id),
+        stats=stats_by_deck_id.get(deck.id),
+    )
 
 
 async def reorder_season_decks(
@@ -1503,6 +1600,7 @@ async def export_season_deck_to_profile(
             name=export_name,
             minimum_legal_card_count=season.deck_minimum_size,
             sort_order=max((deck.sort_order for deck in existing_profile_decks), default=-1) + 1,
+            cover_card_printing_id=_kept_cover(source.cover_card_printing_id, source_rows),
             created_at=timestamp,
             updated_at=timestamp,
         )
@@ -1536,7 +1634,14 @@ async def export_season_deck_to_profile(
             },
         )
         await db.commit()
-        return _summary_result(exported_deck, card_count=len(source_rows))
+        return _summary_result(
+            exported_deck,
+            card_count=len(source_rows),
+            summary_metadata=_summary_metadata_from_cards(
+                [(card, set_record) for _, card, set_record in source_rows],
+                cover_card_printing_id=exported_deck.cover_card_printing_id,
+            ),
+        )
     except SeasonDeckServiceError:
         await db.rollback()
         raise
@@ -1585,4 +1690,6 @@ __all__ = [
     "reorder_season_decks",
     "save_profile_deck_cards",
     "save_season_deck_cards",
+    "set_profile_deck_cover",
+    "set_season_deck_cover",
 ]
