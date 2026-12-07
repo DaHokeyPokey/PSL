@@ -28,12 +28,6 @@ type NavbarPageConfig = {
 
 export const NavbarTitleContext = createContext<(title: string | null) => void>(() => undefined);
 
-// Which modules a season workspace has open, in either pane; the user menu hides their entries.
-export type SeasonWorkspaceModules = { decks: boolean; pool: boolean; seasonId: string };
-export const SeasonWorkspaceModulesContext = createContext<(modules: SeasonWorkspaceModules | null) => void>(
-  () => undefined
-);
-
 export function AppShell() {
   const [session, setSessionState] = useState<AuthSessionState>({ status: "loading" });
   const [isLoggingOut, setIsLoggingOut] = useState(false);
@@ -53,7 +47,6 @@ export function AppShell() {
     title: string;
   } | null>(null);
   const [sandboxStatus, setSandboxStatus] = useState<SandboxStatus | null>(null);
-  const [workspaceModules, setWorkspaceModules] = useState<SeasonWorkspaceModules | null>(null);
   const location = useLocation();
   const navigate = useNavigate();
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
@@ -103,7 +96,7 @@ export function AppShell() {
     setMenuProfile({ avatarUrl: profile.avatarUrl, currentSeason: profile.currentSeason });
   }, []);
 
-  // A season joined or left since changes the Season link and the menu's season entries.
+  // A season joined or left since changes the Season link and the menu's Season entry.
   const refreshMenuProfile = useCallback(() => {
     void loadMenuProfile(loadSignInProfile);
   }, [loadMenuProfile]);
@@ -309,11 +302,6 @@ export function AppShell() {
     session.status === "authenticated"
       ? buildUserMenuItems({
           currentPath: location.pathname,
-          // Only the current season's workspace hides that season's module entries.
-          openModules:
-            workspaceModules && workspaceModules.seasonId === menuProfile?.currentSeason.seasonId
-              ? workspaceModules
-              : null,
           seasonPath,
           seasonState
         })
@@ -447,14 +435,12 @@ export function AppShell() {
         <main className={mainClassName}>
           <div className="container">
             <NavbarTitleContext.Provider value={setNavbarTitle}>
-              <SeasonWorkspaceModulesContext.Provider value={setWorkspaceModules}>
-                <Suspense fallback={<RouteLoadingState />}>
-                  <NavigationSuccessToast />
-                  <Outlet />
-                  {/* After the page, so Sign out's confirm step opens over any dialog the page has open (#361). */}
-                  {confirmElements}
-                </Suspense>
-              </SeasonWorkspaceModulesContext.Provider>
+              <Suspense fallback={<RouteLoadingState />}>
+                <NavigationSuccessToast />
+                <Outlet />
+                {/* After the page, so Sign out's confirm step opens over any dialog the page has open (#361). */}
+                {confirmElements}
+              </Suspense>
             </NavbarTitleContext.Provider>
           </div>
         </main>
@@ -606,12 +592,10 @@ function currentSeasonState(currentSeason: ProfileCurrentSeason): { seasonName: 
 
 function buildUserMenuItems({
   currentPath,
-  openModules,
   seasonPath,
   seasonState
 }: {
   currentPath: string;
-  openModules: SeasonWorkspaceModules | null;
   seasonPath: string | null;
   seasonState?: { seasonName: string | null };
 }) {
@@ -625,18 +609,9 @@ function buildUserMenuItems({
   const items: Array<UserMenuItem | null> = [
     currentSection === "home" ? null : { label: "Home", path: "/home" },
     currentSection === "profile" ? null : { label: "Profile", path: "/profile" },
-    // Without a current or upcoming season the season entries are left out, as the top bar's Season link is.
-    ...(seasonPath
-      ? [
-          currentSection === "season" ? null : { label: "Season", path: seasonPath, state: seasonState },
-          openModules?.pool
-            ? null
-            : { label: "Season Pool", path: `${seasonPath}/season-vault-deck-builder?open=pool`, state: seasonState },
-          openModules?.decks
-            ? null
-            : { label: "Season Decks", path: `${seasonPath}/season-vault-deck-builder?open=decks`, state: seasonState }
-        ]
-      : []),
+    // Without a current or upcoming season the Season entry is left out, as the top bar's Season link is.
+    // Season Pool and Season Decks are the season page's buttons, not menu entries (#517).
+    !seasonPath || currentSection === "season" ? null : { label: "Season", path: seasonPath, state: seasonState },
     currentSection === "vault" ? null : { label: "Vault / Deck Builder", path: "/vault" }
   ];
 

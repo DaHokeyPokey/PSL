@@ -8,7 +8,7 @@ import { useWeeklyAdd } from "./useWeeklyAdd";
 export function SeasonVaultDeckBuilderPage() {
   const location = useLocation();
   const { seasonId } = useParams();
-  // The season page and the user menu link here with the module to open; without one, the player picks.
+  // The season page links here with the module to open; without one, the player picks.
   const [searchParams] = useSearchParams();
   const open = searchParams.get("open");
   const openModule = open === "pool" ? "Vault" : open === "decks" ? "Deck" : undefined;

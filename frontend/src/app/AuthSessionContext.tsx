@@ -16,7 +16,7 @@ export interface AuthSessionContextValue {
   setSession: (session: AuthSessionState) => void;
   // The Profile page hands over a saved profile, so the user menu shows a new picture at once.
   syncMenuProfile: (profile: MenuProfile) => void;
-  // Joining or leaving a season changes the top bar's Season link and the user menu's season entries.
+  // Joining or leaving a season changes the top bar's Season link and the user menu's Season entry.
   refreshMenuProfile: () => void;
 }
 
