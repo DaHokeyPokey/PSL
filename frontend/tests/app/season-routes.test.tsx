@@ -2372,23 +2372,35 @@ describe("season routes", () => {
     expect(backLink.className).toContain("psl-season-vault-back-link");
     const css = readFileSync("src/styles/app.css", "utf8");
     const controlsRule = css.match(/\.psl-season-vault-back-link,\s*\.psl-season-vault-weekly-add-button \{[^}]+\}/)?.[0] ?? "";
-    expect(controlsRule).toContain("position: absolute");
-    expect(controlsRule).toContain("top: 0.75rem");
+    expect(controlsRule).not.toContain("position: absolute");
     expect(controlsRule).toContain("background: transparent");
     expect(controlsRule).toContain("border: 1px solid");
     expect(controlsRule).toContain("transition: none");
     expect(controlsRule).toContain("appearance: none");
     const backLinkRule = css.match(/\.psl-season-vault-back-link \{[^}]+\}/)?.[0] ?? "";
+    expect(backLinkRule).toContain("position: absolute");
+    expect(backLinkRule).toContain("top: 0.75rem");
     expect(backLinkRule).toContain("right: calc(50% - 50vw + 1rem)");
-    const weeklyAddRule = css.match(/\}\s*\n\.psl-season-vault-weekly-add-button \{[^}]+\}/)?.[0] ?? "";
-    expect(weeklyAddRule).toContain("left: calc(50% - 50vw + 1rem)");
+    // Weekly Add and its note or error are rows above the workspace, which takes the rest of the height (#522).
+    expect(weeklyAddButton.parentElement?.className).toBe("psl-season-vault-weekly-add");
+    const weeklyAddRowRule = css.match(/\.psl-season-vault-weekly-add \{[^}]+\}/)?.[0] ?? "";
+    expect(weeklyAddRowRule).toContain("margin-left: calc(50% - 50vw + 1rem)");
+    expect(weeklyAddRowRule).toContain("padding-top: 0.75rem");
+    expect(weeklyAddRowRule).not.toContain("position:");
+    const seasonVaultContainerRule =
+      css.match(/\.psl-main-vault > \.container:has\(> \.psl-season-vault-weekly-add\) \{[^}]+\}/)?.[0] ?? "";
+    expect(seasonVaultContainerRule).toContain("grid-template-rows: auto minmax(0, 1fr)");
     const disabledWeeklyAddRule = css.match(/\.psl-season-vault-weekly-add-button\[aria-disabled="true"\] \{[^}]+\}/)?.[0] ?? "";
     expect(disabledWeeklyAddRule).toBe("");
     const seasonVaultPageRule = css.match(/\.psl-season-vault-back-link ~ \.psl-vault-page \{[^}]+\}/)?.[0] ?? "";
-    const seasonVaultWorkspaceRule = css.match(/\.psl-season-vault-back-link ~ \.psl-vault-page \.psl-vault-deck-workspace \{[^}]+\}/)?.[0] ?? "";
-    expect(seasonVaultPageRule).toContain("padding-top: 3.75rem");
-    expect(seasonVaultWorkspaceRule).toContain("height: calc(100dvh - 7.3125rem)");
-    expect(seasonVaultWorkspaceRule).toContain("min-height: calc(100dvh - 7.3125rem)");
+    expect(seasonVaultPageRule).toContain("padding-top: 0.5rem");
+    // Only where the page scrolls does the season workspace keep a fixed height; elsewhere it fills its row.
+    const phoneMediaStart = css.indexOf("@media screen and (max-width: 480px), screen and (max-height: 480px) {");
+    const seasonVaultWorkspaceRule = /\.psl-season-vault-back-link ~ \.psl-vault-page \.psl-vault-deck-workspace \{[^}]+\}/g;
+    const workspaceRules = [...css.matchAll(seasonVaultWorkspaceRule)];
+    expect(workspaceRules.map((rule) => (rule.index ?? 0) > phoneMediaStart)).toEqual([true]);
+    expect(workspaceRules[0]?.[0]).toContain("height: calc(100dvh - 7.3125rem)");
+    expect(workspaceRules[0]?.[0]).toContain("min-height: calc(100dvh - 7.3125rem)");
     await waitFor(() => {
       expect(paths.at(-1)).toBe("/seasons/season-1/season-vault-deck-builder?open=pool");
     });

@@ -879,10 +879,21 @@ describe("Vault and season persistence", () => {
   });
 
   // A Weekly Add button that cannot open looks disabled and says why (#522), on both pages that show it.
+  // The button's row: on the Season Vault page its own area above the workspace; on /vault the toolbar, as before.
   describe.each([
-    { disabledButtonSelector: ".button:disabled", label: "the Season Vault page", place: "season" as const },
-    { disabledButtonSelector: ".button.psl-vault-toolbar-button:disabled", label: "/vault's Season Pool", place: "vault" as const }
-  ])("the Weekly Add button on $label", ({ disabledButtonSelector, place }) => {
+    {
+      buttonRow: "psl-season-vault-weekly-add",
+      disabledButtonSelector: ".button:disabled",
+      label: "the Season Vault page",
+      place: "season" as const
+    },
+    {
+      buttonRow: "psl-vault-card-header-actions",
+      disabledButtonSelector: ".button.psl-vault-toolbar-button:disabled",
+      label: "/vault's Season Pool",
+      place: "vault" as const
+    }
+  ])("the Weekly Add button on $label", ({ buttonRow, disabledButtonSelector, place }) => {
     it("looks disabled, says why and opens nothing when no week is open", async () => {
       const { user, weeklyAddButton } = await mountWeeklyAddButton(place, {
         weeklyStatus: () => jsonResponse(weeklySubmissionEnvelope([], { ...EMPTY_WEEK_ALLOWANCE, open_weeks: [] }))
@@ -891,6 +902,7 @@ describe("Vault and season persistence", () => {
       const note = await screen.findByText(NO_WEEKLY_ADD_OPEN_NOTE);
       expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("true");
       expect(describedBy(weeklyAddButton)).toBe(note);
+      expectLineInButtonRow(weeklyAddButton, note, buttonRow);
       expect(appCssLook(weeklyAddButton, disabledButtonSelector)).toEqual({ defaultCursor: true, disabledLook: true });
 
       await user.click(weeklyAddButton);
@@ -933,6 +945,7 @@ describe("Vault and season persistence", () => {
       await settleWeeklyStatus(fetchMock);
       expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("true");
       expect(describedBy(weeklyAddButton)).toBe(startNote);
+      expectLineInButtonRow(weeklyAddButton, startNote, buttonRow);
       expect(screen.queryByText(NO_WEEKLY_ADD_OPEN_NOTE)).toBeNull();
     });
 
@@ -947,11 +960,12 @@ describe("Vault and season persistence", () => {
     });
 
     it("shows only the status error when the Weekly Add status fails to load", async () => {
-      await mountWeeklyAddButton(place, {
+      const { weeklyAddButton } = await mountWeeklyAddButton(place, {
         weeklyStatus: () => jsonResponse({ detail: "Unavailable." }, { status: 503 })
       });
 
-      expect(await screen.findByText("Weekly Add status is unavailable.")).toBeTruthy();
+      const error = await screen.findByText("Weekly Add status is unavailable.");
+      expectLineInButtonRow(weeklyAddButton, error, buttonRow);
       expect(screen.queryByText(NO_WEEKLY_ADD_OPEN_NOTE)).toBeNull();
     });
   });
@@ -4577,15 +4591,32 @@ function describedBy(element: Element) {
   return id === null ? null : document.getElementById(id);
 }
 
-// What app.css gives the element, since jsdom applies no CSS: the rule of the native disabled buttons
-// beside it (`disabledButtonSelector`), and a default cursor.
-function appCssLook(element: Element, disabledButtonSelector: string) {
-  const rules = [...normalizedAppStyles.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+// The button's line (note or error) is in the button's own row, and nothing there is pinned out of the page flow,
+// so the line shows under the button and the space it takes is kept clear of what follows.
+function expectLineInButtonRow(weeklyAddButton: HTMLElement, line: HTMLElement, buttonRow: string) {
+  const row = weeklyAddButton.parentElement as HTMLElement;
+  expect(row.classList.contains(buttonRow)).toBe(true);
+  expect(line.parentElement).toBe(row);
+  const pinned = [row, weeklyAddButton, line].filter((element) =>
+    appCssRulesFor(element).some(({ declarations }) => /position:\s*(absolute|fixed)/.test(declarations))
+  );
+  expect(pinned).toEqual([]);
+}
+
+// The app.css rules whose selectors match the element; jsdom applies no CSS. Rules in @media blocks count too.
+function appCssRulesFor(element: Element) {
+  return [...normalizedAppStyles.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)]
     .map(([, selectors = "", declarations = ""]) => ({
       declarations,
       selectors: selectors.split(",").map((selector) => selector.trim())
     }))
     .filter(({ selectors }) => selectors.some((selector) => matchesSelector(element, selector)));
+}
+
+// What app.css gives the element: the rule of the native disabled buttons beside it (`disabledButtonSelector`),
+// and a default cursor.
+function appCssLook(element: Element, disabledButtonSelector: string) {
+  const rules = appCssRulesFor(element);
   return {
     defaultCursor: rules.some(({ declarations }) => /cursor: default;/.test(declarations)),
     disabledLook: rules.some(({ selectors }) => selectors.includes(disabledButtonSelector))

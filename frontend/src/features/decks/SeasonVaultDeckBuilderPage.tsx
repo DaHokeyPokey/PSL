@@ -40,7 +40,10 @@ export function SeasonVaultDeckBuilderPage() {
       <Link className="button is-light psl-season-vault-back-link" state={{ seasonName }} to={`/seasons/${seasonId}`}>
         Back to season page
       </Link>
-      {weeklyAdd.renderButton("button is-light psl-season-vault-weekly-add-button")}
+      {/* The Weekly Add button, then its note or status error, in rows above the workspace (#522). */}
+      <div className="psl-season-vault-weekly-add">
+        {weeklyAdd.renderButton("button is-light psl-season-vault-weekly-add-button")}
+      </div>
       {weeklyAdd.dialogs}
       {/* Keyed by season: another season's workspace starts fresh, without this season's pool, decks or loads. */}
       <VaultDeckBuilderPage
