@@ -2128,11 +2128,17 @@ h3,
 }
 
 .button[disabled],
-.button:disabled {
+.button:disabled,
+a.button[aria-disabled="true"] {
   border-color: var(--psl-border-soft);
   background: var(--psl-surface-soft);
   color: var(--psl-text-muted);
   opacity: 0.65;
+}
+
+/* A link has no disabled state, so a link button that cannot act takes the disabled look from aria-disabled (#522). */
+a.button[aria-disabled="true"] {
+  cursor: default;
 }
 
 .psl-form-actions {
@@ -7802,7 +7808,8 @@ html.psl-document-vault {
   box-shadow: 0 0 0 1px rgba(214, 168, 73, 0.24);
 }
 
-.button.psl-vault-toolbar-button:disabled {
+.button.psl-vault-toolbar-button:disabled,
+a.button.psl-vault-toolbar-button[aria-disabled="true"] {
   border-color: rgba(184, 134, 47, 0.28);
   background: rgba(57, 43, 37, 0.44);
   color: rgba(255, 248, 230, 0.48);
