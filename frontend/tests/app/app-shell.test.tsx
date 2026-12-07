@@ -2636,7 +2636,7 @@ function seasonDetailsEnvelope(): Record<string, unknown> {
   };
 }
 
-describe("Season link and the user menu's season entries", () => {
+describe("Season link and the user menu's Season entry", () => {
   it("shows Season between Profile and Vault / Deck Builder, linking to the current season", async () => {
     mockShellSeason({ state: "current", season_id: "season-1", season_name: "League Season Alpha" });
 
@@ -2712,7 +2712,7 @@ describe("Season link and the user menu's season entries", () => {
     expect(menuLabels()).toEqual(["Home", "Profile", "Vault / Deck Builder", "Logout"]);
   });
 
-  it("lists the season entries on the first open, without waiting for the menu's profile load", async () => {
+  it("lists the Season entry on the first open, without waiting for the menu's profile load", async () => {
     let holdProfiles = false;
     const baseFetch = createProfileRouteFetch();
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
@@ -2727,23 +2727,12 @@ describe("Season link and the user menu's season entries", () => {
     holdProfiles = true;
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
 
-    expect(menuLabels()).toEqual([
-      "Home",
-      "Profile",
-      "Season",
-      "Season Pool",
-      "Season Decks",
-      "Vault / Deck Builder",
-      "Logout"
-    ]);
+    // Season is the menu's only season entry: the season page has its Season Pool and Season Decks buttons.
+    expect(menuLabels()).toEqual(["Home", "Profile", "Season", "Vault / Deck Builder", "Logout"]);
     expect(screen.queryByRole("menuitem", { name: "Season / Playoffs" })).toBeNull();
   });
 
-  it.each([
-    ["Season", "/seasons/season-2"],
-    ["Season Pool", "/seasons/season-2/season-vault-deck-builder?open=pool"],
-    ["Season Decks", "/seasons/season-2/season-vault-deck-builder?open=decks"]
-  ])("opens %s from the user menu at %s", async (label, path) => {
+  it("opens the season page from the user menu's Season entry", async () => {
     mockShellSeason(UPCOMING_SEASON);
     const paths: string[] = [];
     const user = userEvent.setup();
@@ -2751,21 +2740,21 @@ describe("Season link and the user menu's season entries", () => {
     renderShellAt("/season-invites", (nextPath) => paths.push(nextPath));
     await screen.findByRole("link", { name: "Season: Friday Sealed" });
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
-    await user.click(screen.getByRole("menuitem", { name: label }));
+    await user.click(screen.getByRole("menuitem", { name: "Season" }));
 
-    await waitFor(() => expect(paths.at(-1)).toBe(path));
+    await waitFor(() => expect(paths.at(-1)).toBe("/seasons/season-2"));
     // The season's name goes along, so the top bar names it before the page loads.
     const mainNavigation = screen.getByRole("navigation", { name: "main navigation" });
     expect(within(mainNavigation).getByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
   });
 
   it.each([
-    ["/seasons/season-2", ["Home", "Profile", "Season Pool", "Season Decks", "Vault / Deck Builder", "Logout"]],
-    ["/seasons/season-2/season-vault-deck-builder", ["Home", "Profile", "Season", "Season Pool", "Season Decks", "Logout"]],
-    // The address alone hides neither module entry: the workspace's open panes do (season-routes tests).
-    ["/seasons/season-2/season-vault-deck-builder?open=pool", ["Home", "Profile", "Season", "Season Pool", "Season Decks", "Logout"]],
-    ["/seasons/season-2/season-vault-deck-builder?open=decks", ["Home", "Profile", "Season", "Season Pool", "Season Decks", "Logout"]]
-  ])("hides each season entry on its own page: %s", async (path, labels) => {
+    ["/seasons/season-2", ["Home", "Profile", "Vault / Deck Builder", "Logout"]],
+    // The season's workspace is the Vault / Deck Builder section; its ?open= changes nothing in the menu.
+    ["/seasons/season-2/season-vault-deck-builder", ["Home", "Profile", "Season", "Logout"]],
+    ["/seasons/season-2/season-vault-deck-builder?open=pool", ["Home", "Profile", "Season", "Logout"]],
+    ["/seasons/season-2/season-vault-deck-builder?open=decks", ["Home", "Profile", "Season", "Logout"]]
+  ])("hides the current section's entry on %s", async (path, labels) => {
     mockShellSeason(UPCOMING_SEASON);
     const user = userEvent.setup();
 
