@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { useEffect } from "react";
 import { useLocation, useNavigate, useNavigationType, type NavigationType } from "react-router-dom";
 import { MemoryDataRouter } from "../dataRouter";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
@@ -250,6 +250,35 @@ function twoWeekScheduleEnvelope(): unknown {
           agreed_match_time_at: "2026-06-14T20:00:00Z",
           agreed_match_time_set_by_user_id: "user-2",
           result_summary: null
+        }
+      ]
+    }
+  };
+}
+
+// Week 3 starts on Saturday 2026-06-20.
+function threeWeekScheduleEnvelope(): unknown {
+  const envelope = twoWeekScheduleEnvelope() as {
+    schedule: Record<string, unknown> & { matches: Array<Record<string, unknown>>; rounds: unknown[] };
+  };
+  const weekTwoMatch = envelope.schedule.matches.find((match) => match.round_number === 2);
+  return {
+    schedule: {
+      ...envelope.schedule,
+      rounds: [
+        ...envelope.schedule.rounds,
+        { id: "round-3", round_number: 3, label: "Week 3", round_start_date: "2026-06-20" }
+      ],
+      matches: [
+        ...envelope.schedule.matches,
+        {
+          ...weekTwoMatch,
+          id: "match-3",
+          round_number: 3,
+          round_label: "Week 3",
+          round_start_date: "2026-06-20",
+          agreed_match_time_at: null,
+          agreed_match_time_set_by_user_id: null
         }
       ]
     }
@@ -881,8 +910,41 @@ function poolBreakdownEnvelope(
   };
 }
 
-// The fixtures send no Weekly Add current week, so the Card Pool table starts on Week 1.
+// Tests run in Week 1 unless they pin another date, so the Card Pool table starts on Week 1 (#514).
 const POOL_BREAKDOWN_URL = "/api/v1/seasons/season-1/card-pool/breakdown?week=1";
+
+// The Season page's answers by URL, so focus can reload any of them: today's standings lead with 2-0,
+// the standings through an earlier week with 1-0.
+function seasonPageResponse(url: string, schedule: unknown = twoWeekScheduleEnvelope()): Response {
+  if (url.endsWith("/auth/me")) {
+    return verifiedUserResponse();
+  }
+  if (url.endsWith("/seasons/season-1")) {
+    return jsonResponse(seasonEnvelope("member", "scheduled"));
+  }
+  if (url.includes("/standings?week=")) {
+    return jsonResponse(standingsEnvelope());
+  }
+  if (url.includes("/standings")) {
+    return jsonResponse(weekTwoStandingsEnvelope());
+  }
+  if (url.includes("/schedule")) {
+    return jsonResponse(schedule);
+  }
+  if (url.includes("/playoffs")) {
+    return jsonResponse(playoffBracketEnvelope("published"));
+  }
+  if (url.includes("/card-pool/breakdown")) {
+    return jsonResponse(poolBreakdownEnvelope());
+  }
+  throw new Error(`Unexpected request: ${url}`);
+}
+
+function seasonWeekValues(): string[] {
+  return ["League Table week", "Weekly Matches week", "Card Pool week"].map(
+    (name) => (screen.getByRole("combobox", { name }) as HTMLSelectElement).value
+  );
+}
 
 function inviteEnvelope(status = "pending"): unknown {
   return {
@@ -931,6 +993,15 @@ function expectSeasonInfoValue(container: HTMLElement, label: string, value: str
   expect(item).not.toBeNull();
   expect(within(item as HTMLElement).getByText(value)).toBeTruthy();
 }
+
+// The schedule fixtures start on Saturday 2026-06-06, so the Season page's current week depends on the date
+// (#514): every test runs on Monday of Week 1 (Eastern) unless it pins its own. Only Date is faked, so
+// Testing Library's polling keeps running.
+const WEEK_ONE_NOW = "2026-06-08T16:00:00Z";
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date(WEEK_ONE_NOW), toFake: ["Date"] });
+});
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
@@ -1238,18 +1309,20 @@ describe("season routes", () => {
   });
 
   it("gives each season table its own week dropdown instead of a shared week box", async () => {
+    // Monday of Week 2 (#514). The Weekly Add is still on stored week 2, Week 1 (#451), and the Card Pool
+    // opens on the current week all the same (AID-420).
+    vi.setSystemTime(new Date("2026-06-15T16:00:00Z"));
     const season = seasonEnvelope("member", "scheduled") as { season: Record<string, unknown> };
-    // The Weekly Add is on stored week 3, Week 2 (#451): the Card Pool opens there (AID-391).
-    season.season.weekly_add_current_week = 3;
+    season.season.weekly_add_current_week = 2;
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(season))
-      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(weekTwoStandingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
       .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(weekTwoStandingsEnvelope()));
+      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const cardPoolRequests = () =>
       fetchMock.mock.calls.filter(([url]) => (url as string).includes("/card-pool")).length;
@@ -1272,39 +1345,43 @@ describe("season routes", () => {
     expect(screen.queryByRole("heading", { name: /^Week \d/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Ask the Commissioner" })).toBeNull();
     expect(screen.getAllByRole("combobox")).toHaveLength(3);
-    for (const weekSelect of [leagueTableWeek, matchWeek]) {
-      expect(weekSelect.value).toBe("round-1");
-    }
-    expect(poolWeek.value).toBe("round-2");
     for (const weekSelect of [leagueTableWeek, matchWeek, poolWeek]) {
+      expect(weekSelect.value).toBe("round-2");
       expect(weekSelect.closest(".psl-season-match-header")).toBeTruthy();
     }
+    expect(within(matchRegion).getByLabelText("Week 2 pairings")).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/seasons/season-1/card-pool/breakdown?week=2",
       expect.objectContaining({ credentials: "include" })
     );
+    // The current week shows the current standings, with no request of its own.
+    expect(within(leagueTableRegion).getByText("2-0")).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([url]) => (url as string).includes("/standings?week="))).toBe(false);
     const cardPoolRequestsBefore = cardPoolRequests();
-
-    await userEvent.selectOptions(leagueTableWeek, "round-2");
-
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/v1/seasons/season-1/standings?week=2",
-        expect.objectContaining({ credentials: "include" })
-      );
-    });
-    expect(await within(leagueTableRegion).findByText("2-0")).toBeTruthy();
-    expect(within(leagueTableRegion).getByText("Jun 13 – Jun 19")).toBeTruthy();
-    expect(matchWeek.value).toBe("round-1");
-    expect(poolWeek.value).toBe("round-2");
-    expect(within(matchRegion).getByText("Jun 6 – Jun 12")).toBeTruthy();
-    expect(within(poolRegion).getByText("Jun 13 – Jun 19")).toBeTruthy();
-    expect(cardPoolRequests()).toBe(cardPoolRequestsBefore);
 
     await userEvent.selectOptions(leagueTableWeek, "round-1");
 
+    // An earlier week, Week 1 included, shows the standings through that week, not today's.
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/standings?week=1",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
     expect(await within(leagueTableRegion).findByText("1-0")).toBeTruthy();
     expect(within(leagueTableRegion).queryByText("2-0")).toBeNull();
+    expect(within(leagueTableRegion).getByText("Jun 6 – Jun 12")).toBeTruthy();
+    expect(matchWeek.value).toBe("round-2");
+    expect(poolWeek.value).toBe("round-2");
+    expect(within(matchRegion).getByText("Jun 13 – Jun 19")).toBeTruthy();
+    expect(within(poolRegion).getByText("Jun 13 – Jun 19")).toBeTruthy();
+    expect(cardPoolRequests()).toBe(cardPoolRequestsBefore);
+
+    await userEvent.selectOptions(leagueTableWeek, "round-2");
+
+    expect(await within(leagueTableRegion).findByText("2-0")).toBeTruthy();
+    expect(within(leagueTableRegion).queryByText("1-0")).toBeNull();
+    expect(fetchMock.mock.calls.filter(([url]) => (url as string).includes("/standings?week="))).toHaveLength(1);
   });
 
   it("shows the Weekly Matches week without moving the other season tables", async () => {
@@ -1413,18 +1490,18 @@ describe("season routes", () => {
   });
 
   it("reloads the Card Pool table when the Season page regains focus", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
-      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope({ "user-1": 17, "user-2": 4 })));
+    let poolLoads = 0;
+    const fetchMock = vi.fn((url: string) =>
+      Promise.resolve().then(() => {
+        if (url.includes("/card-pool/breakdown")) {
+          poolLoads += 1;
+          return jsonResponse(poolBreakdownEnvelope({ "user-1": poolLoads === 1 ? 3 : 17, "user-2": 4 }));
+        }
+        return seasonPageResponse(url, scheduleEnvelope());
+      })
+    );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const poolRequests = () =>
-      fetchMock.mock.calls.map(([url]) => url as string).filter((url) => url.includes("/card-pool"));
+    const poolRequests = () => fetchMock.mock.calls.map(([url]) => url).filter((url) => url.includes("/card-pool"));
 
     renderAt("/seasons/season-1");
 
@@ -1442,34 +1519,53 @@ describe("season routes", () => {
     expect(poolRequests()).toEqual([POOL_BREAKDOWN_URL, POOL_BREAKDOWN_URL]);
   });
 
-  it("opens the Card Pool on the schedule's last week once the Weekly Add is past it", async () => {
-    const season = seasonEnvelope("member", "scheduled") as { season: Record<string, unknown> };
-    // Stored week 9 is Week 8; the schedule has two weeks.
-    season.season.weekly_add_current_week = 9;
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse(season))
-      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope()));
+  it("moves the tables without a picked week to a week that started while the page was in the background", async () => {
+    // Monday of Week 2 of three.
+    vi.setSystemTime(new Date("2026-06-15T16:00:00Z"));
+    let standingsLoads = 0;
+    const fetchMock = vi.fn((url: string) =>
+      Promise.resolve().then(() => {
+        if (url.endsWith("/standings")) {
+          standingsLoads += 1;
+          // A Week 2 result is confirmed while the page is in the background.
+          return jsonResponse(standingsLoads === 1 ? standingsEnvelope() : weekTwoStandingsEnvelope());
+        }
+        return seasonPageResponse(url, threeWeekScheduleEnvelope());
+      })
+    );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const requests = (part: string) => fetchMock.mock.calls.map(([url]) => url).filter((url) => url.includes(part));
 
     renderAt("/seasons/season-1");
 
-    const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
-    const poolWeek = within(poolRegion).getByRole("combobox", { name: "Card Pool week" }) as HTMLSelectElement;
-    expect(poolWeek.value).toBe("round-2");
-    expect(
-      (screen.getByRole("combobox", { name: "League Table week" }) as HTMLSelectElement).value
-    ).toBe("round-1");
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/v1/seasons/season-1/card-pool/breakdown?week=2",
-        expect.objectContaining({ credentials: "include" })
-      );
+    const leagueTableRegion = (await screen.findByRole("heading", { name: "League Table" })).closest(
+      "section"
+    ) as HTMLElement;
+    await screen.findByRole("region", { name: "Card Pool" });
+    expect(seasonWeekValues()).toEqual(["round-2", "round-2", "round-2"]);
+    expect(within(leagueTableRegion).getByText("1-0")).toBeTruthy();
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Weekly Matches week" }), "round-1");
+
+    // Week 3 starts, then the player comes back to the page.
+    vi.setSystemTime(new Date("2026-06-20T16:00:00Z"));
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
     });
+
+    await waitFor(() => {
+      expect(seasonWeekValues()).toEqual(["round-3", "round-1", "round-3"]);
+    });
+    // The current standings and the schedule reload, so the result confirmed since shows up.
+    expect(await within(leagueTableRegion).findByText("2-0")).toBeTruthy();
+    expect(requests("/schedule")).toHaveLength(2);
+    expect(requests("/standings")).toEqual(["/api/v1/seasons/season-1/standings", "/api/v1/seasons/season-1/standings"]);
+    await waitFor(() => {
+      expect(requests("/card-pool")).toEqual([
+        "/api/v1/seasons/season-1/card-pool/breakdown?week=2",
+        "/api/v1/seasons/season-1/card-pool/breakdown?week=3"
+      ]);
+    });
+    expect(within(screen.getByRole("region", { name: "Weekly Matches" })).getByLabelText("Week 1 pairings")).toBeTruthy();
   });
 
   it("shows a Weekly Add saved elsewhere when the player comes back to the Season page", async () => {
@@ -1571,15 +1667,19 @@ describe("season routes", () => {
   });
 
   it("keeps a week's Card Pool numbers, with the warning, when its refresh cannot load", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
-      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope({ "user-1": 3, "user-2": 4 }, 7)))
-      .mockRejectedValueOnce(new Error("pool unavailable"));
+    let poolLoads = 0;
+    const fetchMock = vi.fn((url: string) =>
+      Promise.resolve().then(() => {
+        if (url.includes("/card-pool/breakdown")) {
+          poolLoads += 1;
+          if (poolLoads > 1) {
+            throw new Error("pool unavailable");
+          }
+          return jsonResponse(poolBreakdownEnvelope({ "user-1": 3, "user-2": 4 }, 7));
+        }
+        return seasonPageResponse(url);
+      })
+    );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1");
@@ -1623,21 +1723,25 @@ describe("season routes", () => {
 
   it("keeps the picked week's Card Pool numbers when the last week's refresh lands late", async () => {
     let resolveWeekOneRefresh: (response: Response) => void = () => undefined;
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
-      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope({ "user-1": 3, "user-2": 4 }, 7)))
-      .mockImplementationOnce(
-        () =>
-          new Promise<Response>((resolve) => {
-            resolveWeekOneRefresh = resolve;
-          })
-      )
-      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope({ "user-1": 11, "user-2": 12 }, 9)));
+    let poolLoads = 0;
+    const fetchMock = vi.fn((url: string) => {
+      if (!url.includes("/card-pool/breakdown")) {
+        return Promise.resolve().then(() => seasonPageResponse(url));
+      }
+      poolLoads += 1;
+      if (poolLoads === 2) {
+        return new Promise<Response>((resolve) => {
+          resolveWeekOneRefresh = resolve;
+        });
+      }
+      return Promise.resolve(
+        jsonResponse(
+          poolLoads === 1
+            ? poolBreakdownEnvelope({ "user-1": 3, "user-2": 4 }, 7)
+            : poolBreakdownEnvelope({ "user-1": 11, "user-2": 12 }, 9)
+        )
+      );
+    });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons/season-1");
@@ -1647,6 +1751,7 @@ describe("season routes", () => {
     act(() => {
       window.dispatchEvent(new Event("focus"));
     });
+    await waitFor(() => expect(poolLoads).toBe(2));
     await userEvent.selectOptions(within(poolRegion).getByRole("combobox", { name: "Card Pool week" }), "round-2");
     await waitFor(() => {
       expect(within(planeswalkerRow()).getByText("9 / 16")).toBeTruthy();
@@ -1664,23 +1769,25 @@ describe("season routes", () => {
   });
 
   it.each(["resolves", "rejects"] as const)(
-    "keeps current standings when the obsolete week-2 standings request %s after Week 1 is chosen again",
+    "keeps current standings when the obsolete week-1 standings request %s after Week 2 is chosen again",
     async (outcome) => {
-      let settleWeekTwo: () => void = () => undefined;
+      // Monday of Week 2: Week 2 shows the current standings.
+      vi.setSystemTime(new Date("2026-06-15T16:00:00Z"));
+      let settleWeekOne: () => void = () => undefined;
       const fetchMock = vi
         .fn()
         .mockResolvedValueOnce(verifiedUserResponse())
         .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
-        .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
+        .mockResolvedValueOnce(jsonResponse(weekTwoStandingsEnvelope()))
         .mockResolvedValueOnce(jsonResponse(twoWeekScheduleEnvelope()))
         .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
         .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope()))
         .mockImplementationOnce(
           () =>
             new Promise<Response>((resolve, reject) => {
-              settleWeekTwo = () =>
+              settleWeekOne = () =>
                 outcome === "resolves"
-                  ? resolve(jsonResponse(weekTwoStandingsEnvelope()))
+                  ? resolve(jsonResponse(standingsEnvelope()))
                   : reject(new Error("standings unavailable"));
             })
         );
@@ -1693,21 +1800,21 @@ describe("season routes", () => {
       ) as HTMLElement;
       const leagueTableWeek = within(leagueTableRegion).getByRole("combobox", { name: "League Table week" });
 
-      await userEvent.selectOptions(leagueTableWeek, "round-2");
+      await userEvent.selectOptions(leagueTableWeek, "round-1");
       await waitFor(() => {
         expect(fetchMock).toHaveBeenCalledWith(
-          "/api/v1/seasons/season-1/standings?week=2",
+          "/api/v1/seasons/season-1/standings?week=1",
           expect.objectContaining({ credentials: "include" })
         );
       });
-      await userEvent.selectOptions(leagueTableWeek, "round-1");
+      await userEvent.selectOptions(leagueTableWeek, "round-2");
       await act(async () => {
-        settleWeekTwo();
+        settleWeekOne();
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
 
-      expect(within(leagueTableRegion).getByText("1-0")).toBeTruthy();
-      expect(within(leagueTableRegion).queryByText("2-0")).toBeNull();
+      expect(within(leagueTableRegion).getByText("2-0")).toBeTruthy();
+      expect(within(leagueTableRegion).queryByText("1-0")).toBeNull();
       expect(within(leagueTableRegion).queryByText("We could not load standings for this week.")).toBeNull();
     }
   );
@@ -1770,7 +1877,9 @@ describe("season routes", () => {
     }
   );
 
-  it("starts the next season's League Table and Weekly Matches on Week 1 and its Card Pool on its current week after a season switch", async () => {
+  it("starts the next season's tables on its current week after a season switch", async () => {
+    // Monday of Week 2 (#514).
+    vi.setSystemTime(new Date("2026-06-15T16:00:00Z"));
     let goTo: (path: string) => void = () => undefined;
     function NavigationHandle() {
       const navigate = useNavigate();
@@ -1778,8 +1887,6 @@ describe("season routes", () => {
       return null;
     }
     const seasonTwo = seasonEnvelope("member", "scheduled") as { season: Record<string, unknown> };
-    // Season 2's Weekly Add is on stored week 3, Week 2 (#451).
-    seasonTwo.season.weekly_add_current_week = 3;
     // Season 2 shares the `round-N` week ids but has different week-2 players.
     const seasonTwoSchedule = twoWeekScheduleEnvelope() as {
       schedule: { matches: Array<Record<string, unknown>> };
@@ -1796,10 +1903,10 @@ describe("season routes", () => {
         return poolBreakdownEnvelope({ "user-1": quantity, "user-2": quantity, "user-3": quantity, "user-4": quantity });
       }
       if (url.includes("/standings?week=")) {
-        return weekTwoStandingsEnvelope();
+        return standingsEnvelope();
       }
       if (url.includes("/standings")) {
-        return standingsEnvelope();
+        return weekTwoStandingsEnvelope();
       }
       if (url.includes("/schedule")) {
         return isSeasonTwo ? seasonTwoSchedule : twoWeekScheduleEnvelope();
@@ -1832,19 +1939,20 @@ describe("season routes", () => {
       </MemoryDataRouter>
     );
     await screen.findByRole("region", { name: "Card Pool" });
-    // Season 1's Card Pool opens on its current week, Week 1; the other two tables move to Week 2.
-    for (const weekSelect of weekSelects().slice(0, 2)) {
-      await userEvent.selectOptions(weekSelect, "round-2");
+    // Season 1's tables open on Week 2; the player moves each to Week 1.
+    expect(weekSelects().map((weekSelect) => weekSelect.value)).toEqual(["round-2", "round-2", "round-2"]);
+    for (const weekSelect of weekSelects()) {
+      await userEvent.selectOptions(weekSelect, "round-1");
     }
     await waitFor(() => {
-      expect(within(screen.getByRole("table", { name: "Current standings" })).getByText("2-0")).toBeTruthy();
+      expect(within(screen.getByRole("table", { name: "Current standings" })).getByText("1-0")).toBeTruthy();
     });
-    expect(weekSelects().map((weekSelect) => weekSelect.value)).toEqual(["round-2", "round-2", "round-1"]);
+    expect(weekSelects().map((weekSelect) => weekSelect.value)).toEqual(["round-1", "round-1", "round-1"]);
 
     act(() => goTo("/seasons/season-2"));
 
     await waitFor(() => {
-      expect(weekSelects().map((weekSelect) => weekSelect.value)).toEqual(["round-1", "round-1", "round-2"]);
+      expect(weekSelects().map((weekSelect) => weekSelect.value)).toEqual(["round-2", "round-2", "round-2"]);
     });
     expect(
       fetchMock.mock.calls.map(([url]) => url as string).filter((url) => url.includes("/seasons/season-2/card-pool"))
@@ -1852,10 +1960,10 @@ describe("season routes", () => {
     const leagueTableRegion = screen.getByRole("heading", { name: "League Table" }).closest("section") as HTMLElement;
     const matchRegion = screen.getByRole("region", { name: "Weekly Matches" });
     const poolRegion = screen.getByRole("region", { name: "Card Pool" });
-    expect(within(leagueTableRegion).getByText("1-0")).toBeTruthy();
-    expect(within(leagueTableRegion).queryByText("2-0")).toBeNull();
-    expect(within(matchRegion).getByLabelText("Week 1 pairings")).toBeTruthy();
-    expect(within(matchRegion).queryByText("Draft Fan")).toBeNull();
+    expect(within(leagueTableRegion).getByText("2-0")).toBeTruthy();
+    expect(within(leagueTableRegion).queryByText("1-0")).toBeNull();
+    const weekTwoBoard = within(matchRegion).getByLabelText("Week 2 pairings");
+    expect(within(weekTwoBoard).getAllByText("Draft Fan").length).toBeGreaterThan(0);
     expect(
       within(within(poolRegion).getByRole("row", { name: /Planeswalker/ })).getAllByText("7").length
     ).toBeGreaterThan(0);
@@ -1863,6 +1971,154 @@ describe("season routes", () => {
     expect(
       fetchMock.mock.calls.some(([url]) => (url as string).includes("/seasons/season-2/standings?week="))
     ).toBe(false);
+  });
+
+  it("works the next season's current week out from today's date, not the date the page opened on", async () => {
+    // Friday night of Week 1, an hour before New York midnight.
+    vi.setSystemTime(new Date("2026-06-13T03:00:00Z"));
+    let goTo: (path: string) => void = () => undefined;
+    function NavigationHandle() {
+      const navigate = useNavigate();
+      goTo = (path) => void navigate(path);
+      return null;
+    }
+    const seasonTwo = seasonEnvelope("member", "scheduled") as { season: Record<string, unknown> };
+    const fetchMock = vi.fn((url: string) =>
+      Promise.resolve().then(() =>
+        url.endsWith("/seasons/season-2")
+          ? jsonResponse({ season: { ...seasonTwo.season, id: "season-2" } })
+          : seasonPageResponse(url)
+      )
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    render(
+      <MemoryDataRouter initialEntries={["/seasons/season-1"]}>
+        <NavigationHandle />
+        <AppRoutes />
+      </MemoryDataRouter>
+    );
+    await screen.findByRole("region", { name: "Card Pool" });
+    expect(seasonWeekValues()).toEqual(["round-1", "round-1", "round-1"]);
+
+    // Week 2 starts while the page stays open, and the player goes straight to another season: no focus.
+    vi.setSystemTime(new Date("2026-06-13T05:00:00Z"));
+    act(() => goTo("/seasons/season-2"));
+
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([url]) => url.includes("/seasons/season-2/card-pool"))).toBe(true);
+    });
+    await waitFor(() => {
+      expect(seasonWeekValues()).toEqual(["round-2", "round-2", "round-2"]);
+    });
+    const seasonTwoRequests = (part: string) =>
+      fetchMock.mock.calls.map(([url]) => url).filter((url) => url.includes(`/seasons/season-2/${part}`));
+    expect(seasonTwoRequests("card-pool")).toEqual(["/api/v1/seasons/season-2/card-pool/breakdown?week=2"]);
+    expect(seasonTwoRequests("standings?week=")).toEqual([]);
+  });
+
+  it("keeps a newer focus refresh's standings and schedule when an older one answers last", async () => {
+    const older = { schedule: twoWeekScheduleEnvelope(), standings: standingsEnvelope() };
+    const newer = { schedule: threeWeekScheduleEnvelope(), standings: weekTwoStandingsEnvelope() };
+    const loads = { schedule: 0, standings: 0 };
+    const releaseOlderRefresh: Array<() => void> = [];
+    const fetchMock = vi.fn((url: string) => {
+      const part = url.endsWith("/standings") ? "standings" : url.includes("/schedule") ? "schedule" : null;
+      if (part === null) {
+        return Promise.resolve().then(() => seasonPageResponse(url));
+      }
+      loads[part] += 1;
+      // Load 1 opens the page, load 2 is the older refresh and load 3 the newer one.
+      const body = loads[part] === 3 ? newer[part] : older[part];
+      if (loads[part] !== 2) {
+        return Promise.resolve(jsonResponse(body));
+      }
+      return new Promise<Response>((resolve) => {
+        releaseOlderRefresh.push(() => resolve(jsonResponse(body)));
+      });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const leagueTableWeeks = () =>
+      within(screen.getByRole("combobox", { name: "League Table week" })).getAllByRole("option");
+
+    renderAt("/seasons/season-1");
+
+    const leagueTableRegion = (await screen.findByRole("heading", { name: "League Table" })).closest(
+      "section"
+    ) as HTMLElement;
+    await screen.findByRole("region", { name: "Card Pool" });
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(releaseOlderRefresh).toHaveLength(2));
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(await within(leagueTableRegion).findByText("2-0")).toBeTruthy();
+    expect(leagueTableWeeks()).toHaveLength(3);
+
+    await act(async () => {
+      for (const release of releaseOlderRefresh) {
+        release();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(within(leagueTableRegion).getByText("2-0")).toBeTruthy();
+    expect(within(leagueTableRegion).queryByText("1-0")).toBeNull();
+    expect(leagueTableWeeks()).toHaveLength(3);
+  });
+
+  // The current week is the latest week whose start date is on or before today in New York, else Week 1
+  // (#514): the profile's and the commissioner dashboard's rule. Week 2 starts on Saturday 2026-06-13.
+  it.each([
+    { now: "2026-06-05T16:00:00Z", offsetSeconds: 0, week: 1, when: "before Week 1 starts" },
+    { now: "2026-06-13T03:59:00Z", offsetSeconds: 0, week: 1, when: "on the last day of Week 1" },
+    { now: "2026-06-13T04:00:00Z", offsetSeconds: 0, week: 2, when: "from New York midnight on Week 2's start date" },
+    { now: "2026-12-07T16:00:00Z", offsetSeconds: 0, week: 2, when: "after the last week" },
+    // The sandbox clock runs an hour ahead, so New York midnight has already passed.
+    { now: "2026-06-13T03:00:00Z", offsetSeconds: 3600, week: 2, when: "on the sandbox clock's date" }
+  ])("opens every season table on Week $week $when", async ({ now, offsetSeconds, week }) => {
+    vi.setSystemTime(new Date(now));
+    window.localStorage.setItem(SANDBOX_OFFSET_STORAGE_KEY, String(offsetSeconds));
+    const fetchMock = vi.fn((url: string) => Promise.resolve().then(() => seasonPageResponse(url)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    await screen.findByRole("region", { name: "Card Pool" });
+    expect(seasonWeekValues()).toEqual([`round-${week}`, `round-${week}`, `round-${week}`]);
+    expect(fetchMock.mock.calls.map(([url]) => url).filter((url) => url.includes("/card-pool"))).toEqual([
+      `/api/v1/seasons/season-1/card-pool/breakdown?week=${week}`
+    ]);
+    expect(fetchMock.mock.calls.some(([url]) => url.includes("/standings?week="))).toBe(false);
+  });
+
+  it("never counts a week without a start date as started", async () => {
+    vi.setSystemTime(new Date("2026-12-07T16:00:00Z"));
+    const envelope = twoWeekScheduleEnvelope() as {
+      schedule: Record<string, unknown> & {
+        matches: Array<Record<string, unknown>>;
+        rounds: Array<Record<string, unknown>>;
+      };
+    };
+    const undated = (item: Record<string, unknown>) =>
+      item.round_number === 2 ? { ...item, round_start_date: null } : item;
+    const schedule = {
+      schedule: {
+        ...envelope.schedule,
+        rounds: envelope.schedule.rounds.map(undated),
+        matches: envelope.schedule.matches.map(undated)
+      }
+    };
+    globalThis.fetch = vi.fn((url: string) =>
+      Promise.resolve().then(() => seasonPageResponse(url, schedule))
+    ) as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    await screen.findByRole("region", { name: "Card Pool" });
+    expect(seasonWeekValues()).toEqual(["round-1", "round-1", "round-1"]);
   });
 
   it("keeps Table 1 when the backend does not select a main table", async () => {

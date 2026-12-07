@@ -18,6 +18,7 @@ import {
 import { loadCardPoolBreakdown } from "../../api/vault";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { todayDateString } from "../../app/sandboxClock";
 import { openViewerWindow, useAnnouncements, ViewerWindowFrame, WindowBlockedNote } from "../../app/viewerWindows";
 import {
   addDays,
@@ -118,6 +119,8 @@ export function SeasonPage() {
   const [isPoolLoading, setIsPoolLoading] = useState(false);
   // Bumped when the page regains focus, so the pools reload.
   const [poolRefreshKey, setPoolRefreshKey] = useState(0);
+  // The league date the current week is worked out for, read again with each season load and on focus.
+  const [today, setToday] = useState(todayDateString);
   // The season whose first pool load settled; a stale load can only name the season left behind.
   const [firstPoolSeasonId, setFirstPoolSeasonId] = useState<string | null>(null);
   const [leagueTableStandings, setLeagueTableStandings] = useState<StandingRow[]>([]);
@@ -166,6 +169,8 @@ export function SeasonPage() {
         ]);
         if (isMounted) {
           setLeagueTableStandings(standings);
+          // The page can stay open past midnight: each season's weeks are read against today's date.
+          setToday(todayDateString());
           setData({
             bracket,
             schedule,
@@ -194,18 +199,20 @@ export function SeasonPage() {
     () => (isUpcomingPage ? buildScheduleWeeks(data?.schedule ?? null) : []),
     [data?.schedule, isUpcomingPage]
   );
-  const weekById = (weekId: string) =>
-    matchWeeks.find((week) => week.id === weekId) ?? matchWeeks[0] ?? null;
+  // The latest week started by today's league date, else the first: the profile's and the commissioner
+  // dashboard's current week (#514). A week without a start date has not started.
+  const currentWeek = useMemo(
+    () =>
+      matchWeeks.filter((week) => week.roundStartDate !== null && week.roundStartDate <= today).at(-1) ??
+      matchWeeks[0] ??
+      null,
+    [matchWeeks, today]
+  );
+  // Each table stays on the week the player picked, else follows the current week (#247).
+  const weekById = (weekId: string) => matchWeeks.find((week) => week.id === weekId) ?? currentWeek;
   const leagueTableWeek = weekById(leagueTableWeekId);
   const matchWeek = weekById(matchWeekId);
-  // The Card Pool opens on the Weekly Add's current week, stored week W being Week W - 1 (#451),
-  // within the schedule's weeks (AID-391).
-  const currentRound = (data?.season.weeklyAddCurrentWeek ?? 1) - 1;
-  const poolWeek =
-    matchWeeks.find((week) => week.id === poolWeekId) ??
-    matchWeeks.filter((week) => week.roundNumber <= currentRound).at(-1) ??
-    matchWeeks[0] ??
-    null;
+  const poolWeek = weekById(poolWeekId);
   const currentUserId = session.status === "authenticated" ? session.user.id : null;
   // Another player's name opens their card pool (#298); the signed-in player's own name stays plain text.
   const renderPlayerName = (userId: string, name: string): ReactNode =>
@@ -247,9 +254,10 @@ export function SeasonPage() {
       !data ||
       isUpcomingPage ||
       !leagueTableWeek ||
-      leagueTableWeek.id === matchWeeks[0]?.id
+      !currentWeek ||
+      leagueTableWeek.roundNumber >= currentWeek.roundNumber
     ) {
-      // The first week shows current standings, also after another week was chosen.
+      // The current week and later ones show current standings; earlier ones the standings through them.
       setLeagueTableStandings(data?.standings ?? []);
       setLeagueTableError(null);
       return;
@@ -274,7 +282,7 @@ export function SeasonPage() {
     return () => {
       isMounted = false;
     };
-  }, [data, isUpcomingPage, leagueTableWeek, matchWeeks]);
+  }, [currentWeek, data, isUpcomingPage, leagueTableWeek]);
 
   useEffect(() => {
     const title = data?.season.name ?? routeSeasonName;
@@ -338,12 +346,34 @@ export function SeasonPage() {
       return;
     }
 
-    // Like the schedule's refresh: a Weekly Add saved in another tab shows on return.
-    const refreshPools = () => setPoolRefreshKey((key) => key + 1);
-    window.addEventListener("focus", refreshPools);
+    let isMounted = true;
+    let latestRefresh = 0;
+    // Like the schedule's refresh: a Weekly Add saved in another tab, a result confirmed since and a week
+    // started since all show on return (#514). The pools reload after the standings, so only once.
+    const refresh = async () => {
+      const thisRefresh = ++latestRefresh;
+      // Keep the last loaded standings and schedule when they cannot load; the next focus tries again.
+      const reloaded = await Promise.all([
+        loadSeasonStandings(poolSeasonId),
+        loadOptionalSchedule(poolSeasonId)
+      ]).catch(() => null);
+      // Only the latest refresh lands, so an older one that answers last cannot undo a newer one.
+      if (!isMounted || thisRefresh !== latestRefresh) {
+        return;
+      }
+      if (reloaded) {
+        const [standings, schedule] = reloaded;
+        setData((current) => (current?.season.id === poolSeasonId ? { ...current, schedule, standings } : current));
+      }
+      setToday(todayDateString());
+      setPoolRefreshKey((key) => key + 1);
+    };
+    const refreshOnFocus = () => void refresh();
+    window.addEventListener("focus", refreshOnFocus);
 
     return () => {
-      window.removeEventListener("focus", refreshPools);
+      isMounted = false;
+      window.removeEventListener("focus", refreshOnFocus);
     };
   }, [isUpcomingPage, poolSeasonId]);
 
