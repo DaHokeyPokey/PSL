@@ -125,7 +125,9 @@ async function activeSeasonHref(page: Page): Promise<string> {
 }
 
 test.describe("season journeys", () => {
-  test("member opens season detail from the authenticated home route", async ({ page }) => {
+  test("member opens the season from the authenticated home route, and an old details link lands there too", async ({
+    page
+  }) => {
     await loginAs(page, users.member);
     await expectGridLayout(page, ".psl-home-hero");
     await expectFlexLayout(page, ".psl-home-card-row");
@@ -137,11 +139,11 @@ test.describe("season journeys", () => {
     const seasonHref = await seasonLink.getAttribute("href");
     expect(seasonHref).toMatch(/^\/seasons\/[0-9a-f-]+$/i);
 
+    // The retired /details page redirects to the season page (#521).
     await page.goto(`${seasonHref}/details`);
-    await expect(page.locator("main").getByRole("heading", { name: activeSeasonName })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Current season overview" })).toBeVisible();
-    await expectGridLayout(page, ".psl-season-overview");
-    await expect(page.getByRole("heading", { name: "Schedule" })).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`${seasonHref}$`));
+    await expect(page.getByRole("region", { name: "Weekly Matches" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Current season overview" })).toHaveCount(0);
   });
 
   test("Commissioner saves and deletes a draft from the portal", async ({ page }) => {

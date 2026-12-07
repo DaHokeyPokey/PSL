@@ -9,8 +9,8 @@ describe("season phase label", () => {
   });
 });
 
-// The create form, the upcoming season editor and /details start from and fall back to one set of
-// defaults (#461).
+// The create form, the upcoming season editor and the portal's Manage Season section start from and
+// fall back to one set of defaults (#461, #521).
 describe("season settings defaults", () => {
   it("starts a season with the league's default settings", () => {
     expect(SEASON_SETTING_DEFAULTS).toEqual({

@@ -25,7 +25,6 @@ import {
   formatDateRange,
   formatLocalDate,
   formatMatchTime,
-  formatOptionalDate,
   formatShortDate
 } from "../../app/formatTime";
 import { playerName, slotPlayerName } from "../../app/playerName";
@@ -712,16 +711,66 @@ function SeasonInfoGrid({ season }: { season: SeasonDetail }) {
     }
   ];
 
+  return <SeasonInfoList rows={rows} />;
+}
+
+interface SeasonInfoRow {
+  label: string;
+  value: string;
+  // A second line under the value.
+  detail?: string;
+}
+
+function SeasonInfoList({ className = "psl-season-info-grid", rows }: { className?: string; rows: SeasonInfoRow[] }) {
   return (
-    <dl className="psl-season-info-grid">
+    <dl className={className}>
       {rows.map((row) => (
         <div className="psl-season-info-item" key={row.label}>
           <dt>{row.label}</dt>
           <dd>{row.value}</dd>
+          {row.detail ? <dd>{row.detail}</dd> : null}
         </div>
       ))}
     </dl>
   );
+}
+
+function setLabel(set: { code: string; name: string }): string {
+  return `${set.name} (${set.code.toUpperCase()})`;
+}
+
+// Every league fact the retired /details page showed (#521), above the written rules.
+function leagueInformation(season: SeasonDetail): SeasonInfoRow[] {
+  const fallbackSet = season.includedBasicLandFallbackSet;
+  return [
+    { label: "Status", value: formatLifecyclePhase(season.status) },
+    {
+      label: "Selected set",
+      value: season.selectedSet ? setLabel(season.selectedSet) : "Not selected",
+      detail: fallbackSet ? `Basic lands from ${setLabel(fallbackSet)}` : undefined
+    },
+    ...(season.secondarySelectedSet ? [{ label: "Additional set", value: setLabel(season.secondarySelectedSet) }] : []),
+    {
+      label: "Regular season",
+      value: formatDateRange(season.seasonStartDate, season.seasonEndDate),
+      detail: `Weeks begin ${formatLifecyclePhase(season.weekStartDay)}.`
+    },
+    {
+      label: "Playoffs",
+      value: formatDateRange(season.playoffStartDate, season.playoffEndDate),
+      detail: playoffFormatSummary(playoffPlayerCount(season))
+    },
+    { label: "Deck minimum", value: `${season.deckMinimumSize} cards` },
+    {
+      label: "Copy limit",
+      value: season.maxCopiesPerCard === null ? "No copy limit" : `${season.maxCopiesPerCard} per card`
+    },
+    { label: "Initial packs", value: String(season.initialPackCount) },
+    { label: "Season packs", value: String(season.seasonPackCount) },
+    { label: "Additional season packs", value: String(season.secondarySeasonPackCount) },
+    { label: "Rules timezone", value: season.businessTimezone, detail: "Participation is invite only." },
+    { label: "Participants", value: `${season.activeParticipantCount} of ${season.participantLimit}` }
+  ];
 }
 
 function SeasonWeekPicker({
@@ -1104,41 +1153,28 @@ export function SeasonRulesWindow() {
 }
 
 function SeasonRulesContent({ season }: { season: SeasonDetail }) {
-  const fallbackSet = season.includedBasicLandFallbackSet;
-  const rules = [
-    `Selected set: ${season.selectedSet?.name ?? "Not selected"}`,
-    `Deck minimum: ${season.deckMinimumSize} cards`,
-    `Max copies: ${season.maxCopiesPerCard ?? "No maximum"}`,
-    `Playoffs: ${playoffFormatSummary(playoffPlayerCount(season))}`,
-    `Playoff window: ${formatOptionalDate(season.playoffStartDate)} to ${formatOptionalDate(
-      season.playoffEndDate
-    )}`,
-    ...(fallbackSet ? [`Basic lands from ${fallbackSet.name} (${fallbackSet.code.toUpperCase()})`] : [])
-  ];
-
   return (
-    <div className="content">
-      {hasSavedRules(season.rulesText) ? (
-        <>
-          <SeasonRulesMarkdown text={season.rulesText} />
-          {season.rulesUpdatedAt ? (
-            <p>
-              {`Last updated ${formatLocalDate(season.rulesUpdatedAt)} by ${
-                season.rulesUpdatedByName ?? "a commissioner"
-              }`}
-            </p>
-          ) : null}
-        </>
-      ) : (
-        <SeasonFourRules />
-      )}
-      <p>Configured season settings:</p>
-      <ul>
-        {rules.map((rule) => (
-          <li key={rule}>{rule}</li>
-        ))}
-      </ul>
-    </div>
+    <>
+      <section aria-label="League information">
+        <SeasonInfoList className="psl-season-info-grid mb-4" rows={leagueInformation(season)} />
+      </section>
+      <div className="content">
+        {hasSavedRules(season.rulesText) ? (
+          <>
+            <SeasonRulesMarkdown text={season.rulesText} />
+            {season.rulesUpdatedAt ? (
+              <p>
+                {`Last updated ${formatLocalDate(season.rulesUpdatedAt)} by ${
+                  season.rulesUpdatedByName ?? "a commissioner"
+                }`}
+              </p>
+            ) : null}
+          </>
+        ) : (
+          <SeasonFourRules />
+        )}
+      </div>
+    </>
   );
 }
 

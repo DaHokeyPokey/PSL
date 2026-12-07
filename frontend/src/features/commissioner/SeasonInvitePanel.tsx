@@ -1,13 +1,15 @@
 import { ChevronDown, ChevronRight, Search, Send } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import {
   SeasonDetail,
+  SeasonInvite,
   SeasonInviteCandidate,
   cancelSeasonInvite,
   searchSeasonInviteCandidates,
   sendSeasonInvite
 } from "../../api/seasons";
+import { formatLogTime } from "../../app/formatTime";
 import { useConfirmAction } from "../../components/useConfirmAction";
 import { safeSeasonError } from "../seasons/seasonErrors";
 
@@ -32,7 +34,15 @@ export function useSeasonInvites(
   const [invitingUserIds, setInvitingUserIds] = useState<Set<string>>(() => new Set());
   const [cancelingInviteIds, setCancelingInviteIds] = useState<Set<string>>(() => new Set());
   const [isSendingSelectedInvites, setIsSendingSelectedInvites] = useState(false);
+  // When each pending invite expires, by invite id: from the season roster or the send response (#521).
+  const [inviteExpiries, setInviteExpiries] = useState<Record<string, string>>({});
   const { confirmAction, confirmElements } = useConfirmAction();
+  const rememberInviteExpiries = useCallback((invites: SeasonInvite[]) => {
+    setInviteExpiries((current) => ({
+      ...current,
+      ...Object.fromEntries(invites.map((invite) => [invite.id, invite.expiresAt]))
+    }));
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -145,6 +155,7 @@ export function useSeasonInvites(
     setInvitingUserIds((current) => new Set(current).add(candidate.userId));
     try {
       const invite = await sendSeasonInvite(seasonId, candidate.userId);
+      rememberInviteExpiries([invite]);
       markCandidatePending(candidate.userId, invite.id);
     } catch (caught) {
       throw new Error(safeSeasonError(caught, `Invite could not be sent to ${candidate.username}.`));
@@ -187,6 +198,7 @@ export function useSeasonInvites(
       try {
         const invite = await sendSeasonInvite(seasonId, candidate.userId);
         sentCount += 1;
+        rememberInviteExpiries([invite]);
         markCandidatePending(candidate.userId, invite.id);
       } catch (caught) {
         void caught;
@@ -273,9 +285,11 @@ export function useSeasonInvites(
     handleSearchMembers,
     hasLoadedCandidates,
     inviteCandidate,
+    inviteExpiries,
     invitingUserIds,
     isSearchingMembers,
     isSendingSelectedInvites,
+    rememberInviteExpiries,
     reset,
     searchQuery,
     selectedCandidateIds,
@@ -296,6 +310,7 @@ export function SeasonInvitePanel({ invites, seasonId }: { invites: SeasonInvite
     handleSearchMembers,
     hasLoadedCandidates,
     inviteCandidate,
+    inviteExpiries,
     invitingUserIds,
     isSearchingMembers,
     isSendingSelectedInvites,
@@ -386,6 +401,7 @@ export function SeasonInvitePanel({ invites, seasonId }: { invites: SeasonInvite
                 </label>
                 <InviteCandidateAction
                   candidate={candidate}
+                  expiresAt={candidate.inviteId ? inviteExpiries[candidate.inviteId] : undefined}
                   isCanceling={candidate.inviteId ? cancelingInviteIds.has(candidate.inviteId) : false}
                   isInviting={invitingUserIds.has(candidate.userId)}
                   onCancel={() => cancelCandidateInvite(candidate)}
@@ -402,12 +418,14 @@ export function SeasonInvitePanel({ invites, seasonId }: { invites: SeasonInvite
 
 function InviteCandidateAction({
   candidate,
+  expiresAt,
   isCanceling,
   isInviting,
   onCancel,
   onInvite
 }: {
   candidate: SeasonInviteCandidate;
+  expiresAt?: string;
   isCanceling: boolean;
   isInviting: boolean;
   onCancel: () => void;
@@ -415,20 +433,23 @@ function InviteCandidateAction({
 }) {
   if (candidate.inviteStatus === "pending") {
     return (
-      <button
-        aria-label={`Cancel invite ${candidate.username}`}
-        className="button psl-vault-action-button psl-upcoming-invite-button psl-upcoming-cancel-invite-button"
-        disabled={isCanceling || !candidate.inviteId}
-        onClick={onCancel}
-        type="button"
-      >
-        <span className="psl-upcoming-invite-default-label">
-          {isCanceling ? "Canceling" : "Invite sent"}
-        </span>
-        <span className="psl-upcoming-invite-hover-label">
-          {isCanceling ? "Canceling" : "Cancel invite"}
-        </span>
-      </button>
+      <div className="psl-upcoming-invite-action-group">
+        {expiresAt ? <span className="psl-upcoming-invite-status">Expires {formatLogTime(expiresAt)}</span> : null}
+        <button
+          aria-label={`Cancel invite ${candidate.username}`}
+          className="button psl-vault-action-button psl-upcoming-invite-button psl-upcoming-cancel-invite-button"
+          disabled={isCanceling || !candidate.inviteId}
+          onClick={onCancel}
+          type="button"
+        >
+          <span className="psl-upcoming-invite-default-label">
+            {isCanceling ? "Canceling" : "Invite sent"}
+          </span>
+          <span className="psl-upcoming-invite-hover-label">
+            {isCanceling ? "Canceling" : "Cancel invite"}
+          </span>
+        </button>
+      </div>
     );
   }
   if (candidate.inviteStatus === "accepted") {
