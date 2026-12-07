@@ -1,4 +1,4 @@
-import { ArrowDownAZ, ArrowUpAZ, Copy, Pencil, Search, Trash2, WalletCards, X } from "lucide-react";
+import { ArrowDownAZ, ArrowUpAZ, Copy, ImageIcon, Pencil, Search, Trash2, WalletCards, X } from "lucide-react";
 import type { DragEvent, MouseEvent, ReactNode } from "react";
 
 import { MagicSymbol } from "../../components/MagicSymbol";
@@ -43,6 +43,7 @@ export interface DeckLibraryPanelProps {
   onLibraryViewChange: (view: LibraryView) => void;
   openCreateDeckDialog: () => void;
   openDeck: (deckId: string) => void;
+  openDeckCoverDialog: (deckToCover: VaultDeck) => void;
   openDeleteDeckDialog: (deckToDelete: VaultDeck) => void;
   openRenameDeckDialog: (deckToRename: VaultDeck) => void;
   releaseSourceCardsIntoDeck: (event: MouseEvent<HTMLElement>, deckId: string) => void;
@@ -69,6 +70,7 @@ export function DeckLibraryPanel({
   onLibraryViewChange,
   openCreateDeckDialog,
   openDeck,
+  openDeckCoverDialog,
   openDeleteDeckDialog,
   openRenameDeckDialog,
   releaseSourceCardsIntoDeck,
@@ -290,6 +292,7 @@ export function DeckLibraryPanel({
                   cardCount: vaultDeckTotalCardCount(deck),
                   colorIdentity: deck.colorIdentity,
                   id: deck.deckId,
+                  keyCards: deck.keyCards,
                   minimumLegalCardCount: deck.deckSize,
                   name: deck.name,
                   representativeCard: deck.representativeCard,
@@ -308,6 +311,17 @@ export function DeckLibraryPanel({
                 >
                   <Pencil aria-hidden="true" size={14} />
                   <span>Rename</span>
+                </button>
+                <button
+                  aria-label={`Change cover of ${deck.name}`}
+                  className="button psl-vault-toolbar-button psl-deck-home-action-button"
+                  onClick={() => {
+                    openDeckCoverDialog(deck);
+                  }}
+                  type="button"
+                >
+                  <ImageIcon aria-hidden="true" size={14} />
+                  <span>Cover</span>
                 </button>
                 <button
                   aria-label={`Copy ${deck.name}`}

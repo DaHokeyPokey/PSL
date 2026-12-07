@@ -61,7 +61,12 @@ from app.modules.seasons.models import (
 from app.modules.seasons.schemas import MatchResultResponse
 from app.modules.seasons.shared import BUSINESS_TIMEZONE
 from app.modules.users.models import User, UserStatus
-from tests.integration.test_postgres import _drop_test_schema, _run_alembic, _test_schema
+from tests.integration.test_postgres import (
+    _alembic_head,
+    _drop_test_schema,
+    _run_alembic,
+    _test_schema,
+)
 from tests.support.season_api_fixtures import _season_deck
 
 pytestmark = pytest.mark.integration
@@ -1937,9 +1942,6 @@ async def _deck_link_rules(engine: AsyncEngine) -> dict[str, tuple[str, bool]]:
         return {table: (rule, required) for table, rule, required in rows.all()}
 
 
-_DECK_LINK_REVISION = "20261205_0041"
-
-
 async def _forget_deleted_decks() -> None:
     # Other tests here delete decks, and the downgrade refuses while their cards or the deck ids
     # their results recorded remain.
@@ -1998,7 +2000,7 @@ def test_the_deck_link_migration_clears_links_on_delete_and_its_downgrade_keeps_
         assert refused.returncode != 0
         assert "Restore a database backup taken before 20261205_0041" in refused.stderr
         # Nothing changed: the revision, the links and every snapshot card are as they were.
-        assert _DECK_LINK_REVISION in _run_alembic("current").stdout
+        assert _alembic_head() in _run_alembic("current").stdout
         assert run(_deck_link_rules(postgres_engine)) == _LINKS_CLEAR_ON_DELETE
         for entry in entries:
             assert run(_snapshot_deck_ids(entry.id)) == [None]
@@ -2047,7 +2049,7 @@ def test_the_deck_link_downgrade_refuses_while_a_deleted_decks_result_remains(
         assert refused.returncode != 0
         assert "Restore a database backup taken before 20261205_0041" in refused.stderr
         # Nothing changed: the revision, the link and the recorded id are as they were.
-        assert _DECK_LINK_REVISION in _run_alembic("current").stdout
+        assert _alembic_head() in _run_alembic("current").stdout
         assert run(_deck_links(world.ann.id)) == [(None, "Ann Empty")]
         assert run(_recorded_deck_ids(world.ann.id)) == [empty.id]
     finally:

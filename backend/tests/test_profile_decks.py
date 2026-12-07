@@ -260,8 +260,8 @@ def test_list_profile_decks_includes_visual_metadata() -> None:
             [first, empty, colorless],
             [(first.id, 2), (colorless.id, 1)],
             [
-                (first_row, first_card, set_record),
-                (second_row, second_card, set_record),
+                (first_row, first_card, set_record, None),
+                (second_row, second_card, set_record, None),
                 (
                     ProfileDeckCard(
                         id=uuid.uuid4(),
@@ -271,6 +271,7 @@ def test_list_profile_decks_includes_visual_metadata() -> None:
                     ),
                     colorless_card,
                     set_record,
+                    None,
                 ),
             ],
         ]
@@ -323,6 +324,8 @@ def test_list_profile_decks_summaries_add_key_cards_and_curve() -> None:
             ),
             printing,
             set_record,
+            # No chosen cover.
+            None,
         )
         for printing in cards
     ]
@@ -336,6 +339,8 @@ def test_list_profile_decks_summaries_add_key_cards_and_curve() -> None:
         ("Bolt Mage", set_record),
         ("Arc Mage", set_record),
     ]
+    # The default cover is the top key card, not the first row (#467).
+    assert results[0].representative_card is cards[-1]
     # Buckets 0..6 and 7+; lands and a missing mana value stay off the curve; 2.5 floors to 2.
     assert results[0].mana_curve == (0, 0, 1, 2, 2, 0, 0, 1)
     assert results[1].key_cards == ()

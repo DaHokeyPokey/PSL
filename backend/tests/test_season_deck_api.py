@@ -386,6 +386,56 @@ def test_season_deck_rename_refuses_whom_the_season_deck_save_refuses(
         assert refused.json()["error"]["code"] == "validation_error"
 
 
+def test_season_deck_patch_chooses_a_cover_from_the_deck_and_reports_a_card_outside_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    actor = _user(username="member")
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id)
+    deck = _season_deck(season_id=season.id, user_id=actor.id, name="Izzet Control")
+    in_deck, outside = uuid.uuid4(), uuid.uuid4()
+    calls: list[dict[str, object]] = []
+
+    async def fake_cover(*args: object, **kwargs: object) -> deck_services.SeasonDeckResult:
+        calls.append({"args": args, **kwargs})
+        if kwargs["cover_card_printing_id"] == outside:
+            raise deck_services.SeasonDeckValidationError(
+                code="cover_card_not_in_deck", message="That card is not in this deck."
+            )
+        return deck_services.SeasonDeckResult(
+            deck=deck, season=season, minimum_legal_card_count=season.deck_minimum_size
+        )
+
+    monkeypatch.setattr(deck_services, "set_season_deck_cover", fake_cover, raising=False)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_decks.write",),
+        user=actor,
+    )
+    client = TestClient(app)
+    path = f"/api/v1/seasons/{season.id}/decks/{deck.id}"
+
+    chosen = client.patch(path, json={"cover_card_printing_id": str(in_deck)})
+    refused = client.patch(path, json={"cover_card_printing_id": str(outside)})
+
+    assert chosen.status_code == 200, chosen.text
+    assert chosen.json()["deck"]["name"] == "Izzet Control"
+    assert refused.status_code == 422
+    assert refused.json()["error"]["code"] == "cover_card_not_in_deck"
+    assert calls[0] == {
+        "args": (fake_db,),
+        "season_id": season.id,
+        "actor_user_id": actor.id,
+        "deck_id": deck.id,
+        "cover_card_printing_id": in_deck,
+        "request_id": ANY,
+    }
+    both = client.patch(path, json={"name": "Izzet", "cover_card_printing_id": str(in_deck)})
+    assert both.status_code == 422
+    assert len(calls) == 2
+
+
 def test_season_deck_ownership_check_rejects_a_draft_over_the_deck_card_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

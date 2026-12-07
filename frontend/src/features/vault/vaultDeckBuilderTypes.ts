@@ -92,6 +92,8 @@ export interface VaultDeck {
   cards: DeckCard[];
   cardCount: number;
   colorIdentity: string[];
+  // The chosen cover while it shows; null while the default cover shows (#467).
+  coverCardPrintingId: string | null;
   deckId: string;
   deckSize: number;
   isLoaded: boolean;

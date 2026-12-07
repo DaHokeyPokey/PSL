@@ -3734,6 +3734,18 @@
             "title": "Color Identity",
             "type": "array"
           },
+          "cover_card_printing_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Card Printing Id"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -3853,6 +3865,18 @@
             },
             "title": "Color Identity",
             "type": "array"
+          },
+          "cover_card_printing_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Card Printing Id"
           },
           "created_at": {
             "format": "date-time",
@@ -5344,22 +5368,6 @@
         "title": "RegularSeasonSnapshotEnvelope",
         "type": "object"
       },
-      "RenameDeckRequest": {
-        "description": "A profile or season deck's new name, held to deck creation's name rules.",
-        "properties": {
-          "name": {
-            "maxLength": 120,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "title": "RenameDeckRequest",
-        "type": "object"
-      },
       "ReorderProfileDecksRequest": {
         "properties": {
           "deck_ids": {
@@ -6844,6 +6852,18 @@
             "title": "Color Identity",
             "type": "array"
           },
+          "cover_card_printing_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Card Printing Id"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -7065,6 +7085,18 @@
             },
             "title": "Color Identity",
             "type": "array"
+          },
+          "cover_card_printing_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Card Printing Id"
           },
           "created_at": {
             "format": "date-time",
@@ -8831,6 +8863,38 @@
           "cards"
         ],
         "title": "SubmittedDeckResponse",
+        "type": "object"
+      },
+      "UpdateDeckRequest": {
+        "description": "One change to a profile or season deck: a new name, held to deck creation's name rules, or\nits cover (#467), a card in the deck, or null for the default cover.",
+        "properties": {
+          "cover_card_printing_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Card Printing Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "UpdateDeckRequest",
         "type": "object"
       },
       "UserStatus": {
@@ -15755,7 +15819,8 @@
         ]
       },
       "patch": {
-        "operationId": "rename_profile_deck_api_v1_profile_me_decks__deck_id__patch",
+        "description": "Renames the deck (#466) or chooses its cover (#467): one change per request.",
+        "operationId": "update_profile_deck_api_v1_profile_me_decks__deck_id__patch",
         "parameters": [
           {
             "in": "path",
@@ -15772,7 +15837,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RenameDeckRequest"
+                "$ref": "#/components/schemas/UpdateDeckRequest"
               }
             }
           },
@@ -15900,7 +15965,7 @@
             "description": "PSL error envelope."
           }
         },
-        "summary": "Rename Profile Deck",
+        "summary": "Update Profile Deck",
         "tags": [
           "profile-decks"
         ]
@@ -21368,7 +21433,8 @@
         ]
       },
       "patch": {
-        "operationId": "rename_season_deck_api_v1_seasons__season_id__decks__deck_id__patch",
+        "description": "Renames the deck (#466) or chooses its cover (#467): one change per request.",
+        "operationId": "update_season_deck_api_v1_seasons__season_id__decks__deck_id__patch",
         "parameters": [
           {
             "in": "path",
@@ -21395,7 +21461,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RenameDeckRequest"
+                "$ref": "#/components/schemas/UpdateDeckRequest"
               }
             }
           },
@@ -21523,7 +21589,7 @@
             "description": "PSL error envelope."
           }
         },
-        "summary": "Rename Season Deck",
+        "summary": "Update Season Deck",
         "tags": [
           "seasons"
         ]

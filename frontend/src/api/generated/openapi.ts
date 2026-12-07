@@ -602,8 +602,11 @@ export interface paths {
         delete: operations["delete_profile_deck_api_v1_profile_me_decks__deck_id__delete"];
         options?: never;
         head?: never;
-        /** Rename Profile Deck */
-        patch: operations["rename_profile_deck_api_v1_profile_me_decks__deck_id__patch"];
+        /**
+         * Update Profile Deck
+         * @description Renames the deck (#466) or chooses its cover (#467): one change per request.
+         */
+        patch: operations["update_profile_deck_api_v1_profile_me_decks__deck_id__patch"];
         trace?: never;
     };
     "/api/v1/profile/me/decks/{deck_id}/cards": {
@@ -996,8 +999,11 @@ export interface paths {
         delete: operations["delete_season_deck_api_v1_seasons__season_id__decks__deck_id__delete"];
         options?: never;
         head?: never;
-        /** Rename Season Deck */
-        patch: operations["rename_season_deck_api_v1_seasons__season_id__decks__deck_id__patch"];
+        /**
+         * Update Season Deck
+         * @description Renames the deck (#466) or chooses its cover (#467): one change per request.
+         */
+        patch: operations["update_season_deck_api_v1_seasons__season_id__decks__deck_id__patch"];
         trace?: never;
     };
     "/api/v1/seasons/{season_id}/decks/{deck_id}/cards": {
@@ -3284,6 +3290,8 @@ export interface components {
             card_count: number;
             /** Color Identity */
             color_identity?: string[];
+            /** Cover Card Printing Id */
+            cover_card_printing_id?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -3330,6 +3338,8 @@ export interface components {
             card_count: number;
             /** Color Identity */
             color_identity?: string[];
+            /** Cover Card Printing Id */
+            cover_card_printing_id?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -3909,14 +3919,6 @@ export interface components {
                 [key: string]: unknown;
             };
         };
-        /**
-         * RenameDeckRequest
-         * @description A profile or season deck's new name, held to deck creation's name rules.
-         */
-        RenameDeckRequest: {
-            /** Name */
-            name: string;
-        };
         /** ReorderProfileDecksRequest */
         ReorderProfileDecksRequest: {
             /** Deck Ids */
@@ -4457,6 +4459,8 @@ export interface components {
             card_count: number;
             /** Color Identity */
             color_identity?: string[];
+            /** Cover Card Printing Id */
+            cover_card_printing_id?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -4552,6 +4556,8 @@ export interface components {
             card_count: number;
             /** Color Identity */
             color_identity?: string[];
+            /** Cover Card Printing Id */
+            cover_card_printing_id?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -5150,6 +5156,17 @@ export interface components {
             season_deck_id: string | null;
             /** Season Deck Name */
             season_deck_name: string;
+        };
+        /**
+         * UpdateDeckRequest
+         * @description One change to a profile or season deck: a new name, held to deck creation's name rules, or
+         *     its cover (#467), a card in the deck, or null for the default cover.
+         */
+        UpdateDeckRequest: {
+            /** Cover Card Printing Id */
+            cover_card_printing_id?: string | null;
+            /** Name */
+            name?: string | null;
         };
         /**
          * UserStatus
@@ -10408,7 +10425,7 @@ export interface operations {
             };
         };
     };
-    rename_profile_deck_api_v1_profile_me_decks__deck_id__patch: {
+    update_profile_deck_api_v1_profile_me_decks__deck_id__patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -10419,7 +10436,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RenameDeckRequest"];
+                "application/json": components["schemas"]["UpdateDeckRequest"];
             };
         };
         responses: {
@@ -13601,7 +13618,7 @@ export interface operations {
             };
         };
     };
-    rename_season_deck_api_v1_seasons__season_id__decks__deck_id__patch: {
+    update_season_deck_api_v1_seasons__season_id__decks__deck_id__patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -13613,7 +13630,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RenameDeckRequest"];
+                "application/json": components["schemas"]["UpdateDeckRequest"];
             };
         };
         responses: {

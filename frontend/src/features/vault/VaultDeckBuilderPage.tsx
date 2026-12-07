@@ -18,6 +18,8 @@ import {
   renameSeasonDeck,
   saveProfileDeckCards,
   saveSeasonDeckCards,
+  setProfileDeckCover,
+  setSeasonDeckCover,
   type ProfileDeckSummary
 } from "../../api/decks";
 import { loadProfileVault, type ProfileVaultDetail } from "../../api/profile";
@@ -46,6 +48,7 @@ import { useDeckLibraryDensity } from "./useDeckLibraryView";
 import { isLandCard, useHideLands } from "./useHideLands";
 import { createVaultWorkspaceRenderers, vaultModuleLabel, vaultPaneHomeLabel } from "./VaultWorkspacePanels";
 import type { DeckNameDraft } from "./ActiveDeckHeader";
+import { DeckCoverDialog } from "./DeckCoverDialog";
 import { ImportWizardDialog } from "./ImportWizardDialog";
 import { openCardWindow, VaultCardInspector, withChangedPoolRows } from "./VaultCardInspector";
 import { createVaultCardInteractions } from "./VaultCardInteractions";
@@ -685,6 +688,8 @@ function useVaultWorkspace({
   const [deckSizeDraft, setDeckSizeDraft] = useState<VaultDeckSize>(40);
   // A deck name being typed (#466): in the Rename Deck dialog from the library, or in place in the open deck's header.
   const [renameDraft, setRenameDraft] = useState<(DeckNameDraft & { deckId: string; inHeader: boolean }) | null>(null);
+  // The deck whose cover gallery is open (#467).
+  const [coverDeckId, setCoverDeckId] = useState<string | null>(null);
   const [selectedCard, setSelectedCard] = useState<VaultCardSummary | null>(null);
   const [isCardWindowBlocked, setIsCardWindowBlocked] = useState(false);
   const [searchSelectedCardIds, setSearchSelectedCardIds] = useState<string[]>([]);
@@ -1773,6 +1778,63 @@ function useVaultWorkspace({
     }
   }
 
+  const coverDeck = coverDeckId ? decks.find((deck) => deck.deckId === coverDeckId) ?? null : null;
+
+  // The gallery lists the deck's cards, so it loads them (#467).
+  function openDeckCoverDialog(deckToCover: VaultDeck) {
+    setCoverDeckId(deckToCover.deckId);
+    void ensureDeckDetailLoaded(deckToCover.deckId);
+  }
+
+  // A cover changes after the confirm step (#361); a refusal stays in the step, over the gallery.
+  function confirmDeckCover(card: VaultCardSummary | null) {
+    if (!coverDeck) {
+      return;
+    }
+    const deckToCover = coverDeck;
+    confirmAction({
+      confirmLabel: "Change cover",
+      message: card
+        ? `Use ${card.name} as the cover of ${deckToCover.name}?`
+        : `Use the default cover for ${deckToCover.name}?`,
+      run: () => changeDeckCover(deckToCover, card?.cardId ?? null),
+      success: "Deck cover updated.",
+      title: "Change cover"
+    });
+  }
+
+  async function changeDeckCover(deckToCover: VaultDeck, cardPrintingId: string | null) {
+    if (isSeasonWorkspace && !seasonId) {
+      throw new Error("We could not change this deck's cover.");
+    }
+    try {
+      const covered = isSeasonWorkspace
+        ? await setSeasonDeckCover(seasonId!, deckToCover.deckId, cardPrintingId)
+        : await setProfileDeckCover(deckToCover.deckId, cardPrintingId);
+      // Only the cover changes: the deck's cards and any unsaved draft of them stay.
+      setDecks((currentDecks) =>
+        currentDecks.map((deck) =>
+          deck.deckId === covered.id
+            ? {
+                ...deck,
+                coverCardPrintingId: covered.coverCardPrintingId,
+                keyCards: covered.keyCards,
+                representativeCard: covered.representativeCard
+              }
+            : deck
+        )
+      );
+      setCoverDeckId(null);
+    } catch (caught) {
+      // A 422 shows a generic message, so the server's own words for a card that left the deck are kept.
+      throw new Error(
+        caught instanceof ApiClientError && caught.error && caught.code === "cover_card_not_in_deck"
+          ? caught.error.message
+          : safeDeckPersistenceError(caught, "We could not change this deck's cover.")
+      );
+    }
+  }
+
   function confirmExportDeck() {
     if (!activeDeck) {
       return;
@@ -2249,6 +2311,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     leaveVaultDropTarget,
     openCreateDeckDialog,
     openDeck,
+    openDeckCoverDialog,
     openDeckFilter,
     openDeleteDeckDialog,
     openDeleteSelectedDeckCardsDialog,
@@ -2537,6 +2600,9 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
                 }
           }
         />
+      ) : null}
+      {coverDeck ? (
+        <DeckCoverDialog deck={coverDeck} onChoose={confirmDeckCover} onClose={() => setCoverDeckId(null)} />
       ) : null}
       {/* Rendered here, outside the Vault pane, so file drops never reach the card drop targets. */}
       {isImportWizardOpen ? (
