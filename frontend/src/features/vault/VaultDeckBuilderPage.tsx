@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 
 import { searchCards, type CardSearchOrder } from "../../api/cards";
 import { ApiClientError } from "../../api/client";
@@ -24,7 +24,6 @@ import {
 } from "../../api/decks";
 import { loadProfileVault, type ProfileVaultDetail } from "../../api/profile";
 import { changeCardPoolFinish, loadCompleteCardPool, type CardFinish, type CardPoolEntry } from "../../api/vault";
-import { SeasonWorkspaceModulesContext } from "../../app/AppShell";
 import { useAuthSession, useCurrentSeason, type CurrentSeason } from "../../app/AuthSessionContext";
 import { ANNOUNCEMENT_LOST_NOTE, announce, openViewerWindow, PAGE_ID, useAnnouncements } from "../../app/viewerWindows";
 import { ToastNotification } from "../../components/ToastNotification";
@@ -205,7 +204,6 @@ export function VaultDeckBuilderPage({
   weeklyAddIsDirty = false,
   workspaceMode = "profile"
 }: VaultDeckBuilderPageProps) {
-  const reportSeasonWorkspaceModules = useContext(SeasonWorkspaceModulesContext);
   const isSeasonWorkspace = workspaceMode === "season";
   const sourceLabel = isSeasonWorkspace ? "Season Pool" : "Vault";
   const [leftPaneModule, setLeftPaneModule] = useState<VaultPaneModuleId | null>(null);
@@ -271,20 +269,6 @@ export function VaultDeckBuilderPage({
   // Runs for each link that asks for a module, even the same one again, not on every pane change.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openModule, openRequestKey]);
-
-  // The user menu hides Season Pool and Season Decks while their module is open here, in either pane.
-  useEffect(() => {
-    if (!isSeasonWorkspace || !seasonId) {
-      return;
-    }
-    const openModules = [leftPaneModule, rightPaneModule];
-    reportSeasonWorkspaceModules({
-      decks: openModules.includes("Deck"),
-      pool: openModules.includes("Vault"),
-      seasonId
-    });
-    return () => reportSeasonWorkspaceModules(null);
-  }, [isSeasonWorkspace, leftPaneModule, reportSeasonWorkspaceModules, rightPaneModule, seasonId]);
 
   function paneModuleId(pane: VaultPane): VaultPaneModuleId | null {
     return pane === "left" ? leftPaneModule : rightPaneModule;
