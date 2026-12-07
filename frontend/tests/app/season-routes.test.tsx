@@ -4971,6 +4971,13 @@ describe("season page player card pool pop-up", () => {
       "/api/v1/seasons/season-1/card-pools/user-2?limit=100&offset=0",
       "/api/v1/seasons/season-1/card-pools/user-2?limit=100&offset=100"
     ]);
+
+    // Cards 101-130 come from the second request.
+    await user.selectOptions(within(dialog).getByLabelText("Cards per page"), "100");
+    await user.click(within(dialog).getByRole("button", { name: "Next source page" }));
+    expect(within(dialog).getByText("101-130 out of 130 cards")).toBeTruthy();
+    expect(within(dialog).getByRole("article", { name: "Member Card 130" })).toBeTruthy();
+    expect(within(dialog).queryByRole("article", { name: "Member Card 001" })).toBeNull();
   });
 
   it("shows the newly chosen player's pool, not the last one, even when the last one loads later", async () => {
