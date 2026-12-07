@@ -1,5 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { DeckCardSummary } from "../../src/api/decks";
@@ -80,6 +81,22 @@ function coverOptions(dialog: HTMLElement): HTMLElement[] {
   return within(dialog).getAllByRole("button", { name: / as the cover$/ });
 }
 
+// A deck box's Cover button, the page behind the chooser, and the chooser it opens.
+function CoverChooser() {
+  const [isOpen, setIsOpen] = useState(false);
+  return (
+    <>
+      <button onClick={() => setIsOpen(true)} type="button">
+        Change cover of Burn
+      </button>
+      <button type="button">Behind the chooser</button>
+      {isOpen ? (
+        <DeckCoverDialog deck={deck} loadError={null} onChoose={vi.fn()} onClose={() => setIsOpen(false)} onRetry={vi.fn()} />
+      ) : null}
+    </>
+  );
+}
+
 describe("DeckCoverDialog", () => {
   it("lists the deck's cards' art crops, key cards first, then by name, and marks the cover", () => {
     render(<DeckCoverDialog deck={deck} loadError={null} onChoose={vi.fn()} onClose={vi.fn()} onRetry={vi.fn()} />);
@@ -99,9 +116,57 @@ describe("DeckCoverDialog", () => {
       "https://cards.example/burst.jpg",
       "https://cards.example/burst-promo.jpg"
     ]);
-    // The cover showing now; with none chosen, Use default has nothing to clear.
+    // The cover showing now.
     expect(options.map((option) => option.getAttribute("aria-pressed"))).toEqual(["true", "false", "false", "false"]);
-    expect((within(dialog).getByRole("button", { name: "Use default" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("offers Use default while no chosen cover shows, so a chosen card that left the deck can be cleared", async () => {
+    // The server hides a chosen card that left the deck, yet keeps it for when the card comes back (AID-430).
+    const user = userEvent.setup();
+    const onChoose = vi.fn();
+    render(<DeckCoverDialog deck={deck} loadError={null} onChoose={onChoose} onClose={vi.fn()} onRetry={vi.fn()} />);
+
+    const useDefault = within(screen.getByRole("dialog", { name: "Change cover" })).getByRole("button", {
+      name: "Use default"
+    }) as HTMLButtonElement;
+    expect(useDefault.disabled).toBe(false);
+    await user.click(useDefault);
+
+    expect(onChoose.mock.calls).toEqual([[null]]);
+  });
+
+  it("closes on Escape right after a keyboard open, and gives focus back to its opener", async () => {
+    const user = userEvent.setup();
+    render(<CoverChooser />);
+    const opener = screen.getByRole("button", { name: "Change cover of Burn" });
+    await user.tab();
+    expect(document.activeElement).toBe(opener);
+
+    await user.keyboard("{Enter}");
+    const dialog = screen.getByRole("dialog", { name: "Change cover" });
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close cover chooser" }));
+    await user.keyboard("{Escape}");
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("keeps Tab and Shift+Tab inside the chooser", async () => {
+    const user = userEvent.setup();
+    render(<CoverChooser />);
+    await user.tab();
+    await user.keyboard("{Enter}");
+    const dialog = screen.getByRole("dialog", { name: "Change cover" });
+    const close = within(dialog).getByRole("button", { name: "Close cover chooser" });
+    const useDefault = within(dialog).getByRole("button", { name: "Use default" });
+    expect(document.activeElement).toBe(close);
+
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(useDefault);
+    await user.tab();
+    expect(document.activeElement).toBe(close);
+    await user.tab();
+    expect(document.activeElement).toBe(coverOptions(dialog)[0]);
   });
 
   it("picks a card, or the default cover once one is chosen, and closes", async () => {

@@ -10,6 +10,8 @@ first, then drops it the same way when it finishes.
 from __future__ import annotations
 
 import asyncio
+import subprocess
+import sys
 from collections.abc import Iterator
 from typing import Any
 from uuid import UUID, uuid4
@@ -22,7 +24,12 @@ from app.db import session as db_session
 from app.modules.cards.models import CardPrinting
 from app.modules.decks import services as deck_services
 from app.modules.decks.models import ProfileDeckCard, SeasonDeckCard
-from tests.integration.test_postgres import _drop_test_schema, _run_alembic, _test_schema
+from tests.integration.test_postgres import (
+    BACKEND_ROOT,
+    _drop_test_schema,
+    _run_alembic,
+    _test_schema,
+)
 from tests.integration.test_postgres_deck_rename import _profile_world, _season_world, _seed
 from tests.test_deck_services import make_card, make_set
 
@@ -197,3 +204,89 @@ def test_the_cover_downgrade_refuses_while_any_deck_has_a_chosen_cover(
     finally:
         upgraded = _run_alembic("upgrade", "head")
     assert upgraded.returncode == 0, upgraded.stderr
+
+
+@pytest.mark.parametrize("table", ["profile_decks", "season_decks"])
+def test_the_cover_downgrade_waits_for_a_cover_write_then_refuses(
+    table: str,
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # A cover write still open when the downgrade starts. Had the guard run before the downgrade
+    # locked both deck tables, it would miss the write and drop the choice once it committed
+    # (#467 R2, AID-431). The downgrade must wait for the write, then see it and refuse.
+    run = integration_loop.run_until_complete
+    card = run(_card())
+    deck_id: UUID
+    if table == "profile_decks":
+        _, [profile_deck] = run(_profile_world("Racing Burn"))
+        deck_id = profile_deck.id
+        run(_seed(ProfileDeckCard(id=uuid4(), profile_deck_id=deck_id, card_printing_id=card.id)))
+    else:
+        _, _, [season_deck] = run(_season_world("Racing Izzet"))
+        deck_id = season_deck.id
+        run(_seed(SeasonDeckCard(id=uuid4(), season_deck_id=deck_id, card_printing_id=card.id)))
+    run(postgres_engine.dispose())
+
+    async def migration_waits_for_the_write() -> bool:
+        # On any lock the write holds: without the deck tables' locks, the season deck link's drop
+        # waits on card_printings, which the write's link check holds.
+        async with postgres_engine.connect() as observer:
+            waiting = await observer.scalar(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                )
+            )
+            return bool(waiting)
+
+    async def downgrade_during_a_cover_write() -> tuple[int, str]:
+        migration: subprocess.Popen[str] | None = None
+        async with postgres_engine.connect() as writer:
+            async with writer.begin():
+                await writer.execute(
+                    text(
+                        f"UPDATE {table} SET cover_card_printing_id = :card_id WHERE id = :deck_id"
+                    ),
+                    {"card_id": card.id, "deck_id": deck_id},
+                )
+                migration = subprocess.Popen(
+                    [sys.executable, "-m", "alembic", "downgrade", _BEFORE_COVER_REVISION],
+                    cwd=BACKEND_ROOT,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                # Until the downgrade waits for the write, or finishes without waiting.
+                for _ in range(600):
+                    if migration.poll() is not None or await migration_waits_for_the_write():
+                        break
+                    await asyncio.sleep(0.05)
+                else:
+                    migration.kill()
+                    pytest.fail("The downgrade neither waited for the cover write nor finished.")
+            # The write commits here, while the downgrade waits.
+        _, stderr = migration.communicate(timeout=120)
+        return migration.returncode, stderr
+
+    try:
+        returncode, stderr = run(downgrade_during_a_cover_write())
+        assert returncode != 0
+        assert _REFUSAL in stderr
+        assert _COVER_REVISION in _run_alembic("current").stdout
+        assert run(_cover_columns(postgres_engine)) == _COLUMNS_AT_HEAD
+        assert run(_stored_cover(table, deck_id)) == card.id
+    finally:
+        rerun = _run_alembic("upgrade", "head")
+        run(postgres_engine.dispose())
+
+        async def clear_the_cover() -> None:
+            # So no later downgrade in this schema meets this deck's cover.
+            async with postgres_engine.begin() as connection:
+                await connection.execute(
+                    text(f"UPDATE {table} SET cover_card_printing_id = NULL WHERE id = :deck_id"),
+                    {"deck_id": deck_id},
+                )
+
+        run(clear_the_cover())
+    assert rerun.returncode == 0, rerun.stderr

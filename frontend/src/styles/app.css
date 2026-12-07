@@ -10898,7 +10898,7 @@ textarea.textarea:focus-visible,
 }
 
 /* The gallery a deck's cover is chosen from (#467). */
-.psl-deck-cover-dialog {
+.psl-vault-modal:has(.psl-deck-cover-hint) {
   width: min(48rem, 100%);
   max-height: calc(100vh - 2rem);
   overflow-y: auto;
@@ -10945,11 +10945,6 @@ textarea.textarea:focus-visible,
   font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.psl-deck-cover-actions {
-  display: flex;
-  justify-content: flex-end;
 }
 
 .psl-deck-cover-load-error {

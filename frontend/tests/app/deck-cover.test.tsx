@@ -188,6 +188,47 @@ describe("Choosing a deck cover (#467)", () => {
     expect(screen.queryByRole("dialog", { name: "Change cover" })).toBeNull();
   });
 
+  it("sends Use default while no chosen cover shows, so a chosen card that left the deck is cleared", async () => {
+    // The server shows no chosen cover once its card leaves the deck, yet keeps it for a re-add (AID-430).
+    const fetchMock = coverFetch(null);
+    const { library, user } = await openDeckLibrary(fetchMock);
+
+    await user.click(within(library).getByRole("button", { name: "Change cover of Burn" }));
+    const gallery = screen.getByRole("dialog", { name: "Change cover" });
+    await within(gallery).findByRole("button", { name: "Use Burst Lightning (FDN 2) as the cover" });
+    await user.click(within(gallery).getByRole("button", { name: "Use default" }));
+    await confirmStep(user, "Change cover");
+
+    expect(await screen.findByText("Deck cover updated.")).toBeTruthy();
+    expect(coverRequests(fetchMock)).toEqual(['/api/v1/profile/me/decks/deck-burn {"cover_card_printing_id":null}']);
+  });
+
+  it("moves focus into the gallery, then the confirm step, and back to where each opened (#361)", async () => {
+    const fetchMock = coverFetch(null);
+    const { library, user } = await openDeckLibrary(fetchMock);
+    const opener = within(library).getByRole("button", { name: "Change cover of Burn" });
+    opener.focus();
+
+    await user.keyboard("{Enter}");
+    const gallery = screen.getByRole("dialog", { name: "Change cover" });
+    expect(gallery.contains(document.activeElement)).toBe(true);
+    const burst = await within(gallery).findByRole("button", { name: "Use Burst Lightning (FDN 2) as the cover" });
+    burst.focus();
+    await user.keyboard("{Enter}");
+
+    // The confirm step on top takes focus; Escape there gives it back to the card in the gallery.
+    const step = await findStepDialog("Change cover");
+    expect(step.contains(document.activeElement)).toBe(true);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(burst));
+
+    await user.keyboard("{Enter}");
+    await confirmStep(user, "Change cover");
+    expect(await screen.findByText("Deck cover updated.")).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Change cover" })).toBeNull();
+    expect(document.activeElement).toBe(within(library).getByRole("button", { name: "Change cover of Burn" }));
+  });
+
   it("keeps the confirm step and the gallery open when the server refuses the card (#361)", async () => {
     const fetchMock = coverFetch(null, { refusedCard: "card-burst" });
     const { library, user } = await openDeckLibrary(fetchMock);

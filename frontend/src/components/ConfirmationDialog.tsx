@@ -4,6 +4,7 @@ interface ConfirmationDialogProps {
   actions: ReactNode;
   children: ReactNode;
   closeAriaLabel?: string;
+  descriptionId?: string;
   headingId: string;
   // In a viewer's own window (#475): the content and actions alone, without the pop-up around them.
   inWindow?: boolean;
@@ -17,6 +18,7 @@ export function ConfirmationDialog({
   actions,
   children,
   closeAriaLabel,
+  descriptionId,
   headingId,
   inWindow = false,
   isOpen,
@@ -102,6 +104,7 @@ export function ConfirmationDialog({
     <div className="psl-vault-modal-backdrop">
       <section
         aria-busy={isPending || undefined}
+        aria-describedby={descriptionId}
         aria-labelledby={headingId}
         aria-modal="true"
         className="psl-vault-modal"

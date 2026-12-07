@@ -1,5 +1,6 @@
 import { useId } from "react";
 
+import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { vaultCardArtUri } from "./VaultCardPresentation";
 import type { VaultCardSummary, VaultDeck } from "./vaultDeckBuilderTypes";
 
@@ -47,73 +48,58 @@ export function DeckCoverDialog({ deck, loadError, onChoose, onClose, onRetry }:
   }
 
   return (
-    <div className="psl-vault-modal-backdrop">
-      <section
-        aria-describedby={hintId}
-        aria-labelledby={headingId}
-        aria-modal="true"
-        className="psl-vault-modal psl-deck-cover-dialog"
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            onClose();
-          }
-        }}
-        role="dialog"
-      >
-        <div className="psl-vault-modal-header">
-          <h2 id={headingId}>Change cover</h2>
-          <button aria-label="Close cover chooser" className="psl-vault-modal-close" onClick={onClose} type="button">
-            X
-          </button>
-        </div>
-        <p className="help" id={hintId}>
-          Choose a card from {deck.name} for its deck box.
-        </p>
-        {!deck.isLoaded && loadError !== null ? (
-          <div className="psl-deck-cover-load-error">
-            <p className="help is-danger" role="alert">
-              {loadError}
-            </p>
-            <button className="button psl-vault-action-button" onClick={onRetry} type="button">
-              Try again
-            </button>
-          </div>
-        ) : status ? (
-          <p className="psl-vault-empty-state" role="status">
-            {status}
+    // The shared dialog: focus moves in, Tab stays inside, Escape closes, and focus goes back to the opener.
+    <ConfirmationDialog
+      actions={
+        // Always offered: a chosen card that left the deck shows the default, yet stays chosen (AID-430).
+        <button className="button psl-vault-action-button" onClick={() => onChoose(null)} type="button">
+          Use default
+        </button>
+      }
+      closeAriaLabel="Close cover chooser"
+      descriptionId={hintId}
+      headingId={headingId}
+      isOpen
+      onClose={onClose}
+      title="Change cover"
+    >
+      <p className="help psl-deck-cover-hint" id={hintId}>
+        Choose a card from {deck.name} for its deck box.
+      </p>
+      {!deck.isLoaded && loadError !== null ? (
+        <div className="psl-deck-cover-load-error">
+          <p className="help is-danger" role="alert">
+            {loadError}
           </p>
-        ) : (
-          <ul className="psl-deck-cover-gallery" role="list">
-            {choices.map((card) => {
-              const artUrl = vaultCardArtUri(card.imageUris);
-              return (
-                <li key={card.cardId}>
-                  <button
-                    aria-label={`Use ${card.name} (${card.setCode.toUpperCase()} ${card.collectorNumber}) as the cover`}
-                    aria-pressed={card.cardId === deck.representativeCard?.id}
-                    className="psl-deck-cover-option"
-                    onClick={() => onChoose(card)}
-                    type="button"
-                  >
-                    {artUrl ? <img alt="" draggable={false} loading="lazy" src={artUrl} /> : null}
-                    <span className="psl-deck-cover-option-name">{card.name}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        <div className="psl-deck-cover-actions">
-          <button
-            className="button psl-vault-action-button"
-            disabled={deck.coverCardPrintingId === null}
-            onClick={() => onChoose(null)}
-            type="button"
-          >
-            Use default
+          <button className="button psl-vault-action-button" onClick={onRetry} type="button">
+            Try again
           </button>
         </div>
-      </section>
-    </div>
+      ) : status ? (
+        <p className="psl-vault-empty-state" role="status">
+          {status}
+        </p>
+      ) : (
+        <ul className="psl-deck-cover-gallery" role="list">
+          {choices.map((card) => {
+            const artUrl = vaultCardArtUri(card.imageUris);
+            return (
+              <li key={card.cardId}>
+                <button
+                  aria-label={`Use ${card.name} (${card.setCode.toUpperCase()} ${card.collectorNumber}) as the cover`}
+                  aria-pressed={card.cardId === deck.representativeCard?.id}
+                  className="psl-deck-cover-option"
+                  onClick={() => onChoose(card)}
+                  type="button"
+                >
+                  {artUrl ? <img alt="" draggable={false} loading="lazy" src={artUrl} /> : null}
+                  <span className="psl-deck-cover-option-name">{card.name}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </ConfirmationDialog>
   );
 }

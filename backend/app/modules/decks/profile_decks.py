@@ -1376,19 +1376,21 @@ async def set_profile_deck_cover(
             )
 
         old_cover = deck.cover_card_printing_id
-        deck.cover_card_printing_id = cover_card_printing_id
-        deck.updated_at = now or utc_now()
-        await db.flush()
-        await write_audit_event(
-            db,
-            action="profile_deck.cover",
-            outcome=AuditOutcome.SUCCEEDED,
-            actor_user_id=user_id,
-            resource_type="profile_deck",
-            resource_id=deck.id,
-            request_id=request_id,
-            metadata=_cover_change_metadata(old_cover, cover_card_printing_id),
-        )
+        # Use default is always offered (AID-430): with nothing chosen it changes and audits nothing.
+        if old_cover is not None or cover_card_printing_id is not None:
+            deck.cover_card_printing_id = cover_card_printing_id
+            deck.updated_at = now or utc_now()
+            await db.flush()
+            await write_audit_event(
+                db,
+                action="profile_deck.cover",
+                outcome=AuditOutcome.SUCCEEDED,
+                actor_user_id=user_id,
+                resource_type="profile_deck",
+                resource_id=deck.id,
+                request_id=request_id,
+                metadata=_cover_change_metadata(old_cover, cover_card_printing_id),
+            )
         await db.commit()
         return await _load_profile_deck_summary(db, deck)
     except Exception:

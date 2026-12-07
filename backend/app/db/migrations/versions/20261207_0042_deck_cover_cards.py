@@ -41,6 +41,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Held until commit, so no cover write can slip in between the check and the drops (AID-431).
+    op.execute("LOCK TABLE profile_decks, season_decks IN ACCESS EXCLUSIVE MODE")
     chosen_cover = op.get_bind().scalar(
         sa.text(
             f"SELECT EXISTS (SELECT 1 FROM profile_decks WHERE {_COLUMN} IS NOT NULL) "
