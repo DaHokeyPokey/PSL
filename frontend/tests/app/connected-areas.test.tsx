@@ -102,6 +102,23 @@ const schedule = {
   warnings: []
 };
 
+// Week 2 starts on Saturday 2026-06-13: Planeswalker plays Draft Fan, and Ember Mage has the bye.
+const twoWeekSchedule = {
+  ...schedule,
+  rounds: [...schedule.rounds, { id: "round-2", round_number: 2, label: "Week 2", round_start_date: "2026-06-13" }],
+  matches: [
+    ...schedule.matches,
+    ...[
+      { ...schedule.matches[0], id: "match-2", player_two: draftFan },
+      { ...schedule.matches[1], id: "match-bye-2", bye_player: ember }
+    ].map((match) => ({ ...match, round_number: 2, round_label: "Week 2", round_start_date: "2026-06-13" }))
+  ],
+  validation: { ...schedule.validation, expected_rounds: 2 }
+};
+
+// Monday of Week 2, New York time.
+const WEEK_TWO_NOW = "2026-06-15T16:00:00Z";
+
 // The frozen regular season: Planeswalker beat Ember Mage 2-1, and Draft Fan had the bye.
 const snapshotPlayers = [walker, ember, draftFan].map((user) => ({
   user_id: user.id,
@@ -444,14 +461,16 @@ describe("Weekly Add weeks: the same names on every page", () => {
 describe("Card Pool table weeks and packs: the Weekly Add's weeks, every League Table player", () => {
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
   it("season page Card Pool table", async () => {
+    vi.useFakeTimers({ now: new Date(WEEK_TWO_NOW), toFake: ["Date"] });
     routeFetch("regular_season");
     const routed = globalThis.fetch;
     const players = [walker, ember, draftFan];
-    // The Weekly Add's current week, stored week 2: Week 1 (#451).
+    // During Week 2 the Weekly Add is still on stored week 2, Week 1's (#451).
     const weeklyAddCurrentWeek = 2;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(String(input), "http://localhost").pathname;
@@ -459,6 +478,9 @@ describe("Card Pool table weeks and packs: the Weekly Add's weeks, every League 
         return jsonResponse({
           season: { ...season("regular_season"), weekly_add_current_week: weeklyAddCurrentWeek }
         });
+      }
+      if (path === "/api/v1/seasons/season-1/schedule") {
+        return jsonResponse({ schedule: twoWeekSchedule });
       }
       if (path === "/api/v1/seasons/season-1/standings") {
         return jsonResponse({
@@ -493,17 +515,108 @@ describe("Card Pool table weeks and packs: the Weekly Add's weeks, every League 
 
     const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
     const week = within(poolRegion).getByRole("combobox", { name: "Card Pool week" }) as HTMLSelectElement;
-    // It opens on the Weekly Add's current week, by the Weekly Add's name, and asks for that round.
-    expect(week.selectedOptions[0]?.textContent).toBe(weeklyAddWeekLabel(weeklyAddCurrentWeek));
+    // It opens on the current week, Week 2, not the Weekly Add's (AID-420): by the Weekly Add's name for
+    // that week, stored week 3, and it asks for round 2.
+    expect(week.selectedOptions[0]?.textContent).toBe(weeklyAddWeekLabel(3));
     expect(fetchMock).toHaveBeenCalledWith(
-      `/api/v1/seasons/season-1/card-pool/breakdown?week=${weeklyAddCurrentWeek - 1}`,
+      "/api/v1/seasons/season-1/card-pool/breakdown?week=2",
       expect.objectContaining({ credentials: "include" })
     );
+    expect(fetchMock.mock.calls.filter(([input]) => String(input).includes("/card-pool/"))).toHaveLength(1);
     // Draft Fan's bye does not take them off the table.
     const table = within(poolRegion).getByRole("table", { name: "Pool rarity breakdown" });
     for (const name of ["Planeswalker", "Ember Mage", "Draft Fan"]) {
       expect(within(within(table).getByRole("row", { name: new RegExp(name) })).getByText("6 / 15")).toBeTruthy();
     }
+  });
+});
+
+// Current week (map row 7, #514): on one pinned date, Monday of Week 2, every page is on Week 2. The server
+// works out the profile's next opponent (`_current_round`) and the dashboard's week label
+// (`_current_schedule_week_label`) for that date; the Season page works its week out from the schedule.
+describe("Current week: the same week on every page", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date(WEEK_TWO_NOW), toFake: ["Date"] });
+    routeFetch("regular_season");
+    const routed = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/v1/seasons/season-1/schedule") {
+        return jsonResponse({ schedule: twoWeekSchedule });
+      }
+      if (path === "/api/v1/seasons/commissioner/dashboard") {
+        const dashboard = (await (await routed(input, init)).json()) as Record<string, unknown>;
+        return jsonResponse({ ...dashboard, current_week_label: "Week 2" });
+      }
+      if (path === "/api/v1/profile/me") {
+        return jsonResponse({
+          profile: {
+            ...walker,
+            timezone: null,
+            selected_title: null,
+            available_titles: [],
+            current_season: {
+              state: "current",
+              season_id: "season-1",
+              season_name: "Friday Sealed",
+              opponent: { user_id: draftFan.id, username: draftFan.username, display_name: draftFan.display_name },
+              has_bye: false
+            },
+            league_stats: {
+              career_wins: 0,
+              career_losses: 0,
+              career_win_rate: "0%",
+              most_wins_in_a_season: 0,
+              best_regular_season_finish: null,
+              longest_win_streak: 0
+            },
+            playoff_stats: {
+              appearances: 0,
+              wins: 0,
+              losses: 0,
+              win_rate: "0%",
+              championships: 0,
+              best_playoff_finish: null
+            },
+            vault_summary: {
+              cards_available: 0,
+              unique_printings: 0,
+              cards_available_display: "0 (0)",
+              decks_created: 0,
+              total_vault_value_display: "Not available"
+            }
+          }
+        });
+      }
+      return routed(input, init);
+    }) as unknown as typeof fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("season page League Table, Weekly Matches and Card Pool", async () => {
+    renderAt("/seasons/season-1");
+
+    const board = await screen.findByLabelText("Week 2 pairings");
+    expect(within(board).getByRole("article", { name: "Match 1: Planeswalker vs Draft Fan" })).toBeTruthy();
+    for (const name of ["League Table week", "Weekly Matches week", "Card Pool week"]) {
+      const week = screen.getByRole("combobox", { name }) as HTMLSelectElement;
+      expect(week.selectedOptions[0]?.textContent).toBe("Week 2");
+    }
+  });
+
+  it("commissioner dashboard week label", async () => {
+    renderAt("/commissioner");
+    expect((await screen.findByText("Stage")).nextElementSibling?.textContent).toBe("Week 2");
+  });
+
+  it("profile next opponent", async () => {
+    renderAt("/profile");
+    expect((await screen.findByText("Next Opponent")).nextElementSibling?.textContent).toBe("Draft Fan");
   });
 });
 
