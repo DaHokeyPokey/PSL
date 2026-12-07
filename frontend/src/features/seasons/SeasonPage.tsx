@@ -119,7 +119,7 @@ export function SeasonPage() {
   const [isPoolLoading, setIsPoolLoading] = useState(false);
   // Bumped when the page regains focus, so the pools reload.
   const [poolRefreshKey, setPoolRefreshKey] = useState(0);
-  // The league date the current week is worked out for, checked again when the page regains focus.
+  // The league date the current week is worked out for, read again with each season load and on focus.
   const [today, setToday] = useState(todayDateString);
   // The season whose first pool load settled; a stale load can only name the season left behind.
   const [firstPoolSeasonId, setFirstPoolSeasonId] = useState<string | null>(null);
@@ -169,6 +169,8 @@ export function SeasonPage() {
         ]);
         if (isMounted) {
           setLeagueTableStandings(standings);
+          // The page can stay open past midnight: each season's weeks are read against today's date.
+          setToday(todayDateString());
           setData({
             bracket,
             schedule,
@@ -345,15 +347,18 @@ export function SeasonPage() {
     }
 
     let isMounted = true;
+    let latestRefresh = 0;
     // Like the schedule's refresh: a Weekly Add saved in another tab, a result confirmed since and a week
     // started since all show on return (#514). The pools reload after the standings, so only once.
     const refresh = async () => {
+      const thisRefresh = ++latestRefresh;
       // Keep the last loaded standings and schedule when they cannot load; the next focus tries again.
       const reloaded = await Promise.all([
         loadSeasonStandings(poolSeasonId),
         loadOptionalSchedule(poolSeasonId)
       ]).catch(() => null);
-      if (!isMounted) {
+      // Only the latest refresh lands, so an older one that answers last cannot undo a newer one.
+      if (!isMounted || thisRefresh !== latestRefresh) {
         return;
       }
       if (reloaded) {

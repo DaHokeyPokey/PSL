@@ -1973,6 +1973,102 @@ describe("season routes", () => {
     ).toBe(false);
   });
 
+  it("works the next season's current week out from today's date, not the date the page opened on", async () => {
+    // Friday night of Week 1, an hour before New York midnight.
+    vi.setSystemTime(new Date("2026-06-13T03:00:00Z"));
+    let goTo: (path: string) => void = () => undefined;
+    function NavigationHandle() {
+      const navigate = useNavigate();
+      goTo = (path) => void navigate(path);
+      return null;
+    }
+    const seasonTwo = seasonEnvelope("member", "scheduled") as { season: Record<string, unknown> };
+    const fetchMock = vi.fn((url: string) =>
+      Promise.resolve().then(() =>
+        url.endsWith("/seasons/season-2")
+          ? jsonResponse({ season: { ...seasonTwo.season, id: "season-2" } })
+          : seasonPageResponse(url)
+      )
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    render(
+      <MemoryDataRouter initialEntries={["/seasons/season-1"]}>
+        <NavigationHandle />
+        <AppRoutes />
+      </MemoryDataRouter>
+    );
+    await screen.findByRole("region", { name: "Card Pool" });
+    expect(seasonWeekValues()).toEqual(["round-1", "round-1", "round-1"]);
+
+    // Week 2 starts while the page stays open, and the player goes straight to another season: no focus.
+    vi.setSystemTime(new Date("2026-06-13T05:00:00Z"));
+    act(() => goTo("/seasons/season-2"));
+
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([url]) => url.includes("/seasons/season-2/card-pool"))).toBe(true);
+    });
+    await waitFor(() => {
+      expect(seasonWeekValues()).toEqual(["round-2", "round-2", "round-2"]);
+    });
+    const seasonTwoRequests = (part: string) =>
+      fetchMock.mock.calls.map(([url]) => url).filter((url) => url.includes(`/seasons/season-2/${part}`));
+    expect(seasonTwoRequests("card-pool")).toEqual(["/api/v1/seasons/season-2/card-pool/breakdown?week=2"]);
+    expect(seasonTwoRequests("standings?week=")).toEqual([]);
+  });
+
+  it("keeps a newer focus refresh's standings and schedule when an older one answers last", async () => {
+    const older = { schedule: twoWeekScheduleEnvelope(), standings: standingsEnvelope() };
+    const newer = { schedule: threeWeekScheduleEnvelope(), standings: weekTwoStandingsEnvelope() };
+    const loads = { schedule: 0, standings: 0 };
+    const releaseOlderRefresh: Array<() => void> = [];
+    const fetchMock = vi.fn((url: string) => {
+      const part = url.endsWith("/standings") ? "standings" : url.includes("/schedule") ? "schedule" : null;
+      if (part === null) {
+        return Promise.resolve().then(() => seasonPageResponse(url));
+      }
+      loads[part] += 1;
+      // Load 1 opens the page, load 2 is the older refresh and load 3 the newer one.
+      const body = loads[part] === 3 ? newer[part] : older[part];
+      if (loads[part] !== 2) {
+        return Promise.resolve(jsonResponse(body));
+      }
+      return new Promise<Response>((resolve) => {
+        releaseOlderRefresh.push(() => resolve(jsonResponse(body)));
+      });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const leagueTableWeeks = () =>
+      within(screen.getByRole("combobox", { name: "League Table week" })).getAllByRole("option");
+
+    renderAt("/seasons/season-1");
+
+    const leagueTableRegion = (await screen.findByRole("heading", { name: "League Table" })).closest(
+      "section"
+    ) as HTMLElement;
+    await screen.findByRole("region", { name: "Card Pool" });
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(releaseOlderRefresh).toHaveLength(2));
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(await within(leagueTableRegion).findByText("2-0")).toBeTruthy();
+    expect(leagueTableWeeks()).toHaveLength(3);
+
+    await act(async () => {
+      for (const release of releaseOlderRefresh) {
+        release();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(within(leagueTableRegion).getByText("2-0")).toBeTruthy();
+    expect(within(leagueTableRegion).queryByText("1-0")).toBeNull();
+    expect(leagueTableWeeks()).toHaveLength(3);
+  });
+
   // The current week is the latest week whose start date is on or before today in New York, else Week 1
   // (#514): the profile's and the commissioner dashboard's rule. Week 2 starts on Saturday 2026-06-13.
   it.each([
