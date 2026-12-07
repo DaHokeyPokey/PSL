@@ -164,6 +164,7 @@ function scheduleEnvelope(
           player_two: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
           bye_player: null,
           agreed_match_time_at: null,
+          agreed_match_date: null,
           agreed_match_time_set_by_user_id: null
         }
       ],
@@ -303,6 +304,7 @@ function upcomingDraftScheduleResponse(overrides: Record<string, unknown> = {}):
         player_two: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
         bye_player: null,
         agreed_match_time_at: null,
+        agreed_match_date: null,
         agreed_match_time_set_by_user_id: null
       },
       {
@@ -317,6 +319,7 @@ function upcomingDraftScheduleResponse(overrides: Record<string, unknown> = {}):
         player_two: { id: "user-3", username: "sentmage", display_name: "Sent Mage" },
         bye_player: null,
         agreed_match_time_at: null,
+        agreed_match_date: null,
         agreed_match_time_set_by_user_id: null
       },
       {
@@ -331,6 +334,7 @@ function upcomingDraftScheduleResponse(overrides: Record<string, unknown> = {}):
         player_two: { id: "user-1", username: "commish", display_name: "Commissioner" },
         bye_player: null,
         agreed_match_time_at: null,
+        agreed_match_date: null,
         agreed_match_time_set_by_user_id: null
       }
     ],
@@ -685,6 +689,7 @@ describe("Commissioner portal routes", () => {
               player_two: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
               bye_player: null,
               agreed_match_time_at: null,
+              agreed_match_date: null,
               agreed_match_time_set_by_user_id: null
             }
           ]
@@ -759,6 +764,7 @@ describe("Commissioner portal routes", () => {
               player_two: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
               bye_player: null,
               agreed_match_time_at: null,
+              agreed_match_date: null,
               agreed_match_time_set_by_user_id: null
             }
           ]
@@ -1047,6 +1053,7 @@ describe("Commissioner portal routes", () => {
             player_two: { id: "user-1", username: "commish", display_name: "Commissioner" },
             bye_player: null,
             agreed_match_time_at: null,
+            agreed_match_date: null,
             agreed_match_time_set_by_user_id: null
           }
         })
@@ -1327,6 +1334,7 @@ describe("Commissioner portal routes", () => {
       player_two: stormcaller,
       bye_player: null,
       agreed_match_time_at: null,
+      agreed_match_date: null,
       agreed_match_time_set_by_user_id: null
     };
     const fetchMock = vi
@@ -1435,6 +1443,7 @@ describe("Commissioner portal routes", () => {
       player_two: playerTwo,
       bye_player: byePlayer,
       agreed_match_time_at: null,
+      agreed_match_date: null,
       agreed_match_time_set_by_user_id: null
     });
     const fetchMock = vi
@@ -1957,6 +1966,7 @@ describe("Commissioner portal routes", () => {
               player_two: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
               bye_player: null,
               agreed_match_time_at: null,
+              agreed_match_date: null,
               agreed_match_time_set_by_user_id: null,
               result_summary: null
             },
@@ -1972,6 +1982,7 @@ describe("Commissioner portal routes", () => {
               player_two: { id: "user-4", username: "rootbinder", display_name: "Root Binder" },
               bye_player: null,
               agreed_match_time_at: null,
+              agreed_match_date: null,
               agreed_match_time_set_by_user_id: null,
               result_summary: null
             }
@@ -1996,6 +2007,7 @@ describe("Commissioner portal routes", () => {
             player_two: { id: "user-4", username: "rootbinder", display_name: "Root Binder" },
             bye_player: null,
             agreed_match_time_at: null,
+            agreed_match_date: null,
             agreed_match_time_set_by_user_id: null,
             result_summary: null
           }
@@ -2531,6 +2543,7 @@ describe("Commissioner portal routes", () => {
               player_two: { id: "user-1", username: "commish", display_name: "Commissioner" },
               bye_player: null,
               agreed_match_time_at: null,
+              agreed_match_date: null,
               agreed_match_time_set_by_user_id: null
             }
           ]

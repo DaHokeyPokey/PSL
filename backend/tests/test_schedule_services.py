@@ -1258,6 +1258,7 @@ def test_edit_published_match_keeps_agreed_time_and_main_table_only_while_they_s
     agreed_at = datetime(2099, 6, 8, 19, 0, tzinfo=UTC)
     match.is_main_table = True
     match.agreed_match_time_at = agreed_at
+    match.agreed_match_date = date(2099, 6, 8)
     match.agreed_match_time_set_by_user_id = match.player_one_user_id
 
     if change == "swap_order":
@@ -1272,6 +1273,7 @@ def test_edit_published_match_keeps_agreed_time_and_main_table_only_while_they_s
         schedule.edit(match, round_number=2)
 
     assert (match.agreed_match_time_at == agreed_at) is keeps_agreed_time
+    assert (match.agreed_match_date == date(2099, 6, 8)) is keeps_agreed_time
     assert (match.agreed_match_time_set_by_user_id is not None) is keeps_agreed_time
     assert match.is_main_table is keeps_main_table
 
@@ -1302,13 +1304,15 @@ def test_get_schedule_lists_the_saved_roster_including_a_player_with_no_fixtures
     assert [player.id for player in ScheduleResponse.from_result(result).participants] == roster
 
 
-@pytest.mark.parametrize("cleared", [False, True])
+@pytest.mark.parametrize("agreement", ["time", "date", "cleared"])
 @pytest.mark.parametrize("in_catch_up", [False, True])
 @pytest.mark.parametrize("kind", [SeasonScheduleKind.REGULAR_SEASON, SeasonScheduleKind.PLAYOFF])
 def test_set_agreed_match_time_notifies_opponent_managers_and_audits(
-    in_catch_up: bool, kind: SeasonScheduleKind, cleared: bool
+    in_catch_up: bool, kind: SeasonScheduleKind, agreement: str
 ) -> None:
-    # Each reader sees the time in their profile timezone, else the league's (#272).
+    # Each reader sees the time in their profile timezone, else the league's (#272). A date
+    # without a time reads as the date alone (D-155).
+    cleared = agreement == "cleared"
     actor = _user(username="player-one", display_name="Player One")
     opponent = _user(username="player-two", display_name="Player Two", timezone="America/Chicago")
     commissioner = _user(username="commish", display_name="Commissioner")
@@ -1343,7 +1347,8 @@ def test_set_agreed_match_time_notifies_opponent_managers_and_audits(
         player_one_user_id=actor.id,
         player_two_user_id=opponent.id,
     )
-    agreed_time = None if cleared else datetime(2099, 6, 2, 23, 0, tzinfo=UTC)
+    agreed_time = datetime(2099, 6, 2, 23, 0, tzinfo=UTC) if agreement == "time" else None
+    agreed_date = None if cleared else date(2099, 6, 2)
     # Catch-up sends no notifications, so it never looks up the managers or the match's names.
     notice: list[list[object]] = (
         [] if in_catch_up else [[round_record], [opponent, actor, commissioner, admin]]
@@ -1373,12 +1378,15 @@ def test_set_agreed_match_time_notifies_opponent_managers_and_audits(
             match_id=match.id,
             actor_user_id=actor.id,
             actor_global_roles=(),
+            agreed_match_date=None if agreement == "time" else agreed_date,
             agreed_match_time_at=agreed_time,
             request_id="request-123",
         )
     )
 
     assert result.match.agreed_match_time_at == agreed_time
+    # A time sets its New York date too.
+    assert result.match.agreed_match_date == agreed_date
     assert result.match.agreed_match_time_set_by_user_id == actor.id
     notifications = [item for item in db.added if isinstance(item, Notification)]
     assert {notification.user_id for notification in notifications} == (
@@ -1391,7 +1399,9 @@ def test_set_agreed_match_time_notifies_opponent_managers_and_audits(
     week = "Week 1" if kind is SeasonScheduleKind.REGULAR_SEASON else "Round 1"
 
     def change(time: str) -> str:
-        return "no longer has an agreed time." if cleared else f"is now set for {time}."
+        if cleared:
+            return "no longer has an agreed time."
+        return f"is now set for {'Tue, Jun 2' if agreement == 'date' else time}."
 
     assert {notification.user_id: notification.body for notification in notifications} == (
         {}
@@ -1474,3 +1484,48 @@ def test_set_agreed_match_time_refuses_playoff_match(
         assert raised.value.blockers == ("bye_not_editable_as_match",)
     assert db.commit_count == 0
     assert not [item for item in db.added if isinstance(item, Notification)]
+
+
+def test_set_agreed_match_time_refuses_a_time_on_another_new_york_date() -> None:
+    # A date and a time name the same New York day (D-155): 1:00 AM UTC on Jun 3 is Jun 2 there.
+    actor = _user(username="actor")
+    opponent = _user(username="opponent")
+    season = _season(actor.id, status=SeasonStatus.ACTIVE)
+    actor_participant = _participant(season.id, actor.id, 1)
+    schedule = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        kind=SeasonScheduleKind.REGULAR_SEASON,
+        status=SeasonScheduleStatus.PUBLISHED,
+        version=1,
+    )
+    match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        round_id=uuid.uuid4(),
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_user_id=actor.id,
+        player_two_user_id=opponent.id,
+    )
+    db = FakeScheduleQuerySession(
+        execute_results=[[season], [actor_participant], [match], [schedule]]
+    )
+
+    with pytest.raises(ScheduleValidationError) as raised:
+        asyncio.run(
+            set_agreed_match_time(
+                db,
+                season_id=season.id,
+                match_id=match.id,
+                actor_user_id=actor.id,
+                actor_global_roles=(),
+                agreed_match_date=date(2099, 6, 3),
+                agreed_match_time_at=datetime(2099, 6, 3, 1, 0, tzinfo=UTC),
+            )
+        )
+
+    assert raised.value.blockers == ("agreed_match_date_mismatch",)
+    assert match.agreed_match_date is None
+    assert db.commit_count == 0

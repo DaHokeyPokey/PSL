@@ -65,6 +65,7 @@ from tests.integration.test_postgres import (
     _alembic_head,
     _drop_test_schema,
     _run_alembic,
+    _set_later_columns,
     _test_schema,
 )
 from tests.support.season_api_fixtures import _season_deck
@@ -330,9 +331,12 @@ def test_result_flow_migration_labels_each_submission_and_the_downgrade_drops_di
             for row in rows.values():
                 await session.execute(_INSERT_OLD_SUBMISSION, row)
 
+    sessionmaker = db_session.get_sessionmaker()
     try:
+        integration_loop.run_until_complete(_set_later_columns(sessionmaker, add=True))
         integration_loop.run_until_complete(seed_old_rows())
     finally:
+        integration_loop.run_until_complete(_set_later_columns(sessionmaker, add=False))
         upgraded = _run_alembic("upgrade", "head")
     assert upgraded.returncode == 0, upgraded.stderr
 
@@ -644,17 +648,23 @@ def test_one_player_enters_the_result_and_the_other_player_sees_it_without_the_d
     )
     assert (seen_by_cal.submissions, seen_by_cal.auto_confirm_at) == ([], None)
 
-    # Only Bea hears about it, with the deadline in her time zone.
-    [notice] = run(_notifications(world.season.id))
-    assert (notice.user_id, notice.type, notice.title, notice.actor_user_id) == (
-        world.bea.id,
+    # Bea hears about it, with the deadline in her time zone. The entry is the match's first, so
+    # it opens both players' Week 1 Weekly Add (#527): Ann hears that too.
+    notices = {notice.user_id: notice for notice in run(_notifications(world.season.id))}
+    assert set(notices) == {world.ann.id, world.bea.id}
+    notice = notices[world.bea.id]
+    assert (notice.type, notice.title, notice.actor_user_id) == (
         NotificationType.MATCH_RESULT_ENTERED,
         "Match result entered",
         world.ann.id,
     )
     assert notice.body == (
         "Ann entered the result of your Week 1 match vs Ann: Ann won 2-1. "
-        "Confirm or dispute it by Mon, Jun 8, 12:00 AM EDT."
+        "Confirm or dispute it by Mon, Jun 8, 12:00 AM EDT. Your Week 1 Weekly Add is open."
+    )
+    assert notices[world.ann.id].body == (
+        "You entered the result of your Week 1 match vs Bea: Ann won 2-1."
+        " Your Week 1 Weekly Add is open."
     )
     assert [audit.action for audit in run(_audits(world.matches[0].id))] == ["match.result_submit"]
 
@@ -758,12 +768,16 @@ def test_the_entering_player_edits_or_withdraws_until_the_other_player_answers(
             )
         )
 
-    # Bea hears about each change.
-    notices = run(_notifications(world.season.id))
-    assert [(notice.user_id, notice.type, notice.title) for notice in notices] == [
-        (world.bea.id, NotificationType.MATCH_RESULT_ENTERED, "Match result entered"),
-        (world.bea.id, NotificationType.MATCH_RESULT_ENTERED, "Match result edited"),
-        (world.bea.id, NotificationType.MATCH_RESULT_ENTERED, "Match result withdrawn"),
+    # Bea hears about each change; Ann only that her entry opened her Week 1 Weekly Add (#527).
+    all_notices = run(_notifications(world.season.id))
+    assert [(notice.type, notice.title) for notice in all_notices if notice.user_id == world.ann.id] == [
+        (NotificationType.MATCH_RESULT_ENTERED, "Match result entered")
+    ]
+    notices = [notice for notice in all_notices if notice.user_id == world.bea.id]
+    assert [(notice.type, notice.title) for notice in notices] == [
+        (NotificationType.MATCH_RESULT_ENTERED, "Match result entered"),
+        (NotificationType.MATCH_RESULT_ENTERED, "Match result edited"),
+        (NotificationType.MATCH_RESULT_ENTERED, "Match result withdrawn"),
     ]
     assert notices[1].body == (
         "Ann edited the result of your Week 1 match vs Ann: Bea won 2-0. "
@@ -845,19 +859,17 @@ def test_confirming_the_entry_as_seen_confirms_it_with_the_confirmers_deck(
     assert (confirmation.winner_user_id, confirmation.player_one_game_wins) == (world.ann.id, 2)
     assert run(_snapshot_deck_ids(confirmation.id)) == [world.bea_deck.id]
 
-    # Today's confirmation: Ann and the commissioner hear it, and the final result opens each
-    # player's next Weekly Add (#451), so Bea hears that too; the standings count it.
+    # Today's confirmation: Ann and the commissioner hear it; the standings count it. Ann's
+    # entry already opened both players' Week 1 Weekly Add (#527), so the confirmation doesn't.
     notices = [
         n for n in run(_notifications(world.season.id)) if n.title == "Match result confirmed"
     ]
     assert {(notice.user_id, notice.type) for notice in notices} == {
         (world.ann.id, NotificationType.MATCH_RESULT),
-        (world.bea.id, NotificationType.MATCH_RESULT),
         (world.commissioner.id, NotificationType.MATCH_RESULT),
     }
     assert next(n.body for n in notices if n.user_id == world.ann.id) == (
         "The result of your Week 1 match vs Bea is confirmed: Ann won 2-1."
-        " Your Week 1 Weekly Add is open."
     )
     assert [(audit.action, audit.actor_user_id) for audit in run(_audits(world.matches[0].id))] == [
         ("match.result_submit", world.ann.id),
@@ -1092,9 +1104,9 @@ def test_an_unanswered_entry_confirms_itself_once_at_its_deadline(
         world.bea.id,
         world.commissioner.id,
     }
+    # The entry opened the Weekly Adds already (#527).
     assert next(n.body for n in notices if n.user_id == world.bea.id) == (
         "The result of your Week 1 match vs Ann confirmed automatically: Ann won 2-1."
-        " Your Week 1 Weekly Add is open."
     )
 
     # Two passes at once confirm the raced entry once.
@@ -1424,7 +1436,8 @@ def test_two_players_entering_the_result_at_once_store_one_entry(
         )
         run(_act(result_services.withdraw_match_result, **_player(world, world.ann)))
         earlier_audits = ["match.result_submit", "match.result_withdraw"]
-        earlier_notices = {"Match result entered": 1, "Match result withdrawn": 1}
+        # Each entry opens both players' Week 1 Weekly Add (#527), so both hear about it.
+        earlier_notices = {"Match result entered": 2, "Match result withdrawn": 1}
 
     ann_entry, bea_entry = run(
         _race(
@@ -1453,7 +1466,7 @@ def test_two_players_entering_the_result_at_once_store_one_entry(
         "match.result_submit",
     ]
     notices = Counter(notice.title for notice in run(_notifications(world.season.id)))
-    assert notices == Counter(earlier_notices) + Counter({"Match result entered": 1})
+    assert notices == Counter(earlier_notices) + Counter({"Match result entered": 2})
 
 
 def _rival_write(world: SimpleNamespace, rival: str) -> Coroutine[Any, Any, Any]:
@@ -1485,7 +1498,7 @@ _CONFIRM_OUTCOME = (
     SeasonMatchResultStatus.CONFIRMED,
     [_ENTRY, SeasonResultSubmissionKind.CONFIRM],
     "match.result_confirm",
-    {"Match result confirmed": 3},
+    {"Match result confirmed": 2},
 )
 _RIVAL_OUTCOMES = {
     "edit": (
@@ -1530,8 +1543,9 @@ def _assert_one_outcome(
         "match.result_submit",
         audit_action,
     ]
+    # Ann's entry told both players (#527).
     assert Counter(notice.title for notice in run(_notifications(world.season.id))) == Counter(
-        {"Match result entered": 1, **notices}
+        {"Match result entered": 2, **notices}
     )
     # Only a confirmation reaches the playoff advancement step, and only once. The deadline pass
     # also confirms other tests' due entries, so count this match only.

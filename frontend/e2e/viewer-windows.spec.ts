@@ -24,7 +24,10 @@ async function serveOpenWeek(route: Route): Promise<void> {
     season_remaining_cards: 225,
     eligible: true,
     bye_cards: 0,
-    open_weeks: [{ week_number: weekNumber, closes_at: "2099-01-01T05:00:00Z", eligible: true, submitted_cards: 0 }]
+    open_weeks: [
+      { week_number: weekNumber, closes_at: "2099-01-01T05:00:00Z", closes_with: "agreed_time", eligible: true, submitted_cards: 0 }
+    ],
+    locked_weeks: []
   };
   await route.fulfill({ json: { submission: { week_number: weekNumber, items: [], allowance }, deck_changes: [] } });
 }

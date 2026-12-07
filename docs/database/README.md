@@ -278,6 +278,16 @@ The downgrade loses no history (D-146: result snapshots are the league's history
 
 Rolling back only the image is not safe after `20261205_0041`: roll the image back only to a version that contains #511, or restore a database backup taken before `20261205_0041`. An older image doesn't set `recorded_season_deck_id` on the results it takes (once such a result's deck is deleted, the deck spotlight can group it only by season and stored name), and when it edits a pending entry whose deck was deleted, it erases the deck that entry stored. For the same reason an older image must not serve while the new schema is live: update the image first, then run `alembic upgrade head` (PSL's Unraid order), or stop the app for the migration. Until the upgrade runs, the new image on the old schema fails wherever it reads or writes match results (match pages, profiles, deck stats), because it expects `recorded_season_deck_id`; run the upgrade right after the image update.
 
+### Migration 0043 agreed match date
+
+Migration `20261207_0043` lets players agree a match date without a time (#527, D-155). It adds nullable `season_matches.agreed_match_date`, the league's New York date. `agreed_match_time_at` stays, and is set only when a time is agreed, on that date. The upgrade fills `agreed_match_date` from every agreed time already saved, at its New York date; that fill is the only row change.
+
+A Weekly Add week locks when the player's next match starts: at its agreed time, or at 12:00 AM New York on an agreed date without a time (D-154).
+
+The downgrade loses no agreement (D-146). Like any downgrade it needs a verified backup and explicit operator approval ([Migration failure recovery](#migration-failure-recovery)). It locks `season_matches` until it commits, then drops the column only while every agreed date has its time. Once any match has a date agreed without a time, it refuses and changes nothing; restore a database backup taken before `20261207_0043` instead.
+
+Rolling back only the image is not safe after `20261207_0043`: an older image ignores `agreed_match_date`, so a date agreed without a time shows as no agreement and locks no Weekly Add. Roll the image back only to a version that contains #527, or restore a database backup taken before `20261207_0043`.
+
 ### Distributed Scryfall sync lock
 
 Scryfall bulk sync uses PostgreSQL session-level advisory lock key `16001016`. Key is fixed in application code and is not derived from request data or runtime hashing. Lock scope is one PostgreSQL database, so every web worker and scheduled job must use the same database to coordinate.

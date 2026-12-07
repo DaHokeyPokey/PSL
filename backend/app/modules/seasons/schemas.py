@@ -870,6 +870,9 @@ class ScheduleMainTableRequest(BaseModel):
 
 
 class ScheduleAgreedMatchTimeRequest(BaseModel):
+    # A New York date with an optional time on it (D-155); a time alone sets its date. No date
+    # and no time clears the agreement.
+    agreed_match_date: date | None = None
     agreed_match_time_at: datetime | None = None
 
 
@@ -954,6 +957,7 @@ class ScheduleMatchResponse(BaseModel):
     player_two: SchedulePlayerResponse | None
     bye_player: SchedulePlayerResponse | None
     agreed_match_time_at: datetime | None
+    agreed_match_date: date | None
     agreed_match_time_set_by_user_id: uuid.UUID | None
     result_summary: ScheduleResultSummaryResponse | None
 
@@ -984,6 +988,7 @@ class ScheduleMatchResponse(BaseModel):
                 else None
             ),
             agreed_match_time_at=result.match.agreed_match_time_at,
+            agreed_match_date=result.match.agreed_match_date,
             agreed_match_time_set_by_user_id=result.match.agreed_match_time_set_by_user_id,
             result_summary=(
                 ScheduleResultSummaryResponse.from_result(result.result_summary)
@@ -1378,6 +1383,7 @@ class PlayoffMatchResponse(BaseModel):
     winner_place: int | None
     loser_place: int | None
     agreed_match_time_at: datetime | None
+    agreed_match_date: date | None
     agreed_match_time_set_by_user_id: uuid.UUID | None
     # The linked match's result status, as on the weekly board (#498): tbd, entered, dispute,
     # confirmed, forfeit or cancelled. Null in a draft bracket and before a match is linked.
@@ -1462,6 +1468,7 @@ class PlayoffBracketResponse(BaseModel):
                     agreed_match_time_at=(
                         linked.agreed_match_time_at if linked is not None else None
                     ),
+                    agreed_match_date=linked.agreed_match_date if linked is not None else None,
                     agreed_match_time_set_by_user_id=(
                         linked.agreed_match_time_set_by_user_id if linked is not None else None
                     ),

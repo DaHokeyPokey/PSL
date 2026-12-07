@@ -223,6 +223,7 @@ def test_generate_schedule_allows_admin_wildcard_permission(
                     },
                     "bye_player": None,
                     "agreed_match_time_at": None,
+                    "agreed_match_date": None,
                     "agreed_match_time_set_by_user_id": None,
                     "result_summary": {
                         "status": "confirmed",
@@ -375,7 +376,7 @@ def test_member_can_set_agreed_match_time_with_schedule_read_permission(
     actor = _user(username="player-one")
     season_id = uuid.uuid4()
     result = _schedule_result(season_id).matches[0]
-    result.match.agreed_match_time_at = datetime(2099, 6, 2, 23, 0, tzinfo=UTC)
+    result.match.agreed_match_date = date(2099, 6, 2)
     result.match.agreed_match_time_set_by_user_id = actor.id
     calls: list[dict[str, object]] = []
 
@@ -393,7 +394,8 @@ def test_member_can_set_agreed_match_time_with_schedule_read_permission(
 
     response = client.put(
         f"/api/v1/seasons/{season_id}/schedule/matches/{result.match.id}/agreed-time",
-        json={"agreed_match_time_at": "2099-06-02T23:00:00Z"},
+        # A date with no time (D-155).
+        json={"agreed_match_date": "2099-06-02", "agreed_match_time_at": None},
     )
 
     assert response.status_code == 200
@@ -402,8 +404,10 @@ def test_member_can_set_agreed_match_time_with_schedule_read_permission(
     assert calls[0]["match_id"] == result.match.id
     assert calls[0]["actor_user_id"] == actor.id
     assert calls[0]["actor_global_roles"] == ()
-    assert calls[0]["agreed_match_time_at"] == datetime(2099, 6, 2, 23, 0, tzinfo=UTC)
-    assert response.json()["match"]["agreed_match_time_at"] == "2099-06-02T23:00:00Z"
+    assert calls[0]["agreed_match_date"] == date(2099, 6, 2)
+    assert calls[0]["agreed_match_time_at"] is None
+    assert response.json()["match"]["agreed_match_date"] == "2099-06-02"
+    assert response.json()["match"]["agreed_match_time_at"] is None
 
 
 def test_publish_schedule_maps_validation_failure(

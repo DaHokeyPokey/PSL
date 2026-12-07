@@ -26,6 +26,7 @@ from app.modules.decks import services as deck_services
 from app.modules.decks.models import ProfileDeckCard, SeasonDeckCard
 from tests.integration.test_postgres import (
     BACKEND_ROOT,
+    _alembic_head,
     _drop_test_schema,
     _run_alembic,
     _test_schema,
@@ -187,7 +188,7 @@ def test_the_cover_downgrade_refuses_while_any_deck_has_a_chosen_cover(
             assert refused.returncode != 0
             assert _REFUSAL in refused.stderr
             # Nothing changed: the revision, the columns and the chosen cover are as they were.
-            assert _COVER_REVISION in _run_alembic("current").stdout
+            assert _alembic_head() in _run_alembic("current").stdout
             assert run(_cover_columns(postgres_engine)) == _COLUMNS_AT_HEAD
             assert run(_stored_cover(table, deck_id)) == card.id
         finally:
@@ -273,7 +274,7 @@ def test_the_cover_downgrade_waits_for_a_cover_write_then_refuses(
         returncode, stderr = run(downgrade_during_a_cover_write())
         assert returncode != 0
         assert _REFUSAL in stderr
-        assert _COVER_REVISION in _run_alembic("current").stdout
+        assert _alembic_head() in _run_alembic("current").stdout
         assert run(_cover_columns(postgres_engine)) == _COLUMNS_AT_HEAD
         assert run(_stored_cover(table, deck_id)) == card.id
     finally:

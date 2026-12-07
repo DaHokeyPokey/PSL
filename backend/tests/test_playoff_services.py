@@ -282,6 +282,7 @@ class DeleteRecordingPlayoffSession(FakePlayoffSession):
 
 
 _AGREED_AT = datetime(2099, 9, 9, 23, 0, tzinfo=UTC)
+_AGREED_ON = date(2099, 9, 9)
 
 
 def _hand_ordered_draft_session(
@@ -319,10 +320,12 @@ def _hand_ordered_draft_session(
             is_bye=False,
             player_one_user_id=users[one].id,
             player_two_user_id=users[two].id,
-            agreed_match_time_at=_AGREED_AT if reopened else None,
+            # The first pair agreed a date and a time, the others only a date (D-155).
+            agreed_match_date=_AGREED_ON if reopened else None,
+            agreed_match_time_at=_AGREED_AT if reopened and index == 0 else None,
             agreed_match_time_set_by_user_id=users[one].id if reopened else None,
         )
-        for _, one, two in old_pairs
+        for index, (_, one, two) in enumerate(old_pairs)
     )
     old_playoff_matches = tuple(
         SeasonPlayoffMatch(
@@ -431,11 +434,16 @@ def test_generating_again_keeps_an_agreed_time_only_where_the_same_pairing_survi
     }
     kept = season_matches[frozenset((users[2].id, users[5].id))]
     changed = season_matches[frozenset((users[3].id, users[4].id))]
-    assert (kept.agreed_match_time_at, kept.agreed_match_time_set_by_user_id) == (
-        _AGREED_AT,
-        users[2].id,
-    )
-    assert (changed.agreed_match_time_at, changed.agreed_match_time_set_by_user_id) == (None, None)
+    assert (
+        kept.agreed_match_date,
+        kept.agreed_match_time_at,
+        kept.agreed_match_time_set_by_user_id,
+    ) == (_AGREED_ON, _AGREED_AT, users[2].id)
+    assert (
+        changed.agreed_match_date,
+        changed.agreed_match_time_at,
+        changed.agreed_match_time_set_by_user_id,
+    ) == (None, None, None)
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert audit_logs[0].metadata_json["carried_agreed_times"] == 1
 
@@ -452,14 +460,14 @@ def test_generating_again_matches_agreed_times_by_round_and_pair_whatever_the_si
     # The standings order meets 3 v 6 and 4 v 5, both in round 1.
     moved_round = season_matches[frozenset((users[2].id, users[5].id))]
     swapped_sides = season_matches[frozenset((users[3].id, users[4].id))]
-    assert (moved_round.agreed_match_time_at, moved_round.agreed_match_time_set_by_user_id) == (
-        None,
-        None,
-    )
-    assert (swapped_sides.agreed_match_time_at, swapped_sides.agreed_match_time_set_by_user_id) == (
-        _AGREED_AT,
-        users[4].id,
-    )
+    assert (moved_round.agreed_match_date, moved_round.agreed_match_time_at) == (None, None)
+    assert moved_round.agreed_match_time_set_by_user_id is None
+    # A date agreed without a time is kept the same way.
+    assert (
+        swapped_sides.agreed_match_date,
+        swapped_sides.agreed_match_time_at,
+        swapped_sides.agreed_match_time_set_by_user_id,
+    ) == (_AGREED_ON, None, users[4].id)
 
 
 def test_generating_is_refused_in_an_archived_season_and_keeps_its_draft_bracket() -> None:
@@ -977,6 +985,7 @@ def test_playoff_bracket_response_carries_linked_match_agreed_time(by_id: bool) 
         is_bye=False,
         player_one_user_id=player_one.id,
         player_two_user_id=player_two.id,
+        agreed_match_date=date(2099, 9, 8),
         agreed_match_time_at=datetime(2099, 9, 8, 23, 0, tzinfo=UTC),
         agreed_match_time_set_by_user_id=player_one.id,
     )
@@ -1019,8 +1028,10 @@ def test_playoff_bracket_response_carries_linked_match_agreed_time(by_id: bool) 
 
     matches = PlayoffBracketResponse.from_result(result).matches
     assert matches[0].agreed_match_time_at == datetime(2099, 9, 8, 23, 0, tzinfo=UTC)
+    assert matches[0].agreed_match_date == date(2099, 9, 8)
     assert matches[0].agreed_match_time_set_by_user_id == player_one.id
     assert matches[1].agreed_match_time_at is None
+    assert matches[1].agreed_match_date is None
     assert matches[1].agreed_match_time_set_by_user_id is None
 
 
@@ -1309,6 +1320,7 @@ def test_reseeding_keeps_an_agreed_time_only_for_the_same_pairing(
         is_bye=False,
         player_one_user_id=user_ids["a"],
         player_two_user_id=user_ids["d"],
+        agreed_match_date=date(2099, 9, 8),
         agreed_match_time_at=agreed_at,
         agreed_match_time_set_by_user_id=user_ids["d"],
     )
@@ -1333,6 +1345,7 @@ def test_reseeding_keeps_an_agreed_time_only_for_the_same_pairing(
     assert season_match.player_one_user_id == user_ids[new_pairing[0]]
     assert season_match.player_two_user_id == user_ids[new_pairing[1]]
     assert season_match.agreed_match_time_at == (agreed_at if keeps_agreed_time else None)
+    assert season_match.agreed_match_date == (date(2099, 9, 8) if keeps_agreed_time else None)
     assert season_match.agreed_match_time_set_by_user_id == (
         user_ids["d"] if keeps_agreed_time else None
     )

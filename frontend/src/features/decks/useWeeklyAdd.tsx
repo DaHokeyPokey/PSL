@@ -7,10 +7,12 @@ import {
   loadWeeklySubmission,
   upsertWeeklySubmission,
   type SeasonDeckChange,
+  type WeeklyAddLockedWeek,
   type WeeklyAddOpenWeek,
-  type WeeklySubmission
+  type WeeklySubmission,
+  type WeeklySubmissionAllowance
 } from "../../api/vault";
-import { formatDate, formatMatchTime } from "../../app/formatTime";
+import { formatDate, formatLeagueDay, formatMatchTime } from "../../app/formatTime";
 import { todayDateString } from "../../app/sandboxClock";
 import {
   ANNOUNCEMENT_LOST_NOTE,
@@ -50,6 +52,8 @@ export function useWeeklyAdd(
   const [catchUpLastWeek, setCatchUpLastWeek] = useState<number | null>(null);
   // The weeks the player can save a Weekly Add to now, from the last submission the server sent (#451).
   const [openWeeks, setOpenWeeks] = useState<WeeklyAddOpenWeek[]>([]);
+  // The weeks that locked since they opened: listed, and opened read-only (#527).
+  const [lockedWeeks, setLockedWeeks] = useState<WeeklyAddLockedWeek[]>([]);
   const [isWeeklyAddDialogOpen, setIsWeeklyAddOpen] = useState(false);
   const isWeeklyAddOpen = inWindow !== undefined || isWeeklyAddDialogOpen;
   // Set when the in-page dialog stands in for a window the browser blocked.
@@ -88,6 +92,7 @@ export function useWeeklyAdd(
     setSeasonStartDate(null);
     setCatchUpLastWeek(null);
     setOpenWeeks([]);
+    setLockedWeeks([]);
     weekChosenRef.current = windowWeek !== null;
     void loadSeason(seasonId)
       .then((season) => {
@@ -145,9 +150,10 @@ export function useWeeklyAdd(
           return;
         }
         submissionTakenRef.current = sequence;
-        const { openWeeks: weeks } = submission.allowance;
-        setOpenWeeks(weeks);
-        const newestWeek = Math.max(0, ...weeks.map((week) => week.weekNumber));
+        showWeeks(submission.allowance);
+        const { lockedWeeks: locked, openWeeks: open } = submission.allowance;
+        // The newest open week, or the newest locked one when none is open.
+        const newestWeek = Math.max(0, ...(open.length > 0 ? open : locked).map((week) => week.weekNumber));
         if (!weekChosenRef.current && newestWeek > 0 && newestWeek !== currentWeekNumber) {
           keepWeeklyAddOpenRef.current = true;
           setCurrentWeekNumber(newestWeek);
@@ -194,7 +200,7 @@ export function useWeeklyAdd(
         }
         submissionTakenRef.current = sequence;
         setWeeklySubmission(submission);
-        setOpenWeeks(submission.allowance.openWeeks);
+        showWeeks(submission.allowance);
         if (!picksDifferRef.current) {
           setWeeklyDraftItems(draftItemsFromSubmission(submission));
         }
@@ -204,6 +210,11 @@ export function useWeeklyAdd(
     );
   }
 
+  function showWeeks({ lockedWeeks: locked, openWeeks: open }: WeeklySubmissionAllowance) {
+    setOpenWeeks(open);
+    setLockedWeeks(locked);
+  }
+
   const allowance = weeklySubmission?.allowance ?? null;
   const hasSavedPicks = (weeklySubmission?.items.length ?? 0) > 0;
   // Any open week with cards left or saved picks opens Weekly Add; saved picks can still be swapped.
@@ -211,6 +222,12 @@ export function useWeeklyAdd(
   const canOpenWeeklyAdd =
     catchUpLastWeek !== null || openWeeks.some((week) => week.eligible || week.submittedCards > 0);
   const openWeek = openWeeks.find((week) => week.weekNumber === allowance?.weekNumber) ?? null;
+  // A locked week shows what was added, and takes no changes (#527).
+  const isLockedWeek = lockedWeeks.some((week) => week.weekNumber === allowance?.weekNumber);
+  const listedWeeks = [
+    ...openWeeks.map(({ weekNumber }) => ({ isLocked: false, weekNumber })),
+    ...lockedWeeks.map(({ weekNumber }) => ({ isLocked: true, weekNumber }))
+  ].sort((first, second) => first.weekNumber - second.weekNumber);
   // The league's start date is a New York day, like the sandbox clock's today.
   const initialPoolOpensOn = seasonStartDate !== null && todayDateString() < seasonStartDate ? seasonStartDate : null;
   const weeklyAddLabel = "Weekly Add";
@@ -237,8 +254,10 @@ export function useWeeklyAdd(
     allowance.allowanceCards > 0 &&
     allowance.remainingCards > 0 &&
     allowance.seasonRemainingCards > 0;
-  // Saved picks keep the picker so they can still be changed.
-  const showWeeklyAddPicker = canAddCards || hasSavedPicks;
+  // Saved picks keep the picker so they can still be changed, unless the week is locked.
+  const showWeeklyAddPicker = !isLockedWeek && (canAddCards || hasSavedPicks);
+  // A changed winner can leave a week over its allowance (#527): its cards stay, and it takes no more.
+  const overAllowance = allowance === null ? 0 : allowance.submittedCards - allowance.allowanceCards;
 
   // The picks differ from the saved ones.
   const savedPicks = weeklySubmission ? draftItemsFromSubmission(weeklySubmission) : {};
@@ -314,7 +333,7 @@ export function useWeeklyAdd(
         submissionTakenRef.current = ++submissionSequenceRef.current;
         setWeeklySubmission(submission);
         setWeeklyDraftItems(draftItemsFromSubmission(submission));
-        setOpenWeeks(submission.allowance.openWeeks);
+        showWeeks(submission.allowance);
         setIsWeeklyAddOpen(false);
         const deckIds = submission.deckChanges.map((change) => change.deckId);
         setChangedDeckIds(deckIds);
@@ -409,7 +428,7 @@ export function useWeeklyAdd(
         title="Weekly Add"
       >
         {isWeeklyAddWindowBlocked && !inWindow ? <WindowBlockedNote /> : null}
-        {openWeeks.length > 0 ? (
+        {listedWeeks.length > 0 ? (
           <div className="field">
             <label className="label" htmlFor={weekSelectId}>
               Week
@@ -421,9 +440,10 @@ export function useWeeklyAdd(
                 onChange={(event) => chooseWeek(Number(event.target.value))}
                 value={currentWeekNumber}
               >
-                {openWeeks.map(({ weekNumber }) => (
+                {listedWeeks.map(({ isLocked, weekNumber }) => (
                   <option key={weekNumber} value={weekNumber}>
                     {weeklyAddWeekLabel(weekNumber)}
+                    {isLocked ? " (locked)" : ""}
                   </option>
                 ))}
               </select>
@@ -434,14 +454,12 @@ export function useWeeklyAdd(
           <div className="psl-weekly-add-allowance">
             <p>
               {weeklyAddWeekLabel(allowance.weekNumber)}: {allowance.allowanceCards} allowed
-              {byeNote}, {allowance.submittedCards} used,{" "}
+              {byeNote}, {allowance.submittedCards} used
+              {overAllowance > 0 ? ` (${overAllowance} over)` : ""},{" "}
               {allowance.remainingCards} left.
             </p>
-            {openWeek === null ? null : openWeek.closesAt === null ? (
-              <p>Open until catch-up is finished</p>
-            ) : (
-              <p>Open until {formatMatchTime(lastOpenMinute(openWeek.closesAt))}</p>
-            )}
+            {openWeek === null ? null : <p>{weekDeadline(openWeek)}</p>}
+            {isLockedWeek ? <p>{weeklyAddWeekLabel(allowance.weekNumber)} is locked: your next match has started.</p> : null}
             <p>
               Season: {allowance.seasonSubmittedCards} used, {allowance.seasonRemainingCards} left.
             </p>
@@ -451,7 +469,20 @@ export function useWeeklyAdd(
           </div>
         ) : null}
         {overageMessage ? <p className="help is-danger">{overageMessage}</p> : null}
-        {showWeeklyAddPicker ? (
+        {isLockedWeek && weeklySubmission !== null ? (
+          weeklySubmission.items.length > 0 ? (
+            <ul className="psl-weekly-add-locked-items">
+              {weeklySubmission.items.map((item) => (
+                <li key={weeklyAddPickKey(item.card.id, item.finish)}>
+                  {item.quantity} × {item.card.name}
+                  {item.finish === "nonfoil" ? "" : ` (${item.finish})`}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>No cards were added this week.</p>
+          )
+        ) : showWeeklyAddPicker ? (
           <WeeklyAddVault
             confirmAction={confirmAction}
             draftItems={weeklyDraftItems}
@@ -533,7 +564,28 @@ function draftItemsFromSubmission(submission: WeeklySubmission): WeeklyAddDraft 
   );
 }
 
-// The server closes a week at closesAt (New York midnight), so it stays open through the minute before.
+// The server closes a week at closesAt, so it stays open through the minute before.
 function lastOpenMinute(closesAt: string): Date {
   return new Date(Date.parse(closesAt) - 60_000);
+}
+
+// When the server locks an open week (#331, #527), as the players say it.
+function weekDeadline({ closesAt, closesWith }: WeeklyAddOpenWeek): string {
+  if (closesWith === "catch_up") {
+    return "Open until catch-up is finished";
+  }
+  if (closesWith === "first_playoff_match") {
+    return "Open until your first playoff match";
+  }
+  if (closesAt === null || closesWith === "next_match") {
+    return "Open until your next match starts";
+  }
+  if (closesWith === "agreed_time") {
+    return `Open until your next match: ${formatMatchTime(closesAt)}`;
+  }
+  // A date agreed without a time locks the week at 12:00 AM New York that day.
+  if (closesWith === "agreed_date") {
+    return `Open until the end of ${formatLeagueDay(lastOpenMinute(closesAt))}`;
+  }
+  return `Open until ${formatMatchTime(lastOpenMinute(closesAt))}`;
 }

@@ -765,10 +765,13 @@ class SeasonMatch(Base):
         ForeignKey("users.id"),
         nullable=True,
     )
+    # The agreed time is optional (D-155): set only with a time, on the agreed date.
     agreed_match_time_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
     )
+    # The agreed New York date, with or without a time.
+    agreed_match_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     agreed_match_time_set_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id"),

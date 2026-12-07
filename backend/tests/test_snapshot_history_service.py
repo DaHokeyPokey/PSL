@@ -847,6 +847,8 @@ def test_final_snapshot_captures_regular_season_matches_standings_and_seed_previ
         player_one_user_id=owner.id,
         player_two_user_id=challenger.id,
         result_activity_started_at=finalized_at,
+        # A date agreed without a time (D-155).
+        agreed_match_date=date(2026, 8, 30),
     )
     final_result = SeasonMatchResult(
         id=uuid.uuid4(),
@@ -902,6 +904,7 @@ def test_final_snapshot_captures_regular_season_matches_standings_and_seed_previ
             "bye_user_id": None,
             "bye_username": None,
             "agreed_match_time_at": None,
+            "agreed_match_date": "2026-08-30",
             "result_activity_started_at": "2026-08-31T04:00:00+00:00",
             "result_status": "confirmed",
             "winner_user_id": str(owner.id),

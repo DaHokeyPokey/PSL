@@ -413,3 +413,28 @@ def test_weekly_intake_closes_after_a_jump_past_the_week_end() -> None:
         clock_offset.reset(token)
 
     assert exc_info.value.code == "weekly_intake_window_closed"
+
+
+def test_a_jump_does_not_lock_a_week_whose_next_match_has_not_started() -> None:
+    # Week 1 (stored week 2) opened with the round 1 result. The round 2 match has no agreed date
+    # or result yet, so a jump far past its round's dates leaves the week open (#527).
+    today = datetime.now(NEW_YORK).date()
+    season = _season(
+        _set_record().id,
+        uuid.uuid4(),
+        status=SeasonStatus.ACTIVE,
+        season_start_date=today - timedelta(days=10),
+    )
+    rounds = card_pool_services._PlayerRounds(
+        results=frozenset({1}),
+        matches=frozenset({1, 2}),
+        starts={2: card_pool_services._MatchStart()},
+    )
+
+    token = clock_offset.set(timedelta(days=60))
+    try:
+        card_pool_services._ensure_player_weekly_intake_window_open(
+            season=season, rounds=rounds, week_number=2, timestamp=security.utc_now()
+        )
+    finally:
+        clock_offset.reset(token)

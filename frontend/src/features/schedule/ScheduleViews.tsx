@@ -21,6 +21,8 @@ import { slotPlayerName } from "../../app/playerName";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
 import {
   addDays,
+  agreedMatchStart,
+  formatAgreedMatchTime,
   formatMatchTime,
   formatOptionalDate,
   leagueTime,
@@ -108,6 +110,8 @@ export function SeasonMatchPage() {
   const [season, setSeason] = useState<SeasonDetail | null>(null);
   const [schedule, setSchedule] = useState<SeasonSchedule | null>(null);
   const [match, setMatch] = useState<ScheduleMatch | null>(null);
+  // The agreed date, and the optional time on it (D-155).
+  const [agreedDateInput, setAgreedDateInput] = useState("");
   const [agreedTimeInput, setAgreedTimeInput] = useState("");
   const [agreedTimeError, setAgreedTimeError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -116,11 +120,18 @@ export function SeasonMatchPage() {
   const { confirmAction, confirmElements } = useConfirmAction();
   // Set while a result form below holds unsaved edits.
   const [hasUnsavedResult, setHasUnsavedResult] = useState(false);
-  // A typed but unsaved agreed time or result warns before leaving (#361).
+  // A typed but unsaved agreed date or time, or result, warns before leaving (#361).
+  const [savedDate, savedTime] = agreedInputs(match);
   const leaveWarning = useUnsavedChangesWarning(
-    (match !== null && agreedTimeInput !== toDatetimeLocalValue(match.agreedMatchTimeAt)) || hasUnsavedResult,
+    (match !== null && (agreedDateInput !== savedDate || agreedTimeInput !== savedTime)) || hasUnsavedResult,
     "this form"
   );
+
+  function showAgreed(shown: ScheduleMatch | null) {
+    const [date, time] = agreedInputs(shown);
+    setAgreedDateInput(date);
+    setAgreedTimeInput(time);
+  }
 
   useEffect(() => {
     if (!seasonId || !matchId) {
@@ -144,7 +155,7 @@ export function SeasonMatchPage() {
         setSeason(loadedSeason);
         setSchedule(loadedSchedule);
         setMatch(loadedMatch);
-        setAgreedTimeInput(toDatetimeLocalValue(loadedMatch?.agreedMatchTimeAt ?? null));
+        showAgreed(loadedMatch);
       })
       .catch((caught) => {
         if (isMounted) {
@@ -179,27 +190,35 @@ export function SeasonMatchPage() {
 
     setError(null);
     setAgreedTimeError(null);
-    const enteredValue = agreedTimeInput.trim();
-    const enteredMoment = agreedMoment(enteredValue, match.agreedMatchTimeAt);
-    // Only an empty input clears the agreed time; a time in the hour the clocks skip is refused.
-    if (enteredValue && Number.isNaN(enteredMoment.getTime())) {
+    // An empty date clears the agreed date and time; the time is optional (D-155).
+    const enteredDate = agreedDateInput.trim();
+    const enteredTime = enteredDate ? agreedTimeInput.trim() : "";
+    const enteredMoment = enteredTime ? agreedMoment(`${enteredDate}T${enteredTime}`, match.agreedMatchTimeAt) : null;
+    // A time in the hour the clocks skip is refused.
+    if (enteredMoment && Number.isNaN(enteredMoment.getTime())) {
       setAgreedTimeError(
         `That time doesn't exist in ${timeZoneName(appDate())} because the clocks change. Pick another time.`
       );
       return;
     }
     const matchId = match.id;
+    const agreedText = enteredMoment
+      ? formatMatchTime(enteredMoment.toISOString())
+      : formatAgreedMatchTime({ agreedMatchDate: enteredDate || null, agreedMatchTimeAt: null });
     confirmAction({
       confirmLabel: "Save agreed time",
-      message: enteredValue
-        ? `Save agreed time: ${formatMatchTime(enteredMoment.toISOString())}?`
-        : "Clear the agreed time?",
+      message: agreedText ? `Save agreed time: ${agreedText}?` : "Clear the agreed time?",
       run: async () => {
         setIsSaving(true);
         try {
-          const updatedMatch = await setScheduleAgreedTime(seasonId, matchId, enteredValue ? enteredMoment.toISOString() : null);
+          const updatedMatch = await setScheduleAgreedTime(
+            seasonId,
+            matchId,
+            enteredMoment?.toISOString() ?? null,
+            enteredDate && !enteredMoment ? enteredDate : null
+          );
           setMatch(updatedMatch);
-          setAgreedTimeInput(toDatetimeLocalValue(updatedMatch.agreedMatchTimeAt));
+          showAgreed(updatedMatch);
         } catch (caught) {
           throw new Error(safeSeasonError(caught, "We could not save the agreed match time."));
         } finally {
@@ -249,9 +268,9 @@ export function SeasonMatchPage() {
   const backToCommissioner = new URLSearchParams(location.search).get("from") === "commissioner";
   const backLinkTarget = backToCommissioner ? "/commissioner" : `/seasons/${encodeURIComponent(season.id)}`;
   const backLinkLabel = backToCommissioner ? "Back to Commissioner portal" : "Back to season";
-  const matchHasStarted = hasMatchStarted(match.agreedMatchTimeAt);
+  const matchHasStarted = hasMatchStarted(agreedMatchStart(match));
   // The input takes the viewer's zone, so name the zone of the time entered (EST or EDT), or of now while empty.
-  const enteredTime = agreedMoment(agreedTimeInput, match.agreedMatchTimeAt);
+  const enteredTime = agreedMoment(`${agreedDateInput}T${agreedTimeInput}`, match.agreedMatchTimeAt);
   const agreedTimeZoneName = timeZoneName(Number.isNaN(enteredTime.getTime()) ? appDate() : enteredTime);
   const canEditAgreedTime =
     !match.isBye &&
@@ -284,7 +303,7 @@ export function SeasonMatchPage() {
           <div className="psl-match-detail-grid">
             <ScheduleDetail label="Status" value={formatLifecyclePhase(match.status)} />
             <ScheduleDetail label="Round start" value={formatOptionalDate(match.roundStartDate)} />
-            <ScheduleDetail label="Agreed time" value={formatDateTime(match.agreedMatchTimeAt)} />
+            <ScheduleDetail label="Agreed time" value={formatAgreedMatchTime(match) ?? "Not set"} />
           </div>
         </section>
 
@@ -295,9 +314,21 @@ export function SeasonMatchPage() {
           {match.roundStartDate ? <p>{formatMatchWindow(match.roundStartDate)}</p> : null}
           {canEditAgreedTime ? (
             <form className="psl-inline-search" onSubmit={handleSaveAgreedTime}>
+              <div className="field">
+                <label className="label" htmlFor="agreed-match-date">
+                  Agreed match date
+                </label>
+                <input
+                  className="input"
+                  id="agreed-match-date"
+                  onChange={(event) => setAgreedDateInput(event.target.value)}
+                  type="date"
+                  value={agreedDateInput}
+                />
+              </div>
               <div className="field is-flex-grow-1">
                 <label className="label" htmlFor="agreed-match-time">
-                  Agreed match time ({agreedTimeZoneName})
+                  Agreed match time ({agreedTimeZoneName}, optional)
                 </label>
                 <input
                   aria-describedby={agreedTimeError ? "agreed-match-time-error" : undefined}
@@ -305,7 +336,7 @@ export function SeasonMatchPage() {
                   className="input"
                   id="agreed-match-time"
                   onChange={(event) => setAgreedTimeInput(event.target.value)}
-                  type="datetime-local"
+                  type="time"
                   value={agreedTimeInput}
                 />
                 {agreedTimeError ? (
@@ -398,7 +429,7 @@ function ScheduleMatchRow({
         <p className="psl-schedule-match-title">{matchLabel}</p>
         <p>
           Status: {formatLifecyclePhase(match.status)}
-          {match.isBye ? "" : ` · Agreed time: ${formatDateTime(match.agreedMatchTimeAt)}`}
+          {match.isBye ? "" : ` · Agreed time: ${formatAgreedMatchTime(match) ?? "Not set"}`}
         </p>
       </div>
       <div className="psl-schedule-match-actions">
@@ -467,6 +498,7 @@ function scheduleMatchFromPlayoffMatch(
 ): ScheduleMatch {
   return {
     agreedMatchTimeAt: match.agreedMatchTimeAt,
+    agreedMatchDate: match.agreedMatchDate,
     agreedMatchTimeSetByUserId: match.agreedMatchTimeSetByUserId,
     byePlayer: null,
     id: match.matchId ?? match.id,
@@ -520,10 +552,6 @@ function matchDisplayLabel(match: ScheduleMatch): string {
   return `${slotPlayerName(match.playerOne)} vs ${slotPlayerName(match.playerTwo)}`;
 }
 
-function formatDateTime(value: string | null): string {
-  return value ? formatMatchTime(value) : "Not set";
-}
-
 // The round's week runs Saturday 12:00 AM to Friday 11:59 PM on the league's New York calendar.
 function formatMatchWindow(roundStartDate: string): string {
   const start = formatMatchTime(leagueTime(roundStartDate, "00:00"));
@@ -536,16 +564,22 @@ function toDatetimeLocalValue(value: string | null): string {
   return value ? viewerWallClock(value) : "";
 }
 
+// The date and time inputs for a match's agreement: an agreed time splits into its date and wall-clock time in the
+// viewer's zone; a date agreed without a time fills only the date (D-155).
+function agreedInputs(match: ScheduleMatch | null): [string, string] {
+  if (match?.agreedMatchTimeAt) {
+    const wallClock = toDatetimeLocalValue(match.agreedMatchTimeAt);
+    return [wallClock.slice(0, 10), wallClock.slice(11)];
+  }
+  return [match?.agreedMatchDate ?? "", ""];
+}
+
 // The moment the input means. While unchanged it is the stored moment, which may be the second of a
 // repeated hour; an hour the clocks skip, or an empty input, gives an invalid Date.
 function agreedMoment(input: string, storedAt: string | null): Date {
   return storedAt && input === toDatetimeLocalValue(storedAt) ? new Date(storedAt) : viewerTime(input);
 }
 
-function hasMatchStarted(value: string | null): boolean {
-  if (!value) {
-    return false;
-  }
-  const parsed = new Date(value);
-  return !Number.isNaN(parsed.getTime()) && parsed.getTime() <= appNow();
+function hasMatchStarted(start: Date | null): boolean {
+  return start !== null && !Number.isNaN(start.getTime()) && start.getTime() <= appNow();
 }

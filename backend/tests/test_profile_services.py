@@ -2880,19 +2880,35 @@ def test_packs_remaining_matches_the_weekly_add_season_line_after_a_win_a_loss_a
 
 
 # The Season page Card Pool table's Packs (#499) counts by the Weekly Add's own pack rules, out of
-# the season packs that Packs Remaining counts down from (#461).
-def test_card_pool_table_packs_match_the_weekly_add_and_packs_remaining() -> None:
+# the season packs that Packs Remaining counts down from (#461): both from the entered results,
+# so a loss entered but not confirmed yet counts in both (#527).
+@pytest.mark.parametrize("loss_confirmed", [True, False], ids=["confirmed", "entered"])
+def test_card_pool_table_packs_match_the_weekly_add_and_packs_remaining(
+    loss_confirmed: bool,
+) -> None:
     world = _season_progress_world()
     me, weeks = world.me, world.weeks
     win = _world_match(world, weeks[0], world.ash)
     loss = _world_match(world, weeks[1], world.bree)
     bye = _world_bye(world, weeks[2])
     _store_rows(world, win, loss, bye)
-    _store_rows(
+    loss_result = _world_result(
         world,
-        _world_result(world, win, winner=me, games=(2, 0)),
-        _world_result(world, loss, winner=world.bree, games=(0, 2)),
+        loss,
+        winner=world.bree,
+        games=(0, 2),
+        status=(
+            SeasonMatchResultStatus.CONFIRMED if loss_confirmed else SeasonMatchResultStatus.PENDING
+        ),
     )
+    _store_rows(world, _world_result(world, win, winner=me, games=(2, 0)), loss_result)
+    if not loss_confirmed:
+        # A pending result names its winner in the entry, not on the result.
+        _store_rows(
+            world, _world_submission(world, loss_result, None, datetime(2026, 6, 20, tzinfo=UTC))
+        )
+        loss_result.winner_user_id = None
+        _store_rows(world, loss_result)
     # Every earned card is in the pool: 140 with the world's 4.
     _store_pool_cards(world, 136)
     now = datetime(2026, 6, 29, 12, 0, tzinfo=UTC)

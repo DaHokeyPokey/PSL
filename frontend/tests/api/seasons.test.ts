@@ -1095,7 +1095,8 @@ describe("season API", () => {
             player_one: { id: "user-1", username: "commish", display_name: "Commissioner" },
             player_two: { id: "user-2", username: "member", display_name: "Member" },
             bye_player: null,
-            agreed_match_time_at: "2026-06-07T20:00:00Z",
+            agreed_match_time_at: null,
+            agreed_match_date: "2026-06-07",
             agreed_match_time_set_by_user_id: "user-1"
           }
         })
@@ -1154,11 +1155,8 @@ describe("season API", () => {
     await shuffleDraftSchedule("season-1", true);
     const validation = await validateDraftSchedule("season-1");
     await publishSeasonSchedule("season-1");
-    const match = await setScheduleAgreedTime(
-      "season-1",
-      "match-1",
-      "2026-06-07T20:00:00Z"
-    );
+    // A date agreed without a time (D-155).
+    const match = await setScheduleAgreedTime("season-1", "match-1", null, "2026-06-07");
     const mainTableMatch = await setScheduleMainTable("season-1", "match-1", true);
     const editedMatch = await editPublishedMatch("season-1", "match-1", {
       playerOneUserId: "user-2",
@@ -1186,7 +1184,8 @@ describe("season API", () => {
       { id: "user-2", username: "member", displayName: "Member", avatarUrl: null }
     ]);
     expect(validation.isValid).toBe(true);
-    expect(match.agreedMatchTimeAt).toBe("2026-06-07T20:00:00Z");
+    expect(match.agreedMatchTimeAt).toBeNull();
+    expect(match.agreedMatchDate).toBe("2026-06-07");
     expect(mainTableMatch.isMainTable).toBe(true);
     expect(editedMatch).toMatchObject({
       playerOne: { username: "member" },
@@ -1247,7 +1246,7 @@ describe("season API", () => {
       7,
       "/api/v1/seasons/season-1/schedule/matches/match-1/agreed-time",
       expect.objectContaining({
-        body: JSON.stringify({ agreed_match_time_at: "2026-06-07T20:00:00Z" }),
+        body: JSON.stringify({ agreed_match_date: "2026-06-07", agreed_match_time_at: null }),
         method: "PUT"
       })
     );

@@ -756,7 +756,7 @@ function regularSeasonSnapshotEnvelope(): unknown {
   };
 }
 
-function matchEnvelope(agreedTime: string | null): unknown {
+function matchEnvelope(agreedTime: string | null, agreedDate: string | null = null): unknown {
   return {
     match: {
       id: "match-1",
@@ -769,13 +769,14 @@ function matchEnvelope(agreedTime: string | null): unknown {
       player_two: { id: "user-2", username: "member", display_name: "Member" },
       bye_player: null,
       agreed_match_time_at: agreedTime,
-      agreed_match_time_set_by_user_id: agreedTime === null ? null : "user-1"
+      agreed_match_date: agreedDate,
+      agreed_match_time_set_by_user_id: agreedTime === null && agreedDate === null ? null : "user-1"
     }
   };
 }
 
 // The match page for a participant whose match is still ahead, so results stay locked.
-function futureMatchFetchMock(agreedTime: string, profileZone: string | null) {
+function futureMatchFetchMock(agreedTime: string | null, profileZone: string | null) {
   return vi
     .fn()
     .mockResolvedValueOnce(verifiedUserResponse(["user"], profileZone))
@@ -3792,13 +3793,15 @@ describe("season routes", () => {
     expect(await screen.findByText("Final result")).toBeTruthy();
     expect(screen.getAllByText("Planeswalker wins 2-1").length).toBeGreaterThan(0);
     expect(screen.getByText("Close games.")).toBeTruthy();
-    const agreedTimeInput = screen.getByLabelText(`Agreed match time (${zoneName})`) as HTMLInputElement;
+    const agreedDateInput = screen.getByLabelText("Agreed match date") as HTMLInputElement;
+    const agreedTimeInput = screen.getByLabelText(`Agreed match time (${zoneName}, optional)`) as HTMLInputElement;
+    expect(agreedDateInput.value).toBe("2026-06-07");
     await user.clear(agreedTimeInput);
-    await user.type(agreedTimeInput, "2026-06-07T19:30");
+    await user.type(agreedTimeInput, "19:30");
     // Leaving with the typed time unsaved asks first; Stay keeps it (#361).
     await user.click(screen.getByRole("link", { name: "Go to Profile" }));
     await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Stay" }));
-    expect(agreedTimeInput.value).toBe("2026-06-07T19:30");
+    expect(agreedTimeInput.value).toBe("19:30");
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
     expect(within(await findStepDialog("Save agreed time")).getByText(`Save agreed time: ${savedAgreed}?`)).toBeTruthy();
     await confirmStep(user, "Save agreed time");
@@ -3814,7 +3817,8 @@ describe("season routes", () => {
     });
     expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
     // The saved UTC time comes back as the same wall-clock time in the same zone.
-    expect(agreedTimeInput.value).toBe("2026-06-07T19:30");
+    expect(agreedDateInput.value).toBe("2026-06-07");
+    expect(agreedTimeInput.value).toBe("19:30");
     expect(screen.getByText("Agreed time").nextElementSibling?.textContent?.replace(/\s/g, " ")).toBe(savedAgreed);
   });
 
@@ -3833,7 +3837,8 @@ describe("season routes", () => {
     renderAt("/seasons/season-1/matches/match-1");
 
     const agreedTimeInput = (await screen.findByLabelText(/^Agreed match time/)) as HTMLInputElement;
-    expect(agreedTimeInput.value).toBe("2027-10-31T02:30");
+    expect((screen.getByLabelText("Agreed match date") as HTMLInputElement).value).toBe("2027-10-31");
+    expect(agreedTimeInput.value).toBe("02:30");
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
     await confirmStep(user, "Save agreed time");
 
@@ -3848,7 +3853,7 @@ describe("season routes", () => {
     });
     expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
     // The label names the stored occurrence's offset, not the first one's.
-    expect(screen.getByLabelText(`Agreed match time (${zoneName})`)).toBe(agreedTimeInput);
+    expect(screen.getByLabelText(`Agreed match time (${zoneName}, optional)`)).toBe(agreedTimeInput);
   });
 
   it("refuses an agreed time in the hour the clocks skip, without saving or clearing", async () => {
@@ -3861,8 +3866,11 @@ describe("season routes", () => {
     renderAt("/seasons/season-1/matches/match-1");
 
     const agreedTimeInput = (await screen.findByLabelText(/^Agreed match time/)) as HTMLInputElement;
+    const agreedDateInput = screen.getByLabelText("Agreed match date") as HTMLInputElement;
+    await user.clear(agreedDateInput);
+    await user.type(agreedDateInput, "2027-03-14");
     await user.clear(agreedTimeInput);
-    await user.type(agreedTimeInput, "2027-03-14T02:30");
+    await user.type(agreedTimeInput, "02:30");
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
 
     expect(
@@ -3873,7 +3881,7 @@ describe("season routes", () => {
     expect(screen.queryByText("Agreed time saved.")).toBeNull();
   });
 
-  it("clears the agreed time when a player empties the field", async () => {
+  it("clears the agreed time when a player empties the date field", async () => {
     const fetchMock = futureMatchFetchMock("2027-03-13T20:00:00Z", null).mockResolvedValueOnce(
       jsonResponse(matchEnvelope(null))
     );
@@ -3883,8 +3891,11 @@ describe("season routes", () => {
     renderAt("/seasons/season-1/matches/match-1");
 
     const agreedTimeInput = (await screen.findByLabelText(/^Agreed match time/)) as HTMLInputElement;
-    expect(agreedTimeInput.value).toBe("2027-03-13T15:00");
-    await user.clear(agreedTimeInput);
+    const agreedDateInput = screen.getByLabelText("Agreed match date") as HTMLInputElement;
+    expect(agreedDateInput.value).toBe("2027-03-13");
+    expect(agreedTimeInput.value).toBe("15:00");
+    // Clearing the date clears the time with it.
+    await user.clear(agreedDateInput);
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
     expect(within(await findStepDialog("Save agreed time")).getByText("Clear the agreed time?")).toBeTruthy();
     await confirmStep(user, "Save agreed time");
@@ -3896,7 +3907,39 @@ describe("season routes", () => {
       );
     });
     expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+    expect(agreedDateInput.value).toBe("");
     expect(agreedTimeInput.value).toBe("");
+  });
+
+  it("saves an agreed date without a time and shows it as the date alone", async () => {
+    const fetchMock = futureMatchFetchMock(null, null).mockResolvedValueOnce(
+      jsonResponse(matchEnvelope(null, "2026-06-09"))
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const agreedDateInput = (await screen.findByLabelText("Agreed match date")) as HTMLInputElement;
+    expect(screen.getByText("Agreed time").nextElementSibling?.textContent).toBe("Not set");
+    await user.type(agreedDateInput, "2026-06-09");
+    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+    expect(within(await findStepDialog("Save agreed time")).getByText("Save agreed time: Tue, Jun 9?")).toBeTruthy();
+    await confirmStep(user, "Save agreed time");
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/v1/seasons/season-1/schedule/matches/match-1/agreed-time",
+        expect.objectContaining({
+          body: JSON.stringify({ agreed_match_date: "2026-06-09", agreed_match_time_at: null }),
+          method: "PUT"
+        })
+      );
+    });
+    expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+    expect(agreedDateInput.value).toBe("2026-06-09");
+    expect((screen.getByLabelText(/^Agreed match time/) as HTMLInputElement).value).toBe("");
+    expect(screen.getByText("Agreed time").nextElementSibling?.textContent).toBe("Tue, Jun 9");
   });
 
   it("returns to the Commissioner portal when match entry opens from Commissioner", async () => {
@@ -3933,16 +3976,20 @@ describe("season routes", () => {
   });
 
   it.each([
-    ["2026-09-06T20:00:00Z", false],
-    [null, true]
-  ])("locks playoff result entry until the agreed time %s has passed", async (agreedAt, locked) => {
+    ["2026-09-06T20:00:00Z", "2026-09-06", false],
+    [null, null, true],
+    // A date agreed without a time starts at 12:00 AM New York: 4:00 AM UTC on Sep 7.
+    [null, "2026-09-07", false],
+    [null, "2026-09-08", true]
+  ])("locks playoff result entry until the agreed time %s (date %s) has passed", async (agreedAt, agreedOn, locked) => {
     vi.useFakeTimers({ now: new Date("2026-09-07T12:00:00Z"), toFake: ["Date"] });
     const bracket = playoffBracketEnvelope("published") as {
       playoff_bracket: { matches: Record<string, unknown>[] };
     };
     Object.assign(bracket.playoff_bracket.matches[0], {
       agreed_match_time_at: agreedAt,
-      agreed_match_time_set_by_user_id: agreedAt ? "user-1" : null
+      agreed_match_date: agreedOn,
+      agreed_match_time_set_by_user_id: agreedOn ? "user-1" : null
     });
     const responseFor = (url: string): Response => {
       if (url.includes("/matches/match-5/result")) {
