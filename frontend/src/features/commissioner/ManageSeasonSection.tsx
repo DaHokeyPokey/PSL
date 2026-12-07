@@ -1,0 +1,968 @@
+import { Archive, Search, UserMinus } from "lucide-react";
+import { FormEvent, ReactNode, useEffect, useState } from "react";
+
+import {
+  CardSearchItem,
+  CardSearchResponse,
+  SetSearchItem,
+  SetSearchResponse,
+  searchSelectedSetCards,
+  searchSets
+} from "../../api/cards";
+import { ApiClientError } from "../../api/client";
+import {
+  SeasonDetail,
+  SeasonParticipant,
+  SeasonSettingsPayload,
+  WeekDay,
+  archiveSeason,
+  loadSeason,
+  loadSeasonParticipants,
+  removeSeasonParticipant,
+  updateSeasonSettings
+} from "../../api/seasons";
+import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionContext";
+import { formatDate } from "../../app/formatTime";
+import { playerName } from "../../app/playerName";
+import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
+import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
+import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
+import { safeSeasonError } from "../seasons/seasonErrors";
+import { formatLifecyclePhase, numberField, SEASON_SETTING_DEFAULTS } from "../seasons/seasonSettings";
+import { SelectedSetQuantityControls } from "../vault/CardPoolPanel";
+
+type PackField = "initialPackCount" | "seasonPackCount";
+
+interface PackError {
+  field: PackField;
+  message: string;
+}
+
+// Why the server refused a pack total; its message shows next to that field (#459).
+const PACK_ERROR_FIELDS: Partial<Record<string, PackField>> = {
+  initial_pack_count_below_saved: "initialPackCount",
+  initial_pack_count_locked: "initialPackCount",
+  season_pack_count_below_pool: "seasonPackCount"
+};
+
+interface SeasonSettingsForm {
+  selectedSetId: string;
+  seasonStartDate: string;
+  weekStartDay: WeekDay;
+  businessTimezone: string;
+  seasonEndDate: string;
+  playoffStartDate: string;
+  playoffEndDate: string;
+  playoffSlots: string;
+  participantLimit: string;
+  deckMinimumSize: string;
+  initialPackCount: string;
+  seasonPackCount: string;
+  maxCopiesPerCard: string;
+}
+
+// A season's own commissioners and Admins; the server checks every change too.
+function canManageSeason(season: SeasonDetail, isAdmin: boolean): boolean {
+  return isAdmin || season.currentUserRole === "commissioner";
+}
+
+// The commissioner portal's Manage Season section (#521): a season's settings, its participants, card pool
+// corrections and Archive, moved from the retired /seasons/:seasonId/details page.
+export function ManageSeasonSection({ seasonId }: { seasonId: string }) {
+  const session = useAuthSession();
+  const { refreshMenuProfile } = useAuthSessionActions();
+  const isAdmin = session.status === "authenticated" && session.user.roles.includes("admin");
+  const currentUserId = session.status === "authenticated" ? session.user.id : null;
+  const [season, setSeason] = useState<SeasonDetail | null>(null);
+  const [settingsForm, setSettingsForm] = useState<SeasonSettingsForm | null>(null);
+  const [participants, setParticipants] = useState<SeasonParticipant[]>([]);
+  const [selectedSetQuery, setSelectedSetQuery] = useState("");
+  const [selectedSetResults, setSelectedSetResults] = useState<CardSearchResponse | null>(null);
+  const [chosenVaultOwnerId, setChosenVaultOwnerId] = useState("");
+  const [setSearchQuery, setSetSearchQuery] = useState("");
+  const [setSearchResults, setSetSearchResults] = useState<SetSearchResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [packError, setPackError] = useState<PackError | null>(null);
+  const [isSavingSettings, setIsSavingSettings] = useState(false);
+  const [isSearchingSelectedSet, setIsSearchingSelectedSet] = useState(false);
+  const [isSearchingSets, setIsSearchingSets] = useState(false);
+  const [isArchiving, setIsArchiving] = useState(false);
+  const [removingParticipantId, setRemovingParticipantId] = useState<string | null>(null);
+  const { confirmAction, confirmElements, showSuccess } = useConfirmAction();
+  // Edited but unsaved season settings warn before leaving (#361).
+  const leaveWarning = useUnsavedChangesWarning(
+    season !== null && settingsForm !== null && JSON.stringify(settingsForm) !== JSON.stringify(formFromSeason(season)),
+    "this form"
+  );
+  const canManage = season !== null && canManageSeason(season, isAdmin);
+  const isParticipant = (userId: string | null) => participants.some((participant) => participant.user.id === userId);
+  // The signed-in participant first, as on the retired /details page.
+  const seasonVaultOwnerId = isParticipant(chosenVaultOwnerId)
+    ? chosenVaultOwnerId
+    : isParticipant(currentUserId)
+      ? (currentUserId ?? "")
+      : (participants[0]?.user.id ?? "");
+  // Everyone changes their own pool only through the Weekly Add; managers correct other players' pools.
+  const canEditSeasonVault = Boolean(seasonVaultOwnerId) && seasonVaultOwnerId !== currentUserId;
+
+  useEffect(() => {
+    let isMounted = true;
+    void loadSeason(seasonId)
+      .then(async (loadedSeason) => {
+        // Only the season's managers get its roster here.
+        const loadedParticipants = canManageSeason(loadedSeason, isAdmin)
+          ? await loadSeasonParticipants(seasonId)
+          : null;
+        if (isMounted) {
+          setSeason(loadedSeason);
+          setSettingsForm(formFromSeason(loadedSeason));
+          setSetSearchQuery(setSearchLabel(loadedSeason));
+          setParticipants(loadedParticipants?.items ?? []);
+        }
+      })
+      .catch((caught) => {
+        if (isMounted) {
+          setError(safeSeasonError(caught, "We could not load this season."));
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [isAdmin, seasonId]);
+
+  function handleSaveSettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!season || !settingsForm) {
+      return;
+    }
+
+    setError(null);
+    setPackError(null);
+    const currentSeason = season;
+    const currentForm = settingsForm;
+    confirmAction({
+      confirmLabel: "Save settings",
+      message: `Save settings for ${currentSeason.name}?`,
+      run: async () => {
+        setPackError(null);
+        setIsSavingSettings(true);
+        try {
+          const updatedSeason = await updateSeasonSettings(seasonId, {
+            ...toSettingsPayload(currentForm),
+            // The form has no fields for these, so they keep the season's values.
+            additionalSelectedSetIds: currentSeason.additionalSelectedSetIds,
+            includeCommissionerAsMember: currentSeason.includeCommissionerAsMember,
+            secondarySeasonPackCount: currentSeason.secondarySeasonPackCount
+          });
+          setSeason(updatedSeason);
+          setSettingsForm(formFromSeason(updatedSeason));
+          setSelectedSetResults(null);
+          setSetSearchQuery(setSearchLabel(updatedSeason));
+          setSetSearchResults(null);
+        } catch (caught) {
+          const packField = caught instanceof ApiClientError ? PACK_ERROR_FIELDS[caught.code ?? ""] : undefined;
+          const packMessage = caught instanceof ApiClientError ? caught.error?.message.trim() : "";
+          if (packField && packMessage) {
+            // The field shows the reason too, so it is still there after Cancel.
+            setPackError({ field: packField, message: packMessage });
+            throw new Error(packMessage);
+          }
+          throw new Error(safeSeasonError(caught, "We could not save season settings."));
+        } finally {
+          setIsSavingSettings(false);
+        }
+      },
+      success: "Season settings saved.",
+      title: "Save settings"
+    });
+  }
+
+  function handleArchiveSeason() {
+    if (!season) {
+      return;
+    }
+
+    setError(null);
+    confirmAction({
+      confirmLabel: "Archive season",
+      danger: true,
+      message: `Archive ${season.name}? ${CANNOT_UNDO}`,
+      run: async () => {
+        setIsArchiving(true);
+        try {
+          const updatedSeason = await archiveSeason(seasonId);
+          setSeason(updatedSeason);
+          setSettingsForm(formFromSeason(updatedSeason));
+          setSetSearchQuery(setSearchLabel(updatedSeason));
+        } catch (caught) {
+          throw new Error(safeSeasonError(caught, "We could not archive this season."));
+        } finally {
+          setIsArchiving(false);
+        }
+      },
+      success: "Season archived.",
+      title: "Archive season"
+    });
+  }
+
+  async function handleSetSearch() {
+    setError(null);
+    setIsSearchingSets(true);
+    try {
+      setSetSearchResults(await searchSets({ query: setSearchQuery }));
+    } catch (caught) {
+      setError(safeSeasonError(caught, "We could not search Magic sets."));
+    } finally {
+      setIsSearchingSets(false);
+    }
+  }
+
+  function handleSelectSet(set: SetSearchItem) {
+    setSettingsForm((current) => (current ? { ...current, selectedSetId: set.id } : current));
+    setSetSearchQuery(`${set.name} (${set.code.toUpperCase()})`);
+    setSetSearchResults(null);
+  }
+
+  async function handleSelectedSetSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await loadSelectedSetCards(selectedSetQuery);
+  }
+
+  async function loadSelectedSetCards(query: string) {
+    setError(null);
+    setIsSearchingSelectedSet(true);
+    try {
+      setSelectedSetResults(await searchSelectedSetCards({ query, seasonId }));
+    } catch (caught) {
+      setError(safeSeasonError(caught, "We could not load selected-set cards."));
+    } finally {
+      setIsSearchingSelectedSet(false);
+    }
+  }
+
+  function handlePoolQuantitySaved() {
+    setError(null);
+    showSuccess("Quantity saved.");
+  }
+
+  function handleRemoveParticipant(participant: SeasonParticipant) {
+    if (!season) {
+      return;
+    }
+    setError(null);
+    confirmAction({
+      confirmLabel: "Remove player",
+      danger: true,
+      message: `Remove ${playerName(participant.user)} from ${season.name}? ${CANNOT_UNDO}`,
+      run: () => removeParticipant(participant),
+      success: "Participant removed.",
+      title: "Remove player"
+    });
+  }
+
+  async function removeParticipant(participant: SeasonParticipant) {
+    setRemovingParticipantId(participant.id);
+    try {
+      await removeSeasonParticipant(seasonId, participant.user.id);
+      setParticipants((current) => current.filter((item) => item.id !== participant.id));
+      setSeason((current) =>
+        current ? { ...current, activeParticipantCount: Math.max(0, current.activeParticipantCount - 1) } : current
+      );
+      // Removing yourself leaves the season.
+      if (participant.user.id === currentUserId) {
+        refreshMenuProfile();
+      }
+    } catch (caught) {
+      throw new Error(safeSeasonError(caught, "We could not remove this participant."));
+    } finally {
+      setRemovingParticipantId(null);
+    }
+  }
+
+  return (
+    <div className="psl-commissioner-section-stack">
+      <div>
+        <p className="heading">Manage season</p>
+        <h2 className="title is-4">{season?.name ?? "Manage season"}</h2>
+      </div>
+      {error ? (
+        <div className="notification is-danger is-light" role="alert">
+          {error}
+        </div>
+      ) : null}
+      {season === null || settingsForm === null ? (
+        error ? null : <p role="status">Loading season…</p>
+      ) : !canManage ? (
+        <div className="notification is-warning is-light" role="status">
+          You do not have permission to manage this season.
+        </div>
+      ) : (
+        <>
+          <form className="psl-commissioner-panel" onSubmit={handleSaveSettings}>
+            <h3 className="title is-5">Settings</h3>
+            <SeasonSettingsFields
+              form={settingsForm}
+              isSearchingSets={isSearchingSets}
+              onChange={setSettingsForm}
+              onSearchSets={handleSetSearch}
+              onSelectSet={handleSelectSet}
+              onSetSearchQueryChange={setSetSearchQuery}
+              packError={packError}
+              playoffFormat={playoffFormatSummary(
+                playoffPlayerCount(season, numberField(settingsForm.participantLimit, 8))
+              )}
+              season={season}
+              setSearchQuery={setSearchQuery}
+              setSearchResults={setSearchResults}
+            />
+            <button className="button is-primary" disabled={isSavingSettings} type="submit">
+              {isSavingSettings ? "Saving settings" : "Save settings"}
+            </button>
+          </form>
+
+          <SeasonParticipants
+            onRemove={handleRemoveParticipant}
+            participants={participants}
+            removingParticipantId={removingParticipantId}
+          />
+
+          {season.selectedSet ? (
+            <SelectedSetBrowser
+              canEditPool={canEditSeasonVault}
+              isSearching={isSearchingSelectedSet}
+              onBrowse={() => void loadSelectedSetCards("")}
+              onPoolQuantitySaved={handlePoolQuantitySaved}
+              onQueryChange={setSelectedSetQuery}
+              onSeasonVaultOwnerChange={setChosenVaultOwnerId}
+              onSearch={handleSelectedSetSearch}
+              query={selectedSetQuery}
+              results={selectedSetResults}
+              seasonId={season.id}
+              seasonVaultOwnerId={seasonVaultOwnerId}
+              seasonVaultOwners={participants}
+              selectedSet={season.selectedSet}
+            />
+          ) : null}
+
+          <SeasonLifecycleActions isArchiving={isArchiving} onArchive={handleArchiveSeason} season={season} />
+        </>
+      )}
+      {confirmElements}
+      {/* Last, so Back or a link opens it over a card pool quantity step (#361). */}
+      {leaveWarning}
+    </div>
+  );
+}
+
+function SeasonLifecycleActions({
+  isArchiving,
+  onArchive,
+  season
+}: {
+  isArchiving: boolean;
+  onArchive: () => void;
+  season: SeasonDetail;
+}) {
+  return (
+    <section className="psl-commissioner-panel" aria-labelledby="season-lifecycle-heading">
+      <div className="psl-section-header">
+        <div>
+          <h3 className="title is-5" id="season-lifecycle-heading">
+            Lifecycle
+          </h3>
+          <p className="subtitle is-6">{formatLifecyclePhase(season.lifecyclePhase)}</p>
+        </div>
+        {season.status !== "archived" ? (
+          <div className="buttons">
+            <button
+              className="button is-light"
+              disabled={isArchiving || !season.canArchive}
+              onClick={onArchive}
+              type="button"
+            >
+              <Archive aria-hidden="true" size={18} />
+              <span>{isArchiving ? "Archiving" : "Archive"}</span>
+            </button>
+          </div>
+        ) : null}
+      </div>
+
+      {season.autoArchiveDueAt ? (
+        <p className="is-size-7">Auto-archive due {formatDate(season.autoArchiveDueAt)}</p>
+      ) : null}
+    </section>
+  );
+}
+
+function SelectedSetBrowser({
+  canEditPool,
+  isSearching,
+  onBrowse,
+  onPoolQuantitySaved,
+  onQueryChange,
+  onSeasonVaultOwnerChange,
+  onSearch,
+  query,
+  results,
+  seasonId,
+  seasonVaultOwnerId,
+  seasonVaultOwners,
+  selectedSet
+}: {
+  canEditPool: boolean;
+  isSearching: boolean;
+  onBrowse: () => void;
+  onPoolQuantitySaved: () => void;
+  onQueryChange: (query: string) => void;
+  onSeasonVaultOwnerChange: (ownerUserId: string) => void;
+  onSearch: (event: FormEvent<HTMLFormElement>) => void;
+  query: string;
+  results: CardSearchResponse | null;
+  seasonId: string;
+  seasonVaultOwnerId: string;
+  seasonVaultOwners: SeasonParticipant[];
+  selectedSet: NonNullable<SeasonDetail["selectedSet"]>;
+}) {
+  return (
+    <section className="psl-commissioner-panel" aria-labelledby="selected-set-browser-heading">
+      <div className="psl-section-header">
+        <div>
+          <h3 className="title is-5" id="selected-set-browser-heading">
+            Card pool corrections
+          </h3>
+          <p className="subtitle is-6">
+            {selectedSet.name} ({selectedSet.code.toUpperCase()})
+          </p>
+        </div>
+        <button className="button is-light" disabled={isSearching} onClick={onBrowse} type="button">
+          <Search aria-hidden="true" size={18} />
+          <span>{isSearching ? "Loading set" : "Browse set"}</span>
+        </button>
+      </div>
+
+      <form className="psl-inline-search" onSubmit={onSearch}>
+        <div className="field is-flex-grow-1">
+          <label className="label" htmlFor="selected-set-card-search">
+            Search selected set
+          </label>
+          <div className="control has-icons-left">
+            <input
+              className="input"
+              id="selected-set-card-search"
+              maxLength={120}
+              onChange={(event) => onQueryChange(event.target.value)}
+              placeholder="Card name or collector number"
+              type="search"
+              value={query}
+            />
+            <span className="icon is-left">
+              <Search aria-hidden="true" size={18} />
+            </span>
+          </div>
+        </div>
+        <div className="field psl-inline-search-action">
+          <button className="button is-primary" disabled={isSearching} type="submit">
+            <Search aria-hidden="true" size={18} />
+            <span>{isSearching ? "Searching" : "Search selected set"}</span>
+          </button>
+        </div>
+      </form>
+
+      <div className="field">
+        <label className="label" htmlFor="season-vault-owner">
+          Season vault owner
+        </label>
+        <div className="control">
+          <div className="select is-fullwidth">
+            <select
+              id="season-vault-owner"
+              onChange={(event) => onSeasonVaultOwnerChange(event.target.value)}
+              value={seasonVaultOwnerId}
+            >
+              {seasonVaultOwners.map((participant) => (
+                <option key={participant.user.id} value={participant.user.id}>
+                  {playerName(participant.user)}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <SelectedSetResults
+        canEditPool={canEditPool}
+        onPoolQuantitySaved={onPoolQuantitySaved}
+        ownerUserId={seasonVaultOwnerId}
+        results={results}
+        seasonId={seasonId}
+      />
+    </section>
+  );
+}
+
+function SelectedSetResults({
+  canEditPool,
+  onPoolQuantitySaved,
+  ownerUserId,
+  results,
+  seasonId
+}: {
+  canEditPool: boolean;
+  onPoolQuantitySaved: () => void;
+  ownerUserId: string;
+  results: CardSearchResponse | null;
+  seasonId: string;
+}) {
+  if (results === null) {
+    return <p className="has-text-grey">Browse or search the selected set.</p>;
+  }
+
+  if (results.items.length === 0) {
+    return <div className="notification is-light">No selected-set cards found.</div>;
+  }
+
+  return (
+    <div className="psl-card-grid">
+      {results.items.map((card) => (
+        <SelectedSetCard
+          card={card}
+          key={`${ownerUserId}-${card.id}`}
+          tags={card.finishes.map((finish) => (
+            <span className="tag is-success is-light" key={finish}>
+              {finish}
+            </span>
+          ))}
+        >
+          {canEditPool ? (
+            <SelectedSetQuantityControls
+              card={card}
+              onSaved={onPoolQuantitySaved}
+              ownerUserId={ownerUserId}
+              seasonId={seasonId}
+            />
+          ) : null}
+        </SelectedSetCard>
+      ))}
+    </div>
+  );
+}
+
+function SelectedSetCard({
+  card,
+  children,
+  tags
+}: {
+  card: CardSearchItem;
+  children?: ReactNode;
+  tags: ReactNode;
+}) {
+  const imageUrl = imageUri(card.imageUris, "small") ?? imageUri(card.imageUris, "normal");
+  return (
+    <article className="psl-card-result">
+      {imageUrl ? (
+        <img alt="" className="psl-card-thumb" loading="lazy" src={imageUrl} />
+      ) : (
+        <div className="psl-card-thumb psl-card-thumb-empty" aria-hidden="true" />
+      )}
+      <div>
+        <h4 className="title is-6">{card.name}</h4>
+        <p className="subtitle is-7">
+          {card.set.name} ({card.set.code.toUpperCase()}) #{card.collectorNumber}
+        </p>
+        {card.typeLine ? <p>{card.typeLine}</p> : null}
+        {card.oracleText ? <p className="is-size-7">{card.oracleText}</p> : null}
+        <div className="tags mt-2">
+          {card.manaCost ? <span className="tag is-light">{card.manaCost}</span> : null}
+          {card.rarity ? <span className="tag is-info is-light">{card.rarity}</span> : null}
+          {tags}
+        </div>
+        {children}
+      </div>
+    </article>
+  );
+}
+
+function imageUri(imageUris: Record<string, unknown>, key: string): string | null {
+  const value = imageUris[key];
+  return typeof value === "string" ? value : null;
+}
+
+function SeasonParticipants({
+  onRemove,
+  participants,
+  removingParticipantId
+}: {
+  onRemove: (participant: SeasonParticipant) => void;
+  participants: SeasonParticipant[];
+  removingParticipantId: string | null;
+}) {
+  return (
+    <section className="psl-commissioner-panel" aria-labelledby="season-participants-heading">
+      <h3 className="title is-5" id="season-participants-heading">
+        Participants
+      </h3>
+      {participants.length === 0 ? (
+        <div className="notification is-light">No active season participants found.</div>
+      ) : (
+        <div className="table-container">
+          <table className="table is-fullwidth">
+            <thead>
+              <tr>
+                <th>User</th>
+                <th>Role</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {participants.map((participant) => {
+                const participantLabel = playerName(participant.user);
+                const canRemove = participant.availableActions.includes("remove");
+                return (
+                  <tr key={participant.id}>
+                    <td>{participantLabel}</td>
+                    <td>{participant.role}</td>
+                    <td>{participant.status}</td>
+                    <td>
+                      {canRemove ? (
+                        <button
+                          className="button is-small is-danger is-light"
+                          disabled={removingParticipantId === participant.id}
+                          onClick={() => onRemove(participant)}
+                          type="button"
+                        >
+                          <UserMinus aria-hidden="true" size={16} />
+                          <span>Remove {participantLabel}</span>
+                        </button>
+                      ) : null}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function SeasonSettingsFields({
+  form,
+  isSearchingSets,
+  onChange,
+  onSearchSets,
+  onSelectSet,
+  onSetSearchQueryChange,
+  packError,
+  playoffFormat,
+  season,
+  setSearchQuery,
+  setSearchResults
+}: {
+  form: SeasonSettingsForm;
+  isSearchingSets: boolean;
+  onChange: (form: SeasonSettingsForm) => void;
+  onSearchSets: () => void;
+  onSelectSet: (set: SetSearchItem) => void;
+  onSetSearchQueryChange: (query: string) => void;
+  packError: PackError | null;
+  playoffFormat: string;
+  season: SeasonDetail;
+  setSearchQuery: string;
+  setSearchResults: SetSearchResponse | null;
+}) {
+  function update<Field extends keyof SeasonSettingsForm>(
+    field: Field,
+    value: SeasonSettingsForm[Field]
+  ) {
+    onChange({ ...form, [field]: value });
+  }
+
+  const initialPackHelp = season.initialPackCountLocked
+    ? "Pre-Week 1 has closed."
+    : season.minInitialPackCount > 0
+      ? `Lowest allowed now: ${season.minInitialPackCount}.`
+      : "";
+  const seasonPackHelp = `Include 1 pack per bye week.${
+    season.minSeasonPackCount > 0 ? ` Lowest allowed now: ${season.minSeasonPackCount}.` : ""
+  }`;
+  const initialPackError = packError?.field === "initialPackCount" ? packError.message : null;
+  const seasonPackError = packError?.field === "seasonPackCount" ? packError.message : null;
+
+  return (
+    <>
+      <div className="columns">
+        <div className="column is-half">
+          <label className="label" htmlFor="season-set-search">
+            Magic set
+          </label>
+          <div className="field has-addons">
+            <div className="control is-expanded">
+              <input
+                className="input"
+                id="season-set-search"
+                onChange={(event) => onSetSearchQueryChange(event.target.value)}
+                placeholder="Search sets"
+                value={setSearchQuery}
+              />
+            </div>
+            <div className="control">
+              <button
+                className="button is-light"
+                disabled={isSearchingSets}
+                onClick={onSearchSets}
+                type="button"
+              >
+                <Search aria-hidden="true" size={18} />
+                <span>{isSearchingSets ? "Searching" : "Search"}</span>
+              </button>
+            </div>
+          </div>
+          <p className="help">Selected set: {form.selectedSetId || "None"}</p>
+          {setSearchResults ? (
+            <div className="buttons mt-2">
+              {setSearchResults.items.map((set) => (
+                <button
+                  className="button is-small is-light"
+                  key={set.id}
+                  onClick={() => onSelectSet(set)}
+                  type="button"
+                >
+                  {set.name} ({set.code.toUpperCase()})
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      </div>
+      <div className="columns">
+        <div className="column">
+          <label className="label" htmlFor="season-start-date">
+            Season start date
+          </label>
+          <input
+            className="input"
+            id="season-start-date"
+            onChange={(event) => update("seasonStartDate", event.target.value)}
+            type="date"
+            value={form.seasonStartDate}
+          />
+        </div>
+        <div className="column">
+          <label className="label" htmlFor="season-end-date">
+            Season end date
+          </label>
+          <input
+            className="input"
+            id="season-end-date"
+            onChange={(event) => update("seasonEndDate", event.target.value)}
+            type="date"
+            value={form.seasonEndDate}
+          />
+        </div>
+        <div className="column">
+          <label className="label" htmlFor="week-start-day">
+            Week start day
+          </label>
+          <div className="select is-fullwidth">
+            <select
+              id="week-start-day"
+              onChange={(event) => update("weekStartDay", event.target.value as WeekDay)}
+              value={form.weekStartDay}
+            >
+              <option value="saturday">Saturday</option>
+              <option value="sunday">Sunday</option>
+              <option value="monday">Monday</option>
+              <option value="tuesday">Tuesday</option>
+              <option value="wednesday">Wednesday</option>
+              <option value="thursday">Thursday</option>
+              <option value="friday">Friday</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div className="columns">
+        <div className="column">
+          <label className="label" htmlFor="business-timezone">
+            Business timezone
+          </label>
+          <input
+            className="input"
+            id="business-timezone"
+            onChange={(event) => update("businessTimezone", event.target.value)}
+            value={form.businessTimezone}
+          />
+        </div>
+        <div className="column">
+          <label className="label" htmlFor="participant-limit">
+            Participant limit
+          </label>
+          <input
+            className="input"
+            id="participant-limit"
+            min={1}
+            onChange={(event) => update("participantLimit", event.target.value)}
+            type="number"
+            value={form.participantLimit}
+          />
+        </div>
+        <div className="column">
+          <label className="label" htmlFor="deck-minimum-size">
+            Deck minimum size
+          </label>
+          <input
+            className="input"
+            id="deck-minimum-size"
+            min={1}
+            onChange={(event) => update("deckMinimumSize", event.target.value)}
+            type="number"
+            value={form.deckMinimumSize}
+          />
+        </div>
+      </div>
+      <div className="columns">
+        <div className="column">
+          <label className="label" htmlFor="initial-pack-count">
+            Initial pack count
+          </label>
+          <input
+            aria-describedby={
+              [initialPackHelp && "initial-pack-count-help", initialPackError && "initial-pack-count-error"]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
+            aria-invalid={initialPackError ? true : undefined}
+            className="input"
+            id="initial-pack-count"
+            min={0}
+            onChange={(event) => update("initialPackCount", event.target.value)}
+            readOnly={season.initialPackCountLocked}
+            type="number"
+            value={form.initialPackCount}
+          />
+          {initialPackHelp ? (
+            <p className="help" id="initial-pack-count-help">
+              {initialPackHelp}
+            </p>
+          ) : null}
+          {initialPackError ? (
+            <p className="help is-danger" id="initial-pack-count-error">
+              {initialPackError}
+            </p>
+          ) : null}
+        </div>
+        <div className="column">
+          <label className="label" htmlFor="season-pack-count">
+            Season packs
+          </label>
+          <input
+            aria-describedby={
+              seasonPackError ? "season-pack-count-help season-pack-count-error" : "season-pack-count-help"
+            }
+            aria-invalid={seasonPackError ? true : undefined}
+            className="input"
+            id="season-pack-count"
+            min={0}
+            onChange={(event) => update("seasonPackCount", event.target.value)}
+            type="number"
+            value={form.seasonPackCount}
+          />
+          <p className="help" id="season-pack-count-help">
+            {seasonPackHelp}
+          </p>
+          {seasonPackError ? (
+            <p className="help is-danger" id="season-pack-count-error">
+              {seasonPackError}
+            </p>
+          ) : null}
+        </div>
+        <div className="column">
+          <label className="label" htmlFor="max-copies-per-card">
+            Max copies per card
+          </label>
+          <input
+            className="input"
+            id="max-copies-per-card"
+            min={1}
+            onChange={(event) => update("maxCopiesPerCard", event.target.value)}
+            placeholder="No limit"
+            type="number"
+            value={form.maxCopiesPerCard}
+          />
+        </div>
+      </div>
+      <div className="columns">
+        <div className="column">
+          <label className="label" htmlFor="playoff-start-date">
+            Playoff start date
+          </label>
+          <input
+            className="input"
+            id="playoff-start-date"
+            onChange={(event) => update("playoffStartDate", event.target.value)}
+            type="date"
+            value={form.playoffStartDate}
+          />
+        </div>
+        <div className="column">
+          <label className="label" htmlFor="playoff-end-date">
+            Playoff end date
+          </label>
+          <input
+            className="input"
+            id="playoff-end-date"
+            onChange={(event) => update("playoffEndDate", event.target.value)}
+            type="date"
+            value={form.playoffEndDate}
+          />
+        </div>
+        <div className="column">
+          <span className="label">Playoff format</span>
+          <p>{playoffFormat}</p>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function formFromSeason(season: SeasonDetail): SeasonSettingsForm {
+  return {
+    businessTimezone: season.businessTimezone,
+    deckMinimumSize: String(season.deckMinimumSize),
+    initialPackCount: String(season.initialPackCount),
+    maxCopiesPerCard: season.maxCopiesPerCard === null ? "" : String(season.maxCopiesPerCard),
+    participantLimit: String(season.participantLimit),
+    playoffEndDate: season.playoffEndDate ?? "",
+    playoffSlots: String(season.playoffSlots),
+    playoffStartDate: season.playoffStartDate ?? "",
+    seasonEndDate: season.seasonEndDate ?? "",
+    seasonPackCount: String(season.seasonPackCount),
+    seasonStartDate: season.seasonStartDate ?? "",
+    selectedSetId: season.selectedSetId ?? "",
+    weekStartDay: season.weekStartDay
+  };
+}
+
+function setSearchLabel(season: SeasonDetail): string {
+  return season.selectedSet ? `${season.selectedSet.name} (${season.selectedSet.code.toUpperCase()})` : "";
+}
+
+function toSettingsPayload(form: SeasonSettingsForm): SeasonSettingsPayload {
+  return {
+    businessTimezone: form.businessTimezone.trim() || SEASON_SETTING_DEFAULTS.businessTimezone,
+    deckMinimumSize: numberField(form.deckMinimumSize, SEASON_SETTING_DEFAULTS.deckMinimumSize),
+    initialPackCount: numberField(form.initialPackCount, SEASON_SETTING_DEFAULTS.initialPackCount, 0),
+    maxCopiesPerCard: form.maxCopiesPerCard.trim() ? numberField(form.maxCopiesPerCard, 1) : null,
+    participantLimit: numberField(form.participantLimit, SEASON_SETTING_DEFAULTS.participantLimit),
+    playoffEndDate: form.playoffEndDate || null,
+    playoffSlots: numberField(form.playoffSlots, SEASON_SETTING_DEFAULTS.playoffSlots),
+    playoffStartDate: form.playoffStartDate || null,
+    seasonEndDate: form.seasonEndDate || null,
+    seasonPackCount: numberField(form.seasonPackCount, SEASON_SETTING_DEFAULTS.seasonPackCount, 0),
+    seasonStartDate: form.seasonStartDate || null,
+    selectedSetId: form.selectedSetId || null,
+    weekStartDay: form.weekStartDay
+  };
+}

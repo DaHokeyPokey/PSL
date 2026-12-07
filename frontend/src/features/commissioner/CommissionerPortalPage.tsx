@@ -9,6 +9,7 @@ import {
   Pencil,
   Save,
   ScrollText,
+  Settings,
   Trash2,
   X
 } from "lucide-react";
@@ -52,6 +53,7 @@ import { safeSeasonError } from "../seasons/seasonErrors";
 import { weeklyAddWeekLabel } from "../seasons/weeklyAddWeeks";
 import { CreateSeasonForm } from "./CreateSeasonForm";
 import { SeasonInvitePanel, useSeasonInvites } from "./SeasonInvitePanel";
+import { ManageSeasonSection } from "./ManageSeasonSection";
 import { SeasonRulesSection } from "./SeasonRulesSection";
 import { UpcomingSeasonsPage } from "./UpcomingSeasonsPage";
 
@@ -74,6 +76,7 @@ export function CommissionerPortalPage() {
   const navigate = useNavigate();
   const { seasonId, section } = useParams();
   const rulesSeasonId = section === "rules" ? seasonId : undefined;
+  const manageSeasonId = section === "manage" ? seasonId : undefined;
   const activeSection =
     location.pathname === "/commissioner/create-season"
       ? "create-season"
@@ -81,7 +84,9 @@ export function CommissionerPortalPage() {
         ? "upcoming-seasons"
         : rulesSeasonId
           ? "rules"
-          : "dashboard";
+          : manageSeasonId
+            ? "manage"
+            : "dashboard";
   const isDashboardActive = activeSection === "dashboard";
   const isCreateSeasonActive = activeSection === "create-season";
   const isUpcomingSeasonsActive = activeSection === "upcoming-seasons";
@@ -92,7 +97,9 @@ export function CommissionerPortalPage() {
         ? "Upcoming Seasons"
         : activeSection === "rules"
           ? "Season Rules"
-          : "Dashboard";
+          : activeSection === "manage"
+            ? "Manage Season"
+            : "Dashboard";
 
   return (
     <section className="section psl-page-section psl-commissioner-page">
@@ -155,6 +162,8 @@ export function CommissionerPortalPage() {
             <CreateSeasonForm />
           ) : rulesSeasonId ? (
             <SeasonRulesSection key={rulesSeasonId} seasonId={rulesSeasonId} />
+          ) : manageSeasonId ? (
+            <ManageSeasonSection key={manageSeasonId} seasonId={manageSeasonId} />
           ) : (
             <CommissionerDashboard />
           )}
@@ -239,6 +248,7 @@ function CommissionerDashboard() {
     (isCurrentSeason || isUpcomingSeason) && focusedSeason ? focusedSeason.id : "";
   const cancelSeasonLabel = isUpcomingSeason ? "Upcoming" : "Current";
   const invites = useSeasonInvites(canInviteUsers ? focusedSeason : null, setNotice, setActionError);
+  const { rememberInviteExpiries } = invites;
 
   useEffect(() => {
     let isMounted = true;
@@ -270,6 +280,7 @@ function CommissionerDashboard() {
           void loadSeasonParticipants(currentSeasonId)
             .then((participants) => {
               if (isMounted) {
+                rememberInviteExpiries(participants.pendingInvites);
                 setCanInviteUsers(participants.capabilities.canInviteUsers);
               }
             })
@@ -295,7 +306,7 @@ function CommissionerDashboard() {
     return () => {
       isMounted = false;
     };
-  }, [currentSeasonId, scheduleReloadKey]);
+  }, [currentSeasonId, rememberInviteExpiries, scheduleReloadKey]);
 
   useEffect(() => {
     let isMounted = true;
@@ -783,6 +794,14 @@ function CommissionerDashboard() {
           >
             <ScrollText aria-hidden="true" size={15} />
             <span>Edit rules</span>
+          </button>
+          <button
+            className="button psl-vault-action-button psl-commissioner-dashboard-open-button"
+            onClick={() => navigate(`/commissioner/seasons/${encodeURIComponent(activeSeason.id)}/manage`)}
+            type="button"
+          >
+            <Settings aria-hidden="true" size={15} />
+            <span>Manage season</span>
           </button>
           {activeSeason.inCatchUp ? (
             <button

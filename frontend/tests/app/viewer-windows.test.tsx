@@ -78,9 +78,11 @@ const PLAYER: CurrentUser = {
 
 const SEASON = {
   activeParticipantCount: 8,
+  businessTimezone: "America/New_York",
   deckMinimumSize: 40,
   id: "season-1",
   includedBasicLandFallbackSet: null,
+  initialPackCount: 6,
   lifecyclePhase: "regular_season",
   maxCopiesPerCard: null,
   name: "Friday Sealed",
@@ -90,7 +92,14 @@ const SEASON = {
   rulesText: "Play **nice**.",
   rulesUpdatedAt: null,
   rulesUpdatedByName: null,
-  selectedSet: { code: "fdn", id: "set-1", name: "Foundations" }
+  seasonEndDate: "2026-08-29",
+  seasonPackCount: 15,
+  seasonStartDate: "2026-06-06",
+  secondarySeasonPackCount: 0,
+  secondarySelectedSet: null,
+  selectedSet: { code: "fdn", id: "set-1", name: "Foundations" },
+  status: "active",
+  weekStartDay: "saturday"
 } as SeasonDetail;
 
 const BOLT: CardPoolCard = {
@@ -712,7 +721,12 @@ describe("viewer window routes", () => {
     expect(openPsl.getAttribute("target")).toBe("_blank");
     await waitFor(() => expect(document.title).toBe("Season rules · Friday Sealed · PSL"));
     expect(screen.getByText("nice")).toBeTruthy();
-    expect(screen.getByText("Configured season settings:")).toBeTruthy();
+    // League information first, then the written rules (#521).
+    const text = document.body.textContent ?? "";
+    expect(text.indexOf(screen.getByRole("region", { name: "League information" }).textContent ?? "")).toBeLessThan(
+      text.indexOf("nice")
+    );
+    expect(screen.queryByText("Configured season settings:")).toBeNull();
     expect(screen.queryByRole("navigation", { name: "main navigation" })).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(loadSeason).toHaveBeenCalledWith("season-1");
