@@ -3923,6 +3923,56 @@ describe("season routes", () => {
     expect(screen.getByRole("button", { name: "Submit result" })).toBeTruthy();
   });
 
+  it("keeps an entry's deleted deck as its choice when an edit changes only the score (#511)", async () => {
+    // The deck was deleted after the entry, so it can't be picked again: the entry keeps its name.
+    const entry = resultSubmissionEnvelope("Kept my note.", { season_deck_id: null, season_deck_name: "Old Tempo" });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending", [entry])))
+      .mockResolvedValueOnce(jsonResponse(seasonDecksEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending", [entry])));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+
+    const deckSelect = screen.getByLabelText("Deck played (optional)") as HTMLSelectElement;
+    expect(within(deckSelect).getByRole<HTMLOptionElement>("option", { name: "Old Tempo (deleted)" }).selected).toBe(true);
+    expect(within(deckSelect).queryByRole("option", { name: "No deck" })).toBeNull();
+    expect(within(deckSelect).getByRole("option", { name: "Week One Tempo" })).toBeTruthy();
+    await user.selectOptions(screen.getByLabelText("Score"), "2-1");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await confirmStep(user, "Save changes");
+
+    // Keeping it sends no deck, which the server reads as keeping the stored one.
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/v1/seasons/season-1/matches/match-1/result",
+        expect.objectContaining({
+          body: JSON.stringify({
+            winner_user_id: "user-1",
+            player_one_game_wins: 2,
+            player_two_game_wins: 1,
+            note: "Kept my note.",
+            season_deck_id: null
+          }),
+          method: "PATCH"
+        })
+      );
+    });
+    expect(await screen.findByText("Result updated.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(
+      within(screen.getByLabelText("Deck played (optional)")).getByRole<HTMLOptionElement>("option", {
+        name: "Old Tempo (deleted)"
+      }).selected
+    ).toBe(true);
+  });
+
   it("opens the leave warning on Back over a result's open confirm step, and Stay keeps both", async () => {
     globalThis.fetch = vi
       .fn()
@@ -5845,6 +5895,22 @@ describe("match page decks played", () => {
     expect(currentName.className).toContain("psl-result-note");
     expect(within(deckUsedPanel()).getByRole("button", { name: "Burn" })).toBeTruthy();
     expect(within(deckUsedPanel()).getByRole("button", { name: "Control" })).toBeTruthy();
+  });
+
+  it("shows a deleted deck's stored name and snapshot cards (#511)", async () => {
+    const user = userEvent.setup();
+    // Deleting the deck clears its id; the result keeps the name and cards it stored.
+    const deletedControl: Record<string, unknown> = { ...(controlDeck as Record<string, unknown>), season_deck_id: null };
+    deletedControl.submitted_deck = {
+      ...(deletedControl.submitted_deck as Record<string, unknown>),
+      season_deck_id: null,
+      current_deck_name: null
+    };
+    renderMatchPage(matchResultEnvelope("confirmed", [burnDeck, deletedControl]));
+
+    expect(await deckUsedLines()).toEqual(["Planeswalker: Deck: Burn", "Member: Deck: Control"]);
+    const { dialog } = await openDeck(user, "Control", "Member's deck: Control");
+    expect(stackNames(dialog)).toEqual(expect.arrayContaining(["Counterspell", "Island"]));
   });
 
   it("titles a renamed deck's pop-up with the name it was played under, then its name now (#466)", async () => {

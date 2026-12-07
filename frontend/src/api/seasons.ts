@@ -350,7 +350,8 @@ export interface SubmittedDeckCard {
 }
 
 export interface SubmittedDeck {
-  seasonDeckId: string;
+  // Null once the deck is deleted; the stored name and cards stay (#511).
+  seasonDeckId: string | null;
   seasonDeckName: string;
   // The deck's name now, which a later rename can change; null once the deck is gone.
   currentDeckName: string | null;
@@ -1715,7 +1716,7 @@ function normalizeNullableSubmittedDeck(
   }
   const deck = requireRecord(value, "Invalid match result response.");
   return {
-    seasonDeckId: readString(deck, "season_deck_id", "Invalid match result response."),
+    seasonDeckId: readNullableString(deck, "season_deck_id"),
     seasonDeckName: readString(deck, "season_deck_name", "Invalid match result response."),
     currentDeckName: readNullableString(deck, "current_deck_name"),
     cards: readArray(deck, "cards").map((cardValue) => {

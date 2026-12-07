@@ -872,12 +872,18 @@ class SeasonResultSubmission(Base):
     player_one_game_wins: Mapped[int | None] = mapped_column(Integer, nullable=True)
     player_two_game_wins: Mapped[int | None] = mapped_column(Integer, nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Null once the deck is deleted; season_deck_name keeps its name (#511).
     season_deck_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("season_decks.id"),
+        ForeignKey("season_decks.id", ondelete="SET NULL"),
         nullable=True,
     )
     season_deck_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # The deck's id, kept after the deck is deleted (no link to clear), so a deleted deck's
+    # results still group as one deck whatever names they stored (#511, D-149).
+    recorded_season_deck_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
     submitted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -922,10 +928,11 @@ class SeasonResultSubmissionDeckCard(Base):
         ForeignKey("season_result_submissions.id", ondelete="CASCADE"),
         nullable=False,
     )
-    season_deck_id: Mapped[uuid.UUID] = mapped_column(
+    # Null once the deck is deleted; the snapshot row keeps the card (#511).
+    season_deck_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("season_decks.id"),
-        nullable=False,
+        ForeignKey("season_decks.id", ondelete="SET NULL"),
+        nullable=True,
     )
     card_printing_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),

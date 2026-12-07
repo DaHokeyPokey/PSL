@@ -33,6 +33,8 @@ from app.modules.audit.models import AuditLog
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.decks import services as deck_services
 from app.modules.decks.models import SeasonDeckCard
+from app.modules.profile import dashboard as profile_dashboard
+from app.modules.profile.schemas import ProfileDeckSpotlightResponse
 from app.modules.sandbox import services as sandbox_services
 from app.modules.seasons import results as result_services
 from app.modules.seasons import schedules as schedule_services
@@ -553,7 +555,7 @@ async def _audits(match_id: UUID) -> list[AuditLog]:
         return list(rows.scalars().all())
 
 
-async def _snapshot_deck_ids(submission_id: UUID) -> list[UUID]:
+async def _snapshot_deck_ids(submission_id: UUID) -> list[UUID | None]:
     async with db_session.get_sessionmaker()() as db:
         rows = await db.execute(
             select(SeasonResultSubmissionDeckCard.season_deck_id).where(
@@ -1620,3 +1622,434 @@ def test_a_withdrawal_and_the_deadline_pass_end_in_one_outcome(
     _assert_one_outcome(
         run, world, advanced, _RIVAL_OUTCOMES["withdraw" if withdrawal_first else "auto_confirm"]
     )
+
+
+# Deleting a season deck its results used (#511, D-144).
+
+
+async def _deck_links(user_id: UUID) -> list[tuple[UUID | None, str | None]]:
+    async with db_session.get_sessionmaker()() as db:
+        rows = await db.execute(
+            select(SeasonResultSubmission.season_deck_id, SeasonResultSubmission.season_deck_name)
+            .where(SeasonResultSubmission.user_id == user_id)
+            .order_by(SeasonResultSubmission.submitted_at)
+        )
+        return [(deck_id, name) for deck_id, name in rows.all()]
+
+
+async def _recorded_deck_ids(user_id: UUID) -> list[UUID | None]:
+    async with db_session.get_sessionmaker()() as db:
+        rows = await db.execute(
+            select(SeasonResultSubmission.recorded_season_deck_id)
+            .where(SeasonResultSubmission.user_id == user_id)
+            .order_by(SeasonResultSubmission.submitted_at)
+        )
+        return list(rows.scalars())
+
+
+def _records(run: Callable[[Any], Any], world: SimpleNamespace) -> dict[UUID, str]:
+    standings = run(
+        _act(
+            result_services.get_regular_season_standings,
+            season_id=world.season.id,
+            actor_user_id=world.cal.id,
+            actor_global_roles=(),
+        )
+    )
+    return {row.user.id: row.match_record for row in standings}
+
+
+def _enter_and_confirm(run: Callable[[Any], Any], world: SimpleNamespace) -> tuple[Any, Any]:
+    """Ann enters both matches with her deck; Bea confirms the first with hers."""
+    entries = [
+        run(
+            _act(
+                result_services.submit_match_result,
+                **_player(world, world.ann, match),
+                score=_ann_wins(world),
+                season_deck_id=world.ann_deck.id,
+                now=DURING_WEEK_ONE,
+            )
+        ).visible_submissions[0]
+        for match in world.matches
+    ]
+    confirmed = run(
+        _act(
+            result_services.confirm_match_result,
+            **_player(world, world.bea),
+            entry_version=entries[0].updated_at,
+            season_deck_id=world.bea_deck.id,
+            now=datetime(2026, 6, 3, 16, 0, tzinfo=UTC),
+        )
+    )
+    return entries, confirmed.all_submissions[1]
+
+
+async def _history(world: SimpleNamespace) -> dict[str, Any]:
+    """What Ann's profile and the card pop-up show of her matches; the deck spotlight aside."""
+    async with db_session.get_sessionmaker()() as db:
+        dashboard = await profile_dashboard.build_profile_dashboard(db, user_id=world.ann.id)
+        season = await db.get(Season, world.season.id)
+        assert season is not None
+        progress = await profile_dashboard.build_season_progress(
+            db, user_id=world.ann.id, season=season
+        )
+        usage = await deck_services.get_season_card_usage(
+            db, season_id=world.season.id, actor_user_id=world.ann.id, card_name="Lightning Bolt"
+        )
+    return {
+        "recent_matches": [
+            (row.record.match_id, row.deck_name) for row in dashboard.recent_matches
+        ],
+        "insights": dashboard.insights,
+        "season_progress": [(row.match_id, row.deck_name) for row in progress.matches],
+        "card_record": usage.record,
+    }
+
+
+async def _spotlight(world: SimpleNamespace) -> dict[str, Any] | None:
+    """Ann's profile deck spotlight, as the API shows it."""
+    async with db_session.get_sessionmaker()() as db:
+        dashboard = await profile_dashboard.build_profile_dashboard(db, user_id=world.ann.id)
+    spotlight = dashboard.deck_spotlight
+    if spotlight is None:
+        return None
+    return ProfileDeckSpotlightResponse.from_spotlight(spotlight).model_dump(mode="json")
+
+
+def _ann_submitted_deck(run: Callable[[Any], Any], world: SimpleNamespace) -> Any:
+    """Ann's submitted deck on the confirmed match, as the match page shows it to Cal."""
+    context = run(_act(result_services.get_match_result_context, **_player(world, world.cal)))
+    submissions = MatchResultResponse.from_context(context).model_dump(mode="json")["submissions"]
+    [ann_side] = [side for side in submissions if side["user_id"] == str(world.ann.id)]
+    return ann_side["submitted_deck"]
+
+
+def test_deleting_a_deck_its_results_used_keeps_each_results_stored_deck(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # Ann's deck is on a confirmed result and on a submitted one. Deleting it clears both
+    # results' links to it; each keeps the name and cards it stored, and no record moves. Her
+    # history still shows the confirmed match under the stored name (D-146, AID-412), the match
+    # page still shows the deck it stored (D-145), and it can still be her spotlight (AID-413).
+    del postgres_engine
+    run = integration_loop.run_until_complete
+    world = _world(match_count=2)
+    run(_seed(world, *_with_decks(world)))
+    entries, confirmation = _enter_and_confirm(run, world)
+    records_before = _records(run, world)
+    history_before = run(_history(world))
+    confirmed_match = world.matches[0].id
+    assert (confirmed_match, "Ann Red") in history_before["recent_matches"]
+    assert (confirmed_match, "Ann Red") in history_before["season_progress"]
+    assert history_before["card_record"].match_wins == 1
+    deck_before = _ann_submitted_deck(run, world)
+    assert (deck_before["season_deck_id"], deck_before["current_deck_name"]) == (
+        str(world.ann_deck.id),
+        "Ann Red",
+    )
+    assert [card["card_name"] for card in deck_before["cards"]] == ["Lightning Bolt"]
+    spotlight_before = run(_spotlight(world))
+    assert spotlight_before is not None
+    assert (spotlight_before["deck_id"], spotlight_before["name"]) == (
+        str(world.ann_deck.id),
+        "Ann Red",
+    )
+    assert spotlight_before["color_identity"] == ["R"]
+
+    run(
+        _act(
+            deck_services.delete_season_deck,
+            season_id=world.season.id,
+            actor_user_id=world.ann.id,
+            deck_id=world.ann_deck.id,
+            request_id="delete-deck-1",
+        )
+    )
+
+    assert [(audit.action, audit.actor_user_id) for audit in run(_audits(world.ann_deck.id))] == [
+        ("deck.delete", world.ann.id)
+    ]
+    assert run(_deck_links(world.ann.id)) == [(None, "Ann Red"), (None, "Ann Red")]
+    for entry in entries:
+        assert run(_snapshot_deck_ids(entry.id)) == [None]
+    # Bea's deck and its link are untouched.
+    assert run(_deck_links(world.bea.id)) == [(world.bea_deck.id, "Bea Blue")]
+    assert run(_snapshot_deck_ids(confirmation.id)) == [world.bea_deck.id]
+
+    assert _records(run, world) == records_before
+    assert records_before[world.ann.id] == "1-0"
+    assert run(_history(world)) == history_before
+    # The stored name and cards stay; only the link to the live deck and its name now go.
+    assert _ann_submitted_deck(run, world) == {
+        **deck_before,
+        "season_deck_id": None,
+        "current_deck_name": None,
+    }
+    # Still the most played deck, by its stored name; no live cards are left to sum up.
+    assert run(_spotlight(world)) == {
+        **spotlight_before,
+        "deck_id": None,
+        "representative_card": None,
+        "color_identity": [],
+    }
+    ann_decks = run(
+        _act(
+            deck_services.list_season_decks,
+            season_id=world.season.id,
+            owner_user_id=world.ann.id,
+            actor_user_id=world.ann.id,
+        )
+    )
+    assert ann_decks == []
+    [bea_deck] = run(
+        _act(
+            deck_services.list_season_decks,
+            season_id=world.season.id,
+            owner_user_id=world.bea.id,
+            actor_user_id=world.bea.id,
+        )
+    )
+    assert (bea_deck.stats.match_wins, bea_deck.stats.match_losses) == (0, 1)
+
+    # An edit of the pending entry that names no deck keeps the deck it stored (AID-415).
+    run(
+        _act(
+            result_services.edit_match_result,
+            **_player(world, world.ann, world.matches[1]),
+            score=_ann_wins(world),
+            note="Edited.",
+            now=datetime(2026, 6, 4, 16, 0, tzinfo=UTC),
+        )
+    )
+    assert run(_snapshot_deck_ids(entries[1].id)) == [None]
+    assert run(_deck_links(world.ann.id)) == [(None, "Ann Red"), (None, "Ann Red")]
+
+
+def test_an_edit_keeps_a_deleted_decks_stored_deck_until_another_deck_is_picked(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # No #511 change loses stored data (D-146, AID-415): an edit that names no deck keeps the
+    # name and cards of the entry's deleted deck; picking a live deck replaces them as before.
+    del postgres_engine
+    run = integration_loop.run_until_complete
+    world = _world()
+    groups = _with_decks(world)
+    spare = _season_deck(season_id=world.season.id, user_id=world.ann.id, name="Ann Green")
+    groups[1].append(spare)
+    groups[2].append(
+        SeasonDeckCard(id=uuid4(), season_deck_id=spare.id, card_printing_id=groups[1][0].id)
+    )
+    run(_seed(world, *groups))
+    [entry] = run(
+        _act(
+            result_services.submit_match_result,
+            **_player(world, world.ann),
+            score=_ann_wins(world),
+            season_deck_id=world.ann_deck.id,
+            now=DURING_WEEK_ONE,
+        )
+    ).visible_submissions
+    run(
+        _act(
+            deck_services.delete_season_deck,
+            season_id=world.season.id,
+            actor_user_id=world.ann.id,
+            deck_id=world.ann_deck.id,
+        )
+    )
+
+    edited_at = datetime(2026, 6, 3, 16, 0, tzinfo=UTC)
+    [kept] = run(
+        _act(
+            result_services.edit_match_result,
+            **_player(world, world.ann),
+            score=_bea_wins(world),
+            note="Bea won.",
+            now=edited_at,
+        )
+    ).visible_submissions
+    assert (kept.winner_user_id, kept.note, kept.updated_at) == (
+        world.bea.id,
+        "Bea won.",
+        edited_at,
+    )
+    assert (kept.season_deck_id, kept.recorded_season_deck_id, kept.season_deck_name) == (
+        None,
+        world.ann_deck.id,
+        "Ann Red",
+    )
+    assert run(_snapshot_deck_ids(entry.id)) == [None]
+
+    [switched] = run(
+        _act(
+            result_services.edit_match_result,
+            **_player(world, world.ann),
+            score=_bea_wins(world),
+            season_deck_id=spare.id,
+            now=edited_at + timedelta(hours=1),
+        )
+    ).visible_submissions
+    assert (
+        switched.season_deck_id,
+        switched.recorded_season_deck_id,
+        switched.season_deck_name,
+    ) == (spare.id, spare.id, "Ann Green")
+    assert run(_snapshot_deck_ids(entry.id)) == [spare.id]
+
+
+_BEFORE_DECK_LINK_REVISION = "20261204_0040"
+_LINKS_BLOCK_A_DELETE = {
+    "season_result_submissions": ("a", False),
+    "season_result_submission_deck_cards": ("a", True),
+}
+_LINKS_CLEAR_ON_DELETE = {
+    "season_result_submissions": ("n", False),
+    "season_result_submission_deck_cards": ("n", False),
+}
+
+
+async def _deck_link_rules(engine: AsyncEngine) -> dict[str, tuple[str, bool]]:
+    """Each result table's link to a season deck: its ON DELETE rule ('a' no action, 'n' set
+    null) and whether the column is required."""
+    await engine.dispose()
+    async with engine.connect() as connection:
+        rows = await connection.execute(
+            text(
+                """
+                SELECT link_table.relname, link.confdeltype::text, deck_column.attnotnull
+                FROM pg_constraint AS link
+                JOIN pg_class AS link_table ON link_table.oid = link.conrelid
+                JOIN pg_class AS deck_table ON deck_table.oid = link.confrelid
+                JOIN pg_attribute AS deck_column
+                  ON deck_column.attrelid = link.conrelid AND deck_column.attnum = ANY (link.conkey)
+                WHERE link.contype = 'f'
+                  AND deck_table.relname = 'season_decks'
+                  AND link_table.relnamespace = current_schema()::regnamespace
+                  AND link_table.relname IN (
+                      'season_result_submissions', 'season_result_submission_deck_cards'
+                  )
+                """
+            )
+        )
+        return {table: (rule, required) for table, rule, required in rows.all()}
+
+
+_DECK_LINK_REVISION = "20261205_0041"
+
+
+async def _forget_deleted_decks() -> None:
+    # Other tests here delete decks, and the downgrade refuses while their cards or the deck ids
+    # their results recorded remain.
+    async with db_session.get_sessionmaker().begin() as session:
+        await session.execute(
+            text("DELETE FROM season_result_submission_deck_cards WHERE season_deck_id IS NULL")
+        )
+        await session.execute(
+            text(
+                "UPDATE season_result_submissions SET recorded_season_deck_id = NULL "
+                "WHERE season_deck_id IS NULL"
+            )
+        )
+
+
+def test_the_deck_link_migration_clears_links_on_delete_and_its_downgrade_keeps_every_snapshot(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # On a database with results, the upgrade lets a deck go: each result's link to it turns
+    # null, and the deck id each result recorded, filled in from its link, stays (D-149). With
+    # no deleted deck's cards the downgrade restores the old links; once a snapshot card has
+    # lost its deck, it refuses rather than lose that card (D-146).
+    run = integration_loop.run_until_complete
+    world = _world(match_count=2)
+    run(_seed(world, *_with_decks(world)))
+    entries, confirmation = _enter_and_confirm(run, world)
+    run(_forget_deleted_decks())
+    run(postgres_engine.dispose())
+    downgraded = _run_alembic("downgrade", _BEFORE_DECK_LINK_REVISION)
+    assert downgraded.returncode == 0, downgraded.stderr
+    try:
+        assert run(_deck_link_rules(postgres_engine)) == _LINKS_BLOCK_A_DELETE
+    finally:
+        upgraded = _run_alembic("upgrade", "head")
+    assert upgraded.returncode == 0, upgraded.stderr
+    assert run(_deck_link_rules(postgres_engine)) == _LINKS_CLEAR_ON_DELETE
+    # The downgrade dropped the recorded ids; the upgrade fills them in from each link.
+    assert run(_recorded_deck_ids(world.ann.id)) == [world.ann_deck.id, world.ann_deck.id]
+    assert run(_recorded_deck_ids(world.bea.id)) == [world.bea_deck.id]
+
+    run(
+        _act(
+            deck_services.delete_season_deck,
+            season_id=world.season.id,
+            actor_user_id=world.ann.id,
+            deck_id=world.ann_deck.id,
+        )
+    )
+    assert run(_deck_links(world.ann.id)) == [(None, "Ann Red"), (None, "Ann Red")]
+    # The delete clears the link only, never the recorded id.
+    assert run(_recorded_deck_ids(world.ann.id)) == [world.ann_deck.id, world.ann_deck.id]
+
+    refused = _run_alembic("downgrade", _BEFORE_DECK_LINK_REVISION)
+    try:
+        assert refused.returncode != 0
+        assert "Restore a database backup taken before 20261205_0041" in refused.stderr
+        # Nothing changed: the revision, the links and every snapshot card are as they were.
+        assert _DECK_LINK_REVISION in _run_alembic("current").stdout
+        assert run(_deck_link_rules(postgres_engine)) == _LINKS_CLEAR_ON_DELETE
+        for entry in entries:
+            assert run(_snapshot_deck_ids(entry.id)) == [None]
+        assert run(_deck_links(world.ann.id)) == [(None, "Ann Red"), (None, "Ann Red")]
+        assert run(_snapshot_deck_ids(confirmation.id)) == [world.bea_deck.id]
+    finally:
+        rerun = _run_alembic("upgrade", "head")
+    assert rerun.returncode == 0, rerun.stderr
+
+
+def test_the_deck_link_downgrade_refuses_while_a_deleted_decks_result_remains(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # An empty deck leaves no snapshot card, yet its result recorded the deck's id. With the deck
+    # deleted, dropping that id would lose it, so the downgrade refuses (D-146, AID-423).
+    run = integration_loop.run_until_complete
+    world = _world()
+    groups = _with_decks(world)
+    empty = _season_deck(season_id=world.season.id, user_id=world.ann.id, name="Ann Empty")
+    groups[1].append(empty)
+    run(_seed(world, *groups))
+    [entry] = run(
+        _act(
+            result_services.submit_match_result,
+            **_player(world, world.ann),
+            score=_ann_wins(world),
+            season_deck_id=empty.id,
+            now=DURING_WEEK_ONE,
+        )
+    ).visible_submissions
+    run(_forget_deleted_decks())
+    run(
+        _act(
+            deck_services.delete_season_deck,
+            season_id=world.season.id,
+            actor_user_id=world.ann.id,
+            deck_id=empty.id,
+        )
+    )
+    assert run(_snapshot_deck_ids(entry.id)) == []
+    run(postgres_engine.dispose())
+
+    refused = _run_alembic("downgrade", _BEFORE_DECK_LINK_REVISION)
+    try:
+        assert refused.returncode != 0
+        assert "Restore a database backup taken before 20261205_0041" in refused.stderr
+        # Nothing changed: the revision, the link and the recorded id are as they were.
+        assert _DECK_LINK_REVISION in _run_alembic("current").stdout
+        assert run(_deck_links(world.ann.id)) == [(None, "Ann Empty")]
+        assert run(_recorded_deck_ids(world.ann.id)) == [empty.id]
+    finally:
+        rerun = _run_alembic("upgrade", "head")
+    assert rerun.returncode == 0, rerun.stderr

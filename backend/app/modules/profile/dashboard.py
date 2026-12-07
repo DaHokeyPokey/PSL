@@ -132,7 +132,8 @@ class ProfileInsights:
 
 @dataclass(frozen=True)
 class ProfileDeckSpotlight:
-    deck_id: uuid.UUID
+    # None once the deck is deleted (#511).
+    deck_id: uuid.UUID | None
     season_id: uuid.UUID
     season_name: str | None
     name: str | None
@@ -580,23 +581,37 @@ def _league_insights(
 
 
 def _most_played_deck(
-    counted: Sequence[tuple[uuid.UUID, SeasonDeckMatch]],
-) -> tuple[uuid.UUID, list[SeasonDeckMatch]] | None:
-    """The season deck with the most counted matches; a tie goes to the one played last."""
-    matches_by_deck: dict[uuid.UUID, list[SeasonDeckMatch]] = defaultdict(list)
+    counted: Sequence[tuple[uuid.UUID | None, SeasonDeckMatch]],
+) -> tuple[uuid.UUID | None, list[SeasonDeckMatch]] | None:
+    """The season deck with the most counted matches; a tie goes to the one played last.
+
+    A deleted deck has no live id (#511), so its matches group by the deck id they recorded
+    (D-149): a renamed deck stays one deck, decks that reused a name stay apart, and it can
+    still be the most played (AID-413).
+    """
+    decks: dict[
+        uuid.UUID | tuple[uuid.UUID, str | None], list[tuple[uuid.UUID | None, SeasonDeckMatch]]
+    ] = defaultdict(list)
     for deck_id, deck_match in counted:
-        matches_by_deck[deck_id].append(deck_match)
-    return max(
-        matches_by_deck.items(),
-        key=lambda item: (len(item[1]), max(deck_match.played_at for deck_match in item[1])),
+        # An image without #511 that served after 20261205_0041 recorded no id; once that
+        # result's deck is deleted, its stored name is all that is left to group by.
+        key = deck_id or deck_match.recorded_deck_id or (deck_match.season_id, deck_match.deck_name)
+        decks[key].append((deck_id, deck_match))
+    most_played = max(
+        decks.values(),
+        key=lambda deck: (len(deck), max(deck_match.played_at for _, deck_match in deck)),
         default=None,
     )
+    if most_played is None:
+        return None
+    # A deck's matches share its live id, None once it is deleted.
+    return most_played[0][0], [deck_match for _, deck_match in most_played]
 
 
 async def _load_deck_spotlight(
     db: ProfileDbSession,
     *,
-    counted: Sequence[tuple[uuid.UUID, SeasonDeckMatch]],
+    counted: Sequence[tuple[uuid.UUID | None, SeasonDeckMatch]],
     season_names: Mapping[uuid.UUID, str],
 ) -> ProfileDeckSpotlight | None:
     most_played = _most_played_deck(counted)
@@ -604,7 +619,12 @@ async def _load_deck_spotlight(
         return None
     deck_id, matches = most_played
     latest = max(matches, key=lambda deck_match: deck_match.played_at)
-    metadata = (await _load_season_deck_summary_metadata(db, deck_ids=[deck_id])).get(deck_id)
+    # A deleted deck has no live cards to sum up; it keeps its stored name below.
+    metadata = (
+        (await _load_season_deck_summary_metadata(db, deck_ids=[deck_id])).get(deck_id)
+        if deck_id is not None
+        else None
+    )
     return ProfileDeckSpotlight(
         deck_id=deck_id,
         season_id=latest.season_id,
@@ -736,7 +756,7 @@ async def _load_current_deck(
     *,
     user_id: uuid.UUID,
     season_id: uuid.UUID,
-    counted: Sequence[tuple[uuid.UUID, SeasonDeckMatch]],
+    counted: Sequence[tuple[uuid.UUID | None, SeasonDeckMatch]],
 ) -> ProfileCurrentDeck | None:
     """The deck on the player's latest submission this season.
 

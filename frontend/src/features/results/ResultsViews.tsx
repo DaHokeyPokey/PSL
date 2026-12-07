@@ -914,11 +914,14 @@ function EntryAnswer({
 }
 
 function DeckPlayedField({
+  deletedDeckName = null,
   matchId,
   onChange,
   seasonDecks,
   value
 }: {
+  // The entry's own deck, deleted since: no deck id, so the server keeps what it stored (#511).
+  deletedDeckName?: string | null;
   matchId: string;
   onChange: (seasonDeckId: string) => void;
   seasonDecks: SeasonDeckSummary[];
@@ -931,7 +934,7 @@ function DeckPlayedField({
       </label>
       <div className="select is-fullwidth">
         <select id={`result-deck-${matchId}`} onChange={(event) => onChange(event.target.value)} value={value}>
-          <option value="">No deck</option>
+          <option value="">{deletedDeckName === null ? "No deck" : `${deletedDeckName} (deleted)`}</option>
           {seasonDecks.map((deck) => (
             <option key={deck.id} value={deck.id}>
               {deck.name}
@@ -996,7 +999,13 @@ function ResultSubmissionForm({
 
   return (
     <form className="psl-result-form" onSubmit={handleSubmit}>
-      <DeckPlayedField matchId={match.id} onChange={setSeasonDeckId} seasonDecks={seasonDecks} value={seasonDeckId} />
+      <DeckPlayedField
+        deletedDeckName={entry && entry.seasonDeckId === null ? entry.seasonDeckName : null}
+        matchId={match.id}
+        onChange={setSeasonDeckId}
+        seasonDecks={seasonDecks}
+        value={seasonDeckId}
+      />
       <div className="field">
         <label className="label" htmlFor={`result-winner-${match.id}`}>
           Winner

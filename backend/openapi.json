@@ -3958,9 +3958,17 @@
             "type": "array"
           },
           "deck_id": {
-            "format": "uuid",
-            "title": "Deck Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null once the deck is deleted.",
+            "title": "Deck Id"
           },
           "name": {
             "anyOf": [
@@ -8799,9 +8807,17 @@
             "title": "Current Deck Name"
           },
           "season_deck_id": {
-            "format": "uuid",
-            "title": "Season Deck Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null once the deck is deleted.",
+            "title": "Season Deck Id"
           },
           "season_deck_name": {
             "title": "Season Deck Name",
