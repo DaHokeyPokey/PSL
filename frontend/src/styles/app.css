@@ -2128,11 +2128,17 @@ h3,
 }
 
 .button[disabled],
-.button:disabled {
+.button:disabled,
+a.button[aria-disabled="true"] {
   border-color: var(--psl-border-soft);
   background: var(--psl-surface-soft);
   color: var(--psl-text-muted);
   opacity: 0.65;
+}
+
+/* A link has no disabled state, so a link button that cannot act takes the disabled look from aria-disabled (#522). */
+a.button[aria-disabled="true"] {
+  cursor: default;
 }
 
 .psl-form-actions {
@@ -7510,9 +7516,6 @@ html.psl-document-vault {
 
 .psl-season-vault-back-link,
 .psl-season-vault-weekly-add-button {
-  position: absolute;
-  top: 0.75rem;
-  z-index: 3;
   background: transparent;
   border: 1px solid rgba(245, 213, 154, 0.72);
   box-shadow: none;
@@ -7521,20 +7524,29 @@ html.psl-document-vault {
 }
 
 .psl-season-vault-back-link {
+  position: absolute;
+  top: 0.75rem;
   right: calc(50% - 50vw + 1rem);
+  z-index: 3;
 }
 
-.psl-season-vault-weekly-add-button {
-  left: calc(50% - 50vw + 1rem);
+/* The Weekly Add button, then its note or status error, in rows of their own above the workspace (#522). */
+.psl-season-vault-weekly-add {
+  display: grid;
+  justify-items: start;
+  margin-left: calc(50% - 50vw + 1rem);
+  padding-top: 0.75rem;
+}
+
+/* Those rows take the height they need and the workspace fills the rest, so a wrapped note never overlaps it. */
+.psl-main-vault > .container:has(> .psl-season-vault-weekly-add) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
 }
 
 .psl-season-vault-back-link ~ .psl-vault-page {
-  padding-top: 3.75rem;
-}
-
-.psl-season-vault-back-link ~ .psl-vault-page .psl-vault-deck-workspace {
-  height: calc(100dvh - 7.3125rem);
-  min-height: calc(100dvh - 7.3125rem);
+  padding-top: 0.5rem;
 }
 
 .psl-vault-source-pane,
@@ -7802,7 +7814,8 @@ html.psl-document-vault {
   box-shadow: 0 0 0 1px rgba(214, 168, 73, 0.24);
 }
 
-.button.psl-vault-toolbar-button:disabled {
+.button.psl-vault-toolbar-button:disabled,
+a.button.psl-vault-toolbar-button[aria-disabled="true"] {
   border-color: rgba(184, 134, 47, 0.28);
   background: rgba(57, 43, 37, 0.44);
   color: rgba(255, 248, 230, 0.48);
@@ -10324,6 +10337,12 @@ textarea.textarea:focus-visible,
   .psl-main-vault .psl-vault-page {
     height: auto;
     overflow: visible;
+  }
+
+  /* The page scrolls here, so the season workspace keeps a screen's height rather than its content's. */
+  .psl-season-vault-back-link ~ .psl-vault-page .psl-vault-deck-workspace {
+    height: calc(100dvh - 7.3125rem);
+    min-height: calc(100dvh - 7.3125rem);
   }
 }
 

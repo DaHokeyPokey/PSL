@@ -878,6 +878,98 @@ describe("Vault and season persistence", () => {
     expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("true");
   });
 
+  // A Weekly Add button that cannot open looks disabled and says why (#522), on both pages that show it.
+  // The button's row: on the Season Vault page its own area above the workspace; on /vault the toolbar, as before.
+  describe.each([
+    {
+      buttonRow: "psl-season-vault-weekly-add",
+      disabledButtonSelector: ".button:disabled",
+      label: "the Season Vault page",
+      place: "season" as const
+    },
+    {
+      buttonRow: "psl-vault-card-header-actions",
+      disabledButtonSelector: ".button.psl-vault-toolbar-button:disabled",
+      label: "/vault's Season Pool",
+      place: "vault" as const
+    }
+  ])("the Weekly Add button on $label", ({ buttonRow, disabledButtonSelector, place }) => {
+    it("looks disabled, says why and opens nothing when no week is open", async () => {
+      const { user, weeklyAddButton } = await mountWeeklyAddButton(place, {
+        weeklyStatus: () => jsonResponse(weeklySubmissionEnvelope([], { ...EMPTY_WEEK_ALLOWANCE, open_weeks: [] }))
+      });
+
+      const note = await screen.findByText(NO_WEEKLY_ADD_OPEN_NOTE);
+      expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("true");
+      expect(describedBy(weeklyAddButton)).toBe(note);
+      expectLineInButtonRow(weeklyAddButton, note, buttonRow);
+      expect(appCssLook(weeklyAddButton, disabledButtonSelector)).toEqual({ defaultCursor: true, disabledLook: true });
+
+      await user.click(weeklyAddButton);
+      expect(window.open).not.toHaveBeenCalled();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("opens Weekly Add, with no note, when a week is open", async () => {
+      const { user, weeklyAddButton } = await mountWeeklyAddButton(place, {
+        weeklyStatus: () => jsonResponse(weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE))
+      });
+
+      await waitFor(() => {
+        expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false");
+      });
+      expect(screen.queryByText(NO_WEEKLY_ADD_OPEN_NOTE)).toBeNull();
+      expect(describedBy(weeklyAddButton)).toBeNull();
+      expect(appCssLook(weeklyAddButton, disabledButtonSelector)).toEqual({ defaultCursor: false, disabledLook: false });
+
+      await user.click(weeklyAddButton);
+      expect(window.open).toHaveBeenCalledWith(
+        "/window/seasons/season-1/weekly-add?week=1",
+        "psl-weekly-add",
+        "popup,width=1200,height=900"
+      );
+    });
+
+    it("says only when the initial pool opens before the league starts", async () => {
+      // The season starts Tue, Jun 2, 2026.
+      vi.useFakeTimers({ now: new Date("2026-06-01T16:00:00Z"), toFake: ["Date"] });
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      const { fetchMock, weeklyAddButton } = await mountWeeklyAddButton(place, {
+        season: { seasonStartDate: "2026-06-02", weeklyAddCurrentWeek: 1 },
+        weeklyStatus: () => jsonResponse(weeklySubmissionEnvelope([], { ...EMPTY_WEEK_ALLOWANCE, open_weeks: [] }))
+      });
+
+      const startNote = await screen.findByText("Initial pool opens Tue, Jun 2, 2026");
+      await settleWeeklyStatus(fetchMock);
+      expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("true");
+      expect(describedBy(weeklyAddButton)).toBe(startNote);
+      expectLineInButtonRow(weeklyAddButton, startNote, buttonRow);
+      expect(screen.queryByText(NO_WEEKLY_ADD_OPEN_NOTE)).toBeNull();
+    });
+
+    it("shows no note while the Weekly Add status loads", async () => {
+      const { fetchMock, weeklyAddButton } = await mountWeeklyAddButton(place, {
+        weeklyStatus: () => new Promise<Response>(() => undefined)
+      });
+
+      await settleWeeklyStatus(fetchMock);
+      expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("true");
+      expect(screen.queryByText(NO_WEEKLY_ADD_OPEN_NOTE)).toBeNull();
+    });
+
+    it("shows only the status error when the Weekly Add status fails to load", async () => {
+      const { weeklyAddButton } = await mountWeeklyAddButton(place, {
+        weeklyStatus: () => jsonResponse({ detail: "Unavailable." }, { status: 503 })
+      });
+
+      const error = await screen.findByText("Weekly Add status is unavailable.");
+      expectLineInButtonRow(weeklyAddButton, error, buttonRow);
+      expect(screen.queryByText(NO_WEEKLY_ADD_OPEN_NOTE)).toBeNull();
+    });
+  });
+
   // The server works out the week (AID-369), on its own clock: New York dates and the sandbox clock.
   it.each([1, 2])("opens Weekly Add on week %i when the server says so, whatever the browser's date", async (weekNumber) => {
     // The browser's date is in week 1 of a season that starts 2026-06-02.
@@ -4335,14 +4427,20 @@ function renderVaultWithSeason({
   pool = { items: [seasonPoolEntry({ quantity: 2 })] },
   profileDeckHasSerra = false,
   putResponse,
-  submission = weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
+  season,
+  submission = weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE),
+  weeklyStatus
 }: {
   deck?: SeasonDeckFixture;
   menuSeason?: { value: Record<string, unknown> };
   pool?: SeasonPoolRowsFixture;
   profileDeckHasSerra?: boolean;
   putResponse?: () => Response;
+  // The season the modules open with; it has no start date unless this gives one.
+  season?: Parameters<typeof weekTwoSeasonResponse>[0];
   submission?: unknown;
+  // Answers each Weekly Add status load in place of `submission`.
+  weeklyStatus?: () => Response | Promise<Response>;
 } = {}) {
   vi.mocked(loadSignInProfile).mockResolvedValueOnce({
     avatarUrl: null,
@@ -4411,10 +4509,13 @@ function renderVaultWithSeason({
       return jsonResponse({ decks: [], record: null });
     }
     if (path.endsWith("/seasons/season-1")) {
-      return weekTwoSeasonResponse({ seasonStartDate: null });
+      return weekTwoSeasonResponse({ seasonStartDate: null, ...season });
     }
     if (path.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
-      return method === "PUT" && putResponse ? putResponse() : jsonResponse(submission);
+      if (method === "PUT" && putResponse) {
+        return putResponse();
+      }
+      return weeklyStatus ? weeklyStatus() : jsonResponse(submission);
     }
     if (path.endsWith("/profile/me/vault")) {
       return jsonResponse(
@@ -4437,6 +4538,98 @@ function renderVaultWithSeason({
 
   renderVaultRoute();
   return { fetchMock, user };
+}
+
+const NO_WEEKLY_ADD_OPEN_NOTE =
+  "No Weekly Add is open. Your next one opens when your next match result is confirmed, or when your bye week starts.";
+
+// Serves the season and this Weekly Add status, and returns the Weekly Add button on the Season Vault page,
+// or in /vault's Season Pool module for the current season.
+async function mountWeeklyAddButton(
+  place: "season" | "vault",
+  {
+    season,
+    weeklyStatus
+  }: { season?: Parameters<typeof weekTwoSeasonResponse>[0]; weeklyStatus: () => Response | Promise<Response> }
+) {
+  if (place === "vault") {
+    const { fetchMock, user } = renderVaultWithSeason({ season, weeklyStatus });
+    const poolPanel = await openVaultSeasonModule(user, "left", "Season Pool");
+    return { fetchMock, user, weeklyAddButton: within(poolPanel).getByRole("button", { name: "Weekly Add" }) };
+  }
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = requestUrl(input).pathname;
+    if (path.endsWith("/seasons/season-1")) {
+      return weekTwoSeasonResponse({ seasonStartDate: null, ...season });
+    }
+    if (path.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+      return weeklyStatus();
+    }
+    return vaultRouteFetch()(input, init);
+  });
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  const user = userEvent.setup();
+
+  renderSeasonVaultRoute();
+  return { fetchMock, user, weeklyAddButton: await screen.findByRole("button", { name: "Weekly Add" }) };
+}
+
+// Waits for the Weekly Add status request, then lets the answers already given, like the season's, land.
+async function settleWeeklyStatus(fetchMock: ReturnType<typeof vi.fn>) {
+  await waitFor(() => {
+    expect(
+      fetchMock.mock.calls.some(([input]) =>
+        requestUrl(input as RequestInfo | URL).pathname.endsWith("/card-pool/weekly-submission")
+      )
+    ).toBe(true);
+  });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+}
+
+function describedBy(element: Element) {
+  const id = element.getAttribute("aria-describedby");
+  return id === null ? null : document.getElementById(id);
+}
+
+// The button's line (note or error) is in the button's own row, and nothing there is pinned out of the page flow,
+// so the line shows under the button and the space it takes is kept clear of what follows.
+function expectLineInButtonRow(weeklyAddButton: HTMLElement, line: HTMLElement, buttonRow: string) {
+  const row = weeklyAddButton.parentElement as HTMLElement;
+  expect(row.classList.contains(buttonRow)).toBe(true);
+  expect(line.parentElement).toBe(row);
+  const pinned = [row, weeklyAddButton, line].filter((element) =>
+    appCssRulesFor(element).some(({ declarations }) => /position:\s*(absolute|fixed)/.test(declarations))
+  );
+  expect(pinned).toEqual([]);
+}
+
+// The app.css rules whose selectors match the element; jsdom applies no CSS. Rules in @media blocks count too.
+function appCssRulesFor(element: Element) {
+  return [...normalizedAppStyles.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .map(([, selectors = "", declarations = ""]) => ({
+      declarations,
+      selectors: selectors.split(",").map((selector) => selector.trim())
+    }))
+    .filter(({ selectors }) => selectors.some((selector) => matchesSelector(element, selector)));
+}
+
+// What app.css gives the element: the rule of the native disabled buttons beside it (`disabledButtonSelector`),
+// and a default cursor.
+function appCssLook(element: Element, disabledButtonSelector: string) {
+  const rules = appCssRulesFor(element);
+  return {
+    defaultCursor: rules.some(({ declarations }) => /cursor: default;/.test(declarations)),
+    disabledLook: rules.some(({ selectors }) => selectors.includes(disabledButtonSelector))
+  };
+}
+
+function matchesSelector(element: Element, selector: string) {
+  try {
+    return element.matches(selector);
+  } catch {
+    // Not a selector: an at-rule's prelude or a keyframe step.
+    return false;
+  }
 }
 
 const WEEK_TWO_SEASON = { state: "current", season_id: "season-1", season_name: "Week Two Season" };
