@@ -4772,6 +4772,34 @@ describe("Commissioner Manage Season", () => {
     ]);
   });
 
+  it("shows the server's reason when a pool rule refuses the quantity (#537, #539)", async () => {
+    const openPick = "This card is in the player's open Weekly Add; change it there.";
+    const ended = "This season has ended; its pools can't change.";
+    const entryResponses = [
+      jsonResponse({ error: { code: "card_pool_copies_in_open_weekly_add", message: openPick } }, { status: 422 }),
+      jsonResponse({ error: { code: "season_archived", message: ended } }, { status: 422 }),
+      jsonResponse({ error: { code: "invalid_quantity", message: "Quantity must be non-negative." } }, { status: 422 })
+    ];
+    globalThis.fetch = manageFetchMock({
+      extra: (method, path) =>
+        method === "PUT" && path === "/api/v1/seasons/season-1/card-pool/entries" ? entryResponses.shift() : undefined
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    await user.click(await screen.findByRole("button", { name: "Browse set" }));
+    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
+    await correctMemberPool(user);
+    // Each refusal stays in the confirm step; any other 422 keeps the generic text.
+    for (const reason of [openPick, ended, "The request could not be completed. Please try again."]) {
+      await confirmStep(user, "Save quantity");
+      expect(await within(await findStepDialog("Save quantity")).findByText(reason)).toBeTruthy();
+    }
+    expect(screen.queryByText("Quantity must be non-negative.")).toBeNull();
+    expect(screen.queryByText("Quantity saved.")).toBeNull();
+  });
+
   it("shows admins the quantity controls only for another participant's pool", async () => {
     globalThis.fetch = manageFetchMock({
       permissions: [],

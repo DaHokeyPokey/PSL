@@ -3550,6 +3550,9 @@ def test_record_commissioner_weekly_adjustment_syncs_profile_at_zero_floor(
             [owner_participant],
             [(card, set_record)],
             [pool_entry],
+            # The owner's rounds and open Weekly Add picks: none (#537).
+            [],
+            [],
             [],
             [profile_entry],
             [0],
@@ -3727,6 +3730,9 @@ def test_update_card_pool_entry_records_profile_sync_metadata_for_floor_drop() -
             [owner_participant],
             [(card, set_record)],
             [pool_entry],
+            # The owner's rounds and open Weekly Add picks: none (#537).
+            [],
+            [],
             [profile_entry],
             [1],
             [],
@@ -3794,6 +3800,9 @@ def test_update_card_pool_entry_deletes_season_only_profile_stack_at_zero_floor(
             [owner_participant],
             [(card, set_record)],
             [pool_entry],
+            # The owner's rounds and open Weekly Add picks: none (#537).
+            [],
+            [],
             [],
             [profile_entry],
             [0],
@@ -4673,7 +4682,9 @@ def test_weekly_submission_refuses_raising_a_blocked_printing_across_finishes() 
     assert _stored_quantities(world) == {(world.owner.id, CardFinish.NONFOIL): 1}
 
 
-def _edit_pool(world: SimpleNamespace, quantity: int) -> CardPoolEntryResult:
+def _edit_pool(
+    world: SimpleNamespace, quantity: int, *, now: datetime | None = None
+) -> CardPoolEntryResult:
     """An admin sets the owner's non-foil copies of the world's card."""
     return asyncio.run(
         update_card_pool_entry(
@@ -4685,6 +4696,7 @@ def _edit_pool(world: SimpleNamespace, quantity: int) -> CardPoolEntryResult:
             card_printing_id=world.card.id,
             finish=CardFinish.NONFOIL,
             quantity=quantity,
+            now=now,
         )
     )
 
@@ -5363,14 +5375,15 @@ def test_a_pool_edit_to_zero_deletes_the_row_and_the_owners_deck_copies() -> Non
             finish=CardFinish.NONFOIL,
             quantity=0,
             request_id="pool-edit-335",
-            now=_IN_WEEK_ONE,
+            # Week 1's Weekly Add has locked, so its pick is no longer open (#537).
+            now=_AFTER_WEEK_ONE,
         )
     )
 
     assert result.entry.quantity == 0
     assert _stored_quantities(world) == {}
     assert _deck_cards(world, deck) == []
-    assert _deck_updated_at(world, deck) == _IN_WEEK_ONE.replace(tzinfo=None)
+    assert _deck_updated_at(world, deck) == _AFTER_WEEK_ONE.replace(tzinfo=None)
     assert _deck_audits(world) == [
         (
             "season_deck.unowned_cards_removed",
@@ -5381,30 +5394,183 @@ def test_a_pool_edit_to_zero_deletes_the_row_and_the_owners_deck_copies() -> Non
     assert world.db.commit_count == 1
 
 
-def test_a_pool_edit_in_an_archived_season_leaves_its_decks_alone() -> None:
-    world = _swap_world(printings=1)
-    (card,) = world.cards
-    _store_week_one_pick(world, card, 1)
-    deck = _store_season_deck(world, "Deck X", card)
-    world.season.status = SeasonStatus.ARCHIVED
-    world.db.session.commit()
-
-    asyncio.run(
-        update_card_pool_entry(
+def _adjust_pool(
+    world: SimpleNamespace, quantity_delta: int, *, now: datetime = _IN_WEEK_ONE
+) -> WeeklyIntakeResult:
+    """An admin records a week 1 adjustment of the owner's non-foil copies of the world's card."""
+    return asyncio.run(
+        record_commissioner_weekly_adjustment(
             world.db,
             season_id=world.season.id,
             actor_user_id=world.viewer.id,
             actor_global_roles=(GlobalRole.ADMIN,),
             owner_user_id=world.owner.id,
-            card_printing_id=card.id,
+            week_number=1,
+            card_printing_id=world.card.id,
             finish=CardFinish.NONFOIL,
-            quantity=0,
-            now=_IN_WEEK_ONE,
+            quantity_delta=quantity_delta,
+            now=now,
         )
     )
 
-    assert _deck_cards(world, deck) == ["1"]
+
+def _storing_finish_world(*, nonfoil: int, picks: int = 0) -> SimpleNamespace:
+    """A _finish_world whose services store what they add; `picks` copies are open week 1 picks."""
+    world = _finish_world(nonfoil=nonfoil)
+    world.db = _StoringSQLiteSession(world.db.session)
+    if picks:
+        _store_weekly_add_pick(world, picks)
+    return world
+
+
+def _refused_pool_edit(
+    world: SimpleNamespace, edit: Callable[[SimpleNamespace], object]
+) -> CardPoolServiceError:
+    """Runs a pool edit that must be refused, and checks it wrote nothing."""
+    before = _stored_quantities(world)
+    added, commits = len(world.db.added), world.db.commit_count
+    with pytest.raises(CardPoolServiceError) as raised:
+        edit(world)
+    assert _stored_quantities(world) == before
+    assert (len(world.db.added), world.db.commit_count) == (added, commits)
+    return raised.value
+
+
+# A commissioner's edit from `held` copies to `to` copies of the world's card, in week 1.
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda world, held, to: _edit_pool(world, to, now=_IN_WEEK_ONE),
+        lambda world, held, to: _adjust_pool(world, to - held),
+    ],
+    ids=["set quantity", "weekly adjustment"],
+)
+def test_a_commissioner_cannot_take_a_players_open_weekly_add_pick_out_of_the_pool(
+    edit: Callable[..., object],
+) -> None:
+    # The pick stays listed in the Weekly Add, which then could not be saved (#537).
+    world = _storing_finish_world(nonfoil=2, picks=1)
+    owner_copies = (world.owner.id, CardFinish.NONFOIL)
+
+    error = _refused_pool_edit(world, lambda world: edit(world, held=2, to=0))
+
+    assert (error.status_code, error.code, error.message) == (
+        422,
+        "card_pool_copies_in_open_weekly_add",
+        "This card is in the player's open Weekly Add; change it there.",
+    )
+    # The copy that is not an open pick can go; the pick can't.
+    edit(world, held=2, to=1)
+    assert _stored_quantities(world) == {owner_copies: 1}
+    error = _refused_pool_edit(world, lambda world: edit(world, held=1, to=0))
+    assert error.code == "card_pool_copies_in_open_weekly_add"
+    # Raising stays allowed.
+    edit(world, held=1, to=3)
+    assert _stored_quantities(world) == {owner_copies: 3}
+
+
+def test_after_a_refused_commissioner_edit_the_weekly_add_still_saves_without_the_pick() -> None:
+    world = _storing_finish_world(nonfoil=1, picks=1)
+    _refused_pool_edit(world, lambda world: _edit_pool(world, 0, now=_IN_WEEK_ONE))
+    _refused_pool_edit(world, lambda world: _adjust_pool(world, -1))
+
+    saved = _save_week_one(world)
+
+    assert saved.items == []
+    assert _stored_quantities(world) == {}
+
+
+# Pool edits that would otherwise go through: the owner holds 2 copies and no open picks.
+_POOL_EDITS = [
+    lambda world: _edit_pool(world, 1, now=_IN_WEEK_ONE),
+    lambda world: _adjust_pool(world, -1),
+    lambda world: _change_finish(world, now=_IN_WEEK_ONE),
+]
+_POOL_EDIT_IDS = ["set quantity", "weekly adjustment", "finish change"]
+
+
+def _ended_season_world(status: SeasonStatus) -> SimpleNamespace:
+    """An ended season whose owner holds 2 copies, both in a season deck and in their Vault."""
+    world = _storing_finish_world(nonfoil=2)
+    world.deck = _store_season_deck(world, "Deck X", world.card, world.card)
+    # At the season's end its copies became the player's own Vault copies.
+    _store(
+        world,
+        _profile_entry(user_id=world.owner.id, card_printing_id=world.card.id, personal_quantity=2),
+    )
+    world.season.status = status
+    world.db.session.commit()
+    return world
+
+
+def _vault_rows(world: SimpleNamespace) -> list[tuple[uuid.UUID, int, int]]:
+    return [
+        (entry.card_printing_id, entry.personal_quantity, entry.season_floor_quantity)
+        for entry in world.db.session.scalars(select(ProfileVaultEntry)).all()
+    ]
+
+
+@pytest.mark.parametrize("status", [SeasonStatus.COMPLETED, SeasonStatus.ARCHIVED])
+@pytest.mark.parametrize("edit", _POOL_EDITS, ids=_POOL_EDIT_IDS)
+def test_an_ended_seasons_pool_does_not_change_nor_do_its_decks_and_vault(
+    status: SeasonStatus, edit: Callable[[SimpleNamespace], object]
+) -> None:
+    # An ended season's pools are history; the Vault would not follow a change (#539).
+    world = _ended_season_world(status)
+
+    error = _refused_pool_edit(world, edit)
+
+    assert (error.status_code, error.code, error.message) == (
+        422,
+        "season_archived",
+        "This season has ended; its pools can't change.",
+    )
+    assert _deck_cards(world, world.deck) == ["42", "42"]
     assert _deck_audits(world) == []
+    assert _vault_rows(world) == [(world.card.id, 2, 0)]
+
+
+@pytest.mark.parametrize("status", [SeasonStatus.COMPLETED, SeasonStatus.ARCHIVED])
+def test_fitting_season_decks_to_the_pool_skips_an_ended_season(status: SeasonStatus) -> None:
+    world = _ended_season_world(status)
+    # The deck holds 2 copies; the pool now has 1.
+    world.db.session.execute(update(SeasonCardPoolEntry).values(quantity=1))
+    world.db.session.commit()
+
+    changes = asyncio.run(
+        card_pool_services._fit_owner_season_decks_to_pool(
+            world.db,
+            season=world.season,
+            owner_user_id=world.owner.id,
+            actor_user_id=world.viewer.id,
+            added_card_printing_ids=set(),
+            request_id=None,
+            timestamp=_IN_WEEK_ONE,
+        )
+    )
+
+    assert changes == ()
+    assert _deck_cards(world, world.deck) == ["42", "42"]
+
+
+@pytest.mark.parametrize(
+    ("edit", "deck_after"),
+    # A finish change keeps the printing's total, so the deck keeps both copies.
+    list(zip(_POOL_EDITS, (["42"], ["42"], ["42", "42"]), strict=True)),
+    ids=_POOL_EDIT_IDS,
+)
+def test_a_running_seasons_pool_edits_still_fit_its_decks(
+    edit: Callable[[SimpleNamespace], object], deck_after: list[str]
+) -> None:
+    world = _storing_finish_world(nonfoil=2)
+    deck = _store_season_deck(world, "Deck X", world.card, world.card)
+    world.season.status = SeasonStatus.ACTIVE
+    world.db.session.commit()
+
+    edit(world)
+
+    assert _deck_cards(world, deck) == deck_after
+    assert world.db.commit_count == 1
 
 
 def test_a_commissioner_weekly_adjustment_also_updates_the_owners_decks() -> None:
