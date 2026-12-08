@@ -3,27 +3,36 @@ import { FormEvent, useState } from "react";
 
 import { CardSearchItem } from "../../api/cards";
 import { ApiClientError } from "../../api/client";
-import { CardFinish, updateCardPoolEntry } from "../../api/vault";
+import { CardFinish, CardPoolEntry, updateCardPoolEntry } from "../../api/vault";
 import { useConfirmAction } from "../../components/useConfirmAction";
 
 export function SelectedSetQuantityControls({
   card,
   ownerUserId,
+  pool,
   seasonId,
   onSaved
 }: {
   card: CardSearchItem;
   ownerUserId?: string;
+  // The owner's pool; null while it loads.
+  pool: CardPoolEntry[] | null;
   seasonId: string;
   onSaved: () => void;
 }) {
   const finishes = availableFinishes(card.finishes);
   const [finish, setFinish] = useState<CardFinish>(finishes[0] ?? "nonfoil");
-  const [quantity, setQuantity] = useState("0");
-  const [saved, setSaved] = useState({ finish, quantity });
+  // What was typed; null shows the owner's current count for the finish (#548).
+  const [typedQuantity, setTypedQuantity] = useState<string | null>(null);
+  const [savedFinish, setSavedFinish] = useState(finish);
   const [localError, setLocalError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const { confirmAction, confirmElements } = useConfirmAction();
+  // The save sets the stored copies, so an included basic land (never stored, #333) counts 0.
+  const heldEntry = pool?.find(
+    (entry) => entry.card.id === card.id && entry.finish === finish && !entry.includedBasicLand
+  );
+  const quantity = typedQuantity ?? (pool ? String(heldEntry?.quantity ?? 0) : "");
 
   if (finishes.length === 0) {
     return null;
@@ -31,6 +40,10 @@ export function SelectedSetQuantityControls({
 
   function handleSaveQuantity(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (quantity === "") {
+      setLocalError("Enter a quantity.");
+      return;
+    }
     const parsedQuantity = Number(quantity);
     if (!Number.isInteger(parsedQuantity) || parsedQuantity < 0) {
       setLocalError("Quantity must be a whole number zero or greater.");
@@ -53,16 +66,16 @@ export function SelectedSetQuantityControls({
             quantity: parsedQuantity
           });
           setFinish(entry.finish);
-          setQuantity(String(entry.quantity));
-          setSaved({ finish: entry.finish, quantity: String(entry.quantity) });
-          // The page says "Quantity saved." and reloads the pool.
+          setTypedQuantity(String(entry.quantity));
+          setSavedFinish(entry.finish);
+          // The page says "Quantity saved." and reloads the owner's pool, which every box reads.
           onSaved();
           return null;
         } catch (caught) {
           // A stale tab tried to edit the user's own pool: put the form back without an error.
           if (caught instanceof ApiClientError && caught.code === "card_pool_player_edit_not_allowed") {
-            setFinish(saved.finish);
-            setQuantity(saved.quantity);
+            setFinish(savedFinish);
+            setTypedQuantity(null);
             return null;
           }
           throw new Error(safeVaultError(caught, "We could not save this quantity."));
@@ -85,7 +98,10 @@ export function SelectedSetQuantityControls({
           <div className="select is-small is-fullwidth">
             <select
               id={`finish-${card.id}`}
-              onChange={(event) => setFinish(event.target.value as CardFinish)}
+              onChange={(event) => {
+                setFinish(event.target.value as CardFinish);
+                setTypedQuantity(null);
+              }}
               value={finish}
             >
               {finishes.map((finishOption) => (
@@ -106,7 +122,7 @@ export function SelectedSetQuantityControls({
           className="input is-small"
           id={`quantity-${card.id}`}
           min={0}
-          onChange={(event) => setQuantity(event.target.value)}
+          onChange={(event) => setTypedQuantity(event.target.value)}
           step={1}
           type="number"
           value={quantity}

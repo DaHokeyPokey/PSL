@@ -4459,34 +4459,60 @@ describe("Commissioner Manage Season", () => {
     image_uris: { small: "https://cards.scryfall.io/small/front/test.jpg" }
   };
 
-  function selectedSetCardsResponse(): Response {
+  const plains = {
+    ...helpfulHunter,
+    id: "card-2",
+    name: "Plains",
+    collector_number: "272",
+    type_line: "Basic Land - Plains",
+    oracle_text: "({T}: Add {W}.)"
+  };
+
+  function selectedSetCardsResponse(cards: Record<string, unknown>[] = [helpfulHunter]): Response {
     return jsonResponse({
-      items: [
-        {
-          ...helpfulHunter,
-          power: "1",
-          toughness: "1",
-          colors: ["W"],
-          color_identity: ["W"],
-          keywords: [],
-          layout: "normal",
-          finishes: ["nonfoil", "foil"]
-        }
-      ],
+      items: cards.map((card) => ({
+        ...card,
+        power: "1",
+        toughness: "1",
+        colors: ["W"],
+        color_identity: ["W"],
+        keywords: [],
+        layout: "normal",
+        finishes: ["nonfoil", "foil"]
+      })),
       pagination: { limit: 25, offset: 0, has_more: false }
     });
   }
 
+  function poolEntry(
+    card: Record<string, unknown>,
+    finish: string,
+    quantity: number,
+    includedBasicLand = false
+  ): Record<string, unknown> {
+    return {
+      id: `entry-${String(card.id)}-${finish}`,
+      season_id: "season-1",
+      owner_user_id: "user-2",
+      card,
+      finish,
+      quantity,
+      updated_at: "2026-05-25T12:00:00Z",
+      included_basic_land: includedBasicLand
+    };
+  }
+
   function cardPoolEntryResponse(quantity: number): Response {
+    return jsonResponse({ entry: poolEntry(helpfulHunter, "foil", quantity) });
+  }
+
+  function cardPoolResponse(items: Record<string, unknown>[] = []): Response {
     return jsonResponse({
-      entry: {
-        id: "entry-user-2",
+      pool: {
         season_id: "season-1",
-        owner_user_id: "user-2",
-        card: helpfulHunter,
-        finish: "foil",
-        quantity,
-        updated_at: "2026-05-25T12:00:00Z"
+        owner: { id: "user-2", username: "member", display_name: "Member" },
+        items,
+        pagination: { limit: 100, offset: 0, has_more: false }
       }
     });
   }
@@ -4522,6 +4548,9 @@ describe("Commissioner Manage Season", () => {
       }
       if (path.startsWith("/api/v1/seasons/season-1/selected-set/cards")) {
         return selectedSetCardsResponse();
+      }
+      if (path.startsWith("/api/v1/seasons/season-1/card-pools/") && method === "GET") {
+        return cardPoolResponse();
       }
       throw new Error(`Unexpected request: ${method} ${path}`);
     });
@@ -4770,6 +4799,67 @@ describe("Commissioner Manage Season", () => {
       { card_printing_id: "card-1", finish: "foil", owner_user_id: "user-2", quantity: 3 },
       { card_printing_id: "card-1", finish: "foil", owner_user_id: "user-2", quantity: 3 }
     ]);
+  });
+
+  it("starts each quantity box at the player's count for that finish and reloads the counts after a save (#548)", async () => {
+    // A small server: the pool read returns what the quantity save wrote. Plains is only the
+    // included basic land, which is not stored, so its box starts at 0.
+    const stored: Record<string, number> = { nonfoil: 3 };
+    const fetchMock = manageFetchMock({
+      extra: (method, path, body) => {
+        if (path.startsWith("/api/v1/seasons/season-1/selected-set/cards")) {
+          return selectedSetCardsResponse([helpfulHunter, plains]);
+        }
+        if (method === "GET" && path.startsWith("/api/v1/seasons/season-1/card-pools/user-2?")) {
+          return cardPoolResponse([
+            ...Object.entries(stored).map(([finish, quantity]) => poolEntry(helpfulHunter, finish, quantity)),
+            poolEntry(plains, "nonfoil", 1, true)
+          ]);
+        }
+        if (method === "PUT" && path === "/api/v1/seasons/season-1/card-pool/entries") {
+          const { finish, quantity } = body as { finish: string; quantity: number };
+          stored[finish] = quantity;
+          return jsonResponse({ entry: poolEntry(helpfulHunter, finish, quantity) });
+        }
+        return undefined;
+      }
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const quantityBox = (name = "Helpful Hunter") =>
+      screen.getByLabelText(`Quantity for ${name}`) as HTMLInputElement;
+    const finishSelect = () => screen.getByLabelText("Finish for Helpful Hunter");
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    await user.click(await screen.findByRole("button", { name: "Browse set" }));
+    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
+    await user.selectOptions(screen.getByLabelText("Season vault owner"), "user-2");
+    await waitFor(() => expect(quantityBox().value).toBe("3"));
+    expect(quantityBox("Plains").value).toBe("0");
+    await user.selectOptions(finishSelect(), "foil");
+    expect(quantityBox().value).toBe("0");
+
+    // An empty box is refused before any request.
+    await user.clear(quantityBox());
+    await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
+    expect(screen.getByText("Enter a quantity.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(requestBodies(fetchMock, "PUT", "/card-pool/entries")).toHaveLength(0);
+
+    await user.type(quantityBox(), "2");
+    await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
+    await confirmStep(user, "Save quantity");
+    expect(await screen.findByText("Quantity saved.")).toBeTruthy();
+    expect(requestBodies(fetchMock, "PUT", "/card-pool/entries")).toEqual([
+      { card_printing_id: "card-1", finish: "foil", owner_user_id: "user-2", quantity: 2 }
+    ]);
+    expect(quantityBox().value).toBe("2");
+    // The reloaded pool gives each finish its new count.
+    await user.selectOptions(finishSelect(), "nonfoil");
+    expect(quantityBox().value).toBe("3");
+    await user.selectOptions(finishSelect(), "foil");
+    await waitFor(() => expect(quantityBox().value).toBe("2"));
   });
 
   it("shows the server's reason when a pool rule refuses the quantity (#537, #539)", async () => {
