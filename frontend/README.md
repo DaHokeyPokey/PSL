@@ -133,7 +133,6 @@ The frontend calls only PSL backend APIs:
 
 - `GET /api/v1/cards/search`
 - `GET /api/v1/cards/sets/search`
-- `GET /api/v1/cards/{printing_id}` (a card's own window loads its printing by id)
 - `GET /api/v1/seasons/{season_id}/selected-set/cards`
 
 The browser does not call Scryfall directly and does not receive Scryfall credentials. Search errors are displayed with safe user-facing messages from the typed API client.

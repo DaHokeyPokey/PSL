@@ -49,7 +49,7 @@ import { createVaultWorkspaceRenderers, vaultModuleLabel, vaultPaneHomeLabel } f
 import type { DeckNameDraft } from "./ActiveDeckHeader";
 import { DeckCoverDialog } from "./DeckCoverDialog";
 import { ImportWizardDialog } from "./ImportWizardDialog";
-import { openCardWindow, VaultCardInspector, withChangedPoolRows } from "./VaultCardInspector";
+import { VaultCardInspector, withChangedPoolRows } from "./VaultCardInspector";
 import { createVaultCardInteractions } from "./VaultCardInteractions";
 import {
   cardMatchesManaColor,
@@ -677,7 +677,6 @@ function useVaultWorkspace({
   // Its cards' failed load, per deck so a late failure never shows in another deck's gallery.
   const [coverLoadError, setCoverLoadError] = useState<{ deckId: string; message: string } | null>(null);
   const [selectedCard, setSelectedCard] = useState<VaultCardSummary | null>(null);
-  const [isCardWindowBlocked, setIsCardWindowBlocked] = useState(false);
   const [searchSelectedCardIds, setSearchSelectedCardIds] = useState<string[]>([]);
   const [searchSelectedCardQuantities, setSearchSelectedCardQuantities] = useState<Record<string, number>>({});
   const [vaultSelectedCardIds, setVaultSelectedCardIds] = useState<string[]>([]);
@@ -1007,7 +1006,7 @@ function useVaultWorkspace({
 
   // Other PSL pages and windows (#475): an Import window's imports, and Weekly Add saves, which change season holds.
   useAnnouncements((message) => {
-    // An Import or card window this page opened opens one of its decks here: a season deck in the season's modules,
+    // An Import window this page opened opens one of its decks here: a season deck in the season's modules,
     // any other in the profile ones.
     if (message.type === "open-deck" && message.pageId === PAGE_ID) {
       if (isSeasonWorkspace ? Boolean(seasonId) && message.seasonId === seasonId : message.seasonId === undefined) {
@@ -1142,23 +1141,6 @@ function useVaultWorkspace({
   function openDeckFromCardInspector(deckId: string) {
     setSelectedCard(null);
     showDeck(deckId);
-  }
-
-  // A card opens in its own window with this page's usage (#475); a blocked window or a narrow screen keeps the pop-up.
-  function inspectCard(card: VaultCardSummary) {
-    const outcome = openCardWindow(
-      card.cardId,
-      isSeasonWorkspace && !seasonId
-        ? undefined
-        : { poolEntryId: poolEntryOf(card)?.id, seasonId: isSeasonWorkspace ? seasonId : undefined }
-    );
-    if (outcome === "window") {
-      // The window's deck tags open decks here, so the deck list loads as for the pop-up.
-      void ensureDecksLoaded();
-      return;
-    }
-    setIsCardWindowBlocked(outcome === "blocked");
-    setSelectedCard(card);
   }
 
   // The stored Season Pool row a card shows, as the pool holds it now (#334).
@@ -2397,7 +2379,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     setDeckSuccess,
     setListError,
     setSearchSelectedCardIds,
-    inspectCard,
+    inspectCard: setSelectedCard,
     setVaultSelectedCardIds,
     selectedSourceCardQuantity,
     sourceSearchError,
@@ -2578,7 +2560,6 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
         <VaultCardInspector
           card={selectedCard}
           onClose={() => setSelectedCard(null)}
-          windowBlocked={isCardWindowBlocked}
           usage={
             isSeasonWorkspace && !seasonId
               ? undefined

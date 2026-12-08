@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { loadCard, searchCards, searchSelectedSetCards, searchSets } from "../../src/api/cards";
+import { searchCards, searchSelectedSetCards, searchSets } from "../../src/api/cards";
 
 const originalFetch = globalThis.fetch;
 
@@ -233,54 +233,5 @@ describe("card search API", () => {
       "/api/v1/seasons/season-1/selected-set/cards?limit=25&offset=0",
       expect.objectContaining({ credentials: "include" })
     );
-  });
-
-  it("loads one printing by id as card search lists it, for a card's own window (#475)", async () => {
-    const fetchMock = vi.fn(async () =>
-      jsonResponse({
-        card: {
-          id: "card 1",
-          name: "Lightning Bolt",
-          set: {
-            id: "set-1",
-            code: "m11",
-            name: "Magic 2011",
-            released_at: "2010-07-16",
-            icon_svg_uri: null,
-            group_code: null,
-            group_name: null
-          },
-          collector_number: "149",
-          rarity: "common",
-          mana_cost: "{R}",
-          cmc: "1",
-          type_line: "Instant",
-          oracle_text: "Lightning Bolt deals 3 damage to any target.",
-          power: null,
-          toughness: null,
-          colors: ["R"],
-          color_identity: ["R"],
-          keywords: [],
-          layout: "normal",
-          image_uris: {},
-          finishes: ["nonfoil", "foil"]
-        }
-      })
-    );
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    const card = await loadCard("card 1");
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/v1/cards/card%201",
-      expect.objectContaining({ credentials: "include" })
-    );
-    expect(card).toMatchObject({
-      collectorNumber: "149",
-      finishes: ["nonfoil", "foil"],
-      id: "card 1",
-      name: "Lightning Bolt",
-      set: { code: "m11", name: "Magic 2011" }
-    });
   });
 });

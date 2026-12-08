@@ -239,21 +239,6 @@ async def search_cards(
     )
 
 
-async def get_card(db: SearchDbSession, *, printing_id: uuid.UUID) -> CardSearchResult | None:
-    """One printing and its set, if card search would list it (#475); None otherwise."""
-    statement = (
-        select(CardPrinting, ScryfallSet)
-        .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
-        .where(
-            CardPrinting.id == printing_id,
-            CardPrinting.is_allowed_for_beta.is_(True),
-            ScryfallSet.is_allowed_for_beta.is_(True),
-        )
-    )
-    row = (await db.execute(statement)).first()
-    return None if row is None else CardSearchResult(card=row[0], set_record=row[1])
-
-
 async def search_selected_set_cards(
     db: SearchDbSession,
     *,
@@ -441,7 +426,6 @@ __all__ = [
     "SelectedSetBrowseServiceError",
     "SetSearchPage",
     "SearchDbSession",
-    "get_card",
     "load_included_basic_land_fallback_set",
     "load_included_basic_lands",
     "search_cards",

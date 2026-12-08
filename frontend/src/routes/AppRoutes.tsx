@@ -20,11 +20,6 @@ const AdminPortalPage = lazy(() =>
     default: AdminPortalPage
   }))
 );
-const CardWindow = lazy(() =>
-  import("../features/vault/VaultCardInspector").then(({ CardWindow }) => ({
-    default: CardWindow
-  }))
-);
 const CommissionerPortalPage = lazy(() =>
   import("../features/commissioner/CommissionerPortalPage").then(({ CommissionerPortalPage }) => ({
     default: CommissionerPortalPage
@@ -142,8 +137,8 @@ export function AppRoutes() {
           <Route path="seasons" element={<Navigate replace to="/home" />} />
           <Route path="seasons/:seasonId/matches/:matchId" element={<SeasonMatchPage />} />
           <Route path="season-invites" element={<SeasonInvitePage />} />
-          {/* Viewers in their own browser windows (#475), behind the same guards as the pages that open them. */}
-          <Route path="window/cards/:printingId" element={<CardWindow />} />
+          {/* Viewers in their own browser windows (#475), behind the same guards as the pages that open them. Cards
+              open in-page (#523). */}
           <Route path="window/seasons/:seasonId/rules" element={<SeasonRulesWindow />} />
           <Route path="window/seasons/:seasonId/pools/:userId" element={<SeasonPlayerPoolWindow />} />
           <Route

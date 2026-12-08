@@ -2,9 +2,9 @@ import { useEffect, useRef, type ReactNode } from "react";
 
 import type { ProfileDeckSummary } from "../api/decks";
 
-// One named window per kind (#475), so opening another card reuses the card window instead of piling up windows.
+// One named window per kind (#475), so opening another pool or deck reuses that window instead of piling up windows.
+// Cards open in the in-page pop-up, never a window (#523).
 const VIEWER_WINDOW_SIZES = {
-  card: [520, 760],
   deck: [1200, 850],
   import: [900, 850],
   pool: [1200, 850],
@@ -53,7 +53,7 @@ export type PslAnnouncement =
   // An Import window asks the page that opened it whether its Vault has unsaved changes; the page answers.
   | { type: "vault-draft-query"; pageId: string }
   | { type: "vault-draft"; pageId: string; dirty: boolean }
-  // An Import or card window asks the page that opened it to open one of that page's decks. A season deck carries
+  // An Import window asks the page that opened it to open one of that page's decks. A season deck carries
   // its season, since a page can show profile and season modules side by side (#471).
   | { type: "open-deck"; pageId: string; deckId: string; seasonId?: string }
   | { type: "rules-version-restore"; pageId: string; seasonId: string; rulesText: string };

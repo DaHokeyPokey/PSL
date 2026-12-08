@@ -4562,24 +4562,22 @@ describe("season page player card pool pop-up", () => {
     expect(window.open).not.toHaveBeenCalled();
   });
 
-  it("opens a pool card in the card window with its details only, or in-page with a note when blocked", async () => {
+  it("opens a pool card in the in-page pop-up with its details only, never in a window (#328, #523)", async () => {
     const user = userEvent.setup();
     renderSeasonPage();
     const { dialog } = await openMemberPool(user);
     const cardButton = await within(dialog).findByRole("button", { name: "View details for Pool Card 01" });
-    const opened = { focus: vi.fn() } as unknown as Window;
-    vi.mocked(window.open).mockReturnValue(opened);
+    // The browser would open a window now; the card still opens in-page.
+    vi.mocked(window.open).mockClear().mockReturnValue({ focus: vi.fn() } as unknown as Window);
 
-    // Another player's card: no context in the window's address, so it shows the card's details only (#328).
     await user.click(cardButton);
-    expect(window.open).toHaveBeenLastCalledWith("/window/cards/card-1", "psl-card", "popup,width=520,height=760");
-    expect(opened.focus).toHaveBeenCalled();
-    expect(screen.queryByRole("dialog", { name: "Pool Card 01 details" })).toBeNull();
 
-    vi.mocked(window.open).mockReturnValue(null);
-    await user.click(cardButton);
+    expect(window.open).not.toHaveBeenCalled();
+    // Another player's card: its details only (#328).
     const cardDialog = screen.getByRole("dialog", { name: "Pool Card 01 details" });
-    expect(within(cardDialog).getByText("Your browser blocked the window, so it's shown here.")).toBeTruthy();
+    expect(within(cardDialog).queryByRole("group", { name: "Card use" })).toBeNull();
+    expect(within(cardDialog).queryByText(/You own/)).toBeNull();
+    expect(within(cardDialog).queryByText(/blocked the window/)).toBeNull();
   });
 
   it("styles a player's name button like the name, with the link style on hover and focus", () => {
@@ -5754,25 +5752,22 @@ describe("match page decks played", () => {
     expect(within(dialog).getByText("Your browser blocked the window, so it's shown here.")).toBeTruthy();
   });
 
-  it("opens a played deck's card in the card window with its details only, or in-page with a note when blocked", async () => {
+  it("opens a played deck's card in the in-page pop-up with its details only, never in a window (#328, #523)", async () => {
     const user = userEvent.setup();
     renderMatchPage(matchResultEnvelope("confirmed", [burnDeck, controlDeck]));
     const { dialog } = await openDeck(user, "Burn", "Planeswalker's deck: Burn");
     const cardButton = within(within(dialog).getByRole("article", { name: "Lightning Bolt" })).getByRole("button", {
       name: "View details for Lightning Bolt"
     });
-    const opened = { focus: vi.fn() } as unknown as Window;
-    vi.mocked(window.open).mockReturnValue(opened);
+    // The browser would open a window now; the card still opens in-page.
+    vi.mocked(window.open).mockClear().mockReturnValue({ focus: vi.fn() } as unknown as Window);
 
     await user.click(cardButton);
-    expect(window.open).toHaveBeenLastCalledWith("/window/cards/printing-bolt", "psl-card", "popup,width=520,height=760");
-    expect(opened.focus).toHaveBeenCalled();
-    expect(screen.queryByRole("dialog", { name: "Lightning Bolt details" })).toBeNull();
 
-    vi.mocked(window.open).mockReturnValue(null);
-    await user.click(cardButton);
+    expect(window.open).not.toHaveBeenCalled();
     const cardDialog = screen.getByRole("dialog", { name: "Lightning Bolt details" });
-    expect(within(cardDialog).getByText("Your browser blocked the window, so it's shown here.")).toBeTruthy();
+    expect(within(cardDialog).queryByRole("group", { name: "Card use" })).toBeNull();
+    expect(within(cardDialog).queryByText(/blocked the window/)).toBeNull();
   });
 
   it("opens a read-only deck pop-up with the deck info, card count and stacks", async () => {

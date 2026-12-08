@@ -149,12 +149,6 @@ export async function searchSelectedSetCards({
   return normalizeCardSearchResponse(response);
 }
 
-// One printing as card search lists it: a card's own window loads its card by id (#475).
-export async function loadCard(printingId: string): Promise<CardSearchItem> {
-  const response = await apiFetch<unknown>(`/cards/${encodeURIComponent(printingId)}`);
-  return normalizeCardSearchItem(requireRecord(response).card);
-}
-
 function searchPath(path: string, query: string | undefined, limit: number, offset: number): string {
   const params = new URLSearchParams();
   const normalizedQuery = query?.trim();

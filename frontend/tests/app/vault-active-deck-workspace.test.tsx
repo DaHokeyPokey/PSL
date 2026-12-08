@@ -3,7 +3,6 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { confirmStep, findStepDialog } from "../confirmStep";
 
-import { PAGE_ID } from "../../src/app/viewerWindows";
 import {
   BASE_LIGHTNING_BOLT_CARD,
   BASE_SEARCH_CARDS,
@@ -1170,54 +1169,27 @@ describe("Card pop-up usage", () => {
     expect(screen.getByRole("button", { name: "Deck Builder workspace" }).getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("opens a Vault card in the card window with the Vault's context, or in-page when blocked or narrow (#475)", async () => {
-    const fetchMock = profileFetch("owned-bolt");
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const opened = { focus: vi.fn() } as unknown as Window;
-    vi.mocked(window.open).mockReturnValue(opened);
+  it("opens a Vault card in the in-page pop-up with the Vault's usage, never in a window (#523)", async () => {
+    globalThis.fetch = profileFetch("owned-bolt") as unknown as typeof fetch;
+    // The browser would open a window; the card still opens in-page.
+    vi.mocked(window.open).mockReturnValue({ focus: vi.fn() } as unknown as Window);
     const user = userEvent.setup();
 
     renderVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
     const vaultPanel = await openSourceFromHome(user, "Vault");
     const tile = await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" });
-    const detailsButton = within(tile).getByRole("button", { name: "View details for Lightning Bolt" });
+    await user.click(within(tile).getByRole("button", { name: "View details for Lightning Bolt" }));
 
-    await user.click(detailsButton);
-    expect(window.open).toHaveBeenCalledWith(
-      `/window/cards/${PROFILE_VAULT_LIGHTNING_BOLT_CARD.id}?opener=${PAGE_ID}&vault=profile`,
-      "psl-card",
-      "popup,width=520,height=760"
-    );
-    expect(opened.focus).toHaveBeenCalled();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    // The window's deck tags open decks on this page, so the deck list loads as for the pop-up.
-    await waitFor(() => {
-      expect(fetchMock.mock.calls.some(([input]) => requestUrl(input).pathname.endsWith("/profile/me/decks"))).toBe(true);
-    });
-
-    vi.mocked(window.open).mockReturnValue(null);
-    await user.click(detailsButton);
-    const blockedDialog = screen.getByRole("dialog", { name: "Lightning Bolt details" });
-    expect(within(blockedDialog).getByText("Your browser blocked the window, so it's shown here.")).toBeTruthy();
-    expect(await within(blockedDialog).findByText(/You own/)).toBeTruthy();
-    await user.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog")).toBeNull();
-
-    vi.stubGlobal("innerWidth", 600);
-    onTestFinished(() => {
-      vi.unstubAllGlobals();
-    });
-    vi.mocked(window.open).mockClear();
-    await user.click(detailsButton);
-    const narrowDialog = screen.getByRole("dialog", { name: "Lightning Bolt details" });
-    expect(within(narrowDialog).queryByText(/blocked the window/)).toBeNull();
     expect(window.open).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("dialog", { name: "Lightning Bolt details" });
+    expect(await within(dialog).findByText(/You own/)).toBeTruthy();
+    expect(within(dialog).getByRole("group", { name: "Card use" })).toBeTruthy();
+    expect(within(dialog).queryByText(/blocked the window/)).toBeNull();
   });
 
-  it("opens a Season Pool card in the card window with the season's context and opens the deck its tag asks for", async () => {
-    const fetchMock = seasonCardUsageFetch();
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
+  it("opens a Season Pool card in the in-page pop-up with the season's deck tags, never in a window (#523)", async () => {
+    globalThis.fetch = seasonCardUsageFetch() as unknown as typeof fetch;
     vi.mocked(window.open).mockReturnValue({ focus: vi.fn() } as unknown as Window);
     const user = userEvent.setup();
 
@@ -1228,35 +1200,11 @@ describe("Card pop-up usage", () => {
     const poolCard = await within(poolPanel).findByRole("article", { name: "Lightning Bolt" });
     await user.click(within(poolCard).getByRole("button", { name: "View details for Lightning Bolt" }));
 
-    // The pool row comes along, so the window offers Change finish as the pop-up does (#334).
-    expect(window.open).toHaveBeenCalledWith(
-      `/window/cards/${SEASON_BOLT_SUMMARY.id}?opener=${PAGE_ID}&season=season-1&entry=season-entry-lightning-bolt`,
-      "psl-card",
-      "popup,width=520,height=760"
-    );
-    expect(screen.queryByRole("dialog")).toBeNull();
-    await waitFor(() => {
-      expect(
-        fetchMock.mock.calls.some(([input]) => requestUrl(input).pathname.endsWith("/seasons/season-1/decks/user-1"))
-      ).toBe(true);
-    });
-    // Lets the deck list the click asked for settle before the window's deck tag names one of its decks.
-    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-
-    const cardWindow = new BroadcastChannel("psl");
-    onTestFinished(() => cardWindow.close());
-    // A season deck carries its season, so only the season's modules open it, not the profile ones beside them.
-    cardWindow.postMessage({
-      deckId: "season-deck-1",
-      from: "card-window",
-      pageId: PAGE_ID,
-      seasonId: "season-1",
-      type: "open-deck"
-    });
-
-    const deckPanel = await screen.findByRole("region", { name: "Copy Limit Deck" });
-    expect(await within(deckStatus(deckPanel)).findByText("3 / 40 cards")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Season Pool" })).toBe(poolPanel);
+    expect(window.open).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("dialog", { name: "Lightning Bolt details" });
+    expect(await within(dialog).findByText(/You own/)).toBeTruthy();
+    expect(await within(dialog).findByRole("button", { name: "Open Copy Limit Deck, 3 copies" })).toBeTruthy();
+    expect(within(dialog).queryByText(/blocked the window/)).toBeNull();
   });
 
   it("brings an already-open Deck pane on the left into view on small screens", async () => {

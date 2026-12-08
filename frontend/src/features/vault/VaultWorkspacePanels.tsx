@@ -276,7 +276,7 @@ export interface VaultWorkspaceRendererModel {
   selectAllVisibleVaultCards: () => void;
   setDeckPaneView: StateSetter<DeckPaneView>;
   setDeckSelectedCardIds: StateSetter<string[]>;
-  // Opens a card in its own window, or in the pop-up when that cannot open (#475).
+  // Opens a card in the in-page pop-up, never its own window (#523).
   inspectCard: (card: VaultCardSummary) => void;
   setDeckSuccess: StateSetter<string | null>;
   setListError: string | null;
