@@ -481,6 +481,23 @@ async def _next_profile_sort_order(
     return 0 if current_max is None else current_max + 1
 
 
+async def _flush_profile_deck_name(db: DeckDbSession) -> None:
+    """Flush a profile deck's new or changed name.
+
+    A deck that took the name after the caller's name check, in a request that ran at the same
+    time, is the same clash as one before it, not a server error (#546).
+    """
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        if PROFILE_DECK_NAME_CONSTRAINT not in str(exc.orig):
+            raise
+        raise ProfileDeckValidationError(
+            code="profile_deck_name_exists",
+            message="Deck name already exists.",
+        ) from exc
+
+
 def _build_group_results(
     detail_rows: list[tuple[object, CardPrinting, ScryfallSet]],
     *,
@@ -769,7 +786,7 @@ async def _add_profile_deck(
         updated_at=timestamp,
     )
     db.add(deck)
-    await db.flush()
+    await _flush_profile_deck_name(db)
     await write_audit_event(
         db,
         action="deck.create",
@@ -1179,7 +1196,7 @@ async def copy_profile_deck(
             updated_at=timestamp,
         )
         db.add(copied_deck)
-        await db.flush()
+        await _flush_profile_deck_name(db)
 
         copied_rows: list[tuple[ProfileDeckCard, CardPrinting, ScryfallSet]] = []
         for _, card, set_record in source_rows:
@@ -1294,16 +1311,7 @@ async def rename_profile_deck(
         old_name = deck.name
         deck.name = normalized_name
         deck.updated_at = now or utc_now()
-        try:
-            await db.flush()
-        except IntegrityError as exc:
-            # Another deck took the name after the check above: the same clash, not a server error.
-            if PROFILE_DECK_NAME_CONSTRAINT not in str(exc.orig):
-                raise
-            raise ProfileDeckValidationError(
-                code="profile_deck_name_exists",
-                message="Deck name already exists.",
-            ) from exc
+        await _flush_profile_deck_name(db)
         await write_audit_event(
             db,
             action="profile_deck.rename",

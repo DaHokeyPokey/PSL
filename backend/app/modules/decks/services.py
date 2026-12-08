@@ -42,6 +42,7 @@ from app.modules.decks.profile_decks import (
     _copy_name,
     _cover_change_metadata,
     _draft_check_result,
+    _flush_profile_deck_name,
     _is_basic_land,
     _kept_cover,
     _load_card_printings,
@@ -718,6 +719,23 @@ async def _require_season_write_participant(
     return season, participant
 
 
+async def _flush_season_deck_name(db: DeckDbSession) -> None:
+    """Flush a season deck's new or changed name.
+
+    A deck that took the name after the caller's name check, in a request that ran at the same
+    time, is the same clash as one before it, not a server error (#546).
+    """
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        if SEASON_DECK_NAME_CONSTRAINT not in str(exc.orig):
+            raise
+        raise SeasonDeckValidationError(
+            code="season_deck_name_exists",
+            message="Deck name already exists.",
+        ) from exc
+
+
 async def _require_season_deck_read_owner(
     db: DeckDbSession,
     *,
@@ -810,7 +828,7 @@ async def create_season_deck(
             updated_at=timestamp,
         )
         db.add(deck)
-        await db.flush()
+        await _flush_season_deck_name(db)
         await write_audit_event(
             db,
             action="deck.create",
@@ -1231,7 +1249,7 @@ async def copy_season_deck(
             updated_at=timestamp,
         )
         db.add(copied_deck)
-        await db.flush()
+        await _flush_season_deck_name(db)
 
         for _, card, _ in source_rows:
             copied_card = SeasonDeckCard(
@@ -1369,16 +1387,7 @@ async def rename_season_deck(
         old_name = deck.name
         deck.name = normalized_name
         deck.updated_at = now or utc_now()
-        try:
-            await db.flush()
-        except IntegrityError as exc:
-            # Another deck took the name after the check above: the same clash, not a server error.
-            if SEASON_DECK_NAME_CONSTRAINT not in str(exc.orig):
-                raise
-            raise SeasonDeckValidationError(
-                code="season_deck_name_exists",
-                message="Deck name already exists.",
-            ) from exc
+        await _flush_season_deck_name(db)
         await write_audit_event(
             db,
             action="season_deck.rename",
@@ -1605,7 +1614,11 @@ async def export_season_deck_to_profile(
             updated_at=timestamp,
         )
         db.add(exported_deck)
-        await db.flush()
+        try:
+            await _flush_profile_deck_name(db)
+        except ProfileDeckValidationError as exc:
+            # The season routes answer season deck errors only; the code still names the clash.
+            raise SeasonDeckValidationError(code=exc.code, message=exc.message) from exc
 
         for _, card, _ in source_rows:
             copied_card = ProfileDeckCard(
