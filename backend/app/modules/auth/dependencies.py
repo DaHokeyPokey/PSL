@@ -37,6 +37,13 @@ _AUTH_RATE_LIMIT_SCOPES = {
 _LOGIN_IDENTIFIER_RATE_LIMIT_SCOPE = "auth.login_identifier"
 LOGIN_IDENTIFIER_RATE_LIMIT_MAX_ATTEMPTS = 10
 _LOGIN_IDENTIFIER_RATE_LIMIT_WINDOW_SECONDS = 15 * 60
+# Reset requests per email address from any address (#536): 3 per 15 minutes and 10 a day,
+# as (scope, max attempts, window seconds) in the order they are spent; fixed in code.
+_PASSWORD_RESET_EMAIL_RATE_LIMIT_SCOPE = "auth.password_reset_email"
+_PASSWORD_RESET_EMAIL_RATE_LIMITS = (
+    (_PASSWORD_RESET_EMAIL_RATE_LIMIT_SCOPE, 3, 15 * 60),
+    (f"{_PASSWORD_RESET_EMAIL_RATE_LIMIT_SCOPE}_daily", 10, 24 * 60 * 60),
+)
 # A browser that signed in to an account gets its own count of sign-ins to that account, with
 # the same budget, so guessing the account name can't lock the player's browser out (#387).
 TRUSTED_BROWSER_COOKIE_NAME = "psl_trusted_browser"
@@ -106,6 +113,9 @@ class AuthRateLimiter(Protocol):
     async def enforce_trusted_browser_login(self, nonce: str, *, settings: Settings) -> None:
         ...
 
+    async def allow_password_reset_email(self, email: str, *, settings: Settings) -> bool:
+        ...
+
 
 class PostgresAuthRateLimiter:
     async def enforce(self, request: Request, *, settings: Settings) -> None:
@@ -123,6 +133,9 @@ class PostgresAuthRateLimiter:
                 settings=settings,
             ),
         )
+
+    async def allow_password_reset_email(self, email: str, *, settings: Settings) -> bool:
+        return await _spend_password_reset_email(email, settings=settings)
 
 
 def get_auth_rate_limiter() -> AuthRateLimiter:
@@ -278,6 +291,31 @@ async def _spend_sign_in_attempt(scope: str, client_key_hash: str) -> None:
         raise _rate_limit_exceeded_error()
 
 
+async def _spend_password_reset_email(email: str, *, settings: Settings) -> bool:
+    """Spend one reset request for this email, whichever address sends it; False once over.
+
+    The key is the HMAC of the email PasswordResetRequest has already normalised the way
+    request_password_reset looks it up, so real and unknown emails are counted alike. The
+    daily count is spent only when the 15-minute one allows, so a refused burst doesn't
+    use up the day.
+    """
+    client_key_hash = rate_limit_client_key(
+        email,
+        purpose=f"{_PASSWORD_RESET_EMAIL_RATE_LIMIT_SCOPE}-rate-limit-email",
+        settings=settings,
+    )
+    for scope, max_attempts, window_seconds in _PASSWORD_RESET_EMAIL_RATE_LIMITS:
+        allowed = await consume_rate_limit(
+            scope=scope,
+            client_key_hash=client_key_hash,
+            max_attempts=max_attempts,
+            window_seconds=window_seconds,
+        )
+        if not allowed:
+            return False
+    return True
+
+
 def _rate_limit_exceeded_error() -> ApiError:
     return ApiError(
         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -324,6 +362,19 @@ async def enforce_login_identifier_rate_limit(
             await limiter.enforce_login_identifier(identifier, settings=settings)
         else:
             await limiter.enforce_trusted_browser_login(nonce, settings=settings)
+    except AuthRateLimiterUnavailableError as exc:
+        raise _auth_rate_limiter_unavailable_error() from exc
+
+
+async def password_reset_email_allowed(
+    email: str, *, settings: Settings, limiter: AuthRateLimiter
+) -> bool:
+    """The reset route's second limit (#536): call it before the service makes a new link.
+
+    False once this email is over its limit; an unavailable limiter fails closed with 503.
+    """
+    try:
+        return await limiter.allow_password_reset_email(email, settings=settings)
     except AuthRateLimiterUnavailableError as exc:
         raise _auth_rate_limiter_unavailable_error() from exc
 
