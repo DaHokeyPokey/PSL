@@ -734,17 +734,21 @@ def _playoff_locked_error(blockers: tuple[str, ...]) -> ResultValidationError:
 
 
 def _refuse_locked_regular_season(*, season: Season, schedule: SeasonSchedule) -> None:
+    # An archived season is frozen, playoffs included (#533).
+    if season.status is SeasonStatus.ARCHIVED:
+        raise ResultValidationError(
+            ("season_archived",),
+            code="season_archived",
+            message="Results can't change once the season is archived.",
+        )
     # Publishing the bracket finalizes the regular season (snapshot, seeds); reopening unlocks it.
     if schedule.kind is SeasonScheduleKind.PLAYOFF:
         return
-    if season.regular_season_finalized_at is not None or season.status is SeasonStatus.ARCHIVED:
+    if season.regular_season_finalized_at is not None:
         raise ResultValidationError(
             ("regular_season_finalized",),
             code="regular_season_result_locked",
-            message=(
-                "Regular-season results can't change once the playoff bracket is published "
-                "or the season is archived."
-            ),
+            message="Regular-season results can't change once the playoff bracket is published.",
         )
 
 
@@ -1581,7 +1585,12 @@ async def auto_confirm_due_results(db: ResultDbSession, *, now: datetime | None 
         )
         .join(SeasonMatch, SeasonMatch.id == SeasonMatchResult.match_id)
         .join(SeasonScheduleRound, SeasonScheduleRound.id == SeasonMatch.round_id)
-        .where(SeasonMatchResult.status == SeasonMatchResultStatus.PENDING)
+        # An archived season's entries stay as they are (#533), so no pass retries them.
+        .join(Season, Season.id == SeasonMatchResult.season_id)
+        .where(
+            SeasonMatchResult.status == SeasonMatchResultStatus.PENDING,
+            Season.status != SeasonStatus.ARCHIVED,
+        )
         .order_by(SeasonMatchResult.match_id)
     )
     due = [
@@ -1606,6 +1615,13 @@ async def auto_confirm_due_results(db: ResultDbSession, *, now: datetime | None 
             # A result that can't change any more (a finalized regular season, a later playoff
             # match started) stays an entry; the others still confirm.
             logger.info("Auto-confirm skipped match %s: %s", match_id, error.code)
+        except Exception as error:
+            # Any other failure (#547) skips only this entry, so the later ones still confirm.
+            # The type only, like the job's own failure: a database error's text carries SQL.
+            logger.warning(
+                "Auto-confirm failed for match %s: %s", match_id, error.__class__.__name__
+            )
+            await db.rollback()
     return confirmed
 
 

@@ -23,7 +23,7 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.pool import QueuePool
 
@@ -1179,6 +1179,103 @@ def test_the_auto_confirm_pass_follows_the_sandbox_clock(
     )
     # The confirmation is stamped with the sandbox's time, not the real one.
     assert cast(datetime, stored.resolved_at) > real_utc_now() + timedelta(days=7)
+
+
+async def _archive(season_id: UUID) -> None:
+    """Leaves the season as archiving does; archive_season itself is tested with the lifecycle."""
+    archived_at = datetime(2026, 9, 20, 12, 0, tzinfo=UTC)
+    async with db_session.get_sessionmaker().begin() as session:
+        await session.execute(
+            update(Season)
+            .where(Season.id == season_id)
+            .values(
+                status=SeasonStatus.ARCHIVED,
+                archived_at=archived_at,
+                regular_season_finalized_at=archived_at,
+            )
+        )
+
+
+@pytest.mark.parametrize("kind", [SeasonScheduleKind.REGULAR_SEASON, SeasonScheduleKind.PLAYOFF])
+def test_an_archived_seasons_unanswered_entry_never_confirms(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+    caplog: pytest.LogCaptureFixture,
+    kind: SeasonScheduleKind,
+) -> None:
+    # An archived season is frozen (#533): the pass leaves its entries out, so it neither
+    # confirms an unanswered playoff final (moving the bracket) nor retries a regular-season
+    # entry every 5 minutes. Another season's due entry still confirms.
+    del postgres_engine
+    run = integration_loop.run_until_complete
+    archived, active = _world(), _world()
+    archived.schedule.kind = kind
+    for world in (archived, active):
+        run(_seed(world))
+        run(
+            _act(
+                result_services.submit_match_result,
+                **_player(world, world.ann),
+                score=_ann_wins(world),
+                now=DURING_WEEK_ONE,
+            )
+        )
+    run(_archive(archived.season.id))
+
+    with caplog.at_level("INFO", logger=result_services.__name__):
+        run(_act(result_services.auto_confirm_due_results, now=WEEK_ONE_ENDS))
+
+    frozen, confirmed = archived.matches[0], active.matches[0]
+    assert run(_stored_result(frozen.id)).status is SeasonMatchResultStatus.PENDING
+    assert [audit.action for audit in run(_audits(frozen.id))] == ["match.result_submit"]
+    assert str(frozen.id) not in caplog.text
+    assert run(_stored_result(confirmed.id)).status is SeasonMatchResultStatus.CONFIRMED
+
+
+def test_a_database_error_on_one_entry_skips_only_that_entry(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # #547: a database error halfway through one confirmation rolls back that entry only. The
+    # pass goes on in the same session, and the next entry, in the same season, confirms.
+    del postgres_engine
+    run = integration_loop.run_until_complete
+    world = _world(match_count=2)
+    run(_seed(world))
+    for match in world.matches:
+        run(
+            _act(
+                result_services.submit_match_result,
+                **_player(world, world.ann, match),
+                score=_ann_wins(world),
+                now=DURING_WEEK_ONE,
+            )
+        )
+    # The pass takes entries in match id order, so the failing one comes first.
+    failing, later = sorted(world.matches, key=lambda match: match.id)
+    write_audit = result_services._write_result_audit
+
+    async def audit_or_fail(db: Any, **kwargs: Any) -> Any:
+        if kwargs["match"].id == failing.id:
+            # After the result's change is flushed.
+            await db.execute(text("SELECT 1 / 0"))
+        return await write_audit(db, **kwargs)
+
+    monkeypatch.setattr(result_services, "_write_result_audit", audit_or_fail)
+    with caplog.at_level("INFO", logger=result_services.__name__):
+        run(_act(result_services.auto_confirm_due_results, now=WEEK_ONE_ENDS))
+
+    stored_failing = run(_stored_result(failing.id))
+    assert (stored_failing.status, stored_failing.resolved_at) == (
+        SeasonMatchResultStatus.PENDING,
+        None,
+    )
+    assert [audit.action for audit in run(_audits(failing.id))] == ["match.result_submit"]
+    assert run(_stored_result(later.id)).status is SeasonMatchResultStatus.CONFIRMED
+    assert f"Auto-confirm failed for match {failing.id}: " in caplog.text
+    assert "division by zero" not in caplog.text
 
 
 def test_a_catch_up_regular_season_result_is_entered_and_confirmed_silently(

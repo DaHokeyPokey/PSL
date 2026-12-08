@@ -2250,18 +2250,16 @@ _RESULT_ACTIONS: dict[str, Any] = {
 
 
 @pytest.mark.parametrize("action", list(_RESULT_ACTIONS))
-@pytest.mark.parametrize(
-    "season_lock",
-    [{"regular_season_finalized_at": _FINALIZED_AT}, {"status": SeasonStatus.ARCHIVED}],
-    ids=["bracket_published", "season_archived"],
-)
-def test_regular_season_results_are_locked_once_finalized_or_archived(
+def test_regular_season_results_are_locked_once_the_bracket_is_published(
     monkeypatch: pytest.MonkeyPatch,
     action: str,
-    season_lock: dict[str, object],
 ) -> None:
+    # An archived season's own refusal is tested with the results (#533).
     _silence_result_side_effects(monkeypatch)
-    rows = _open_match_rows(schedule_kind=SeasonScheduleKind.REGULAR_SEASON, **season_lock)
+    rows = _open_match_rows(
+        schedule_kind=SeasonScheduleKind.REGULAR_SEASON,
+        regular_season_finalized_at=_FINALIZED_AT,
+    )
     db = _open_match_session(rows)
 
     with pytest.raises(result_services.ResultValidationError) as raised:
@@ -2327,6 +2325,41 @@ def test_playoff_results_still_change_after_the_bracket_is_published(
     asyncio.run(_RESULT_ACTIONS[action](db, rows))
 
     assert db.commit_count == 1
+
+
+@pytest.mark.parametrize("action", list(_RESULT_ACTIONS))
+def test_no_playoff_result_moves_the_bracket_once_the_season_is_archived(
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+) -> None:
+    # Archiving freezes the playoffs too (#533): no result advances or rewinds the bracket.
+    _silence_result_side_effects(monkeypatch)
+    moved: list[str] = []
+
+    async def advance(*args: object, **kwargs: object) -> None:
+        del args, kwargs
+        moved.append("advance")
+
+    async def rewind(*args: object, **kwargs: object) -> None:
+        del args, kwargs
+        moved.append("rewind")
+
+    monkeypatch.setattr("app.modules.seasons.playoffs.advance_playoff_match_result", advance)
+    monkeypatch.setattr("app.modules.seasons.playoffs.rewind_playoff_match_result", rewind)
+    rows = _open_match_rows(
+        schedule_kind=SeasonScheduleKind.PLAYOFF,
+        regular_season_finalized_at=_FINALIZED_AT,
+        status=SeasonStatus.ARCHIVED,
+    )
+    db = _open_match_session(rows)
+
+    with pytest.raises(result_services.ResultValidationError) as raised:
+        asyncio.run(_RESULT_ACTIONS[action](db, rows))
+
+    assert raised.value.code == "season_archived"
+    assert moved == []
+    assert rows["match"].status is SeasonMatchStatus.SCHEDULED
+    assert (db.added, db.commit_count) == ([], 0)
 
 
 # Today's 2/4/6/8 plans, copied verbatim from before every-player playoffs: they must not change.

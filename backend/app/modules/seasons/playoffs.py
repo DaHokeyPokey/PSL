@@ -41,7 +41,6 @@ from app.modules.seasons.schedules import (
 )
 from app.modules.seasons.shared import (
     ARCHIVE_GRACE_PERIOD,
-    ENDED_SEASON_STATUSES,
     MAX_PLAYOFF_PLAYERS,
     _notify_user,
     derive_playoff_end_date,
@@ -1671,8 +1670,6 @@ async def finalize_playoff_bracket(
         )
         season.playoffs_finalized_at = timestamp
         season.playoffs_finalized_by_user_id = actor_user_id
-        # An archive that came first already moved the season's cards into the Vaults.
-        season_already_ended = season.status in ENDED_SEASON_STATUSES
         season.status = SeasonStatus.COMPLETED
         await _notify_actor(
             db,
@@ -1696,10 +1693,9 @@ async def finalize_playoff_bracket(
             metadata={"champion_user_id": str(champion.user_id)},
         )
         await db.flush()
-        if not season_already_ended:
-            await move_ended_season_cards_to_profile_vaults(
-                db, season_id=season.id, timestamp=timestamp
-            )
+        await move_ended_season_cards_to_profile_vaults(
+            db, season_id=season.id, timestamp=timestamp
+        )
         await db.commit()
         season_matches = await _load_schedule_matches(db, schedule_id=bracket.schedule_id)
         return PlayoffBracketResult(
