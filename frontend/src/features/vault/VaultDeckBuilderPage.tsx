@@ -1277,6 +1277,8 @@ function useVaultWorkspace({
       });
       setSavedOwnedCards((cards) => withChangedPoolRows(cards, change));
       setOwnedCards((cards) => withChangedPoolRows(cards, change));
+      // Other open pages and windows of the season load its pool again, as after a Weekly Add save (#523).
+      announce({ deckIds: [], seasonId: entry.seasonId, type: "season-pool-changed" });
       // A load still out may have read the pool before this change: a fresh load replaces it and ends its loading.
       if (isSeasonPoolLoadOutRef.current && seasonId && currentUserId) {
         void loadSeasonPool(seasonId, currentUserId);
