@@ -109,9 +109,16 @@ function weeklySubmissionEnvelope(): unknown {
         eligible: false,
         bye_cards: 0,
         open_weeks: [
-          { week_number: 1, closes_at: "2026-06-16T04:00:00Z", eligible: false, submitted_cards: 2 },
-          { week_number: 2, closes_at: null, eligible: true, submitted_cards: 0 }
-        ]
+          {
+            week_number: 2,
+            closes_at: "2026-06-16T04:00:00Z",
+            closes_with: "agreed_date",
+            eligible: false,
+            submitted_cards: 2
+          },
+          { week_number: 3, closes_at: null, closes_with: "next_match", eligible: true, submitted_cards: 0 }
+        ],
+        locked_weeks: [{ week_number: 1, submitted_cards: 84 }]
       }
     }
   };
@@ -355,9 +362,11 @@ describe("card pool API", () => {
       submittedCards: 2
     });
     expect(submission.allowance.openWeeks).toEqual([
-      { weekNumber: 1, closesAt: "2026-06-16T04:00:00Z", eligible: false, submittedCards: 2 },
-      { weekNumber: 2, closesAt: null, eligible: true, submittedCards: 0 }
+      { weekNumber: 2, closesAt: "2026-06-16T04:00:00Z", closesWith: "agreed_date", eligible: false, submittedCards: 2 },
+      { weekNumber: 3, closesAt: null, closesWith: "next_match", eligible: true, submittedCards: 0 }
     ]);
+    // The weeks that locked, which the Weekly Add shows read-only (#527).
+    expect(submission.allowance.lockedWeeks).toEqual([{ weekNumber: 1, submittedCards: 84 }]);
     expect(submission.items[0]).toMatchObject({ quantity: 2, card: { name: "Helpful Hunter" } });
   });
 

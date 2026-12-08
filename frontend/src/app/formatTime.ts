@@ -71,6 +71,7 @@ const FULL_DATE = new Intl.DateTimeFormat("en-US", {
   year: "numeric"
 });
 const SHORT_DATE = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC" });
+const MATCH_DATE = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC", weekday: "short" });
 
 // Full: "Sat, Jun 6, 2026".
 export function formatDate(value: string): string {
@@ -108,6 +109,40 @@ export function addDays(value: string, days: number): string {
 
 // shortcut: the server accepts only America/New_York, read season.businessTimezone if that changes.
 const LEAGUE_TIMEZONE = "America/New_York";
+
+// A match's agreement: a New York date with an optional time on it (D-155).
+interface AgreedMatch {
+  agreedMatchDate: string | null;
+  agreedMatchTimeAt: string | null;
+}
+
+// The agreed time as a match time, or a date agreed without one as the date alone, "Wed, Dec 9"; null when neither.
+export function formatAgreedMatchTime({ agreedMatchDate, agreedMatchTimeAt }: AgreedMatch): string | null {
+  if (agreedMatchTimeAt) {
+    return formatMatchTime(agreedMatchTimeAt);
+  }
+  return agreedMatchDate ? formatCalendarDate(agreedMatchDate, MATCH_DATE) : null;
+}
+
+const LEAGUE_DAY = new Intl.DateTimeFormat("en-US", {
+  day: "numeric",
+  month: "short",
+  timeZone: LEAGUE_TIMEZONE,
+  weekday: "short"
+});
+
+// The league's (New York) day a moment falls on, "Mon, Jun 15".
+export function formatLeagueDay(value: Date): string {
+  return LEAGUE_DAY.format(value);
+}
+
+// When the agreed match starts: its time, or 12:00 AM New York on a date agreed without one; null when neither.
+export function agreedMatchStart({ agreedMatchDate, agreedMatchTimeAt }: AgreedMatch): Date | null {
+  if (agreedMatchTimeAt) {
+    return new Date(agreedMatchTimeAt);
+  }
+  return agreedMatchDate ? leagueTime(agreedMatchDate, "00:00") : null;
+}
 
 // The moment a league date and wall-clock time ("23:59") happen in New York, as the server's ZoneInfo counts it.
 export function leagueTime(date: string, time: string): Date {

@@ -41,6 +41,8 @@ from app.modules.seasons.models import (
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonResultSubmission,
+    SeasonResultSubmissionKind,
     SeasonSchedule,
     SeasonScheduleKind,
     SeasonScheduleRound,
@@ -503,15 +505,21 @@ def test_get_weekly_intake_allowance_route_returns_button_state_contract(
             bye_cards=14,
             open_weeks=(
                 card_pool_services.WeeklyIntakeOpenWeek(
-                    week_number=1,
-                    closes_at=datetime(2026, 6, 8, 4, 0, tzinfo=UTC),
+                    week_number=2,
+                    closes_at=datetime(2026, 6, 10, 23, 30, tzinfo=UTC),
+                    closes_with="agreed_time",
                     eligible=True,
                     submitted_cards=12,
                 ),
                 card_pool_services.WeeklyIntakeOpenWeek(
-                    week_number=2, closes_at=None, eligible=False, submitted_cards=0
+                    week_number=3,
+                    closes_at=None,
+                    closes_with="next_match",
+                    eligible=False,
+                    submitted_cards=0,
                 ),
             ),
+            locked_weeks=(card_pool_services.WeeklyIntakeLockedWeek(week_number=1, submitted_cards=84),),
         )
 
     monkeypatch.setattr(
@@ -550,16 +558,26 @@ def test_get_weekly_intake_allowance_route_returns_button_state_contract(
             "season_remaining_cards": 198,
             "eligible": True,
             "bye_cards": 14,
-            # Each open week's stored number; no close time while only catch-up keeps it open.
+            # Each open week's stored number and what locks it: no close time until the next
+            # match has an agreed date or time (#527).
             "open_weeks": [
                 {
-                    "week_number": 1,
-                    "closes_at": "2026-06-08T04:00:00Z",
+                    "week_number": 2,
+                    "closes_at": "2026-06-10T23:30:00Z",
+                    "closes_with": "agreed_time",
                     "eligible": True,
                     "submitted_cards": 12,
                 },
-                {"week_number": 2, "closes_at": None, "eligible": False, "submitted_cards": 0},
+                {
+                    "week_number": 3,
+                    "closes_at": None,
+                    "closes_with": "next_match",
+                    "eligible": False,
+                    "submitted_cards": 0,
+                },
             ],
+            # The weeks that locked, which the Weekly Add still shows read-only.
+            "locked_weeks": [{"week_number": 1, "submitted_cards": 84}],
         }
     }
 
@@ -598,6 +616,7 @@ def test_upsert_weekly_submission_route_uses_current_user_and_returns_safe_submi
                 eligible=True,
                 bye_cards=14,
                 open_weeks=(),
+                locked_weeks=(),
             ),
             deck_changes=(
                 card_pool_services.SeasonDeckChange(
@@ -709,6 +728,7 @@ def test_get_weekly_submission_route_uses_current_user_and_returns_safe_submissi
                 eligible=True,
                 bye_cards=0,
                 open_weeks=(),
+                locked_weeks=(),
             ),
         )
 
@@ -1299,6 +1319,27 @@ def test_update_card_pool_entry_refuses_every_role_on_their_own_pool(
     assert db.commit_count == 1
 
 
+def _round_row(
+    round_number: int, player_id: uuid.UUID, result: SeasonMatchResultStatus | None
+) -> tuple[object, ...]:
+    """A _load_player_rounds row: the player's regular-season match in a round, with no agreed
+    date or time, and its result (a final one needs no entry)."""
+    return (
+        SeasonScheduleKind.REGULAR_SEASON,
+        round_number,
+        uuid.uuid4(),
+        False,
+        None,
+        player_id,
+        uuid.uuid4(),
+        SeasonMatchStatus.SCHEDULED,
+        result,
+        None,
+        None,
+        None,
+    )
+
+
 def test_record_weekly_intake_adds_history_and_increments_current_totals() -> None:
     actor = _user()
     set_record = _set_record()
@@ -1310,7 +1351,7 @@ def test_record_weekly_intake_adds_history_and_increments_current_totals() -> No
             [season],
             [participant],
             # The round 1 result is in, so week 2 is open.
-            [(1, False, SeasonMatchStatus.SCHEDULED, SeasonMatchResultStatus.CONFIRMED)],
+            [_round_row(1, actor.id, SeasonMatchResultStatus.CONFIRMED)],
             [(card, set_record)],
             [(actor.id, actor.id, uuid.uuid4())],
             [0],
@@ -1421,6 +1462,8 @@ def test_weekly_intake_allowance_uses_prior_match_win_loss_and_season_cap() -> N
             [],
             # The player's rounds, for the open weeks: none.
             [],
+            # Pre-Week 1 opened and locked when round 1 ended: its cards.
+            [0],
         ]
     )
 
@@ -1451,6 +1494,7 @@ def test_weekly_intake_allowance_uses_prior_match_win_loss_and_season_cap() -> N
             [209],
             [],
             [],
+            [0],
         ]
     )
 
@@ -1475,7 +1519,7 @@ def test_weekly_intake_allowance_queries_current_published_regular_schedule() ->
     set_record = _set_record()
     season = _season(set_record.id, actor.id, initial_pack_count=6, season_pack_count=15)
     participant = _participant(season_id=season.id, user_id=actor.id)
-    db = FakeCardPoolSession(execute_results=[[season], [participant], [], [0], [0], [], []])
+    db = FakeCardPoolSession(execute_results=[[season], [participant], [], [0], [0], [], [], [0]])
 
     allowance = asyncio.run(
         get_weekly_intake_allowance(
@@ -2375,13 +2419,16 @@ def _bye_world(
     a_pool_cards: int = 0,
     a_week_cards: dict[int, int] | None = None,
     round_one_result: SeasonMatchResultStatus | None = SeasonMatchResultStatus.CONFIRMED,
+    round_one_entered: bool = True,
     a_round_three_bye: bool = False,
 ) -> SimpleNamespace:
     """Round 1 (Jun 1-7): A loses to B, unless that result is still missing or not final, and
     C has the bye. Round 2 (Jun 8-14): A has the bye. The regular season ends there, unless
     a_round_three_bye gives A a second bye in round 3 (Jun 15-21).
 
-    A published playoff schedule gives B a round 3 bye, which earns no pack.
+    A pending or disputed round 1 result has B's entry (B won), unless round_one_entered is
+    False: a reset result waiting for a new entry. A published playoff schedule gives B a
+    round 3 bye, which earns no pack.
     """
     set_record = _set_record()
     # The SQLite test tables store Numeric as TEXT, which cannot read a Decimal back.
@@ -2453,14 +2500,8 @@ def _bye_world(
     ]
     rows: list[object] = []
     if round_one_result is not None:
-        rows.append(
-            SeasonMatchResult(
-                season_id=season.id,
-                schedule_id=regular.id,
-                match_id=round_one_match.id,
-                status=round_one_result,
-                winner_user_id=players["b"],
-            )
+        rows.extend(
+            _result_rows(round_one_match, round_one_result, players["b"], round_one_entered)
         )
     if a_pool_cards:
         rows.append(
@@ -2502,8 +2543,103 @@ def _bye_world(
         session.flush()
     session.commit()
     return SimpleNamespace(
-        db=SQLiteSeasonSession(session), season=season, card=card, players=players
+        db=SQLiteSeasonSession(session),
+        season=season,
+        card=card,
+        players=players,
+        schedules={"regular": regular, "playoff": playoff},
+        rounds=rounds,
+        round_one_match=round_one_match,
     )
+
+
+def _result_rows(
+    match: SeasonMatch,
+    status: SeasonMatchResultStatus,
+    winner_user_id: uuid.UUID,
+    entered: bool = True,
+) -> list[object]:
+    """A match's result: a final one names its winner; a pending or disputed one names it in
+    the entry of its current attempt (none when not entered)."""
+    final = status in (SeasonMatchResultStatus.CONFIRMED, SeasonMatchResultStatus.FORFEIT)
+    result = SeasonMatchResult(
+        season_id=match.season_id,
+        schedule_id=match.schedule_id,
+        match_id=match.id,
+        status=status,
+        attempt_number=1,
+        winner_user_id=winner_user_id if final else None,
+    )
+    if final or status is SeasonMatchResultStatus.CANCELLED or not entered:
+        return [result]
+    entry = SeasonResultSubmission(
+        season_id=match.season_id,
+        schedule_id=match.schedule_id,
+        match_id=match.id,
+        user_id=winner_user_id,
+        attempt_number=1,
+        kind=SeasonResultSubmissionKind.ENTRY,
+        winner_user_id=winner_user_id,
+        player_one_game_wins=2,
+        player_two_game_wins=1,
+    )
+    return [result, entry]
+
+
+def _add_match(
+    world: SimpleNamespace,
+    players: tuple[str, str],
+    round_number: int,
+    *,
+    playoff: bool = False,
+    status: SeasonMatchStatus = SeasonMatchStatus.SCHEDULED,
+    agreed_on: date | None = None,
+    agreed_at: datetime | None = None,
+    entered_winner: str | None = None,
+) -> SeasonMatch:
+    """Adds a regular-season or playoff match to a _bye_world; entered_winner enters its result
+    (pending) with that player winning."""
+    schedule = world.schedules["playoff" if playoff else "regular"]
+    session: Session = world.db.session
+    round_record = next(
+        (
+            record
+            for record in world.rounds
+            if record.schedule_id == schedule.id and record.round_number == round_number
+        ),
+        None,
+    )
+    if round_record is None:
+        round_record = SeasonScheduleRound(
+            id=uuid.uuid4(),
+            schedule_id=schedule.id,
+            round_number=round_number,
+            label=f"Week {round_number}",
+            round_start_date=world.season.season_start_date,
+        )
+        world.rounds.append(round_record)
+        session.add(round_record)
+        session.flush()
+    match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=world.season.id,
+        schedule_id=schedule.id,
+        round_id=round_record.id,
+        status=status,
+        is_bye=False,
+        player_one_user_id=world.players[players[0]],
+        player_two_user_id=world.players[players[1]],
+        agreed_match_date=agreed_on,
+        agreed_match_time_at=agreed_at,
+    )
+    session.add(match)
+    session.flush()
+    if entered_winner is not None:
+        session.add_all(
+            _result_rows(match, SeasonMatchResultStatus.PENDING, world.players[entered_winner])
+        )
+    session.commit()
+    return match
 
 
 # Stored week 1 is Pre-Week 1, the initial packs; stored week N + 1 is Week N, the packs from the
@@ -2623,6 +2759,51 @@ def test_weekly_add_saves_the_bye_week_allowance_and_rejects_one_pack_more() -> 
     assert saved.intake_entry.quantity_delta == 14
 
 
+def test_a_changed_winner_moves_the_weeks_allowance_and_keeps_the_cards_added() -> None:
+    # B entered the round 1 result as B's win, and A added 20 cards for the loss's two packs.
+    world = _bye_world(round_one_result=SeasonMatchResultStatus.PENDING, a_week_cards={2: 20})
+    in_round_two = datetime(2026, 6, 10, 16, 0, tzinfo=UTC)
+
+    def allowance(player: str) -> card_pool_services.WeeklyIntakeAllowance:
+        return asyncio.run(
+            get_weekly_intake_allowance(
+                world.db,
+                season_id=world.season.id,
+                actor_user_id=world.players[player],
+                week_number=2,
+                now=in_round_two,
+            )
+        )
+
+    assert (allowance("a").allowance_cards, allowance("b").allowance_cards) == (28, 14)
+    # The commissioner corrects it to A's win: the allowances follow the result.
+    world.db.session.execute(
+        update(SeasonMatchResult).values(
+            status=SeasonMatchResultStatus.CONFIRMED, winner_user_id=world.players["a"]
+        )
+    )
+    world.db.session.commit()
+    after = allowance("a")
+
+    assert (after.allowance_cards, allowance("b").allowance_cards) == (14, 28)
+    # The 20 cards stay (D-146); the week is 6 over, so it takes no more.
+    assert (after.submitted_cards, after.remaining_cards, after.eligible) == (20, 0, False)
+    with pytest.raises(CardPoolValidationError) as one_more:
+        asyncio.run(
+            record_weekly_intake(
+                world.db,
+                season_id=world.season.id,
+                actor_user_id=world.players["a"],
+                week_number=2,
+                card_printing_id=world.card.id,
+                finish=CardFinish.NONFOIL,
+                quantity_delta=1,
+                now=in_round_two,
+            )
+        )
+    assert one_more.value.code == "weekly_intake_allowance_exceeded"
+
+
 def test_weekly_intake_rejects_a_bye_week_save_over_the_season_card_limit() -> None:
     # 10 season cards are left, so A's 14-card bye week stops at 10.
     world = _bye_world(a_pool_cards=200)
@@ -2701,22 +2882,25 @@ def _save_weekly_add(
 
 
 @pytest.mark.parametrize(
-    ("round_one_result", "opens"),
+    ("round_one_result", "entered", "opens"),
     [
+        # The first entered result opens the week; it needn't be confirmed (D-154).
+        (SeasonMatchResultStatus.PENDING, True, True),
+        (SeasonMatchResultStatus.DISPUTED, True, True),
         # A commissioner's dispute resolution confirms the result too.
-        (SeasonMatchResultStatus.CONFIRMED, True),
-        (SeasonMatchResultStatus.FORFEIT, True),
-        (SeasonMatchResultStatus.DISPUTED, False),
-        (SeasonMatchResultStatus.PENDING, False),
+        (SeasonMatchResultStatus.CONFIRMED, True, True),
+        (SeasonMatchResultStatus.FORFEIT, True, True),
+        # A reset result waits for its new entry.
+        (SeasonMatchResultStatus.PENDING, False, False),
         # A cancelled match gives no packs, so its week never opens.
-        (SeasonMatchResultStatus.CANCELLED, False),
-        (None, False),
+        (SeasonMatchResultStatus.CANCELLED, True, False),
+        (None, True, False),
     ],
 )
-def test_week_one_opens_once_the_round_one_result_is_in_before_round_two_starts(
-    round_one_result: SeasonMatchResultStatus | None, opens: bool
+def test_week_one_opens_once_the_round_one_result_is_entered(
+    round_one_result: SeasonMatchResultStatus | None, entered: bool, opens: bool
 ) -> None:
-    world = _bye_world(round_one_result=round_one_result)
+    world = _bye_world(round_one_result=round_one_result, round_one_entered=entered)
     in_round_one = datetime(2026, 6, 3, 16, 0, tzinfo=UTC)
 
     # B's Week 1 is stored week 2: its pack for the round 1 win.
@@ -2725,15 +2909,51 @@ def test_week_one_opens_once_the_round_one_result_is_in_before_round_two_starts(
     )
 
 
-def test_week_one_closes_at_the_end_of_round_two() -> None:
+def test_week_one_locks_at_12_am_new_york_on_the_next_matchs_agreed_date() -> None:
     world = _bye_world()
+    # B's next match, round 2 vs C, is agreed for Jun 10 with no time (D-155).
+    _add_match(world, ("b", "c"), 2, agreed_on=date(2026, 6, 10))
 
-    # 03:59 UTC on Jun 15 is still 11:59 PM on Jun 14 in New York, the last day of round 2.
-    assert _save_weekly_add(world, "b", 2, datetime(2026, 6, 15, 3, 59, tzinfo=UTC)) is None
+    # 03:59 UTC on Jun 10 is still 11:59 PM on Jun 9 in New York.
+    assert _save_weekly_add(world, "b", 2, datetime(2026, 6, 10, 3, 59, tzinfo=UTC)) is None
     assert (
-        _save_weekly_add(world, "b", 2, datetime(2026, 6, 15, 4, 0, tzinfo=UTC))
+        _save_weekly_add(world, "b", 2, datetime(2026, 6, 10, 4, 0, tzinfo=UTC))
         == "weekly_intake_window_closed"
     )
+
+
+def test_week_one_stays_open_until_the_next_match_has_an_agreed_date_or_a_result() -> None:
+    world = _bye_world()
+    next_match = _add_match(world, ("b", "c"), 2)
+    long_after = datetime(2026, 8, 30, 16, 0, tzinfo=UTC)
+
+    # Neither an agreed date nor a result: no date deadline (D-154).
+    assert _save_weekly_add(world, "b", 2, long_after) is None
+    # A result entered locks it, though the agreed date is still ahead.
+    world.db.session.execute(
+        update(SeasonMatch)
+        .where(SeasonMatch.id == next_match.id)
+        .values(agreed_match_date=date(2026, 9, 5))
+    )
+    world.db.session.add_all(
+        _result_rows(next_match, SeasonMatchResultStatus.PENDING, world.players["c"])
+    )
+    world.db.session.commit()
+    assert _save_weekly_add(world, "b", 2, long_after) == "weekly_intake_window_closed"
+
+
+def test_a_cancelled_next_match_leaves_the_week_open_until_the_match_after_it() -> None:
+    world = _bye_world()
+    _add_match(
+        world, ("b", "c"), 2, status=SeasonMatchStatus.CANCELLED, agreed_on=date(2026, 6, 10)
+    )
+    later = datetime(2026, 6, 20, 16, 0, tzinfo=UTC)
+
+    # The cancelled match locks nothing, though its agreed date has passed.
+    assert _save_weekly_add(world, "b", 2, later) is None
+    # The match after it does: here B's first playoff match (round 3 is B's playoff bye).
+    _add_match(world, ("a", "b"), 4, playoff=True, agreed_on=date(2026, 6, 20))
+    assert _save_weekly_add(world, "b", 2, later) == "weekly_intake_window_closed"
 
 
 def test_pre_week_one_opens_on_the_league_start_date() -> None:
@@ -2747,77 +2967,131 @@ def test_pre_week_one_opens_on_the_league_start_date() -> None:
     assert _save_weekly_add(world, "a", 1, datetime(2026, 6, 1, 4, 0, tzinfo=UTC)) is None
 
 
-def test_a_round_one_bye_opens_with_pre_week_one_and_both_stay_open_through_round_two() -> None:
+def test_a_round_one_bye_opens_with_pre_week_one_and_both_lock_when_the_next_match_starts() -> (
+    None
+):
     world = _bye_world()
+    # C's next match: round 2 vs B, agreed for Jun 10.
+    _add_match(world, ("b", "c"), 2, agreed_on=date(2026, 6, 10))
 
     # C's Week 1 (stored week 2) is its round 1 bye pack, open from the start date.
     assert _save_weekly_add(world, "c", 2, datetime(2026, 6, 1, 16, 0, tzinfo=UTC)) is None
+    # Pre-Week 1 stays open past round 1 with it; both lock when C's next match starts.
     for week_number in (1, 2):
         assert (
-            _save_weekly_add(world, "c", week_number, datetime(2026, 6, 15, 3, 59, tzinfo=UTC))
+            _save_weekly_add(world, "c", week_number, datetime(2026, 6, 10, 3, 59, tzinfo=UTC))
             is None
         )
         assert (
-            _save_weekly_add(world, "c", week_number, datetime(2026, 6, 15, 4, 0, tzinfo=UTC))
+            _save_weekly_add(world, "c", week_number, datetime(2026, 6, 10, 4, 0, tzinfo=UTC))
             == "weekly_intake_window_closed"
         )
 
 
-def test_a_round_two_bye_opens_with_the_round_one_result_and_closes_with_the_last_week() -> None:
+def test_the_last_regular_season_weeks_lock_when_the_first_playoff_match_starts() -> None:
     in_round_one = datetime(2026, 6, 3, 16, 0, tzinfo=UTC)
     no_result = _bye_world(round_one_result=None)
     world = _bye_world()
+    # A has no regular-season match after round 1; its first playoff match is vs C on Jun 17.
+    _add_match(world, ("a", "c"), 3, playoff=True, agreed_on=date(2026, 6, 17))
 
     # A's Week 2 (stored week 3) is its round 2 bye pack: it waits on the round 1 result.
     assert _save_weekly_add(no_result, "a", 3, in_round_one) == "weekly_intake_not_open"
     assert _save_weekly_add(world, "a", 3, in_round_one) is None
-    # A has no later regular-season match, so Week 1 and the bye week close when the last
-    # Weekly Add week (stored week 3) does: at the end of Jun 21.
+    # Week 1 and the bye week lock with the first playoff match (D-154).
     for week_number in (2, 3):
         assert (
-            _save_weekly_add(world, "a", week_number, datetime(2026, 6, 22, 3, 59, tzinfo=UTC))
+            _save_weekly_add(world, "a", week_number, datetime(2026, 6, 17, 3, 59, tzinfo=UTC))
             is None
         )
         assert (
-            _save_weekly_add(world, "a", week_number, datetime(2026, 6, 22, 4, 0, tzinfo=UTC))
+            _save_weekly_add(world, "a", week_number, datetime(2026, 6, 17, 4, 0, tzinfo=UTC))
             == "weekly_intake_window_closed"
         )
 
 
-def test_consecutive_byes_open_with_the_last_result_and_close_with_the_next_match_round() -> None:
+def _window_error(
+    season: Season, rounds: card_pool_services._PlayerRounds, week_number: int, now: datetime
+) -> str | None:
+    try:
+        card_pool_services._ensure_player_weekly_intake_window_open(
+            season=season, rounds=rounds, week_number=week_number, timestamp=now
+        )
+    except CardPoolValidationError as exc:
+        return exc.code
+    return None
+
+
+def test_a_week_locks_at_the_next_matchs_agreed_time_or_its_first_entered_result() -> None:
     season = _season(_set_record().id, uuid.uuid4())
-    # A match in round 1, byes in rounds 2 and 3, the next match in round 4 (ends Jun 28).
-    waiting = card_pool_services._PlayerRounds(byes=frozenset({2, 3}), matches=frozenset({1, 4}))
-    played = card_pool_services._PlayerRounds(
-        byes=frozenset({2, 3}), results=frozenset({1}), matches=frozenset({1, 4})
+    # Week 1 (stored week 2) opened with the round 1 result; round 2 is agreed for 7:30 PM in
+    # New York on Jun 10.
+    agreed = card_pool_services._MatchStart(
+        agreed_date=date(2026, 6, 10), agreed_time_at=datetime(2026, 6, 10, 23, 30, tzinfo=UTC)
+    )
+    rounds = card_pool_services._PlayerRounds(
+        results=frozenset({1}), matches=frozenset({1, 2}), starts={2: agreed}
+    )
+    played_early = card_pool_services._PlayerRounds(
+        results=frozenset({1, 2}),
+        matches=frozenset({1, 2}),
+        starts={2: card_pool_services._MatchStart(
+            agreed_date=agreed.agreed_date, agreed_time_at=agreed.agreed_time_at, entered=True
+        )},
     )
 
-    def check(
-        rounds: card_pool_services._PlayerRounds, week_number: int, now: datetime
-    ) -> str | None:
-        try:
-            card_pool_services._ensure_player_weekly_intake_window_open(
-                season=season, rounds=rounds, week_number=week_number, timestamp=now
-            )
-        except CardPoolValidationError as exc:
-            return exc.code
-        return None
+    # The agreed time locks it, not the start of the agreed date.
+    assert _window_error(season, rounds, 2, datetime(2026, 6, 10, 23, 29, tzinfo=UTC)) is None
+    assert (
+        _window_error(season, rounds, 2, datetime(2026, 6, 10, 23, 30, tzinfo=UTC))
+        == "weekly_intake_window_closed"
+    )
+    # A match played early locks it when its result is entered.
+    assert (
+        _window_error(season, played_early, 2, datetime(2026, 6, 9, 16, 0, tzinfo=UTC))
+        == "weekly_intake_window_closed"
+    )
+    # A season that ended locks every week, open or not (D-154).
+    season.status = SeasonStatus.COMPLETED
+    assert (
+        _window_error(season, rounds, 2, datetime(2026, 6, 9, 16, 0, tzinfo=UTC))
+        == "weekly_intake_window_closed"
+    )
+
+
+def test_consecutive_byes_open_with_the_last_result_and_lock_when_the_next_match_starts() -> None:
+    season = _season(_set_record().id, uuid.uuid4())
+    # A match in round 1, byes in rounds 2 and 3, the next match in round 4, at 7 PM on Jun 24.
+    starts = {
+        4: card_pool_services._MatchStart(
+            agreed_date=date(2026, 6, 24), agreed_time_at=datetime(2026, 6, 24, 23, 0, tzinfo=UTC)
+        )
+    }
+    waiting = card_pool_services._PlayerRounds(
+        byes=frozenset({2, 3}), matches=frozenset({1, 4}), starts=starts
+    )
+    played = card_pool_services._PlayerRounds(
+        byes=frozenset({2, 3}), results=frozenset({1}), matches=frozenset({1, 4}), starts=starts
+    )
 
     in_round_two = datetime(2026, 6, 10, 16, 0, tzinfo=UTC)
     # Week 1 and the bye Weeks 2 and 3 (stored weeks 2 to 4) wait on the round 1 result.
-    assert [check(waiting, week, in_round_two) for week in (2, 3, 4)] == [
+    assert [_window_error(season, waiting, week, in_round_two) for week in (2, 3, 4)] == [
         "weekly_intake_not_open"
     ] * 3
-    assert [check(played, week, in_round_two) for week in (2, 3, 4, 5)] == [
+    assert [_window_error(season, played, week, in_round_two) for week in (2, 3, 4, 5)] == [
         None,
         None,
         None,
         "weekly_intake_not_open",
     ]
     for week_number in (2, 3, 4):
-        assert check(played, week_number, datetime(2026, 6, 29, 3, 59, tzinfo=UTC)) is None
         assert (
-            check(played, week_number, datetime(2026, 6, 29, 4, 0, tzinfo=UTC))
+            _window_error(season, played, week_number, datetime(2026, 6, 24, 22, 59, tzinfo=UTC))
+            is None
+        )
+        assert (
+            _window_error(season, played, week_number, datetime(2026, 6, 24, 23, 0, tzinfo=UTC))
             == "weekly_intake_window_closed"
         )
 
@@ -2846,73 +3120,97 @@ def test_a_bye_after_a_cancelled_match_opens_at_the_cancellation() -> None:
             now=in_round_one,
         )
     )
-    assert [(week.week_number, week.closes_at) for week in allowance.open_weeks] == [
-        (1, _league_midnight(date(2026, 6, 8))),
-        (3, _league_midnight(date(2026, 6, 22))),
+    # A has no later match, so the bye week stays open until A's first playoff match.
+    assert [
+        (week.week_number, week.closes_at, week.closes_with) for week in allowance.open_weeks
+    ] == [
+        (1, _league_midnight(date(2026, 6, 8)), "round_end"),
+        (3, None, "first_playoff_match"),
     ]
 
 
 def test_a_bye_after_a_round_without_a_match_opens_with_the_week_before() -> None:
     season = _season(_set_record().id, uuid.uuid4())
-    # A match in round 1, no match in round 2, a bye in round 3, the next match in round 4.
-    waiting = card_pool_services._PlayerRounds(byes=frozenset({3}), matches=frozenset({1, 4}))
+    # A match in round 1, no match in round 2, a bye in round 3, the next match in round 4,
+    # agreed for Jun 24 with no time.
+    starts = {4: card_pool_services._MatchStart(agreed_date=date(2026, 6, 24))}
+    waiting = card_pool_services._PlayerRounds(
+        byes=frozenset({3}), matches=frozenset({1, 4}), starts=starts
+    )
     played = card_pool_services._PlayerRounds(
-        byes=frozenset({3}), results=frozenset({1}), matches=frozenset({1, 4})
+        byes=frozenset({3}), results=frozenset({1}), matches=frozenset({1, 4}), starts=starts
     )
     # No match in round 1, a bye in round 2, a match in round 3.
     late_start = card_pool_services._PlayerRounds(byes=frozenset({2}), matches=frozenset({3}))
 
-    def check(
-        rounds: card_pool_services._PlayerRounds, week_number: int, now: datetime
-    ) -> str | None:
-        try:
-            card_pool_services._ensure_player_weekly_intake_window_open(
-                season=season, rounds=rounds, week_number=week_number, timestamp=now
-            )
-        except CardPoolValidationError as exc:
-            return exc.code
-        return None
-
     in_round_two = datetime(2026, 6, 10, 16, 0, tzinfo=UTC)
     # The bye week (Week 3, stored week 4) waits on the round 1 result, past the empty round 2,
     # whose own week offers no packs (AID-329).
-    assert check(waiting, 4, in_round_two) == "weekly_intake_not_open"
-    assert [check(played, week, in_round_two) for week in (2, 3, 4)] == [
+    assert _window_error(season, waiting, 4, in_round_two) == "weekly_intake_not_open"
+    assert [_window_error(season, played, week, in_round_two) for week in (2, 3, 4)] == [
         None,
         "weekly_intake_not_open",
         None,
     ]
-    # Week 1 and the bye week stay open until the next match's round 4 ends (Jun 28).
+    # Week 1 and the bye week stay open until the next match starts: 12:00 AM on Jun 24.
     for week_number in (2, 4):
-        assert check(played, week_number, datetime(2026, 6, 29, 3, 59, tzinfo=UTC)) is None
         assert (
-            check(played, week_number, datetime(2026, 6, 29, 4, 0, tzinfo=UTC))
+            _window_error(season, played, week_number, datetime(2026, 6, 24, 3, 59, tzinfo=UTC))
+            is None
+        )
+        assert (
+            _window_error(season, played, week_number, datetime(2026, 6, 24, 4, 0, tzinfo=UTC))
             == "weekly_intake_window_closed"
         )
     # With no round 1 match, the round 2 bye week opens with Pre-Week 1 on the start date.
-    assert check(late_start, 3, datetime(2026, 6, 1, 3, 59, tzinfo=UTC)) == "weekly_intake_not_open"
-    assert check(late_start, 3, datetime(2026, 6, 1, 4, 0, tzinfo=UTC)) is None
+    assert (
+        _window_error(season, late_start, 3, datetime(2026, 6, 1, 3, 59, tzinfo=UTC))
+        == "weekly_intake_not_open"
+    )
+    assert _window_error(season, late_start, 3, datetime(2026, 6, 1, 4, 0, tzinfo=UTC)) is None
 
 
 def _league_midnight(day: date) -> datetime:
     return datetime.combine(day, time(), tzinfo=ZoneInfo("America/New_York"))
 
 
+_FIRST_PLAYOFF = "first_playoff_match"
+
+
 @pytest.mark.parametrize(
-    ("player", "now", "open_weeks"),
+    ("player", "now", "open_weeks", "locked_weeks"),
     [
         # Before the start date nothing is open.
-        ("a", datetime(2026, 5, 31, 16, 0, tzinfo=UTC), []),
-        # B's Week 1 opens with the round 1 result, before Pre-Week 1 closes with round 1.
-        ("b", datetime(2026, 6, 3, 16, 0, tzinfo=UTC), [(1, date(2026, 6, 8)), (2, date(2026, 6, 15))]),
-        # C's round 1 bye keeps Pre-Week 1 open with its bye week until round 2 ends.
-        ("c", datetime(2026, 6, 3, 16, 0, tzinfo=UTC), [(1, date(2026, 6, 15)), (2, date(2026, 6, 15))]),
-        # A's Week 1 and its round 2 bye week stay open until the last Weekly Add week closes.
-        ("a", datetime(2026, 6, 10, 16, 0, tzinfo=UTC), [(2, date(2026, 6, 22)), (3, date(2026, 6, 22))]),
+        ("a", datetime(2026, 5, 31, 16, 0, tzinfo=UTC), [], []),
+        # B's Week 1 opens with the round 1 result, before Pre-Week 1 closes with round 1. B has
+        # no later match yet, so Week 1 stays open until B's first playoff match.
+        (
+            "b",
+            datetime(2026, 6, 3, 16, 0, tzinfo=UTC),
+            [(1, _league_midnight(date(2026, 6, 8)), "round_end"), (2, None, _FIRST_PLAYOFF)],
+            [],
+        ),
+        # C's round 1 bye keeps Pre-Week 1 open with its bye week until C's next match.
+        (
+            "c",
+            datetime(2026, 6, 3, 16, 0, tzinfo=UTC),
+            [(1, None, _FIRST_PLAYOFF), (2, None, _FIRST_PLAYOFF)],
+            [],
+        ),
+        # A's Pre-Week 1 locked when round 1 ended: it stays listed, locked.
+        (
+            "a",
+            datetime(2026, 6, 10, 16, 0, tzinfo=UTC),
+            [(2, None, _FIRST_PLAYOFF), (3, None, _FIRST_PLAYOFF)],
+            [1],
+        ),
     ],
 )
-def test_weekly_intake_allowance_lists_the_players_open_weeks(
-    player: str, now: datetime, open_weeks: list[tuple[int, date]]
+def test_weekly_intake_allowance_lists_the_players_open_and_locked_weeks(
+    player: str,
+    now: datetime,
+    open_weeks: list[tuple[int, datetime | None, str]],
+    locked_weeks: list[int],
 ) -> None:
     world = _bye_world()
 
@@ -2926,11 +3224,85 @@ def test_weekly_intake_allowance_lists_the_players_open_weeks(
         )
     )
 
-    assert [(week.week_number, week.closes_at) for week in allowance.open_weeks] == [
-        (week_number, _league_midnight(closes_on)) for week_number, closes_on in open_weeks
-    ]
+    assert [
+        (week.week_number, week.closes_at, week.closes_with) for week in allowance.open_weeks
+    ] == open_weeks
     # Every open week here still has its whole allowance left.
     assert all(week.eligible and week.submitted_cards == 0 for week in allowance.open_weeks)
+    assert [week.week_number for week in allowance.locked_weeks] == locked_weeks
+
+
+@pytest.mark.parametrize(
+    ("agreed", "closes_at", "closes_with"),
+    [
+        (
+            card_pool_services._MatchStart(
+                agreed_date=date(2026, 6, 10),
+                agreed_time_at=datetime(2026, 6, 10, 23, 30, tzinfo=UTC),
+            ),
+            datetime(2026, 6, 10, 23, 30, tzinfo=UTC),
+            "agreed_time",
+        ),
+        (
+            card_pool_services._MatchStart(agreed_date=date(2026, 6, 10)),
+            _league_midnight(date(2026, 6, 10)),
+            "agreed_date",
+        ),
+        (card_pool_services._MatchStart(), None, "next_match"),
+    ],
+)
+def test_an_open_week_closes_when_its_next_match_starts(
+    monkeypatch: pytest.MonkeyPatch,
+    agreed: card_pool_services._MatchStart,
+    closes_at: datetime | None,
+    closes_with: str,
+) -> None:
+    world = _bye_world(a_week_cards={1: 3})
+    # A's round 1 result is in; A's next match is in round 2, as agreed.
+    rounds = card_pool_services._PlayerRounds(
+        results=frozenset({1}), matches=frozenset({1, 2}), starts={2: agreed}
+    )
+
+    async def load_rounds(*args: object, **kwargs: object) -> card_pool_services._PlayerRounds:
+        return rounds
+
+    monkeypatch.setattr(card_pool_services, "_load_player_rounds", load_rounds)
+
+    allowance = asyncio.run(
+        get_weekly_intake_allowance(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=world.players["a"],
+            week_number=2,
+            now=datetime(2026, 6, 9, 16, 0, tzinfo=UTC),
+        )
+    )
+
+    assert [
+        (week.week_number, week.closes_at, week.closes_with) for week in allowance.open_weeks
+    ] == [(2, closes_at, closes_with)]
+    # Pre-Week 1 locked when round 1 ended; it lists the cards saved to it.
+    assert [(week.week_number, week.submitted_cards) for week in allowance.locked_weeks] == [
+        (1, 3)
+    ]
+
+
+def test_a_locked_week_reads_its_picks_but_refuses_a_save() -> None:
+    world = _bye_world(a_week_cards={1: 3})
+    after_round_one = datetime(2026, 6, 10, 16, 0, tzinfo=UTC)
+
+    submission = asyncio.run(
+        card_pool_services.get_weekly_submission(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=world.players["a"],
+            week_number=1,
+        )
+    )
+
+    assert [(item.card.id, item.quantity) for item in submission.items] == [(world.card.id, 3)]
+    assert [week.week_number for week in submission.allowance.locked_weeks] == [1]
+    assert _save_weekly_add(world, "a", 1, after_round_one) == "weekly_intake_window_closed"
 
 
 def test_catch_up_lists_every_week_up_to_the_current_one_as_open(
@@ -2960,14 +3332,16 @@ def test_catch_up_lists_every_week_up_to_the_current_one_as_open(
     )
 
     # Round 3: catch-up alone keeps Pre-Week 1 open (no close time); Week 1 and the bye week
-    # are open by their own rule too, until Jun 21 ends.
+    # are open by their own rule too, until A's first playoff match.
     assert [
-        (week.week_number, week.closes_at, week.submitted_cards) for week in allowance.open_weeks
+        (week.week_number, week.closes_at, week.closes_with, week.submitted_cards)
+        for week in allowance.open_weeks
     ] == [
-        (1, None, 3),
-        (2, _league_midnight(date(2026, 6, 22)), 0),
-        (3, _league_midnight(date(2026, 6, 22)), 0),
+        (1, None, "catch_up", 3),
+        (2, None, _FIRST_PLAYOFF, 0),
+        (3, None, _FIRST_PLAYOFF, 0),
     ]
+    assert allowance.locked_weeks == ()
     # The requested week's allowance and the season total are read once, not again per week.
     assert calls == {"_weekly_intake_allowance_for_owner": 3, "_load_owner_season_pool_total": 1}
 
@@ -3013,7 +3387,7 @@ def test_record_weekly_intake_rejects_card_outside_selected_set() -> None:
         execute_results=[
             [season],
             [participant],
-            [(1, False, SeasonMatchStatus.SCHEDULED, SeasonMatchResultStatus.CONFIRMED)],
+            [_round_row(1, actor.id, SeasonMatchResultStatus.CONFIRMED)],
             [(other_card, other_set)],
             [],
         ]
@@ -3920,19 +4294,23 @@ def test_card_pool_breakdown_counts_the_packs_earned_through_the_week(
 
 
 @pytest.mark.parametrize(
-    ("round_one_result", "packs"),
+    ("round_one_result", "entered", "packs"),
     [
-        # A cancelled match, or one without a final result yet, earns no pack.
-        (SeasonMatchResultStatus.CANCELLED, {"a": 7, "b": 6, "c": 7}),
-        (None, {"a": 7, "b": 6, "c": 7}),
+        # A cancelled match, or one without an entered result, earns no pack.
+        (SeasonMatchResultStatus.CANCELLED, True, {"a": 7, "b": 6, "c": 7}),
+        (None, True, {"a": 7, "b": 6, "c": 7}),
+        (SeasonMatchResultStatus.PENDING, False, {"a": 7, "b": 6, "c": 7}),
+        # The first entered result earns its packs, by its entry's winner (D-154).
+        (SeasonMatchResultStatus.PENDING, True, {"a": 9, "b": 7, "c": 7}),
+        (SeasonMatchResultStatus.DISPUTED, True, {"a": 9, "b": 7, "c": 7}),
         # A forfeit is a final result, like a confirmed one.
-        (SeasonMatchResultStatus.FORFEIT, {"a": 9, "b": 7, "c": 7}),
+        (SeasonMatchResultStatus.FORFEIT, True, {"a": 9, "b": 7, "c": 7}),
     ],
 )
-def test_card_pool_breakdown_packs_count_only_final_results(
-    round_one_result: SeasonMatchResultStatus | None, packs: dict[str, int]
+def test_card_pool_breakdown_packs_count_entered_results(
+    round_one_result: SeasonMatchResultStatus | None, entered: bool, packs: dict[str, int]
 ) -> None:
-    world = _bye_world(round_one_result=round_one_result)
+    world = _bye_world(round_one_result=round_one_result, round_one_entered=entered)
 
     rows = _read_breakdown_rows(world, week=None)
 
@@ -3953,11 +4331,17 @@ def test_card_pool_breakdown_packs_stop_at_the_season_packs() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    "round_one_result", [SeasonMatchResultStatus.CONFIRMED, SeasonMatchResultStatus.PENDING]
+)
 @pytest.mark.parametrize("player", ["a", "b", "c"])
 @pytest.mark.parametrize("week", [1, 2])
-def test_card_pool_breakdown_packs_match_the_weekly_add_allowances(player: str, week: int) -> None:
-    # Through Week N the Weekly Add allows stored weeks 1 to N + 1; their packs are the packs earned.
-    world = _bye_world()
+def test_card_pool_breakdown_packs_match_the_weekly_add_allowances(
+    player: str, week: int, round_one_result: SeasonMatchResultStatus
+) -> None:
+    # Through Week N the Weekly Add allows stored weeks 1 to N + 1; their packs are the packs
+    # earned, from the same entered results (#527).
+    world = _bye_world(round_one_result=round_one_result)
     allowance_cards = sum(
         asyncio.run(
             get_weekly_intake_allowance(
@@ -3973,6 +4357,89 @@ def test_card_pool_breakdown_packs_match_the_weekly_add_allowances(player: str, 
     rows = _read_breakdown_rows(world, week=week)
 
     assert rows[player].packs_earned * 14 == allowance_cards
+
+
+def _add_legacy_entries(world: SimpleNamespace, *, same_time: bool) -> None:
+    """Gives the round 1 match two entries in one attempt, as rows from before migration 0040 can
+    have: B's says B won, A's later one says A won. With same_time both have one submitted_at
+    and B's has the lower id; otherwise B's is earlier but has the higher id. B's is the entry
+    the result reads first (submitted_at, then id), as results.py does."""
+    match = world.round_one_match
+    first_at = datetime(2026, 6, 3, 12, 0, tzinfo=UTC)
+    rows = (
+        ("b", uuid.UUID(int=1 if same_time else 2), first_at),
+        ("a", uuid.UUID(int=2 if same_time else 1), first_at if same_time else first_at + timedelta(hours=1)),
+    )
+    world.db.session.add_all(
+        SeasonResultSubmission(
+            id=entry_id,
+            season_id=match.season_id,
+            schedule_id=match.schedule_id,
+            match_id=match.id,
+            user_id=world.players[name],
+            attempt_number=1,
+            kind=SeasonResultSubmissionKind.ENTRY,
+            winner_user_id=world.players[name],
+            player_one_game_wins=2 if name == "a" else 1,
+            player_two_game_wins=1 if name == "a" else 2,
+            submitted_at=submitted_at,
+        )
+        for name, entry_id, submitted_at in rows
+    )
+    world.db.session.commit()
+
+
+# Before migration 0040 a match's conflicting entries both stayed entries: a result counts once,
+# from the entry results.py reads, the earliest (#527 review R1).
+@pytest.mark.parametrize("same_time", [False, True], ids=["earlier", "same_time_lower_id"])
+@pytest.mark.parametrize(
+    "round_one_result",
+    [
+        # Settled by the commissioner: the result names its winner, B.
+        SeasonMatchResultStatus.CONFIRMED,
+        # Still open: B's earliest entry names the winner.
+        SeasonMatchResultStatus.DISPUTED,
+        SeasonMatchResultStatus.PENDING,
+    ],
+)
+def test_a_result_with_two_legacy_entries_counts_once(
+    round_one_result: SeasonMatchResultStatus, same_time: bool
+) -> None:
+    world = _bye_world(round_one_result=round_one_result, round_one_entered=False)
+    _add_legacy_entries(world, same_time=same_time)
+
+    packs = asyncio.run(
+        card_pool_services.load_packs_earned(
+            world.db, season=world.season, owner_user_ids=list(world.players.values())
+        )
+    )
+
+    # 6 initial packs; A's loss earns 2 and its round 2 bye 1, B's win 1, C's bye 1.
+    assert {name: packs[user_id] for name, user_id in world.players.items()} == {
+        "a": 9,
+        "b": 7,
+        "c": 7,
+    }
+    # The Weekly Add for Week 1 (stored week 2) and the Card Pool table's Packs agree.
+    rows = _read_breakdown_rows(world, week=1)
+    for name in ("a", "b"):
+        allowance_cards = sum(
+            asyncio.run(
+                get_weekly_intake_allowance(
+                    world.db,
+                    season_id=world.season.id,
+                    actor_user_id=world.players[name],
+                    week_number=week_number,
+                )
+            ).allowance_cards
+            for week_number in (1, 2)
+        )
+        assert rows[name].packs_earned * 14 == allowance_cards
+    # What opens and locks the Weekly Adds sees the match once.
+    matches = asyncio.run(
+        world.db.execute(card_pool_services._player_matches(world.season.id, (world.players["a"],)))
+    ).all()
+    assert sum(1 for row in matches if row[2] == world.round_one_match.id) == 1
 
 
 @pytest.mark.parametrize(("query", "week"), [("", None), ("?week=2", 2)])
@@ -4449,6 +4916,44 @@ def test_change_card_pool_finish_caps_the_move_at_the_copies_outside_the_open_we
 def test_change_card_pool_finish_keeps_this_weeks_picks_when_a_later_open_week_takes_one_out() -> None:
     # Week 1 (locked) added 1 and week 2 added 2; a later open week's -1 leaves the pool at 2.
     world = _finish_world(nonfoil=2)
+    # The owner's round 1 result opens week 2, and their round 2 bye week 3 with it (#527).
+    schedule = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=world.season.id,
+        kind=SeasonScheduleKind.REGULAR_SEASON,
+        status=SeasonScheduleStatus.PUBLISHED,
+    )
+    rounds = [
+        SeasonScheduleRound(
+            id=uuid.uuid4(),
+            schedule_id=schedule.id,
+            round_number=round_number,
+            label=f"Week {round_number}",
+            round_start_date=world.season.season_start_date,
+        )
+        for round_number in (1, 2)
+    ]
+    match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=world.season.id,
+        schedule_id=schedule.id,
+        round_id=rounds[0].id,
+        status=SeasonMatchStatus.COMPLETED,
+        is_bye=False,
+        player_one_user_id=world.owner.id,
+        player_two_user_id=world.viewer.id,
+    )
+    bye = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=world.season.id,
+        schedule_id=schedule.id,
+        round_id=rounds[1].id,
+        is_bye=True,
+        bye_user_id=world.owner.id,
+    )
+    for layer in ([schedule], rounds, [match, bye]):
+        _store(world, *layer)
+    _store(world, *_result_rows(match, SeasonMatchResultStatus.CONFIRMED, world.owner.id))
     _store_weekly_add_pick(world, 1, week_number=1)
     _store_weekly_add_pick(world, 2, week_number=2)
     _store_weekly_add_pick(world, -1, week_number=3)

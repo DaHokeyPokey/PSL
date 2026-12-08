@@ -348,6 +348,11 @@ def format_match_time(moment: datetime, timezone: str | None) -> str:
     return f"{local:%a}, {local:%b} {local.day}, {hour}:{local:%M} {local:%p} {local.tzname()}"
 
 
+def format_match_date(value: date) -> str:
+    # A match agreed for a date without a time (D-155), "Wed, Dec 9", as formatMatchDate shows it.
+    return f"{value:%a}, {value:%b} {value.day}"
+
+
 class PlayoffEndBeforeBracketError(SeasonServiceError):
     def __init__(self, bracket_end_date: date) -> None:
         super().__init__(

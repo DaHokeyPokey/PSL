@@ -78,6 +78,7 @@ const schedule = {
       player_two: ember,
       bye_player: null,
       agreed_match_time_at: null,
+      agreed_match_date: null,
       agreed_match_time_set_by_user_id: null,
       result_summary: null
     },
@@ -93,6 +94,7 @@ const schedule = {
       player_two: null,
       bye_player: draftFan,
       agreed_match_time_at: null,
+      agreed_match_date: null,
       agreed_match_time_set_by_user_id: null,
       result_summary: null
     }
@@ -129,6 +131,7 @@ const snapshotMatch = {
   round_number: 1,
   round_label: "Week 1",
   agreed_match_time_at: null,
+  agreed_match_date: null,
   result_activity_started_at: null,
   resolution_source: null
 };

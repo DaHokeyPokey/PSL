@@ -13,6 +13,7 @@ type ScheduleMatch = {
   player_two: SchedulePlayer | null;
   result_summary: { status: string } | null;
   agreed_match_time_at: string | null;
+  agreed_match_date: string | null;
 };
 type PlayedMatch = ScheduleMatch & { player_one: SchedulePlayer; player_two: SchedulePlayer };
 type MatchResult = {
@@ -66,10 +67,15 @@ async function newSeasonDeck(page: Page, seasonPath: string, player: SchedulePla
 }
 
 // The match page's own rule (hasMatchStarted in ScheduleViews.tsx): a match has started once its
-// agreed time has passed, and one with no agreed time never has. Until then the page offers no
-// Confirm or Dispute.
+// agreed time has passed, or New York has reached a date agreed without a time (D-155); one with
+// neither never has. Until then the page offers no Confirm or Dispute.
 function hasStarted(match: ScheduleMatch): boolean {
-  return match.agreed_match_time_at !== null && new Date(match.agreed_match_time_at).getTime() <= Date.now();
+  if (match.agreed_match_time_at !== null) {
+    return new Date(match.agreed_match_time_at).getTime() <= Date.now();
+  }
+  // en-CA writes the date as YYYY-MM-DD.
+  const newYorkToday = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+  return match.agreed_match_date !== null && match.agreed_match_date <= newYorkToday;
 }
 
 // The seed agrees no match times, so player one agrees one an hour ago, as players do on the match

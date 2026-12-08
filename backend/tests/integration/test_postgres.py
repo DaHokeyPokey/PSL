@@ -6,7 +6,7 @@ import os
 import random
 import subprocess
 import sys
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,7 +20,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from argon2 import PasswordHasher
 from sqlalchemy import Enum as SqlEnum
-from sqlalchemy import column, delete, event, func, insert, select, table, text, update
+from sqlalchemy import column, delete, event, false, func, insert, select, table, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -2640,16 +2640,21 @@ def test_generating_a_reopened_draft_playoff_bracket_again_replaces_its_rows_in_
                 .scalars()
                 .all()
             )
-            # The standings meet 3 v 6 again and keep its time; 4 v 5 is a new pairing.
+            # The standings meet 3 v 6 again and keep its date and time; 4 v 5 is a new pairing.
             assert {
                 frozenset((match.player_one_user_id, match.player_two_user_id)): (
+                    match.agreed_match_date,
                     match.agreed_match_time_at,
                     match.agreed_match_time_set_by_user_id,
                 )
                 for match in season_matches
             } == {
-                frozenset((player_ids[2], player_ids[5])): (agreed_at, player_ids[2]),
-                frozenset((player_ids[3], player_ids[4])): (None, None),
+                frozenset((player_ids[2], player_ids[5])): (
+                    season_shared._business_today(agreed_at),
+                    agreed_at,
+                    player_ids[2],
+                ),
+                frozenset((player_ids[3], player_ids[4])): (None, None, None),
             }
 
     integration_loop.run_until_complete(generate_again())
@@ -7648,10 +7653,12 @@ def test_bye_picks_migration_moves_each_bye_pack_to_its_bye_week_and_reruns_clea
     downgraded = _run_alembic("downgrade", _CATCH_UP_REVISION)
     assert downgraded.returncode == 0, downgraded.stderr
     try:
+        integration_loop.run_until_complete(_set_later_columns(sessionmaker, add=True))
         x_card, y_card = integration_loop.run_until_complete(seed())
         original = integration_loop.run_until_complete(saved_picks())
         pool_before = integration_loop.run_until_complete(pool())
     finally:
+        integration_loop.run_until_complete(_set_later_columns(sessionmaker, add=False))
         upgraded = _run_alembic("upgrade", "head")
     assert upgraded.returncode == 0, upgraded.stderr
 
@@ -7824,14 +7831,25 @@ async def _bye_player_picks_and_pool(
         )
 
 
-async def _set_deck_cover_columns(sessionmaker: Any, *, add: bool) -> None:
+# Columns today's models read and write that later revisions add: the deck covers (#467) and a
+# match's agreed date (#527).
+_LATER_COLUMNS = (
+    ("profile_decks", "cover_card_printing_id", "uuid"),
+    ("season_decks", "cover_card_printing_id", "uuid"),
+    ("season_matches", "agreed_match_date", "date"),
+)
+
+
+async def _set_later_columns(sessionmaker: Any, *, add: bool) -> None:
+    """Adds the later revisions' columns while a test seeds at an older revision with today's
+    models, and drops them again before the upgrade adds them."""
     async with sessionmaker() as session:
-        for table in ("profile_decks", "season_decks"):
+        for table, column, column_type in _LATER_COLUMNS:
             await session.execute(
                 text(
-                    f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS cover_card_printing_id uuid"
+                    f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {column_type}"
                     if add
-                    else f"ALTER TABLE {table} DROP COLUMN IF EXISTS cover_card_printing_id"
+                    else f"ALTER TABLE {table} DROP COLUMN IF EXISTS {column}"
                 )
             )
         await session.commit()
@@ -7859,6 +7877,10 @@ def test_bye_picks_migration_waits_for_a_weekly_add_save_that_read_the_picks_in_
     monkeypatch.setattr(
         vault_services, "_load_weekly_submission_quantities", pause_after_the_first_read
     )
+
+    # Today's save joins each result's current entry through submission columns the result flow
+    # revision adds, after this one (#527); the player has no result, so there is none to join.
+    monkeypatch.setattr(vault_services, "_current_entry", false)
 
     async def migration_waits_for_the_picks() -> bool:
         async with sessionmaker() as observer:
@@ -7901,13 +7923,13 @@ def test_bye_picks_migration_waits_for_a_weekly_add_save_that_read_the_picks_in_
     downgraded = _run_alembic("downgrade", _CATCH_UP_REVISION)
     assert downgraded.returncode == 0, downgraded.stderr
     try:
-        # Today's deck code reads the deck cover columns, which come after the bye picks
-        # migration (#467): they stand in for the race, and go before the upgrade adds them.
-        integration_loop.run_until_complete(_set_deck_cover_columns(sessionmaker, add=True))
+        # Today's code reads columns that come after the bye picks migration (#467, #527):
+        # they stand in for the race, and go before the upgrade adds them.
+        integration_loop.run_until_complete(_set_later_columns(sessionmaker, add=True))
         world = integration_loop.run_until_complete(_seed_round_one_bye_picks(sessionmaker))
         integration_loop.run_until_complete(race(world))
     finally:
-        integration_loop.run_until_complete(_set_deck_cover_columns(sessionmaker, add=False))
+        integration_loop.run_until_complete(_set_later_columns(sessionmaker, add=False))
         upgraded = _run_alembic("upgrade", "head")
     assert upgraded.returncode == 0, upgraded.stderr
 
@@ -7954,8 +7976,10 @@ def test_bye_picks_migration_refuses_a_downgrade_that_would_leave_a_week_below_z
     downgraded = _run_alembic("downgrade", _CATCH_UP_REVISION)
     assert downgraded.returncode == 0, downgraded.stderr
     try:
+        integration_loop.run_until_complete(_set_later_columns(sessionmaker, add=True))
         world = integration_loop.run_until_complete(_seed_round_one_bye_picks(sessionmaker))
     finally:
+        integration_loop.run_until_complete(_set_later_columns(sessionmaker, add=False))
         upgraded = _run_alembic("upgrade", "head")
     assert upgraded.returncode == 0, upgraded.stderr
     try:
@@ -8075,3 +8099,115 @@ def test_notification_types_migration_relabels_system_notifications_by_title(
         rerun = _run_alembic("upgrade", "head")
     assert rerun.returncode == 0, rerun.stderr
     assert integration_loop.run_until_complete(types()) == relabeled
+
+
+_DECK_COVERS_REVISION = "20261207_0042"
+_AGREED_DATE_REVISION = "20261207_0043"
+
+
+async def _set_agreed(
+    sessionmaker: Any, match_id: UUID, *, on: date | None, at: datetime | None
+) -> None:
+    async with sessionmaker.begin() as session:
+        await session.execute(
+            text(
+                "UPDATE season_matches SET agreed_match_date = :on, agreed_match_time_at = :at "
+                "WHERE id = :id"
+            ),
+            {"id": match_id, "on": on, "at": at},
+        )
+
+
+async def _agreed_dates(sessionmaker: Any, match_ids: Collection[UUID]) -> dict[UUID, date | None]:
+    async with sessionmaker() as session:
+        rows = await session.execute(
+            text("SELECT id, agreed_match_date FROM season_matches WHERE id = ANY(:ids)"),
+            {"ids": list(match_ids)},
+        )
+        return {match_id: agreed_on for match_id, agreed_on in rows}
+
+
+def test_agreed_date_migration_fills_dates_from_times_and_the_downgrade_drops_the_column(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # A time saved before the agreed date existed gets its New York date (D-155): 1:00 AM UTC on
+    # Jun 3 is Jun 2 in New York. A match with no time gets no date.
+    migration = _alembic_scripts().get_revision(_AGREED_DATE_REVISION)
+    assert migration is not None
+    assert migration.down_revision == _DECK_COVERS_REVISION
+    sessionmaker = db_session.get_sessionmaker()
+    world = integration_loop.run_until_complete(_seed_catch_up_season(sessionmaker))
+    timed, untimed = world.match_ids[2], world.match_ids[3]
+    integration_loop.run_until_complete(
+        _set_agreed(sessionmaker, timed, on=None, at=datetime(2099, 6, 3, 1, 0, tzinfo=UTC))
+    )
+
+    downgraded = _run_alembic("downgrade", _DECK_COVERS_REVISION)
+    try:
+        assert downgraded.returncode == 0, downgraded.stderr
+    finally:
+        upgraded = _run_alembic("upgrade", "head")
+    assert upgraded.returncode == 0, upgraded.stderr
+    assert integration_loop.run_until_complete(
+        _agreed_dates(sessionmaker, (timed, untimed))
+    ) == {timed: date(2099, 6, 2), untimed: None}
+
+    # Every date has its time, so the downgrade loses nothing and drops the column.
+    downgraded = _run_alembic("downgrade", _DECK_COVERS_REVISION)
+    try:
+        assert downgraded.returncode == 0, downgraded.stderr
+    finally:
+        upgraded = _run_alembic("upgrade", "head")
+    assert upgraded.returncode == 0, upgraded.stderr
+
+
+def test_agreed_date_downgrade_waits_for_and_refuses_an_uncommitted_date_only_agreement(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # The downgrade locks the table before it checks (AID-431): a date saved without a time while
+    # it runs is seen once committed, and the downgrade refuses instead of losing it (D-146).
+    sessionmaker = db_session.get_sessionmaker()
+    world = integration_loop.run_until_complete(_seed_catch_up_season(sessionmaker))
+    match_id = world.match_ids[2]
+
+    async def downgrade_while_the_date_is_uncommitted() -> tuple[int, str]:
+        async with sessionmaker() as writer:
+            await writer.execute(
+                text("UPDATE season_matches SET agreed_match_date = :on WHERE id = :id"),
+                {"id": match_id, "on": date(2099, 6, 2)},
+            )
+            migration = subprocess.Popen(
+                [sys.executable, "-m", "alembic", "downgrade", _DECK_COVERS_REVISION],
+                cwd=BACKEND_ROOT,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                await _wait_for_a_blocked_connection(sessionmaker)
+                await writer.commit()
+                _, stderr = migration.communicate(timeout=120)
+            finally:
+                if migration.poll() is None:
+                    migration.kill()
+                    migration.communicate()
+        return migration.returncode, stderr
+
+    try:
+        returncode, stderr = integration_loop.run_until_complete(
+            downgrade_while_the_date_is_uncommitted()
+        )
+
+        assert returncode != 0
+        assert "Refusing to drop season_matches.agreed_match_date" in stderr
+        assert integration_loop.run_until_complete(_current_revision(postgres_engine)) == (
+            _AGREED_DATE_REVISION
+        )
+        assert integration_loop.run_until_complete(_agreed_dates(sessionmaker, (match_id,))) == {
+            match_id: date(2099, 6, 2)
+        }
+    finally:
+        # A date-only agreement left behind would refuse every later downgrade in this module.
+        integration_loop.run_until_complete(_set_agreed(sessionmaker, match_id, on=None, at=None))

@@ -693,6 +693,7 @@ def _sync_season_match_from_playoff_match(
         season_match.player_two_user_id,
     }:
         season_match.agreed_match_time_at = None
+        season_match.agreed_match_date = None
         season_match.agreed_match_time_set_by_user_id = None
     season_match.player_one_participant_id = playoff_match.player_one_participant_id
     season_match.player_two_participant_id = playoff_match.player_two_participant_id
@@ -787,9 +788,10 @@ async def _require_extended_window_free(
         )
 
 
+# The agreed date, its optional time (D-155) and who set them, by round and pairing.
 _AgreedTimes = dict[
     tuple[int, frozenset[uuid.UUID | None]],
-    tuple[datetime | None, uuid.UUID | None],
+    tuple[date | None, datetime | None, uuid.UUID | None],
 ]
 
 
@@ -808,9 +810,13 @@ async def _load_draft_agreed_times(
         (
             round_by_match_id[match.id],
             frozenset((match.player_one_user_id, match.player_two_user_id)),
-        ): (match.agreed_match_time_at, match.agreed_match_time_set_by_user_id)
+        ): (
+            match.agreed_match_date,
+            match.agreed_match_time_at,
+            match.agreed_match_time_set_by_user_id,
+        )
         for match in await _load_schedule_matches(db, schedule_id=bracket.schedule_id)
-        if match.agreed_match_time_at is not None and match.id in round_by_match_id
+        if match.agreed_match_date is not None and match.id in round_by_match_id
     }
 
 
@@ -1023,6 +1029,7 @@ async def generate_playoff_bracket(
                 )
                 if carried is not None:
                     (
+                        season_match.agreed_match_date,
                         season_match.agreed_match_time_at,
                         season_match.agreed_match_time_set_by_user_id,
                     ) = carried

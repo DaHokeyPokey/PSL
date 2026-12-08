@@ -1063,6 +1063,7 @@ async def set_agreed_match_time(
             match_id=match_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            agreed_match_date=payload.agreed_match_date,
             agreed_match_time_at=payload.agreed_match_time_at,
             request_id=request_context.request_id,
         )

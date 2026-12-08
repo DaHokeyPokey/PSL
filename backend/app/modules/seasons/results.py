@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from typing import Any, Protocol, cast
@@ -559,13 +560,17 @@ async def _notify_match_recipients(
     entry: SeasonResultSubmission | None = None,
     deadline: datetime | None = None,
     notify_managers: bool = True,
-    final_result_at: datetime | None = None,
+    opens_weekly_adds_at: datetime | None = None,
+    actor_body: str | None = None,
 ) -> None:
     """body: a MatchNotice.describe template; {outcome} reads the result's winner and score, or
     the entry's when only an entry is given; {actor} names the acting player; {deadline} is the
     deadline in each reader's time zone.
     notify_managers: False tells only the players, which leaves the other player for an entry.
-    final_result_at: when the match got a final result, which opens Weekly Adds (#451)."""
+    opens_weekly_adds_at: when the match got its first entered result, which opens Weekly Adds
+    (#451, #527).
+    actor_body: the template for the acting player, told which Weekly Adds they opened; body by
+    default."""
     if match.player_one_user_id is None or match.player_two_user_id is None:
         raise ResultValidationError(("match_players_required",))
     if season.in_catch_up and schedule.kind is not SeasonScheduleKind.PLAYOFF:
@@ -595,19 +600,20 @@ async def _notify_match_recipients(
     recipient_user_ids.discard(cast(uuid.UUID, actor_user_id))
     opened_weeks = (
         await weekly_adds_opened_by_result(
-            db, season=season, match=match, timestamp=final_result_at
+            db, season=season, match=match, timestamp=opens_weekly_adds_at
         )
-        if final_result_at is not None and schedule.kind is SeasonScheduleKind.REGULAR_SEASON
+        if opens_weekly_adds_at is not None
+        and schedule.kind is SeasonScheduleKind.REGULAR_SEASON
         else {}
     )
     if actor_user_id in opened_weeks:
-        # A player whose own action finalizes the result still hears which Weekly Adds it
+        # A player whose own action enters the first result still hears which Weekly Adds it
         # opened for them (AID-334).
         recipient_user_ids.add(actor_user_id)
     for user_id in sorted(recipient_user_ids, key=str):
         reader = notice.users.get(user_id)
         text = notice.describe(
-            body,
+            actor_body if actor_body is not None and user_id == actor_user_id else body,
             recipient_user_id=user_id,
             outcome=outcome,
             actor=actor,
@@ -696,6 +702,17 @@ def _apply_confirmed_score(
         SeasonMatchStatus.FORFEIT
         if status is SeasonMatchResultStatus.FORFEIT
         else SeasonMatchStatus.COMPLETED
+    )
+
+
+def _first_entered(
+    status_before: SeasonMatchResultStatus, submissions: Sequence[SeasonResultSubmission]
+) -> bool:
+    """Whether a manager's result is the match's first entered one, which opens Weekly Adds
+    (#527): the match had no final result and no entry in its current attempt before it."""
+    final = (SeasonMatchResultStatus.CONFIRMED, SeasonMatchResultStatus.FORFEIT)
+    return status_before not in final and not any(
+        submission.kind is SeasonResultSubmissionKind.ENTRY for submission in submissions
     )
 
 
@@ -966,6 +983,8 @@ async def _notify_other_player(
     title: str,
     body: str,
     deadline: datetime | None,
+    opens_weekly_adds_at: datetime | None = None,
+    actor_body: str | None = None,
 ) -> None:
     await _notify_match_recipients(
         db,
@@ -980,6 +999,8 @@ async def _notify_other_player(
         entry=entry,
         deadline=deadline,
         notify_managers=False,
+        opens_weekly_adds_at=opens_weekly_adds_at,
+        actor_body=actor_body,
     )
 
 
@@ -1085,6 +1106,9 @@ async def submit_match_result(
             title="Match result entered",
             body="{actor} entered the result of {match}: {outcome}. Confirm or dispute it by {deadline}.",
             deadline=auto_confirm_at,
+            # The first entered result opens the Weekly Adds, for both players (#527).
+            opens_weekly_adds_at=timestamp,
+            actor_body="You entered the result of {match}: {outcome}.",
         )
         context = await _result_context(
             db,
@@ -1283,7 +1307,6 @@ async def _confirm_entry(
         body=body,
         metadata={"match_id": str(match.id), "result_status": "confirmed"},
         result=result,
-        final_result_at=timestamp,
     )
     await _write_result_audit(
         db,
@@ -1673,6 +1696,7 @@ async def resolve_match_result(
         if result is None:
             result = _create_pending_result(season=season, schedule=schedule, match=match)
             db.add(result)
+        status_before = result.status
         if submission_id is not None:
             submission = await _load_submission_by_id(
                 db,
@@ -1720,7 +1744,9 @@ async def resolve_match_result(
             body="The result of {match} was resolved: {outcome}.",
             metadata={"match_id": str(match.id), "result_status": result.status.value},
             result=result,
-            final_result_at=timestamp,
+            opens_weekly_adds_at=(
+                timestamp if _first_entered(status_before, submissions) else None
+            ),
         )
         await write_audit_event(
             db,
@@ -1998,6 +2024,7 @@ async def _resolve_without_submission(
                 attempt_number=1,
             )
             db.add(result)
+        status_before = result.status
         _validate_score(match=match, score=score)
         _apply_confirmed_score(
             result=result,
@@ -2025,7 +2052,9 @@ async def _resolve_without_submission(
             body="The result of {match} was updated: {outcome}.",
             metadata={"match_id": str(match.id), "result_status": result.status.value},
             result=result,
-            final_result_at=timestamp,
+            opens_weekly_adds_at=(
+                timestamp if _first_entered(status_before, submissions) else None
+            ),
         )
         await write_audit_event(
             db,

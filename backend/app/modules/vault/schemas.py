@@ -15,6 +15,7 @@ from app.modules.vault.services import (
     CardPoolBreakdownRow,
     CardPoolEntryResult,
     CardPoolPage,
+    WeeklyAddCloses,
     WeeklyIntakeAllowance,
     WeeklyIntakeResult,
     WeeklySubmission,
@@ -192,9 +193,17 @@ class WeeklyIntakeResponse(BaseModel):
 class WeeklyIntakeOpenWeekResponse(BaseModel):
     # The stored week: 1 is Pre-Week 1, N + 1 is Week N (#451).
     week_number: int
-    # None while only catch-up keeps the week open: it closes when catch-up is finished.
+    # When the week locks, if known (#527): None until the player's next match has an agreed
+    # date or time, and while only catch-up keeps it open.
     closes_at: datetime | None
+    closes_with: WeeklyAddCloses
     eligible: bool
+    submitted_cards: int
+
+
+class WeeklyIntakeLockedWeekResponse(BaseModel):
+    # A week that opened and has locked: the Weekly Add shows it read-only (#527).
+    week_number: int
     submitted_cards: int
 
 
@@ -209,6 +218,7 @@ class WeeklyIntakeAllowanceResponse(BaseModel):
     eligible: bool
     bye_cards: int
     open_weeks: list[WeeklyIntakeOpenWeekResponse]
+    locked_weeks: list[WeeklyIntakeLockedWeekResponse]
 
     @classmethod
     def from_result(cls, result: WeeklyIntakeAllowance) -> Self:
@@ -226,10 +236,17 @@ class WeeklyIntakeAllowanceResponse(BaseModel):
                 WeeklyIntakeOpenWeekResponse(
                     week_number=week.week_number,
                     closes_at=week.closes_at,
+                    closes_with=week.closes_with,
                     eligible=week.eligible,
                     submitted_cards=week.submitted_cards,
                 )
                 for week in result.open_weeks
+            ],
+            locked_weeks=[
+                WeeklyIntakeLockedWeekResponse(
+                    week_number=week.week_number, submitted_cards=week.submitted_cards
+                )
+                for week in result.locked_weeks
             ],
         )
 

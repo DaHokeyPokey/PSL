@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   addDays,
+  agreedMatchStart,
+  formatAgreedMatchTime,
   formatDate,
   formatDateRange,
   formatLocalDate,
@@ -77,6 +79,32 @@ describe("formatMatchTime and formatLogTime", () => {
   it("returns text it cannot read as a time unchanged", () => {
     expect(formatMatchTime("not a time")).toBe("not a time");
     expect(formatLogTime("not a time")).toBe("not a time");
+  });
+});
+
+// A match agreed for a date without a time reads as the date alone, and starts at 12:00 AM New York (D-155).
+describe("agreed match times", () => {
+  it("shows an agreed time as a match time, and a date without a time as the date alone", () => {
+    expect(plain(formatAgreedMatchTime({ agreedMatchDate: "2026-06-06", agreedMatchTimeAt: SUMMER }) ?? "")).toBe(
+      "Sat, Jun 6, 3:00 PM EDT"
+    );
+    expect(formatAgreedMatchTime({ agreedMatchDate: "2026-12-09", agreedMatchTimeAt: null })).toBe("Wed, Dec 9");
+    expect(formatAgreedMatchTime({ agreedMatchDate: null, agreedMatchTimeAt: null })).toBeNull();
+  });
+
+  it.each(["America/New_York", "America/Los_Angeles", "Asia/Tokyo"])("keeps a date agreed without a time on its day in %s", (zone) => {
+    switchTimeZone(zone);
+    expect(formatAgreedMatchTime({ agreedMatchDate: "2026-12-09", agreedMatchTimeAt: null })).toBe("Wed, Dec 9");
+  });
+
+  it("starts at the agreed time, or at 12:00 AM New York on a date agreed without one", () => {
+    expect(agreedMatchStart({ agreedMatchDate: "2026-06-06", agreedMatchTimeAt: SUMMER })?.toISOString()).toBe(
+      "2026-06-06T19:00:00.000Z"
+    );
+    expect(agreedMatchStart({ agreedMatchDate: "2026-12-09", agreedMatchTimeAt: null })?.toISOString()).toBe(
+      "2026-12-09T05:00:00.000Z"
+    );
+    expect(agreedMatchStart({ agreedMatchDate: null, agreedMatchTimeAt: null })).toBeNull();
   });
 });
 

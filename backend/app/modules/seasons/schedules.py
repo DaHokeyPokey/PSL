@@ -39,6 +39,7 @@ from app.modules.seasons.shared import (
     _load_pending_invites,
     _notify_user,
     _participant_counts_as_member,
+    format_match_date,
     format_match_time,
 )
 from app.modules.users.models import User, UserStatus
@@ -1532,8 +1533,9 @@ async def edit_published_match(
             match.player_one_user_id,
             match.player_two_user_id,
         }:
-            # An agreed time was set for the old pairing and week.
+            # An agreed date and time were set for the old pairing and week.
             match.agreed_match_time_at = None
+            match.agreed_match_date = None
             match.agreed_match_time_set_by_user_id = None
         if moves_week:
             # The destination week may already have its one main-table match.
@@ -1633,20 +1635,24 @@ async def _notify_agreed_time_recipients(
         schedule_kind=schedule.kind,
         user_ids=recipient_user_ids,
     )
-    agreed_at = match.agreed_match_time_at
+    agreed_at, agreed_on = match.agreed_match_time_at, match.agreed_match_date
     agreed_time = agreed_at.isoformat() if agreed_at is not None else None
     for recipient_user_id in sorted(recipient_user_ids, key=str):
-        body = (
-            notice.describe(
-                "{Match} is now set for {time}.",
-                recipient_user_id=recipient_user_id,
-                time=format_match_time(agreed_at, notice.users[recipient_user_id].timezone),
-            )
-            if agreed_at is not None
-            else notice.describe(
+        if agreed_on is None:
+            body = notice.describe(
                 "{Match} no longer has an agreed time.", recipient_user_id=recipient_user_id
             )
-        )
+        else:
+            # A date agreed without a time names the date alone (D-155).
+            body = notice.describe(
+                "{Match} is now set for {time}.",
+                recipient_user_id=recipient_user_id,
+                time=(
+                    format_match_date(agreed_on)
+                    if agreed_at is None
+                    else format_match_time(agreed_at, notice.users[recipient_user_id].timezone)
+                ),
+            )
         await _notify_user(
             db,
             user_id=recipient_user_id,
@@ -1661,6 +1667,7 @@ async def _notify_agreed_time_recipients(
                 "match_id": str(match.id),
                 "schedule_id": str(match.schedule_id),
                 "agreed_match_time_at": agreed_time,
+                "agreed_match_date": agreed_on.isoformat() if agreed_on is not None else None,
             },
         )
 
@@ -1749,8 +1756,11 @@ async def set_agreed_match_time(
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...],
     agreed_match_time_at: datetime | None,
+    agreed_match_date: date | None = None,
     request_id: str | None = None,
 ) -> ScheduleMatchResult:
+    """Saves the agreed New York date with an optional time on it (D-155). A time alone sets
+    its date; no date and no time clears both."""
     try:
         actor_is_admin = _is_admin(actor_global_roles)
         season = await _load_season(db, season_id=season_id)
@@ -1785,7 +1795,17 @@ async def set_agreed_match_time(
         ):
             raise ScheduleForbiddenError()
 
+        if agreed_match_time_at is not None:
+            time_date = _business_today(agreed_match_time_at)
+            if agreed_match_date not in (None, time_date):
+                raise ScheduleValidationError(
+                    ("agreed_match_date_mismatch",),
+                    code="agreed_match_date_mismatch",
+                    message="The agreed time must be on the agreed date, in New York time.",
+                )
+            agreed_match_date = time_date
         match.agreed_match_time_at = agreed_match_time_at
+        match.agreed_match_date = agreed_match_date
         match.agreed_match_time_set_by_user_id = actor_user_id
         await db.flush()
         await _notify_agreed_time_recipients(
@@ -1809,6 +1829,9 @@ async def set_agreed_match_time(
                 "schedule_id": str(schedule.id),
                 "agreed_match_time_at": (
                     agreed_match_time_at.isoformat() if agreed_match_time_at is not None else None
+                ),
+                "agreed_match_date": (
+                    agreed_match_date.isoformat() if agreed_match_date is not None else None
                 ),
             },
         )

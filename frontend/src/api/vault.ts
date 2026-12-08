@@ -130,14 +130,35 @@ export interface WeeklySubmissionAllowance {
   byeCards: number;
   // Every week the player can save a Weekly Add to now, oldest first (#451).
   openWeeks: WeeklyAddOpenWeek[];
+  // The weeks that opened and have locked since, which the Weekly Add shows read-only (#527).
+  lockedWeeks: WeeklyAddLockedWeek[];
 }
+
+// What locks an open week (#527): Pre-Week 1's round end, catch-up being finished, the next match's
+// agreed time or date, the next match starting, or, with no regular-season match left, the first playoff match.
+const WEEKLY_ADD_CLOSES = [
+  "round_end",
+  "catch_up",
+  "agreed_time",
+  "agreed_date",
+  "next_match",
+  "first_playoff_match"
+] as const;
+export type WeeklyAddCloses = (typeof WEEKLY_ADD_CLOSES)[number];
 
 export interface WeeklyAddOpenWeek {
   // The stored week: 1 is Pre-Week 1, N + 1 is Week N.
   weekNumber: number;
-  // When the week closes; null while only catch-up keeps it open.
+  // When the week locks, if known: null until the next match has an agreed date or time, and while only
+  // catch-up keeps it open.
   closesAt: string | null;
+  closesWith: WeeklyAddCloses;
   eligible: boolean;
+  submittedCards: number;
+}
+
+export interface WeeklyAddLockedWeek {
+  weekNumber: number;
   submittedCards: number;
 }
 
@@ -431,16 +452,30 @@ function normalizeWeeklySubmissionAllowance(value: unknown): WeeklySubmissionAll
     seasonRemainingCards: readNumber(allowance, "season_remaining_cards", "Invalid weekly submission response."),
     eligible: readBoolean(allowance, "eligible"),
     byeCards: readNumber(allowance, "bye_cards", "Invalid weekly submission response."),
-    openWeeks: readArray(allowance, "open_weeks").map(normalizeWeeklyAddOpenWeek)
+    openWeeks: readArray(allowance, "open_weeks").map(normalizeWeeklyAddOpenWeek),
+    lockedWeeks: readArray(allowance, "locked_weeks").map(normalizeWeeklyAddLockedWeek)
   };
 }
 
 function normalizeWeeklyAddOpenWeek(value: unknown): WeeklyAddOpenWeek {
   const week = requireRecord(value, "Invalid weekly submission response.");
+  const closesWith = readString(week, "closes_with", "Invalid weekly submission response.");
+  if (!(WEEKLY_ADD_CLOSES as readonly string[]).includes(closesWith)) {
+    throw new Error("Invalid weekly submission response.");
+  }
   return {
     weekNumber: readNumber(week, "week_number", "Invalid weekly submission response."),
     closesAt: readNullableString(week, "closes_at"),
+    closesWith: closesWith as WeeklyAddCloses,
     eligible: readBoolean(week, "eligible"),
+    submittedCards: readNumber(week, "submitted_cards", "Invalid weekly submission response.")
+  };
+}
+
+function normalizeWeeklyAddLockedWeek(value: unknown): WeeklyAddLockedWeek {
+  const week = requireRecord(value, "Invalid weekly submission response.");
+  return {
+    weekNumber: readNumber(week, "week_number", "Invalid weekly submission response."),
     submittedCards: readNumber(week, "submitted_cards", "Invalid weekly submission response.")
   };
 }

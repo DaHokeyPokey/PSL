@@ -3040,6 +3040,18 @@
       },
       "PlayoffMatchResponse": {
         "properties": {
+          "agreed_match_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agreed Match Date"
+          },
           "agreed_match_time_at": {
             "anyOf": [
               {
@@ -3217,6 +3229,7 @@
           "winner_place",
           "loser_place",
           "agreed_match_time_at",
+          "agreed_match_date",
           "agreed_match_time_set_by_user_id"
         ],
         "title": "PlayoffMatchResponse",
@@ -5821,6 +5834,18 @@
       },
       "ScheduleAgreedMatchTimeRequest": {
         "properties": {
+          "agreed_match_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agreed Match Date"
+          },
           "agreed_match_time_at": {
             "anyOf": [
               {
@@ -5958,6 +5983,18 @@
       },
       "ScheduleMatchResponse": {
         "properties": {
+          "agreed_match_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agreed Match Date"
+          },
           "agreed_match_time_at": {
             "anyOf": [
               {
@@ -6071,6 +6108,7 @@
           "player_two",
           "bye_player",
           "agreed_match_time_at",
+          "agreed_match_date",
           "agreed_match_time_set_by_user_id",
           "result_summary"
         ],
@@ -8960,6 +8998,13 @@
             "title": "Eligible",
             "type": "boolean"
           },
+          "locked_weeks": {
+            "items": {
+              "$ref": "#/components/schemas/WeeklyIntakeLockedWeekResponse"
+            },
+            "title": "Locked Weeks",
+            "type": "array"
+          },
           "open_weeks": {
             "items": {
               "$ref": "#/components/schemas/WeeklyIntakeOpenWeekResponse"
@@ -9002,7 +9047,8 @@
           "season_remaining_cards",
           "eligible",
           "bye_cards",
-          "open_weeks"
+          "open_weeks",
+          "locked_weeks"
         ],
         "title": "WeeklyIntakeAllowanceResponse",
         "type": "object"
@@ -9023,6 +9069,24 @@
         "title": "WeeklyIntakeEnvelope",
         "type": "object"
       },
+      "WeeklyIntakeLockedWeekResponse": {
+        "properties": {
+          "submitted_cards": {
+            "title": "Submitted Cards",
+            "type": "integer"
+          },
+          "week_number": {
+            "title": "Week Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "week_number",
+          "submitted_cards"
+        ],
+        "title": "WeeklyIntakeLockedWeekResponse",
+        "type": "object"
+      },
       "WeeklyIntakeOpenWeekResponse": {
         "properties": {
           "closes_at": {
@@ -9036,6 +9100,18 @@
               }
             ],
             "title": "Closes At"
+          },
+          "closes_with": {
+            "enum": [
+              "round_end",
+              "catch_up",
+              "agreed_time",
+              "agreed_date",
+              "next_match",
+              "first_playoff_match"
+            ],
+            "title": "Closes With",
+            "type": "string"
           },
           "eligible": {
             "title": "Eligible",
@@ -9053,6 +9129,7 @@
         "required": [
           "week_number",
           "closes_at",
+          "closes_with",
           "eligible",
           "submitted_cards"
         ],

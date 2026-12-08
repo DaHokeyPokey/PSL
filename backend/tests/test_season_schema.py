@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import CheckConstraint
+from sqlalchemy import CheckConstraint, Date
 
 from app.db.base import Base
 from app.modules.seasons.models import (
@@ -405,6 +405,9 @@ def test_schedule_tables_capture_draft_published_rounds_matches_and_byes() -> No
     assert matches.c.bye_user_id.nullable is True
     assert matches.c.result_activity_started_at.nullable is True
     assert matches.c.agreed_match_time_at.nullable is True
+    # The agreed New York date; the time is optional (D-155).
+    assert isinstance(matches.c.agreed_match_date.type, Date)
+    assert matches.c.agreed_match_date.nullable is True
     assert "season_matches_pair_or_bye_ck" in _constraint_names("season_matches")
 
     match_index_names = {index.name for index in matches.indexes}

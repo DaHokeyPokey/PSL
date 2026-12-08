@@ -342,6 +342,33 @@ def _one_wins(world: SimpleNamespace) -> MatchResultScore:
     )
 
 
+def _rounds_row(
+    round_number: int,
+    match_id: uuid.UUID,
+    *,
+    bye_user_id: uuid.UUID | None = None,
+    players: tuple[uuid.UUID | None, uuid.UUID | None] = (None, None),
+    result: SeasonMatchResultStatus | None = None,
+    entry_id: uuid.UUID | None = None,
+    agreed_on: date | None = None,
+) -> tuple[object, ...]:
+    """A row of the players' rounds read that names the Weekly Adds a result opens (#527): a
+    regular-season match or bye, its result and entry, and its agreed date."""
+    return (
+        SeasonScheduleKind.REGULAR_SEASON,
+        round_number,
+        match_id,
+        bye_user_id is not None,
+        bye_user_id,
+        *players,
+        SeasonMatchStatus.SCHEDULED,
+        result,
+        entry_id,
+        agreed_on,
+        None,
+    )
+
+
 def _entering(world: SimpleNamespace, *lookups: Any) -> FakeResultsSession:
     """The queries entering takes, with no result or entry yet, then the given lookups."""
     return FakeResultsSession(
@@ -376,11 +403,23 @@ def _answering(
 
 def test_entering_a_result_keeps_the_match_open_and_tells_the_other_player() -> None:
     world = _two_players()
+    # The players' rounds: this round 1 match, entered, and a round 2 bye for Player One.
+    rounds = [
+        _rounds_row(
+            1,
+            world.match.id,
+            players=(world.one.id, world.two.id),
+            result=SeasonMatchResultStatus.PENDING,
+            entry_id=uuid.uuid4(),
+        ),
+        _rounds_row(2, uuid.uuid4(), bye_user_id=world.one.id),
+    ]
     db = _entering(
         world,
         [date(2099, 6, 1)],
         [_round(world.match, SeasonScheduleKind.REGULAR_SEASON)],
         [world.one, world.two],
+        rounds,
         [],
     )
 
@@ -420,17 +459,23 @@ def test_entering_a_result_keeps_the_match_open_and_tells_the_other_player() -> 
     assert world.match.result_activity_started_at == ENTERED_AT
     # Unanswered, it confirms when the week ends: midnight New York time a week after it began.
     assert context.auto_confirm_at == datetime(2099, 6, 8, 4, 0, tzinfo=UTC)
-    [notice] = [item for item in db.added if isinstance(item, Notification)]
-    assert (notice.user_id, notice.type, notice.title, notice.actor_user_id) == (
-        world.two.id,
-        NotificationType.MATCH_RESULT_ENTERED,
-        "Match result entered",
-        world.one.id,
-    )
-    assert notice.body == (
-        "Player One entered the result of your Week 1 match vs Player One: Player One won 2-1."
-        " Confirm or dispute it by Mon, Jun 8, 12:00 AM EDT."
-    )
+    notices = [item for item in db.added if isinstance(item, Notification)]
+    assert {
+        (notice.type, notice.title, notice.actor_user_id) for notice in notices
+    } == {(NotificationType.MATCH_RESULT_ENTERED, "Match result entered", world.one.id)}
+    # The first entered result opens the Weekly Adds, so both players hear it now (#527); the
+    # bye week comes along with Player One's Week 1 (#451).
+    assert {notice.user_id: notice.body for notice in notices} == {
+        world.two.id: (
+            "Player One entered the result of your Week 1 match vs Player One: Player One won"
+            " 2-1. Confirm or dispute it by Mon, Jun 8, 12:00 AM EDT."
+            " Your Week 1 Weekly Add is open."
+        ),
+        world.one.id: (
+            "You entered the result of your Week 1 match vs Player Two: Player One won 2-1."
+            " Your Week 1 and Week 2 Weekly Adds are open."
+        ),
+    }
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [(audit.action, audit.request_id) for audit in audit_logs] == [
         ("match.result_submit", "request-123")
@@ -459,10 +504,12 @@ def test_an_entry_snapshots_the_chosen_season_deck(in_catch_up: bool) -> None:
         )
         return [(entry.id, deck.name, snapshot, card, card_set)]
 
+    # Outside catch-up the notice also reads the players' rounds for the Weekly Adds the entry
+    # opens (#527): none here.
     notice_lookups: list[Any] = (
         []
         if in_catch_up
-        else [[_round(world.match, SeasonScheduleKind.REGULAR_SEASON)], [world.one, world.two]]
+        else [[_round(world.match, SeasonScheduleKind.REGULAR_SEASON)], [world.one, world.two], []]
     )
     db = _entering(
         world, [deck], [(card, card_set)], [date(2099, 6, 1)], *notice_lookups, snapshot_rows
@@ -1036,20 +1083,7 @@ def test_confirming_the_entry_confirms_the_result_and_notifies(
         if world.silent
         else [[_round(world.match, kind)], [world.one, world.two], participants, [admin]]
     )
-    # A regular-season result looks up the players' rounds for the Weekly Add line: a round 1
-    # match, and a round 2 bye for Player One.
-    scheduled = SeasonMatchStatus.SCHEDULED
-    weekly_add_lookups: list[Any] = (
-        [
-            [
-                (1, world.match.id, None, world.one.id, world.two.id, scheduled),
-                (2, uuid.uuid4(), world.one.id, None, None, scheduled),
-            ]
-        ]
-        if regular and not world.silent
-        else []
-    )
-    db = _answering(world, result, *notify_lookups, *weekly_add_lookups, [])
+    db = _answering(world, result, *notify_lookups, [])
     entry = db.execute_results[5][0]
     entry.season_deck_id = deck_id
     entry.season_deck_name = "Week One Tempo"
@@ -1099,19 +1133,12 @@ def test_confirming_the_entry_confirms_the_result_and_notifies(
     for_managers = (
         f"The result of the {week} match player-one vs Player Two is confirmed: player-one won 2-1."
     )
-    # The result opens Player One's Week 1, and their round 2 bye week with it (#451). The
-    # confirming player hears about their own Week 1 too (AID-334); a playoff result opens no
-    # Weekly Add, so they get no notice of their own confirmation.
+    # The entry opened the Weekly Adds and said so (#527), so the confirmation names none, and
+    # the confirming player gets no notice of their own confirmation.
+    del for_two, regular
     expected_bodies = (
         {}
         if world.silent
-        else {
-            world.one.id: f"{for_one} Your Week 1 and Week 2 Weekly Adds are open.",
-            world.two.id: f"{for_two} Your Week 1 Weekly Add is open.",
-            world.commissioner.id: for_managers,
-            admin.id: for_managers,
-        }
-        if regular
         else {world.one.id: for_one, world.commissioner.id: for_managers, admin.id: for_managers}
     )
     assert {
@@ -1427,12 +1454,15 @@ def test_commissioner_resolution_notifies_unless_a_regular_catch_up_match(
     manager_lookups: list[list[object]] = (
         [] if silent else [[one_participant, two_participant, commissioner_participant], []]
     )
-    regular = kind is SeasonScheduleKind.REGULAR_SEASON
-    # The players' rounds for the Weekly Add line: a round 1 match and no byes.
-    weekly_add_lookups: list[list[object]] = (
-        [[(1, match.id, None, one.id, two.id, SeasonMatchStatus.SCHEDULED)]]
-        if regular and not silent
-        else []
+    # Player One's entry, which Player Two disputed.
+    entry = _submission(
+        season=season,
+        schedule=schedule,
+        match=match,
+        user_id=one.id,
+        winner_user_id=two.id,
+        player_one_game_wins=1,
+        player_two_game_wins=2,
     )
     db = FakeResultsSession(
         execute_results=[
@@ -1441,10 +1471,11 @@ def test_commissioner_resolution_notifies_unless_a_regular_catch_up_match(
             [schedule],
             [commissioner_participant],
             [disputed_result],
+            [entry],
+            # The submitted decks: none.
             [],
             *notice_lookups,
             *manager_lookups,
-            *weekly_add_lookups,
         ]
     )
 
@@ -1472,19 +1503,16 @@ def test_commissioner_resolution_notifies_unless_a_regular_catch_up_match(
         set() if silent else {NotificationType.MATCH_RESULT}
     )
     week = _week(kind)
-    weekly_add = " Your Week 1 Weekly Add is open." if regular else ""
-    # A resolved result opens both players' Week 1 Weekly Add (#451).
+    # The disputed entry opened the Weekly Adds already (#527), so the resolution names none.
     assert {notification.user_id: notification.body for notification in notifications} == (
         {}
         if silent
         else {
             one.id: (
                 f"The result of your {week} match vs Player Two was resolved: Player One won 2-1."
-                f"{weekly_add}"
             ),
             two.id: (
                 f"The result of your {week} match vs Player One was resolved: Player One won 2-1."
-                f"{weekly_add}"
             ),
         }
     )
@@ -1497,13 +1525,15 @@ def test_commissioner_resolution_notifies_unless_a_regular_catch_up_match(
     ("now", "one_line", "two_line"),
     [
         # Player one's Week 3 (stored week 4) and the round 5 bye week after the empty round 4
-        # stay open until round 6 ends on Jul 12; player two's Week 3 until round 4 ends on Jun 28.
+        # stay open until their round 6 match starts on Jul 10; player two's Week 3 until their
+        # round 4 match starts on Jun 29 (#527).
         (
             datetime(2099, 6, 16, 15, 0, tzinfo=UTC),
             " Your Week 3 and Week 5 Weekly Adds are open.",
             " Your Week 3 Weekly Add is open.",
         ),
-        # A forfeit recorded after Jun 28 has no open Weekly Add to name for player two.
+        # A forfeit recorded once player two's next match started has no open Weekly Add to
+        # name for them.
         (
             datetime(2099, 6, 29, 15, 0, tzinfo=UTC),
             " Your Week 3 and Week 5 Weekly Adds are open.",
@@ -1528,7 +1558,6 @@ def test_a_forfeit_names_the_weekly_adds_it_opens_while_they_are_open(
     match = _match(
         season=season, schedule=schedule, player_one=one_participant, player_two=two_participant
     )
-    scheduled = SeasonMatchStatus.SCHEDULED
     db = FakeResultsSession(
         execute_results=[
             [season],
@@ -1541,12 +1570,20 @@ def test_a_forfeit_names_the_weekly_adds_it_opens_while_they_are_open(
             [one, two],
             [one_participant, two_participant, commissioner_participant],
             [],
-            # The players' rounds: this round 3 match; player one has no round 4 match, a round 5
-            # bye and a round 6 match against someone else.
+            # The players' rounds: this round 3 match, forfeit; player one has no round 4 match,
+            # a round 5 bye and a round 6 match against someone else, agreed for Jul 10; player
+            # two's round 4 match is agreed for Jun 29.
             [
-                (3, match.id, None, one.id, two.id, scheduled),
-                (5, uuid.uuid4(), one.id, None, None, scheduled),
-                (6, uuid.uuid4(), None, one.id, uuid.uuid4(), scheduled),
+                _rounds_row(
+                    3, match.id, players=(one.id, two.id), result=SeasonMatchResultStatus.FORFEIT
+                ),
+                _rounds_row(5, uuid.uuid4(), bye_user_id=one.id),
+                _rounds_row(
+                    6, uuid.uuid4(), players=(one.id, uuid.uuid4()), agreed_on=date(2099, 7, 10)
+                ),
+                _rounds_row(
+                    4, uuid.uuid4(), players=(uuid.uuid4(), two.id), agreed_on=date(2099, 6, 29)
+                ),
             ],
             [],
         ]

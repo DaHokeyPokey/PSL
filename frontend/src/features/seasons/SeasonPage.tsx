@@ -22,9 +22,9 @@ import { todayDateString } from "../../app/sandboxClock";
 import { openViewerWindow, useAnnouncements, ViewerWindowFrame, WindowBlockedNote } from "../../app/viewerWindows";
 import {
   addDays,
+  formatAgreedMatchTime,
   formatDateRange,
   formatLocalDate,
-  formatMatchTime,
   formatShortDate
 } from "../../app/formatTime";
 import { playerName, slotPlayerName } from "../../app/playerName";
@@ -1438,11 +1438,8 @@ function displayMatchTime(match: ScheduleMatch): string {
   if (match.isBye) {
     return "—";
   }
-  if (match.agreedMatchTimeAt) {
-    return formatMatchTime(match.agreedMatchTimeAt);
-  }
-
-  return "TBD";
+  // A date agreed without a time reads as the date alone (D-155).
+  return formatAgreedMatchTime(match) ?? "TBD";
 }
 
 function formatDisplayWeekRange(value: string): string {

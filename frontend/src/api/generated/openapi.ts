@@ -3093,6 +3093,8 @@ export interface components {
         PlayoffGenerateRequest: Record<string, never>;
         /** PlayoffMatchResponse */
         PlayoffMatchResponse: {
+            /** Agreed Match Date */
+            agreed_match_date: string | null;
             /** Agreed Match Time At */
             agreed_match_time_at: string | null;
             /** Agreed Match Time Set By User Id */
@@ -4074,6 +4076,8 @@ export interface components {
         };
         /** ScheduleAgreedMatchTimeRequest */
         ScheduleAgreedMatchTimeRequest: {
+            /** Agreed Match Date */
+            agreed_match_date?: string | null;
             /** Agreed Match Time At */
             agreed_match_time_at?: string | null;
         };
@@ -4137,6 +4141,8 @@ export interface components {
         };
         /** ScheduleMatchResponse */
         ScheduleMatchResponse: {
+            /** Agreed Match Date */
+            agreed_match_date: string | null;
             /** Agreed Match Time At */
             agreed_match_time_at: string | null;
             /** Agreed Match Time Set By User Id */
@@ -5195,6 +5201,8 @@ export interface components {
             bye_cards: number;
             /** Eligible */
             eligible: boolean;
+            /** Locked Weeks */
+            locked_weeks: components["schemas"]["WeeklyIntakeLockedWeekResponse"][];
             /** Open Weeks */
             open_weeks: components["schemas"]["WeeklyIntakeOpenWeekResponse"][];
             /** Remaining Cards */
@@ -5215,10 +5223,22 @@ export interface components {
             entry: components["schemas"]["CardPoolEntryResponse"];
             intake: components["schemas"]["WeeklyIntakeResponse"];
         };
+        /** WeeklyIntakeLockedWeekResponse */
+        WeeklyIntakeLockedWeekResponse: {
+            /** Submitted Cards */
+            submitted_cards: number;
+            /** Week Number */
+            week_number: number;
+        };
         /** WeeklyIntakeOpenWeekResponse */
         WeeklyIntakeOpenWeekResponse: {
             /** Closes At */
             closes_at: string | null;
+            /**
+             * Closes With
+             * @enum {string}
+             */
+            closes_with: "round_end" | "catch_up" | "agreed_time" | "agreed_date" | "next_match" | "first_playoff_match";
             /** Eligible */
             eligible: boolean;
             /** Submitted Cards */

@@ -538,6 +538,11 @@ def _build_matches_snapshot(
                 "bye_user_id": str(match.bye_user_id) if match.bye_user_id else None,
                 "bye_username": bye_user.username if bye_user is not None else None,
                 "agreed_match_time_at": _iso_datetime(match.agreed_match_time_at),
+                "agreed_match_date": (
+                    match.agreed_match_date.isoformat()
+                    if match.agreed_match_date is not None
+                    else None
+                ),
                 "result_activity_started_at": _iso_datetime(match.result_activity_started_at),
                 "result_status": result.status.value if result is not None else None,
                 "winner_user_id": (

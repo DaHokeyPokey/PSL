@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Iterable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import cast
 
@@ -99,12 +99,16 @@ def _server_takes_week(world: SimpleNamespace, *, week_number: int, timestamp: d
     return True
 
 
-def test_the_weekly_add_deadline_shown_is_when_the_server_closes_the_week() -> None:
-    # Round 1 won, a round 2 bye, round 3 not played yet (#331, #451).
+@pytest.mark.parametrize("agreed", [True, False], ids=["agreed-date", "no-agreed-date"])
+def test_the_weekly_add_deadline_shown_is_when_the_server_closes_the_week(agreed: bool) -> None:
+    # Round 1 won, a round 2 bye, round 3 not played yet (#331, #451), agreed for Jun 20 or not
+    # agreed yet (#527).
     world = _season_progress_world()
     weeks = world.weeks
     win = _world_match(world, weeks[0], world.ash)
-    _store_rows(world, win, _world_bye(world, weeks[1]), _world_match(world, weeks[2], world.bree))
+    next_match = _world_match(world, weeks[2], world.bree)
+    next_match.agreed_match_date = date(2026, 6, 20) if agreed else None
+    _store_rows(world, win, _world_bye(world, weeks[1]), next_match)
     _store_rows(world, _world_result(world, win, winner=world.me, games=(2, 0)))
     now = datetime(2026, 6, 12, 16, tzinfo=UTC)
 
@@ -113,8 +117,14 @@ def test_the_weekly_add_deadline_shown_is_when_the_server_closes_the_week() -> N
     # Pre-Week 1, Week 1 (round 1's result) and Week 2 (the bye, open with the week before it).
     assert sorted(open_weeks) == [1, 2, 3]
     for week_number, closes_at in open_weeks.items():
-        assert closes_at is not None
         assert _server_takes_week(world, week_number=week_number, timestamp=now)
+        if closes_at is None:
+            # No deadline shows until the next match has an agreed date or a result (D-154).
+            assert not agreed and week_number > 1
+            assert _server_takes_week(
+                world, week_number=week_number, timestamp=now + timedelta(days=90)
+            )
+            continue
         assert _server_takes_week(
             world, week_number=week_number, timestamp=closes_at - timedelta(minutes=1)
         )

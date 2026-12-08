@@ -322,6 +322,8 @@ export interface ScheduleMatch {
   playerTwo: SchedulePlayer | null;
   byePlayer: SchedulePlayer | null;
   agreedMatchTimeAt: string | null;
+  // The agreed New York date; the time is optional (D-155).
+  agreedMatchDate: string | null;
   agreedMatchTimeSetByUserId: string | null;
   resultSummary: ScheduleResultSummary | null;
 }
@@ -461,6 +463,8 @@ export interface PlayoffMatch {
   winnerPlace: number | null;
   loserPlace: number | null;
   agreedMatchTimeAt: string | null;
+  // The agreed New York date; the time is optional (D-155).
+  agreedMatchDate: string | null;
   agreedMatchTimeSetByUserId: string | null;
   // The linked match's result status, as on the weekly board (#498); null in a draft.
   resultStatus: string | null;
@@ -533,6 +537,7 @@ export interface RegularSeasonSnapshotMatch {
   byeUserId: string | null;
   byeUsername: string | null;
   agreedMatchTimeAt: string | null;
+  agreedMatchDate: string | null;
   resultActivityStartedAt: string | null;
   resultStatus: SeasonMatchResultStatus | null;
   winnerUserId: string | null;
@@ -918,17 +923,23 @@ export async function setScheduleMainTable(
   return normalizeScheduleMatch(body.match);
 }
 
+// A time sets its New York date on the server; a date without a time goes as agreedMatchDate (D-155).
+// No time and no date clears the agreement.
 export async function setScheduleAgreedTime(
   seasonId: string,
   matchId: string,
-  agreedMatchTimeAt: string | null
+  agreedMatchTimeAt: string | null,
+  agreedMatchDate: string | null = null
 ): Promise<ScheduleMatch> {
   const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/schedule/matches/{match_id}/agreed-time", "put">>(
     `/seasons/${encodeURIComponent(seasonId)}/schedule/matches/${encodeURIComponent(
       matchId
     )}/agreed-time`,
     {
-      body: { agreed_match_time_at: agreedMatchTimeAt } satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/schedule/matches/{match_id}/agreed-time", "put">,
+      body: {
+        ...(agreedMatchDate === null ? {} : { agreed_match_date: agreedMatchDate }),
+        agreed_match_time_at: agreedMatchTimeAt
+      } satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/schedule/matches/{match_id}/agreed-time", "put">,
       method: "PUT"
     }
   );
@@ -1648,6 +1659,7 @@ function normalizeScheduleMatch(value: ApiSchema<"ScheduleMatchResponse">): Sche
     playerTwo: normalizeNullableSchedulePlayer(match.player_two),
     byePlayer: normalizeNullableSchedulePlayer(match.bye_player),
     agreedMatchTimeAt: readNullableString(match, "agreed_match_time_at"),
+    agreedMatchDate: readNullableString(match, "agreed_match_date"),
     agreedMatchTimeSetByUserId: readNullableString(match, "agreed_match_time_set_by_user_id"),
     resultSummary: normalizeNullableScheduleResultSummary(match.result_summary)
   };
@@ -1832,6 +1844,7 @@ function normalizePlayoffMatch(value: ApiSchema<"PlayoffMatchResponse">): Playof
     winnerPlace: readNullableNumber(match, "winner_place"),
     loserPlace: readNullableNumber(match, "loser_place"),
     agreedMatchTimeAt: readNullableString(match, "agreed_match_time_at"),
+    agreedMatchDate: readNullableString(match, "agreed_match_date"),
     agreedMatchTimeSetByUserId: readNullableString(match, "agreed_match_time_set_by_user_id"),
     resultStatus: readNullableString(match, "result_status")
   };
@@ -1938,6 +1951,7 @@ function normalizeRegularSeasonSnapshotMatches(value: unknown): RegularSeasonSna
       byeUserId: readNullableString(match, "bye_user_id"),
       byeUsername: readNullableString(match, "bye_username"),
       agreedMatchTimeAt: readNullableString(match, "agreed_match_time_at"),
+      agreedMatchDate: readNullableString(match, "agreed_match_date"),
       resultActivityStartedAt: readNullableString(match, "result_activity_started_at"),
       resultStatus: readNullableString(match, "result_status") as SeasonMatchResultStatus | null,
       winnerUserId: readNullableString(match, "winner_user_id"),

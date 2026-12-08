@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter, defaultdict
-from collections.abc import Collection
-from dataclasses import dataclass, replace
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from typing import Any, Literal, Protocol, cast
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Select, delete, func, or_, select, text
+from sqlalchemy import ColumnElement, Select, and_, case, delete, exists, func, or_, select, text
+from sqlalchemy.orm import aliased
 
 from app.core.security import utc_now
 from app.modules.audit.models import AuditOutcome
@@ -28,6 +29,8 @@ from app.modules.seasons.models import (
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonResultSubmission,
+    SeasonResultSubmissionKind,
     SeasonSchedule,
     SeasonScheduleKind,
     SeasonScheduleRound,
@@ -108,14 +111,32 @@ class WeeklyIntakeResult:
     set_record: ScryfallSet
 
 
+# What locks an open week (#527): Pre-Week 1's round end; catch-up being finished; the next
+# match's agreed time or agreed date; the next match starting (no agreed date yet); or, with no
+# regular-season match left, the player's first playoff match.
+WeeklyAddCloses = Literal[
+    "round_end", "catch_up", "agreed_time", "agreed_date", "next_match", "first_playoff_match"
+]
+
+
 @dataclass(frozen=True)
 class WeeklyIntakeOpenWeek:
     """A stored week the player can save a Weekly Add to now."""
 
     week_number: int
-    # When the week closes; None while only catch-up keeps it open.
+    # When the week locks, if known: None until the next match has an agreed date or time, and
+    # while only catch-up keeps it open.
     closes_at: datetime | None
+    closes_with: WeeklyAddCloses
     eligible: bool
+    submitted_cards: int
+
+
+@dataclass(frozen=True)
+class WeeklyIntakeLockedWeek:
+    """A stored week that opened and has locked: the Weekly Add shows it read-only (#527)."""
+
+    week_number: int
     submitted_cards: int
 
 
@@ -134,19 +155,45 @@ class WeeklyIntakeAllowance:
     bye_cards: int
     # Internal, not in the API: the season card limit cut this bye week's allowance short.
     season_limited: bool = False
-    # The player's open weeks; only the allowance and submission reads fill them in.
+    # The player's open and locked weeks; only the allowance and submission reads fill them in.
     open_weeks: tuple[WeeklyIntakeOpenWeek, ...] = ()
+    locked_weeks: tuple[WeeklyIntakeLockedWeek, ...] = ()
+
+
+@dataclass(frozen=True)
+class _MatchStart:
+    """When a match starts, which locks the Weekly Adds before it (#527, D-154, D-155): at its
+    agreed time; else 12:00 AM New York on its agreed date; else once its result is entered."""
+
+    agreed_date: date | None = None
+    agreed_time_at: datetime | None = None
+    entered: bool = False
+
+    @property
+    def agreed_start(self) -> datetime | None:
+        if self.agreed_time_at is not None:
+            return self.agreed_time_at
+        if self.agreed_date is not None:
+            return datetime.combine(self.agreed_date, time(), tzinfo=ZoneInfo(BUSINESS_TIMEZONE))
+        return None
+
+    def started(self, timestamp: datetime) -> bool:
+        start = self.agreed_start
+        return self.entered or (start is not None and timestamp >= start)
 
 
 @dataclass(frozen=True)
 class _PlayerRounds:
     """A player's regular-season rounds: their byes (not cancelled), their matches (cancelled
-    ones too), and which of those matches have a final result or were cancelled."""
+    ones too), and which of those matches have an entered result or were cancelled; when each
+    match that is not cancelled starts, and when their first playoff match does (#527)."""
 
     byes: frozenset[int] = frozenset()
     results: frozenset[int] = frozenset()
     matches: frozenset[int] = frozenset()
     cancelled: frozenset[int] = frozenset()
+    starts: Mapping[int, _MatchStart] = field(default_factory=dict)
+    first_playoff_match: _MatchStart | None = None
 
     def passes_over(self, round_number: int) -> bool:
         """A bye, or a round before the player's last one with no match for them, which counts
@@ -464,19 +511,50 @@ def _week_end_date(*, season: Season, week_number: int) -> date:
     return season.season_start_date + timedelta(days=week_number * 7)
 
 
-def _week_closes_on(*, season: Season, rounds: _PlayerRounds, week_number: int) -> date:
-    """The day stored week N closes: when round N ends, or when the player's next match round
-    ends while round N is one of their byes or a round without their match (#451, AID-329).
-    Those rounds keep the week before them open too."""
-    close_round = week_number
-    while rounds.passes_over(close_round):
-        close_round += 1
-    return _week_end_date(season=season, week_number=close_round)
+@dataclass(frozen=True)
+class _WeekClose:
+    """What locks a stored week, and when, if known yet (#527)."""
+
+    closes_with: WeeklyAddCloses
+    closes_at: datetime | None = None
+    # The match whose start locks the week: None for Pre-Week 1's fixed round end, and while the
+    # player has no match left to lock it.
+    next_match: _MatchStart | None = None
+
+    def locked(self, timestamp: datetime) -> bool:
+        if self.next_match is not None:
+            return self.next_match.started(timestamp)
+        return self.closes_at is not None and timestamp >= self.closes_at
+
+
+def _week_close(*, season: Season, rounds: _PlayerRounds, week_number: int) -> _WeekClose:
+    """Pre-Week 1 closes when round 1 ends, as before. Week N, and the bye weeks that open with
+    it, lock when the player's next match that is not cancelled starts, past their byes and
+    rounds without their match (AID-329); with no regular-season match left, their first playoff
+    match (D-154). Pre-Week 1 waits for that match too when round 1 is passed over."""
+    round_number = week_number - 1
+    if round_number == 0 and not rounds.passes_over(1):
+        closes_on = _week_end_date(season=season, week_number=1)
+        return _WeekClose(
+            "round_end", datetime.combine(closes_on, time(), tzinfo=ZoneInfo(BUSINESS_TIMEZONE))
+        )
+    later = [number for number in rounds.starts if number > round_number]
+    match = rounds.starts[min(later)] if later else rounds.first_playoff_match
+    if match is None:
+        return _WeekClose("first_playoff_match")
+    closes_with: WeeklyAddCloses
+    if match.agreed_time_at is not None:
+        closes_with = "agreed_time"
+    elif match.agreed_date is not None:
+        closes_with = "agreed_date"
+    else:
+        closes_with = "next_match" if later else "first_playoff_match"
+    return _WeekClose(closes_with, match.agreed_start, match)
 
 
 def _week_opened(*, season: Season, rounds: _PlayerRounds, week_number: int, today: date) -> bool:
     """Pre-Week 1 (stored week 1) opens on the start date; Week N (stored week N + 1) once the
-    player's round N result is final. A bye week opens with the week before it."""
+    player's round N result is entered (D-154). A bye week opens with the week before it."""
     if season.season_start_date is None or today < season.season_start_date:
         return False
     round_number = week_number - 1
@@ -500,7 +578,10 @@ def _ensure_player_weekly_intake_window_open(
     # Catch-up keeps every week from 1 to the current one open, so past weeks can be entered.
     if season.in_catch_up and week_number <= _catch_up_current_week(season, today):
         return
-    if today >= _week_closes_on(season=season, rounds=rounds, week_number=week_number):
+    # A week can't outlive its season, though it has no date deadline (D-154).
+    if season.status in ENDED_SEASON_STATUSES or _week_close(
+        season=season, rounds=rounds, week_number=week_number
+    ).locked(timestamp):
         raise CardPoolValidationError(
             code="weekly_intake_window_closed",
             message="Weekly intake edits are closed for this week.",
@@ -512,48 +593,150 @@ def _ensure_player_weekly_intake_window_open(
         )
 
 
+def _weekly_windows(
+    *, season: Season, rounds: _PlayerRounds, timestamp: datetime
+) -> tuple[list[tuple[int, _WeekClose]], list[int]]:
+    """The player's open weeks, each with what locks it, and the weeks that opened and have
+    locked since, oldest first (#451, #527)."""
+    if season.season_start_date is None:
+        return [], []
+    today = _business_today(timestamp)
+    catch_up_week = _catch_up_current_week(season, today) if season.in_catch_up else 0
+    ended = season.status in ENDED_SEASON_STATUSES
+    # No week opens past the one after the player's last entered result or bye.
+    last_week = max(catch_up_week, max(rounds.byes | rounds.results, default=0) + 1)
+    open_weeks: list[tuple[int, _WeekClose]] = []
+    locked_weeks: list[int] = []
+    for week_number in range(1, last_week + 1):
+        close = _week_close(season=season, rounds=rounds, week_number=week_number)
+        opened = _week_opened(season=season, rounds=rounds, week_number=week_number, today=today)
+        if opened and not (ended or close.locked(timestamp)):
+            open_weeks.append((week_number, close))
+        elif week_number <= catch_up_week:
+            open_weeks.append((week_number, _WeekClose("catch_up")))
+        elif opened:
+            locked_weeks.append(week_number)
+    return open_weeks, locked_weeks
+
+
+_FINAL_RESULT = (SeasonMatchResultStatus.CONFIRMED, SeasonMatchResultStatus.FORFEIT)
+_ENTERED_RESULT = (SeasonMatchResultStatus.PENDING, SeasonMatchResultStatus.DISPUTED)
+
+
+def _current_entry() -> ColumnElement[bool]:
+    """Joins a result to the entry of its current attempt: a pending or disputed result counts
+    from it, with its winner (#527). A reset starts a new attempt. Before migration 0040 an
+    attempt's conflicting entries both stayed entries, so it joins only the earliest, by
+    submitted_at then id, the one results.py reads (#527 review R1)."""
+    earlier = aliased(SeasonResultSubmission)
+    return and_(
+        SeasonResultSubmission.match_id == SeasonMatchResult.match_id,
+        SeasonResultSubmission.attempt_number == SeasonMatchResult.attempt_number,
+        SeasonResultSubmission.kind == SeasonResultSubmissionKind.ENTRY,
+        ~exists().where(
+            earlier.match_id == SeasonResultSubmission.match_id,
+            earlier.attempt_number == SeasonResultSubmission.attempt_number,
+            earlier.kind == SeasonResultSubmissionKind.ENTRY,
+            or_(
+                earlier.submitted_at < SeasonResultSubmission.submitted_at,
+                and_(
+                    earlier.submitted_at == SeasonResultSubmission.submitted_at,
+                    earlier.id < SeasonResultSubmission.id,
+                ),
+            ),
+        ),
+    )
+
+
+def _player_matches(season_id: uuid.UUID, user_ids: Collection[uuid.UUID]) -> Select[Any]:
+    """The players' matches and byes in the published regular season and playoffs, each with
+    whether its result is entered and its agreed date and time: what opens and locks their
+    Weekly Adds (#527)."""
+    return (
+        select(
+            SeasonSchedule.kind,
+            SeasonScheduleRound.round_number,
+            SeasonMatch.id,
+            SeasonMatch.is_bye,
+            SeasonMatch.bye_user_id,
+            SeasonMatch.player_one_user_id,
+            SeasonMatch.player_two_user_id,
+            SeasonMatch.status,
+            SeasonMatchResult.status,
+            SeasonResultSubmission.id,
+            SeasonMatch.agreed_match_date,
+            SeasonMatch.agreed_match_time_at,
+        )
+        .join(SeasonScheduleRound, SeasonMatch.round_id == SeasonScheduleRound.id)
+        .join(SeasonSchedule, SeasonScheduleRound.schedule_id == SeasonSchedule.id)
+        .outerjoin(SeasonMatchResult, SeasonMatchResult.match_id == SeasonMatch.id)
+        .outerjoin(SeasonResultSubmission, _current_entry())
+        .where(
+            SeasonSchedule.season_id == season_id,
+            SeasonSchedule.status == SeasonScheduleStatus.PUBLISHED,
+            SeasonMatch.schedule_id == SeasonSchedule.id,
+            or_(
+                SeasonMatch.bye_user_id.in_(user_ids),
+                SeasonMatch.player_one_user_id.in_(user_ids),
+                SeasonMatch.player_two_user_id.in_(user_ids),
+            ),
+        )
+    )
+
+
+def _player_rounds(rows: Sequence[Any], user_id: uuid.UUID) -> _PlayerRounds:
+    """One player's rounds, from _player_matches rows."""
+    byes: set[int] = set()
+    results: set[int] = set()
+    matches: set[int] = set()
+    cancelled: set[int] = set()
+    starts: dict[int, _MatchStart] = {}
+    playoff_starts: dict[int, _MatchStart] = {}
+    for row in rows:
+        (kind, number, _, is_bye, bye_user_id, one, two, status, result_status, entry_id) = row[:10]
+        is_cancelled = status == SeasonMatchStatus.CANCELLED
+        regular = kind == SeasonScheduleKind.REGULAR_SEASON
+        if is_bye:
+            # A cancelled bye gives no pack, so its round counts as one without a match; a
+            # playoff bye gives none either.
+            if bye_user_id == user_id and regular and not is_cancelled:
+                byes.add(number)
+            continue
+        if user_id not in (one, two):
+            continue
+        entered = result_status in _FINAL_RESULT or (
+            result_status in _ENTERED_RESULT and entry_id is not None
+        )
+        start = _MatchStart(agreed_date=row[10], agreed_time_at=row[11], entered=entered)
+        if not regular:
+            if not is_cancelled:
+                playoff_starts[number] = start
+            continue
+        matches.add(number)
+        if entered:
+            results.add(number)
+        if is_cancelled:
+            cancelled.add(number)
+        else:
+            starts[number] = start
+    return _PlayerRounds(
+        byes=frozenset(byes),
+        results=frozenset(results),
+        matches=frozenset(matches),
+        cancelled=frozenset(cancelled),
+        starts=starts,
+        first_playoff_match=playoff_starts[min(playoff_starts)] if playoff_starts else None,
+    )
+
+
 async def _load_player_rounds(
     db: CardPoolDbSession,
     *,
     season_id: uuid.UUID,
     owner_user_id: uuid.UUID,
 ) -> _PlayerRounds:
-    result = await db.execute(
-        select(
-            SeasonScheduleRound.round_number,
-            SeasonMatch.is_bye,
-            SeasonMatch.status,
-            SeasonMatchResult.status,
-        )
-        .join(SeasonScheduleRound, SeasonMatch.round_id == SeasonScheduleRound.id)
-        .join(SeasonSchedule, SeasonScheduleRound.schedule_id == SeasonSchedule.id)
-        .outerjoin(SeasonMatchResult, SeasonMatchResult.match_id == SeasonMatch.id)
-        .where(
-            SeasonSchedule.season_id == season_id,
-            SeasonSchedule.kind == SeasonScheduleKind.REGULAR_SEASON,
-            SeasonSchedule.status == SeasonScheduleStatus.PUBLISHED,
-            SeasonMatch.schedule_id == SeasonSchedule.id,
-            or_(
-                SeasonMatch.bye_user_id == owner_user_id,
-                SeasonMatch.player_one_user_id == owner_user_id,
-                SeasonMatch.player_two_user_id == owner_user_id,
-            ),
-        )
-    )
-    rows = result.all()
-    final = (SeasonMatchResultStatus.CONFIRMED, SeasonMatchResultStatus.FORFEIT)
-    cancelled = SeasonMatchStatus.CANCELLED
-    return _PlayerRounds(
-        # A cancelled bye gives no pack, so its round counts as one without a match.
-        byes=frozenset(
-            number for number, is_bye, status, _ in rows if is_bye and status != cancelled
-        ),
-        results=frozenset(number for number, _, _, result_status in rows if result_status in final),
-        matches=frozenset(number for number, is_bye, _, _ in rows if not is_bye),
-        cancelled=frozenset(
-            number for number, is_bye, status, _ in rows if not is_bye and status == cancelled
-        ),
-    )
+    result = await db.execute(_player_matches(season_id, (owner_user_id,)))
+    return _player_rounds(result.all(), owner_user_id)
 
 
 async def weekly_adds_opened_by_result(
@@ -563,73 +746,54 @@ async def weekly_adds_opened_by_result(
     match: SeasonMatch,
     timestamp: datetime,
 ) -> dict[uuid.UUID, tuple[int, ...]]:
-    """The stored weeks a regular-season match's final result opens for each player (#451):
-    its own week and every bye week right after it, past rounds without their match
-    (AID-329), while they are still open."""
+    """The stored weeks a regular-season match's first entered result opens for each player
+    (#451, #527): its own week and every bye week right after it, past rounds without their
+    match (AID-329), while they are still open."""
     players = {match.player_one_user_id, match.player_two_user_id} - {None}
     if season.season_start_date is None or not players:
         return {}
-    result = await db.execute(
-        select(
-            SeasonScheduleRound.round_number,
-            SeasonMatch.id,
-            SeasonMatch.bye_user_id,
-            SeasonMatch.player_one_user_id,
-            SeasonMatch.player_two_user_id,
-            SeasonMatch.status,
-        )
-        .join(SeasonScheduleRound, SeasonMatch.round_id == SeasonScheduleRound.id)
-        .where(
-            SeasonMatch.schedule_id == match.schedule_id,
-            or_(
-                SeasonMatch.bye_user_id.in_(players),
-                SeasonMatch.player_one_user_id.in_(players),
-                SeasonMatch.player_two_user_id.in_(players),
-            ),
-        )
-    )
-    rows = result.all()
-    round_number = next((row[0] for row in rows if row[1] == match.id), None)
+    rows = (await db.execute(_player_matches(season.id, cast(set[uuid.UUID], players)))).all()
+    round_number = next((row[1] for row in rows if row[2] == match.id), None)
     if round_number is None:
         return {}
     today = _business_today(timestamp)
     opened: dict[uuid.UUID, tuple[int, ...]] = {}
-    for user_id in players:
-        rounds = _PlayerRounds(
-            byes=frozenset(
-                number
-                for number, _, bye_user_id, _, _, status in rows
-                if bye_user_id == user_id and status != SeasonMatchStatus.CANCELLED
-            ),
-            matches=frozenset(
-                number for number, _, _, one, two, _ in rows if user_id in (one, two)
-            ),
-        )
+    for user_id in cast(set[uuid.UUID], players):
+        rounds = _player_rounds(rows, user_id)
         weeks = [round_number + 1]
         following = round_number + 1
         while rounds.passes_over(following):
             if following in rounds.byes:
                 weeks.append(following + 1)
             following += 1
-        # The bye weeks close with the result's week.
-        if today < _week_closes_on(season=season, rounds=rounds, week_number=weeks[0]):
-            opened[cast(uuid.UUID, user_id)] = tuple(weeks)
+        # The bye weeks open and lock with the result's week.
+        if _week_opened(
+            season=season, rounds=rounds, week_number=weeks[0], today=today
+        ) and not _week_close(season=season, rounds=rounds, week_number=weeks[0]).locked(
+            timestamp
+        ):
+            opened[user_id] = tuple(weeks)
     return opened
 
 
 def _result_packs(winner_user_id: uuid.UUID | None, owner_user_id: uuid.UUID) -> int:
-    """A final result's packs: one for the winner, two for the loser."""
+    """An entered result's packs: one for the winner, two for the loser."""
     return 1 if winner_user_id == owner_user_id else 2
 
 
-def _final_regular_results(
+def _entered_regular_results(
     season_id: uuid.UUID,
 ) -> Select[tuple[uuid.UUID | None, uuid.UUID | None, uuid.UUID | None, int]]:
-    """The final (confirmed or forfeit) results of the published regular season, each with its
-    winner, players and round: the results that earn packs."""
+    """The entered results of the published regular season, each with its winner, players and
+    round: the results that earn packs, for the Weekly Add, the Card Pool table and Packs
+    Remaining alike (#527, D-154). A pending or disputed result counts once its current attempt
+    has an entry, with the entry's winner; a cancelled one earns none."""
     return (
         select(
-            SeasonMatchResult.winner_user_id,
+            case(
+                (SeasonMatchResult.status.in_(_FINAL_RESULT), SeasonMatchResult.winner_user_id),
+                else_=SeasonResultSubmission.winner_user_id,
+            ),
             SeasonMatch.player_one_user_id,
             SeasonMatch.player_two_user_id,
             SeasonScheduleRound.round_number,
@@ -637,6 +801,7 @@ def _final_regular_results(
         .join(SeasonMatch, SeasonMatchResult.match_id == SeasonMatch.id)
         .join(SeasonScheduleRound, SeasonMatch.round_id == SeasonScheduleRound.id)
         .join(SeasonSchedule, SeasonScheduleRound.schedule_id == SeasonSchedule.id)
+        .outerjoin(SeasonResultSubmission, _current_entry())
         .where(
             SeasonSchedule.season_id == season_id,
             SeasonSchedule.kind == SeasonScheduleKind.REGULAR_SEASON,
@@ -644,8 +809,12 @@ def _final_regular_results(
             SeasonMatchResult.schedule_id == SeasonSchedule.id,
             SeasonMatch.schedule_id == SeasonSchedule.id,
             SeasonMatchResult.season_id == season_id,
-            SeasonMatchResult.status.in_(
-                (SeasonMatchResultStatus.CONFIRMED, SeasonMatchResultStatus.FORFEIT)
+            or_(
+                SeasonMatchResult.status.in_(_FINAL_RESULT),
+                and_(
+                    SeasonMatchResult.status.in_(_ENTERED_RESULT),
+                    SeasonResultSubmission.id.is_not(None),
+                ),
             ),
         )
     )
@@ -677,10 +846,10 @@ async def load_packs_earned(
     through_round: int | None = None,
 ) -> dict[uuid.UUID, int]:
     """Each player's packs earned through a round (every round without one): the initial packs,
-    a final result's packs and a pack per bye, as the Weekly Add allows them, up to the season's
-    packs (#499)."""
+    an entered result's packs and a pack per bye, as the Weekly Add allows them, up to the
+    season's packs (#499, #527)."""
     earned = dict.fromkeys(owner_user_ids, season.initial_pack_count)
-    results = _final_regular_results(season.id).where(
+    results = _entered_regular_results(season.id).where(
         or_(
             SeasonMatch.player_one_user_id.in_(owner_user_ids),
             SeasonMatch.player_two_user_id.in_(owner_user_ids),
@@ -710,7 +879,7 @@ async def _load_post_match_allowance_cards(
     if week_number == 1:
         return 0
     result = await db.execute(
-        _final_regular_results(season_id).where(
+        _entered_regular_results(season_id).where(
             SeasonScheduleRound.round_number == week_number - 1,
             or_(
                 SeasonMatch.player_one_user_id == owner_user_id,
@@ -851,26 +1020,13 @@ async def _with_open_weeks(
     allowance: WeeklyIntakeAllowance,
     timestamp: datetime,
 ) -> WeeklyIntakeAllowance:
-    """The allowance with every week open for the player now, oldest first (#451)."""
+    """The allowance with the player's open and locked weeks, oldest first (#451, #527)."""
     if season.season_start_date is None:
         return allowance
     rounds = await _load_player_rounds(db, season_id=season.id, owner_user_id=owner_user_id)
-    today = _business_today(timestamp)
-    catch_up_week = _catch_up_current_week(season, today) if season.in_catch_up else 0
-    # No week opens past the one after the player's last final result or bye.
-    last_week = max(catch_up_week, max(rounds.byes | rounds.results, default=0) + 1)
-    open_weeks: list[WeeklyIntakeOpenWeek] = []
-    for week_number in range(1, last_week + 1):
-        closes_on = _week_closes_on(season=season, rounds=rounds, week_number=week_number)
-        closes_at: datetime | None
-        if today < closes_on and _week_opened(
-            season=season, rounds=rounds, week_number=week_number, today=today
-        ):
-            closes_at = datetime.combine(closes_on, time(), tzinfo=ZoneInfo(BUSINESS_TIMEZONE))
-        elif week_number <= catch_up_week:
-            closes_at = None
-        else:
-            continue
+    open_weeks, locked_weeks = _weekly_windows(season=season, rounds=rounds, timestamp=timestamp)
+    opened: list[WeeklyIntakeOpenWeek] = []
+    for week_number, close in open_weeks:
         week = (
             allowance
             if week_number == allowance.week_number
@@ -882,15 +1038,28 @@ async def _with_open_weeks(
                 season_submitted_cards=allowance.season_submitted_cards,
             )
         )
-        open_weeks.append(
+        opened.append(
             WeeklyIntakeOpenWeek(
                 week_number=week_number,
-                closes_at=closes_at,
+                closes_at=close.closes_at,
+                closes_with=close.closes_with,
                 eligible=week.eligible,
                 submitted_cards=week.submitted_cards,
             )
         )
-    return replace(allowance, open_weeks=tuple(open_weeks))
+    locked: list[WeeklyIntakeLockedWeek] = []
+    for week_number in locked_weeks:
+        submitted_cards = (
+            allowance.submitted_cards
+            if week_number == allowance.week_number
+            else await _load_weekly_player_intake_total(
+                db, season_id=season.id, owner_user_id=owner_user_id, week_number=week_number
+            )
+        )
+        locked.append(
+            WeeklyIntakeLockedWeek(week_number=week_number, submitted_cards=submitted_cards)
+        )
+    return replace(allowance, open_weeks=tuple(opened), locked_weeks=tuple(locked))
 
 
 def _validate_allowance_for_delta(
@@ -1004,18 +1173,10 @@ async def _load_open_weekly_add_picks(
     if season.season_start_date is None:
         # No Weekly Add opens without a start date (see _week_end_date).
         return 0
-    # Week N stays open until its end date, as _ensure_player_weekly_intake_window_open checks;
-    # catch-up keeps every week from 1 open.
-    first_open_week = (
-        1
-        if season.in_catch_up
-        else (_business_today(timestamp) - season.season_start_date).days // 7 + 1
-    )
-    # Byes and empty rounds right before the current round keep the weeks before them open
-    # too (#451, AID-329).
+    # The weeks open now, as _ensure_player_weekly_intake_window_open checks them (#527);
+    # catch-up keeps every week up to the current one open.
     rounds = await _load_player_rounds(db, season_id=season.id, owner_user_id=owner_user_id)
-    while rounds.passes_over(first_open_week - 1):
-        first_open_week -= 1
+    open_weeks, _ = _weekly_windows(season=season, rounds=rounds, timestamp=timestamp)
     # Net each week on its own, as its saved picks are: one week's removal frees none of another's picks.
     quantity_sum = func.sum(SeasonCardPoolWeeklyIntakeEntry.quantity_delta)
     result = await db.execute(
@@ -1026,7 +1187,9 @@ async def _load_open_weekly_add_picks(
             SeasonCardPoolWeeklyIntakeEntry.card_printing_id == card_printing_id,
             SeasonCardPoolWeeklyIntakeEntry.finish == finish,
             SeasonCardPoolWeeklyIntakeEntry.entry_type == "player_add",
-            SeasonCardPoolWeeklyIntakeEntry.week_number >= first_open_week,
+            SeasonCardPoolWeeklyIntakeEntry.week_number.in_(
+                [week_number for week_number, _ in open_weeks]
+            ),
         )
         .group_by(SeasonCardPoolWeeklyIntakeEntry.week_number)
         .having(quantity_sum > 0)
@@ -2357,7 +2520,9 @@ __all__ = [
     "SeasonCardAllowance",
     "SeasonDeckChange",
     "SeasonPoolCardNames",
+    "WeeklyAddCloses",
     "WeeklyIntakeAllowance",
+    "WeeklyIntakeLockedWeek",
     "WeeklyIntakeOpenWeek",
     "WeeklyIntakeResult",
     "change_card_pool_finish",
