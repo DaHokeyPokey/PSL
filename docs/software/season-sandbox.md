@@ -3,7 +3,7 @@
 The season sandbox is a set of test-only tools for playing a whole season in the real UI in an afternoon:
 
 - a simulated "today" (the sandbox clock) that can move forward and back;
-- a toolbar on every page for any signed-in user: the sandbox date, time jumps, Complete this week, and Switch user;
+- a toolbar on every page (not in a viewer's own window) for any signed-in user: the sandbox date, time jumps, Complete this week, and Switch user;
 - helpers that act through the real season services, as the real players would.
 
 It exists only when the backend runs with `PSL_SANDBOX_ENABLED=true` and `PSL_ENVIRONMENT` is `local`, `development`, or `test`. With the flag off, the `/api/v1/sandbox` routes are not mounted and stay out of `openapi.json`, and the app runs on real time. Production behavior and the production schema do not change.
@@ -186,7 +186,7 @@ After a reload the toolbar no longer lists the season; with no other season it s
 
 ## 4. Toolbar reference
 
-The toolbar appears at the top of every page while you are signed in and the sandbox is on.
+The toolbar appears at the top of every page while you are signed in and the sandbox is on. A viewer's own window, such as the season rules or Weekly Add, shows no toolbar, but it still uses the sandbox date.
 
 | Control | What it does |
 | --- | --- |

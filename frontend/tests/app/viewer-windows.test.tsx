@@ -18,6 +18,7 @@ import {
   type SeasonDetail,
   type StandingRow
 } from "../../src/api/seasons";
+import { loadSandboxStatus } from "../../src/api/sandbox";
 import { loadCompleteCardPool, type CardPoolCard } from "../../src/api/vault";
 import { announce, openViewerWindow, useAnnouncements, type PslAnnouncement } from "../../src/app/viewerWindows";
 import { AppRoutes } from "../../src/routes/AppRoutes";
@@ -326,13 +327,12 @@ describe("viewer window routes", () => {
     expect(await screen.findByRole("heading", { name: "Page not found" })).toBeTruthy();
   });
 
-  it("show the season rules alone, with the window's title and an Open PSL link instead of the navbar", async () => {
+  it("show the season rules alone, with the window's title and no navbar or Open PSL link (#524)", async () => {
     renderAt("/window/seasons/season-1/rules");
 
     expect(await screen.findByRole("heading", { level: 1, name: "Season rules · Friday Sealed" })).toBeTruthy();
-    const openPsl = screen.getByRole("link", { name: "Open PSL" });
-    expect(openPsl.getAttribute("href")).toBe("/home");
-    expect(openPsl.getAttribute("target")).toBe("_blank");
+    // The player closes the window to get back to PSL (#524).
+    expect(screen.queryByRole("link", { name: "Open PSL" })).toBeNull();
     await waitFor(() => expect(document.title).toBe("Season rules · Friday Sealed · PSL"));
     expect(screen.getByText("nice")).toBeTruthy();
     // League information first, then the written rules (#521).
@@ -344,6 +344,32 @@ describe("viewer window routes", () => {
     expect(screen.queryByRole("navigation", { name: "main navigation" })).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(loadSeason).toHaveBeenCalledWith("season-1");
+  });
+
+  it("leave the sandbox toolbar out of a window, while a normal page keeps it (#524)", async () => {
+    // The sandbox is on. No clock offset, so the sign-in check stores nothing and reloads nothing.
+    vi.mocked(loadSandboxStatus).mockResolvedValue({
+      clock: null,
+      currentUserId: "user-1",
+      enabled: true,
+      seasons: [],
+      users: []
+    });
+    onTestFinished(() => {
+      vi.mocked(loadSandboxStatus).mockReset();
+    });
+
+    const viewerWindow = renderAt("/window/seasons/season-1/rules");
+    expect(await screen.findByRole("heading", { level: 1, name: "Season rules · Friday Sealed" })).toBeTruthy();
+    // The window still checks the sandbox clock, so it follows the sandbox date; it only shows no toolbar.
+    await waitFor(() => expect(loadSandboxStatus).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByRole("region", { name: "Sandbox tools" })).toBeNull();
+    viewerWindow.unmount();
+
+    renderAt("/seasons/season-1");
+    const toolbar = await screen.findByRole("region", { name: "Sandbox tools" });
+    expect(screen.getByRole("navigation", { name: "main navigation" }).nextElementSibling).toBe(toolbar);
   });
 
   it("show another player's card pool alone, with details-only card pop-ups inside the window (#328, #523)", async () => {

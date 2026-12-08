@@ -67,7 +67,7 @@ The frontend shared API client defaults all credentialed backend requests to the
 
 ## Season sandbox toolbar
 
-Test-only. The frontend has no setting for it; the backend's `PSL_SANDBOX_ENABLED` decides. After sign-in, `AppShell.tsx` calls `GET /api/v1/sandbox/status` once and renders `SandboxToolbar.tsx` only when it answers. With the sandbox off, the route is not mounted, the backend answers `404`, and no toolbar appears, so the same build works with the Vite dev server and the Docker beta image. App code reads the time through `appNow()` or `appDate()` in `src/app/sandboxClock.ts`, which add the sandbox offset; an ESLint rule blocks direct `Date.now()` and `new Date()` calls elsewhere. Setup and a full walkthrough: [Testing a season in the sandbox](../docs/software/season-sandbox.md).
+Test-only. The frontend has no setting for it; the backend's `PSL_SANDBOX_ENABLED` decides. After sign-in, `AppShell.tsx` calls `GET /api/v1/sandbox/status` once and renders `SandboxToolbar.tsx` only when it answers, and never in a viewer's own window (`/window/` paths), which still uses the sandbox date. With the sandbox off, the route is not mounted, the backend answers `404`, and no toolbar appears, so the same build works with the Vite dev server and the Docker beta image. App code reads the time through `appNow()` or `appDate()` in `src/app/sandboxClock.ts`, which add the sandbox offset; an ESLint rule blocks direct `Date.now()` and `new Date()` calls elsewhere. Setup and a full walkthrough: [Testing a season in the sandbox](../docs/software/season-sandbox.md).
 
 ## API contract types
 
