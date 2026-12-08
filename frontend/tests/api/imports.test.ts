@@ -321,7 +321,7 @@ describe("imports API", () => {
     await expect(result).rejects.toMatchObject({
       code: "import_vault_quantity_exceeded",
       error: { details: { line_numbers: [3] } },
-      kind: "validation",
+      kind: "structured",
       status: 422
     });
   });

@@ -196,7 +196,8 @@ function classifyApiError(
     return "authorization";
   }
 
-  if (status === 422 || code === "validation_error") {
+  // Only request validation is generic; other 422s are rule refusals with messages written for people.
+  if (code === "validation_error") {
     return "validation";
   }
 

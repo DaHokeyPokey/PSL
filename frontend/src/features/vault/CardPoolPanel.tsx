@@ -65,7 +65,7 @@ export function SelectedSetQuantityControls({
             setQuantity(saved.quantity);
             return null;
           }
-          throw new Error(quantityError(caught));
+          throw new Error(safeVaultError(caught, "We could not save this quantity."));
         } finally {
           setIsSaving(false);
         }
@@ -131,21 +131,6 @@ function availableFinishes(finishes: string[]): CardFinish[] {
 
 function formatFinish(finish: CardFinish): string {
   return finish.charAt(0).toUpperCase() + finish.slice(1);
-}
-
-// These pool rule messages are written for people; other 422s, like request validation, stay generic.
-const QUANTITY_RULE_CODES = [
-  "card_pool_copies_in_open_weekly_add",
-  "season_archived",
-  "card_printing_not_available",
-  "card_not_in_selected_set",
-  "finish_not_available"
-];
-
-function quantityError(error: unknown): string {
-  const message =
-    error instanceof ApiClientError && QUANTITY_RULE_CODES.includes(error.code ?? "") ? error.error?.message.trim() : "";
-  return message || safeVaultError(error, "We could not save this quantity.");
 }
 
 function safeVaultError(error: unknown, fallback: string): string {

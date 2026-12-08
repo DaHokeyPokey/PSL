@@ -1,7 +1,6 @@
 import { type MouseEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { ApiClientError } from "../../api/client";
 import { loadSeason } from "../../api/seasons";
 import {
   loadWeeklySubmission,
@@ -355,7 +354,7 @@ export function useWeeklyAdd(
         if (!isStillThisPeriod()) {
           return null;
         }
-        throw new Error(safeWeeklyAddError(error));
+        throw new Error(safeSeasonError(error, "Weekly Add could not be saved."));
       })
       .finally(() => {
         if (isStillThisPeriod()) {
@@ -540,27 +539,10 @@ export function useWeeklyAdd(
   };
 }
 
-// These weekly intake rule messages are written for players; other 422s, like request validation, stay generic.
-const WEEKLY_ADD_RULE_CODES = [
-  "weekly_intake_not_open",
-  "weekly_intake_window_closed",
-  "weekly_intake_allowance_exceeded",
-  "season_card_limit_exceeded",
-  "card_not_in_selected_set",
-  "card_printing_not_available",
-  "finish_not_available"
-];
-
 function deckChangeSentence({ cardName, count, deckName, kind }: SeasonDeckChange): string {
   return kind === "replaced"
     ? `Replaced ${count} ${cardName} with its new version in ${deckName}.`
     : `Removed ${count} ${cardName} from ${deckName}: it's no longer in your pool.`;
-}
-
-function safeWeeklyAddError(error: unknown): string {
-  const message =
-    error instanceof ApiClientError && WEEKLY_ADD_RULE_CODES.includes(error.code ?? "") ? error.error?.message.trim() : "";
-  return message || safeSeasonError(error, "Weekly Add could not be saved.");
 }
 
 function draftItemsFromSubmission(submission: WeeklySubmission): WeeklyAddDraft {
