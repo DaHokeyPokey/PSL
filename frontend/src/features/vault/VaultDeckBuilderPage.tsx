@@ -47,6 +47,7 @@ import { isLandCard, useHideLands } from "./useHideLands";
 import { createVaultWorkspaceRenderers, vaultModuleLabel, vaultPaneHomeLabel } from "./VaultWorkspacePanels";
 import type { DeckNameDraft } from "./ActiveDeckHeader";
 import { DeckCoverDialog } from "./DeckCoverDialog";
+import { ExportDialog, type ExportDialogProps } from "./ExportDialog";
 import { ImportWizardDialog } from "./ImportWizardDialog";
 import { VaultCardInspector, withChangedPoolRows } from "./VaultCardInspector";
 import { createVaultCardInteractions } from "./VaultCardInteractions";
@@ -651,6 +652,8 @@ function useVaultWorkspace({
   const [deckPaneView, setDeckPaneView] = useState<DeckPaneView>("home");
   const [isCreateDeckDialogOpen, setIsCreateDeckDialogOpen] = useState(false);
   const [isImportWizardOpen, setIsImportWizardOpen] = useState(false);
+  // The export dialog (#274) and what it exports.
+  const [exportDialog, setExportDialog] = useState<Omit<ExportDialogProps, "onClose"> | null>(null);
   // Set when the in-page Import stands in for a window the browser blocked (#475).
   const [isImportWindowBlocked, setIsImportWindowBlocked] = useState(false);
   // Bumped when another PSL page or window changed the saved Vault (#475), so it loads again.
@@ -2322,6 +2325,20 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     openCreateDeckDialog,
     openDeck,
     openDeckCoverDialog,
+    // The deck saved on the server, as Copy Deck and Export to Profile take it (#548).
+    openDeckExport: () => {
+      if (!activeDeck) {
+        return;
+      }
+      setExportDialog({
+        name: activeDeck.name,
+        note: unsavedChangesLeftOut(activeDeck).trim(),
+        target:
+          isSeasonWorkspace && seasonId
+            ? { kind: "season-deck", seasonId, deckId: activeDeck.deckId }
+            : { kind: "profile-deck", deckId: activeDeck.deckId }
+      });
+    },
     openDeckFilter,
     openDeleteDeckDialog,
     openDeleteSelectedDeckCardsDialog,
@@ -2334,6 +2351,20 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
       }
     },
     openPaneModule: panes.openOption,
+    // The saved Vault or Season Pool (#274).
+    openSourceExport: () => {
+      if (isSeasonWorkspace) {
+        if (seasonId) {
+          setExportDialog({ name: "Season Pool", target: { kind: "season-pool", seasonId } });
+        }
+        return;
+      }
+      setExportDialog({
+        name: "Vault",
+        note: vaultIsDirty ? "Your unsaved Vault changes are not included. Save first to include them." : "",
+        target: { kind: "profile-vault" }
+      });
+    },
     ownedCards,
     paginatedDeckCardStacks,
     paginatedSearchCards,
@@ -2620,6 +2651,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
           onRetry={() => void loadCoverDeckCards(coverDeck.deckId)}
         />
       ) : null}
+      {exportDialog ? <ExportDialog {...exportDialog} onClose={() => setExportDialog(null)} /> : null}
       {/* Rendered here, outside the Vault pane, so file drops never reach the card drop targets. */}
       {isImportWizardOpen ? (
         <ImportWizardDialog

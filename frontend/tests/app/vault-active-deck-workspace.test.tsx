@@ -2069,3 +2069,89 @@ describe("Ownership tags from the server's check (#495)", () => {
     expect(ownershipCheckDraft(check?.[1])).toEqual(new Map([[BOLT_ID, 3]]));
   });
 });
+
+describe("Export buttons (#274)", () => {
+  // Serves every export download; jsdom has no object URLs and does not follow links.
+  function withDownloads(baseFetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>) {
+    URL.createObjectURL = vi.fn(() => "blob:psl-export");
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      requestUrl(input).pathname.endsWith("/download")
+        ? new Response("file", { headers: { "Content-Disposition": 'attachment; filename="export.csv"' } })
+        : baseFetch(input, init)
+    );
+  }
+
+  function downloadPaths(fetchMock: ReturnType<typeof vi.fn>): string[] {
+    return fetchMock.mock.calls.map(([input]) => String(input)).filter((path) => path.includes("/download"));
+  }
+
+  it("exports the Vault and an open profile deck, saying what unsaved changes leave out", async () => {
+    const fetchMock = withDownloads(profileFetch("owned-bolt"));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const vaultPanel = await openSourceFromHome(user, "Vault");
+    const deckPanel = await createDeckFromHome(user, "Burn");
+
+    await user.click(within(vaultPanel).getByRole("button", { name: "Export" }));
+    const vaultDialog = screen.getByRole("dialog", { name: "Export Vault" });
+    await user.click(within(vaultDialog).getByRole("button", { name: "Download CSV" }));
+    expect(await within(vaultDialog).findByRole("status")).toHaveProperty("textContent", "Downloaded export.csv.");
+    await user.click(within(vaultDialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog", { name: "Export Vault" })).toBeNull();
+
+    await addVaultCardToDeck(user, vaultPanel, deckPanel, PROFILE_VAULT_LIGHTNING_BOLT_CARD);
+    const actions = within(deckPanel).getByRole("group", { name: "Deck actions" });
+    await user.click(within(actions).getByRole("button", { name: "Export" }));
+    const deckDialog = screen.getByRole("dialog", { name: "Export Burn" });
+    expect(
+      within(deckDialog).getByText("Your unsaved changes to Burn are not included. Save first to include them.")
+    ).toBeTruthy();
+    await user.click(within(deckDialog).getByRole("button", { name: "Download Moxfield" }));
+    await within(deckDialog).findByRole("status");
+
+    const paths = downloadPaths(fetchMock);
+    expect(paths[0]).toBe("/api/v1/profile/me/vault/download?format=csv");
+    expect(paths[1]).toMatch(/^\/api\/v1\/profile\/me\/decks\/[^/]+\/download\?format=moxfield$/);
+  });
+
+  it("exports the Season Pool and an open season deck from their own paths", async () => {
+    const fetchMock = withDownloads(seasonFetch());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
+    const poolPanel = screen.getByRole("region", { name: "Season Pool" });
+    await within(poolPanel).findByRole("article", { name: "Lightning Bolt" });
+
+    await user.click(within(poolPanel).getByRole("button", { name: "Export" }));
+    const poolDialog = screen.getByRole("dialog", { name: "Export Season Pool" });
+    expect(within(poolDialog).queryByRole("button", { name: /^Copy / })).toBeNull();
+    await user.click(within(poolDialog).getByRole("button", { name: "Download Archidekt" }));
+    await within(poolDialog).findByRole("status");
+    await user.click(within(poolDialog).getByRole("button", { name: "Close" }));
+
+    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+    const actions = within(deckPanel).getByRole("group", { name: "Deck actions" });
+    expect(within(actions).getByRole("button", { name: "Export to Profile" })).toBeTruthy();
+    await user.click(within(actions).getByRole("button", { name: "Export" }));
+    const deckDialog = screen.getByRole("dialog", { name: "Export Copy Limit Deck" });
+    expect(within(deckDialog).getByRole("button", { name: "Copy Archidekt" })).toBeTruthy();
+    await user.click(within(deckDialog).getByRole("button", { name: "Download Excel" }));
+    await within(deckDialog).findByRole("status");
+
+    expect(downloadPaths(fetchMock)).toEqual([
+      "/api/v1/seasons/season-1/card-pool/download?format=archidekt",
+      "/api/v1/seasons/season-1/decks/season-deck-1/download?format=xlsx"
+    ]);
+  });
+});

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { apiFetch } from "../../src/api/client";
+import { apiDownload, apiFetch } from "../../src/api/client";
 
 const originalFetch = globalThis.fetch;
 
@@ -262,6 +262,65 @@ describe("apiFetch base URL contract", () => {
       status: 200,
       kind: "unknown",
       userMessage: "The request could not be completed. Please try again."
+    });
+  });
+});
+
+// jsdom's Blob has no text(); FileReader reads it as browsers would.
+function readBlob(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(blob);
+  });
+}
+
+describe("apiDownload (#274)", () => {
+  it("returns a file and its attachment name from a credentialed /api/v1 request", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response("Quantity,Name\n", {
+          headers: {
+            "Content-Disposition": 'attachment; filename="psl-vault.csv"',
+            "Content-Type": "text/csv; charset=utf-8"
+          }
+        })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const file = await apiDownload("/profile/me/vault/download?format=csv");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/profile/me/vault/download?format=csv",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(file.filename).toBe("psl-vault.csv");
+    expect(await readBlob(file.blob)).toBe("Quantity,Name\n");
+  });
+
+  it("throws the server's error envelope with its own message, as apiFetch does", async () => {
+    const message = "Too many exports. Wait a minute and try again.";
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ error: { code: "export_rate_limit_exceeded", message } }, { status: 429 })
+    ) as unknown as typeof fetch;
+
+    await expect(apiDownload("/profile/me/vault/download?format=csv")).rejects.toMatchObject({
+      code: "export_rate_limit_exceeded",
+      kind: "structured",
+      status: 429,
+      userMessage: message
+    });
+  });
+
+  it("normalizes unreachable network failures like apiFetch", async () => {
+    globalThis.fetch = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    }) as unknown as typeof fetch;
+
+    await expect(apiDownload("/profile/me/vault/download?format=csv")).rejects.toMatchObject({
+      kind: "network",
+      status: null
     });
   });
 });

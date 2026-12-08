@@ -1,4 +1,4 @@
-import { apiFetch } from "./client";
+import { apiDownload, apiFetch, type ApiDownload } from "./client";
 import { normalizeProfileDeckEnvelope, type ProfileDeckSummary } from "./decks";
 import type { components, operations } from "./generated/openapi";
 import { normalizeProfileVaultEnvelope, type ProfileVaultDetail } from "./profile";
@@ -82,6 +82,32 @@ export async function commitImportToProfileDeck(
     method: "POST"
   });
   return normalizeProfileDeckEnvelope(response);
+}
+
+export type ExportFormat = Schemas["ExportFormat"];
+
+// What an export reads (#274): always the signed-in player's own Vault, deck or Season Pool.
+export type ExportTarget =
+  | { kind: "profile-vault" }
+  | { kind: "profile-deck"; deckId: string }
+  | { kind: "season-pool"; seasonId: string }
+  | { kind: "season-deck"; seasonId: string; deckId: string };
+
+export function downloadExport(target: ExportTarget, format: ExportFormat): Promise<ApiDownload> {
+  return apiDownload(`${exportPath(target)}/download?${new URLSearchParams({ format }).toString()}`);
+}
+
+function exportPath(target: ExportTarget): string {
+  switch (target.kind) {
+    case "profile-vault":
+      return "/profile/me/vault";
+    case "profile-deck":
+      return `/profile/me/decks/${encodeURIComponent(target.deckId)}`;
+    case "season-pool":
+      return `/seasons/${encodeURIComponent(target.seasonId)}/card-pool`;
+    case "season-deck":
+      return `/seasons/${encodeURIComponent(target.seasonId)}/decks/${encodeURIComponent(target.deckId)}`;
+  }
 }
 
 function commitRowBody(row: ImportCommitRow): Schemas["ImportCommitRow"] {

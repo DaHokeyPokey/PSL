@@ -57,6 +57,33 @@ export async function apiFetch<TResponse>(
   path: string,
   options: ApiFetchOptions = {}
 ): Promise<TResponse> {
+  const response = await sendApiRequest(path, options);
+
+  try {
+    return (await readResponseBody(response)) as TResponse;
+  } catch (error) {
+    throw ApiClientError.fromTransport(error, response.status);
+  }
+}
+
+// A file the server sends as an attachment (#274), with the name it gave the file.
+export interface ApiDownload {
+  blob: Blob;
+  filename: string;
+}
+
+export async function apiDownload(path: string, options: ApiFetchOptions = {}): Promise<ApiDownload> {
+  const response = await sendApiRequest(path, options);
+
+  try {
+    return { blob: await response.blob(), filename: readAttachmentFilename(response) };
+  } catch (error) {
+    throw ApiClientError.fromTransport(error, response.status);
+  }
+}
+
+// Sends the request; a response that is not ok becomes an ApiClientError with its error body.
+async function sendApiRequest(path: string, options: ApiFetchOptions): Promise<Response> {
   const headers = buildHeaders(options);
   const url = buildApiUrl(path);
   const request: RequestInit = {
@@ -73,18 +100,23 @@ export async function apiFetch<TResponse>(
     throw ApiClientError.fromTransport(error);
   }
 
-  let body: unknown;
-  try {
-    body = await readResponseBody(response);
-  } catch (error) {
-    throw ApiClientError.fromTransport(error, response.status);
-  }
-
   if (!response.ok) {
+    let body: unknown;
+    try {
+      body = await readResponseBody(response);
+    } catch (error) {
+      throw ApiClientError.fromTransport(error, response.status);
+    }
     throw new ApiClientError(response.status, body);
   }
 
-  return body as TResponse;
+  return response;
+}
+
+// The server builds export filenames from safe characters only, so the quoted form is all it sends.
+function readAttachmentFilename(response: Response): string {
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  return /filename="([^"]+)"/.exec(disposition)?.[1] ?? "export";
 }
 
 function buildApiUrl(path: string): string {
