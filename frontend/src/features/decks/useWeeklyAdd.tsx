@@ -217,10 +217,9 @@ export function useWeeklyAdd(
 
   const allowance = weeklySubmission?.allowance ?? null;
   const hasSavedPicks = (weeklySubmission?.items.length ?? 0) > 0;
-  // Any open week with cards left or saved picks opens Weekly Add; saved picks can still be swapped.
+  // Any week opens Weekly Add: an open one to add to, a locked one to see read-only (#527).
   // Catch-up always opens it: the week picker inside may reach a past week that still has cards.
-  const canOpenWeeklyAdd =
-    catchUpLastWeek !== null || openWeeks.some((week) => week.eligible || week.submittedCards > 0);
+  const canOpenWeeklyAdd = catchUpLastWeek !== null || openWeeks.length > 0 || lockedWeeks.length > 0;
   const openWeek = openWeeks.find((week) => week.weekNumber === allowance?.weekNumber) ?? null;
   // A locked week shows what was added, and takes no changes (#527).
   const isLockedWeek = lockedWeeks.some((week) => week.weekNumber === allowance?.weekNumber);
@@ -235,7 +234,7 @@ export function useWeeklyAdd(
   const buttonNote = initialPoolOpensOn
     ? `Initial pool opens ${formatDate(initialPoolOpensOn)}`
     : !canOpenWeeklyAdd && weeklySubmission !== null && seasonSets !== null && weeklySubmissionError === null
-      ? "No Weekly Add is open. Your next one opens when your next match result is confirmed, or when your bye week starts."
+      ? "No Weekly Add is open. Your next one opens when a result for your next match is entered, or when your bye week starts."
       : null;
   const weeklyAddLabel = "Weekly Add";
   const draftTotal = Object.values(weeklyDraftItems).reduce((sum, item) => sum + item.quantity, 0);
@@ -466,7 +465,13 @@ export function useWeeklyAdd(
               {allowance.remainingCards} left.
             </p>
             {openWeek === null ? null : <p>{weekDeadline(openWeek)}</p>}
-            {isLockedWeek ? <p>{weeklyAddWeekLabel(allowance.weekNumber)} is locked: your next match has started.</p> : null}
+            {isLockedWeek ? (
+              <p>
+                {weeklyAddWeekLabel(allowance.weekNumber)} is locked:{" "}
+                {/* Pre-Week 1 locks when round 1 ends; every other week when the next match starts. */}
+                {allowance.weekNumber === 1 ? "round 1 is over." : "your next match has started."}
+              </p>
+            ) : null}
             <p>
               Season: {allowance.seasonSubmittedCards} used, {allowance.seasonRemainingCards} left.
             </p>

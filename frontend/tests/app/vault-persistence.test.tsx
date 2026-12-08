@@ -886,7 +886,8 @@ describe("Vault and season persistence", () => {
     expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("true");
   });
 
-  // A Weekly Add button that cannot open looks disabled and says why (#522), on both pages that show it.
+  // A Weekly Add button with no week to show, open or locked, looks disabled and says why (#522, #527), on both
+  // pages that show it.
   // The button's row: on the Season Vault page its own area above the workspace; on /vault the toolbar, as before.
   describe.each([
     {
@@ -902,9 +903,11 @@ describe("Vault and season persistence", () => {
       place: "vault" as const
     }
   ])("the Weekly Add button on $label", ({ buttonRow, disabledButtonSelector, place }) => {
-    it("looks disabled, says why and opens nothing when no week is open", async () => {
+    it("looks disabled, says why and opens nothing when there is no week to see", async () => {
+      // A season with no start date: no week has opened, so none is open or locked.
       const { user, weeklyAddButton } = await mountWeeklyAddButton(place, {
-        weeklyStatus: () => jsonResponse(weeklySubmissionEnvelope([], { ...EMPTY_WEEK_ALLOWANCE, open_weeks: [] }))
+        weeklyStatus: () =>
+          jsonResponse(weeklySubmissionEnvelope([], { ...EMPTY_WEEK_ALLOWANCE, open_weeks: [], locked_weeks: [] }))
       });
 
       const note = await screen.findByText(NO_WEEKLY_ADD_OPEN_NOTE);
@@ -921,6 +924,34 @@ describe("Vault and season persistence", () => {
     it("opens Weekly Add, with no note, when a week is open", async () => {
       const { user, weeklyAddButton } = await mountWeeklyAddButton(place, {
         weeklyStatus: () => jsonResponse(weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE))
+      });
+
+      await waitFor(() => {
+        expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false");
+      });
+      expect(screen.queryByText(NO_WEEKLY_ADD_OPEN_NOTE)).toBeNull();
+      expect(describedBy(weeklyAddButton)).toBeNull();
+      expect(appCssLook(weeklyAddButton, disabledButtonSelector)).toEqual({ defaultCursor: false, disabledLook: false });
+
+      await user.click(weeklyAddButton);
+      expect(window.open).toHaveBeenCalledWith(
+        "/window/seasons/season-1/weekly-add?week=1",
+        "psl-weekly-add",
+        "popup,width=1200,height=900"
+      );
+    });
+
+    // A locked week opens read-only (#527), so the button opens with no note.
+    it("opens Weekly Add, with no note, when only locked weeks exist", async () => {
+      const { user, weeklyAddButton } = await mountWeeklyAddButton(place, {
+        weeklyStatus: () =>
+          jsonResponse(
+            weeklySubmissionEnvelope([], {
+              ...EMPTY_WEEK_ALLOWANCE,
+              open_weeks: [],
+              locked_weeks: [{ week_number: 1, submitted_cards: 0 }]
+            })
+          )
       });
 
       await waitFor(() => {
@@ -2596,6 +2627,43 @@ describe("Vault and season persistence", () => {
     const { dialog } = await openWeeklyAddVault({ submission: TWO_BOLTS_SUBMISSION });
 
     expect(within(dialog).getByText("Your browser blocked the window, so it's shown here.")).toBeTruthy();
+  });
+
+  // Pre-Week 1 locks when round 1 ends, not when a next match starts (#527).
+  it("opens a locked Pre-Week 1 read-only in its window, saying round 1 is over", async () => {
+    const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-1")) {
+        return weekTwoSeasonResponse({ seasonStartDate: null });
+      }
+      if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+        return jsonResponse(
+          weeklySubmissionEnvelope([{ card: boltCard, finish: "foil", quantity: 2 }], {
+            ...EMPTY_WEEK_ALLOWANCE,
+            submitted_cards: 2,
+            remaining_cards: 4,
+            open_weeks: [],
+            locked_weeks: [{ week_number: 1, submitted_cards: 2 }]
+          })
+        );
+      }
+      return vaultRouteFetch()(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    render(
+      <MemoryDataRouter initialEntries={["/window/seasons/season-1/weekly-add?week=1"]}>
+        <AppRoutes />
+      </MemoryDataRouter>
+    );
+
+    expect(await screen.findByText("Pre-Week 1 is locked: round 1 is over.")).toBeTruthy();
+    expect(screen.getByText("2 × Lightning Bolt (foil)")).toBeTruthy();
+    expect(screen.queryByText(/your next match has started/)).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "Select Lightning Bolt" })).toBeNull();
+    expect((screen.getByRole("button", { name: "Save Weekly Add" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Import" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("shows Weekly Add alone in its window, which warns about unsaved picks and tells other pages about a save", async () => {
@@ -4669,7 +4737,7 @@ function renderVaultWithSeason({
 }
 
 const NO_WEEKLY_ADD_OPEN_NOTE =
-  "No Weekly Add is open. Your next one opens when your next match result is confirmed, or when your bye week starts.";
+  "No Weekly Add is open. Your next one opens when a result for your next match is entered, or when your bye week starts.";
 
 // Serves the season and this Weekly Add status, and returns the Weekly Add button on the Season Vault page,
 // or in /vault's Season Pool module for the current season.
