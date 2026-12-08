@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import subprocess
 import sys
 from collections import Counter
 from collections.abc import Callable, Coroutine, Iterator
@@ -62,6 +63,7 @@ from app.modules.seasons.schemas import MatchResultResponse
 from app.modules.seasons.shared import BUSINESS_TIMEZONE
 from app.modules.users.models import User, UserStatus
 from tests.integration.test_postgres import (
+    BACKEND_ROOT,
     _alembic_head,
     _drop_test_schema,
     _run_alembic,
@@ -1919,6 +1921,7 @@ def test_an_edit_keeps_a_deleted_decks_stored_deck_until_another_deck_is_picked(
     assert run(_snapshot_deck_ids(entry.id)) == [spare.id]
 
 
+_DECK_LINK_REVISION = "20261205_0041"
 _BEFORE_DECK_LINK_REVISION = "20261204_0040"
 _LINKS_BLOCK_A_DELETE = {
     "season_result_submissions": ("a", False),
@@ -2068,4 +2071,98 @@ def test_the_deck_link_downgrade_refuses_while_a_deleted_decks_result_remains(
         assert run(_recorded_deck_ids(world.ann.id)) == [empty.id]
     finally:
         rerun = _run_alembic("upgrade", "head")
+    assert rerun.returncode == 0, rerun.stderr
+
+
+def test_the_deck_link_downgrade_waits_for_a_deck_delete_then_refuses(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # A deck delete still open when the downgrade starts. Had the guard run before the downgrade
+    # locked the deck and result tables, it would miss the delete and, once the delete committed,
+    # drop the deck id the result recorded (#526, AID-431). The downgrade must wait for the
+    # delete, then see it and refuse (D-146).
+    run = integration_loop.run_until_complete
+    world = _world()
+    groups = _with_decks(world)
+    racing = _season_deck(season_id=world.season.id, user_id=world.ann.id, name="Ann Racing")
+    groups[1].append(racing)
+    run(_seed(world, *groups))
+    run(
+        _act(
+            result_services.submit_match_result,
+            **_player(world, world.ann),
+            score=_ann_wins(world),
+            season_deck_id=racing.id,
+            now=DURING_WEEK_ONE,
+        )
+    )
+    run(_forget_deleted_decks())
+    run(postgres_engine.dispose())
+
+    async def delete_blocks_the_downgrade(writer_pid: int) -> bool:
+        # A fresh connection each time, for a fresh view of pg_stat_activity.
+        async with postgres_engine.connect() as observer:
+            blocked = await observer.scalar(
+                text(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
+                    "WHERE :writer_pid = ANY (pg_blocking_pids(pid)))"
+                ),
+                {"writer_pid": writer_pid},
+            )
+            return bool(blocked)
+
+    async def downgrade_during_a_deck_delete() -> tuple[int, str]:
+        migration: subprocess.Popen[str] | None = None
+        try:
+            async with postgres_engine.connect() as writer:
+                async with writer.begin():
+                    writer_pid = await writer.scalar(text("SELECT pg_backend_pid()"))
+                    await writer.execute(
+                        text("DELETE FROM season_decks WHERE id = :deck_id"),
+                        {"deck_id": racing.id},
+                    )
+                    migration = subprocess.Popen(
+                        [sys.executable, "-m", "alembic", "downgrade", _BEFORE_DECK_LINK_REVISION],
+                        cwd=BACKEND_ROOT,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                    )
+                    # Until the downgrade waits for the delete, or finishes without waiting.
+                    for _ in range(600):
+                        if migration.poll() is not None or await delete_blocks_the_downgrade(
+                            writer_pid
+                        ):
+                            break
+                        await asyncio.sleep(0.05)
+                    else:
+                        pytest.fail(
+                            "The downgrade neither waited for the deck delete nor finished."
+                        )
+                # The delete commits here, while the downgrade waits.
+            _, stderr = migration.communicate(timeout=120)
+            return migration.returncode, stderr
+        finally:
+            # A downgrade still running would race the cleanup's restore of head (AID-440).
+            if migration is not None:
+                if migration.poll() is None:
+                    migration.kill()
+                migration.communicate()
+
+    # From 0041 itself: a downgrade from head runs 0042's first, in the same transaction, and
+    # 0042's lock on season_decks would hold the delete off for 0041 as well.
+    stepped = _run_alembic("downgrade", _DECK_LINK_REVISION)
+    try:
+        assert stepped.returncode == 0, stepped.stderr
+        returncode, stderr = run(downgrade_during_a_deck_delete())
+        assert returncode != 0, stderr
+        assert f"Restore a database backup taken before {_DECK_LINK_REVISION}" in stderr
+        # Nothing changed: the revision, the link and the recorded id are as they were.
+        assert _DECK_LINK_REVISION in _run_alembic("current").stdout
+        assert run(_deck_links(world.ann.id)) == [(None, "Ann Racing")]
+        assert run(_recorded_deck_ids(world.ann.id)) == [racing.id]
+    finally:
+        rerun = _run_alembic("upgrade", "head")
+        run(postgres_engine.dispose())
     assert rerun.returncode == 0, rerun.stderr
