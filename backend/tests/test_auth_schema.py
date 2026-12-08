@@ -175,10 +175,12 @@ def test_register_request_rejects_password_below_minimum() -> None:
         )
 
 
-def test_register_request_rejects_common_password() -> None:
-    with pytest.raises(ValidationError):
-        RegisterRequest(
-            invite_token="signup-invite-token",
-            username="PlayerOne",
-            password="Password123",
-        )
+def test_register_request_leaves_common_password_to_the_register_service() -> None:
+    # The service refuses it with password_policy_failed; see test_auth_api.py.
+    payload = RegisterRequest(
+        invite_token="signup-invite-token",
+        username="PlayerOne",
+        password="Password123",
+    )
+
+    assert payload.password == "Password123"

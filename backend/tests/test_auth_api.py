@@ -320,6 +320,50 @@ def test_register_with_invite_token_returns_verified_user_without_returning_toke
     assert "signup-invite-token" not in response.text
 
 
+def test_register_with_common_password_names_the_policy_failure_and_audits_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    audit_db = AuditCapturingDb()
+    invited_user = make_user(status=UserStatus.PENDING_VERIFICATION, verified=False)
+
+    async def fake_find_active_account_action_token(*args: object, **kwargs: object) -> object:
+        assert kwargs["raw_token"] == "signup-invite-token"
+        return SimpleNamespace(user_id=invited_user.id)
+
+    async def fake_load_user_by_id(*args: object, **kwargs: object) -> User:
+        return invited_user
+
+    monkeypatch.setattr(
+        auth_services,
+        "find_active_account_action_token",
+        fake_find_active_account_action_token,
+    )
+    monkeypatch.setattr(auth_services, "_load_user_by_id", fake_load_user_by_id)
+    app.dependency_overrides[get_db_session] = lambda: audit_db
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/v1/auth/register",
+        json={
+            "username": "Player1",
+            "password": "password1234",
+            "invite_token": "signup-invite-token",
+        },
+    )
+
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "password_policy_failed"
+    assert error["message"] == "Password does not meet policy requirements."
+    assert "password_common" in error["details"]["policy_error_codes"]
+    assert len(audit_db.added) == 1
+    audit_row = audit_db.added[0]
+    assert isinstance(audit_row, AuditLog)
+    assert audit_row.action == "auth.register"
+    assert audit_row.outcome is AuditOutcome.FAILED
+    assert audit_row.metadata_json["reason"] == "policy_failed"
+
+
 def test_email_sender_dependency_uses_local_preview_by_default() -> None:
     sender = get_email_sender(Settings(environment="local"))
 

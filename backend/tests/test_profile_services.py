@@ -199,7 +199,7 @@ def make_profile_view(user: User) -> profile_services.ProfileView:
     )
 
 
-def make_png(width: int, height: int) -> bytes:
+def make_png(width: int, height: int, *, text: bytes | None = None) -> bytes:
     def chunk(tag: bytes, payload: bytes) -> bytes:
         return (
             len(payload).to_bytes(4, "big")
@@ -212,7 +212,8 @@ def make_png(width: int, height: int) -> bytes:
     header = b"\x89PNG\r\n\x1a\n"
     ihdr = pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
     idat = zlib.compress(raw_rows)
-    return header + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
+    text_chunk = chunk(b"tEXt", b"Comment\x00" + text) if text is not None else b""
+    return header + chunk(b"IHDR", ihdr) + text_chunk + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
 
 
 def make_jpeg(width: int, height: int) -> bytes:
@@ -505,11 +506,38 @@ def test_inspect_avatar_upload_rejects_unsupported_declared_content_type() -> No
 def test_inspect_avatar_upload_rejects_animated_png() -> None:
     with pytest.raises(profile_services.ProfileValidationError) as exc_info:
         profile_services.inspect_avatar_upload(
-            data=make_png(64, 64) + b"acTL",
+            data=make_animated_image("PNG"),
             declared_content_type="image/png",
         )
 
     assert exc_info.value.code == "avatar_animated_not_allowed"
+
+
+def test_normalize_avatar_upload_accepts_still_png_with_actl_in_text_chunk() -> None:
+    inspection, _ = profile_services.normalize_avatar_upload(
+        data=make_png(64, 64, text=b"acTL"),
+        declared_content_type="image/png",
+    )
+
+    assert (inspection.content_type, inspection.width, inspection.height) == (
+        "image/png",
+        64,
+        64,
+    )
+
+
+def test_inspect_avatar_upload_rejects_png_with_broken_chunk_lengths() -> None:
+    data = make_png(64, 64)
+    # IHDR's length field claims 14 bytes instead of 13, so the chunk walk desyncs.
+    data = data[:8] + (14).to_bytes(4, "big") + data[12:]
+
+    with pytest.raises(profile_services.ProfileValidationError) as exc_info:
+        profile_services.inspect_avatar_upload(
+            data=data,
+            declared_content_type="image/png",
+        )
+
+    assert exc_info.value.code == "avatar_invalid_image"
 
 
 def test_inspect_avatar_upload_rejects_animated_webp() -> None:
