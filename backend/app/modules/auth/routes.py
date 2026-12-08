@@ -19,6 +19,7 @@ from app.modules.auth.dependencies import (
     get_current_auth_context,
     get_email_sender,
     get_optional_session_token,
+    password_reset_email_allowed,
     request_context_from_request,
     require_verified_user,
     set_session_cookie,
@@ -151,7 +152,12 @@ async def request_password_reset(
     db: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
     email_sender: EmailSender = Depends(get_email_sender),
+    limiter: AuthRateLimiter = Depends(get_auth_rate_limiter),
 ) -> MessageResponse:
+    reply = MessageResponse(message="If an account exists, reset instructions were sent.")
+    # Over the per-email limit the reply is the same, but no link is made, revoked or sent.
+    if not await password_reset_email_allowed(payload.email, settings=settings, limiter=limiter):
+        return reply
     request_context = request_context_from_request(request, settings=settings)
     try:
         preview = await auth_services.request_password_reset(
@@ -166,7 +172,7 @@ async def request_password_reset(
     # Sending after the reply keeps a real account's reply as fast as an unknown email's.
     if preview is not None:
         background_tasks.add_task(_send_password_reset_email, email_sender, preview, request_context)
-    return MessageResponse(message="If an account exists, reset instructions were sent.")
+    return reply
 
 
 @router.post(

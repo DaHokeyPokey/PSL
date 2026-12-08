@@ -264,6 +264,39 @@ def test_probe_identifier_key_is_the_one_the_login_identifier_limiter_spends(
     assert spent == [(harness.LOGIN_IDENTIFIER_SCOPE, harness.probe_identifier_key_hash(config))]
 
 
+def test_probe_email_key_is_the_one_the_password_reset_email_limiter_spends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The harness reads and deletes the probe's per-email reset counters (#536) by this key."""
+    import asyncio
+
+    from app.core.config import Settings
+    from app.modules.auth import dependencies as auth_dependencies
+    from app.modules.auth.schemas import PasswordResetRequest
+
+    config = _config()
+    spent: list[tuple[str, str]] = []
+
+    async def capture(*, scope: str, client_key_hash: str, **kwargs: object) -> bool:
+        spent.append((scope, client_key_hash))
+        return True
+
+    monkeypatch.setattr(auth_dependencies, "consume_rate_limit", capture)
+    reset = PasswordResetRequest(email=harness.PROBE_EMAIL)
+    settings = Settings(environment="test", auth_rate_limit_key=config.auth_rate_limit_key)
+
+    assert asyncio.run(
+        auth_dependencies.PostgresAuthRateLimiter().allow_password_reset_email(
+            reset.email, settings=settings
+        )
+    )
+
+    assert spent == [
+        (harness.PASSWORD_RESET_EMAIL_SCOPE, harness.probe_email_key_hash(config)),
+        (harness.PASSWORD_RESET_EMAIL_DAILY_SCOPE, harness.probe_email_key_hash(config)),
+    ]
+
+
 def test_find_sensitive_values_flags_raw_ips_and_secrets() -> None:
     secrets = ("test-only-multiworker-rate-limit-key", "probe-password")
 

@@ -112,6 +112,9 @@ class FakeAuthRateLimiter:
     async def enforce_trusted_browser_login(self, nonce: str, *, settings: Settings) -> None:
         return None
 
+    async def allow_password_reset_email(self, email: str, *, settings: Settings) -> bool:
+        return True
+
 
 class CountingRateLimitStore:
     """Stands in for the PostgreSQL counters behind the real PostgresAuthRateLimiter."""
@@ -119,6 +122,9 @@ class CountingRateLimitStore:
     def __init__(self) -> None:
         self.attempts: dict[tuple[str, str], int] = {}
         self.limits: dict[str, tuple[int, float]] = {}
+        self.window_starts: dict[tuple[str, str], float] = {}
+        # Seconds; a test moves it forward to let a fixed window expire.
+        self.now = 0.0
 
     async def consume(
         self,
@@ -130,7 +136,10 @@ class CountingRateLimitStore:
     ) -> bool:
         self.limits[scope] = (max_attempts, window_seconds)
         key = (scope, client_key_hash)
-        self.attempts[key] = self.attempts.get(key, 0) + 1
+        if key not in self.window_starts or self.now >= self.window_starts[key] + window_seconds:
+            self.window_starts[key] = self.now
+            self.attempts[key] = 0
+        self.attempts[key] += 1
         return self.attempts[key] <= max_attempts
 
 
@@ -924,6 +933,140 @@ def test_login_identifier_limiter_failure_fails_closed(
         }
     }
     assert calls == []
+
+
+_RESET_REPLY = {"message": "If an account exists, reset instructions were sent."}
+_RESET_EMAIL = "player@example.com"
+
+
+def _count_reset_calls(
+    monkeypatch: pytest.MonkeyPatch, *, account_exists: bool = True
+) -> tuple[list[str], CapturingEmailSender]:
+    """Fakes the reset service: the emails it was asked for, and the sender of its links."""
+    emails: list[str] = []
+    sender = CapturingEmailSender()
+
+    async def fake_request_password_reset(*args: object, **kwargs: object) -> EmailPreview | None:
+        emails.append(str(kwargs["email"]))
+        if not account_exists:
+            return None
+        return EmailPreview(
+            recipient_email=_RESET_EMAIL,
+            purpose=AccountActionTokenType.PASSWORD_RESET,
+            subject="Reset your PSL password",
+            action_url=f"http://localhost:5173/reset-password#link-{len(emails)}",
+            expires_at=datetime(2026, 5, 24, 13, 0, tzinfo=UTC),
+        )
+
+    monkeypatch.setattr(auth_services, "request_password_reset", fake_request_password_reset)
+    app.dependency_overrides[get_email_sender] = lambda: sender
+    return emails, sender
+
+
+def _request_reset_from(address: str, email: str = _RESET_EMAIL) -> Any:
+    client = TestClient(app, client=(address, 50000))
+    return client.post("/api/v1/auth/password-reset/request", json={"email": email})
+
+
+@pytest.mark.parametrize("account_exists", [True, False], ids=["real-account", "unknown-email"])
+def test_password_reset_email_limit_applies_from_every_address(
+    monkeypatch: pytest.MonkeyPatch,
+    rate_limit_counters: CountingRateLimitStore,
+    account_exists: bool,
+) -> None:
+    emails, sender = _count_reset_calls(monkeypatch, account_exists=account_exists)
+
+    responses = [_request_reset_from(f"203.0.113.{attempt}") for attempt in range(4)]
+
+    assert [response.status_code for response in responses] == [202] * 4
+    assert [response.json() for response in responses] == [_RESET_REPLY] * 4
+    # The fourth never reaches the service, so it doesn't revoke the third link.
+    assert emails == [_RESET_EMAIL] * 3
+    expected_links = [f"http://localhost:5173/reset-password#link-{n}" for n in (1, 2, 3)]
+    assert [preview.action_url for preview in sender.sent] == (
+        expected_links if account_exists else []
+    )
+    assert rate_limit_counters.limits["auth.password_reset_email"] == (3, 15 * 60)
+    assert rate_limit_counters.limits["auth.password_reset_email_daily"] == (10, 24 * 60 * 60)
+
+
+def test_password_reset_email_daily_limit_counts_only_requests_the_short_limit_let_through(
+    monkeypatch: pytest.MonkeyPatch,
+    rate_limit_counters: CountingRateLimitStore,
+) -> None:
+    emails, sender = _count_reset_calls(monkeypatch)
+    attempt = 0
+    # 15-minute windows: 3 of 5 sent, then 3, 3, and 1 of 2 once the day's 10 are spent.
+    for burst in (5, 3, 3, 2):
+        for _ in range(burst):
+            response = _request_reset_from(f"203.0.113.{attempt}")
+            assert (response.status_code, response.json()) == (202, _RESET_REPLY)
+            attempt += 1
+        rate_limit_counters.now += 15 * 60
+
+    assert len(emails) == 10
+    assert len(sender.sent) == 10
+
+    rate_limit_counters.now += 24 * 60 * 60
+    assert _request_reset_from("198.51.100.7").status_code == 202
+    assert len(sender.sent) == 11
+
+
+def test_password_reset_email_limit_keys_on_the_hmac_of_the_normalised_email(
+    monkeypatch: pytest.MonkeyPatch,
+    rate_limit_counters: CountingRateLimitStore,
+) -> None:
+    emails, _ = _count_reset_calls(monkeypatch)
+    spellings = ["Player@Example.com", " player@example.com ", "PLAYER@EXAMPLE.COM", _RESET_EMAIL]
+
+    for attempt, email in enumerate(spellings):
+        assert _request_reset_from(f"203.0.113.{attempt}", email).status_code == 202
+
+    assert len(emails) == 3
+    email_keys = {
+        key
+        for scope, key in rate_limit_counters.attempts
+        if scope.startswith("auth.password_reset_email")
+    }
+    assert email_keys == {
+        auth_dependencies.rate_limit_client_key(
+            _RESET_EMAIL,
+            purpose="auth.password_reset_email-rate-limit-email",
+            settings=get_settings(),
+        )
+    }
+    assert all(_RESET_EMAIL not in key.casefold() for key in email_keys)
+
+
+@pytest.mark.parametrize(
+    "failing_scope", ["auth.password_reset_email", "auth.password_reset_email_daily"]
+)
+def test_password_reset_email_limiter_failure_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+    rate_limit_counters: CountingRateLimitStore,
+    failing_scope: str,
+) -> None:
+    emails, sender = _count_reset_calls(monkeypatch)
+
+    async def fail_email_counter(*, scope: str, **kwargs: Any) -> bool:
+        if scope == failing_scope:
+            raise auth_dependencies.AuthRateLimiterUnavailableError()
+        return await rate_limit_counters.consume(scope=scope, **kwargs)
+
+    monkeypatch.setattr(auth_dependencies, "consume_rate_limit", fail_email_counter)
+
+    response = _request_reset_from("203.0.113.30")
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "error": {
+            "code": "auth_rate_limiter_unavailable",
+            "message": "Authentication is temporarily unavailable.",
+            "request_id": ANY,
+        }
+    }
+    assert emails == []
+    assert sender.sent == []
 
 
 _PASSWORD = "right-Passw0rd!"

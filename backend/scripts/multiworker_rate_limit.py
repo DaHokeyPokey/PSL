@@ -74,6 +74,8 @@ HEALTH_PATH = "/healthz"
 LOGIN_SCOPE = "auth.login"
 LOGIN_IDENTIFIER_SCOPE = "auth.login_identifier"
 PASSWORD_RESET_SCOPE = "auth.password_reset_request"
+PASSWORD_RESET_EMAIL_SCOPE = "auth.password_reset_email"
+PASSWORD_RESET_EMAIL_DAILY_SCOPE = "auth.password_reset_email_daily"
 PROBE_IDENTIFIER = "multiworker-rate-limit-probe"
 PROBE_PASSWORD = "multiworker-probe-credential-never-valid"
 PROBE_EMAIL = "multiworker-rate-limit-probe@example.test"
@@ -291,6 +293,18 @@ def probe_identifier_key_hash(config: HarnessConfig) -> str:
     hashed = hash_shared_correlation_value(
         PROBE_IDENTIFIER,
         purpose=f"{LOGIN_IDENTIFIER_SCOPE}-rate-limit-identifier",
+        key=config.auth_rate_limit_key,
+    )
+    assert hashed is not None
+    return hashed
+
+
+def probe_email_key_hash(config: HarnessConfig) -> str:
+    """The key of the probe's per-email reset counters (#536), which the reset phase also
+    spends; PROBE_EMAIL is already normalised the way PasswordResetRequest does it."""
+    hashed = hash_shared_correlation_value(
+        PROBE_EMAIL,
+        purpose=f"{PASSWORD_RESET_EMAIL_SCOPE}-rate-limit-email",
         key=config.auth_rate_limit_key,
     )
     assert hashed is not None
@@ -891,6 +905,9 @@ def _probe_rows_params(config: HarnessConfig) -> dict[str, str]:
         "identifier_hash": probe_identifier_key_hash(config),
         "reset_scope": PASSWORD_RESET_SCOPE,
         "reset_hash": probe_client_key_hash(config, PASSWORD_RESET_SCOPE),
+        "reset_email_scope": PASSWORD_RESET_EMAIL_SCOPE,
+        "reset_email_daily_scope": PASSWORD_RESET_EMAIL_DAILY_SCOPE,
+        "reset_email_hash": probe_email_key_hash(config),
     }
 
 
@@ -899,7 +916,9 @@ _LOGIN_ROWS_PREDICATE = (
     "OR (scope = :identifier_scope AND client_key_hash = :identifier_hash)"
 )
 _PROBE_ROWS_PREDICATE = (
-    f"({_LOGIN_ROWS_PREDICATE} OR (scope = :reset_scope AND client_key_hash = :reset_hash))"
+    f"({_LOGIN_ROWS_PREDICATE} OR (scope = :reset_scope AND client_key_hash = :reset_hash) "
+    "OR (scope IN (:reset_email_scope, :reset_email_daily_scope) "
+    "AND client_key_hash = :reset_email_hash))"
 )
 
 

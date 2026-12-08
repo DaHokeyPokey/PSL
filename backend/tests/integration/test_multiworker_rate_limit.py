@@ -184,11 +184,16 @@ def test_counter_rows_store_hmac_client_keys_for_the_probe_only(
         "auth.login",
         "auth.login_identifier",
         "auth.password_reset_request",
+        "auth.password_reset_email",
+        "auth.password_reset_email_daily",
     }
     expected_hashes = {
         harness.probe_client_key_hash(harness_config, scope)
         for scope in ("auth.login", "auth.password_reset_request")
-    } | {harness.probe_identifier_key_hash(harness_config)}
+    } | {
+        harness.probe_identifier_key_hash(harness_config),
+        harness.probe_email_key_hash(harness_config),
+    }
     assert {row["client_key_hash"] for row in rows} == expected_hashes
     for row in rows:
         assert row["client_key_hash"].startswith("hmac-sha256:")
