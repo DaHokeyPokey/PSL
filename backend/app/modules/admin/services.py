@@ -412,8 +412,9 @@ async def create_account_invite(
                 resource_id=user.id,
                 reason="existing_verified_account",
             )
-            if commit:
-                await db.commit()
+            # Committed even when commit=False: nothing else is written yet, and the rollback below
+            # would otherwise drop the refusal's audit row (#542).
+            await db.commit()
             raise AccountInviteUnavailableError()
 
         if user is None:
@@ -1006,7 +1007,8 @@ async def list_admin_audit_logs(
 
 
 # Failed audit rows a user's own mistake causes, by action and reason (#422, AID-320): a wrong
-# password, a bad, expired or used link, a weak password, an invite for a registered email.
+# password, a bad, expired or used link, a weak password, an invite for a registered email,
+# deleting an invite whose account is in use, a bootstrap grant for an unknown user (#542).
 # Admin health counts only failures that mean the system misbehaved; anything else still counts.
 _USER_MISTAKE_FAILURES: tuple[tuple[str, str], ...] = (
     ("auth.password_change", "invalid_credentials"),
@@ -1021,6 +1023,8 @@ _USER_MISTAKE_FAILURES: tuple[tuple[str, str], ...] = (
     ("auth.email_verification", "invalid_or_expired"),
     ("auth.email_verification", "signup_invite_requires_registration"),
     ("admin.account_invite", "existing_verified_account"),
+    ("admin.account_invite_delete", "invite_in_use"),
+    ("admin.bootstrap_role_grant", "user_not_found"),
 )
 
 

@@ -314,30 +314,39 @@ def test_create_account_invite_creates_placeholder_with_policy_valid_password(
     assert session.rollback_count == 0
 
 
-def test_create_account_invite_commit_false_does_not_commit_existing_verified_user(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_admin_account_invite_route_refusal_for_verified_email_keeps_failed_audit_row() -> None:
+    # The route passes commit=False; the refusal's audit row must still be committed (#542).
     user = make_user(verified=True)
-    session = FakeSession([[user]])
+    committed: list[list[object]] = []
 
-    async def fake_audit(*args: object, **kwargs: object) -> None:
-        pass
+    class CommitRecordingSession(FakeSession):
+        async def commit(self) -> None:
+            await super().commit()
+            committed.append(list(self.added))
 
-    monkeypatch.setattr(admin_services, "_write_account_invite_audit", fake_audit)
+    session = CommitRecordingSession([[user]])
+    sender = CapturingEmailSender()
+    app.dependency_overrides[get_db_session] = lambda: session
+    app.dependency_overrides[require_verified_user] = lambda: make_context(
+        roles=(GlobalRole.ADMIN,)
+    )
+    app.dependency_overrides[get_email_sender] = lambda: sender
 
-    with pytest.raises(admin_services.AccountInviteUnavailableError):
-        asyncio.run(
-            admin_services.create_account_invite(
-                cast(admin_services.AdminDbSession, session),
-                actor_user_id=uuid.uuid4(),
-                email=user.email,
-                invitation_base_url="http://localhost:5173",
-                commit=False,
-            )
-        )
+    response = TestClient(app).post("/api/v1/admin/account-invites", json={"email": user.email})
 
-    assert session.commit_count == 0
-    assert session.rollback_count == 1
+    assert response.status_code == 409
+    assert len(committed) == 1
+    # The audit row is the only row written: no placeholder user, no signup token.
+    [audit_log] = committed[0]
+    assert session.added == [audit_log]
+    assert isinstance(audit_log, AuditLog)
+    assert (audit_log.action, audit_log.outcome, audit_log.resource_id) == (
+        "admin.account_invite",
+        AuditOutcome.FAILED,
+        user.id,
+    )
+    assert audit_log.metadata_json == {"reason": "existing_verified_account"}
+    assert sender.sent == []
 
 
 def test_create_account_invite_link_lasts_seven_days(
@@ -870,6 +879,8 @@ def _admin_health_with_one_failure(action: str, reason: str | None) -> Any:
         ("auth.email_verification", "invalid_or_expired"),
         ("auth.email_verification", "signup_invite_requires_registration"),
         ("admin.account_invite", "existing_verified_account"),
+        ("admin.account_invite_delete", "invite_in_use"),
+        ("admin.bootstrap_role_grant", "user_not_found"),
     ],
 )
 def test_admin_health_does_not_count_a_user_mistake_as_an_error(action: str, reason: str) -> None:
@@ -885,6 +896,9 @@ def test_admin_health_does_not_count_a_user_mistake_as_an_error(action: str, rea
         ("auth.password_reset.email_failed", None),
         ("auth.password_reset", "missing_user"),
         ("auth.email_verification", "missing_user"),
+        # Only the exact action and reason pair is a user mistake.
+        ("admin.account_invite_delete", "user_not_found"),
+        ("admin.bootstrap_role_grant", "invite_in_use"),
     ],
 )
 def test_admin_health_counts_a_system_failure_as_an_error(action: str, reason: str | None) -> None:
