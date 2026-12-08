@@ -2549,6 +2549,7 @@ def _bye_world(
         players=players,
         schedules={"regular": regular, "playoff": playoff},
         rounds=rounds,
+        round_one_match=round_one_match,
     )
 
 
@@ -4356,6 +4357,89 @@ def test_card_pool_breakdown_packs_match_the_weekly_add_allowances(
     rows = _read_breakdown_rows(world, week=week)
 
     assert rows[player].packs_earned * 14 == allowance_cards
+
+
+def _add_legacy_entries(world: SimpleNamespace, *, same_time: bool) -> None:
+    """Gives the round 1 match two entries in one attempt, as rows from before migration 0040 can
+    have: B's says B won, A's later one says A won. With same_time both have one submitted_at
+    and B's has the lower id; otherwise B's is earlier but has the higher id. B's is the entry
+    the result reads first (submitted_at, then id), as results.py does."""
+    match = world.round_one_match
+    first_at = datetime(2026, 6, 3, 12, 0, tzinfo=UTC)
+    rows = (
+        ("b", uuid.UUID(int=1 if same_time else 2), first_at),
+        ("a", uuid.UUID(int=2 if same_time else 1), first_at if same_time else first_at + timedelta(hours=1)),
+    )
+    world.db.session.add_all(
+        SeasonResultSubmission(
+            id=entry_id,
+            season_id=match.season_id,
+            schedule_id=match.schedule_id,
+            match_id=match.id,
+            user_id=world.players[name],
+            attempt_number=1,
+            kind=SeasonResultSubmissionKind.ENTRY,
+            winner_user_id=world.players[name],
+            player_one_game_wins=2 if name == "a" else 1,
+            player_two_game_wins=1 if name == "a" else 2,
+            submitted_at=submitted_at,
+        )
+        for name, entry_id, submitted_at in rows
+    )
+    world.db.session.commit()
+
+
+# Before migration 0040 a match's conflicting entries both stayed entries: a result counts once,
+# from the entry results.py reads, the earliest (#527 review R1).
+@pytest.mark.parametrize("same_time", [False, True], ids=["earlier", "same_time_lower_id"])
+@pytest.mark.parametrize(
+    "round_one_result",
+    [
+        # Settled by the commissioner: the result names its winner, B.
+        SeasonMatchResultStatus.CONFIRMED,
+        # Still open: B's earliest entry names the winner.
+        SeasonMatchResultStatus.DISPUTED,
+        SeasonMatchResultStatus.PENDING,
+    ],
+)
+def test_a_result_with_two_legacy_entries_counts_once(
+    round_one_result: SeasonMatchResultStatus, same_time: bool
+) -> None:
+    world = _bye_world(round_one_result=round_one_result, round_one_entered=False)
+    _add_legacy_entries(world, same_time=same_time)
+
+    packs = asyncio.run(
+        card_pool_services.load_packs_earned(
+            world.db, season=world.season, owner_user_ids=list(world.players.values())
+        )
+    )
+
+    # 6 initial packs; A's loss earns 2 and its round 2 bye 1, B's win 1, C's bye 1.
+    assert {name: packs[user_id] for name, user_id in world.players.items()} == {
+        "a": 9,
+        "b": 7,
+        "c": 7,
+    }
+    # The Weekly Add for Week 1 (stored week 2) and the Card Pool table's Packs agree.
+    rows = _read_breakdown_rows(world, week=1)
+    for name in ("a", "b"):
+        allowance_cards = sum(
+            asyncio.run(
+                get_weekly_intake_allowance(
+                    world.db,
+                    season_id=world.season.id,
+                    actor_user_id=world.players[name],
+                    week_number=week_number,
+                )
+            ).allowance_cards
+            for week_number in (1, 2)
+        )
+        assert rows[name].packs_earned * 14 == allowance_cards
+    # What opens and locks the Weekly Adds sees the match once.
+    matches = asyncio.run(
+        world.db.execute(card_pool_services._player_matches(world.season.id, (world.players["a"],)))
+    ).all()
+    assert sum(1 for row in matches if row[2] == world.round_one_match.id) == 1
 
 
 @pytest.mark.parametrize(("query", "week"), [("", None), ("?week=2", 2)])

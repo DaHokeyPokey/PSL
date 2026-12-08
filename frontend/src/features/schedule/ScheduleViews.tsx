@@ -201,10 +201,16 @@ export function SeasonMatchPage() {
       );
       return;
     }
+    // The date input shows a timed agreement's date in the viewer's zone. With only the time cleared, the agreement
+    // keeps its New York date, which locks the Weekly Add; a date the player changed is sent as typed.
+    const agreedDate =
+      !enteredMoment && match.agreedMatchTimeAt && enteredDate === agreedInputs(match)[0]
+        ? (match.agreedMatchDate ?? enteredDate)
+        : enteredDate;
     const matchId = match.id;
     const agreedText = enteredMoment
       ? formatMatchTime(enteredMoment.toISOString())
-      : formatAgreedMatchTime({ agreedMatchDate: enteredDate || null, agreedMatchTimeAt: null });
+      : formatAgreedMatchTime({ agreedMatchDate: agreedDate || null, agreedMatchTimeAt: null });
     confirmAction({
       confirmLabel: "Save agreed time",
       message: agreedText ? `Save agreed time: ${agreedText}?` : "Clear the agreed time?",
@@ -215,7 +221,7 @@ export function SeasonMatchPage() {
             seasonId,
             matchId,
             enteredMoment?.toISOString() ?? null,
-            enteredDate && !enteredMoment ? enteredDate : null
+            agreedDate && !enteredMoment ? agreedDate : null
           );
           setMatch(updatedMatch);
           showAgreed(updatedMatch);

@@ -383,6 +383,10 @@ function buildScheduleEnvelope(
           },
           bye_player: null,
           agreed_match_time_at: agreedMatchTimeAt,
+          agreed_match_date:
+            agreedMatchTimeAt === null
+              ? null
+              : new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date(agreedMatchTimeAt)),
           agreed_match_time_set_by_user_id: "user-2",
           result_summary:
             matchStatus === "completed"
@@ -3556,6 +3560,69 @@ describe("season routes", () => {
     expect(agreedDateInput.value).toBe("2026-06-09");
     expect((screen.getByLabelText(/^Agreed match time/) as HTMLInputElement).value).toBe("");
     expect(screen.getByText("Agreed time").nextElementSibling?.textContent).toBe("Tue, Jun 9");
+  });
+
+  // The date input shows a timed agreement's date in the viewer's zone; clearing only the time keeps the agreement's
+  // New York date, which locks the Weekly Add (#527 review R2).
+  it.each([
+    // 12:30 AM EDT on Thu, Jun 3 is 9:30 PM PDT on Wed, Jun 2.
+    { zone: "America/Los_Angeles", stored: "2027-06-03T04:30:00Z", shownDate: "2027-06-02", leagueDate: "2027-06-03", day: "Thu, Jun 3" },
+    // 12:30 PM EDT on Wed, Jun 2 is 1:30 AM JST on Thu, Jun 3.
+    { zone: "Asia/Tokyo", stored: "2027-06-02T16:30:00Z", shownDate: "2027-06-03", leagueDate: "2027-06-02", day: "Wed, Jun 2" }
+  ])("keeps the agreed New York date when a viewer in $zone clears only the time", async ({ zone, stored, shownDate, leagueDate, day }) => {
+    switchTimeZone(zone);
+    const fetchMock = futureMatchFetchMock(stored, null).mockResolvedValueOnce(jsonResponse(matchEnvelope(null, leagueDate)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const agreedTimeInput = (await screen.findByLabelText(/^Agreed match time/)) as HTMLInputElement;
+    expect((screen.getByLabelText("Agreed match date") as HTMLInputElement).value).toBe(shownDate);
+    await user.clear(agreedTimeInput);
+    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+    expect(within(await findStepDialog("Save agreed time")).getByText(`Save agreed time: ${day}?`)).toBeTruthy();
+    await confirmStep(user, "Save agreed time");
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/v1/seasons/season-1/schedule/matches/match-1/agreed-time",
+        expect.objectContaining({
+          body: JSON.stringify({ agreed_match_date: leagueDate, agreed_match_time_at: null }),
+          method: "PUT"
+        })
+      );
+    });
+  });
+
+  it("sends a date the player changed, with the time cleared, as typed", async () => {
+    switchTimeZone("America/Los_Angeles");
+    const fetchMock = futureMatchFetchMock("2027-06-03T04:30:00Z", null).mockResolvedValueOnce(
+      jsonResponse(matchEnvelope(null, "2027-06-05"))
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const agreedTimeInput = (await screen.findByLabelText(/^Agreed match time/)) as HTMLInputElement;
+    const agreedDateInput = screen.getByLabelText("Agreed match date") as HTMLInputElement;
+    await user.clear(agreedDateInput);
+    await user.type(agreedDateInput, "2027-06-05");
+    await user.clear(agreedTimeInput);
+    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+    expect(within(await findStepDialog("Save agreed time")).getByText("Save agreed time: Sat, Jun 5?")).toBeTruthy();
+    await confirmStep(user, "Save agreed time");
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/v1/seasons/season-1/schedule/matches/match-1/agreed-time",
+        expect.objectContaining({
+          body: JSON.stringify({ agreed_match_date: "2027-06-05", agreed_match_time_at: null }),
+          method: "PUT"
+        })
+      );
+    });
   });
 
   it("returns to the Commissioner portal when match entry opens from Commissioner", async () => {

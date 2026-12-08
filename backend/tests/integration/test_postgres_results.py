@@ -62,6 +62,7 @@ from app.modules.seasons.models import (
 from app.modules.seasons.schemas import MatchResultResponse
 from app.modules.seasons.shared import BUSINESS_TIMEZONE
 from app.modules.users.models import User, UserStatus
+from app.modules.vault import services as vault_services
 from tests.integration.test_postgres import (
     BACKEND_ROOT,
     _alembic_head,
@@ -2166,3 +2167,67 @@ def test_the_deck_link_downgrade_waits_for_a_deck_delete_then_refuses(
         rerun = _run_alembic("upgrade", "head")
         run(postgres_engine.dispose())
     assert rerun.returncode == 0, rerun.stderr
+
+
+@pytest.mark.parametrize(
+    "status",
+    [SeasonMatchResultStatus.CONFIRMED, SeasonMatchResultStatus.DISPUTED],
+    ids=["settled", "disputed"],
+)
+def test_a_result_with_two_legacy_entries_counts_once_in_postgres(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+    status: SeasonMatchResultStatus,
+) -> None:
+    # Before migration 0040 a match's conflicting entries both stayed entries. The result counts
+    # once, from the earliest (submitted_at, then id), as results.py reads it (#527 review R1):
+    # here Bea's, which has the higher uuid, so only PostgreSQL's timestamp order picks it.
+    del postgres_engine
+    run = integration_loop.run_until_complete
+    world = _world()
+    world.season.initial_pack_count = 1
+    world.season.season_pack_count = 16
+    [match] = world.matches
+    low_id, high_id = sorted((uuid4(), uuid4()))
+    entered_at = datetime(2026, 6, 2, 16, tzinfo=UTC)
+    entries = [
+        SeasonResultSubmission(
+            id=entry_id,
+            season_id=match.season_id,
+            schedule_id=match.schedule_id,
+            match_id=match.id,
+            user_id=user.id,
+            attempt_number=1,
+            kind=SeasonResultSubmissionKind.ENTRY,
+            winner_user_id=user.id,
+            player_one_game_wins=2 if user is world.ann else 0,
+            player_two_game_wins=0 if user is world.ann else 2,
+            submitted_at=submitted_at,
+        )
+        for entry_id, user, submitted_at in (
+            (high_id, world.bea, entered_at),
+            (low_id, world.ann, entered_at + timedelta(hours=1)),
+        )
+    ]
+    settled_by_bea = status is SeasonMatchResultStatus.CONFIRMED
+    result = _result(
+        match,
+        status,
+        winner=world.bea.id if settled_by_bea else None,
+        games=(0, 2) if settled_by_bea else None,
+    )
+    run(_seed(world, [result], entries))
+
+    async def read() -> tuple[dict[UUID, int], int]:
+        async with db_session.get_sessionmaker()() as db:
+            packs = await vault_services.load_packs_earned(
+                db, season=world.season, owner_user_ids=[world.ann.id, world.bea.id]
+            )
+            rows = await db.execute(vault_services._player_matches(world.season.id, (world.ann.id,)))
+            return packs, sum(1 for row in rows.all() if row[2] == match.id)
+
+    packs, match_rows = run(read())
+
+    # Bea won: 1 pack for her, 2 for Ann's loss, on top of the initial pack, once each.
+    assert packs == {world.ann.id: 3, world.bea.id: 2}
+    assert match_rows == 1

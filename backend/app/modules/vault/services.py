@@ -8,7 +8,8 @@ from datetime import date, datetime, time, timedelta
 from typing import Any, Literal, Protocol, cast
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, Select, and_, case, delete, func, or_, select, text
+from sqlalchemy import ColumnElement, Select, and_, case, delete, exists, func, or_, select, text
+from sqlalchemy.orm import aliased
 
 from app.core.security import utc_now
 from app.modules.audit.models import AuditOutcome
@@ -624,11 +625,26 @@ _ENTERED_RESULT = (SeasonMatchResultStatus.PENDING, SeasonMatchResultStatus.DISP
 
 def _current_entry() -> ColumnElement[bool]:
     """Joins a result to the entry of its current attempt: a pending or disputed result counts
-    from it, with its winner (#527). An attempt has one entry; a reset starts a new attempt."""
+    from it, with its winner (#527). A reset starts a new attempt. Before migration 0040 an
+    attempt's conflicting entries both stayed entries, so it joins only the earliest, by
+    submitted_at then id, the one results.py reads (#527 review R1)."""
+    earlier = aliased(SeasonResultSubmission)
     return and_(
         SeasonResultSubmission.match_id == SeasonMatchResult.match_id,
         SeasonResultSubmission.attempt_number == SeasonMatchResult.attempt_number,
         SeasonResultSubmission.kind == SeasonResultSubmissionKind.ENTRY,
+        ~exists().where(
+            earlier.match_id == SeasonResultSubmission.match_id,
+            earlier.attempt_number == SeasonResultSubmission.attempt_number,
+            earlier.kind == SeasonResultSubmissionKind.ENTRY,
+            or_(
+                earlier.submitted_at < SeasonResultSubmission.submitted_at,
+                and_(
+                    earlier.submitted_at == SeasonResultSubmission.submitted_at,
+                    earlier.id < SeasonResultSubmission.id,
+                ),
+            ),
+        ),
     )
 
 
