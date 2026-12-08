@@ -4751,7 +4751,18 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
   });
 
   it("copies and saves a deck a Weekly Add save changed while it had unsaved edits (#534)", async () => {
-    const { user } = await openDeckXChangedByWeeklyAdd();
+    const { fetchMock, user } = await openDeckXChangedByWeeklyAdd();
+    // Deck X's save answers with the cards it sent, as the server stores them.
+    const sentDeckCards: unknown[] = [];
+    const baseFetch = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      if (init?.method === "PUT" && requestUrl(input).pathname.endsWith("/seasons/season-1/decks/season-deck-1/cards")) {
+        const { cards } = JSON.parse(String(init.body)) as { cards: unknown[] };
+        sentDeckCards.push(cards);
+        return jsonResponse(seasonDeckDetailEnvelope(cards.length));
+      }
+      return baseFetch(input, init);
+    });
 
     // The copy is of the deck the server holds, so it loads instead of taking the cards from before the Weekly Add.
     await user.click(screen.getByRole("button", { name: "Deck home" }));
@@ -4775,6 +4786,16 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     ).toBeTruthy();
     await confirmStep(user, "Save Deck");
     expect(await screen.findByText("Deck saved.")).toBeTruthy();
+    // It saves the player's three Lightning Bolts, not the deck the Weekly Add left.
+    const boltPrintingId = BASE_SEARCH_CARDS[0].id;
+    expect(sentDeckCards).toEqual([
+      [
+        { card_printing_id: boltPrintingId, selected_card_id: "selected-bolt-1" },
+        { card_printing_id: boltPrintingId, selected_card_id: "selected-bolt-2" },
+        { card_printing_id: boltPrintingId }
+      ]
+    ]);
+    expect(within(deckPanel).getByText("3 / 40 cards")).toBeTruthy();
     expect(within(deckPanel).queryByText(WEEKLY_ADD_CHANGED_DECK_NOTE)).toBeNull();
     expect(within(deckPanel).queryByText("Unsaved changes")).toBeNull();
   });
@@ -4789,18 +4810,77 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     expect(within(deckPanel).queryByText("Unsaved changes")).toBeNull();
     expect(within(deckPanel).queryByText(WEEKLY_ADD_CHANGED_DECK_NOTE)).toBeNull();
   });
+
+  it("discards to the server's current deck when a Weekly Add changes it while the Discard step is open (#534)", async () => {
+    const { deck, deckPanel, fetchMock, pool, user } = await openDeckXWithUnsavedBolt();
+    const deckXLoads = () =>
+      fetchMock.mock.calls.filter(([input]) =>
+        requestUrl(input).pathname.endsWith("/seasons/season-1/decks/user-1/season-deck-1")
+      ).length;
+
+    await user.click(within(deckPanel).getByRole("button", { name: "Discard Deck" }));
+    await findStepDialog("Discard Deck");
+    await announceWeeklyAddChangedDeckX({ deck, fetchMock, pool });
+    expect(await within(deckPanel).findByText(WEEKLY_ADD_CHANGED_DECK_NOTE)).toBeTruthy();
+    const loadsBefore = deckXLoads();
+
+    // The step opened before the Weekly Add, but discarding loads the deck the server holds now.
+    await confirmStep(user, "Discard Deck");
+    expect(await within(deckPanel).findByText("1 / 40 cards")).toBeTruthy();
+    expect(deckXLoads()).toBe(loadsBefore + 1);
+    expect(within(deckPanel).queryByText("Unsaved changes")).toBeNull();
+    expect(within(deckPanel).queryByText(WEEKLY_ADD_CHANGED_DECK_NOTE)).toBeNull();
+  });
+
+  it("copies the server's current deck when a Weekly Add changes it while the Copy step is open (#534)", async () => {
+    const { deck, fetchMock, pool, user } = await openDeckXWithUnsavedBolt();
+
+    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(screen.getByRole("button", { name: "Copy Deck X" }));
+    await findStepDialog("Copy Deck");
+    await announceWeeklyAddChangedDeckX({ deck, fetchMock, pool });
+
+    // The step opened before the Weekly Add, but the copy loads instead of taking the cards from before it.
+    await confirmStep(user, "Copy Deck");
+    expect(await screen.findByText("Deck copied.")).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: /^Deck X Copy.*cards/ }));
+    const copyPanel = await screen.findByRole("region", { name: "Deck X Copy" });
+    expect(await within(copyPanel).findByText("1 / 40 cards")).toBeTruthy();
+  });
+
+  it("copies the server's current deck when a Weekly Add changes a deck without unsaved edits while the Copy step is open (#534)", async () => {
+    const pool = { items: [seasonPoolEntry({ quantity: 2 })] };
+    const deck: SeasonDeckFixture = { copies: 2 };
+    const { fetchMock, user } = renderVaultWithSeason({ deck, pool });
+    await openVaultSeasonModule(user, "left", "Season Pool");
+    await openVaultSeasonModule(user, "right", "Season Decks");
+    await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
+    await within(await screen.findByRole("region", { name: "Deck X" })).findByText("2 / 40 cards");
+
+    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(screen.getByRole("button", { name: "Copy Deck X" }));
+    await findStepDialog("Copy Deck");
+    await announceWeeklyAddChangedDeckX({ deck, fetchMock, pool });
+
+    // The step opened on the two cards Deck X held then, but the copy is of the one it holds now.
+    await confirmStep(user, "Copy Deck");
+    expect(await screen.findByText("Deck copied.")).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: /^Deck X Copy.*cards/ }));
+    const copyPanel = await screen.findByRole("region", { name: "Deck X Copy" });
+    expect(await within(copyPanel).findByText("1 / 40 cards")).toBeTruthy();
+  });
 });
 
 const WEEKLY_ADD_CHANGED_DECK_NOTE =
   "Your Weekly Add changed this deck. Reload it to see the change; reloading drops your unsaved edits.";
 
-// /vault with Deck X open: two saved Lightning Bolts and a third unsaved, after a Weekly Add save took one
-// out of the Season Pool and the deck (#534).
-async function openDeckXChangedByWeeklyAdd() {
+// /vault with Deck X open: two saved Lightning Bolts and a third unsaved. A Weekly Add save, this page's or
+// another window's, takes one out of the Season Pool and the deck (#534).
+async function openDeckXWithUnsavedBolt() {
   const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
   const pool = { items: [seasonPoolEntry({ quantity: 2 })] };
   const deck: SeasonDeckFixture = { copies: 2 };
-  const { user } = renderVaultWithSeason({
+  const { fetchMock, user } = renderVaultWithSeason({
     deck,
     pool,
     putResponse: () => {
@@ -4828,7 +4908,12 @@ async function openDeckXChangedByWeeklyAdd() {
   await within(deckPanel).findByText("2 / 40 cards");
   dragSelectedTileToTarget(await findNamedCardTile(poolPanel, { name: "Lightning Bolt" }), deckPanel);
   expect(await within(deckPanel).findByText("3 / 40 cards")).toBeTruthy();
+  return { deck, deckPanel, fetchMock, pool, poolPanel, user };
+}
 
+// The same, after this page's Weekly Add save took a Lightning Bolt out of the Season Pool and the deck (#534).
+async function openDeckXChangedByWeeklyAdd() {
+  const { deckPanel, fetchMock, poolPanel, user } = await openDeckXWithUnsavedBolt();
   const weeklyAddButton = within(poolPanel).getByRole("button", { name: "Weekly Add" });
   await waitFor(() => {
     expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false");
@@ -4839,7 +4924,26 @@ async function openDeckXChangedByWeeklyAdd() {
   await confirmStep(user, "Save Weekly Add");
   expect(await within(deckPanel).findByText(WEEKLY_ADD_CHANGED_DECK_NOTE)).toBeTruthy();
   expect(within(deckPanel).getByText("3 / 40 cards")).toBeTruthy();
-  return { user };
+  return { fetchMock, user };
+}
+
+// Another window's Weekly Add save takes a Lightning Bolt out of the Season Pool and Deck X, and says so (#534).
+// The page loads the pool again in the step that marks or reloads the changed decks, so that load shows it is done.
+async function announceWeeklyAddChangedDeckX({
+  deck,
+  fetchMock,
+  pool
+}: Pick<Awaited<ReturnType<typeof openDeckXWithUnsavedBolt>>, "deck" | "fetchMock" | "pool">) {
+  const poolLoads = () =>
+    fetchMock.mock.calls.filter(([input]) => requestUrl(input).pathname.endsWith("/seasons/season-1/card-pools/user-1"))
+      .length;
+  const loadsBefore = poolLoads();
+  pool.items = [seasonPoolEntry({ quantity: 1 })];
+  deck.copies = 1;
+  const weeklyAddWindow = new BroadcastChannel("psl");
+  weeklyAddWindow.postMessage({ deckIds: ["season-deck-1"], from: "weekly-add-window", seasonId: "season-1", type: "season-pool-changed" });
+  await waitFor(() => expect(poolLoads()).toBe(loadsBefore + 1));
+  weeklyAddWindow.close();
 }
 
 // The /vault page for a player whose current season is season-1 ("Week Two Season"): a profile Vault of two

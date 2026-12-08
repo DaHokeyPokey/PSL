@@ -848,6 +848,11 @@ function useVaultWorkspace({
   const vaultWriteRef = useRef(0);
   const deckIsDirty = activeDeck ? !deckCardsMatch(activeDeck.cards, activeDeck.savedCards) : false;
   const activeDeckChangedByWeeklyAdd = activeDeck !== null && weeklyAddChangedDeckIds.includes(activeDeck.deckId);
+  // Read when a confirm step runs, which may be after a Weekly Add marked the deck (#534).
+  const weeklyAddChangedDeckIdsRef = useRef<string[]>([]);
+  useEffect(() => {
+    weeklyAddChangedDeckIdsRef.current = weeklyAddChangedDeckIds;
+  });
   const { confirmAction, confirmElements } = useConfirmAction();
 
   useEffect(() => {
@@ -1543,7 +1548,7 @@ function useVaultWorkspace({
     }
 
     // Its saved cards are from before the Weekly Add changed it (#534).
-    if (activeDeckChangedByWeeklyAdd) {
+    if (weeklyAddChangedDeckIdsRef.current.includes(activeDeck.deckId)) {
       reloadDeck(activeDeck.deckId);
     } else {
       setDecks((currentDecks) =>
@@ -1570,12 +1575,7 @@ function useVaultWorkspace({
       const copiedDeck = isSeasonWorkspace
         ? seasonVaultDeckFromSummary(await copySeasonDeck(seasonId!, deckToCopy.deckId))
         : profileVaultDeckFromSummary(await copyProfileDeck(deckToCopy.deckId));
-      // A deck the Weekly Add changed has old saved cards (#534), so its copy loads instead.
-      if (!weeklyAddChangedDeckIds.includes(deckToCopy.deckId)) {
-        copiedDeck.cards = cloneDeckCards(deckToCopy.savedCards);
-        copiedDeck.savedCards = cloneDeckCards(deckToCopy.savedCards);
-        copiedDeck.isLoaded = deckToCopy.isLoaded;
-      }
+      // The copy loads its cards from the server, which made it: the source's cards here may predate a Weekly Add (#534).
       setDecks((currentDecks) => [...currentDecks, copiedDeck]);
       setDeckSuccess("Deck copied.");
     } catch (caught) {
