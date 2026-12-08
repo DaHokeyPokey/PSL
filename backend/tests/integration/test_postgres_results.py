@@ -50,6 +50,9 @@ from app.modules.seasons.models import (
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonPlayoffBracket,
+    SeasonPlayoffBracketStatus,
+    SeasonPlayoffMatch,
     SeasonResultSubmission,
     SeasonResultSubmissionDeckCard,
     SeasonResultSubmissionKind,
@@ -1196,6 +1199,31 @@ async def _archive(season_id: UUID) -> None:
         )
 
 
+def _on_a_bracket(world: SimpleNamespace) -> list[list[Any]]:
+    """Row groups for _seed that put the world's first match on a playoff bracket, as every
+    playoff match is: its result writes refuse a match no bracket row points at (#540)."""
+    bracket = SeasonPlayoffBracket(
+        id=uuid4(),
+        season_id=world.season.id,
+        schedule_id=world.schedule.id,
+        status=SeasonPlayoffBracketStatus.PUBLISHED,
+        size=4,
+        generated_at=DURING_WEEK_ONE,
+        generated_by_user_id=world.commissioner.id,
+    )
+    slot = SeasonPlayoffMatch(
+        id=uuid4(),
+        bracket_id=bracket.id,
+        schedule_id=world.schedule.id,
+        round_number=1,
+        match_number=1,
+        label="Final",
+        bracket_stage="championship",
+        match_id=world.matches[0].id,
+    )
+    return [[bracket], [slot]]
+
+
 @pytest.mark.parametrize("kind", [SeasonScheduleKind.REGULAR_SEASON, SeasonScheduleKind.PLAYOFF])
 def test_an_archived_seasons_unanswered_entry_never_confirms(
     postgres_engine: AsyncEngine,
@@ -1211,7 +1239,8 @@ def test_an_archived_seasons_unanswered_entry_never_confirms(
     archived, active = _world(), _world()
     archived.schedule.kind = kind
     for world in (archived, active):
-        run(_seed(world))
+        is_playoff = world.schedule.kind is SeasonScheduleKind.PLAYOFF
+        run(_seed(world, *(_on_a_bracket(world) if is_playoff else [])))
         run(
             _act(
                 result_services.submit_match_result,
@@ -2328,3 +2357,154 @@ def test_a_result_with_two_legacy_entries_counts_once_in_postgres(
     # Bea won: 1 pack for her, 2 for Ann's loss, on top of the initial pack, once each.
     assert packs == {world.ann.id: 3, world.bea.id: 2}
     assert match_rows == 1
+
+
+@pytest.mark.parametrize("undo", ["withdraw", "reset", "cancel"])
+def test_correcting_a_playoff_result_keeps_the_next_matchs_undone_entry_in_postgres(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+    undo: str,
+) -> None:
+    # Ann beat Bea in a semifinal, entered the final against Cal, and that entry was undone.
+    # Correcting the semifinal to Bea now succeeds (#540): the old final stays, cancelled and
+    # off the bracket, with its rows on their foreign keys, and a new final pairs Bea with Cal
+    # (D-158).
+    del postgres_engine
+    run = integration_loop.run_until_complete
+    world = _world()
+    world.schedule.kind = SeasonScheduleKind.PLAYOFF
+    semifinal = world.matches[0]
+    semifinal.status = SeasonMatchStatus.COMPLETED
+    final_round = SeasonScheduleRound(
+        id=uuid4(),
+        schedule_id=world.schedule.id,
+        round_number=2,
+        label="Final",
+        round_start_date=date(2026, 6, 8),
+    )
+    final = SeasonMatch(
+        id=uuid4(),
+        season_id=world.season.id,
+        schedule_id=world.schedule.id,
+        round_id=final_round.id,
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_participant_id=world.seats["ann"].id,
+        player_two_participant_id=world.seats["cal"].id,
+        player_one_user_id=world.ann.id,
+        player_two_user_id=world.cal.id,
+    )
+    bracket = SeasonPlayoffBracket(
+        id=uuid4(),
+        season_id=world.season.id,
+        schedule_id=world.schedule.id,
+        status=SeasonPlayoffBracketStatus.PUBLISHED,
+        size=4,
+        generated_at=DURING_WEEK_ONE,
+        generated_by_user_id=world.commissioner.id,
+    )
+    final_slot = SeasonPlayoffMatch(
+        id=uuid4(),
+        bracket_id=bracket.id,
+        schedule_id=world.schedule.id,
+        round_id=final_round.id,
+        round_number=2,
+        match_number=3,
+        label="Final",
+        bracket_stage="championship",
+        match_id=final.id,
+        player_one_participant_id=world.seats["ann"].id,
+        player_one_user_id=world.ann.id,
+        player_two_participant_id=world.seats["cal"].id,
+        player_two_user_id=world.cal.id,
+        winner_place=1,
+        loser_place=2,
+    )
+    semifinal_slot = SeasonPlayoffMatch(
+        id=uuid4(),
+        bracket_id=bracket.id,
+        schedule_id=world.schedule.id,
+        round_id=world.week_one.id,
+        round_number=1,
+        match_number=1,
+        label="Semifinal 1",
+        bracket_stage="championship",
+        match_id=semifinal.id,
+        player_one_participant_id=world.seats["ann"].id,
+        player_one_user_id=world.ann.id,
+        player_two_participant_id=world.seats["bea"].id,
+        player_two_user_id=world.bea.id,
+        winner_user_id=world.ann.id,
+        loser_user_id=world.bea.id,
+        winner_to_match_id=final_slot.id,
+        winner_to_slot="player_one",
+    )
+    semifinal_result = _result(
+        semifinal, SeasonMatchResultStatus.CONFIRMED, winner=world.ann.id, games=(2, 1)
+    )
+    run(
+        _seed(
+            world,
+            [final_round],
+            [final, semifinal_result, bracket],
+            [final_slot],
+            [semifinal_slot],
+        )
+    )
+    run(
+        _act(
+            result_services.submit_match_result,
+            **_player(world, world.ann, final),
+            score=_ann_wins(world),
+            now=DURING_WEEK_ONE,
+        )
+    )
+    undo_action, actor = {
+        "withdraw": (result_services.withdraw_match_result, world.ann),
+        "reset": (result_services.reset_match_result, world.commissioner),
+        "cancel": (result_services.cancel_match, world.commissioner),
+    }[undo]
+    run(_act(undo_action, **_player(world, actor, final)))
+
+    run(
+        _act(
+            result_services.resolve_match_result,
+            **_player(world, world.commissioner, semifinal),
+            score=_bea_wins(world),
+        )
+    )
+    # The kept final takes no more result writes, so the reads below find it unchanged.
+    for write, fields in (
+        (result_services.reset_match_result, {}),
+        (result_services.resolve_match_result, {"score": _ann_wins(world)}),
+        (result_services.forfeit_match, {"winner_user_id": world.ann.id}),
+    ):
+        with pytest.raises(result_services.ResultValidationError) as refused:
+            run(_act(write, **_player(world, world.commissioner, final), **fields))
+        assert refused.value.code == "playoff_result_locked"
+
+    async def read() -> tuple[SeasonMatch | None, SeasonMatch | None, list[int]]:
+        async with db_session.get_sessionmaker()() as db:
+            slot = await db.get(SeasonPlayoffMatch, final_slot.id)
+            assert slot is not None and slot.match_id is not None
+            entries = await db.execute(
+                select(SeasonResultSubmission.attempt_number).where(
+                    SeasonResultSubmission.match_id == final.id
+                )
+            )
+            return (
+                await db.get(SeasonMatch, final.id),
+                await db.get(SeasonMatch, slot.match_id),
+                list(entries.scalars().all()),
+            )
+
+    old_final, new_final, entry_attempts = run(read())
+    assert old_final is not None and old_final.status is SeasonMatchStatus.CANCELLED
+    assert run(_stored_result(final.id)).status is SeasonMatchResultStatus.CANCELLED
+    # A withdrawal deleted the entry itself; a reset or cancel keeps it.
+    assert entry_attempts == ([] if undo == "withdraw" else [1])
+    assert new_final is not None and new_final.id != final.id
+    assert (new_final.player_one_user_id, new_final.player_two_user_id) == (
+        world.bea.id,
+        world.cal.id,
+    )
