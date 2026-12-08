@@ -7822,9 +7822,17 @@ a.button.psl-vault-toolbar-button[aria-disabled="true"] {
   opacity: 1;
 }
 
+/* The places that hold the row; it stacks by their width, not the window's, because the panes split the page (#525). */
+.psl-vault-module-panel,
+.psl-weekly-add-cards,
+.psl-season-player-pool-body {
+  container-type: inline-size;
+}
+
 .psl-vault-source-result-controls {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  /* A group wider than its half keeps its width (the left one wraps), so it never runs under the page buttons. */
+  grid-template-columns: minmax(min-content, 1fr) auto minmax(min-content, 1fr);
   align-items: center;
   gap: 0.8rem;
   margin-bottom: 0.15rem;
@@ -7852,11 +7860,38 @@ a.button.psl-vault-toolbar-button[aria-disabled="true"] {
 }
 
 .psl-vault-source-control-left {
+  flex-wrap: wrap;
   justify-content: flex-start;
 }
 
 .psl-vault-source-control-right {
   justify-content: flex-end;
+}
+
+/* Too narrow for one line: Display and the range, then the pages, then Order by, as at 1050px.
+   Rows with totals (Vault, Season Pool, decks) need about 10rem more. */
+@container (max-width: 66rem) {
+  .psl-vault-source-result-controls:has(.psl-vault-source-total) {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: stretch;
+  }
+
+  .psl-vault-source-result-controls:has(.psl-vault-source-total) > * {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+}
+
+@container (max-width: 56rem) {
+  .psl-vault-source-result-controls {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: stretch;
+  }
+
+  .psl-vault-source-result-controls > * {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
 }
 
 .psl-vault-source-range {
