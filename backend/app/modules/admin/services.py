@@ -142,7 +142,7 @@ class PermissionNotAssignableError(AdminRbacServiceError):
         super().__init__(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             code="permission_not_assignable",
-            message="Permission cannot be assigned through Admin APIs.",
+            message="This permission can't be granted from the Admin page.",
         )
 
 
@@ -223,12 +223,12 @@ def _normalize_role_slug_or_raise(value: str) -> str:
     if not normalized:
         raise AdminRbacValidationError(
             code="role_slug_required",
-            message="Role slug is required.",
+            message="Enter the role's short name.",
         )
     if len(normalized) > 80:
         raise AdminRbacValidationError(
             code="role_slug_too_long",
-            message="Role slug is too long.",
+            message="The role's short name must be 80 characters or fewer.",
         )
     return normalized
 
@@ -238,7 +238,7 @@ def _normalize_permission_key_or_raise(value: str) -> str:
     if not normalized:
         raise AdminRbacValidationError(
             code="permission_key_required",
-            message="Permission key is required.",
+            message="Choose a permission.",
         )
     return normalized
 
@@ -984,7 +984,7 @@ async def list_admin_audit_logs(
         except ValueError as exc:
             raise AdminRbacValidationError(
                 code="invalid_audit_outcome",
-                message="Audit outcome must be succeeded, failed, or denied.",
+                message="Pick an outcome to filter by: succeeded, failed or denied.",
             ) from exc
         statement = statement.where(AuditLog.outcome == normalized_outcome)
     normalized_query = (query or "").strip().casefold()

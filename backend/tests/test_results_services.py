@@ -673,6 +673,32 @@ def test_an_archived_season_refuses_every_result_write(
     assert (db.added, db.commit_count) == ([], 0)
 
 
+def test_a_one_all_score_names_the_best_of_three_rule() -> None:
+    world = _two_players()
+    tied = MatchResultScore(
+        winner_user_id=world.one.id, player_one_game_wins=1, player_two_game_wins=1
+    )
+
+    with pytest.raises(ResultValidationError) as refused:
+        asyncio.run(
+            submit_match_result(
+                _entering(world),
+                season_id=world.season.id,
+                match_id=world.match.id,
+                actor_user_id=world.one.id,
+                actor_global_roles=(),
+                score=tied,
+            )
+        )
+
+    # The code and message name the reason (#563), not "Result validation failed."
+    assert (refused.value.status_code, refused.value.code, refused.value.message) == (
+        422,
+        "invalid_best_of_three_score",
+        "Matches are best of three. Enter a score of 2-0 or 2-1.",
+    )
+
+
 @pytest.mark.parametrize("action", list(_RESULT_WRITES))
 def test_a_playoff_match_replaced_in_the_bracket_refuses_every_result_write(action: str) -> None:
     # A correction that rebuilds the next playoff match keeps the old one, cancelled, off the

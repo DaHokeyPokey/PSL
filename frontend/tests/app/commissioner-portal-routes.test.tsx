@@ -4868,7 +4868,7 @@ describe("Commissioner Manage Season", () => {
     const entryResponses = [
       jsonResponse({ error: { code: "card_pool_copies_in_open_weekly_add", message: openPick } }, { status: 422 }),
       jsonResponse({ error: { code: "season_archived", message: ended } }, { status: 422 }),
-      jsonResponse({ error: { code: "invalid_quantity", message: "Quantity must be non-negative." } }, { status: 422 })
+      jsonResponse({ error: { code: "invalid_quantity", message: "A card count can't be below 0." } }, { status: 422 })
     ];
     globalThis.fetch = manageFetchMock({
       extra: (method, path) =>
@@ -4882,7 +4882,7 @@ describe("Commissioner Manage Season", () => {
     expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
     await correctMemberPool(user);
     // Each refusal stays in the confirm step with the server's reason, whatever its 422 code (#538).
-    for (const reason of [openPick, ended, "Quantity must be non-negative."]) {
+    for (const reason of [openPick, ended, "A card count can't be below 0."]) {
       await confirmStep(user, "Save quantity");
       expect(await within(await findStepDialog("Save quantity")).findByText(reason)).toBeTruthy();
     }

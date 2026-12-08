@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -374,6 +376,43 @@ def test_create_or_replace_draft_schedule_marks_existing_draft_and_persists_rows
     assert audit_logs[0].request_id == "request-123"
     assert db.commit_count == 1
     assert db.rollback_count == 0
+
+
+def test_a_draft_schedule_with_one_player_says_it_needs_two() -> None:
+    actor_user_id = uuid.uuid4()
+    season = _season(actor_user_id)
+    db = FakeScheduleSession()
+
+    with pytest.raises(ScheduleValidationError) as refusal:
+        asyncio.run(
+            create_or_replace_draft_schedule(
+                db,
+                season=season,
+                participants=(_participant(season.id, uuid.uuid4(), 0),),
+                matches=(),
+                actor_user_id=actor_user_id,
+            )
+        )
+
+    # The code and message name the reason (#563), not "Schedule validation failed."
+    assert (refusal.value.code, refusal.value.message) == (
+        "at_least_two_participants_required",
+        "A schedule needs at least 2 active players.",
+    )
+    assert "at_least_two_participants_required" in refusal.value.blockers
+
+
+def test_every_schedule_blocker_a_refusal_names_has_a_message() -> None:
+    # Draft and published-match refusals pick their message by blocker (#563).
+    round_robin = inspect.getsource(validate_round_robin_schedule)
+    match_edit = inspect.getsource(published_match_edit_blockers)
+
+    assert set(re.findall(r'blockers\.add\("(\w+)"\)', round_robin)) == set(
+        schedule_services._ROUND_ROBIN_BLOCKER_MESSAGES
+    )
+    assert set(re.findall(r'blockers\.append\("(\w+)"\)', match_edit)) == set(
+        schedule_services._PUBLISHED_MATCH_EDIT_MESSAGES
+    )
 
 
 def test_create_or_replace_draft_schedule_flushes_rounds_before_matches() -> None:
@@ -1234,6 +1273,9 @@ def test_edit_published_match_refuses_a_match_that_has_started() -> None:
         schedule.edit(match, round_number=2)
 
     assert refusal.value.code == "published_match_edit_blocked"
+    assert refusal.value.message == (
+        "This match already has a result entry, so its week and players can't change."
+    )
     assert "result_activity_exists" in refusal.value.blockers
     assert match.round_id == schedule.rounds[0].id
     assert schedule.db.commit_count == 0
@@ -1482,6 +1524,11 @@ def test_set_agreed_match_time_refuses_playoff_match(
 
     if isinstance(raised.value, ScheduleValidationError):
         assert raised.value.blockers == ("bye_not_editable_as_match",)
+        assert (raised.value.code, raised.value.message) == (
+            "bye_not_editable_as_match",
+            "This playoff match is still waiting for a player. "
+            "Set a time once both players are known.",
+        )
     assert db.commit_count == 0
     assert not [item for item in db.added if isinstance(item, Notification)]
 

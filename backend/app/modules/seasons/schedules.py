@@ -160,13 +160,8 @@ class ScheduleDraftExistsError(ScheduleServiceError):
 
 
 class ScheduleValidationError(ScheduleServiceError, ValueError):
-    def __init__(
-        self,
-        blockers: tuple[str, ...],
-        *,
-        code: str = "schedule_validation_failed",
-        message: str = "Schedule validation failed.",
-    ) -> None:
+    # No default code or message: each refusal names its own reason (#563).
+    def __init__(self, blockers: tuple[str, ...], *, code: str, message: str) -> None:
         ScheduleServiceError.__init__(self, status_code=422, code=code, message=message)
         self.blockers = blockers
 
@@ -234,6 +229,26 @@ def generate_round_robin_draft(
             rotating = [rotating[0], rotating[-1], *rotating[1:-1]]
 
     return GeneratedScheduleDraft(matches=tuple(matches), byes=tuple(byes))
+
+
+# What a draft schedule refusal says for each round-robin blocker (#563). The first one present,
+# in this order, names the refusal: its code and its message.
+_ROUND_ROBIN_BLOCKER_MESSAGES = {
+    "at_least_two_participants_required": "A schedule needs at least 2 active players.",
+    "duplicate_participant": "A player is listed twice. Refresh the page and try again.",
+    "unknown_participant": "Every player on the schedule must be an active player in this season.",
+    "unknown_pairing": "A match pairs someone who isn't an active player in this season.",
+    "self_pairing": "A player can't play against themselves.",
+    "double_booked_participant": "A player has more than one match or bye in the same week.",
+    "duplicate_pairing": "Two players meet more than once on this schedule.",
+    "missing_pairing": "Every player must meet every other player once.",
+    "invalid_round_number": "Weeks are numbered from 1.",
+    "invalid_round_count": "This schedule has the wrong number of weeks for its players.",
+    "invalid_bye_count": (
+        "Each week needs one bye when the number of players is odd, and none when it is even."
+    ),
+    "incomplete_round": "Every player needs a match or a bye each week.",
+}
 
 
 def validate_round_robin_schedule(
@@ -939,10 +954,19 @@ async def create_or_replace_draft_schedule(
         byes=byes,
     )
     if not validation.is_valid:
-        raise ScheduleValidationError(validation.blockers)
+        code = next(
+            blocker for blocker in _ROUND_ROBIN_BLOCKER_MESSAGES if blocker in validation.blockers
+        )
+        raise ScheduleValidationError(
+            validation.blockers, code=code, message=_ROUND_ROBIN_BLOCKER_MESSAGES[code]
+        )
 
     if existing_draft is not None and existing_draft.status is not SeasonScheduleStatus.DRAFT:
-        raise ScheduleValidationError(("existing_schedule_not_draft",))
+        raise ScheduleValidationError(
+            ("existing_schedule_not_draft",),
+            code="existing_schedule_not_draft",
+            message="This draft schedule was published or replaced. Refresh the page.",
+        )
 
     try:
         if existing_draft is not None:
@@ -1411,6 +1435,17 @@ async def publish_schedule(
         raise
 
 
+# What a published-match edit refusal says for its first blocker (#563).
+_PUBLISHED_MATCH_EDIT_MESSAGES = {
+    "bye_not_editable_as_match": "A bye can't be edited as a match.",
+    "match_not_scheduled": "This match is finished or cancelled, so it can't be edited.",
+    "result_activity_exists": (
+        "This match already has a result entry, so its week and players can't change."
+    ),
+    "match_round_not_future": "This match's week has started, so it can't be edited.",
+}
+
+
 def published_match_edit_blockers(
     *,
     match: SeasonMatch,
@@ -1450,6 +1485,7 @@ async def edit_published_match(
     if player_one_user_id == player_two_user_id:
         raise ScheduleValidationError(
             ("self_pairing",),
+            code="self_pairing",
             message="A player can't play against themselves.",
         )
     try:
@@ -1492,7 +1528,7 @@ async def edit_published_match(
             raise ScheduleValidationError(
                 blockers,
                 code="published_match_edit_blocked",
-                message="Published match cannot be edited.",
+                message=_PUBLISHED_MATCH_EDIT_MESSAGES[blockers[0]],
             )
         target_round = await _load_round_by_number(
             db,
@@ -1502,6 +1538,7 @@ async def edit_published_match(
         if target_round is None:
             raise ScheduleValidationError(
                 ("round_not_found",),
+                code="round_not_found",
                 message="That week isn't on the schedule.",
             )
         player_one = await _load_active_participant_by_user(
@@ -1525,6 +1562,7 @@ async def edit_published_match(
         ):
             raise ScheduleValidationError(
                 ("unknown_participant",),
+                code="unknown_participant",
                 message="Both players must be active players on this schedule.",
             )
 
@@ -1611,7 +1649,14 @@ async def _notify_agreed_time_recipients(
     actor_is_admin: bool,
 ) -> None:
     if match.player_one_user_id is None or match.player_two_user_id is None:
-        raise ScheduleValidationError(("match_players_required",))
+        raise ScheduleValidationError(
+            ("match_players_required",),
+            code="match_players_required",
+            message=(
+                "This playoff match is still waiting for a player. "
+                "Set a time once both players are known."
+            ),
+        )
     recipient_user_ids: set[uuid.UUID] = set()
     if actor_user_id == match.player_one_user_id:
         recipient_user_ids.add(match.player_two_user_id)
@@ -1787,7 +1832,16 @@ async def set_agreed_match_time(
             raise ScheduleNotFoundError()
         # A playoff match still waiting for a player is refused like a bye.
         if match.is_bye or match.player_one_user_id is None or match.player_two_user_id is None:
-            raise ScheduleValidationError(("bye_not_editable_as_match",))
+            raise ScheduleValidationError(
+                ("bye_not_editable_as_match",),
+                code="bye_not_editable_as_match",
+                message=(
+                    "A bye has no match time to set."
+                    if match.is_bye
+                    else "This playoff match is still waiting for a player. "
+                    "Set a time once both players are known."
+                ),
+            )
 
         if (
             actor_user_id not in {match.player_one_user_id, match.player_two_user_id}

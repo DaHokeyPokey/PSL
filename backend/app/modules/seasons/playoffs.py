@@ -143,13 +143,8 @@ class PlayoffSnapshotNotFoundError(PlayoffServiceError):
 
 
 class PlayoffValidationError(PlayoffServiceError, ValueError):
-    def __init__(
-        self,
-        blockers: tuple[str, ...],
-        *,
-        code: str = "playoff_validation_failed",
-        message: str = "Playoff validation failed.",
-    ) -> None:
+    # No default code or message: each refusal names its own reason (#563).
+    def __init__(self, blockers: tuple[str, ...], *, code: str, message: str) -> None:
         self.blockers = blockers
         PlayoffServiceError.__init__(
             self,
@@ -213,7 +208,11 @@ async def _require_manager_or_admin(
 def _refuse_archived_season(season: Season) -> None:
     # Archived seasons are frozen, and their cards are already the players' own Vault copies.
     if season.status is SeasonStatus.ARCHIVED:
-        raise PlayoffValidationError(("season_already_archived",))
+        raise PlayoffValidationError(
+            ("season_already_archived",),
+            code="season_already_archived",
+            message="Playoffs can't change once the season is archived.",
+        )
 
 
 async def _load_bracket(
@@ -482,7 +481,11 @@ async def _load_playoff_qualifiers(
     row_by_user = {user.id: (participant, user) for participant, user in participant_rows}
     qualifiers = tuple(row_by_user[row.user.id] for row in standings if row.user.id in row_by_user)
     if len(qualifiers) != len(standings):
-        raise PlayoffValidationError(("playoff_seed_resolution_failed",))
+        raise PlayoffValidationError(
+            ("playoff_seed_resolution_failed",),
+            code="playoff_seed_resolution_failed",
+            message="The playoff seeds couldn't be worked out from the standings. Try again.",
+        )
     return qualifiers
 
 
@@ -582,7 +585,11 @@ def _draft_placement_bracket(
 
 def _planned_matches(size: int) -> tuple[_PlannedMatch, ...]:
     if not 2 <= size <= MAX_PLAYOFF_PLAYERS:
-        raise PlayoffValidationError(("unsupported_playoff_size",))
+        raise PlayoffValidationError(
+            ("unsupported_playoff_size",),
+            code="unsupported_playoff_size",
+            message=f"Playoffs need 2 to {MAX_PLAYOFF_PLAYERS} players.",
+        )
     drafts: list[_DraftMatch] = []
     bracket_size = size - size % 2
     play_in: _DraftMatch | None = None
@@ -868,18 +875,36 @@ async def generate_playoff_bracket(
                 raise PlayoffValidationError(
                     ("playoff_bracket_already_exists",),
                     code="playoff_conflict",
+                    message="Playoffs are already approved, so the bracket can't be made again.",
                 )
             if await _load_results(db, schedule_id=existing_bracket.schedule_id):
-                raise PlayoffValidationError(("playoff_result_activity_started",))
+                raise PlayoffValidationError(
+                    ("playoff_result_activity_started",),
+                    code="playoff_result_activity_started",
+                    message=(
+                        "The bracket can't be generated again once a playoff result is recorded."
+                    ),
+                )
             carried_times = await _load_draft_agreed_times(db, bracket=existing_bracket)
         regular_schedule = await _load_regular_schedule(db, season_id=season.id)
         if regular_schedule is None:
-            raise PlayoffValidationError(("regular_schedule_required",))
+            raise PlayoffValidationError(
+                ("regular_schedule_required",),
+                code="regular_schedule_required",
+                message="Publish the regular-season schedule before generating playoffs.",
+            )
         regular_matches = await _load_regular_matches(db, schedule_id=regular_schedule.id)
         regular_results = await _load_results(db, schedule_id=regular_schedule.id)
         unresolved = _unresolved_regular_match_ids(matches=regular_matches, results=regular_results)
         if unresolved:
-            raise PlayoffValidationError(("regular_season_unresolved_matches",))
+            raise PlayoffValidationError(
+                ("regular_season_unresolved_matches",),
+                code="regular_season_unresolved_matches",
+                message=(
+                    "Every regular-season match needs a final result before the playoff bracket "
+                    "can be generated."
+                ),
+            )
         selected_rows = await _load_playoff_qualifiers(
             db,
             season_id=season.id,
@@ -894,7 +919,11 @@ async def generate_playoff_bracket(
                 message=f"Playoffs support at most {MAX_PLAYOFF_PLAYERS} players.",
             )
         if size < 2:
-            raise PlayoffValidationError(("not_enough_playoff_participants",))
+            raise PlayoffValidationError(
+                ("not_enough_playoff_participants",),
+                code="not_enough_playoff_participants",
+                message="Playoffs need at least 2 players.",
+            )
         planned_matches = _planned_matches(size)
         if season.playoff_start_date is not None:
             needed_end_date = derive_playoff_end_date(
@@ -1228,17 +1257,33 @@ async def adjust_draft_playoff_seeds(
         if schedule is None:
             raise PlayoffNotFoundError()
         if bracket.status is not SeasonPlayoffBracketStatus.DRAFT:
-            raise PlayoffValidationError(("playoff_bracket_not_draft",))
+            raise PlayoffValidationError(
+                ("playoff_bracket_not_draft",),
+                code="playoff_bracket_not_draft",
+                message="The seed order can change only while the playoff bracket is a draft.",
+            )
         result_rows = await _load_results(db, schedule_id=schedule.id)
         if result_rows:
-            raise PlayoffValidationError(("playoff_result_activity_started",))
+            raise PlayoffValidationError(
+                ("playoff_result_activity_started",),
+                code="playoff_result_activity_started",
+                message="The seed order can't change once a playoff result is recorded.",
+            )
         if len(seed_user_ids) != bracket.size or len(set(seed_user_ids)) != len(seed_user_ids):
-            raise PlayoffValidationError(("playoff_seed_order_invalid",))
+            raise PlayoffValidationError(
+                ("playoff_seed_order_invalid",),
+                code="playoff_seed_order_invalid",
+                message="The seed order must list each playoff player once. Refresh the page.",
+            )
 
         seeds = await _load_bracket_seeds(db, bracket_id=bracket.id)
         seed_by_user = {seed.user_id: seed for seed in seeds}
         if set(seed_user_ids) != set(seed_by_user):
-            raise PlayoffValidationError(("playoff_seed_order_invalid",))
+            raise PlayoffValidationError(
+                ("playoff_seed_order_invalid",),
+                code="playoff_seed_order_invalid",
+                message="The seed order must list each playoff player once. Refresh the page.",
+            )
         # The (bracket, seed) unique check runs per row, so a reorder first moves every seed
         # above the bracket's range (seed numbers must stay positive).
         for seed in seeds:
@@ -1255,7 +1300,11 @@ async def adjust_draft_playoff_seeds(
         for playoff_match in playoff_matches:
             planned = planned_by_number.get(playoff_match.match_number)
             if planned is None:
-                raise PlayoffValidationError(("playoff_bracket_invalid",))
+                raise PlayoffValidationError(
+                    ("playoff_bracket_invalid",),
+                    code="playoff_bracket_invalid",
+                    message="This draft bracket is out of date. Generate the bracket again.",
+                )
             _apply_planned_seed_slots(
                 playoff_match,
                 planned=planned,
@@ -1342,18 +1391,37 @@ async def publish_playoff_bracket(
         if schedule is None:
             raise PlayoffNotFoundError()
         if bracket.status is not SeasonPlayoffBracketStatus.DRAFT:
-            raise PlayoffValidationError(("playoff_bracket_not_draft",))
+            raise PlayoffValidationError(
+                ("playoff_bracket_not_draft",),
+                code="playoff_bracket_not_draft",
+                message="These playoffs are already approved.",
+            )
         result_rows = await _load_results(db, schedule_id=schedule.id)
         if result_rows:
-            raise PlayoffValidationError(("playoff_result_activity_started",))
+            raise PlayoffValidationError(
+                ("playoff_result_activity_started",),
+                code="playoff_result_activity_started",
+                message="Playoffs can't be approved once a playoff result is recorded.",
+            )
         regular_schedule = await _load_regular_schedule(db, season_id=season.id)
         if regular_schedule is None:
-            raise PlayoffValidationError(("regular_schedule_required",))
+            raise PlayoffValidationError(
+                ("regular_schedule_required",),
+                code="regular_schedule_required",
+                message="Publish the regular-season schedule before approving playoffs.",
+            )
         regular_matches = await _load_regular_matches(db, schedule_id=regular_schedule.id)
         regular_results = await _load_results(db, schedule_id=regular_schedule.id)
         unresolved = _unresolved_regular_match_ids(matches=regular_matches, results=regular_results)
         if unresolved:
-            raise PlayoffValidationError(("regular_season_unresolved_matches",))
+            raise PlayoffValidationError(
+                ("regular_season_unresolved_matches",),
+                code="regular_season_unresolved_matches",
+                message=(
+                    "Every regular-season match needs a final result before playoffs can be "
+                    "approved."
+                ),
+            )
         seeds = await _load_bracket_seeds(db, bracket_id=bracket.id)
         qualifiers = await _load_playoff_qualifiers(
             db,
@@ -1593,7 +1661,11 @@ async def rewind_playoff_match_result(
     if bracket is None:
         raise PlayoffNotFoundError()
     if bracket.status is SeasonPlayoffBracketStatus.FINALIZED:
-        raise PlayoffValidationError(("playoff_bracket_finalized",))
+        raise PlayoffValidationError(
+            ("playoff_bracket_finalized",),
+            code="playoff_bracket_finalized",
+            message="This playoff result can't change once the season is finalized.",
+        )
 
     destinations: list[tuple[SeasonPlayoffMatch, str | None, SeasonMatchResult | None]] = []
     for destination_id, slot in (
@@ -1611,7 +1683,11 @@ async def rewind_playoff_match_result(
             else None
         )
         if later_result is not None and await _later_match_started(db, result=later_result):
-            raise PlayoffValidationError(("playoff_later_match_started",))
+            raise PlayoffValidationError(
+                ("playoff_later_match_started",),
+                code="playoff_later_match_started",
+                message="This playoff result can't change once a later match has started.",
+            )
         destinations.append((destination, slot, later_result))
 
     for destination, slot, later_result in destinations:
@@ -1661,7 +1737,15 @@ async def finalize_playoff_bracket(
         if bracket is None:
             raise PlayoffNotFoundError()
         if bracket.status is not SeasonPlayoffBracketStatus.PUBLISHED:
-            raise PlayoffValidationError(("playoff_bracket_not_published",))
+            raise PlayoffValidationError(
+                ("playoff_bracket_not_published",),
+                code="playoff_bracket_not_published",
+                message=(
+                    "This season is already finalized."
+                    if bracket.status is SeasonPlayoffBracketStatus.FINALIZED
+                    else "Approve playoffs before finalizing the season."
+                ),
+            )
         matches = await _load_bracket_matches(db, bracket_id=bracket.id)
         seeds = await _load_bracket_seeds(db, bracket_id=bracket.id)
         # A play-in places only its loser, so a loser place alone also makes a final match.
@@ -1671,7 +1755,11 @@ async def finalize_playoff_bracket(
             if match.winner_place is not None or match.loser_place is not None
         ]
         if not final_matches or any(match.winner_user_id is None for match in final_matches):
-            raise PlayoffValidationError(("playoff_placement_matches_unresolved",))
+            raise PlayoffValidationError(
+                ("playoff_placement_matches_unresolved",),
+                code="playoff_placement_matches_unresolved",
+                message="Every placement match needs a result before the season is finalized.",
+            )
 
         seeds_by_user = {seed.user_id: seed for seed in seeds}
         for match in final_matches:
@@ -1688,7 +1776,11 @@ async def finalize_playoff_bracket(
 
         champion = next((seed for seed in seeds if seed.final_place == 1), None)
         if champion is None:
-            raise PlayoffValidationError(("playoff_champion_missing",))
+            raise PlayoffValidationError(
+                ("playoff_champion_missing",),
+                code="playoff_champion_missing",
+                message="The final has no winner yet. Enter its result, then finalize the season.",
+            )
         bracket.status = SeasonPlayoffBracketStatus.FINALIZED
         bracket.finalized_at = timestamp
         bracket.finalized_by_user_id = actor_user_id
@@ -1776,11 +1868,26 @@ async def reopen_playoff_bracket(
         if schedule is None:
             raise PlayoffNotFoundError()
         if bracket.status is not SeasonPlayoffBracketStatus.PUBLISHED:
-            raise PlayoffValidationError(("playoff_bracket_not_published",))
+            raise PlayoffValidationError(
+                ("playoff_bracket_not_published",),
+                code="playoff_bracket_not_published",
+                message=(
+                    "Playoff approval can't be reopened once the season is finalized."
+                    if bracket.status is SeasonPlayoffBracketStatus.FINALIZED
+                    else "These playoffs aren't approved yet, so there is nothing to reopen."
+                ),
+            )
         playoff_matches = await _load_schedule_matches(db, schedule_id=schedule.id)
         result_rows = await _load_results(db, schedule_id=schedule.id)
         if result_rows or any(match.result_activity_started_at is not None for match in playoff_matches):
-            raise PlayoffValidationError(("playoff_result_activity_started",))
+            raise PlayoffValidationError(
+                ("playoff_result_activity_started",),
+                code="playoff_result_activity_started",
+                message=(
+                    "Playoff approval can't be reopened once a playoff result or submission is "
+                    "recorded."
+                ),
+            )
         bracket.status = SeasonPlayoffBracketStatus.DRAFT
         bracket.reopened_at = timestamp
         bracket.reopened_by_user_id = actor_user_id

@@ -281,7 +281,7 @@ def _validate_profile_vault_quantity(personal_quantity: int) -> None:
     if personal_quantity < 0:
         raise ProfileVaultValidationError(
             code="invalid_quantity",
-            message="Quantity must be non-negative.",
+            message="A card count can't be below 0.",
         )
 
 
@@ -340,7 +340,7 @@ async def save_profile_vault(
             if item.card_printing_id in seen_card_ids:
                 raise ProfileVaultValidationError(
                     code="duplicate_profile_vault_card",
-                    message="Card printing appears more than once in the profile vault save.",
+                    message="A card is listed twice in this Vault save. Refresh the page.",
                 )
             seen_card_ids.add(item.card_printing_id)
 

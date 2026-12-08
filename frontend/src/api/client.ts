@@ -188,7 +188,7 @@ function classifyApiError(
   code: string | null,
   error: ApiErrorDetail | null
 ): ApiErrorKind {
-  if (status === 401 || code === "invalid_credentials" || code === "auth.unauthenticated") {
+  if (status === 401 || code === "invalid_credentials") {
     return "authentication";
   }
 

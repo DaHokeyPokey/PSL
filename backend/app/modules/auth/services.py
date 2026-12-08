@@ -27,6 +27,8 @@ from app.modules.auth.models import (
     UserSession,
 )
 from app.modules.auth.passwords import (
+    MAX_PASSWORD_LENGTH,
+    MIN_PASSWORD_LENGTH,
     MISSING_USER_PASSWORD_HASH,
     PasswordValidationError,
     PasswordValidationResult,
@@ -145,12 +147,25 @@ class RegistrationFailedError(AuthServiceError):
         )
 
 
+# What a password refusal says for each policy reason from check_password_strength.
+_PASSWORD_POLICY_MESSAGES = {
+    "password_blank": "Enter a password.",
+    "password_too_short": f"Use at least {MIN_PASSWORD_LENGTH} characters.",
+    "password_too_long": f"Use {MAX_PASSWORD_LENGTH} characters or fewer.",
+    "password_common": "This password is too common. Choose one that's harder to guess.",
+    "password_repeated_pattern": "Don't repeat one character 8 times in a row.",
+    "password_sequential_pattern": "Don't use a run like 12345678 or abcdefgh.",
+    "password_contains_account_context": "Don't put your username, email or name in your password.",
+}
+
+
 class PasswordPolicyFailedError(AuthServiceError):
     def __init__(self, errors: tuple[str, ...]) -> None:
         super().__init__(
             status_code=422,
             code="password_policy_failed",
-            message="Password does not meet policy requirements.",
+            # The forms show this message, so it names each reason (#563).
+            message=" ".join(_PASSWORD_POLICY_MESSAGES[error] for error in errors),
             details={"policy_error_codes": list(errors)},
         )
 

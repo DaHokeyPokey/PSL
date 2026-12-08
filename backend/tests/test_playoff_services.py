@@ -2272,7 +2272,9 @@ def test_reopen_playoff_bracket_reverts_approval_state_before_playoff_result_act
 
 
 
-def test_reopen_playoff_bracket_blocks_after_playoff_result_activity() -> None:
+def reopen_blocked_by_result_activity() -> tuple[User, Season, FakePlayoffSession]:
+    """A commissioner, an approved bracket with a playoff entry started, and the reads reopen
+    takes before it refuses. The API test reuses it."""
     actor = _user(0, username="commissioner")
     timestamp = datetime(2099, 9, 10, 12, 0, tzinfo=UTC)
     season = _season(
@@ -2310,8 +2312,13 @@ def test_reopen_playoff_bracket_blocks_after_playoff_result_activity() -> None:
             [],
         ]
     )
+    return actor, season, db
 
-    with pytest.raises(Exception) as raised:
+
+def test_reopen_playoff_bracket_blocks_after_playoff_result_activity() -> None:
+    actor, season, db = reopen_blocked_by_result_activity()
+
+    with pytest.raises(PlayoffValidationError) as raised:
         asyncio.run(
             reopen_playoff_bracket(
                 db,
@@ -2319,12 +2326,18 @@ def test_reopen_playoff_bracket_blocks_after_playoff_result_activity() -> None:
                 actor_user_id=actor.id,
                 actor_global_roles=(),
                 request_id="request-456",
-                now=timestamp,
+                now=datetime(2099, 9, 10, 12, 0, tzinfo=UTC),
             )
         )
 
     error = raised.value
-    assert getattr(error, "blockers", ()) == ("playoff_result_activity_started",)
+    assert error.blockers == ("playoff_result_activity_started",)
+    # The refusal names its reason (#563), not "Playoff validation failed."
+    assert (error.status_code, error.code, error.message) == (
+        422,
+        "playoff_result_activity_started",
+        "Playoff approval can't be reopened once a playoff result or submission is recorded.",
+    )
 
 
 _FINALIZED_AT = datetime(2099, 9, 2, 12, 0, tzinfo=UTC)

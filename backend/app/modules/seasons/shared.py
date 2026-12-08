@@ -633,6 +633,26 @@ def _publish_blockers(season: Season) -> tuple[str, ...]:
         blockers.append("valid_playoff_dates_required")
     return tuple(blockers)
 
+# The setting each publish blocker names in the publish refusal (#563).
+_PUBLISH_BLOCKER_MESSAGES = {
+    "season_name_required": "a name",
+    "selected_set_required": "a set",
+    "season_start_date_required": "a season start date",
+    "regular_season_end_date_required": "a regular-season end date",
+    "playoff_start_date_required": "a playoff start date",
+    "playoff_end_date_required": "a playoff end date",
+    "valid_playoff_slots_required": "2, 4, 6 or 8 playoff slots",
+    "valid_pack_counts_required": "valid pack counts",
+    "valid_regular_season_dates_required": "a regular-season end date after its start date",
+    "valid_playoff_dates_required": "a playoff end date after its start date",
+}
+
+
+def _publish_blocked_message(blockers: tuple[str, ...]) -> str:
+    names = [_PUBLISH_BLOCKER_MESSAGES[blocker] for blocker in blockers]
+    listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    return f"This season needs {listed} before it can be published."
+
 def _lifecycle_state(season: Season, *, now: datetime | None = None) -> SeasonLifecycleState:
     today = _business_today(now)
     blockers = _publish_blockers(season)
@@ -1325,7 +1345,7 @@ def _validate_settings(
     if business_timezone != BUSINESS_TIMEZONE:
         raise SeasonValidationError(
             code="invalid_business_timezone",
-            message="Business timezone must be America/New_York.",
+            message="Seasons run on New York time.",
         )
     if (
         season_start_date is not None
@@ -1402,17 +1422,17 @@ def _validate_settings(
     if secondary_season_pack_count < 0:
         raise SeasonValidationError(
             code="invalid_secondary_season_pack_count",
-            message="Secondary season pack count cannot be negative.",
+            message="Additional set packs can't be below 0.",
         )
     if secondary_season_pack_count > MAX_PACK_COUNT:
         raise SeasonValidationError(
             code="invalid_secondary_season_pack_count",
-            message=f"Secondary season pack count must be {MAX_PACK_COUNT} or fewer.",
+            message=f"Additional set packs must be {MAX_PACK_COUNT} or fewer.",
         )
     if secondary_selected_set_id is None and secondary_season_pack_count != 0:
         raise SeasonValidationError(
             code="secondary_pack_requires_set",
-            message="Secondary season pack count requires a secondary deck set.",
+            message="Additional set packs require an additional set.",
         )
     if initial_pack_count > season_pack_count:
         raise SeasonValidationError(
@@ -1467,7 +1487,7 @@ def _validate_settings_mutability(
     if secondary_selected_set_id != season.secondary_selected_set_id:
         raise SeasonValidationError(
             code="secondary_selected_set_locked",
-            message="Secondary selected set cannot be changed after publish.",
+            message="Additional sets cannot be changed after publish.",
         )
     if tuple(additional_selected_set_ids) != current_additional_selected_set_ids:
         raise SeasonValidationError(

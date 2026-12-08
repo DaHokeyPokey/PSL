@@ -961,7 +961,7 @@ async def update_profile(
         if update_timezone and timezone is not None and timezone not in _known_timezones():
             raise ProfileValidationError(
                 code="timezone_unknown",
-                message="Timezone is not a known IANA timezone name.",
+                message="That time zone isn't one we know. Pick one from the list.",
             )
 
         metadata: dict[str, object] = {}
