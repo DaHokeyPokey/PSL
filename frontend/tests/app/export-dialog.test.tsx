@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ExportTarget } from "../../src/api/imports";
 import { ExportDialog } from "../../src/features/vault/ExportDialog";
+import { withNodeBlob } from "../nodeBlob";
 
 const originalFetch = globalThis.fetch;
 const DECK: ExportTarget = { kind: "profile-deck", deckId: "deck-1" };
@@ -20,21 +21,26 @@ function requestPath(fetchMock: ReturnType<typeof vi.fn>, call = 0): string {
 }
 
 let downloads: HTMLAnchorElement[];
+let addedBlobText = false;
 
 beforeEach(() => {
   downloads = [];
-  // jsdom's Blob has no text(), which every browser has; read it as browsers would.
-  Object.defineProperty(Blob.prototype, "text", {
-    configurable: true,
-    value(this: Blob) {
-      return new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(reader.error);
-        reader.readAsText(this);
-      });
-    }
-  });
+  // jsdom's Blob has no text(), which every browser has; read it as browsers would. Node's Blob,
+  // which fetch returns on Node 22, has its own.
+  addedBlobText = !("text" in Blob.prototype);
+  if (addedBlobText) {
+    Object.defineProperty(Blob.prototype, "text", {
+      configurable: true,
+      value(this: Blob) {
+        return new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(reader.error);
+          reader.readAsText(this);
+        });
+      }
+    });
+  }
   // jsdom has no object URLs and does not follow links.
   URL.createObjectURL = vi.fn(() => "blob:psl-export");
   URL.revokeObjectURL = vi.fn();
@@ -46,7 +52,9 @@ beforeEach(() => {
 afterEach(() => {
   globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
-  Reflect.deleteProperty(Blob.prototype, "text");
+  if (addedBlobText) {
+    Reflect.deleteProperty(Blob.prototype, "text");
+  }
 });
 
 describe("Export dialog (#274)", () => {
@@ -69,8 +77,11 @@ describe("Export dialog (#274)", () => {
     expect(within(vaultDialog).queryByRole("button", { name: /^Copy / })).toBeNull();
   });
 
-  it("downloads the chosen format through the API under the server's filename", async () => {
-    const fetchMock = vi.fn(async () => fileResponse("workbook", "burn.xlsx"));
+  it.each([
+    ["this runtime's Blob", (response: Response) => response],
+    ["Node's Blob", (response: Response) => withNodeBlob(response, "workbook")]
+  ])("downloads the chosen format through the API under the server's filename (%s)", async (_, blobKind) => {
+    const fetchMock = vi.fn(async () => blobKind(fileResponse("workbook", "burn.xlsx")));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
     render(<ExportDialog name="Burn" onClose={vi.fn()} target={DECK} />);
@@ -82,12 +93,16 @@ describe("Export dialog (#274)", () => {
     expect(downloads).toHaveLength(1);
     expect(downloads[0]?.download).toBe("burn.xlsx");
     expect(downloads[0]?.href).toBe("blob:psl-export");
-    expect(URL.createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
+    // By shape, not class: which Blob class arrives depends on the Node version.
+    expect(vi.mocked(URL.createObjectURL).mock.calls[0]?.[0]).toMatchObject({ size: "workbook".length });
   });
 
-  it("copies a deck's site text to the clipboard", async () => {
+  it.each([
+    ["this runtime's Blob", (response: Response) => response],
+    ["Node's Blob", (response: Response) => withNodeBlob(response, "4 Lightning Bolt (MST) 1\n")]
+  ])("copies a deck's site text to the clipboard (%s)", async (_, blobKind) => {
     const text = "4 Lightning Bolt (MST) 1\n";
-    const fetchMock = vi.fn(async () => fileResponse(text, "burn-moxfield.txt"));
+    const fetchMock = vi.fn(async () => blobKind(fileResponse(text, "burn-moxfield.txt")));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
     render(<ExportDialog name="Burn" onClose={vi.fn()} target={DECK} />);

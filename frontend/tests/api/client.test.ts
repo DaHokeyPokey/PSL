@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { apiDownload, apiFetch } from "../../src/api/client";
+import { withNodeBlob } from "../nodeBlob";
 
 const originalFetch = globalThis.fetch;
 
@@ -266,8 +267,12 @@ describe("apiFetch base URL contract", () => {
   });
 });
 
-// jsdom's Blob has no text(); FileReader reads it as browsers would.
+// fetch's Blob depends on Node: Node 22 (CI's .nvmrc) returns Node's own, which has text() but
+// jsdom's FileReader refuses; later Node returns jsdom's, which has no text() but FileReader reads.
 function readBlob(blob: Blob): Promise<string> {
+  if ("text" in blob) {
+    return blob.text();
+  }
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
@@ -277,15 +282,19 @@ function readBlob(blob: Blob): Promise<string> {
 }
 
 describe("apiDownload (#274)", () => {
-  it("returns a file and its attachment name from a credentialed /api/v1 request", async () => {
-    const fetchMock = vi.fn(
-      async () =>
+  it.each([
+    ["this runtime's Blob", (response: Response) => response],
+    ["Node's Blob", (response: Response) => withNodeBlob(response, "Quantity,Name\n")]
+  ])("returns a file and its attachment name from a credentialed /api/v1 request (%s)", async (_, blobKind) => {
+    const fetchMock = vi.fn(async () =>
+      blobKind(
         new Response("Quantity,Name\n", {
           headers: {
             "Content-Disposition": 'attachment; filename="psl-vault.csv"',
             "Content-Type": "text/csv; charset=utf-8"
           }
         })
+      )
     );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
