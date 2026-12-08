@@ -2861,7 +2861,10 @@ describe("season routes", () => {
     expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
-  it("shows a safe reopen blocker when playoff activity already started", async () => {
+  it("shows the server's reopen blocker when playoff activity already started", async () => {
+    // The real refusal (#563): a 422 envelope whose message says why; the screen keeps no copy.
+    const message =
+      "Playoff approval can't be reopened once a playoff result or submission is recorded.";
     const user = userEvent.setup();
     const fetchMock = vi
       .fn()
@@ -2870,7 +2873,10 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
       .mockResolvedValueOnce(
-        jsonResponse({ code: "playoff_result_activity_started" }, { status: 409 })
+        jsonResponse(
+          { error: { code: "playoff_result_activity_started", message } },
+          { status: 422 }
+        )
       );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -2879,11 +2885,7 @@ describe("season routes", () => {
     await user.click(await screen.findByRole("button", { name: "Reopen playoff approval" }));
     await confirmStep(user, "Reopen playoff approval");
 
-    expect(
-      await screen.findByText(
-        "Playoff approval cannot be reopened after playoff results or submissions are recorded."
-      )
-    ).toBeTruthy();
+    expect(await screen.findByText(message)).toBeTruthy();
     expect(screen.queryByText("playoff_result_activity_started")).toBeNull();
   });
 

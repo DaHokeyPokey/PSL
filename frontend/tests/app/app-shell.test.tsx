@@ -1138,7 +1138,7 @@ describe("AppShell", () => {
   it("shows the server's error and keeps the old zone when a timezone is refused", async () => {
     const fetchMock = timezoneFetchMock(null, () =>
       jsonResponse(
-        { error: { code: "timezone_unknown", message: "Timezone is not a known IANA timezone name." } },
+        { error: { code: "timezone_unknown", message: "That time zone isn't one we know. Pick one from the list." } },
         { status: 422 }
       )
     );
@@ -1154,7 +1154,7 @@ describe("AppShell", () => {
     await confirmStep(user, "Save timezone");
 
     // Like the page's other saves, a refused value shows the server's reason inside the dialog (#538).
-    expect(await within(await findStepDialog("Save timezone")).findByText("Timezone is not a known IANA timezone name.")).toBeTruthy();
+    expect(await within(await findStepDialog("Save timezone")).findByText("That time zone isn't one we know. Pick one from the list.")).toBeTruthy();
     expect(screen.queryByText("Timezone saved.")).toBeNull();
     expect(timeZoneName(WINTER)).toBe("EST");
   });

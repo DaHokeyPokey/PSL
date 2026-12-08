@@ -925,18 +925,18 @@ async def _write_profile_deck_cards(
         if item.selected_card_id in seen_selected_card_ids:
             raise ProfileDeckValidationError(
                 code="duplicate_profile_deck_selected_card",
-                message="Selected card appears more than once in the save payload.",
+                message="A card in this deck is listed twice. Refresh the page and save again.",
             )
         existing = existing_by_selected_card_id.get(item.selected_card_id)
         if existing is None:
             raise ProfileDeckValidationError(
                 code="unknown_profile_deck_selected_card",
-                message="Selected card does not belong to this deck.",
+                message="A card in this save left the deck. Refresh the page and save again.",
             )
         if existing[0].card_printing_id != item.card_printing_id:
             raise ProfileDeckValidationError(
                 code="profile_deck_selected_card_mismatch",
-                message="Selected card does not match the provided card printing.",
+                message="A card in this save doesn't match the deck. Refresh the page.",
             )
         seen_selected_card_ids.add(item.selected_card_id)
 
@@ -1433,7 +1433,7 @@ async def reorder_profile_decks(
         if len(set(deck_ids)) != len(deck_ids) or set(existing_ids) != set(deck_ids):
             raise ProfileDeckValidationError(
                 code="invalid_profile_deck_order",
-                message="Deck reorder payload must contain each owned deck exactly once.",
+                message="The new order must list each of your decks once. Refresh the page.",
             )
 
         decks_by_id = {deck.id: deck for deck in decks}

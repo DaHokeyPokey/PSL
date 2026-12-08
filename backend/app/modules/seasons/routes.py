@@ -1507,6 +1507,9 @@ async def publish_playoff_bracket(
         )
     except playoff_services.PlayoffServiceError as exc:
         _raise_playoff_api_error(exc)
+    except snapshot_services.SnapshotServiceError as exc:
+        # Approval saves the regular-season standings; a refusal there is a 422, not a 500.
+        _raise_snapshot_api_error(exc)
     return PlayoffBracketEnvelope.from_result(result)
 
 

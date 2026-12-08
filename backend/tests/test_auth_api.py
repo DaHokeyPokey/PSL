@@ -354,7 +354,8 @@ def test_register_with_common_password_names_the_policy_failure_and_audits_it(
     assert response.status_code == 422
     error = response.json()["error"]
     assert error["code"] == "password_policy_failed"
-    assert error["message"] == "Password does not meet policy requirements."
+    # The message names the reason the form shows (#563).
+    assert "This password is too common. Choose one that's harder to guess." in error["message"]
     assert "password_common" in error["details"]["policy_error_codes"]
     assert len(audit_db.added) == 1
     audit_row = audit_db.added[0]

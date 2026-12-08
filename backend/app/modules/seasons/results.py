@@ -140,13 +140,8 @@ def _entry_changed_error() -> ResultConflictError:
 
 
 class ResultValidationError(ResultServiceError, ValueError):
-    def __init__(
-        self,
-        blockers: tuple[str, ...],
-        *,
-        code: str = "result_validation_failed",
-        message: str = "Result validation failed.",
-    ) -> None:
+    # No default code or message: each refusal names its own reason (#563).
+    def __init__(self, blockers: tuple[str, ...], *, code: str, message: str) -> None:
         ResultServiceError.__init__(self, status_code=422, code=code, message=message)
         self.blockers = blockers
 
@@ -195,19 +190,42 @@ def result_auto_confirm_at(*, round_start_date: date | None, entered_at: datetim
 
 def _validate_score(*, match: SeasonMatch, score: MatchResultScore) -> None:
     if match.is_bye:
-        raise ResultValidationError(("bye_not_result_eligible",))
+        raise ResultValidationError(
+            ("bye_not_result_eligible",),
+            code="bye_not_result_eligible",
+            message="A bye has no result to enter.",
+        )
     if match.player_one_user_id is None or match.player_two_user_id is None:
-        raise ResultValidationError(("match_players_required",))
+        raise ResultValidationError(
+            ("match_players_required",),
+            code="match_players_required",
+            message=(
+                "This playoff match is still waiting for a player. "
+                "Enter its result once both players are known."
+            ),
+        )
     if score.winner_user_id not in {match.player_one_user_id, match.player_two_user_id}:
-        raise ResultValidationError(("winner_must_be_match_participant",))
+        raise ResultValidationError(
+            ("winner_must_be_match_participant",),
+            code="winner_must_be_match_participant",
+            message="The winner must be one of the two players in this match.",
+        )
     valid_scores = {(2, 0), (2, 1), (0, 2), (1, 2)}
     score_pair = (score.player_one_game_wins, score.player_two_game_wins)
     if score_pair not in valid_scores:
-        raise ResultValidationError(("invalid_best_of_three_score",))
-    if score.winner_user_id == match.player_one_user_id and score.player_one_game_wins != 2:
-        raise ResultValidationError(("winner_score_mismatch",))
-    if score.winner_user_id == match.player_two_user_id and score.player_two_game_wins != 2:
-        raise ResultValidationError(("winner_score_mismatch",))
+        raise ResultValidationError(
+            ("invalid_best_of_three_score",),
+            code="invalid_best_of_three_score",
+            message="Matches are best of three. Enter a score of 2-0 or 2-1.",
+        )
+    if (score.winner_user_id == match.player_one_user_id and score.player_one_game_wins != 2) or (
+        score.winner_user_id == match.player_two_user_id and score.player_two_game_wins != 2
+    ):
+        raise ResultValidationError(
+            ("winner_score_mismatch",),
+            code="winner_score_mismatch",
+            message="The winner must have won 2 games. Check the winner and the score.",
+        )
 
 
 def _visible_submissions(
@@ -572,7 +590,14 @@ async def _notify_match_recipients(
     actor_body: the template for the acting player, told which Weekly Adds they opened; body by
     default."""
     if match.player_one_user_id is None or match.player_two_user_id is None:
-        raise ResultValidationError(("match_players_required",))
+        raise ResultValidationError(
+            ("match_players_required",),
+            code="match_players_required",
+            message=(
+                "This playoff match is still waiting for a player. "
+                "Enter its result once both players are known."
+            ),
+        )
     if season.in_catch_up and schedule.kind is not SeasonScheduleKind.PLAYOFF:
         # Catch-up regular-season results are silent; disputes still show on the dashboard and
         # audits are written. Playoff results notify as always.
@@ -882,7 +907,11 @@ async def _load_chosen_deck(
         db, season_id=season_id, user_id=user_id, season_deck_id=season_deck_id
     )
     if deck is None:
-        raise ResultValidationError(("season_deck_not_found",))
+        raise ResultValidationError(
+            ("season_deck_not_found",),
+            code="season_deck_not_found",
+            message="That season deck no longer exists. Pick another deck, or enter no deck.",
+        )
     return deck, await _load_deck_card_snapshot_rows(db, season_deck_id=deck.id)
 
 
@@ -1073,7 +1102,11 @@ async def submit_match_result(
         match = action.match
         _validate_score(match=match, score=score)
         if match.status is not SeasonMatchStatus.SCHEDULED:
-            raise ResultValidationError(("match_not_open_for_submission",))
+            raise ResultValidationError(
+                ("match_not_open_for_submission",),
+                code="match_not_open_for_submission",
+                message="This match is finished or cancelled, so it takes no new result.",
+            )
 
         result = await _load_match_result(db, match_id=match.id, for_update=True)
         if result is None:
@@ -1082,7 +1115,11 @@ async def submit_match_result(
             )
             db.add(result)
         if result.status is not SeasonMatchResultStatus.PENDING:
-            raise ResultValidationError(("match_result_not_open_for_submission",))
+            raise ResultValidationError(
+                ("match_result_not_open_for_submission",),
+                code="match_result_not_open_for_submission",
+                message="This match already has a result. Refresh the page to see it.",
+            )
         if await _load_attempt_submissions(
             db, match_id=match.id, attempt_number=result.attempt_number
         ):
@@ -1732,13 +1769,25 @@ async def resolve_match_result(
                 attempt_number=result.attempt_number,
             )
             if submission is None:
-                raise ResultValidationError(("submission_not_found",))
+                raise ResultValidationError(
+                    ("submission_not_found",),
+                    code="submission_not_found",
+                    message="That entry is no longer on this match. Refresh the page.",
+                )
             if submission.kind is SeasonResultSubmissionKind.DISPUTE:
                 # A dispute carries no score, so it is never a result to pick (#498).
-                raise ResultValidationError(("dispute_has_no_score",))
+                raise ResultValidationError(
+                    ("dispute_has_no_score",),
+                    code="dispute_has_no_score",
+                    message="A dispute has no score. Pick a player's entry or enter a score.",
+                )
             score = _submission_score(submission)
         if score is None:
-            raise ResultValidationError(("resolution_score_required",))
+            raise ResultValidationError(
+                ("resolution_score_required",),
+                code="resolution_score_required",
+                message="Pick a player's entry or enter a score to resolve this match.",
+            )
         _validate_score(match=match, score=score)
         _apply_confirmed_score(
             result=result,
@@ -1926,7 +1975,11 @@ async def forfeit_match(
             player_two_game_wins=2,
         )
     else:
-        raise ResultValidationError(("winner_must_be_match_participant",))
+        raise ResultValidationError(
+            ("winner_must_be_match_participant",),
+            code="winner_must_be_match_participant",
+            message="The winner must be one of the two players in this match.",
+        )
     return await _resolve_without_submission(
         db,
         season=season,

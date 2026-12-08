@@ -464,7 +464,7 @@ def _validate_quantity(quantity: int) -> None:
     if quantity < 0:
         raise CardPoolValidationError(
             code="invalid_quantity",
-            message="Quantity must be non-negative.",
+            message="A card count can't be below 0.",
         )
 
 
@@ -480,7 +480,7 @@ def _validate_quantity_delta(quantity_delta: int) -> None:
     if quantity_delta == 0:
         raise CardPoolValidationError(
             code="invalid_quantity_delta",
-            message="Quantity delta must be nonzero.",
+            message="Add or remove at least one card.",
         )
 
 
@@ -505,7 +505,10 @@ def _week_end_date(*, season: Season, week_number: int) -> date:
     if season.season_start_date is None:
         raise CardPoolValidationError(
             code="season_week_schedule_unavailable",
-            message="Season week schedule is unavailable.",
+            message=(
+                "This season has no start date yet, so its Weekly Add weeks aren't set. "
+                "Ask the commissioner to set the season start date."
+            ),
         )
     return season.season_start_date + timedelta(days=week_number * 7)
 
@@ -583,7 +586,7 @@ def _ensure_player_weekly_intake_window_open(
     ).locked(timestamp):
         raise CardPoolValidationError(
             code="weekly_intake_window_closed",
-            message="Weekly intake edits are closed for this week.",
+            message="This week's Weekly Add is closed.",
         )
     if not _week_opened(season=season, rounds=rounds, week_number=week_number, today=today):
         raise CardPoolValidationError(
@@ -1073,7 +1076,7 @@ def _validate_allowance_for_delta(
     if over_allowance and not allowance.season_limited:
         raise CardPoolValidationError(
             code="weekly_intake_allowance_exceeded",
-            message="Weekly intake allowance exceeded.",
+            message="That's more cards than this week's Weekly Add allows.",
         )
     if (
         over_allowance
@@ -1841,7 +1844,7 @@ async def _record_weekly_intake_for_owner(
         if quantity_delta < 0:
             raise CardPoolValidationError(
                 code="invalid_quantity_delta",
-                message="Quantity delta cannot reduce below zero.",
+                message="That would take a card's count below 0.",
             )
         entry = SeasonCardPoolEntry(
             id=uuid.uuid4(),
@@ -1859,7 +1862,7 @@ async def _record_weekly_intake_for_owner(
         if new_quantity < 0:
             raise CardPoolValidationError(
                 code="invalid_quantity_delta",
-                message="Quantity delta cannot reduce below zero.",
+                message="That would take a card's count below 0.",
             )
         if entry_type == "commissioner_adjustment" and quantity_delta < 0:
             await _refuse_lowering_below_open_weekly_add_picks(

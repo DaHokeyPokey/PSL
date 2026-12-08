@@ -105,6 +105,7 @@ from .shared import (
     _notify_user,
     _pack_count_floor,
     _participant_counts_as_member,
+    _publish_blocked_message,
     _publish_blockers,
     _require_commissioner_or_admin,
     _require_season_viewer,
@@ -217,7 +218,7 @@ async def create_season(
         ):
             raise SeasonValidationError(
                 code="secondary_set_order_mismatch",
-                message="Secondary set must be the first additional set.",
+                message="The additional sets are out of order. Refresh the page and save again.",
             )
 
         season = Season(
@@ -821,7 +822,7 @@ async def update_season_settings(
         ):
             raise SeasonValidationError(
                 code="secondary_set_order_mismatch",
-                message="Secondary set must be the first additional set.",
+                message="The additional sets are out of order. Refresh the page and save again.",
             )
         largest_pool, largest_pre_week_one = await _load_largest_pack_totals(
             db, season_id=season.id
@@ -1162,7 +1163,7 @@ async def publish_season(
         if blockers:
             raise SeasonValidationError(
                 code="season_publish_blocked",
-                message="Season cannot be published until required settings are complete.",
+                message=_publish_blocked_message(blockers),
             )
         if season.selected_set_id is None:
             raise SelectedSetNotFoundError()
@@ -1207,7 +1208,7 @@ async def publish_season(
         if lifecycle_window is None:
             raise SeasonValidationError(
                 code="season_publish_blocked",
-                message="Season lifecycle dates are incomplete.",
+                message="Set the season and playoff dates before publishing.",
             )
         conflict = await _load_season_lifecycle_conflict(
             db,

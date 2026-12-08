@@ -83,7 +83,7 @@ def _as_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         raise SnapshotValidationError(
             code="timezone_required",
-            message="Snapshot timestamps must be timezone-aware.",
+            message="A saved time has no time zone, so the standings can't be saved. Try again.",
         )
     return value.astimezone(UTC)
 
@@ -110,7 +110,7 @@ def _business_timezone(value: str) -> ZoneInfo:
     except ZoneInfoNotFoundError as exc:
         raise SnapshotValidationError(
             code="invalid_business_timezone",
-            message="Business timezone is not available.",
+            message="The league's time zone isn't available.",
         ) from exc
 
 
@@ -137,7 +137,7 @@ def calculate_week_window(
     if week_number < 1:
         raise SnapshotValidationError(
             code="invalid_snapshot_week",
-            message="Snapshot week number must be positive.",
+            message="Weeks are numbered from 1.",
         )
     timezone = _business_timezone(business_timezone)
     first_boundary = _first_week_boundary(
@@ -181,7 +181,7 @@ def calculate_completed_week_window(
     if window_start < first_boundary:
         raise SnapshotValidationError(
             code="snapshot_window_before_season",
-            message="No completed season week is available for snapshot.",
+            message="No week of this season has finished yet.",
         )
 
     week_number = ((window_start.date() - first_boundary.date()).days // 7) + 1
@@ -692,7 +692,7 @@ async def capture_weekly_snapshot(
         if season.season_start_date is None:
             raise SnapshotValidationError(
                 code="snapshot_season_start_required",
-                message="Season start date is required for snapshot.",
+                message="This season has no start date yet.",
             )
 
         window = (
@@ -784,7 +784,7 @@ async def get_weekly_snapshot_standings(
         if not isinstance(standings, list):
             raise SnapshotValidationError(
                 code="invalid_weekly_snapshot",
-                message="Weekly standings snapshot is invalid.",
+                message="The standings saved for that week can't be read. Pick another week.",
             )
         rows = [cast(dict[str, object], row) for row in standings if isinstance(row, dict)]
     return await _with_avatar_paths(db, rows)

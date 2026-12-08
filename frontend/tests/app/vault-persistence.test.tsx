@@ -2251,7 +2251,7 @@ describe("Vault and season persistence", () => {
     const { dialog, user } = await openWeeklyAddVault({
       putResponse: () =>
         jsonResponse(
-          { error: { code: "weekly_intake_window_closed", message: "Weekly intake edits are closed for this week." } },
+          { error: { code: "weekly_intake_window_closed", message: "This week's Weekly Add is closed." } },
           { status: 422 }
         ),
       submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
@@ -2265,7 +2265,7 @@ describe("Vault and season persistence", () => {
     const confirmDialog = await findStepDialog("Save Weekly Add");
     expect(confirmDialog).not.toBe(dialog);
     const alert = await within(confirmDialog).findByRole("alert");
-    expect(alert.textContent).toBe("Weekly intake edits are closed for this week.");
+    expect(alert.textContent).toBe("This week's Weekly Add is closed.");
     expect(screen.queryByText("Weekly Add saved", { exact: false })).toBeNull();
     await user.click(within(confirmDialog).getByRole("button", { name: "Cancel" }));
     expect(screen.getByRole("dialog", { name: "Weekly Add" })).toBe(dialog);
@@ -2440,7 +2440,7 @@ describe("Vault and season persistence", () => {
       pool,
       putResponse: () =>
         jsonResponse(
-          { error: { code: "weekly_intake_window_closed", message: "Weekly intake edits are closed for this week." } },
+          { error: { code: "weekly_intake_window_closed", message: "This week's Weekly Add is closed." } },
           { status: 422 }
         ),
       submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)

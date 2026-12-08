@@ -155,7 +155,10 @@ describe("loadCurrentUser", () => {
 
   it("maps missing sessions to unauthenticated state", async () => {
     globalThis.fetch = vi.fn(async () =>
-      jsonResponse({ code: "auth.unauthenticated" }, { status: 401 })
+      jsonResponse(
+        { error: { code: "unauthenticated", message: "Authentication required." } },
+        { status: 401 }
+      )
     ) as unknown as typeof fetch;
 
     await expect(loadCurrentUser()).resolves.toEqual({ status: "unauthenticated" });

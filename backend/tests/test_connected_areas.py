@@ -5,10 +5,13 @@ The places are listed in .lazytrails/maps/connected-areas-test-map.md.
 
 from __future__ import annotations
 
+import ast
 import asyncio
+import re
 import uuid
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
@@ -618,3 +621,116 @@ def test_the_builder_check_refuses_whom_the_season_deck_save_refuses(caller: str
         save_refusal.value.status_code,
         save_refusal.value.code,
     ) == (404, "season_deck_not_found")
+
+
+# Confirmations and messages (map row 11).
+
+_APP_ROOT = Path(__file__).resolve().parents[1] / "app"
+# These classes once had a default "... validation failed." message and a generic code (#563).
+_NO_DEFAULT_MESSAGE_ERRORS = {
+    "ResultValidationError",
+    "PlayoffValidationError",
+    "ScheduleValidationError",
+}
+_DEVELOPER_WORDS = re.compile(r"\b(?:payload|delta|iana|slug)s?\b|validation failed", re.IGNORECASE)
+_SNAKE_CASE_WORD = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b")
+
+
+def _is_422(node: ast.AST) -> bool:
+    return (isinstance(node, ast.Constant) and node.value == 422) or (
+        isinstance(node, ast.Attribute) and node.attr == "HTTP_422_UNPROCESSABLE_CONTENT"
+    )
+
+
+def _call_name(call: ast.Call) -> str | None:
+    if isinstance(call.func, ast.Name):
+        return call.func.id
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr
+    return None
+
+
+def _message_texts(node: ast.AST) -> list[str]:
+    """The literal text of a message argument; a placeholder stands for each {value}."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    if isinstance(node, ast.JoinedStr):
+        return [
+            "".join(
+                str(part.value) if isinstance(part, ast.Constant) else "{value}"
+                for part in node.values
+            )
+        ]
+    if isinstance(node, ast.IfExp):
+        return _message_texts(node.body) + _message_texts(node.orelse)
+    return []
+
+
+def test_every_rule_refusal_names_its_reason_in_plain_words() -> None:
+    trees = {
+        path.relative_to(_APP_ROOT).as_posix(): ast.parse(path.read_text(encoding="utf-8"))
+        for path in sorted(_APP_ROOT.rglob("*.py"))
+    }
+    error_classes = [
+        node
+        for tree in trees.values()
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ClassDef) and node.name.endswith("Error")
+    ]
+    # Error classes that answer 422, and their subclasses.
+    unprocessable = {
+        node.name for node in error_classes if any(_is_422(inner) for inner in ast.walk(node))
+    }
+    while grown := {
+        node.name
+        for node in error_classes
+        if node.name not in unprocessable
+        and any(isinstance(base, ast.Name) and base.id in unprocessable for base in node.bases)
+    }:
+        unprocessable |= grown
+    messages: list[tuple[str, str]] = []
+    missing: list[str] = []
+    for path, tree in trees.items():
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef) and node.name in unprocessable:
+                # Fixed messages set in the class itself.
+                messages += [
+                    (f"{path}:{inner.lineno}", text)
+                    for inner in ast.walk(node)
+                    if isinstance(inner, ast.keyword) and inner.arg == "message"
+                    for text in _message_texts(inner.value)
+                ]
+            if isinstance(node, ast.Assign | ast.AnnAssign) and isinstance(node.value, ast.Dict):
+                # Messages picked by reason, kept in a *_MESSAGES table.
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                if any(isinstance(t, ast.Name) and t.id.endswith("_MESSAGES") for t in targets):
+                    messages += [
+                        (f"{path}:{value.lineno}", text)
+                        for value in node.value.values
+                        for text in _message_texts(value)
+                    ]
+            if not isinstance(node, ast.Call):
+                continue
+            name = _call_name(node)
+            keywords = {keyword.arg: keyword.value for keyword in node.keywords}
+            if name in _NO_DEFAULT_MESSAGE_ERRORS and not {"code", "message"} <= keywords.keys():
+                missing.append(f"{path}:{node.lineno}")
+            code = keywords.get("code")
+            # Only request validation stays generic.
+            if isinstance(code, ast.Constant) and code.value == "validation_error":
+                continue
+            status_code = keywords.get("status_code")
+            if "message" in keywords and (
+                name in unprocessable or (status_code is not None and _is_422(status_code))
+            ):
+                messages += [
+                    (f"{path}:{node.lineno}", text) for text in _message_texts(keywords["message"])
+                ]
+
+    assert len(messages) > 100  # the walk found the refusals
+    assert missing == []
+    assert [
+        (where, text)
+        for where, text in messages
+        if _DEVELOPER_WORDS.search(text) or _SNAKE_CASE_WORD.search(text)
+    ] == []

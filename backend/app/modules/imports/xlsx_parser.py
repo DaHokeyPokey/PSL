@@ -455,7 +455,8 @@ def _check_shared_strings(table: IO[bytes]) -> None:
             count += 1
             if count > limits.MAX_XLSX_SHARED_STRINGS:
                 raise _workbook_limit(
-                    f"Workbooks must have {limits.MAX_XLSX_SHARED_STRINGS:,} shared strings or fewer."
+                    f"Workbooks must have {limits.MAX_XLSX_SHARED_STRINGS:,} different text values "
+                    "or fewer."
                 )
         elif name.rpartition("}")[2] == "t":
             in_text += 1
@@ -473,7 +474,7 @@ def _check_shared_strings(table: IO[bytes]) -> None:
         total += len(data)
         if total > limits.MAX_XLSX_SHARED_STRING_CHARS:
             raise _workbook_limit(
-                f"Shared strings must have {limits.MAX_XLSX_SHARED_STRING_CHARS:,} characters "
+                f"A workbook's text must have {limits.MAX_XLSX_SHARED_STRING_CHARS:,} characters "
                 "or fewer in total."
             )
 

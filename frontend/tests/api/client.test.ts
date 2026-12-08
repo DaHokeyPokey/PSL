@@ -136,6 +136,21 @@ describe("apiFetch base URL contract", () => {
     });
   });
 
+  it("treats a 401 as a sign-in problem by its status, whatever its code", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse(
+        { error: { code: "unauthenticated", message: "Authentication required." } },
+        { status: 401 }
+      )
+    ) as unknown as typeof fetch;
+
+    await expect(apiFetch("/auth/me")).rejects.toMatchObject({
+      status: 401,
+      kind: "authentication",
+      userMessage: "Please sign in to continue."
+    });
+  });
+
   it("preserves safe structured messages for non-server API errors", async () => {
     globalThis.fetch = vi.fn(async () =>
       jsonResponse(

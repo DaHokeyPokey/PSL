@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import re
@@ -157,6 +158,20 @@ def test_password_policy_rejects_weak_and_contextual_passwords() -> None:
 def test_password_policy_rejects_common_password_variants() -> None:
     for password in ("Password1", "qwerty123", "admin2024", "Welcome!"):
         assert "password_common" in check_password_strength(password).errors
+
+
+def test_every_password_policy_reason_has_a_message_the_forms_show() -> None:
+    # The refusal's message names each reason the policy check can give (#563).
+    source = inspect.getsource(check_password_strength)
+    assert set(re.findall(r'errors\.append\("(\w+)"\)', source)) == set(
+        auth_services._PASSWORD_POLICY_MESSAGES
+    )
+    assert auth_services.PasswordPolicyFailedError(
+        ("password_too_short", "password_common")
+    ).message == (
+        "Use at least 8 characters. This password is too common. "
+        "Choose one that's harder to guess."
+    )
 
 
 def _password_pattern(length: int) -> str:

@@ -13,6 +13,7 @@ from app.modules.auth.dependencies import require_verified_user
 from app.modules.auth.models import GlobalRole, UserSession
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.seasons import playoffs as playoff_services
+from app.modules.seasons import snapshots as snapshot_services
 from app.modules.seasons.models import (
     SeasonFinalSnapshot,
     SeasonPlayoffBracket,
@@ -25,6 +26,7 @@ from app.modules.seasons.models import (
 )
 from app.modules.seasons.playoffs import PlayoffBracketResult
 from app.modules.users.models import User, UserStatus
+from tests.test_playoff_services import reopen_blocked_by_result_activity
 
 
 class FakeDb:
@@ -377,3 +379,44 @@ def test_finalize_playoff_bracket_requires_lifecycle_write_permission() -> None:
 
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "permission_required"
+
+
+def test_reopen_playoff_bracket_says_why_it_is_refused_after_playoff_result_activity() -> None:
+    actor, season, db = reopen_blocked_by_result_activity()
+    app.dependency_overrides[get_db_session] = lambda: db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_lifecycle.write",),
+        user=actor,
+    )
+    client = TestClient(app)
+
+    response = client.post(f"/api/v1/seasons/{season.id}/playoffs/reopen")
+
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert (error["code"], error["message"]) == (
+        "playoff_result_activity_started",
+        "Playoff approval can't be reopened once a playoff result or submission is recorded.",
+    )
+
+
+def test_publish_playoff_bracket_answers_a_snapshot_refusal_as_a_422(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Approval saves the regular-season standings; a refusal there is a 422, not a 500 (#563).
+    async def fake_publish_playoff_bracket(*args: object, **kwargs: object) -> PlayoffBracketResult:
+        raise snapshot_services.SnapshotValidationError(
+            code="timezone_required", message="Try again."
+        )
+
+    monkeypatch.setattr(playoff_services, "publish_playoff_bracket", fake_publish_playoff_bracket)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("playoffs.write",)
+    )
+    client = TestClient(app)
+
+    response = client.post(f"/api/v1/seasons/{uuid.uuid4()}/playoffs/publish")
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "timezone_required"

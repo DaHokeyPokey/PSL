@@ -180,7 +180,7 @@ export function PlayoffBracketPage() {
             replace: true
           });
         } catch (caught) {
-          throw new Error(safePlayoffMutationError(caught, "We could not update this playoff page."));
+          throw new Error(safeSeasonError(caught, "We could not update this playoff page."));
         } finally {
           setIsMutating(false);
         }
@@ -344,14 +344,6 @@ export function PlayoffBracketPage() {
       {leaveWarning}
     </section>
   );
-}
-
-function safePlayoffMutationError(error: unknown, fallback: string): string {
-  if (error instanceof ApiClientError && error.code === "playoff_result_activity_started") {
-    return "Playoff approval cannot be reopened after playoff results or submissions are recorded.";
-  }
-
-  return safeSeasonError(error, fallback);
 }
 
 export function RegularSeasonSnapshotPage() {

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
+import re
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
@@ -418,8 +420,23 @@ def test_publish_requires_playoff_end_date() -> None:
         )
 
     assert exc_info.value.code == "season_publish_blocked"
+    # The message names the missing setting (#563).
+    assert exc_info.value.message == (
+        "This season needs a playoff end date before it can be published."
+    )
     assert db.commit_count == 0
     assert db.rollback_count == 1
+
+
+def test_the_publish_refusal_names_every_missing_setting() -> None:
+    # Each blocker names its setting, and several read as one list (#563).
+    source = inspect.getsource(season_shared._publish_blockers)
+    assert set(re.findall(r'blockers\.append\("(\w+)"\)', source)) == set(
+        season_shared._PUBLISH_BLOCKER_MESSAGES
+    )
+    assert season_shared._publish_blocked_message(
+        ("season_name_required", "selected_set_required", "playoff_end_date_required")
+    ) == "This season needs a name, a set and a playoff end date before it can be published."
 
 
 def test_publish_rejects_playoff_overlap_with_regular_season() -> None:
