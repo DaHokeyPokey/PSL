@@ -42,7 +42,6 @@ import { openViewerWindow } from "../../app/viewerWindows";
 import { playerName } from "../../app/playerName";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
 import { CANNOT_UNDO, useConfirmAction, type ConfirmActionRequest } from "../../components/useConfirmAction";
-import { hasPermission } from "../../auth/permissions";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { ResultDeckCurrentName } from "./ResultDeckName";
 import { SubmittedDeckModal } from "./SubmittedDeckModal";
@@ -1286,6 +1285,7 @@ function ResultStatusTag({ result }: { result: MatchResult | null }) {
   return <span className={className}>{label}</span>;
 }
 
+// As the server allows: the season's commissioner or an Admin. Every member has results.write, so it is not enough (#545).
 function canManageSeasonResults(
   session: ReturnType<typeof useAuthSession>,
   season: SeasonDetail
@@ -1293,12 +1293,7 @@ function canManageSeasonResults(
   if (season.currentUserRole === "commissioner") {
     return true;
   }
-  if (session.status !== "authenticated") {
-    return false;
-  }
-  return (
-    session.user.roles.includes("admin") || hasPermission(session.user.permissions, "results.write")
-  );
+  return session.status === "authenticated" && session.user.roles.includes("admin");
 }
 
 async function loadOptionalMatchResult(

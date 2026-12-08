@@ -20,7 +20,11 @@ function jsonResponse(body: unknown, init?: ResponseInit): Response {
   });
 }
 
-function verifiedUserResponse(roles: string[] = ["user"], timezone: string | null = null): Response {
+function verifiedUserResponse(
+  roles: string[] = ["user"],
+  timezone: string | null = null,
+  permissions: string[] = []
+): Response {
   return jsonResponse({
     user: {
       id: "user-1",
@@ -30,6 +34,7 @@ function verifiedUserResponse(roles: string[] = ["user"], timezone: string | nul
       email_verified: true,
       disabled: false,
       global_roles: roles,
+      permissions,
       timezone
     }
   });
@@ -5583,7 +5588,8 @@ describe("match page decks played", () => {
       matchStatus = "completed",
       path = "/seasons/season-1/matches/match-1",
       respond,
-      role = "member"
+      role = "member",
+      user = verifiedUserResponse()
     }: {
       agreedAt?: string;
       matchStatus?: "cancelled" | "completed" | "forfeit" | "scheduled";
@@ -5591,6 +5597,7 @@ describe("match page decks played", () => {
       // Answers a request first, for a response the test holds back.
       respond?: (url: string) => Promise<Response> | undefined;
       role?: "commissioner" | "member";
+      user?: Response;
     } = {}
   ) {
     const responseFor = (url: string): Response | Promise<Response> => {
@@ -5614,7 +5621,7 @@ describe("match page decks played", () => {
     };
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(user)
       .mockImplementation((url: string) => Promise.resolve().then(() => responseFor(url)));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     renderAt(path);
@@ -5968,6 +5975,30 @@ describe("match page decks played", () => {
     expect(await deckUsedLines()).toEqual(["Planeswalker: Deck: Burn", "Member: Deck: Control"]);
     expect(within(deckUsedPanel()).getByRole("button", { name: "Control" })).toBeTruthy();
     expectNoDeckLinesInResult();
+  });
+
+  // The server lets only the season's commissioner or an Admin change a result; every member has results.write (#545).
+  it.each([
+    { who: "a member with results.write", role: "member", roles: ["user"], permissions: ["results.write"], shown: false },
+    { who: "the commissioner", role: "commissioner", roles: ["user"], permissions: [], shown: true },
+    { who: "an Admin", role: "member", roles: ["admin"], permissions: [], shown: true }
+  ] as const)("shows the result controls from a Commissioner link only to the commissioner or an Admin: $who", async ({
+    role,
+    roles,
+    permissions,
+    shown
+  }) => {
+    renderMatchPage(matchResultEnvelope("disputed", [burnDeck, controlDeck]), {
+      matchStatus: "scheduled",
+      path: "/seasons/season-1/matches/match-1?from=commissioner",
+      role,
+      user: verifiedUserResponse([...roles], null, [...permissions])
+    });
+
+    expect(await screen.findByText("Result dispute open")).toBeTruthy();
+    for (const name of ["Resolve with Planeswalker submission", "Record forfeit", "Reset result", "Cancel match"]) {
+      expect(screen.queryByRole("button", { name }) !== null, name).toBe(shown);
+    }
   });
 
   it("keeps the resolve step open with the server's reason when results are locked (#538)", async () => {
