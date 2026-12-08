@@ -1701,3 +1701,55 @@ def test_catch_up_status_leaves_out_weeks_with_nothing_to_add(
     ]
     # Only unsaved weeks of playing members are checked.
     assert checked == [(ana.id, 2), (ana.id, 3), (bo.id, 1), (bo.id, 2), (bo.id, 3)]
+
+
+def test_commissioner_draft_seasons_break_sort_ties_on_the_season_id() -> None:
+    db = LenientSeasonSession(execute_results=[[]])
+
+    asyncio.run(
+        season_lifecycle.list_commissioner_draft_seasons(
+            db, actor_user_id=uuid.uuid4(), actor_is_admin=True, limit=10, offset=0
+        )
+    )
+
+    # Two drafts with the same name and times would otherwise tie, and a paged list could
+    # show one on two pages and the other on none.
+    order_by = str(db.executed_statements[0]).split("ORDER BY ", 1)[1].split("\n LIMIT", 1)[0]
+    assert order_by == (
+        "seasons.updated_at DESC, seasons.created_at DESC, seasons.name ASC, seasons.id ASC"
+    )
+
+
+def test_commissioner_upcoming_seasons_page_tied_seasons_in_id_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    actor_id = uuid.uuid4()
+    first, second = sorted(
+        (_season(actor_id, None, status=SeasonStatus.SCHEDULED) for _ in range(2)),
+        key=lambda season: season.id,
+    )
+
+    async def season_itself(db: object, *, season: Season, **kwargs: object) -> Season:
+        return season
+
+    monkeypatch.setattr(season_lifecycle, "_build_detail_result", season_itself)
+
+    # The query has no ORDER BY, so the database may return the two in either order.
+    page_ids = [
+        [
+            cast(Season, detail).id
+            for detail in asyncio.run(
+                season_lifecycle.list_commissioner_upcoming_seasons(
+                    LenientSeasonSession(execute_results=[[*stored_order]]),
+                    actor_user_id=actor_id,
+                    actor_is_admin=True,
+                    limit=1,
+                    offset=offset,
+                )
+            ).results
+        ]
+        for stored_order in ((first, second), (second, first))
+        for offset in (0, 1)
+    ]
+
+    assert page_ids == [[first.id], [second.id], [first.id], [second.id]]
