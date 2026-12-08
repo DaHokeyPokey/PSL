@@ -1,6 +1,8 @@
 import re
 from pathlib import Path
 
+import pytest
+
 from app.core.config import Settings
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -56,13 +58,17 @@ def test_production_image_healthcheck_probes_readyz() -> None:
     assert "/readyz" in dockerfile
 
 
-def test_compose_web_service_drops_capabilities_without_read_only_root() -> None:
+@pytest.mark.parametrize("service_name", ["PSL", "migrate", "bootstrap-admin"])
+def test_compose_service_drops_capabilities_without_read_only_root(service_name: str) -> None:
     compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
-    web_service = compose.split("  migrate:", 1)[0]
+    # A service block is its header plus every following blank or 4+-space-indented line.
+    match = re.search(rf"^  {re.escape(service_name)}:\n((?:    .*\n|\n)*)", compose, re.MULTILINE)
 
-    assert "    cap_drop:\n      - ALL" in web_service
-    assert "    security_opt:\n      - no-new-privileges:true" in web_service
-    assert "read_only: true" not in web_service
+    assert match is not None
+    service = match.group(1)
+    assert "    cap_drop:\n      - ALL" in service
+    assert "    security_opt:\n      - no-new-privileges:true" in service
+    assert "read_only: true" not in service
 
 
 def test_software_docs_cover_readiness_runtime_identity_and_image_policy() -> None:

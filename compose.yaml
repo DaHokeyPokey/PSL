@@ -49,6 +49,10 @@ services:
   migrate:
     image: ${PSL_IMAGE:-ghcr.io/dahokeypokey/psl:latest}
     profiles: ["ops"]
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     environment:
       - PSL_DATABASE_URL=${PSL_DATABASE_URL}
       - PSL_DATABASE_SCHEMA=${PSL_DATABASE_SCHEMA:-psl}
@@ -59,6 +63,10 @@ services:
   bootstrap-admin:
     image: ${PSL_IMAGE:-ghcr.io/dahokeypokey/psl:latest}
     profiles: ["ops"]
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     environment:
       - PSL_DATABASE_URL=${PSL_DATABASE_URL}
       - PSL_DATABASE_SCHEMA=${PSL_DATABASE_SCHEMA:-psl}
