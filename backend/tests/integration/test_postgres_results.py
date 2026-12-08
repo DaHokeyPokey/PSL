@@ -2099,32 +2099,42 @@ def test_the_deck_link_downgrade_waits_for_a_deck_delete_then_refuses(
             return bool(blocked)
 
     async def downgrade_during_a_deck_delete() -> tuple[int, str]:
-        async with postgres_engine.connect() as writer:
-            async with writer.begin():
-                writer_pid = await writer.scalar(text("SELECT pg_backend_pid()"))
-                await writer.execute(
-                    text("DELETE FROM season_decks WHERE id = :deck_id"), {"deck_id": racing.id}
-                )
-                migration = subprocess.Popen(
-                    [sys.executable, "-m", "alembic", "downgrade", _BEFORE_DECK_LINK_REVISION],
-                    cwd=BACKEND_ROOT,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                )
-                # Until the downgrade waits for the delete, or finishes without waiting.
-                for _ in range(600):
-                    if migration.poll() is not None or await delete_blocks_the_downgrade(
-                        writer_pid
-                    ):
-                        break
-                    await asyncio.sleep(0.05)
-                else:
+        migration: subprocess.Popen[str] | None = None
+        try:
+            async with postgres_engine.connect() as writer:
+                async with writer.begin():
+                    writer_pid = await writer.scalar(text("SELECT pg_backend_pid()"))
+                    await writer.execute(
+                        text("DELETE FROM season_decks WHERE id = :deck_id"),
+                        {"deck_id": racing.id},
+                    )
+                    migration = subprocess.Popen(
+                        [sys.executable, "-m", "alembic", "downgrade", _BEFORE_DECK_LINK_REVISION],
+                        cwd=BACKEND_ROOT,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                    )
+                    # Until the downgrade waits for the delete, or finishes without waiting.
+                    for _ in range(600):
+                        if migration.poll() is not None or await delete_blocks_the_downgrade(
+                            writer_pid
+                        ):
+                            break
+                        await asyncio.sleep(0.05)
+                    else:
+                        pytest.fail(
+                            "The downgrade neither waited for the deck delete nor finished."
+                        )
+                # The delete commits here, while the downgrade waits.
+            _, stderr = migration.communicate(timeout=120)
+            return migration.returncode, stderr
+        finally:
+            # A downgrade still running would race the cleanup's restore of head (AID-440).
+            if migration is not None:
+                if migration.poll() is None:
                     migration.kill()
-                    pytest.fail("The downgrade neither waited for the deck delete nor finished.")
-            # The delete commits here, while the downgrade waits.
-        _, stderr = migration.communicate(timeout=120)
-        return migration.returncode, stderr
+                migration.communicate()
 
     # From 0041 itself: a downgrade from head runs 0042's first, in the same transaction, and
     # 0042's lock on season_decks would hold the delete off for 0041 as well.
