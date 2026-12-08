@@ -3082,6 +3082,55 @@ describe("season routes", () => {
     expect(within(rulesDialog).getByRole("region", { name: "League information" })).toBeTruthy();
   });
 
+  // #543: every additional set, in the season's order.
+  it.each([
+    {
+      sets: [
+        { id: "set-2", code: "dft", name: "Draft Favorites" },
+        { id: "set-3", code: "eoe", name: "Edge of Eternities" }
+      ],
+      label: "Additional sets",
+      info: "Draft Favorites, Edge of Eternities",
+      league: "Draft Favorites (DFT), Edge of Eternities (EOE)"
+    },
+    {
+      sets: [{ id: "set-2", code: "dft", name: "Draft Favorites" }],
+      label: "Additional set",
+      info: "Draft Favorites",
+      league: "Draft Favorites (DFT)"
+    },
+    { sets: [], label: "Additional set", info: "No additional set", league: null }
+  ])("shows the season's additional sets: $label $info", async ({ sets, label, info, league }) => {
+    const { season } = upcomingSeasonEnvelope() as { season: Record<string, unknown> };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({
+          season: {
+            ...season,
+            secondary_selected_set: sets[0] ?? null,
+            secondary_selected_set_id: sets[0]?.id ?? null,
+            additional_selected_sets: sets,
+            additional_selected_set_ids: sets.map((set) => set.id)
+          }
+        })
+      )
+      .mockResolvedValueOnce(jsonResponse(withWeekOneBye(draftScheduleEnvelope())));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    expectSeasonInfoValue(await screen.findByRole("region", { name: "Upcoming season information" }), label, info);
+    await userEvent.click(screen.getByRole("button", { name: "Season rules" }));
+    const leagueInformation = within(screen.getByRole("dialog")).getByRole("region", { name: "League information" });
+    if (league === null) {
+      expect(within(leagueInformation).queryByText(/^Additional set/)).toBeNull();
+    } else {
+      expectSeasonInfoValue(leagueInformation, label, league);
+    }
+  });
+
   it("shows accepted members upcoming season information with draft schedule and no shuffle", async () => {
     const fetchMock = vi
       .fn()
