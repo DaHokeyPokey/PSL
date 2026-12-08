@@ -245,14 +245,28 @@ def test_all_workflow_actions_use_full_sha_and_release_comment() -> None:
             assert action_pattern.match(line), f"unreviewed Action ref at {workflow_path}:{line_number}"
 
 
-def test_workflow_concurrency_cancels_superseded_channel_runs_from_start() -> None:
+def test_workflow_concurrency_cancels_same_branch_runs_and_queues_channel_publishes() -> None:
     ci = _workflow_text("ci.yml")
     release = _workflow_text("release.yml")
     labeler = _workflow_text("labeler.yml")
     label_sync = _workflow_text("label-sync.yml")
+    publication = ci.split("  docker-image:\n", 1)[1]
 
-    assert "group: ci-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && 'latest' || startsWith(github.ref, 'refs/heads/feature/') && 'beta' || github.ref) }}" in ci
-    assert "cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/feature/') }}" in ci
+    # A push cancels only an older run of the same branch, never another feature branch's run.
+    assert (
+        "concurrency:\n"
+        "  group: ci-${{ github.ref }}\n"
+        "  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/feature/') }}\n"
+    ) in ci
+    assert "&& 'beta' || github.ref" not in ci
+    assert "github.event.pull_request.number" not in ci
+    # Publishes to one channel queue behind each other instead of cancelling.
+    assert (
+        "    concurrency:\n"
+        "      group: ghcr-${{ github.ref == 'refs/heads/main' && 'latest' || 'beta' }}\n"
+        "      cancel-in-progress: false\n"
+    ) in publication
+    assert ci.count("concurrency:") == 2
     assert "group: image-publication-" not in ci
     assert "group: release-${{ github.ref }}" in release
     assert "cancel-in-progress: false" in release
