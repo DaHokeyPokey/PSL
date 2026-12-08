@@ -3314,6 +3314,83 @@ describe("Vault and season persistence", () => {
     expect(within(deckPanel).queryByText("Loading deck.")).toBeNull();
   });
 
+  it("keeps a deck's unsaved edits when a Weekly Add save changes it, says so, and reloads it on Reload (#534)", async () => {
+    const pool: SeasonPoolFixture = { quantity: 2 };
+    const deck: SeasonDeckFixture = { copies: 2 };
+    const { dialog, fetchMock, poolPanel, user } = await openWeeklyAddVault({
+      deck,
+      pool,
+      // The save takes a Lightning Bolt out of the pool and Deck X, and changes Deck Y.
+      putResponse: () => {
+        pool.quantity -= 1;
+        deck.copies -= 1;
+        return jsonResponse({
+          ...weeklySubmissionEnvelope([{ card: BASE_SEARCH_CARDS[0], finish: "nonfoil", quantity: 1 }], {
+            ...EMPTY_WEEK_ALLOWANCE,
+            submitted_cards: 1,
+            remaining_cards: 5
+          }),
+          deck_changes: [
+            seasonDeckChange("removed", "Lightning Bolt", null),
+            { ...seasonDeckChange("replaced", "Serra Angel", "serra-angel-new"), deck_id: "season-deck-2", deck_name: "Deck Y" }
+          ]
+        });
+      },
+      submission: TWO_BOLTS_SUBMISSION,
+      withDeckY: true
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    const loadsOf = (deckId: string) =>
+      fetchMock.mock.calls.filter(([input]) =>
+        requestUrl(input).pathname.endsWith(`/seasons/season-1/decks/user-1/${deckId}`)
+      ).length;
+    const openDeckFromDeckHome = async (name: string) => {
+      await user.click(screen.getByRole("button", { name: "Deck home" }));
+      await user.click(await screen.findByRole("button", { name: new RegExp(`^${name}.*cards`) }));
+      return screen.findByRole("region", { name });
+    };
+
+    // Deck X gets a third Lightning Bolt, unsaved; Deck Y loads with no edits.
+    let deckX = screen.getByRole("region", { name: "Deck X" });
+    await user.click(within(poolPanel).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    dragSelectedTileToTarget(within(poolPanel).getByRole("article", { name: "Lightning Bolt" }), deckX);
+    expect(await within(deckX).findByText("3 / 40 cards")).toBeTruthy();
+    await openDeckFromDeckHome("Deck Y");
+    await waitFor(() => expect(loadsOf("season-deck-2")).toBe(1));
+    deckX = await openDeckFromDeckHome("Deck X");
+
+    const reopened = await reopenWeeklyAdd(user);
+    await user.click(within(reopened).getByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
+    await screen.findByText(/^Weekly Add saved/);
+    const deckXLoads = loadsOf("season-deck-1");
+
+    // Deck X keeps its edits and says the Weekly Add changed it.
+    expect(await within(deckX).findByText(WEEKLY_ADD_CHANGED_DECK_NOTE)).toBeTruthy();
+    expect(within(deckX).getByText("3 / 40 cards")).toBeTruthy();
+    expect(within(deckX).getByText("Unsaved changes")).toBeTruthy();
+
+    // Leaving still warns about them.
+    await user.click(screen.getByRole("link", { name: "Back to season page" }));
+    const leaveDialog = await findLeaveDialog();
+    expect(within(leaveDialog).getByText("You have unsaved changes to Deck X. Leave without saving?")).toBeTruthy();
+    await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
+
+    // Deck Y, with no edits, loads what the Weekly Add saved when it opens, as before (#385); Deck X does not load.
+    await openDeckFromDeckHome("Deck Y");
+    await waitFor(() => expect(loadsOf("season-deck-2")).toBe(2));
+    deckX = await openDeckFromDeckHome("Deck X");
+    expect(within(deckX).getByText("3 / 40 cards")).toBeTruthy();
+    expect(loadsOf("season-deck-1")).toBe(deckXLoads);
+
+    // Reload drops the edits for the deck the Weekly Add saved.
+    await user.click(within(deckX).getByRole("button", { name: "Reload" }));
+    expect(await within(deckX).findByText("1 / 40 cards")).toBeTruthy();
+    expect(loadsOf("season-deck-1")).toBe(deckXLoads + 1);
+    expect(within(deckX).queryByText("Unsaved changes")).toBeNull();
+    expect(within(deckX).queryByText(WEEKLY_ADD_CHANGED_DECK_NOTE)).toBeNull();
+  });
+
   it("opens Weekly Add for this week's saved picks when nothing is left to add", async () => {
     const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
     // As loaded after a reload: the week is used up, so the server marks it ineligible.
@@ -4637,7 +4714,133 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     expect(within(reopenedDeck).getByText("Unsaved changes")).toBeTruthy();
     expect(within(reopenedDeck).getByText("2 / 40 cards")).toBeTruthy();
   });
+
+  it("says Copy Deck and Export to Profile leave out a deck's unsaved changes, only while it has some (#548)", async () => {
+    const { user } = renderVaultWithSeason({ deck: { copies: 1 } });
+    const poolPanel = await openVaultSeasonModule(user, "left", "Season Pool");
+    await openVaultSeasonModule(user, "right", "Season Decks");
+    const openDeckX = async () => {
+      await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
+      return screen.findByRole("region", { name: "Deck X" });
+    };
+    // Opens each step from Deck X, checks its whole message and cancels it.
+    const expectStepMessages = async (deckPanel: HTMLElement, exportMessage: string, copyMessage: string) => {
+      await user.click(within(deckPanel).getByRole("button", { name: "Export to Profile" }));
+      const exportStep = await findStepDialog("Export to Profile");
+      expect(within(exportStep).getByText(exportMessage)).toBeTruthy();
+      await user.click(within(exportStep).getByRole("button", { name: "Cancel" }));
+      await user.click(screen.getByRole("button", { name: "Deck home" }));
+      await user.click(screen.getByRole("button", { name: "Copy Deck X" }));
+      const copyStep = await findStepDialog("Copy Deck");
+      expect(within(copyStep).getByText(copyMessage)).toBeTruthy();
+      await user.click(within(copyStep).getByRole("button", { name: "Cancel" }));
+    };
+
+    let deckPanel = await openDeckX();
+    await within(deckPanel).findByText("1 / 40 cards");
+    await expectStepMessages(deckPanel, "Export Deck X to your profile decks?", "Copy Deck X into a new deck?");
+
+    deckPanel = await openDeckX();
+    dragSelectedTileToTarget(await findNamedCardTile(poolPanel, { name: "Lightning Bolt" }), deckPanel);
+    expect(await within(deckPanel).findByText("Unsaved changes")).toBeTruthy();
+    await expectStepMessages(
+      deckPanel,
+      "Export Deck X to your profile decks? Your unsaved changes to Deck X are not included. Save first to include them.",
+      "Copy Deck X into a new deck? Your unsaved changes to Deck X are not included. Save first to include them."
+    );
+  });
+
+  it("copies and saves a deck a Weekly Add save changed while it had unsaved edits (#534)", async () => {
+    const { user } = await openDeckXChangedByWeeklyAdd();
+
+    // The copy is of the deck the server holds, so it loads instead of taking the cards from before the Weekly Add.
+    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(screen.getByRole("button", { name: "Copy Deck X" }));
+    await confirmStep(user, "Copy Deck");
+    expect(await screen.findByText("Deck copied.")).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: /^Deck X Copy.*cards/ }));
+    const copyPanel = await screen.findByRole("region", { name: "Deck X Copy" });
+    expect(await within(copyPanel).findByText("1 / 40 cards")).toBeTruthy();
+
+    // Saving Deck X names the Weekly Add change; once saved, the note goes.
+    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(await screen.findByRole("button", { name: /^Deck X(?! Copy).*cards/ }));
+    const deckPanel = await screen.findByRole("region", { name: "Deck X" });
+    expect(within(deckPanel).getByText(WEEKLY_ADD_CHANGED_DECK_NOTE)).toBeTruthy();
+    await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+    expect(
+      within(await findStepDialog("Save Deck")).getByText(
+        "Save Deck X? 1 card added. Your Weekly Add changed this deck; saving replaces that change with your edits."
+      )
+    ).toBeTruthy();
+    await confirmStep(user, "Save Deck");
+    expect(await screen.findByText("Deck saved.")).toBeTruthy();
+    expect(within(deckPanel).queryByText(WEEKLY_ADD_CHANGED_DECK_NOTE)).toBeNull();
+    expect(within(deckPanel).queryByText("Unsaved changes")).toBeNull();
+  });
+
+  it("discards the edits of a deck a Weekly Add save changed by loading the deck it saved (#534)", async () => {
+    const { user } = await openDeckXChangedByWeeklyAdd();
+    const deckPanel = screen.getByRole("region", { name: "Deck X" });
+
+    await user.click(within(deckPanel).getByRole("button", { name: "Discard Deck" }));
+    await confirmStep(user, "Discard Deck");
+    expect(await within(deckPanel).findByText("1 / 40 cards")).toBeTruthy();
+    expect(within(deckPanel).queryByText("Unsaved changes")).toBeNull();
+    expect(within(deckPanel).queryByText(WEEKLY_ADD_CHANGED_DECK_NOTE)).toBeNull();
+  });
 });
+
+const WEEKLY_ADD_CHANGED_DECK_NOTE =
+  "Your Weekly Add changed this deck. Reload it to see the change; reloading drops your unsaved edits.";
+
+// /vault with Deck X open: two saved Lightning Bolts and a third unsaved, after a Weekly Add save took one
+// out of the Season Pool and the deck (#534).
+async function openDeckXChangedByWeeklyAdd() {
+  const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+  const pool = { items: [seasonPoolEntry({ quantity: 2 })] };
+  const deck: SeasonDeckFixture = { copies: 2 };
+  const { user } = renderVaultWithSeason({
+    deck,
+    pool,
+    putResponse: () => {
+      pool.items = [seasonPoolEntry({ quantity: 1 })];
+      deck.copies = 1;
+      return jsonResponse({
+        ...weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 1 }], {
+          ...EMPTY_WEEK_ALLOWANCE,
+          submitted_cards: 1,
+          remaining_cards: 5
+        }),
+        deck_changes: [seasonDeckChange("removed", "Lightning Bolt", null)]
+      });
+    },
+    submission: weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 2 }], {
+      ...EMPTY_WEEK_ALLOWANCE,
+      submitted_cards: 2,
+      remaining_cards: 4
+    })
+  });
+  const poolPanel = await openVaultSeasonModule(user, "left", "Season Pool");
+  await openVaultSeasonModule(user, "right", "Season Decks");
+  await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
+  const deckPanel = await screen.findByRole("region", { name: "Deck X" });
+  await within(deckPanel).findByText("2 / 40 cards");
+  dragSelectedTileToTarget(await findNamedCardTile(poolPanel, { name: "Lightning Bolt" }), deckPanel);
+  expect(await within(deckPanel).findByText("3 / 40 cards")).toBeTruthy();
+
+  const weeklyAddButton = within(poolPanel).getByRole("button", { name: "Weekly Add" });
+  await waitFor(() => {
+    expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false");
+  });
+  await user.click(weeklyAddButton);
+  const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+  await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+  await confirmStep(user, "Save Weekly Add");
+  expect(await within(deckPanel).findByText(WEEKLY_ADD_CHANGED_DECK_NOTE)).toBeTruthy();
+  expect(within(deckPanel).getByText("3 / 40 cards")).toBeTruthy();
+  return { user };
+}
 
 // The /vault page for a player whose current season is season-1 ("Week Two Season"): a profile Vault of two
 // Serra Angels and "Profile Deck" (empty, or one Serra Angel), plus the season's pool, deck X and Weekly Add (#471).
@@ -4708,6 +4911,10 @@ function renderVaultWithSeason({
     }
     if (deck && path.endsWith("/seasons/season-1/decks/user-1/season-deck-1")) {
       return jsonResponse(seasonDeckDetailEnvelope(deck.copies));
+    }
+    if (deck && path.endsWith("/seasons/season-1/decks/user-1/season-deck-copy")) {
+      const { deck: copied } = seasonDeckDetailEnvelope(deck.copies);
+      return jsonResponse({ deck: { ...copied, id: "season-deck-copy", name: "Deck X Copy", position: 1 } });
     }
     if (path.endsWith("/seasons/season-1/decks") && method === "POST") {
       const { name } = JSON.parse(String(init?.body)) as { name: string };

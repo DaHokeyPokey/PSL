@@ -636,6 +636,8 @@ function useVaultWorkspace({
   // The saved Vault's version; each save sends it so the server can refuse a stale one.
   const [savedVaultVersion, setSavedVaultVersion] = useState<string | null>(null);
   const [decks, setDecks] = useState<VaultDeck[]>([]);
+  // Decks a Weekly Add save changed while they held unsaved edits (#534): the edits stay, but their saved cards are old.
+  const [weeklyAddChangedDeckIds, setWeeklyAddChangedDeckIds] = useState<string[]>([]);
   const [areDecksLoaded, setAreDecksLoaded] = useState(false);
   const [isLoadingDecks, setIsLoadingDecks] = useState(false);
   const [isLoadingActiveDeck, setIsLoadingActiveDeck] = useState(false);
@@ -845,6 +847,7 @@ function useVaultWorkspace({
   // Bumped by every Vault save or import this page takes in, so a load sent before it knows it is stale.
   const vaultWriteRef = useRef(0);
   const deckIsDirty = activeDeck ? !deckCardsMatch(activeDeck.cards, activeDeck.savedCards) : false;
+  const activeDeckChangedByWeeklyAdd = activeDeck !== null && weeklyAddChangedDeckIds.includes(activeDeck.deckId);
   const { confirmAction, confirmElements } = useConfirmAction();
 
   useEffect(() => {
@@ -1039,17 +1042,32 @@ function useVaultWorkspace({
       void loadSeasonPool(seasonId, currentUserId);
     }
     if (changedDeckIds.length > 0) {
+      // A deck with unsaved edits keeps them and is marked instead (#534); one whose own save is out reloads as before.
+      const editedDeckIds = decks
+        .filter(
+          (deck) =>
+            changedDeckIds.includes(deck.deckId) &&
+            deck.isLoaded &&
+            !deckCardsMatch(deck.cards, deck.savedCards) &&
+            !savingDeckIdsRef.current.has(deck.deckId)
+        )
+        .map((deck) => deck.deckId);
+      const reloadedDeckIds = changedDeckIds.filter((deckId) => !editedDeckIds.includes(deckId));
+      setWeeklyAddChangedDeckIds((deckIds) => [
+        ...deckIds.filter((deckId) => !changedDeckIds.includes(deckId)),
+        ...editedDeckIds
+      ]);
       // The save moved or removed copies in these decks (#335): each loads again, the open one now.
       // Any load of them sent before the save is stale, open deck or not.
-      for (const deckId of changedDeckIds) {
+      for (const deckId of reloadedDeckIds) {
         deckDetailRequestRef.current[deckId] = (deckDetailRequestRef.current[deckId] ?? 0) + 1;
       }
       setDecks((currentDecks) =>
         currentDecks.map((deck) =>
-          changedDeckIds.includes(deck.deckId) ? { ...deck, cards: [], isLoaded: false, savedCards: [] } : deck
+          reloadedDeckIds.includes(deck.deckId) ? { ...deck, cards: [], isLoaded: false, savedCards: [] } : deck
         )
       );
-      if (activeDeckId && changedDeckIds.includes(activeDeckId)) {
+      if (activeDeckId && reloadedDeckIds.includes(activeDeckId)) {
         void ensureDeckDetailLoaded(activeDeckId, { reload: true });
       } else if (!activeDeckId || activeDeck?.isLoaded) {
         // A loaded or absent open deck has no load of its own out: the flag can only wait on loads made stale here.
@@ -1500,6 +1518,7 @@ function useVaultWorkspace({
           )
         );
       }
+      setWeeklyAddChangedDeckIds((deckIds) => deckIds.filter((deckId) => deckId !== activeDeck.deckId));
       setDeckSuccess("Deck saved.");
     } catch (caught) {
       throw new Error(safeDeckPersistenceError(caught, "We could not save this deck."));
@@ -1509,18 +1528,32 @@ function useVaultWorkspace({
     }
   }
 
+  // Drops the draft of a deck a Weekly Add save changed and loads the deck the server holds (#534).
+  function reloadDeck(deckId: string) {
+    setWeeklyAddChangedDeckIds((deckIds) => deckIds.filter((changedDeckId) => changedDeckId !== deckId));
+    setDecks((currentDecks) =>
+      currentDecks.map((deck) => (deck.deckId === deckId ? { ...deck, cards: [], isLoaded: false, savedCards: [] } : deck))
+    );
+    void ensureDeckDetailLoaded(deckId, { reload: true });
+  }
+
   function discardDeckDraft() {
     if (!activeDeck) {
       return;
     }
 
-    setDecks((currentDecks) =>
-      currentDecks.map((currentDeck) =>
-        currentDeck.deckId === activeDeck.deckId
-          ? { ...currentDeck, cards: cloneDeckCards(currentDeck.savedCards) }
-          : currentDeck
-      )
-    );
+    // Its saved cards are from before the Weekly Add changed it (#534).
+    if (activeDeckChangedByWeeklyAdd) {
+      reloadDeck(activeDeck.deckId);
+    } else {
+      setDecks((currentDecks) =>
+        currentDecks.map((currentDeck) =>
+          currentDeck.deckId === activeDeck.deckId
+            ? { ...currentDeck, cards: cloneDeckCards(currentDeck.savedCards) }
+            : currentDeck
+        )
+      );
+    }
     setDeckSelectedCardIds([]);
   }
 
@@ -1537,9 +1570,12 @@ function useVaultWorkspace({
       const copiedDeck = isSeasonWorkspace
         ? seasonVaultDeckFromSummary(await copySeasonDeck(seasonId!, deckToCopy.deckId))
         : profileVaultDeckFromSummary(await copyProfileDeck(deckToCopy.deckId));
-      copiedDeck.cards = cloneDeckCards(deckToCopy.savedCards);
-      copiedDeck.savedCards = cloneDeckCards(deckToCopy.savedCards);
-      copiedDeck.isLoaded = deckToCopy.isLoaded;
+      // A deck the Weekly Add changed has old saved cards (#534), so its copy loads instead.
+      if (!weeklyAddChangedDeckIds.includes(deckToCopy.deckId)) {
+        copiedDeck.cards = cloneDeckCards(deckToCopy.savedCards);
+        copiedDeck.savedCards = cloneDeckCards(deckToCopy.savedCards);
+        copiedDeck.isLoaded = deckToCopy.isLoaded;
+      }
       setDecks((currentDecks) => [...currentDecks, copiedDeck]);
       setDeckSuccess("Deck copied.");
     } catch (caught) {
@@ -1596,7 +1632,11 @@ function useVaultWorkspace({
     }
     confirmAction({
       confirmLabel: "Save Deck",
-      message: `Save ${activeDeck.name}? ${deckDraftChanges(activeDeck.savedCards, activeDeck.cards)}`,
+      message:
+        `Save ${activeDeck.name}? ${deckDraftChanges(activeDeck.savedCards, activeDeck.cards)}` +
+        (activeDeckChangedByWeeklyAdd
+          ? " Your Weekly Add changed this deck; saving replaces that change with your edits."
+          : ""),
       run: handleSaveDeck,
       title: "Save Deck"
     });
@@ -1616,10 +1656,17 @@ function useVaultWorkspace({
     });
   }
 
+  // Copy and Export work from the deck the server holds, without its unsaved changes (#548).
+  function unsavedChangesLeftOut(deck: VaultDeck) {
+    return deckCardsMatch(deck.cards, deck.savedCards)
+      ? ""
+      : ` Your unsaved changes to ${deck.name} are not included. Save first to include them.`;
+  }
+
   function confirmCopyDeck(deckToCopy: VaultDeck) {
     confirmAction({
       confirmLabel: "Copy Deck",
-      message: `Copy ${deckToCopy.name} into a new deck?`,
+      message: `Copy ${deckToCopy.name} into a new deck?${unsavedChangesLeftOut(deckToCopy)}`,
       run: () => handleCopyDeck(deckToCopy),
       title: "Copy Deck"
     });
@@ -1803,7 +1850,7 @@ function useVaultWorkspace({
     }
     confirmAction({
       confirmLabel: "Export to Profile",
-      message: `Export ${activeDeck.name} to your profile decks?`,
+      message: `Export ${activeDeck.name} to your profile decks?${unsavedChangesLeftOut(activeDeck)}`,
       run: handleExportDeck,
       title: "Export to Profile"
     });
@@ -2187,6 +2234,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
 
     const { paneShowsHomeSurface, renderPaneBody } = createVaultWorkspaceRenderers({
     activeDeck,
+    activeDeckChangedByWeeklyAdd,
     activeDeckIdOrFallback,
     activeDeckStacks,
     activeDeckSummary,
@@ -2296,6 +2344,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     setVaultNotice,
     releaseSourceCardsIntoDeck,
     releaseSourceCardsIntoVault,
+    reloadActiveDeck: () => reloadDeck(activeDeckIdOrFallback),
     resetDeckFilters,
     resetModuleFilters,
     searchModuleCards,
