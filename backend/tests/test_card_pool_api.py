@@ -1771,6 +1771,71 @@ def test_list_card_pool_pages_mix_stored_rows_and_included_basic_lands() -> None
     assert len(set(paged_ids)) == 6
 
 
+class _RecordingSQLiteSession(SQLiteSeasonSession):
+    """Also keeps every statement, so a test can read the SQL a read ran."""
+
+    def __init__(self, session: Session) -> None:
+        super().__init__(session)
+        self.statements: list[Any] = []
+
+    async def execute(self, statement: Any) -> Any:
+        self.statements.append(statement)
+        return await super().execute(statement)
+
+
+def test_list_card_pool_pages_a_foil_and_a_nonfoil_of_one_printing_once_each() -> None:
+    set_record = _set_record()
+    alpha, beta = (
+        _card_record(set_record.id, cmc=None, name=name, search_name=name.casefold())
+        for name in ("Alpha Card", "Beta Card")
+    )
+    world = _pool_world(set_record, cards=(alpha, beta))
+    world.db = _RecordingSQLiteSession(world.db.session)
+    _store(
+        world,
+        *(
+            _pool_entry(
+                season_id=world.season.id,
+                user_id=world.owner.id,
+                card_printing_id=card.id,
+                finish=finish,
+            )
+            for card, finish in (
+                (alpha, CardFinish.NONFOIL),
+                (beta, CardFinish.NONFOIL),
+                (beta, CardFinish.FOIL),
+            )
+        ),
+    )
+    whole_pool = _read_pool(world, owner_id=world.owner.id)
+
+    # Beta Card's two finishes are rows 2 and 3, so a page of 2 splits them.
+    pages = [_read_pool(world, owner_id=world.owner.id, limit=2, offset=offset) for offset in (0, 2)]
+    repeat_pages = [
+        _read_pool(world, owner_id=world.owner.id, limit=2, offset=offset) for offset in (0, 2)
+    ]
+
+    paged_ids = [item["id"] for page in pages for item in page["items"]]
+    assert paged_ids == [item["id"] for item in whole_pool["items"]]
+    assert paged_ids == [item["id"] for page in repeat_pages for item in page["items"]]
+    assert len(set(paged_ids)) == 3
+    assert sorted(row[2] for page in pages for row in _pool_rows(page) if row[0] == "Beta Card") == [
+        "foil",
+        "nonfoil",
+    ]
+    # SQLite returns tied rows in one order every time; PostgreSQL needs a unique last sort key.
+    pool_query = next(
+        str(statement)
+        for statement in world.db.statements
+        if "FROM season_card_pool_entries JOIN card_printings" in str(statement)
+        and "LIMIT" in str(statement)
+    )
+    assert pool_query.split("ORDER BY ", 1)[1].split("\n LIMIT", 1)[0] == (
+        "card_printings.search_name ASC, card_printings.collector_number ASC, "
+        "season_card_pool_entries.finish ASC, season_card_pool_entries.id ASC"
+    )
+
+
 def _fallback_world() -> SimpleNamespace:
     primary_set = _set_record(code="stt", name="Star Trek", released_at=date(2026, 11, 14))
     foundations = _set_record(

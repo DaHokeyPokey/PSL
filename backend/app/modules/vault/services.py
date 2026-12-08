@@ -2321,7 +2321,13 @@ async def list_card_pool(
         .join(CardPrinting, SeasonCardPoolEntry.card_printing_id == CardPrinting.id)
         .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
         .where(*stored_row_conditions)
-        .order_by(CardPrinting.search_name.asc(), CardPrinting.collector_number.asc())
+        # A foil and a non-foil of one printing tie on the card keys; paging needs a unique last key.
+        .order_by(
+            CardPrinting.search_name.asc(),
+            CardPrinting.collector_number.asc(),
+            SeasonCardPoolEntry.finish.asc(),
+            SeasonCardPoolEntry.id.asc(),
+        )
         .limit(limit + 1)
         .offset(offset)
     )

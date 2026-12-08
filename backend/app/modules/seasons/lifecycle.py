@@ -389,7 +389,8 @@ async def list_commissioner_upcoming_seasons(
         for season in cast(list[Season], result.scalars().all())
         if _lifecycle_state(season).status is SeasonStatus.SCHEDULED
     ]
-    seasons.sort(key=lambda season: (season.season_start_date or date.max, season.name))
+    # The query has no order, so the id keeps a page's tied seasons the same on every read.
+    seasons.sort(key=lambda season: (season.season_start_date or date.max, season.name, season.id))
     page_seasons = seasons[offset : offset + limit]
     details: list[SeasonDetailResult] = []
     for season in page_seasons:
@@ -489,7 +490,9 @@ async def list_commissioner_draft_seasons(
             & (SeasonParticipant.status == SeasonParticipantStatus.ACTIVE),
         )
     statement = (
-        statement.order_by(Season.updated_at.desc(), Season.created_at.desc(), Season.name.asc())
+        statement.order_by(
+            Season.updated_at.desc(), Season.created_at.desc(), Season.name.asc(), Season.id.asc()
+        )
         .limit(fetch_limit)
         .offset(offset)
     )

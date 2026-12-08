@@ -931,6 +931,59 @@ def test_search_cards_orders_collector_numbers_by_numeric_prefix() -> None:
     assert "AS INTEGER) DESC" in descending_statement_text
 
 
+def _order_by(statement: object) -> str:
+    return str(statement).split("ORDER BY ", 1)[1].split("\n LIMIT", 1)[0]
+
+
+# A fake session can't show PostgreSQL's order for tied rows, so these read the SQL: each paged
+# list ends its sort on a unique key, or a tied row can show on two pages and another on none.
+@pytest.mark.parametrize("order", list(card_services.CardSearchOrder))
+def test_search_cards_breaks_every_sort_tie_on_the_printing_id(
+    order: card_services.CardSearchOrder,
+) -> None:
+    db = FakeSearchSession(values=[])
+
+    asyncio.run(search_cards(db, query=None, limit=25, offset=0, order=order))
+
+    assert _order_by(db.statements[0]).endswith(", card_printings.id ASC")
+
+
+def test_selected_set_card_search_orders_collector_numbers_numerically_then_by_id() -> None:
+    actor = _verified_context()
+    set_record = _set_record()
+    season = _season(set_record.id, actor.user.id)
+    db = FakeSequenceSearchSession(execute_results=[[season], []])
+
+    asyncio.run(
+        search_selected_set_cards(
+            db,
+            season_id=season.id,
+            actor_user_id=actor.user.id,
+            actor_global_roles=(GlobalRole.ADMIN,),
+            query=None,
+            limit=25,
+            offset=0,
+        )
+    )
+
+    # 1, 2, 10 by the number's digits, not 1, 10, 2 as text.
+    order_by = _order_by(db.statements[1])
+    assert order_by.startswith("CAST(nullif(regexp_replace(card_printings.collector_number")
+    assert order_by.endswith(
+        "AS INTEGER) ASC NULLS LAST, card_printings.collector_number ASC, card_printings.id ASC"
+    )
+
+
+def test_search_sets_breaks_ties_on_the_set_id() -> None:
+    db = FakeSearchSession(values=[])
+
+    asyncio.run(card_services.search_sets(db, query=None, limit=25, offset=0))
+
+    assert _order_by(db.statements[0]) == (
+        "scryfall_sets.released_at DESC NULLS LAST, scryfall_sets.name ASC, scryfall_sets.id ASC"
+    )
+
+
 def test_search_cards_query_filters_card_name_only_not_set_metadata() -> None:
     db = FakeSearchSession(values=[])
 
