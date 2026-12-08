@@ -236,7 +236,8 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     const imageUri = "data:image/svg+xml," + encodeURIComponent(
       '<svg xmlns="http://www.w3.org/2000/svg" width="140" height="196"><rect width="140" height="196" fill="white"/></svg>'
     );
-    const cards = Array.from({ length: 75 }, (_, index) => ({
+    // Three pages at the 100-card default: 100, 100 and 50.
+    const cards = Array.from({ length: 250 }, (_, index) => ({
       id: `density-card-${index + 1}`,
       name: `Density Card ${index + 1}`,
       set: { id: "density-set", code: "tst", name: "Density Test", released_at: null },
@@ -294,8 +295,8 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     const searchPanel = leftPane.getByRole("region", { name: "Card Search", exact: true });
     await leftPane.getByRole("button", { name: "Search", exact: true }).click();
     await expect(searchPanel.getByRole("img", { name: "Density Card 1", exact: true })).toBeVisible();
-    await expect(searchPanel.locator(".psl-vault-search-card-tile")).toHaveCount(25);
-    expect(searchRequests.at(-1)).toEqual({ limit: "25", offset: "0" });
+    await expect(searchPanel.locator(".psl-vault-search-card-tile")).toHaveCount(100);
+    expect(searchRequests.at(-1)).toEqual({ limit: "100", offset: "0" });
 
     const grid = searchPanel.locator(".psl-vault-search-card-grid");
     const firstRowColumns = () => grid.evaluate((element) => {
@@ -313,16 +314,16 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     await expect(smallButton).toHaveAttribute("aria-pressed", "true");
     await expect.poll(firstRowColumns).toBeGreaterThan(largeColumns);
     await leftPane.getByRole("button", { name: "Next source page", exact: true }).click();
-    await expect(searchPanel.getByRole("img", { name: "Density Card 26", exact: true })).toBeVisible();
-    expect(searchRequests.at(-1)).toEqual({ limit: "25", offset: "25" });
+    await expect(searchPanel.getByRole("img", { name: "Density Card 101", exact: true })).toBeVisible();
+    expect(searchRequests.at(-1)).toEqual({ limit: "100", offset: "100" });
 
     await largeButton.click();
     await expect(largeButton).toHaveAttribute("aria-pressed", "true");
     await expect.poll(firstRowColumns).toBe(largeColumns);
     await leftPane.getByRole("button", { name: "Next source page", exact: true }).click();
-    await expect(searchPanel.getByRole("img", { name: "Density Card 51", exact: true })).toBeVisible();
-    expect(searchRequests.at(-1)).toEqual({ limit: "25", offset: "50" });
-    expect(searchRequests.every((request) => request.limit === "25")).toBe(true);
+    await expect(searchPanel.getByRole("img", { name: "Density Card 201", exact: true })).toBeVisible();
+    expect(searchRequests.at(-1)).toEqual({ limit: "100", offset: "200" });
+    expect(searchRequests.every((request) => request.limit === "100")).toBe(true);
   });
 
   // Same login again; covers #89 Vault table view in a real browser.
@@ -374,6 +375,8 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     const vaultPanel = leftPane.getByRole("region", { name: "Vault", exact: true });
     await leftPane.getByRole("button", { name: "Search", exact: true }).click();
     await expect(vaultPanel.getByRole("img", { name: "Table Card 01", exact: true })).toBeVisible();
+    // 30 cards fit one 100-card page, so 25 per page puts Table Card 26 on page 2.
+    await leftPane.getByLabel("Cards per page", { exact: true }).selectOption("25");
     await leftPane.getByRole("button", { name: "Next source page", exact: true }).click();
     await expect(vaultPanel.getByRole("img", { name: "Table Card 26", exact: true })).toBeVisible();
     const rangeText = await leftPane.locator(".psl-vault-source-range").textContent();
@@ -541,7 +544,7 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
       image_uris: { normal: imageUri, small: imageUri },
       finishes: ["nonfoil"]
     });
-    // A five-digit total and four-digit page count, as a full card database gives Card Search.
+    // A five-digit total, as a full card database gives Card Search: 313 pages at the 100-card default.
     await page.route("**/api/v1/cards/search?**", async (route) => {
       const limit = Number(new URL(route.request().url()).searchParams.get("limit") ?? "25");
       await route.fulfill({
@@ -577,7 +580,7 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     await leftPane.getByRole("button", { name: "Open left Card Search", exact: true }).click();
     await leftPane.getByRole("button", { name: "Search", exact: true }).click();
     await expect(leftPane.getByRole("img", { name: "Row Search 1", exact: true })).toBeVisible();
-    await expect(leftPane.locator(".psl-vault-source-range")).toHaveText("1-25 out of 31245 cards");
+    await expect(leftPane.locator(".psl-vault-source-range")).toHaveText("1-100 out of 31245 cards");
     await rightPane.getByRole("button", { name: "Open right Vault", exact: true }).click();
     await rightPane.getByRole("button", { name: "Search", exact: true }).click();
     await expect(rightPane.getByRole("img", { name: "Row Vault 1", exact: true })).toBeVisible();

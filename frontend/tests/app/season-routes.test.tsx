@@ -4656,7 +4656,7 @@ describe("season page player card pool pop-up", () => {
 
     expect(within(dialog).getByRole("heading", { name: "Member's card pool" })).toBeTruthy();
     expect(await within(dialog).findByText(memberPoolTotal)).toBeTruthy();
-    expect(within(dialog).getByText("1-25 out of 30 cards")).toBeTruthy();
+    expect(within(dialog).getByText("1-30 out of 30 cards")).toBeTruthy();
     const firstCard = within(dialog).getByRole("article", { name: "Pool Card 01" });
     expect(within(firstCard).getByText("x3")).toBeTruthy();
     expect(within(firstCard).getByText("Foil")).toBeTruthy();
@@ -4908,9 +4908,11 @@ describe("season page player card pool pop-up", () => {
     const fetchMock = renderSeasonPage();
 
     const { dialog } = await openMemberPool(user);
-    expect(await within(dialog).findByText("1-25 out of 30 cards")).toBeTruthy();
+    expect(await within(dialog).findByText("1-30 out of 30 cards")).toBeTruthy();
     const requestsAfterLoad = fetchMock.mock.calls.length;
 
+    await user.selectOptions(within(dialog).getByLabelText("Cards per page"), "25");
+    expect(within(dialog).getByText("1-25 out of 30 cards")).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Next source page" }));
     expect(within(dialog).getByText("26-30 out of 30 cards")).toBeTruthy();
     expect(within(dialog).getByRole("article", { name: "Pool Card 30" })).toBeTruthy();
@@ -5088,7 +5090,7 @@ describe("season page player card pool pop-up", () => {
     const { dialog } = await openMemberPool(user);
 
     expect(await within(dialog).findByText("130 cards")).toBeTruthy();
-    expect(within(dialog).getByText("1-25 out of 130 cards")).toBeTruthy();
+    expect(within(dialog).getByText("1-100 out of 130 cards")).toBeTruthy();
     expect(
       fetchMock.mock.calls.map(([url]) => url as string).filter((url) => url.includes("/card-pools/user-2?"))
     ).toEqual([
@@ -5097,7 +5099,6 @@ describe("season page player card pool pop-up", () => {
     ]);
 
     // Cards 101-130 come from the second request.
-    await user.selectOptions(within(dialog).getByLabelText("Cards per page"), "100");
     await user.click(within(dialog).getByRole("button", { name: "Next source page" }));
     expect(within(dialog).getByText("101-130 out of 130 cards")).toBeTruthy();
     expect(within(dialog).getByRole("article", { name: "Member Card 130" })).toBeTruthy();
@@ -5140,9 +5141,11 @@ describe("season page player card pool pop-up", () => {
 
     const { nameButton } = await openMemberPool(user);
     let dialog = screen.getByRole("dialog", { name: "Member's card pool" });
-    expect(await within(dialog).findByText("1-25 out of 30 cards")).toBeTruthy();
+    expect(await within(dialog).findByText("1-30 out of 30 cards")).toBeTruthy();
     expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close" }));
 
+    await user.selectOptions(within(dialog).getByLabelText("Cards per page"), "25");
+    expect(within(dialog).getByText("1-25 out of 30 cards")).toBeTruthy();
     await user.type(within(dialog).getByLabelText("Card search"), "Pool Card");
     await user.click(within(dialog).getByRole("button", { name: "Next source page" }));
     expect(within(dialog).getByText("26-30 out of 30 cards")).toBeTruthy();
@@ -5153,7 +5156,8 @@ describe("season page player card pool pop-up", () => {
 
     await user.click(nameButton);
     dialog = await screen.findByRole("dialog", { name: "Member's card pool" });
-    expect(await within(dialog).findByText("1-25 out of 30 cards")).toBeTruthy();
+    expect(await within(dialog).findByText("1-30 out of 30 cards")).toBeTruthy();
+    expect((within(dialog).getByLabelText("Cards per page") as HTMLSelectElement).value).toBe("100");
     expect((within(dialog).getByLabelText("Card search") as HTMLInputElement).value).toBe("");
     expect((within(dialog).getByLabelText("Card pool page") as HTMLSelectElement).value).toBe("1");
 
@@ -5183,10 +5187,10 @@ describe("season page player card pool pop-up", () => {
     renderSeasonPage();
 
     const { dialog } = await openMemberPool(user);
-    expect(await within(dialog).findByText("1-25 out of 30 cards")).toBeTruthy();
+    expect(await within(dialog).findByText("1-30 out of 30 cards")).toBeTruthy();
     const closeButton = within(dialog).getByRole("button", { name: "Close" });
     // The last card on the page; each card opens its card pop-up (#328).
-    const lastControl = within(dialog).getByRole("button", { name: "View details for Pool Card 25" });
+    const lastControl = within(dialog).getByRole("button", { name: "View details for Pool Card 30" });
     expect(document.activeElement).toBe(closeButton);
 
     await user.tab({ shift: true });
@@ -5208,7 +5212,7 @@ describe("season page player card pool pop-up", () => {
     const fetchMock = renderSeasonPage();
 
     const { dialog } = await openMemberPool(user);
-    expect(await within(dialog).findByText("1-25 out of 30 cards")).toBeTruthy();
+    expect(await within(dialog).findByText("1-30 out of 30 cards")).toBeTruthy();
     const requestsAfterLoad = fetchMock.mock.calls.length;
 
     const tile = within(dialog).getByRole("article", { name: "Pool Card 01" });
@@ -5250,7 +5254,8 @@ describe("season page player card pool pop-up", () => {
     renderSeasonPage();
 
     const { dialog, nameButton } = await openMemberPool(user);
-    expect(await within(dialog).findByText("1-25 out of 30 cards")).toBeTruthy();
+    expect(await within(dialog).findByText("1-30 out of 30 cards")).toBeTruthy();
+    await user.selectOptions(within(dialog).getByLabelText("Cards per page"), "25");
     await user.type(within(dialog).getByLabelText("Card search"), "Pool Card");
     await user.click(within(dialog).getByRole("button", { name: "Search" }));
     await user.click(within(dialog).getByRole("button", { name: "Next source page" }));
@@ -5289,7 +5294,7 @@ describe("season page player card pool pop-up", () => {
     renderSeasonPage();
 
     const { dialog } = await openMemberPool(user);
-    expect(await within(dialog).findByText("1-25 out of 30 cards")).toBeTruthy();
+    expect(await within(dialog).findByText("1-30 out of 30 cards")).toBeTruthy();
 
     within(dialog).getByRole("button", { name: "View details for Pool Card 03" }).focus();
     await user.keyboard("{Enter}");

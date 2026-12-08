@@ -36,7 +36,7 @@ describe("Active deck filters", () => {
         .getAllByRole("img")
         .map((image) => image.getAttribute("alt"));
 
-    expect(deckPageSizeSelect.value).toBe("25");
+    expect(deckPageSizeSelect.value).toBe("100");
     expect(deckPageSelect.value).toBe("1");
     expect(deckOrderSelect.value).toBe("collector_number_asc");
     expect(screen.getByRole("navigation", { name: "Deck pages" })).toBeTruthy();
