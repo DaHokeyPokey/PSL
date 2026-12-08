@@ -152,11 +152,16 @@ def profile_vault_version(entries: Iterable[ProfileVaultEntry]) -> str:
 
 
 async def _load_user(
-    db: ProfileVaultDbSession, *, user_id: uuid.UUID, for_update: bool = False
+    db: ProfileVaultDbSession,
+    *,
+    user_id: uuid.UUID,
+    for_update: bool = False,
+    key_share: bool = False,
 ) -> User | None:
     statement = select(User).where(User.id == user_id)
     if for_update:
-        statement = statement.with_for_update()
+        # key_share=True renders FOR NO KEY UPDATE, which lets foreign key checks through.
+        statement = statement.with_for_update(key_share=key_share)
     result = await db.execute(statement)
     return cast(User | None, result.scalars().first())
 
@@ -170,7 +175,8 @@ async def _lock_profile_vault_entries(
     itself), so two of them never take the same rows in opposite orders. Id order alone does
     not stop deadlocks with locks on other rows; writers that touch a season take, in order:
     the Season (FOR UPDATE for cancel, finalize and archive; FOR SHARE for intake), then the
-    owner's intake lock, then the Vault rows here.
+    owner's intake lock, then the Vault rows here. The Vault save and import lock the owner's
+    user row before their Vault rows.
     """
     await db.execute(
         select(ProfileVaultEntry.id)
@@ -320,7 +326,11 @@ async def save_profile_vault(
     """
     timestamp = now or utc_now()
     try:
-        user = await _load_user(db, user_id=user_id)
+        # An empty Vault has no rows to lock, so the owner's row is locked: a second save or an
+        # import at the same time waits here, then reads this one's rows (#546). FOR NO KEY UPDATE,
+        # not FOR UPDATE: writers that lock Vault rows and then insert rows naming the owner
+        # (Weekly Add, finalize) need a key-share lock on this row; FOR UPDATE would deadlock them.
+        user = await _load_user(db, user_id=user_id, for_update=True, key_share=True)
         if user is None:
             raise ProfileVaultNotFoundError()
 
