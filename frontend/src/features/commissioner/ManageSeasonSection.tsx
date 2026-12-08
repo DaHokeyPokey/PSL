@@ -21,6 +21,7 @@ import {
   removeSeasonParticipant,
   updateSeasonSettings
 } from "../../api/seasons";
+import { CardPoolEntry, loadCompleteCardPool } from "../../api/vault";
 import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionContext";
 import { formatDate } from "../../app/formatTime";
 import { playerName } from "../../app/playerName";
@@ -79,6 +80,8 @@ export function ManageSeasonSection({ seasonId }: { seasonId: string }) {
   const [selectedSetQuery, setSelectedSetQuery] = useState("");
   const [selectedSetResults, setSelectedSetResults] = useState<CardSearchResponse | null>(null);
   const [chosenVaultOwnerId, setChosenVaultOwnerId] = useState("");
+  const [ownerPool, setOwnerPool] = useState<{ ownerUserId: string; entries: CardPoolEntry[] } | null>(null);
+  const [poolReloads, setPoolReloads] = useState(0);
   const [setSearchQuery, setSetSearchQuery] = useState("");
   const [setSearchResults, setSetSearchResults] = useState<SetSearchResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -104,6 +107,31 @@ export function ManageSeasonSection({ seasonId }: { seasonId: string }) {
       : (participants[0]?.user.id ?? "");
   // Everyone changes their own pool only through the Weekly Add; managers correct other players' pools.
   const canEditSeasonVault = Boolean(seasonVaultOwnerId) && seasonVaultOwnerId !== currentUserId;
+  // Another owner's pool never stands in while the chosen one loads.
+  const seasonVaultOwnerPool = ownerPool?.ownerUserId === seasonVaultOwnerId ? ownerPool.entries : null;
+
+  // The quantity boxes start at the owner's current counts; each save reloads them (#548).
+  useEffect(() => {
+    if (!canEditSeasonVault) {
+      return;
+    }
+    let isMounted = true;
+    void loadCompleteCardPool(seasonId, seasonVaultOwnerId)
+      .then((entries) => {
+        if (isMounted) {
+          setOwnerPool({ ownerUserId: seasonVaultOwnerId, entries });
+        }
+      })
+      .catch((caught) => {
+        if (isMounted) {
+          setError(safeSeasonError(caught, "We could not load this player's card pool."));
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [canEditSeasonVault, poolReloads, seasonId, seasonVaultOwnerId]);
 
   useEffect(() => {
     let isMounted = true;
@@ -243,6 +271,7 @@ export function ManageSeasonSection({ seasonId }: { seasonId: string }) {
   function handlePoolQuantitySaved() {
     setError(null);
     showSuccess("Quantity saved.");
+    setPoolReloads((count) => count + 1);
   }
 
   function handleRemoveParticipant(participant: SeasonParticipant) {
@@ -339,6 +368,7 @@ export function ManageSeasonSection({ seasonId }: { seasonId: string }) {
               results={selectedSetResults}
               seasonId={season.id}
               seasonVaultOwnerId={seasonVaultOwnerId}
+              seasonVaultOwnerPool={seasonVaultOwnerPool}
               seasonVaultOwners={participants}
               selectedSet={season.selectedSet}
             />
@@ -406,6 +436,7 @@ function SelectedSetBrowser({
   results,
   seasonId,
   seasonVaultOwnerId,
+  seasonVaultOwnerPool,
   seasonVaultOwners,
   selectedSet
 }: {
@@ -420,6 +451,7 @@ function SelectedSetBrowser({
   results: CardSearchResponse | null;
   seasonId: string;
   seasonVaultOwnerId: string;
+  seasonVaultOwnerPool: CardPoolEntry[] | null;
   seasonVaultOwners: SeasonParticipant[];
   selectedSet: NonNullable<SeasonDetail["selectedSet"]>;
 }) {
@@ -493,6 +525,7 @@ function SelectedSetBrowser({
         canEditPool={canEditPool}
         onPoolQuantitySaved={onPoolQuantitySaved}
         ownerUserId={seasonVaultOwnerId}
+        pool={seasonVaultOwnerPool}
         results={results}
         seasonId={seasonId}
       />
@@ -504,12 +537,14 @@ function SelectedSetResults({
   canEditPool,
   onPoolQuantitySaved,
   ownerUserId,
+  pool,
   results,
   seasonId
 }: {
   canEditPool: boolean;
   onPoolQuantitySaved: () => void;
   ownerUserId: string;
+  pool: CardPoolEntry[] | null;
   results: CardSearchResponse | null;
   seasonId: string;
 }) {
@@ -538,6 +573,7 @@ function SelectedSetResults({
               card={card}
               onSaved={onPoolQuantitySaved}
               ownerUserId={ownerUserId}
+              pool={pool}
               seasonId={seasonId}
             />
           ) : null}
