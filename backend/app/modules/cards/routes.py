@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import uuid
 from decimal import Decimal, InvalidOperation
 from typing import Annotated
 
@@ -11,11 +10,7 @@ from app.db.session import get_db_session
 from app.modules.auth.dependencies import require_verified_user
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards import services as card_services
-from app.modules.cards.schemas import (
-    CardDetailResponse,
-    GlobalCardSearchResponse,
-    SetSearchResponse,
-)
+from app.modules.cards.schemas import GlobalCardSearchResponse, SetSearchResponse
 
 router = APIRouter(prefix="/cards", tags=["cards"])
 
@@ -166,23 +161,6 @@ async def search_sets(
         offset=offset,
     )
     return SetSearchResponse.from_page(page)
-
-
-# After the /search routes, so "search" is never read as a printing id.
-@router.get("/{printing_id}", response_model=CardDetailResponse)
-async def get_card_printing(
-    printing_id: uuid.UUID,
-    _context: AuthenticatedSessionContext = Depends(require_verified_user),
-    db: card_services.SearchDbSession = Depends(get_db_session),
-) -> CardDetailResponse:
-    result = await card_services.get_card(db, printing_id=printing_id)
-    if result is None:
-        raise ApiError(
-            status_code=status.HTTP_404_NOT_FOUND,
-            code="card_not_found",
-            message="Card not found.",
-        )
-    return CardDetailResponse.from_result(result)
 
 
 __all__ = ["router"]

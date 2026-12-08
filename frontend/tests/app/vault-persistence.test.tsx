@@ -4018,7 +4018,18 @@ describe("Vault and season persistence", () => {
     ).toBeTruthy();
   });
 
+  // The season-pool-changed announcements this page sends to other open PSL pages and windows (#475).
+  function spyOnPoolAnnouncements() {
+    const posts = vi.spyOn(BroadcastChannel.prototype, "postMessage");
+    onTestFinished(() => posts.mockRestore());
+    return () =>
+      posts.mock.calls
+        .map(([message]) => message as { type?: string })
+        .filter((message) => message.type === "season-pool-changed");
+  }
+
   it("changes a Season Pool card's finish from its pop-up and updates the pool without a reload", async () => {
+    const poolAnnouncements = spyOnPoolAnnouncements();
     const { fetchMock, poolPanel, user } = await openSeasonPool({
       finishChange: () =>
         jsonResponse({
@@ -4068,9 +4079,14 @@ describe("Vault and season persistence", () => {
     expect(within(poolPanel).queryByLabelText("3 cards in Lightning Bolt stack")).toBeNull();
     expect(poolLoads()).toBe(loadsBeforeChange);
     expect((within(form).getByLabelText("Copies") as HTMLInputElement).max).toBe("1");
+    // Other open pages and windows of the season load its pool again, as after a Weekly Add save (#523).
+    expect(poolAnnouncements()).toEqual([
+      expect.objectContaining({ deckIds: [], seasonId: "season-1", type: "season-pool-changed" })
+    ]);
   });
 
   it("shows why a Season Pool finish change was refused and leaves the pool as it was", async () => {
+    const poolAnnouncements = spyOnPoolAnnouncements();
     const { poolPanel, user } = await openSeasonPool({
       finishChange: () =>
         jsonResponse(
@@ -4100,6 +4116,8 @@ describe("Vault and season persistence", () => {
     expect(screen.queryByText(/^Moved /)).toBeNull();
     expect(within(poolPanel).getAllByRole("article", { name: "Lightning Bolt" })).toHaveLength(1);
     expect(within(poolPanel).getByLabelText("3 cards in Lightning Bolt stack")).toBeTruthy();
+    // Nothing changed, so other pages and windows hear nothing.
+    expect(poolAnnouncements()).toEqual([]);
   });
 
   it("keeps a Season Pool finish change when a pool load sent before it answers after it", async () => {

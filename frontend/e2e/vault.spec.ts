@@ -365,11 +365,6 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     });
 
     await page.goto("/vault");
-    // This step tests the in-page card dialog's focus and scrolling, so the browser blocks the card window (#475)
-    // until the next page load; e2e/viewer-windows.spec.ts covers the window.
-    await page.evaluate(() => {
-      window.open = () => null;
-    });
     const leftPane = page.getByRole("region", { name: "Left pane", exact: true });
     await expect(leftPane).toBeVisible();
     const paneWidth = () => leftPane.evaluate((element) => element.getBoundingClientRect().width);

@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
 
-import { loadCard } from "../../api/cards";
 import { ApiClientError } from "../../api/client";
 import {
   loadProfileDeckCardUsage,
@@ -9,25 +7,7 @@ import {
   type DeckCardUsage,
   type SeasonDeckStats
 } from "../../api/decks";
-import { loadProfileVault } from "../../api/profile";
-import {
-  changeCardPoolFinish,
-  loadCompleteCardPool,
-  type CardFinish,
-  type CardPoolEntry,
-  type CardPoolFinishChange
-} from "../../api/vault";
-import { useAuthSession } from "../../app/AuthSessionContext";
-import {
-  announce,
-  OPENER_UNREACHABLE,
-  openViewerWindow,
-  PAGE_ID,
-  useAnnouncements,
-  ViewerWindowFrame,
-  WindowBlockedNote,
-  type ViewerWindowOutcome
-} from "../../app/viewerWindows";
+import type { CardFinish, CardPoolEntry, CardPoolFinishChange } from "../../api/vault";
 import { useConfirmAction, type ConfirmActionRequest } from "../../components/useConfirmAction";
 import { MatchRecordLine } from "./DeckMatchesPanel";
 import {
@@ -41,30 +21,22 @@ import {
   cardTypeTags,
   formatOracleParagraph,
   oracleParagraphs,
-  ownedVaultCardFromProfileVaultEntry,
   ownedVaultCardFromSeasonCardPoolEntry,
   safeVaultPersistenceError,
   vaultCardFaceDetails,
-  vaultCardFaceImageUri,
-  vaultCardFromSearchItem
+  vaultCardFaceImageUri
 } from "./VaultCardPresentation";
 import type { OwnedVaultCard, VaultCardSummary } from "./vaultDeckBuilderTypes";
 
 export function VaultCardInspector({
   card,
-  inWindow = false,
   onClose,
-  usage,
-  windowBlocked = false
+  usage
 }: {
   card: VaultCardSummary;
-  // In its own window (#475): the card alone, without the pop-up around it.
-  inWindow?: boolean;
   onClose: () => void;
   // The player's copies, decks and record for the card (#258); left out, only the printed card shows.
   usage?: VaultCardInspectorUsage;
-  // The pop-up stands in for a window the browser blocked.
-  windowBlocked?: boolean;
 }) {
   const displayName = cardDisplayName(card.name);
   const [shownFaceIndex, setShownFaceIndex] = useState(0);
@@ -86,17 +58,13 @@ export function VaultCardInspector({
   const keywordTags = faceDetails.keywords;
   const hasUsage = usage !== undefined;
   const usageSeasonId = usage?.seasonId;
-  const usageReloadKey = usage?.reloadKey;
 
   // Same focus contract as ConfirmationDialog: focus moves in on open and back to the opener on close.
   useEffect(() => {
-    if (inWindow) {
-      return;
-    }
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialogFocusables(dialogRef.current)[0]?.focus();
     return () => opener?.focus();
-  }, [inWindow]);
+  }, []);
 
   // By card name, so every printing counts; the season workspace adds the card record.
   useEffect(() => {
@@ -123,7 +91,7 @@ export function VaultCardInspector({
     return () => {
       isCurrent = false;
     };
-  }, [card.name, hasUsage, usageReloadKey, usageSeasonId]);
+  }, [card.name, hasUsage, usageSeasonId]);
 
   function toggleFace() {
     setShownFaceIndex((current) => (current > 0 ? 0 : 1));
@@ -261,17 +229,6 @@ export function VaultCardInspector({
     </div>
   );
 
-  if (inWindow) {
-    return (
-      <>
-        <section aria-label={`${displayName} details`} className="psl-vault-card-modal psl-card-inspector">
-          {body}
-        </section>
-        {confirmElements}
-      </>
-    );
-  }
-
   return (
     <>
       <div className="modal is-active psl-vault-card-detail-modal">
@@ -296,197 +253,11 @@ export function VaultCardInspector({
             onClick={onClose}
             type="button"
           />
-          {windowBlocked ? <WindowBlockedNote /> : null}
           {body}
         </section>
       </div>
       {confirmElements}
     </>
-  );
-}
-
-// Opens the card in its own window (#475). The address carries the pop-up's usage, so the window follows the same
-// rules; without usage it shows the card's details only (#328). "blocked" or "narrow": show the in-page pop-up.
-export function openCardWindow(
-  cardId: string,
-  usage?: { poolEntryId?: string; seasonId?: string }
-): ViewerWindowOutcome {
-  const params = new URLSearchParams();
-  if (usage) {
-    params.set("opener", PAGE_ID);
-    if (usage.seasonId) {
-      params.set("season", usage.seasonId);
-    } else {
-      params.set("vault", "profile");
-    }
-    if (usage.poolEntryId) {
-      params.set("entry", usage.poolEntryId);
-    }
-  }
-  const query = params.toString();
-  return openViewerWindow("card", `/window/cards/${encodeURIComponent(cardId)}${query ? `?${query}` : ""}`);
-}
-
-// A card's own window (#475). Its address carries the usage: `vault=profile` for the Vault's copies and profile
-// decks, `season` for the Season Pool's copies, season decks and card record (`entry` adds the pool row's Change
-// finish), and neither for the card's details only (#328). Copies are the saved ones: the window cannot see unsaved
-// edits on the page that opened it.
-export function CardWindow() {
-  const { printingId = "" } = useParams();
-  const [searchParams] = useSearchParams();
-  const seasonId = searchParams.get("season") || undefined;
-  const hasUsage = seasonId !== undefined || searchParams.get("vault") === "profile";
-  const poolEntryId = searchParams.get("entry");
-  const openerId = searchParams.get("opener");
-  const session = useAuthSession();
-  const currentUserId = session.status === "authenticated" ? session.user.id : null;
-  const [card, setCard] = useState<VaultCardSummary | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [ownedCards, setOwnedCards] = useState<OwnedVaultCard[] | null>(null);
-  const [ownedCardsError, setOwnedCardsError] = useState<string | null>(null);
-  const [isChangingFinish, setIsChangingFinish] = useState(false);
-  // Bumped when another page or window changed what the usage counts: the copies and decks load again.
-  const [reloadKey, setReloadKey] = useState(0);
-  // Bumped by every finish change this window takes in, so a load sent before it is dropped.
-  const finishChangesRef = useRef(0);
-  const [openDeckError, setOpenDeckError] = useState<string | null>(null);
-
-  useAnnouncements((message) => {
-    // A renamed deck (#466) loads the deck tags again for its new name.
-    const isChanged = seasonId
-      ? (message.type === "season-pool-changed" || message.type === "deck-renamed") && message.seasonId === seasonId
-      : // The Vault: imports, and Weekly Add saves, which change its season holds; imported decks may hold the card.
-        message.type === "vault-changed" ||
-        message.type === "season-pool-changed" ||
-        message.type === "profile-deck-imported" ||
-        (message.type === "deck-renamed" && message.seasonId === undefined);
-    if (hasUsage && isChanged) {
-      setReloadKey((key) => key + 1);
-    }
-  });
-
-  useEffect(() => {
-    let isCurrent = true;
-    loadCard(printingId).then(
-      (item) => {
-        if (isCurrent) {
-          setCard(vaultCardFromSearchItem(item));
-        }
-      },
-      () => {
-        if (isCurrent) {
-          setLoadError("We could not load this card.");
-        }
-      }
-    );
-    return () => {
-      isCurrent = false;
-    };
-  }, [printingId]);
-
-  useEffect(() => {
-    if (!hasUsage || !currentUserId) {
-      return;
-    }
-    let isCurrent = true;
-    const changesAtStart = finishChangesRef.current;
-    const isTakenIn = () => isCurrent && finishChangesRef.current === changesAtStart;
-    const request = seasonId
-      ? loadCompleteCardPool(seasonId, currentUserId).then((entries) =>
-          entries.map(ownedVaultCardFromSeasonCardPoolEntry)
-        )
-      : loadProfileVault().then((vault) => vault.items.map(ownedVaultCardFromProfileVaultEntry));
-    request.then(
-      (loaded) => {
-        if (isTakenIn()) {
-          setOwnedCards(loaded);
-        }
-      },
-      (caught: unknown) => {
-        if (isTakenIn()) {
-          setOwnedCardsError(
-            safeVaultPersistenceError(
-              caught,
-              seasonId ? "We could not load this Season Pool." : "We could not load your Vault."
-            )
-          );
-        }
-      }
-    );
-    return () => {
-      isCurrent = false;
-    };
-  }, [currentUserId, hasUsage, reloadKey, seasonId]);
-
-  const poolEntry = poolEntryId
-    ? ownedCards?.find((owned) => owned.ownershipId === poolEntryId)?.poolEntry
-    : undefined;
-
-  async function changeFinish(entry: CardPoolEntry, toFinish: CardFinish, quantity: number) {
-    setIsChangingFinish(true);
-    try {
-      const change = await changeCardPoolFinish({
-        cardPrintingId: entry.card.id,
-        fromFinish: entry.finish,
-        quantity,
-        seasonId: entry.seasonId,
-        toFinish
-      });
-      finishChangesRef.current += 1;
-      setOwnedCards((cards) => (cards ? withChangedPoolRows(cards, change) : cards));
-      // The Season Vault that opened the window reloads its pool, as after a Weekly Add save.
-      announce({ deckIds: [], seasonId: entry.seasonId, type: "season-pool-changed" });
-    } finally {
-      setIsChangingFinish(false);
-    }
-  }
-
-  // A deck tag opens the deck on the page that opened the window, as the pop-up opens it on its own page.
-  function openDeck(deckId: string) {
-    if (openerId && !announce({ deckId, pageId: openerId, seasonId, type: "open-deck" })) {
-      setOpenDeckError(`${OPENER_UNREACHABLE} Open the deck from there.`);
-      return;
-    }
-    window.close();
-  }
-
-  return (
-    <ViewerWindowFrame
-      isLoading={card === null}
-      loadError={loadError}
-      title={card ? cardDisplayName(card.name) : "Card"}
-    >
-      {openDeckError ? (
-        <p className="notification is-warning is-light" role="alert">
-          {openDeckError}
-        </p>
-      ) : null}
-      {card ? (
-        <VaultCardInspector
-          card={card}
-          inWindow
-          onClose={() => window.close()}
-          usage={
-            hasUsage
-              ? {
-                  ownedCards,
-                  ownedCardsError,
-                  seasonId,
-                  onOpenDeck: openerId ? openDeck : undefined,
-                  reloadKey,
-                  finishChange: poolEntry
-                    ? {
-                        entry: poolEntry,
-                        isPending: isChangingFinish,
-                        onChange: (toFinish, quantity) => changeFinish(poolEntry, toFinish, quantity)
-                      }
-                    : undefined
-                }
-              : undefined
-          }
-        />
-      ) : null}
-    </ViewerWindowFrame>
   );
 }
 
@@ -510,8 +281,6 @@ export interface VaultCardInspectorUsage {
   onOpenDeck?: (deckId: string) => void;
   // Set for a stored Season Pool row: Change finish moves its copies to another finish (#334).
   finishChange?: ChangeFinishFormProps;
-  // Bumped when another page or window changed the player's decks, so the card's decks load again (#475).
-  reloadKey?: number;
 }
 
 interface ChangeFinishFormProps {

@@ -43,8 +43,8 @@ function countLoads(page: Page, pattern: RegExp): () => number {
   return () => count;
 }
 
-// Viewers open in their own browser windows (#475). One test with one login: sign-ins are rate-limited per account
-// across the whole suite, so each extra login here risks the member's later sign-ins.
+// Viewers open in their own browser windows (#475); a card opens in-page (#523). One test with one login: sign-ins
+// are rate-limited per account across the whole suite, so each extra login here risks the member's later sign-ins.
 test("member opens viewers in their own windows", async ({ context, page }) => {
   await context.route("**/api/v1/seasons/*/card-pool/weekly-submission**", serveOpenWeek);
   await loginAs(page, users.member);
@@ -53,27 +53,22 @@ test("member opens viewers in their own windows", async ({ context, page }) => {
     "";
   expect(seasonHref).toMatch(/^\/seasons\/[0-9a-f-]+$/i);
 
-  await test.step("opens a card from the Vault in its own card window", async () => {
+  await test.step("opens a card from the Vault in the in-page pop-up, never its own window (#523)", async () => {
     await page.goto("/vault");
     const leftPane = page.getByRole("region", { name: "Left pane", exact: true });
     await leftPane.getByRole("button", { name: "Open left Card Search", exact: true }).click();
     const searchPanel = leftPane.getByRole("region", { name: "Card Search", exact: true });
     await searchPanel.getByLabel("Card search", { exact: true }).fill(emberScout);
     await leftPane.getByRole("button", { name: "Search", exact: true }).click();
-    const detailsButton = searchPanel.getByRole("button", { name: `View details for ${emberScout}` });
-    const windowOpened = page.waitForEvent("popup");
-    await detailsButton.click();
-    const cardWindow = await windowOpened;
+    await searchPanel.getByRole("button", { name: `View details for ${emberScout}` }).click();
 
-    // The printing loads by id in its own window, with the Vault's usage: the PSL header, Open PSL and no navbar.
-    await expect(cardWindow).toHaveURL(/\/window\/cards\/[0-9a-f-]+\?opener=\w+&vault=profile$/);
-    await expect(cardWindow.getByRole("heading", { level: 1, name: emberScout })).toBeVisible();
-    await expect(cardWindow).toHaveTitle(`${emberScout} · PSL`);
-    await expect(cardWindow.getByRole("link", { name: "Open PSL" })).toHaveAttribute("href", "/home");
-    await expect(cardWindow.getByRole("navigation", { name: "main navigation" })).toHaveCount(0);
-    await expect(cardWindow.getByRole("region", { name: `${emberScout} details` }).getByText(/^You own \d+$/)).toBeVisible();
-    await expect(page.getByRole("dialog", { name: `${emberScout} details` })).toHaveCount(0);
-    await cardWindow.close();
+    // The pop-up on the page, with the Vault's usage and no blocked-window note; no window opened.
+    const cardDialog = page.getByRole("dialog", { name: `${emberScout} details` });
+    await expect(cardDialog.getByText(/^You own \d+$/)).toBeVisible();
+    await expect(cardDialog.getByText(/blocked the window/)).toHaveCount(0);
+    expect(context.pages()).toHaveLength(1);
+    await page.keyboard.press("Escape");
+    await expect(cardDialog).toHaveCount(0);
   });
 
   await test.step("saves a Weekly Add in its own window and the season workspace beside it reloads", async () => {
