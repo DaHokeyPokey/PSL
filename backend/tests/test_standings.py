@@ -136,3 +136,31 @@ def test_tie_without_head_to_head_games_is_ordered_by_username() -> None:
     ]
 
     assert _usernames((bob, amy, dan, cat), played) == ["amy", "bob", "cat", "dan"]
+
+
+def test_rematch_split_one_one_is_even_and_ordered_by_username_in_any_result_order() -> None:
+    # amy and bob met twice and won once each: both 1-1 with 3 game wins.
+    amy, bob = _player("amy"), _player("bob")
+    played = [
+        _played(amy[1], bob[1], (2, 1)),
+        _played(bob[1], amy[1], (2, 1)),
+    ]
+
+    for results_order in (played, played[::-1]):
+        assert _usernames((bob, amy), results_order) == ["amy", "bob"]
+
+
+def test_rematch_won_twice_ranks_that_player_first() -> None:
+    # bob beat amy twice; amy and bob both finish 2-2 with 6 game wins.
+    amy, bob, cat, dan = (_player(name) for name in ("amy", "bob", "cat", "dan"))
+    played = [
+        _played(bob[1], amy[1], (2, 1)),
+        _played(bob[1], amy[1], (2, 1)),
+        _played(amy[1], cat[1], (2, 0)),
+        _played(amy[1], cat[1], (2, 0)),
+        _played(dan[1], bob[1], (2, 1)),
+        _played(dan[1], bob[1], (2, 1)),
+    ]
+
+    for results_order in (played, played[::-1]):
+        assert _usernames((amy, bob, cat, dan), results_order) == ["bob", "amy", "dan", "cat"]

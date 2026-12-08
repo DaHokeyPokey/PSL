@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections import Counter
 from collections.abc import Container
 from dataclasses import dataclass, replace
 from typing import cast
@@ -132,7 +133,8 @@ def build_regular_season_standings(
         participant.user_id: participant for participant, _ in participants
     }
     matches_by_id = {match.id: match for match in matches}
-    head_to_head_winners: dict[frozenset[uuid.UUID], uuid.UUID] = {}
+    # Keyed by (winner, loser) so a rematch adds a win instead of replacing the first result.
+    wins_against: Counter[tuple[uuid.UUID, uuid.UUID]] = Counter()
 
     for result in results:
         match = matches_by_id.get(result.match_id)
@@ -159,7 +161,9 @@ def build_regular_season_standings(
                 match_losses=accumulator.match_losses + int(not won),
                 game_wins=accumulator.game_wins + finished.games(user_id)[0],
             )
-        head_to_head_winners[frozenset(player_ids)] = cast(uuid.UUID, result.winner_user_id)
+        winner_id = cast(uuid.UUID, result.winner_user_id)
+        loser_id = player_ids[1] if winner_id == player_ids[0] else player_ids[0]
+        wins_against[(winner_id, loser_id)] += 1
 
     def tie_key(accumulator: _StandingAccumulator) -> tuple[int, int, int]:
         return (accumulator.total_points, accumulator.match_wins, accumulator.game_wins)
@@ -172,8 +176,7 @@ def build_regular_season_standings(
         user_id = accumulator.user.id
         # Count head-to-head wins against the whole tie group, so the order never depends on input order.
         head_to_head_wins = sum(
-            head_to_head_winners.get(frozenset((user_id, other_id))) == user_id
-            for other_id in tied_user_ids[tie_key(accumulator)]
+            wins_against[(user_id, other_id)] for other_id in tied_user_ids[tie_key(accumulator)]
         )
         points, match_wins, game_wins = tie_key(accumulator)
         return (-points, -match_wins, -game_wins, -head_to_head_wins, accumulator.user.username)
