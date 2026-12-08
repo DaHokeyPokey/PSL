@@ -87,7 +87,7 @@ Exact commands and recovery steps: [Deployment sequence and recovery](docs/datab
 
 ## Container runtime
 
-The included Compose file is an app-only beta runtime. PostgreSQL, the HTTPS reverse proxy, email authorization, Scryfall sync, backups, and secrets management are external.
+The included Compose file is an app-only beta runtime. PostgreSQL, the HTTPS reverse proxy, email authorization, backups, and secrets management are external.
 
 - `Dockerfile` builds the React frontend and the FastAPI backend into one image that runs one Uvicorn worker on container port `8000` as non-root UID/GID `10001:10001`.
 - `compose.yaml` defines service/container `PSL` from `PSL_IMAGE` (default `ghcr.io/dahokeypokey/psl:latest`) on loopback-only host port `127.0.0.1:8000`, with restart policy `unless-stopped`, all capabilities dropped, and `no-new-privileges`.
@@ -96,6 +96,7 @@ The included Compose file is an app-only beta runtime. PostgreSQL, the HTTPS rev
 - Behind Cloudflare, the proxy sees Cloudflare's address, not the player's. The proxy must take the client address from `CF-Connecting-IP`, trusting that header only from Cloudflare's published IP ranges, and pass it on as `X-Forwarded-For`; otherwise every player at one Cloudflare location shares one sign-in rate limit and one audit `ip_hash`. The app does not read `CF-Connecting-IP` itself. Nginx Proxy Manager snippet and the checks to run afterwards: [Client address behind Cloudflare](docs/software/README.md#client-address-behind-cloudflare).
 - Auth throttling uses PostgreSQL-backed counters. Every web worker must share the same database and stable `PSL_AUTH_RATE_LIMIT_KEY`; missing limiter configuration fails closed.
 - Audit IP/user-agent correlation uses a separate stable `PSL_AUDIT_CORRELATION_KEY` shared by every worker across restarts.
+- Set `PSL_SCRYFALL_SYNC_MODE=worker` to sync at startup and every 6 hours; the default `manual` syncs only from the Admin portal's Run sync button.
 
 Fill the Compose environment values before running the container:
 
@@ -137,4 +138,3 @@ None of these has an open issue yet.
 
 - Completed Seasons: the Commissioner portal shows it as not available yet.
 - Card-pool compliance: the Commissioner portal shows count-based cues; the backend stores a `card_compliance` formula slot but does not evaluate compliance rules.
-- Scheduled Scryfall sync: `backend/app/jobs/scryfall_sync.py` defines a daily job, but app startup does not register it. Admins run the sync from the Admin portal.
