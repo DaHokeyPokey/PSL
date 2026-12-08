@@ -50,7 +50,7 @@ const DESTINATIONS: { label: string; value: ImportDestination }[] = [
 ];
 const PREVIEW_FAILED = "The import preview could not be loaded. Please try again.";
 
-// Import errors are 422s whose messages tell the user how to fix the file; the shared client hides 422 text.
+// Import errors keep their own message even as a 5xx, such as a provider link that would not load.
 function safeImportPreviewError(error: unknown): string {
   const message = error instanceof ApiClientError && error.code?.startsWith("import_") ? error.error?.message.trim() : "";
   return message || safeVaultPersistenceError(error, PREVIEW_FAILED);
@@ -59,8 +59,6 @@ function safeImportPreviewError(error: unknown): string {
 const NOTHING_CHANGED = "Import could not be completed. No changes were made.";
 const OUTCOME_UNKNOWN =
   "We couldn't confirm whether the import finished. Reload the page to see your current Vault and decks before importing again.";
-// Commit codes whose messages were written for the user, like the preview's `import_*` errors.
-const DECK_NAME_CODES = ["invalid_profile_deck_name", "profile_deck_name_exists"];
 
 // Only a structured backend error body vouches that the import was rolled back (AID-095). Anything else,
 // including a success status whose body could not be read, may have imported, so it is unknown (AID-098).
@@ -68,8 +66,8 @@ function commitFailure(error: unknown): CommitError {
   if (!(error instanceof ApiClientError) || error.error === null) {
     return { messages: [OUTCOME_UNKNOWN], outcomeUnknown: true };
   }
-  const isDesigned = error.code?.startsWith("import_") || DECK_NAME_CODES.includes(error.code ?? "");
-  // Import messages end with the same sentence the first line already says.
+  const isDesigned = error.code?.startsWith("import_");
+  // Import messages, kept even on a 5xx, end with the same sentence the first line already says.
   const message = isDesigned ? error.error.message.replace(/\s*No changes were made\.$/, "").trim() : "";
   const details = error.error.details;
   const lines =

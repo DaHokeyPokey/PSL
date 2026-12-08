@@ -5970,6 +5970,27 @@ describe("match page decks played", () => {
     expectNoDeckLinesInResult();
   });
 
+  it("keeps the resolve step open with the server's reason when results are locked (#538)", async () => {
+    const user = userEvent.setup();
+    const locked = "Regular-season results can't change once the playoff bracket is published.";
+    renderMatchPage(matchResultEnvelope("disputed", [burnDeck, controlDeck]), {
+      path: "/seasons/season-1/matches/match-1?from=commissioner",
+      respond: (url) =>
+        url.includes("/result/resolve")
+          ? Promise.resolve(
+              jsonResponse({ error: { code: "regular_season_result_locked", message: locked } }, { status: 422 })
+            )
+          : undefined,
+      role: "commissioner"
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Resolve with Planeswalker submission" }));
+    await confirmStep(user, "Resolve result");
+
+    expect(await within(await findStepDialog("Resolve result")).findByText(locked)).toBeTruthy();
+    expect(screen.queryByText("The request could not be completed. Please try again.")).toBeNull();
+  });
+
   it("shows No deck submitted for both players on a forfeit, even with a player's own deck", async () => {
     renderMatchPage(matchResultEnvelope("forfeit", [burnDeck]), { matchStatus: "forfeit" });
 

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 
 import { searchCards, type CardSearchOrder } from "../../api/cards";
-import { ApiClientError } from "../../api/client";
 import {
   copyProfileDeck,
   copySeasonDeck,
@@ -118,20 +117,6 @@ import {
 
 // The Vault pane lists every card until a search narrows it, as the Weekly Add mini Vault does.
 const NO_VAULT_FILTERS: VaultCardFilters = { manaColors: [], manaValues: [], query: "", rarities: [], setCodes: [] };
-
-// Deck name refusals carry messages written for the player, such as a name the player's other deck has.
-const DECK_NAME_ERROR_CODES = [
-  "invalid_profile_deck_name",
-  "invalid_season_deck_name",
-  "profile_deck_name_exists",
-  "season_deck_name_exists"
-];
-
-function deckRenameError(caught: unknown): string {
-  return caught instanceof ApiClientError && caught.error && DECK_NAME_ERROR_CODES.includes(caught.code ?? "")
-    ? caught.error.message
-    : safeDeckPersistenceError(caught, "We could not rename this deck.");
-}
 
 function otherVaultPane(pane: VaultPane): VaultPane {
   return pane === "left" ? "right" : "left";
@@ -1746,7 +1731,7 @@ function useVaultWorkspace({
       const renamedMessage = `Deck renamed to ${renamed.name}.`;
       return isAnnounced ? renamedMessage : `${renamedMessage} ${ANNOUNCEMENT_LOST_NOTE}`;
     } catch (caught) {
-      const message = deckRenameError(caught);
+      const message = safeDeckPersistenceError(caught, "We could not rename this deck.");
       setRenameDraft((draft) => (draft?.deckId === deckToRename.deckId ? { ...draft, error: message } : draft));
       throw new Error(message);
     }
@@ -1808,12 +1793,7 @@ function useVaultWorkspace({
       );
       setCoverDeckId(null);
     } catch (caught) {
-      // A 422 shows a generic message, so the server's own words for a card that left the deck are kept.
-      throw new Error(
-        caught instanceof ApiClientError && caught.error && caught.code === "cover_card_not_in_deck"
-          ? caught.error.message
-          : safeDeckPersistenceError(caught, "We could not change this deck's cover.")
-      );
+      throw new Error(safeDeckPersistenceError(caught, "We could not change this deck's cover."));
     }
   }
 

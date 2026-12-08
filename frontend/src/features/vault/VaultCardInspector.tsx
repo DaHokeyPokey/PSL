@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
-import { ApiClientError } from "../../api/client";
 import {
   loadProfileDeckCardUsage,
   loadSeasonCardUsage,
@@ -320,7 +319,7 @@ function ChangeFinishForm({
         try {
           await onChange(toFinish, quantity);
         } catch (caught) {
-          throw new Error(finishChangeError(caught));
+          throw new Error(safeVaultPersistenceError(caught, "The finish could not be changed."));
         }
         setQuantity(1);
       },
@@ -470,21 +469,6 @@ function CardUseDetails({
       ) : null}
     </div>
   );
-}
-
-// These pool rule messages are written for players; other 422s, like request validation, stay generic.
-const FINISH_CHANGE_RULE_CODES = [
-  "card_pool_finish_in_open_weekly_add",
-  "invalid_quantity_delta",
-  "invalid_finish_change",
-  "finish_not_available",
-  "season_archived"
-];
-
-function finishChangeError(error: unknown): string {
-  const message =
-    error instanceof ApiClientError && FINISH_CHANGE_RULE_CODES.includes(error.code ?? "") ? error.error?.message.trim() : "";
-  return message || safeVaultPersistenceError(error, "The finish could not be changed.");
 }
 
 // The inspector's tab order is its buttons and Change finish fields plus the focusable scroll body.

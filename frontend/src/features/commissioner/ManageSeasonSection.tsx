@@ -161,14 +161,13 @@ export function ManageSeasonSection({ seasonId }: { seasonId: string }) {
           setSetSearchQuery(setSearchLabel(updatedSeason));
           setSetSearchResults(null);
         } catch (caught) {
+          const message = safeSeasonError(caught, "We could not save season settings.");
           const packField = caught instanceof ApiClientError ? PACK_ERROR_FIELDS[caught.code ?? ""] : undefined;
-          const packMessage = caught instanceof ApiClientError ? caught.error?.message.trim() : "";
-          if (packField && packMessage) {
+          if (packField) {
             // The field shows the reason too, so it is still there after Cancel.
-            setPackError({ field: packField, message: packMessage });
-            throw new Error(packMessage);
+            setPackError({ field: packField, message });
           }
-          throw new Error(safeSeasonError(caught, "We could not save season settings."));
+          throw new Error(message);
         } finally {
           setIsSavingSettings(false);
         }
