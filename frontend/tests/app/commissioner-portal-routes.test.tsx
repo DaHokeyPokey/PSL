@@ -1786,6 +1786,49 @@ describe("Commissioner portal routes", () => {
     expect(await screen.findByText("Invite sent to embermage.")).toBeTruthy();
   });
 
+  // The retired /details page listed pending invites with their expiry (#521).
+  it("shows when each pending invite expires, as a time with its zone", async () => {
+    const roster = (await participantsResponse().json()) as Record<string, unknown>;
+    const fetchMock = weekOneDashboardFetchMock({
+      participants: async () =>
+        jsonResponse({
+          ...roster,
+          pending_invites: [
+            {
+              id: "invite-sent",
+              season_id: "season-1",
+              invitee: { id: "user-3", username: "sentmage", display_name: "Sent Mage" },
+              invited_by: { id: "user-1", username: "commish", display_name: "Commissioner" },
+              status: "pending",
+              expires_at: "2026-06-02T12:00:00Z",
+              sent_at: "2026-05-26T12:00:00Z",
+              resent_at: null,
+              accepted_at: null,
+              declined_at: null,
+              canceled_at: null,
+              available_actions: []
+            }
+          ]
+        })
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const invites = await screen.findByLabelText("Member invite search");
+    const candidateRow = (name: string) =>
+      within(invites).getByText(name).closest(".psl-upcoming-candidate-row") as HTMLElement;
+    fireEvent.click(within(invites).getByRole("button", { name: "Expand members" }));
+    expect(await within(invites).findByText("sentmage")).toBeTruthy();
+    expect(within(candidateRow("sentmage")).getByText("Expires Jun 2, 2026, 8:00 AM EDT")).toBeTruthy();
+    expect(within(candidateRow("embermage")).queryByText(/^Expires/)).toBeNull();
+
+    fireEvent.click(within(invites).getByRole("button", { name: "Invite embermage" }));
+    await fireConfirmStep("Send invite");
+
+    expect(await within(candidateRow("embermage")).findByText("Expires Jul 1, 2026, 8:00 AM EDT")).toBeTruthy();
+  });
+
   it("hides the Dashboard member invite search after the week-one cutoff", async () => {
     const fetchMock = weekOneDashboardFetchMock({ canInviteUsers: false });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -2244,7 +2287,7 @@ describe("Commissioner portal routes", () => {
     expect(screen.getAllByText("1/10").length).toBeGreaterThanOrEqual(2);
   });
 
-  it("saves the shared default for an upcoming setting with no number, as Create a Season and /details do", async () => {
+  it("saves the shared default for an upcoming setting with no number, as Create a Season and Manage Season do", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write"]))
@@ -4362,4 +4405,448 @@ describe("Commissioner season rules", () => {
       expect(screen.getByText("Editing draft: Friday Sealed")).toBeTruthy();
     }
   );
+});
+
+// The commissioner tools of the retired /seasons/:seasonId/details page (#521).
+describe("Commissioner Manage Season", () => {
+  type ExtraRoute = (
+    method: string,
+    path: string,
+    body: unknown
+  ) => Response | Promise<Response> | undefined;
+
+  // The signed-in Commissioner (user-1) changes their own pool only through the Weekly Add; Member is the one to correct.
+  function manageParticipantsResponse(): Response {
+    return jsonResponse({
+      items: [
+        {
+          id: "participant-1",
+          user: { id: "user-1", username: "commish", display_name: "Commissioner" },
+          role: "commissioner",
+          status: "active",
+          joined_via: "commissioner_action",
+          joined_at: "2026-05-25T12:00:00Z",
+          removed_at: null,
+          available_actions: []
+        },
+        {
+          id: "participant-2",
+          user: { id: "user-2", username: "member", display_name: "Member" },
+          role: "member",
+          status: "active",
+          joined_via: "invite_acceptance",
+          joined_at: "2026-05-25T12:00:00Z",
+          removed_at: null,
+          available_actions: ["remove"]
+        }
+      ],
+      pending_invites: [],
+      capabilities: { can_invite_users: true, can_remove_participants: true },
+      pagination: { limit: 50, offset: 0, has_more: false }
+    });
+  }
+
+  const helpfulHunter = {
+    id: "card-1",
+    name: "Helpful Hunter",
+    set: { id: "set-1", code: "fdn", name: "Foundations", released_at: "2024-11-15" },
+    collector_number: "16",
+    rarity: "common",
+    mana_cost: "{1}{W}",
+    cmc: "2",
+    type_line: "Creature - Cat",
+    oracle_text: "When Helpful Hunter enters, gain 1 life.",
+    image_uris: { small: "https://cards.scryfall.io/small/front/test.jpg" }
+  };
+
+  function selectedSetCardsResponse(): Response {
+    return jsonResponse({
+      items: [
+        {
+          ...helpfulHunter,
+          power: "1",
+          toughness: "1",
+          colors: ["W"],
+          color_identity: ["W"],
+          keywords: [],
+          layout: "normal",
+          finishes: ["nonfoil", "foil"]
+        }
+      ],
+      pagination: { limit: 25, offset: 0, has_more: false }
+    });
+  }
+
+  function cardPoolEntryResponse(quantity: number): Response {
+    return jsonResponse({
+      entry: {
+        id: "entry-user-2",
+        season_id: "season-1",
+        owner_user_id: "user-2",
+        card: helpfulHunter,
+        finish: "foil",
+        quantity,
+        updated_at: "2026-05-25T12:00:00Z"
+      }
+    });
+  }
+
+  // Answers the section's own loads; `extra` answers anything else a test needs first.
+  function manageFetchMock({
+    extra = () => undefined,
+    permissions = ["season_settings.write"],
+    roles = ["member"],
+    season = {}
+  }: {
+    extra?: ExtraRoute;
+    permissions?: string[];
+    roles?: string[];
+    season?: Record<string, unknown>;
+  } = {}) {
+    return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      const method = init?.method ?? "GET";
+      const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      const answer = extra(method, path, body);
+      if (answer) {
+        return answer;
+      }
+      if (path === "/api/v1/auth/me") {
+        return verifiedUserResponse(permissions, roles);
+      }
+      if (path === "/api/v1/seasons/season-1" && method === "GET") {
+        return seasonEnvelope({ active_participant_count: 2, lifecycle_phase: "regular_season", status: "active", ...season });
+      }
+      if (path.startsWith("/api/v1/seasons/season-1/participants") && method === "GET") {
+        return manageParticipantsResponse();
+      }
+      if (path.startsWith("/api/v1/seasons/season-1/selected-set/cards")) {
+        return selectedSetCardsResponse();
+      }
+      throw new Error(`Unexpected request: ${method} ${path}`);
+    });
+  }
+
+  function requestBodies(fetchMock: ReturnType<typeof manageFetchMock>, method: string, pathEnd: string): unknown[] {
+    return fetchMock.mock.calls
+      .filter(([path, init]) => (init?.method ?? "GET") === method && String(path).endsWith(pathEnd))
+      .map(([, init]) => (typeof init?.body === "string" ? JSON.parse(init.body) : undefined));
+  }
+
+  async function correctMemberPool(user: ReturnType<typeof userEvent.setup>) {
+    await user.selectOptions(screen.getByLabelText("Season vault owner"), "user-2");
+    await user.selectOptions(screen.getByLabelText("Finish for Helpful Hunter"), "foil");
+    await user.clear(screen.getByLabelText("Quantity for Helpful Hunter"));
+    await user.type(screen.getByLabelText("Quantity for Helpful Hunter"), "3");
+    await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
+  }
+
+  it("opens Manage Season from the Commissioner dashboard", async () => {
+    globalThis.fetch = manageFetchMock({
+      extra: (_method, path) => {
+        if (path === "/api/v1/seasons/commissioner/dashboard") {
+          return commissionerDashboardResponse({
+            focus: "current",
+            season: seasonDetail({ lifecycle_phase: "regular_season", status: "active" }),
+            current_week_label: "Week 3"
+          });
+        }
+        if (path.startsWith("/api/v1/seasons/season-1/schedule")) {
+          return scheduleEnvelope();
+        }
+        if (path.startsWith("/api/v1/seasons/season-1/standings")) {
+          return standingsResponse();
+        }
+        return undefined;
+      }
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner");
+
+    await user.click(await screen.findByRole("button", { name: "Manage season" }));
+
+    expect(await screen.findByRole("button", { name: "Save settings" })).toBeTruthy();
+    const sidebar = screen.getByRole("navigation", { name: "Commissioner portal sections" });
+    expect(within(sidebar).getByText("Manage Season")).toBeTruthy();
+    expect(within(sidebar).queryByRole("button", { name: "Manage Season" })).toBeNull();
+    expect(screen.queryByText("Message center")).toBeNull();
+  });
+
+  it("lets commissioners update settings and remove participants, and warns before leaving unsaved settings", async () => {
+    const setup = { lifecycle_phase: "scheduled", status: "scheduled" };
+    const fetchMock = manageFetchMock({
+      season: setup,
+      extra: (method, path) => {
+        if (method === "PUT" && path === "/api/v1/seasons/season-1/settings") {
+          return seasonEnvelope({ ...setup, active_participant_count: 2, deck_minimum_size: 45, participant_limit: 9 });
+        }
+        if (method === "DELETE" && path === "/api/v1/seasons/season-1/participants/user-2") {
+          return new Response(null, { status: 204 });
+        }
+        return undefined;
+      }
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    const settingsForm = (await screen.findByRole("button", { name: "Save settings" })).closest("form") as HTMLElement;
+    expect(within(settingsForm).queryByLabelText("Playoff slots")).toBeNull();
+    expect(within(settingsForm).getByText("All players make the playoffs. With 8 players: an 8-player bracket.")).toBeTruthy();
+    const seasonPacksHelpId = within(settingsForm).getByLabelText("Season packs").getAttribute("aria-describedby");
+    expect(document.getElementById(seasonPacksHelpId ?? "")?.textContent).toBe("Include 1 pack per bye week.");
+    await user.clear(screen.getByLabelText("Participant limit"));
+    await user.type(screen.getByLabelText("Participant limit"), "9");
+    expect(
+      within(settingsForm).getByText("All players make the playoffs. With 9 players: play-in 8 vs 9, then an 8-player bracket.")
+    ).toBeTruthy();
+    await user.clear(screen.getByLabelText("Deck minimum size"));
+    await user.type(screen.getByLabelText("Deck minimum size"), "45");
+    // Leaving with the settings unsaved asks first; Stay keeps them (#361).
+    await user.click(screen.getByRole("link", { name: "Go to Profile" }));
+    const leaveDialog = await findLeaveDialog();
+    expect(within(leaveDialog).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
+    await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
+    expect((screen.getByLabelText("Deck minimum size") as HTMLInputElement).value).toBe("45");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(within(await findStepDialog("Save settings")).getByText("Save settings for Friday Sealed?")).toBeTruthy();
+    await confirmStep(user, "Save settings");
+    expect(await screen.findByText("Season settings saved.")).toBeTruthy();
+    expect(requestBodies(fetchMock, "PUT", "/settings").at(-1)).toMatchObject({
+      deck_minimum_size: 45,
+      participant_limit: 9,
+      playoff_slots: 4
+    });
+    // Create a Season publishes drafts and the dashboard's member search sends invites (#521).
+    expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
+    expect(screen.queryByLabelText("Invitee user id")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Remove Member" }));
+    const removeDialog = await findStepDialog("Remove player");
+    expect(within(removeDialog).getByText("Remove Member from Friday Sealed? This can't be undone in the app.")).toBeTruthy();
+    expect(within(removeDialog).getByRole("button", { name: "Remove player" }).className).toContain("is-danger");
+    await confirmStep(user, "Remove player");
+
+    expect(await screen.findByText("Participant removed.")).toBeTruthy();
+    expect(requestBodies(fetchMock, "DELETE", "/participants/user-2")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Remove Member" })).toBeNull();
+  });
+
+  it("asks before archiving a season with a danger button, and Cancel sends nothing (#361)", async () => {
+    const fetchMock = manageFetchMock({
+      season: { auto_archive_due_at: "2026-09-19", can_archive: true },
+      extra: (method, path) =>
+        method === "POST" && path === "/api/v1/seasons/season-1/archive"
+          ? seasonEnvelope({ lifecycle_phase: "archived", status: "archived" })
+          : undefined
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    // A calendar date, not the stored one.
+    expect(await screen.findByText("Auto-archive due Sat, Sep 19, 2026")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Archive" }));
+    const dialog = await findStepDialog("Archive season");
+    expect(within(dialog).getByText("Archive Friday Sealed? This can't be undone in the app.")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Archive season" }).className).toContain("is-danger");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(requestBodies(fetchMock, "POST", "/archive")).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: "Archive" }));
+    await confirmStep(user, "Archive season");
+    expect(await screen.findByText("Season archived.")).toBeTruthy();
+    expect(requestBodies(fetchMock, "POST", "/archive")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
+  });
+
+  it("lets commissioners change a running season's pack totals down to what the pools allow", async () => {
+    // #459: Season 4 goes from 15 to 16 season packs.
+    const draftFavorites = { id: "set-2", code: "dft", name: "Draft Favorites" };
+    const season = {
+      secondary_selected_set: draftFavorites,
+      secondary_selected_set_id: "set-2",
+      additional_selected_sets: [draftFavorites],
+      additional_selected_set_ids: ["set-2"],
+      secondary_season_pack_count: 2,
+      include_commissioner_as_member: false,
+      min_season_pack_count: 12,
+      min_initial_pack_count: 6,
+      initial_pack_count_locked: true
+    };
+    const belowPool = "Season packs can't go below 12: a player already has 12 packs' worth of cards.";
+    const settingsResponses = [
+      jsonResponse({ error: { code: "season_pack_count_below_pool", message: belowPool } }, { status: 422 }),
+      seasonEnvelope({ lifecycle_phase: "regular_season", status: "active", ...season, season_pack_count: 16 })
+    ];
+    const fetchMock = manageFetchMock({
+      season,
+      extra: (method, path) =>
+        method === "PUT" && path === "/api/v1/seasons/season-1/settings" ? settingsResponses.shift() : undefined
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    const settingsForm = (await screen.findByRole("button", { name: "Save settings" })).closest("form") as HTMLElement;
+    const seasonPacks = within(settingsForm).getByLabelText("Season packs");
+    const describedBy = (element: HTMLElement) =>
+      (element.getAttribute("aria-describedby") ?? "")
+        .split(" ")
+        .map((id) => document.getElementById(id)?.textContent)
+        .join(" ");
+    expect(describedBy(seasonPacks)).toBe("Include 1 pack per bye week. Lowest allowed now: 12.");
+    const initialPacks = within(settingsForm).getByLabelText("Initial pack count") as HTMLInputElement;
+    expect(initialPacks.readOnly).toBe(true);
+    expect(describedBy(initialPacks)).toBe("Pre-Week 1 has closed.");
+
+    await user.clear(seasonPacks);
+    await user.type(seasonPacks, "11");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await confirmStep(user, "Save settings");
+
+    await waitFor(() => {
+      expect(describedBy(seasonPacks)).toBe(`Include 1 pack per bye week. Lowest allowed now: 12. ${belowPool}`);
+    });
+    expect(seasonPacks.getAttribute("aria-invalid")).toBe("true");
+    // The refused save keeps the confirm step open with the reason (#361).
+    const refused = await findStepDialog("Save settings");
+    expect(within(refused).getByRole("alert").textContent).toBe(belowPool);
+    await user.click(within(refused).getByRole("button", { name: "Cancel" }));
+
+    await user.clear(seasonPacks);
+    await user.type(seasonPacks, "16");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await confirmStep(user, "Save settings");
+
+    expect(await screen.findByText("Season settings saved.")).toBeTruthy();
+    expect(within(settingsForm).queryByText(belowPool)).toBeNull();
+    expect((within(settingsForm).getByLabelText("Season packs") as HTMLInputElement).value).toBe("16");
+    // The form has no fields for the sets, Additional season packs or commissioner counting, so
+    // they keep the season's values.
+    expect(requestBodies(fetchMock, "PUT", "/settings").at(-1)).toMatchObject({
+      additional_selected_set_ids: ["set-2"],
+      include_commissioner_as_member: false,
+      initial_pack_count: 6,
+      season_pack_count: 16,
+      secondary_season_pack_count: 2
+    });
+  });
+
+  it("lets commissioners correct another participant's pool, but not their own", async () => {
+    const entryResponses = [
+      jsonResponse({ error: { code: "pool_locked", message: "The season pool is locked." } }, { status: 409 }),
+      cardPoolEntryResponse(3)
+    ];
+    const fetchMock = manageFetchMock({
+      extra: (method, path) =>
+        method === "PUT" && path === "/api/v1/seasons/season-1/card-pool/entries" ? entryResponses.shift() : undefined
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    await user.click(await screen.findByRole("button", { name: "Browse set" }));
+    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
+    // The owner starts as the commissioner, who changes their own pool only through the Weekly Add.
+    expect(screen.queryByRole("button", { name: "Save Helpful Hunter quantity" })).toBeNull();
+    await correctMemberPool(user);
+    // Saving a quantity confirms first; an error keeps the step open (#361).
+    const dialog = await findStepDialog("Save quantity");
+    expect(within(dialog).getByText("Set Helpful Hunter (Foil) to 3 in this season pool?")).toBeTruthy();
+    expect(requestBodies(fetchMock, "PUT", "/card-pool/entries")).toHaveLength(0);
+    await confirmStep(user, "Save quantity");
+    expect(await within(await findStepDialog("Save quantity")).findByText("The season pool is locked.")).toBeTruthy();
+    expect(screen.queryByText("Quantity saved.")).toBeNull();
+    await confirmStep(user, "Save quantity");
+    expect(await screen.findByText("Quantity saved.")).toBeTruthy();
+
+    expect(requestBodies(fetchMock, "PUT", "/card-pool/entries")).toEqual([
+      { card_printing_id: "card-1", finish: "foil", owner_user_id: "user-2", quantity: 3 },
+      { card_printing_id: "card-1", finish: "foil", owner_user_id: "user-2", quantity: 3 }
+    ]);
+  });
+
+  it("shows admins the quantity controls only for another participant's pool", async () => {
+    globalThis.fetch = manageFetchMock({
+      permissions: [],
+      roles: ["member", "admin"],
+      season: { current_user_role: "member" }
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    await user.click(await screen.findByRole("button", { name: "Browse set" }));
+    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save Helpful Hunter quantity" })).toBeNull();
+
+    await user.selectOptions(screen.getByLabelText("Season vault owner"), "user-2");
+
+    expect(screen.getByRole("button", { name: "Save Helpful Hunter quantity" })).toBeTruthy();
+  });
+
+  it("quietly resets the quantity form when the server refuses the edit as a player's own", async () => {
+    globalThis.fetch = manageFetchMock({
+      extra: (method, path) =>
+        method === "PUT" && path === "/api/v1/seasons/season-1/card-pool/entries"
+          ? jsonResponse(
+              {
+                error: {
+                  code: "card_pool_player_edit_not_allowed",
+                  message: "Your season pool changes only through the Weekly Add."
+                }
+              },
+              { status: 403 }
+            )
+          : undefined
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    await user.click(await screen.findByRole("button", { name: "Browse set" }));
+    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
+    await correctMemberPool(user);
+    await confirmStep(user, "Save quantity");
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect((screen.getByLabelText("Quantity for Helpful Hunter") as HTMLInputElement).value).toBe("0");
+    });
+    expect((screen.getByLabelText("Finish for Helpful Hunter") as HTMLSelectElement).value).toBe("nonfoil");
+    expect(screen.getByRole("button", { name: "Save Helpful Hunter quantity" })).toBeTruthy();
+    expect(screen.queryByText("You do not have access to that PSL area.")).toBeNull();
+    expect(screen.queryByText("Your season pool changes only through the Weekly Add.")).toBeNull();
+    expect(screen.queryByText("Quantity saved.")).toBeNull();
+  });
+
+  it("shows a commissioner who does not run this season no tools", async () => {
+    const fetchMock = manageFetchMock({ season: { current_user_role: "member" } });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    expect(await screen.findByText("You do not have permission to manage this season.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Browse set" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Remove / })).toBeNull();
+    expect(fetchMock.mock.calls.some(([path]) => String(path).includes("/participants"))).toBe(false);
+  });
+
+  it("keeps players without Commissioner permissions out before loading the season", async () => {
+    const fetchMock = manageFetchMock({ permissions: [] });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    expect(await screen.findByText("You do not have permission to view this page.")).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([path]) => String(path) === "/api/v1/seasons/season-1")).toBe(false);
+  });
 });

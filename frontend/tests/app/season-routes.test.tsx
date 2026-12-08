@@ -785,38 +785,6 @@ function futureMatchFetchMock(agreedTime: string | null, profileZone: string | n
     .mockResolvedValueOnce(resultNotFoundResponse());
 }
 
-function selectedSetCardsResponse(): unknown {
-  return {
-    items: [
-      {
-        id: "card-1",
-        name: "Helpful Hunter",
-        set: {
-          id: "set-1",
-          code: "fdn",
-          name: "Foundations",
-          released_at: "2024-11-15"
-        },
-        collector_number: "16",
-        rarity: "common",
-        mana_cost: "{1}{W}",
-        cmc: "2",
-        type_line: "Creature - Cat",
-        oracle_text: "When Helpful Hunter enters, gain 1 life.",
-        power: "1",
-        toughness: "1",
-        colors: ["W"],
-        color_identity: ["W"],
-        keywords: [],
-        layout: "normal",
-        image_uris: { small: "https://cards.scryfall.io/small/front/test.jpg" },
-        finishes: ["nonfoil", "foil"]
-      }
-    ],
-    pagination: { limit: 25, offset: 0, has_more: false }
-  };
-}
-
 function weeklySubmissionEnvelope(eligible = false): unknown {
   const pool = cardPoolEnvelope("user-1", "Planeswalker", 3) as {
     pool: {
@@ -881,15 +849,6 @@ function cardPoolEnvelope(ownerId = "user-1", ownerName = "Planeswalker", quanti
       pagination: { limit: 25, offset: 0, has_more: false }
     }
   };
-}
-
-function cardPoolEntryEnvelope(quantity = 3): unknown {
-  const pool = cardPoolEnvelope("user-1", "Planeswalker", quantity) as {
-    pool: {
-      items: unknown[];
-    };
-  };
-  return { entry: pool.pool.items[0] };
 }
 
 // Each player's pool as cardPoolEnvelope builds it: `quantity` commons, and 7 of 16 packs earned.
@@ -2414,23 +2373,35 @@ describe("season routes", () => {
     expect(backLink.className).toContain("psl-season-vault-back-link");
     const css = readFileSync("src/styles/app.css", "utf8");
     const controlsRule = css.match(/\.psl-season-vault-back-link,\s*\.psl-season-vault-weekly-add-button \{[^}]+\}/)?.[0] ?? "";
-    expect(controlsRule).toContain("position: absolute");
-    expect(controlsRule).toContain("top: 0.75rem");
+    expect(controlsRule).not.toContain("position: absolute");
     expect(controlsRule).toContain("background: transparent");
     expect(controlsRule).toContain("border: 1px solid");
     expect(controlsRule).toContain("transition: none");
     expect(controlsRule).toContain("appearance: none");
     const backLinkRule = css.match(/\.psl-season-vault-back-link \{[^}]+\}/)?.[0] ?? "";
+    expect(backLinkRule).toContain("position: absolute");
+    expect(backLinkRule).toContain("top: 0.75rem");
     expect(backLinkRule).toContain("right: calc(50% - 50vw + 1rem)");
-    const weeklyAddRule = css.match(/\}\s*\n\.psl-season-vault-weekly-add-button \{[^}]+\}/)?.[0] ?? "";
-    expect(weeklyAddRule).toContain("left: calc(50% - 50vw + 1rem)");
+    // Weekly Add and its note or error are rows above the workspace, which takes the rest of the height (#522).
+    expect(weeklyAddButton.parentElement?.className).toBe("psl-season-vault-weekly-add");
+    const weeklyAddRowRule = css.match(/\.psl-season-vault-weekly-add \{[^}]+\}/)?.[0] ?? "";
+    expect(weeklyAddRowRule).toContain("margin-left: calc(50% - 50vw + 1rem)");
+    expect(weeklyAddRowRule).toContain("padding-top: 0.75rem");
+    expect(weeklyAddRowRule).not.toContain("position:");
+    const seasonVaultContainerRule =
+      css.match(/\.psl-main-vault > \.container:has\(> \.psl-season-vault-weekly-add\) \{[^}]+\}/)?.[0] ?? "";
+    expect(seasonVaultContainerRule).toContain("grid-template-rows: auto minmax(0, 1fr)");
     const disabledWeeklyAddRule = css.match(/\.psl-season-vault-weekly-add-button\[aria-disabled="true"\] \{[^}]+\}/)?.[0] ?? "";
     expect(disabledWeeklyAddRule).toBe("");
     const seasonVaultPageRule = css.match(/\.psl-season-vault-back-link ~ \.psl-vault-page \{[^}]+\}/)?.[0] ?? "";
-    const seasonVaultWorkspaceRule = css.match(/\.psl-season-vault-back-link ~ \.psl-vault-page \.psl-vault-deck-workspace \{[^}]+\}/)?.[0] ?? "";
-    expect(seasonVaultPageRule).toContain("padding-top: 3.75rem");
-    expect(seasonVaultWorkspaceRule).toContain("height: calc(100dvh - 7.3125rem)");
-    expect(seasonVaultWorkspaceRule).toContain("min-height: calc(100dvh - 7.3125rem)");
+    expect(seasonVaultPageRule).toContain("padding-top: 0.5rem");
+    // Only where the page scrolls does the season workspace keep a fixed height; elsewhere it fills its row.
+    const phoneMediaStart = css.indexOf("@media screen and (max-width: 480px), screen and (max-height: 480px) {");
+    const seasonVaultWorkspaceRule = /\.psl-season-vault-back-link ~ \.psl-vault-page \.psl-vault-deck-workspace \{[^}]+\}/g;
+    const workspaceRules = [...css.matchAll(seasonVaultWorkspaceRule)];
+    expect(workspaceRules.map((rule) => (rule.index ?? 0) > phoneMediaStart)).toEqual([true]);
+    expect(workspaceRules[0]?.[0]).toContain("height: calc(100dvh - 7.3125rem)");
+    expect(workspaceRules[0]?.[0]).toContain("min-height: calc(100dvh - 7.3125rem)");
     await waitFor(() => {
       expect(paths.at(-1)).toBe("/seasons/season-1/season-vault-deck-builder?open=pool");
     });
@@ -3099,7 +3070,7 @@ describe("season routes", () => {
     await userEvent.click(screen.getByRole("button", { name: "Season rules" }));
     const rulesDialog = screen.getByRole("dialog");
     expect(within(rulesDialog).getByText("Your browser blocked the window, so it's shown here.")).toBeTruthy();
-    expect(within(rulesDialog).getByText("Configured season settings:")).toBeTruthy();
+    expect(within(rulesDialog).getByRole("region", { name: "League information" })).toBeTruthy();
   });
 
   it("shows accepted members upcoming season information with draft schedule and no shuffle", async () => {
@@ -3145,12 +3116,14 @@ describe("season routes", () => {
     expect(
       within(rulesDialog).getByText(/^Welcome to the Progressive Sealed League Season 4: Star Trek!/)
     ).toBeTruthy();
-    expect(
-      within(rulesDialog).getByText(
-        "Playoffs: All players make the playoffs. With 8 players: an 8-player bracket."
-      )
-    ).toBeTruthy();
-    expect(within(rulesDialog).getByText("Playoff window: Sat, Sep 5, 2026 to Sat, Sep 12, 2026")).toBeTruthy();
+    const leagueInformation = within(rulesDialog).getByRole("region", { name: "League information" });
+    expectSeasonInfoValue(leagueInformation, "Playoffs", "Sat, Sep 5, 2026 to Sat, Sep 12, 2026");
+    expectSeasonInfoValue(
+      leagueInformation,
+      "Playoffs",
+      "All players make the playoffs. With 8 players: an 8-player bracket."
+    );
+    expectSeasonInfoValue(leagueInformation, "Additional set", "Draft Favorites (DFT)");
     expect(within(rulesDialog).queryByText(/^Basic lands from/)).toBeNull();
     await userEvent.click(screen.getAllByRole("button", { name: "Close season rules" })[0]);
 
@@ -3256,393 +3229,41 @@ describe("season routes", () => {
     expect(screen.queryByRole("region", { name: "Upcoming season schedule" })).toBeNull();
   });
 
-  it("lets commissioners update settings, send invites, and remove participants", async () => {
+  // The commissioner tools moved to the Commissioner portal's Manage Season section (#521).
+  it("redirects the retired season details route to the season page", async () => {
+    const paths: string[] = [];
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse()))
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(inviteEnvelope()))
-      .mockResolvedValueOnce(new Response(null, { status: 204 }));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const user = userEvent.setup();
-
-    renderAt("/seasons/season-1/details");
-
-    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
-    const settingsForm = screen.getByRole("button", { name: "Save settings" }).closest("form") as HTMLElement;
-    expect(within(settingsForm).queryByLabelText("Playoff slots")).toBeNull();
-    expect(within(settingsForm).getByText("All players make the playoffs. With 8 players: an 8-player bracket.")).toBeTruthy();
-    const seasonPacksHelpId = within(settingsForm).getByLabelText("Season packs").getAttribute("aria-describedby");
-    expect(document.getElementById(seasonPacksHelpId ?? "")?.textContent).toBe("Include 1 pack per bye week.");
-    await user.clear(screen.getByLabelText("Participant limit"));
-    await user.type(screen.getByLabelText("Participant limit"), "9");
-    expect(
-      within(settingsForm).getByText("All players make the playoffs. With 9 players: play-in 8 vs 9, then an 8-player bracket.")
-    ).toBeTruthy();
-    await user.clear(screen.getByLabelText("Deck minimum size"));
-    await user.type(screen.getByLabelText("Deck minimum size"), "45");
-    // Leaving with the settings unsaved asks first; Stay keeps them (#361).
-    await user.click(screen.getByRole("link", { name: "Go to Profile" }));
-    const leaveDialog = await findLeaveDialog();
-    expect(within(leaveDialog).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
-    await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
-    expect((screen.getByLabelText("Deck minimum size") as HTMLInputElement).value).toBe("45");
-    await user.click(screen.getByRole("button", { name: "Save settings" }));
-    expect(within(await findStepDialog("Save settings")).getByText("Save settings for Friday Sealed?")).toBeTruthy();
-    await confirmStep(user, "Save settings");
-    expect(await screen.findByText("Season settings saved.")).toBeTruthy();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/v1/seasons/season-1/settings",
-      expect.objectContaining({ body: expect.stringContaining("\"playoff_slots\":4") })
-    );
-    await user.click(screen.getByRole("button", { name: "Publish" }));
-    expect(within(await findStepDialog("Publish season")).getByText("Publish Friday Sealed?")).toBeTruthy();
-    await confirmStep(user, "Publish season");
-    expect(await screen.findByText("Season published.")).toBeTruthy();
-    await user.type(await screen.findByLabelText("Invitee user id"), "user-2");
-    await user.click(screen.getByRole("button", { name: "Send invite" }));
-    expect(within(await findStepDialog("Send invite")).getByText("Send a season invite to user-2?")).toBeTruthy();
-    await confirmStep(user, "Send invite");
-    expect(await screen.findByText("Invite sent.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Remove Member" }));
-    const removeDialog = await findStepDialog("Remove player");
-    expect(within(removeDialog).getByText("Remove Member from Friday Sealed? This can't be undone in the app.")).toBeTruthy();
-    expect(within(removeDialog).getByRole("button", { name: "Remove player" }).className).toContain("is-danger");
-    await confirmStep(user, "Remove player");
-
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenLastCalledWith(
-        "/api/v1/seasons/season-1/participants/user-2",
-        expect.objectContaining({ method: "DELETE" })
-      );
-    });
-    expect(await screen.findByText("Participant removed.")).toBeTruthy();
-  });
-
-  it("asks before archiving a season with a danger button, and Cancel sends nothing (#361)", async () => {
-    const archivable = (seasonEnvelope() as { season: Record<string, unknown> }).season;
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse({ season: { ...archivable, can_archive: true } }))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse()));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const user = userEvent.setup();
-
-    renderAt("/seasons/season-1/details");
-
-    await user.click(await screen.findByRole("button", { name: "Archive" }));
-    const dialog = await findStepDialog("Archive season");
-    expect(within(dialog).getByText("Archive Friday Sealed? This can't be undone in the app.")).toBeTruthy();
-    expect(within(dialog).getByRole("button", { name: "Archive season" }).className).toContain("is-danger");
-    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/archive"))).toBe(false);
-  });
-
-  it("lets commissioners change a running season's pack totals down to what the pools allow", async () => {
-    // #459: Season 4 goes from 15 to 16 season packs.
-    const running = (seasonEnvelope("commissioner", "active") as { season: Record<string, unknown> }).season;
-    const draftFavorites = { id: "set-2", code: "dft", name: "Draft Favorites" };
-    const season = {
-      ...running,
-      secondary_selected_set: draftFavorites,
-      secondary_selected_set_id: "set-2",
-      additional_selected_sets: [draftFavorites],
-      additional_selected_set_ids: ["set-2"],
-      secondary_season_pack_count: 2,
-      include_commissioner_as_member: false,
-      min_season_pack_count: 12,
-      min_initial_pack_count: 6,
-      initial_pack_count_locked: true
-    };
-    const belowPool = "Season packs can't go below 12: a player already has 12 packs' worth of cards.";
-    const settingsResponses = [
-      jsonResponse({ error: { code: "season_pack_count_below_pool", message: belowPool } }, { status: 422 }),
-      jsonResponse({ season: { ...season, season_pack_count: 16 } })
-    ];
-    const responseFor = (url: string): Response => {
-      if (url.endsWith("/seasons/season-1/settings")) {
-        return settingsResponses.shift() as Response;
-      }
-      if (url.endsWith("/seasons/season-1")) {
-        return jsonResponse({ season });
-      }
-      if (url.includes("/participants")) {
-        return jsonResponse(participantsResponse());
-      }
-      return jsonResponse({ error: { code: "not_found", message: "Not found." } }, { status: 404 });
-    };
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockImplementation((url: string) => Promise.resolve().then(() => responseFor(url)));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const user = userEvent.setup();
-
-    renderAt("/seasons/season-1/details");
-
-    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
-    const settingsForm = screen.getByRole("button", { name: "Save settings" }).closest("form") as HTMLElement;
-    const seasonPacks = within(settingsForm).getByLabelText("Season packs");
-    const describedBy = (element: HTMLElement) =>
-      (element.getAttribute("aria-describedby") ?? "")
-        .split(" ")
-        .map((id) => document.getElementById(id)?.textContent)
-        .join(" ");
-    expect(describedBy(seasonPacks)).toBe("Include 1 pack per bye week. Lowest allowed now: 12.");
-    const initialPacks = within(settingsForm).getByLabelText("Initial pack count") as HTMLInputElement;
-    expect(initialPacks.readOnly).toBe(true);
-    expect(describedBy(initialPacks)).toBe("Pre-Week 1 has closed.");
-
-    await user.clear(seasonPacks);
-    await user.type(seasonPacks, "11");
-    await user.click(screen.getByRole("button", { name: "Save settings" }));
-    await confirmStep(user, "Save settings");
-
-    await waitFor(() => {
-      expect(describedBy(seasonPacks)).toBe(`Include 1 pack per bye week. Lowest allowed now: 12. ${belowPool}`);
-    });
-    expect(seasonPacks.getAttribute("aria-invalid")).toBe("true");
-    // The refused save keeps the confirm step open with the reason (#361).
-    const refused = await findStepDialog("Save settings");
-    expect(within(refused).getByRole("alert").textContent).toBe(belowPool);
-    await user.click(within(refused).getByRole("button", { name: "Cancel" }));
-
-    await user.clear(seasonPacks);
-    await user.type(seasonPacks, "16");
-    await user.click(screen.getByRole("button", { name: "Save settings" }));
-    await confirmStep(user, "Save settings");
-
-    expect(await screen.findByText("Season settings saved.")).toBeTruthy();
-    expect(within(settingsForm).queryByText(belowPool)).toBeNull();
-    expect((within(settingsForm).getByLabelText("Season packs") as HTMLInputElement).value).toBe("16");
-    const saved = fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/settings")).at(-1);
-    // The form has no fields for the sets, Additional season packs or commissioner counting, so
-    // they keep the season's values.
-    expect(JSON.parse(String((saved?.[1] as RequestInit).body))).toMatchObject({
-      additional_selected_set_ids: ["set-2"],
-      include_commissioner_as_member: false,
-      initial_pack_count: 6,
-      season_pack_count: 16,
-      secondary_season_pack_count: 2
-    });
-  });
-
-  it("shows invite expiry as a time with its zone and season dates as calendar dates", async () => {
-    const season = seasonEnvelope() as { season: Record<string, unknown> };
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse({ season: { ...season.season, auto_archive_due_at: "2026-09-19" } }))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse()));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    renderAt("/seasons/season-1/details");
-
-    const invite = await screen.findByRole("region", { name: "Pending invitation" });
-    expect(within(invite).getByText("Expires Jun 2, 2026, 8:00 AM EDT")).toBeTruthy();
-    expect(screen.getByText("Auto-archive due Sat, Sep 19, 2026")).toBeTruthy();
-    // The season summary and the current season overview.
-    expect(screen.getAllByText("Sat, Jun 6, 2026 to Sat, Aug 29, 2026")).toHaveLength(2);
-    expect(screen.queryByText(/\d{4}-\d{2}-\d{2}/)).toBeNull();
-  });
-
-  it("lets commissioners target another participant when editing the season vault", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse()))
-      .mockResolvedValueOnce(jsonResponse(selectedSetCardsResponse()))
-      .mockResolvedValueOnce(jsonResponse({ error: { code: "pool_locked", message: "The season pool is locked." } }, { status: 409 }))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEntryEnvelope(3)));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const user = userEvent.setup();
-
-    renderAt("/seasons/season-1/details");
-
-    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Browse set" }));
-    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
-    // The owner starts as the commissioner, who changes their own pool only through the Weekly Add.
-    expect(screen.queryByRole("button", { name: "Save Helpful Hunter quantity" })).toBeNull();
-    await user.selectOptions(screen.getByLabelText("Season vault owner"), "user-2");
-    await user.selectOptions(screen.getByLabelText("Finish for Helpful Hunter"), "foil");
-    await user.clear(screen.getByLabelText("Quantity for Helpful Hunter"));
-    await user.type(screen.getByLabelText("Quantity for Helpful Hunter"), "3");
-    await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
-    // Saving a quantity confirms first; an error keeps the step open (#361).
-    const dialog = await findStepDialog("Save quantity");
-    expect(within(dialog).getByText("Set Helpful Hunter (Foil) to 3 in this season pool?")).toBeTruthy();
-    expect(fetchMock).toHaveBeenCalledTimes(4);
-    await confirmStep(user, "Save quantity");
-    expect(await within(await findStepDialog("Save quantity")).findByText("The season pool is locked.")).toBeTruthy();
-    expect(screen.queryByText("Quantity saved.")).toBeNull();
-    await confirmStep(user, "Save quantity");
-    expect(await screen.findByText("Quantity saved.")).toBeTruthy();
-
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenNthCalledWith(
-        6,
-        "/api/v1/seasons/season-1/card-pool/entries",
-        expect.objectContaining({
-          body: JSON.stringify({
-            card_printing_id: "card-1",
-            finish: "foil",
-            owner_user_id: "user-2",
-            quantity: 3
-          }),
-          method: "PUT"
-        })
-      );
-    });
-  });
-
-  it("shows admins the quantity controls only for another participant's pool", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse(["user", "admin"]))
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member")))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse()))
-      .mockResolvedValueOnce(jsonResponse(selectedSetCardsResponse()));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const user = userEvent.setup();
-
-    renderAt("/seasons/season-1/details");
-
-    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Browse set" }));
-    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Save Helpful Hunter quantity" })).toBeNull();
-
-    await user.selectOptions(screen.getByLabelText("Season vault owner"), "user-2");
-
-    expect(screen.getByRole("button", { name: "Save Helpful Hunter quantity" })).toBeTruthy();
-  });
-
-  it("quietly resets the quantity form when the server refuses an edit to the user's own pool", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse()))
-      .mockResolvedValueOnce(jsonResponse(selectedSetCardsResponse()))
-      .mockResolvedValueOnce(
-        jsonResponse(
-          {
-            error: {
-              code: "card_pool_player_edit_not_allowed",
-              message: "Your season pool changes only through the Weekly Add."
-            }
-          },
-          { status: 403 }
-        )
-      );
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const user = userEvent.setup();
-
-    renderAt("/seasons/season-1/details");
-
-    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Browse set" }));
-    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
-    await user.selectOptions(screen.getByLabelText("Season vault owner"), "user-2");
-    await user.selectOptions(screen.getByLabelText("Finish for Helpful Hunter"), "foil");
-    await user.clear(screen.getByLabelText("Quantity for Helpful Hunter"));
-    await user.type(screen.getByLabelText("Quantity for Helpful Hunter"), "3");
-    await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
-    await confirmStep(user, "Save quantity");
-
-    await waitFor(() => {
-      expect(screen.queryByRole("dialog")).toBeNull();
-      expect((screen.getByLabelText("Quantity for Helpful Hunter") as HTMLInputElement).value).toBe("0");
-    });
-    expect((screen.getByLabelText("Finish for Helpful Hunter") as HTMLSelectElement).value).toBe("nonfoil");
-    expect(screen.getByRole("button", { name: "Save Helpful Hunter quantity" })).toBeTruthy();
-    expect(screen.queryByText("You do not have access to that PSL area.")).toBeNull();
-    expect(screen.queryByText("Your season pool changes only through the Weekly Add.")).toBeNull();
-    expect(screen.queryByText("Quantity saved.")).toBeNull();
-  });
-
-  it("shows member current-season overview and published schedule with own-match emphasis", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
-      .mockResolvedValueOnce(jsonResponse(withWeekOneBye(scheduleEnvelope())))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope()));
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
+      .mockResolvedValueOnce(jsonResponse(poolBreakdownEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-    renderAt("/seasons/season-1/details");
+    renderAt("/seasons/season-1/details", (path) => paths.push(path));
 
-    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
-    const overviewHeading = screen.getByRole("heading", { name: "Current season overview" });
-    const overview = overviewHeading.closest("section");
-    expect(overview).not.toBeNull();
-
-    expect(within(overview as HTMLElement).getByText("Sat, Jun 6, 2026 to Sat, Aug 29, 2026")).toBeTruthy();
-    expect(within(overview as HTMLElement).getByText("Sat, Sep 5, 2026 to Sat, Sep 12, 2026")).toBeTruthy();
-    expect(within(overview as HTMLElement).getByText("Weeks begin Saturday.")).toBeTruthy();
-    // Once the roster is final, the line counts the active players.
-    expect(
-      within(overview as HTMLElement).getByText(
-        "All players make the playoffs. With 2 players: a 2-player bracket."
-      )
-    ).toBeTruthy();
-    expect(within(overview as HTMLElement).getByText("No copy limit is configured.")).toBeTruthy();
-    expect(within(overview as HTMLElement).getByText("America/New_York")).toBeTruthy();
-    expect(within(overview as HTMLElement).getByRole("heading", { name: "Schedule" })).toBeTruthy();
-    expect(await within(overview as HTMLElement).findByText("Week 1")).toBeTruthy();
-    expect(within(overview as HTMLElement).getByText("Planeswalker vs Member")).toBeTruthy();
-    expect(within(overview as HTMLElement).getByText("Your match")).toBeTruthy();
-    // The same text the season page and the match page show for this match's agreed time.
-    expect(
-      within(overview as HTMLElement).getByText("Status: Scheduled · Agreed time: Sun, Jun 7, 4:00 PM EDT")
-    ).toBeTruthy();
-    expect(
-      within(overview as HTMLElement).getByRole("link", {
-        name: "Open match Planeswalker vs Member"
-      })
-    ).toBeTruthy();
-    // The bye row keeps the board's `Bye: <player>` label and has no match to open.
-    expect(within(overview as HTMLElement).getByText("Bye: Draft Fan")).toBeTruthy();
-    expect(within(overview as HTMLElement).getAllByRole("link", { name: /^Open match/ })).toHaveLength(1);
-    expect(await within(overview as HTMLElement).findByRole("heading", { name: "Standings" })).toBeTruthy();
-    expect(within(overview as HTMLElement).getByRole("columnheader", { name: "Rank" })).toBeTruthy();
-    expect(within(overview as HTMLElement).getByRole("columnheader", { name: "Power ranking" })).toBeTruthy();
-    expect(within(overview as HTMLElement).getByText("5")).toBeTruthy();
-    expect(await within(overview as HTMLElement).findByRole("heading", { name: "Playoffs" })).toBeTruthy();
-    expect(within(overview as HTMLElement).getByText("Championship")).toBeTruthy();
-    const workspaceLink = within(overview as HTMLElement).getByRole("link", { name: "Open Season Pool / Decks" });
-    expect(workspaceLink.getAttribute("href")).toBe("/seasons/season-1/season-vault-deck-builder");
-    expect(within(overview as HTMLElement).queryByRole("link", { name: "Open Season Vault / Deck Builder" })).toBeNull();
-    expect(
-      within(overview as HTMLElement).getByText(
-        "Build, save, and export season decks from your season card pool."
-      )
-    ).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "Open Commissioner portal" })).toBeNull();
+    await waitFor(() => {
+      expect(paths.at(-1)).toBe("/seasons/season-1");
+    });
+    expect(await screen.findByRole("region", { name: "Weekly Matches" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Current season overview" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
-    expect(screen.queryByText("Season history")).toBeNull();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/participants"))).toBe(false);
   });
 
+  // The playoff page draws the bracket the retired /details page did (#521).
   it("shows the play-in before round 1, the play-in winner in its slot, and the byes", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
-      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(playInBracketEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-    renderAt("/seasons/season-1/details");
+    renderAt("/seasons/season-1/playoffs/bracket-1");
 
     expect(await screen.findByText("Seeds 1 and 2 have first-round byes.")).toBeTruthy();
     const roundList = document.querySelector(".psl-playoff-round-list") as HTMLElement;
@@ -3672,12 +3293,10 @@ describe("season routes", () => {
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
-      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(envelope));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-    renderAt("/seasons/season-1/details");
+    renderAt("/seasons/season-1/playoffs/bracket-1");
 
     const card = (await screen.findByRole("heading", { name: "Quarterfinal 1", level: 5 })).closest(
       "article"
@@ -3694,14 +3313,11 @@ describe("season routes", () => {
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "completed")))
       .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
-      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(standingsEnvelope()))
       .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("finalized")));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-    renderAt("/seasons/season-1/details");
+    renderAt("/seasons/season-1/playoffs/bracket-1");
 
-    expect(await screen.findByRole("heading", { name: "Playoffs" })).toBeTruthy();
     await waitFor(() => {
       expect(within(screen.getByRole("navigation", { name: "main navigation" })).getByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
     });
@@ -4631,38 +4247,6 @@ describe("season routes", () => {
     expect(within(screen.getByRole("region", { name: "Result" })).queryByText("No deck submitted")).toBeNull();
   });
 
-  it("lets season participants browse selected-set cards and view card pools", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member")))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
-      .mockResolvedValueOnce(jsonResponse(selectedSetCardsResponse()))
-      .mockResolvedValueOnce(jsonResponse(cardPoolEnvelope("user-2", "Member", 4)));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const user = userEvent.setup();
-
-    renderAt("/seasons/season-1/details");
-
-    expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Browse set" }));
-    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
-
-    // Players change their pool only through the Weekly Add, so the selected set is read-only.
-    expect(screen.queryByRole("button", { name: "Save Helpful Hunter quantity" })).toBeNull();
-    expect(screen.queryByLabelText("Quantity for Helpful Hunter")).toBeNull();
-
-    await user.selectOptions(screen.getByLabelText("Pool owner"), "user-2");
-    await user.click(screen.getByRole("button", { name: "View pool" }));
-
-    expect(await screen.findByRole("heading", { name: "Member pool" })).toBeTruthy();
-    expect(screen.getByText("foil x4")).toBeTruthy();
-    expect(fetchMock).toHaveBeenLastCalledWith(
-      "/api/v1/seasons/season-1/card-pools/user-2?limit=100&offset=0",
-      expect.objectContaining({ credentials: "include" })
-    );
-  });
-
   it("lets invitees accept season invite links without putting the token in backend URLs", async () => {
     const paths: string[] = [];
     const fetchMock = vi
@@ -4690,245 +4274,6 @@ describe("season routes", () => {
     expect(await screen.findByText("Invite accepted.")).toBeTruthy();
   });
 
-});
-
-describe("season details card pools panel", () => {
-  // The participants fixture names user-1 Commissioner and user-2 Member; both pools span two pages.
-  const poolOwners: Record<string, { name: string; size: number }> = {
-    "user-1": { name: "Commissioner", size: 101 },
-    "user-2": { name: "Member", size: 130 }
-  };
-
-  // One page of an owner's pool, cut from the request's limit and offset the way the backend pages it.
-  function poolPageResponse(url: string, ownerId: string): Response {
-    const { name, size } = poolOwners[ownerId];
-    const params = new URL(url, "http://localhost").searchParams;
-    const limit = Number(params.get("limit"));
-    const offset = Number(params.get("offset"));
-    const envelope = cardPoolEnvelope(ownerId, name) as {
-      pool: Record<string, unknown> & { items: Array<Record<string, unknown>> };
-    };
-    const [template] = envelope.pool.items;
-    const positions = Array.from(
-      { length: Math.max(0, Math.min(limit, size - offset)) },
-      (_, index) => offset + index + 1
-    );
-    return jsonResponse({
-      pool: {
-        ...envelope.pool,
-        items: positions.map((position) => ({
-          ...template,
-          card: { ...(template.card as Record<string, unknown>), id: `card-${position}`, name: `${name} Card ${position}` },
-          id: `entry-${ownerId}-${position}`
-        })),
-        pagination: { limit, offset, has_more: offset + limit < size }
-      }
-    });
-  }
-
-  function renderDetailsPage(
-    poolFor: (url: string, ownerId: string) => Promise<Response> = (url, ownerId) =>
-      Promise.resolve(poolPageResponse(url, ownerId)),
-    role: "commissioner" | "member" = "member",
-    season: unknown = seasonEnvelope(role)
-  ) {
-    const responseFor = (url: string): unknown => {
-      if (url.includes("/participants")) {
-        return participantsResponse(false);
-      }
-      if (url.includes("/selected-set/cards")) {
-        return selectedSetCardsResponse();
-      }
-      if (url.endsWith("/card-pool/entries")) {
-        return cardPoolEntryEnvelope(3);
-      }
-      if (url.endsWith("/seasons/season-1")) {
-        return season;
-      }
-      throw new Error(`Unexpected request: ${url}`);
-    };
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockImplementation((url: string) => {
-        const poolOwner = /\/card-pools\/(user-\d)/.exec(url)?.[1];
-        return poolOwner ? poolFor(url, poolOwner) : Promise.resolve().then(() => jsonResponse(responseFor(url)));
-      });
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    renderAt("/seasons/season-1/details");
-    return (ownerId: string) =>
-      fetchMock.mock.calls.map(([url]) => url as string).filter((url) => url.includes(`/card-pools/${ownerId}?`));
-  }
-
-  async function viewPool(user: ReturnType<typeof userEvent.setup>, ownerId: string) {
-    const panel = await screen.findByRole("region", { name: "Card pools" });
-    await user.selectOptions(within(panel).getByLabelText("Pool owner"), ownerId);
-    await user.click(within(panel).getByRole("button", { name: "View pool" }));
-    return panel;
-  }
-
-  it("shows a participant's whole pool, past the first page", async () => {
-    const user = userEvent.setup();
-    const poolRequests = renderDetailsPage();
-
-    const panel = await viewPool(user, "user-2");
-
-    expect(await within(panel).findByRole("heading", { name: "Member pool" })).toBeTruthy();
-    expect(within(panel).getAllByRole("article")).toHaveLength(130);
-    expect(within(panel).getByRole("heading", { name: "Member Card 130" })).toBeTruthy();
-    expect(poolRequests("user-2")).toEqual([
-      "/api/v1/seasons/season-1/card-pools/user-2?limit=100&offset=0",
-      "/api/v1/seasons/season-1/card-pools/user-2?limit=100&offset=100"
-    ]);
-    // The season's own sets have basic lands, so no fallback set is named.
-    expect(screen.queryByText(/^Basic lands from/)).toBeNull();
-  });
-
-  it("tags the basic lands every pool includes and names the set they fall back to", async () => {
-    const user = userEvent.setup();
-    const { season } = seasonEnvelope("member") as { season: Record<string, unknown> };
-    renderDetailsPage(
-      (_url, ownerId) => {
-        const envelope = cardPoolEnvelope(ownerId, "Member") as {
-          pool: Record<string, unknown> & { items: Array<Record<string, unknown>> };
-        };
-        const [hunter] = envelope.pool.items;
-        const plains = {
-          ...hunter,
-          card: { ...(hunter.card as Record<string, unknown>), id: "plains-m21", name: "Plains", type_line: "Basic Land — Plains" },
-          finish: "nonfoil",
-          id: `included-plains-${ownerId}`,
-          included_basic_land: true,
-          quantity: 1
-        };
-        return Promise.resolve(jsonResponse({ pool: { ...envelope.pool, items: [hunter, plains] } }));
-      },
-      "member",
-      { season: { ...season, included_basic_land_fallback_set: { code: "m21", name: "Core Set 2021" } } }
-    );
-
-    expect(await screen.findByText("Basic lands from Core Set 2021 (M21)")).toBeTruthy();
-    const panel = await viewPool(user, "user-2");
-    const plains = (await within(panel).findByRole("heading", { name: "Plains" })).closest("article") as HTMLElement;
-    const hunter = within(panel).getByRole("heading", { name: "Helpful Hunter" }).closest("article") as HTMLElement;
-    expect(within(plains).getByText("Included")).toBeTruthy();
-    expect(within(hunter).queryByText("Included")).toBeNull();
-  });
-
-  // #469: the choice is shared with the Season Vault and the season page pop-up, and kept after a reload.
-  it("hides every land with Hide lands, starting from the choice remembered in this browser", async () => {
-    window.localStorage.setItem("psl.seasonPool.hideLands", "true");
-    const user = userEvent.setup();
-    renderDetailsPage((_url, ownerId) => {
-      const envelope = cardPoolEnvelope(ownerId, "Member") as {
-        pool: Record<string, unknown> & { items: Array<Record<string, unknown>> };
-      };
-      const [hunter] = envelope.pool.items;
-      const entry = (name: string, typeLine: string, extra: Record<string, unknown> = {}) => ({
-        ...hunter,
-        card: { ...(hunter.card as Record<string, unknown>), id: `card-${name}`, name, type_line: typeLine },
-        id: `entry-${name}`,
-        ...extra
-      });
-      const items = [
-        hunter,
-        entry("Forest", "Basic Land — Forest"),
-        entry("Plains", "Basic Land — Plains", { included_basic_land: true }),
-        entry("Evolving Wilds", "Land"),
-        entry("Dryad Arbor", "Land Creature — Forest Dryad"),
-        entry("Search for Azcanta", "Legendary Enchantment // Legendary Land")
-      ];
-      return Promise.resolve(jsonResponse({ pool: { ...envelope.pool, items } }));
-    });
-    const panel = await viewPool(user, "user-2");
-    const shownCards = () =>
-      within(panel)
-        .queryAllByRole("heading", { level: 4 })
-        .map((heading) => heading.textContent);
-
-    await within(panel).findByRole("heading", { name: "Helpful Hunter" });
-    const hideLands = within(panel).getByRole("checkbox", { name: "Hide lands" });
-    expect(hideLands).toHaveProperty("checked", true);
-    expect(shownCards()).toEqual(["Helpful Hunter", "Search for Azcanta"]);
-
-    await user.click(hideLands);
-    expect(shownCards()).toEqual([
-      "Helpful Hunter",
-      "Forest",
-      "Plains",
-      "Evolving Wilds",
-      "Dryad Arbor",
-      "Search for Azcanta"
-    ]);
-    expect(window.localStorage.getItem("psl.seasonPool.hideLands")).toBe("false");
-  });
-
-  it("loads the newly chosen participant's whole pool when switching owners", async () => {
-    const user = userEvent.setup();
-    renderDetailsPage();
-    const panel = await viewPool(user, "user-2");
-    expect(await within(panel).findByRole("heading", { name: "Member pool" })).toBeTruthy();
-
-    await viewPool(user, "user-1");
-
-    expect(await within(panel).findByRole("heading", { name: "Commissioner pool" })).toBeTruthy();
-    expect(within(panel).queryByRole("heading", { name: "Member pool" })).toBeNull();
-    expect(within(panel).getAllByRole("article")).toHaveLength(101);
-    expect(within(panel).getByRole("heading", { name: "Commissioner Card 101" })).toBeTruthy();
-  });
-
-  it("keeps the newer pool when an older, slower load finishes after it", async () => {
-    const user = userEvent.setup();
-    let releaseMemberPool: () => void = () => undefined;
-    renderDetailsPage((url, ownerId) =>
-      ownerId === "user-2" && url.endsWith("offset=0")
-        ? new Promise<Response>((resolve) => {
-            releaseMemberPool = () => resolve(poolPageResponse(url, ownerId));
-          })
-        : Promise.resolve(poolPageResponse(url, ownerId)),
-      "commissioner"
-    );
-
-    const panel = await viewPool(user, "user-2");
-    expect(within(panel).getByRole("button", { name: "Loading pool" })).toBeTruthy();
-
-    // A commissioner's save to Member's pool reloads the signed-in player's own pool while Member's is still loading.
-    await user.click(screen.getByRole("button", { name: "Browse set" }));
-    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
-    await user.selectOptions(screen.getByLabelText("Season vault owner"), "user-2");
-    await user.selectOptions(screen.getByLabelText("Finish for Helpful Hunter"), "foil");
-    await user.clear(screen.getByLabelText("Quantity for Helpful Hunter"));
-    await user.type(screen.getByLabelText("Quantity for Helpful Hunter"), "3");
-    await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
-    await confirmStep(user, "Save quantity");
-    expect(await within(panel).findByRole("heading", { name: "Commissioner pool" })).toBeTruthy();
-
-    await act(async () => {
-      releaseMemberPool();
-      // A macrotask boundary lets the older load run to its end.
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-
-    expect(within(panel).getByRole("heading", { name: "Commissioner pool" })).toBeTruthy();
-    expect(within(panel).queryByRole("heading", { name: "Member pool" })).toBeNull();
-    expect(within(panel).getAllByRole("article")).toHaveLength(101);
-    expect(within(panel).getByRole("button", { name: "View pool" })).toBeTruthy();
-  });
-
-  it("still shows the panel's error message when a pool fails to load", async () => {
-    const user = userEvent.setup();
-    renderDetailsPage((url, ownerId) =>
-      Promise.resolve(
-        ownerId === "user-2" ? jsonResponse({ code: "server_error" }, { status: 500 }) : poolPageResponse(url, ownerId)
-      )
-    );
-
-    const panel = await viewPool(user, "user-2");
-
-    expect(await within(panel).findByText("We could not load this card pool.")).toBeTruthy();
-    expect(within(panel).queryByRole("heading", { name: "Member pool" })).toBeNull();
-    expect(within(panel).getByRole("button", { name: "View pool" })).toBeTruthy();
-  });
 });
 
 describe("season page player card pool pop-up", () => {
@@ -5034,7 +4379,7 @@ describe("season page player card pool pop-up", () => {
   }
 
   function renderSeasonPage(
-    poolFor: (ownerId: string) => Promise<Response> = defaultPool,
+    poolFor: (ownerId: string, url: string) => Promise<Response> = defaultPool,
     onPathChange?: PathChangeHandler,
     season: unknown = seasonEnvelope("member", "scheduled"),
     path = "/seasons/season-1"
@@ -5062,7 +4407,7 @@ describe("season page player card pool pop-up", () => {
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockImplementation((url: string) => {
         const poolOwner = /\/card-pools\/(user-\d)/.exec(url)?.[1];
-        return poolOwner ? poolFor(poolOwner) : Promise.resolve().then(() => jsonResponse(responseFor(url)));
+        return poolOwner ? poolFor(poolOwner, url) : Promise.resolve().then(() => jsonResponse(responseFor(url)));
       });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     renderAt(path, onPathChange);
@@ -5332,7 +4677,7 @@ describe("season page player card pool pop-up", () => {
     return { season: { ...season, ...rules } };
   }
 
-  it("shows the saved rules with headings, bullets and bold, then the configured settings", async () => {
+  it("shows the league information, then the saved rules with headings, bullets and bold", async () => {
     const user = userEvent.setup();
     renderSeasonPage(
       defaultPool,
@@ -5360,8 +4705,54 @@ describe("season page player card pool pop-up", () => {
     expect(within(dialog).getByText("Last updated Nov 30, 2026 by Commander")).toBeTruthy();
     expect(within(dialog).queryByText(/^Welcome to the Progressive Sealed League Season 4/)).toBeNull();
     const text = dialog.textContent ?? "";
-    expect(text.indexOf("Bring sleeves.")).toBeLessThan(text.indexOf("Configured season settings:"));
-    expect(within(dialog).getByText("Deck minimum: 40 cards")).toBeTruthy();
+    const leagueInformation = within(dialog).getByRole("region", { name: "League information" });
+    expect(text.indexOf(leagueInformation.textContent ?? "")).toBeLessThan(text.indexOf("League Rules"));
+    expectSeasonInfoValue(leagueInformation, "Deck minimum", "40 cards");
+    expect(within(dialog).queryByText("Configured season settings:")).toBeNull();
+  });
+
+  // The league facts the retired /details overview and summary showed (#521).
+  it("shows every league fact first, then the Season 4 rules when none are saved", async () => {
+    const user = userEvent.setup();
+    const { season } = seasonEnvelope("member", "active") as { season: Record<string, unknown> };
+    renderSeasonPage(defaultPool, undefined, {
+      season: {
+        ...season,
+        secondary_selected_set: { id: "set-2", code: "dft", name: "Draft Favorites" },
+        secondary_selected_set_id: "set-2",
+        included_basic_land_fallback_set: { code: "m21", name: "Core Set 2021" },
+        secondary_season_pack_count: 4
+      }
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Season rules" }));
+
+    const dialog = screen.getByRole("dialog");
+    const leagueInformation = within(dialog).getByRole("region", { name: "League information" });
+    expectSeasonInfoValue(leagueInformation, "Status", "Active");
+    expectSeasonInfoValue(leagueInformation, "Selected set", "Foundations (FDN)");
+    expectSeasonInfoValue(leagueInformation, "Selected set", "Basic lands from Core Set 2021 (M21)");
+    expectSeasonInfoValue(leagueInformation, "Additional set", "Draft Favorites (DFT)");
+    expectSeasonInfoValue(leagueInformation, "Regular season", "Sat, Jun 6, 2026 to Sat, Aug 29, 2026");
+    expectSeasonInfoValue(leagueInformation, "Regular season", "Weeks begin Saturday.");
+    expectSeasonInfoValue(leagueInformation, "Playoffs", "Sat, Sep 5, 2026 to Sat, Sep 12, 2026");
+    expectSeasonInfoValue(leagueInformation, "Playoffs", "All players make the playoffs. With 2 players: a 2-player bracket.");
+    expectSeasonInfoValue(leagueInformation, "Deck minimum", "40 cards");
+    expectSeasonInfoValue(leagueInformation, "Copy limit", "No copy limit");
+    expectSeasonInfoValue(leagueInformation, "Initial packs", "6");
+    expectSeasonInfoValue(leagueInformation, "Season packs", "15");
+    expectSeasonInfoValue(leagueInformation, "Additional season packs", "4");
+    expectSeasonInfoValue(leagueInformation, "Rules timezone", "America/New_York");
+    expectSeasonInfoValue(leagueInformation, "Rules timezone", "Participation is invite only.");
+    expectSeasonInfoValue(leagueInformation, "Participants", "2 of 8");
+    expect(within(leagueInformation).queryByText("Your role")).toBeNull();
+    expect(within(leagueInformation).queryByText(/invites?$/i)).toBeNull();
+    expect(screen.queryByText(/\d{4}-\d{2}-\d{2}/)).toBeNull();
+    const text = dialog.textContent ?? "";
+    expect(text.indexOf(leagueInformation.textContent ?? "")).toBeLessThan(
+      text.indexOf("Welcome to the Progressive Sealed League Season 4")
+    );
+    expect(within(dialog).queryByText("Configured season settings:")).toBeNull();
   });
 
   it("shows the day the rules were last updated in the viewer's timezone", async () => {
@@ -5595,6 +4986,87 @@ describe("season page player card pool pop-up", () => {
     dialog = await screen.findByRole("dialog", { name: "Member's card pool" });
     expect(await within(dialog).findByText("We could not load this card pool.")).toBeTruthy();
     expect(within(dialog).queryByText("0 cards")).toBeNull();
+  });
+
+  // The pool pop-up's checks from the retired /details Card pools panel (#521).
+  it("shows a player's whole pool, past the first page", async () => {
+    const user = userEvent.setup();
+    const bigPool = playerPoolEnvelope(
+      "user-2",
+      "Member",
+      Array.from({ length: 130 }, (_, index) => ({
+        finish: "nonfoil",
+        name: `Member Card ${String(index + 1).padStart(3, "0")}`,
+        quantity: 1,
+        rarity: "common"
+      }))
+    ) as { pool: Record<string, unknown> & { items: unknown[] } };
+    // One page of the pool, cut from the request's limit and offset the way the backend pages it.
+    const fetchMock = renderSeasonPage((ownerId, url) => {
+      if (ownerId !== "user-2") {
+        return defaultPool(ownerId);
+      }
+      const params = new URL(url, "http://localhost").searchParams;
+      const limit = Number(params.get("limit"));
+      const offset = Number(params.get("offset"));
+      return Promise.resolve(
+        jsonResponse({
+          pool: {
+            ...bigPool.pool,
+            items: bigPool.pool.items.slice(offset, offset + limit),
+            pagination: { limit, offset, has_more: offset + limit < bigPool.pool.items.length }
+          }
+        })
+      );
+    });
+
+    const { dialog } = await openMemberPool(user);
+
+    expect(await within(dialog).findByText("130 cards")).toBeTruthy();
+    expect(within(dialog).getByText("1-25 out of 130 cards")).toBeTruthy();
+    expect(
+      fetchMock.mock.calls.map(([url]) => url as string).filter((url) => url.includes("/card-pools/user-2?"))
+    ).toEqual([
+      "/api/v1/seasons/season-1/card-pools/user-2?limit=100&offset=0",
+      "/api/v1/seasons/season-1/card-pools/user-2?limit=100&offset=100"
+    ]);
+
+    // Cards 101-130 come from the second request.
+    await user.selectOptions(within(dialog).getByLabelText("Cards per page"), "100");
+    await user.click(within(dialog).getByRole("button", { name: "Next source page" }));
+    expect(within(dialog).getByText("101-130 out of 130 cards")).toBeTruthy();
+    expect(within(dialog).getByRole("article", { name: "Member Card 130" })).toBeTruthy();
+    expect(within(dialog).queryByRole("article", { name: "Member Card 001" })).toBeNull();
+  });
+
+  it("shows the newly chosen player's pool, not the last one, even when the last one loads later", async () => {
+    const user = userEvent.setup();
+    let releaseMemberPool: () => void = () => undefined;
+    renderSeasonPage((ownerId) =>
+      ownerId === "user-2"
+        ? new Promise<Response>((resolve) => {
+            releaseMemberPool = () => resolve(jsonResponse(playerPoolEnvelope("user-2", "Member", memberPool)));
+          })
+        : defaultPool(ownerId)
+    );
+
+    const { dialog: memberDialog } = await openMemberPool(user);
+    expect(within(memberDialog).getByText("Loading card pool.")).toBeTruthy();
+    await user.click(within(memberDialog).getByRole("button", { name: "Close" }));
+    const standings = screen.getByRole("table", { name: "Current standings" });
+    await user.click(within(standings).getByRole("button", { name: "View Draft Fan's card pool" }));
+    const dialog = await screen.findByRole("dialog", { name: "Draft Fan's card pool" });
+    expect(await within(dialog).findByRole("article", { name: "Helpful Hunter" })).toBeTruthy();
+
+    await act(async () => {
+      releaseMemberPool();
+      // A macrotask boundary lets the older load run to its end.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(within(dialog).getByText("3 cards")).toBeTruthy();
+    expect(within(dialog).getByRole("article", { name: "Helpful Hunter" })).toBeTruthy();
+    expect(within(dialog).queryByRole("article", { name: "Pool Card 01" })).toBeNull();
   });
 
   it("closes with Escape and the background, returns focus to the name, and reopens with no filters on page 1", async () => {

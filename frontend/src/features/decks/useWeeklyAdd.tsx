@@ -79,7 +79,7 @@ export function useWeeklyAdd(
   // Set once the player picks a week, or the window opens on one; until then Weekly Add follows the newest open week.
   const weekChosenRef = useRef(windowWeek !== null);
   const weekSelectId = useId();
-  const startNoteId = useId();
+  const noteId = useId();
 
   useEffect(() => {
     if (!seasonId) {
@@ -230,6 +230,13 @@ export function useWeeklyAdd(
   ].sort((first, second) => first.weekNumber - second.weekNumber);
   // The league's start date is a New York day, like the sandbox clock's today.
   const initialPoolOpensOn = seasonStartDate !== null && todayDateString() < seasonStartDate ? seasonStartDate : null;
+  // The line under the button: when the initial pool opens, or why a loaded Weekly Add is shut (#522).
+  // Nothing while the season or the status loads, so it never flashes; a status error says it instead.
+  const buttonNote = initialPoolOpensOn
+    ? `Initial pool opens ${formatDate(initialPoolOpensOn)}`
+    : !canOpenWeeklyAdd && weeklySubmission !== null && seasonSets !== null && weeklySubmissionError === null
+      ? "No Weekly Add is open. Your next one opens when your next match result is confirmed, or when your bye week starts."
+      : null;
   const weeklyAddLabel = "Weekly Add";
   const draftTotal = Object.values(weeklyDraftItems).reduce((sum, item) => sum + item.quantity, 0);
   // The draft is the whole week and the server checks only the change, as _validate_allowance_for_delta does.
@@ -358,12 +365,12 @@ export function useWeeklyAdd(
       });
   }
 
-  // The button with its start note and status error; the season workspace pins it to the page top.
+  // The button with its note and status error; the season workspace pins it to the page top.
   function renderButton(className: string): ReactNode {
     return (
       <>
         <Link
-          aria-describedby={initialPoolOpensOn ? startNoteId : undefined}
+          aria-describedby={buttonNote ? noteId : undefined}
           aria-disabled={!canOpenWeeklyAdd}
           className={className}
           onClick={openWeeklyAdd}
@@ -373,9 +380,9 @@ export function useWeeklyAdd(
         >
           {weeklyAddLabel}
         </Link>
-        {initialPoolOpensOn ? (
-          <p className="help" id={startNoteId}>
-            Initial pool opens {formatDate(initialPoolOpensOn)}
+        {buttonNote ? (
+          <p className="help" id={noteId}>
+            {buttonNote}
           </p>
         ) : null}
         {weeklySubmissionError ? <p className="help is-danger psl-season-vault-weekly-add-error">{weeklySubmissionError}</p> : null}

@@ -327,15 +327,6 @@ describe("Schedule and byes: the same players on every page", () => {
     expect(within(board).getByRole("article", { name: "Bye: Draft Fan" })).toBeTruthy();
   });
 
-  it("season details schedule", async () => {
-    routeFetch("regular_season");
-    renderAt("/seasons/season-1/details");
-
-    const overview = (await screen.findByRole("heading", { name: "Current season overview" })).closest("section");
-    expect(await within(overview as HTMLElement).findByText("Planeswalker vs Ember Mage")).toBeTruthy();
-    expect(within(overview as HTMLElement).getByText("Bye: Draft Fan")).toBeTruthy();
-  });
-
   it("match page", async () => {
     routeFetch("regular_season");
     renderAt("/seasons/season-1/matches/match-1");
@@ -431,19 +422,6 @@ describe("Season Pool Hide lands: the same lands hidden in every Season Pool lis
     expect(within(dialog).getByText("6 cards")).toBeTruthy();
   });
 
-  it("season details Card pools panel", async () => {
-    const user = userEvent.setup();
-    routeFetch("regular_season");
-    renderAt("/seasons/season-1/details");
-
-    const panel = await screen.findByRole("region", { name: "Card pools" });
-    await within(panel).findByRole("option", { name: "Ember Mage" });
-    await user.selectOptions(within(panel).getByLabelText("Pool owner"), "user-2");
-    await user.click(within(panel).getByRole("button", { name: "View pool" }));
-    await within(panel).findByRole("heading", { name: "Helpful Hunter" });
-    expect(within(panel).getByRole("checkbox", { name: "Hide lands" })).toHaveProperty("checked", true);
-    expect(within(panel).getAllByRole("heading", { level: 4 }).map((card) => card.textContent)).toEqual(shownCards);
-  });
 });
 
 describe("Weekly Add weeks: the same names on every page", () => {

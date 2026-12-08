@@ -2846,7 +2846,8 @@ describe("Season link and the user menu's Season entry", () => {
       const url = String(input);
       const method = init?.method ?? "GET";
       if (url === "/api/v1/auth/me" && method === "GET") {
-        return verifiedUserResponse();
+        // A season commissioner, who opens the Commissioner portal's Manage Season section (#521).
+        return verifiedUserResponse("Planeswalker", ["season_settings.write"]);
       }
       if (url === "/api/v1/profile/me" && method === "GET") {
         return profileResponse({ avatarUrl: "/avatars/player.png", currentSeason });
@@ -2883,7 +2884,7 @@ describe("Season link and the user menu's Season entry", () => {
     const user = userEvent.setup();
 
     render(
-      <MemoryDataRouter initialEntries={["/seasons/season-1/details"]}>
+      <MemoryDataRouter initialEntries={["/commissioner/seasons/season-1/manage"]}>
         <AppRoutes />
       </MemoryDataRouter>
     );

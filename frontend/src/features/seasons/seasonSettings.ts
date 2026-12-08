@@ -1,5 +1,5 @@
 // The settings a new season starts with, and the value a settings form sends for a bad number.
-// The create form, the upcoming season editor and /details all read them here (#461).
+// The create form, the upcoming season editor and the portal's Manage Season section all read them here (#461, #521).
 export const SEASON_SETTING_DEFAULTS = {
   businessTimezone: "America/New_York",
   deckMinimumSize: 40,

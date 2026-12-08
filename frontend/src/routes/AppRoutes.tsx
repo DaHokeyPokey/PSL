@@ -45,11 +45,6 @@ const RegularSeasonSnapshotPage = lazy(() =>
     default: RegularSeasonSnapshotPage
   }))
 );
-const SeasonDetailPage = lazy(() =>
-  import("../features/seasons/SeasonDetailPage").then(({ SeasonDetailPage }) => ({
-    default: SeasonDetailPage
-  }))
-);
 const SeasonInvitePage = lazy(() =>
   import("../features/seasons/SeasonInvitePage").then(({ SeasonInvitePage }) => ({
     default: SeasonInvitePage
@@ -138,9 +133,10 @@ export function AppRoutes() {
             path="seasons/:seasonId/season-vault-deck-builder"
             element={<SeasonVaultDeckBuilderPage />}
           />
+          {/* Retired: its commissioner tools are the portal's Manage Season section (#521). */}
           <Route
             path="seasons/:seasonId/details"
-            element={<SeasonDetailPage />}
+            element={<Navigate replace to=".." relative="path" />}
           />
           <Route path="vault" element={<VaultDeckBuilderPage />} />
           <Route path="seasons" element={<Navigate replace to="/home" />} />
