@@ -1153,8 +1153,8 @@ describe("AppShell", () => {
     await user.click(screen.getByRole("button", { name: "Save timezone" }));
     await confirmStep(user, "Save timezone");
 
-    // Like the page's other saves, a refused value shows the client's safe message for a 422, inside the dialog.
-    expect(await within(await findStepDialog("Save timezone")).findByText("The request could not be completed. Please try again.")).toBeTruthy();
+    // Like the page's other saves, a refused value shows the server's reason inside the dialog (#538).
+    expect(await within(await findStepDialog("Save timezone")).findByText("Timezone is not a known IANA timezone name.")).toBeTruthy();
     expect(screen.queryByText("Timezone saved.")).toBeNull();
     expect(timeZoneName(WINTER)).toBe("EST");
   });

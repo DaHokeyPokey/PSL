@@ -2294,10 +2294,10 @@ describe("Vault and season persistence", () => {
 
   it.each([
     {
-      failure: "an unlisted 422 code",
-      message: "The request could not be completed. Please try again.",
+      failure: "request validation",
+      message: "Check the highlighted fields and try again.",
       putResponse: () =>
-        jsonResponse({ error: { code: "invalid_week_number", message: "Internal week detail." } }, { status: 422 })
+        jsonResponse({ error: { code: "validation_error", message: "Request validation failed." } }, { status: 422 })
     },
     {
       failure: "a network failure",

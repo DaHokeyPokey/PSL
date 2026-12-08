@@ -122,6 +122,20 @@ describe("apiFetch base URL contract", () => {
     });
   });
 
+  it("shows the server's own message for a rule refusal sent as a 422", async () => {
+    const message = "Regular-season results can't change once the playoff bracket is published.";
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ error: { code: "regular_season_result_locked", message } }, { status: 422 })
+    ) as unknown as typeof fetch;
+
+    await expect(apiFetch("/seasons/season-1/matches/match-1/result/resolve")).rejects.toMatchObject({
+      status: 422,
+      kind: "structured",
+      userMessage: message,
+      code: "regular_season_result_locked"
+    });
+  });
+
   it("preserves safe structured messages for non-server API errors", async () => {
     globalThis.fetch = vi.fn(async () =>
       jsonResponse(

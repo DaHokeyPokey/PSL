@@ -4791,12 +4791,11 @@ describe("Commissioner Manage Season", () => {
     await user.click(await screen.findByRole("button", { name: "Browse set" }));
     expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
     await correctMemberPool(user);
-    // Each refusal stays in the confirm step; any other 422 keeps the generic text.
-    for (const reason of [openPick, ended, "The request could not be completed. Please try again."]) {
+    // Each refusal stays in the confirm step with the server's reason, whatever its 422 code (#538).
+    for (const reason of [openPick, ended, "Quantity must be non-negative."]) {
       await confirmStep(user, "Save quantity");
       expect(await within(await findStepDialog("Save quantity")).findByText(reason)).toBeTruthy();
     }
-    expect(screen.queryByText("Quantity must be non-negative.")).toBeNull();
     expect(screen.queryByText("Quantity saved.")).toBeNull();
   });
 
