@@ -64,6 +64,11 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Held until commit, so no deck delete can slip in between the check and the drops (#526,
+    # AID-431). season_decks first, the order a deck delete takes them in.
+    op.execute(
+        f"LOCK TABLE season_decks, {_RESULTS_TABLE}, {_SNAPSHOT_TABLE} IN ACCESS EXCLUSIVE MODE"
+    )
     # A deleted deck's snapshot cards have no deck to link, and its results' recorded ids would go
     # with the column. Otherwise every recorded id equals a live link, so dropping it loses nothing.
     deleted_deck_history = op.get_bind().scalar(
