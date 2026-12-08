@@ -5,6 +5,8 @@ import { expectComputedDisplay, expectGridLayout, loginAs, users } from "./helpe
 const deckName = "Issue 11 E2E Deck";
 
 test("navigates into Vault and creates, reloads, and removes a persisted profile deck", async ({ page }) => {
+  // Every step below reuses this one login (the auth rate limit), so the journey needs more than the 30 s default.
+  test.setTimeout(60_000);
   await loginAs(page, users.member);
 
   const mainNavigation = page.getByRole("navigation", { name: "main navigation" });
@@ -573,20 +575,22 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
       });
     });
 
+    await page.setViewportSize({ width: 1249, height: 1000 });
+    await page.goto("/vault");
+    const leftPane = page.getByRole("region", { name: "Left pane", exact: true });
+    const rightPane = page.getByRole("region", { name: "Right pane", exact: true });
+    await leftPane.getByRole("button", { name: "Open left Card Search", exact: true }).click();
+    await leftPane.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(leftPane.getByRole("img", { name: "Row Search 1", exact: true })).toBeVisible();
+    await expect(leftPane.locator(".psl-vault-source-range")).toHaveText("1-25 out of 31245 cards");
+    await rightPane.getByRole("button", { name: "Open right Vault", exact: true }).click();
+    await rightPane.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(rightPane.getByRole("img", { name: "Row Vault 1", exact: true })).toBeVisible();
+    await expect(rightPane.locator(".psl-vault-source-total")).toHaveText("30 printings · 60 copies");
+
+    // Only the window width changes: the rows follow their panes without a reload, which keeps this long test short.
     for (const width of [1249, 1440, 1920]) {
       await page.setViewportSize({ width, height: 1000 });
-      await page.goto("/vault");
-      const leftPane = page.getByRole("region", { name: "Left pane", exact: true });
-      const rightPane = page.getByRole("region", { name: "Right pane", exact: true });
-      await leftPane.getByRole("button", { name: "Open left Card Search", exact: true }).click();
-      await leftPane.getByRole("button", { name: "Search", exact: true }).click();
-      await expect(leftPane.getByRole("img", { name: "Row Search 1", exact: true })).toBeVisible();
-      await expect(leftPane.locator(".psl-vault-source-range")).toHaveText("1-25 out of 31245 cards");
-      await rightPane.getByRole("button", { name: "Open right Vault", exact: true }).click();
-      await rightPane.getByRole("button", { name: "Search", exact: true }).click();
-      await expect(rightPane.getByRole("img", { name: "Row Vault 1", exact: true })).toBeVisible();
-      await expect(rightPane.locator(".psl-vault-source-total")).toHaveText("30 printings · 60 copies");
-
       const rows = page.locator(".psl-vault-source-result-controls:visible");
       await expect(rows).toHaveCount(2);
       const layouts = await rows.evaluateAll((elements) =>
