@@ -116,7 +116,7 @@ export function useAnnouncements(onAnnouncement: (message: PslAnnouncement) => v
   }, []);
 }
 
-// A viewer's own window: a slim PSL header with the window's title and an Open PSL link, then only the viewer.
+// A viewer's own window: a slim PSL header with the window's title, then only the viewer.
 export function ViewerWindowFrame({
   children,
   isLoading = false,
@@ -137,10 +137,6 @@ export function ViewerWindowFrame({
       <header className="psl-viewer-window-header">
         <img alt="" className="psl-viewer-window-symbol" height="32" src="/psl-symbol.png" width="32" />
         <h1 className="title is-5">{title}</h1>
-        {/* A new tab: following the link here would turn this window into a full PSL page. */}
-        <a className="button is-small is-light" href="/home" rel="noreferrer" target="_blank">
-          Open PSL
-        </a>
       </header>
       {loadError ? (
         <div className="notification is-warning is-light" role="alert">

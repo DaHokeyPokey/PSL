@@ -209,7 +209,7 @@ export function AppShell() {
     }),
     [menuCurrentSeason, refreshMenuProfile, refreshSession, session, setSession, syncMenuProfile]
   );
-  // A viewer's own window (#475) has its slim header instead of the navbar.
+  // A viewer's own window (#475) has its slim header instead of the navbar, and no sandbox toolbar (#524).
   const isViewerWindow = location.pathname.startsWith("/window/");
   const showNavbar = !isViewerWindow && (session.status === "authenticated" || session.status === "unverified");
   const navbarPage = getNavbarPageConfig(location.pathname);
@@ -431,7 +431,9 @@ export function AppShell() {
             </div>
           </nav>
         ) : null}
-        {session.status === "authenticated" && sandboxStatus ? <SandboxToolbar status={sandboxStatus} /> : null}
+        {!isViewerWindow && session.status === "authenticated" && sandboxStatus ? (
+          <SandboxToolbar status={sandboxStatus} />
+        ) : null}
         <main className={mainClassName}>
           <div className="container">
             <NavbarTitleContext.Provider value={setNavbarTitle}>
