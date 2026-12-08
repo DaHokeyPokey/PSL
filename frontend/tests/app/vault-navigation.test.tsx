@@ -654,3 +654,63 @@ describe("Leaving the Vault with unsaved changes (#361)", () => {
     await waitFor(() => expect(screen.queryByRole("group", { name: "Workspace panes" })).toBeNull());
   });
 });
+
+// jsdom lays nothing out, so these read the app.css rules; e2e/vault.spec.ts measures the row in a browser.
+describe("Card list controls row (#525)", () => {
+  const row = ".psl-vault-source-result-controls";
+  const rowWithTotals = `${row}:has(.psl-vault-source-total)`;
+  // Vault, Card Search, Season Pool and deck modules; the Weekly Add picker; the match deck and player pool pop-ups.
+  const rowContainers = [".psl-vault-module-panel", ".psl-weekly-add-cards", ".psl-season-player-pool-body"];
+  const styles = normalizedAppStyles.replace(/\/\*[\s\S]*?\*\//g, "");
+
+  // The declarations of every rule, @container blocks included, whose selector list names the selector.
+  function declarationsFor(selector: string): string[] {
+    return [...styles.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter(([, selectors]) => (selectors ?? "").split(",").some((candidate) => candidate.trim() === selector))
+      .map(([, , declarations]) => declarations ?? "");
+  }
+
+  // The widest container, in rem, below which an @container rule stacks the row and centres its groups.
+  function stackingWidth(selector: string): number {
+    const widths = [...styles.matchAll(/^@container \(max-width: ([\d.]+)rem\) \{\n([\s\S]*?)\n\}$/gm)]
+      .filter(([, , block]) =>
+        (block ?? "").includes(`  ${selector} {\n    grid-template-columns: minmax(0, 1fr);`) &&
+        (block ?? "").includes(`  ${selector} > * {\n    flex-wrap: wrap;\n    justify-content: center;`)
+      )
+      .map(([, width]) => Number(width));
+    return Math.max(0, ...widths);
+  }
+
+  it("makes every place that holds the row an inline-size container, so it follows its pane, not the window", async () => {
+    for (const container of rowContainers) {
+      expect(
+        declarationsFor(container).some((declarations) => declarations.includes("container-type: inline-size;")),
+        container
+      ).toBe(true);
+    }
+
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const deckPanel = await createDeckFromHome(user, "Deck 1");
+
+    for (const panel of [searchPanel, deckPanel]) {
+      const controls = panel.querySelector(row);
+      expect(controls?.closest(rowContainers.join(", "))).toBe(panel);
+    }
+  });
+
+  it("stacks the row in a narrow pane, rows with totals in a wider one, and keeps one line from running groups together", () => {
+    const plainWidth = stackingWidth(row);
+    expect(plainWidth).toBeGreaterThan(0);
+    expect(stackingWidth(rowWithTotals)).toBeGreaterThan(plainWidth);
+
+    // On one line, a group wider than its half keeps its width; the left group wraps inside it.
+    expect(declarationsFor(row).join("")).toContain(
+      "grid-template-columns: minmax(min-content, 1fr) auto minmax(min-content, 1fr);"
+    );
+    expect(declarationsFor(".psl-vault-source-control-left").join("")).toContain("flex-wrap: wrap;");
+  });
+});
