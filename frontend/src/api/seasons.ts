@@ -118,7 +118,6 @@ export interface SeasonDetail extends SeasonSettingsPayload, SeasonRulesState {
   name: string;
   status: SeasonStatus;
   selectedSet: SeasonSelectedSet | null;
-  secondarySelectedSet: SeasonSelectedSet | null;
   secondarySelectedSetId: string | null;
   additionalSelectedSets: SeasonSelectedSet[];
   additionalSelectedSetIds: string[];
@@ -1400,7 +1399,6 @@ function normalizeSeasonDetail(value: ApiSchema<"SeasonDetailResponse">): Season
     name: readString(season, "name", "Invalid season response."),
     status: readString(season, "status", "Invalid season response.") as SeasonStatus,
     selectedSet: selectedSet === null ? null : normalizeSeasonSelectedSet(selectedSet),
-    secondarySelectedSet: secondarySelectedSet === null ? null : normalizeSeasonSelectedSet(secondarySelectedSet),
     selectedSetId:
       readNullableString(season, "selected_set_id") ??
       (selectedSet === null ? null : readString(selectedSet, "id", "Invalid season response.")),

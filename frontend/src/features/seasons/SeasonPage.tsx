@@ -692,7 +692,10 @@ function SeasonInfoGrid({ season }: { season: SeasonDetail }) {
   const rows = [
     { label: "Status", value: formatLifecyclePhase(season.status) },
     { label: "Selected set", value: season.selectedSet?.name ?? "Not selected" },
-    { label: "Additional set", value: season.secondarySelectedSet?.name ?? "No additional set" },
+    {
+      label: additionalSetsLabel(season),
+      value: season.additionalSelectedSets.map((set) => set.name).join(", ") || "No additional set"
+    },
     { label: "Regular season", value: formatDateRange(season.seasonStartDate, season.seasonEndDate) },
     { label: "Playoff window", value: formatDateRange(season.playoffStartDate, season.playoffEndDate) },
     { label: "Week start", value: formatLifecyclePhase(season.weekStartDay) },
@@ -739,6 +742,10 @@ function setLabel(set: { code: string; name: string }): string {
   return `${set.name} (${set.code.toUpperCase()})`;
 }
 
+function additionalSetsLabel(season: SeasonDetail): string {
+  return season.additionalSelectedSets.length > 1 ? "Additional sets" : "Additional set";
+}
+
 // Every league fact the retired /details page showed (#521), above the written rules.
 function leagueInformation(season: SeasonDetail): SeasonInfoRow[] {
   const fallbackSet = season.includedBasicLandFallbackSet;
@@ -749,7 +756,9 @@ function leagueInformation(season: SeasonDetail): SeasonInfoRow[] {
       value: season.selectedSet ? setLabel(season.selectedSet) : "Not selected",
       detail: fallbackSet ? `Basic lands from ${setLabel(fallbackSet)}` : undefined
     },
-    ...(season.secondarySelectedSet ? [{ label: "Additional set", value: setLabel(season.secondarySelectedSet) }] : []),
+    ...(season.additionalSelectedSets.length > 0
+      ? [{ label: additionalSetsLabel(season), value: season.additionalSelectedSets.map(setLabel).join(", ") }]
+      : []),
     {
       label: "Regular season",
       value: formatDateRange(season.seasonStartDate, season.seasonEndDate),

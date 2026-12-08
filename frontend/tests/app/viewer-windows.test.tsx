@@ -59,6 +59,7 @@ const PLAYER: CurrentUser = {
 
 const SEASON = {
   activeParticipantCount: 8,
+  additionalSelectedSets: [] as SeasonDetail["additionalSelectedSets"],
   businessTimezone: "America/New_York",
   deckMinimumSize: 40,
   id: "season-1",
@@ -77,7 +78,6 @@ const SEASON = {
   seasonPackCount: 15,
   seasonStartDate: "2026-06-06",
   secondarySeasonPackCount: 0,
-  secondarySelectedSet: null,
   selectedSet: { code: "fdn", id: "set-1", name: "Foundations" },
   status: "active",
   weekStartDay: "saturday"
