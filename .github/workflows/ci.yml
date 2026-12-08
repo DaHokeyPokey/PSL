@@ -584,7 +584,7 @@ jobs:
       )
     needs: [backend, backend-postgres-integration, frontend, e2e, k6-smoke, docker-migration-gate, docker-avatar-volume-validation]
     runs-on: ubuntu-latest
-    # One publish per channel at a time; a second branch's publish waits instead of cancelling.
+    # One publish per channel at a time, never cancelled; at most one waits, and a newer arrival replaces (cancels) the waiting one.
     concurrency:
       group: ghcr-${{ github.ref == 'refs/heads/main' && 'latest' || 'beta' }}
       cancel-in-progress: false
