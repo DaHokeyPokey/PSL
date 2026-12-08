@@ -41,15 +41,18 @@ from app.modules.seasons.results import (
     MatchResultScore,
     ResultConflictError,
     ResultForbiddenError,
+    ResultValidationError,
     SubmittedDeckCardResult,
     cancel_match,
     confirm_match_result,
     dispute_match_result,
+    edit_match_result,
     forfeit_match,
     get_match_result_context,
     reset_match_result,
     resolve_match_result,
     submit_match_result,
+    withdraw_match_result,
 )
 from app.modules.seasons.schemas import MatchResultResponse
 from app.modules.seasons.standings import build_regular_season_standings
@@ -589,6 +592,60 @@ def test_a_second_entry_is_refused_so_the_player_confirms_or_disputes_instead(ac
     assert (refused.value.status_code, refused.value.code) == (409, "result_already_entered")
     assert db.added == []
     assert db.rollback_count == 1
+
+
+# Each result write: the service, who makes it, and its own fields.
+_RESULT_WRITES: dict[str, tuple[Any, str, Any]] = {
+    "enter": (submit_match_result, "one", lambda world: {"score": _one_wins(world)}),
+    "edit": (edit_match_result, "one", lambda world: {"score": _one_wins(world)}),
+    "withdraw": (withdraw_match_result, "one", lambda world: {}),
+    "confirm": (confirm_match_result, "two", lambda world: {"entry_version": ENTERED_AT}),
+    "dispute": (dispute_match_result, "two", lambda world: {"entry_version": ENTERED_AT}),
+    "resolve": (resolve_match_result, "commissioner", lambda world: {"score": _one_wins(world)}),
+    "reset": (reset_match_result, "commissioner", lambda world: {}),
+    "forfeit": (forfeit_match, "commissioner", lambda world: {"winner_user_id": world.one.id}),
+    "cancel": (cancel_match, "commissioner", lambda world: {}),
+}
+
+
+@pytest.mark.parametrize("action", list(_RESULT_WRITES))
+@pytest.mark.parametrize("kind", [SeasonScheduleKind.REGULAR_SEASON, SeasonScheduleKind.PLAYOFF])
+def test_an_archived_season_refuses_every_result_write(
+    action: str, kind: SeasonScheduleKind
+) -> None:
+    # An archived season is frozen, playoffs included (#533): nothing past the actor's seat is
+    # read, and nothing is written.
+    world = _two_players(kind=kind)
+    world.season.status = SeasonStatus.ARCHIVED
+    write, actor, fields = _RESULT_WRITES[action]
+    db = FakeResultsSession(
+        execute_results=[
+            [world.season],
+            [world.match],
+            [world.schedule],
+            [getattr(world, f"{actor}_participant")],
+        ]
+    )
+
+    with pytest.raises(ResultValidationError) as refused:
+        asyncio.run(
+            write(
+                db,
+                season_id=world.season.id,
+                match_id=world.match.id,
+                actor_user_id=getattr(world, actor).id,
+                actor_global_roles=(),
+                **fields(world),
+            )
+        )
+
+    assert (refused.value.status_code, refused.value.code, refused.value.message) == (
+        422,
+        "season_archived",
+        "Results can't change once the season is archived.",
+    )
+    assert world.match.status is SeasonMatchStatus.SCHEDULED
+    assert (db.added, db.commit_count) == ([], 0)
 
 
 @pytest.mark.parametrize("answer", [confirm_match_result, dispute_match_result])

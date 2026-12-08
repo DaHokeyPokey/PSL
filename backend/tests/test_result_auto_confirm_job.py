@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+import uuid
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
@@ -13,6 +14,63 @@ from app.core.clock import clock_offset, real_utc_now
 from app.core.config import Settings
 from app.core.security import utc_now
 from app.jobs import result_auto_confirm as result_auto_confirm_job
+from app.modules.seasons import results as result_services
+from tests.support.db_fakes import FakeExecuteResult
+
+
+def test_one_failing_entry_skips_only_that_entry_and_the_pass_goes_on(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # #547: an error other than a refusal (a database error, say) used to end the pass, so the
+    # same entry failed first on every pass and every entry after it waited forever.
+    first, second = sorted((uuid.uuid4(), uuid.uuid4()))
+    season_id = uuid.uuid4()
+    entered_at = datetime(2099, 6, 2, 12, 0, tzinfo=UTC)
+    due_rows = [(season_id, match_id, entered_at, date(2099, 6, 1)) for match_id in (first, second)]
+    tried: list[uuid.UUID] = []
+
+    async def auto_confirm_entry(db: Any, *, match_id: uuid.UUID, **kwargs: Any) -> bool:
+        del db, kwargs
+        tried.append(match_id)
+        if match_id == first:
+            raise RuntimeError("deadlock detected at a secret host")
+        return True
+
+    class FakeSession:
+        rollback_count = 0
+
+        def add(self, value: object) -> None:
+            raise AssertionError(value)
+
+        async def execute(self, statement: Any) -> FakeExecuteResult:
+            del statement
+            return FakeExecuteResult(list(due_rows))
+
+        async def flush(self) -> None:
+            return None
+
+        async def commit(self) -> None:
+            return None
+
+        async def rollback(self) -> None:
+            self.rollback_count += 1
+
+    monkeypatch.setattr(result_services, "_auto_confirm_entry", auto_confirm_entry)
+    db = FakeSession()
+
+    with caplog.at_level("INFO", logger=result_services.__name__):
+        confirmed = asyncio.run(
+            result_services.auto_confirm_due_results(db, now=datetime(2099, 7, 1, tzinfo=UTC))
+        )
+
+    assert confirmed == 1
+    assert tried == [first, second]
+    # The failed entry's transaction is rolled back before the next entry starts.
+    assert db.rollback_count == 1
+    assert f"Auto-confirm failed for match {first}: RuntimeError" in caplog.text
+    # Like the pass's own failure, only the error's type is logged, never its message.
+    assert "secret host" not in caplog.text
 
 
 def test_the_auto_confirm_loop_runs_a_pass_every_few_minutes_and_outlives_a_failed_pass(
