@@ -108,16 +108,19 @@ def _card_search_order_by(order: CardSearchOrder) -> tuple[Any, ...]:
     display_name_desc = CardPrinting.name.collate("C").desc()
     name_tiebreaker = display_name_asc
     collector_number_rank = _collector_number_rank()
+    # Searches are paged, so the sort ends on a unique key or a tied row can show twice.
+    id_tiebreaker = CardPrinting.id.asc()
 
     match order:
         case CardSearchOrder.NAME_DESC:
-            return (display_name_desc, release_tiebreaker, number_tiebreaker)
+            return (display_name_desc, release_tiebreaker, number_tiebreaker, id_tiebreaker)
         case CardSearchOrder.COLLECTOR_NUMBER_ASC:
             return (
                 collector_number_rank.asc().nullslast(),
                 number_tiebreaker,
                 name_tiebreaker,
                 release_tiebreaker,
+                id_tiebreaker,
             )
         case CardSearchOrder.COLLECTOR_NUMBER_DESC:
             return (
@@ -125,17 +128,38 @@ def _card_search_order_by(order: CardSearchOrder) -> tuple[Any, ...]:
                 CardPrinting.collector_number.desc(),
                 name_tiebreaker,
                 release_tiebreaker,
+                id_tiebreaker,
             )
         case CardSearchOrder.MANA_ASC:
-            return (CardPrinting.cmc.asc().nullslast(), name_tiebreaker, release_tiebreaker)
+            return (
+                CardPrinting.cmc.asc().nullslast(),
+                name_tiebreaker,
+                release_tiebreaker,
+                id_tiebreaker,
+            )
         case CardSearchOrder.MANA_DESC:
-            return (CardPrinting.cmc.desc().nullslast(), name_tiebreaker, release_tiebreaker)
+            return (
+                CardPrinting.cmc.desc().nullslast(),
+                name_tiebreaker,
+                release_tiebreaker,
+                id_tiebreaker,
+            )
         case CardSearchOrder.RARITY_ASC:
-            return (_rarity_rank().asc().nullslast(), name_tiebreaker, release_tiebreaker)
+            return (
+                _rarity_rank().asc().nullslast(),
+                name_tiebreaker,
+                release_tiebreaker,
+                id_tiebreaker,
+            )
         case CardSearchOrder.RARITY_DESC:
-            return (_rarity_rank().desc().nullslast(), name_tiebreaker, release_tiebreaker)
+            return (
+                _rarity_rank().desc().nullslast(),
+                name_tiebreaker,
+                release_tiebreaker,
+                id_tiebreaker,
+            )
         case _:
-            return (display_name_asc, release_tiebreaker, number_tiebreaker)
+            return (display_name_asc, release_tiebreaker, number_tiebreaker, id_tiebreaker)
 
 
 async def _load_season(db: SearchDbSession, *, season_id: uuid.UUID) -> Season | None:
@@ -271,7 +295,12 @@ async def search_selected_set_cards(
             CardPrinting.is_allowed_for_beta.is_(True),
             ScryfallSet.is_allowed_for_beta.is_(True),
         )
-        .order_by(CardPrinting.collector_number.asc(), CardPrinting.search_name.asc())
+        # The number's digits first, as card search does: 1, 2, 10, not 1, 10, 2.
+        .order_by(
+            _collector_number_rank().asc().nullslast(),
+            CardPrinting.collector_number.asc(),
+            CardPrinting.id.asc(),
+        )
         .limit(fetch_limit)
         .offset(offset)
     )
@@ -311,6 +340,7 @@ async def search_sets(
         .order_by(
             ScryfallSet.released_at.desc().nullslast(),
             ScryfallSet.name.asc(),
+            ScryfallSet.id.asc(),
         )
         .limit(fetch_limit)
         .offset(offset)
