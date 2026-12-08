@@ -4,6 +4,7 @@ import { ApiClientError } from "../../src/api/client";
 import {
   commitImportToProfileDeck,
   commitImportToProfileVault,
+  downloadExport,
   type ImportPreview,
   previewImportFile,
   previewImportText
@@ -342,5 +343,27 @@ describe("imports API", () => {
       status: 413,
       userMessage: "Import must be 5,242,880 bytes or smaller."
     });
+  });
+});
+
+describe("exports API (#274)", () => {
+  it.each([
+    [{ kind: "profile-vault" }, "csv", "/api/v1/profile/me/vault/download?format=csv"],
+    [{ kind: "profile-deck", deckId: "deck 1" }, "xlsx", "/api/v1/profile/me/decks/deck%201/download?format=xlsx"],
+    [{ kind: "season-pool", seasonId: "season-1" }, "moxfield", "/api/v1/seasons/season-1/card-pool/download?format=moxfield"],
+    [
+      { kind: "season-deck", seasonId: "season-1", deckId: "deck-2" },
+      "archidekt",
+      "/api/v1/seasons/season-1/decks/deck-2/download?format=archidekt"
+    ]
+  ] as const)("downloads %o as %s from its own path", async (target, format, path) => {
+    const fetchMock = mockFetch(
+      () => new Response("x", { headers: { "Content-Disposition": 'attachment; filename="burn.csv"' } })
+    );
+
+    const file = await downloadExport(target, format);
+
+    expect(fetchMock).toHaveBeenCalledWith(path, expect.objectContaining({ credentials: "include" }));
+    expect(file.filename).toBe("burn.csv");
   });
 });

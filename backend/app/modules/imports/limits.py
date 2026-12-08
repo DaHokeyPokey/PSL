@@ -19,7 +19,8 @@ Request rate (#115, D-037) is limited per signed-in user in the shared PostgreSQ
 counters the auth limiter uses, so every worker counts alike: text and file previews
 share `import.preview`, Vault and deck commits share `import.commit`. Over the limit is
 429 `rate_limit_exceeded`; a counter that cannot be used is 503
-`import_rate_limiter_unavailable` (fail closed).
+`import_rate_limiter_unavailable` (fail closed). Exports (#274, D-167) share `export`, on
+the same counters: 429 `export_rate_limit_exceeded`, 503 `export_rate_limiter_unavailable`.
 """
 
 from __future__ import annotations
@@ -57,7 +58,7 @@ MAX_XLSX_SHARED_STRING_CHARS = 10 * 1024 * 1024
 # that openpyxl never frees peaked at ~229 MiB.
 MAX_XLSX_ELEMENTS = 500_000
 # Requests per signed-in user in one fixed window, by rate-limit scope.
-RATE_LIMITS = {"import.preview": 30, "import.commit": 10}
+RATE_LIMITS = {"import.preview": 30, "import.commit": 10, "export": 10}
 RATE_LIMIT_WINDOW_SECONDS = 60.0
 
 

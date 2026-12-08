@@ -9,6 +9,9 @@ are never logged.
 
 A Weekly Add preview (#248) is matched to one season's sets and has no commit route:
 its rows join the player's Weekly Add draft, and saving that draft is the only write.
+
+The export routes (#274) send the caller's own Vault, a deck or a Season Pool as a file
+(`exports.py`). They only read the cards; each writes one audit entry.
 """
 
 from __future__ import annotations
@@ -16,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Callable, Coroutine, Set
-from typing import Any, Protocol
+from typing import Annotated, Any, Protocol
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.routing import APIRoute
@@ -26,6 +29,8 @@ from starlette.types import Message
 from app.core.config import Settings, get_settings
 from app.core.errors import ApiError, request_id_from_request
 from app.db.session import get_db_session
+from app.modules.audit.models import AuditOutcome
+from app.modules.audit.service import write_audit_event
 from app.modules.auth.dependencies import (
     AuthRateLimiterUnavailableError,
     consume_rate_limit,
@@ -36,10 +41,12 @@ from app.modules.auth.dependencies import (
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.services import SearchDbSession
 from app.modules.decks import profile_decks
+from app.modules.decks import services as deck_services
 from app.modules.decks.schemas import ProfileDeckEnvelope
 from app.modules.imports import limits
 from app.modules.imports.dispatch import parse_import_source
 from app.modules.imports.domain import ImportDestination, ImportKind
+from app.modules.imports.exports import ExportFormat, ExportRow, build_export, deck_rows
 from app.modules.imports.resolution import resolve_for_destination
 from app.modules.imports.schemas import (
     ImportCommitRequest,
@@ -101,8 +108,21 @@ def get_import_rate_limiter() -> ImportRateLimiter:
     return PostgresImportRateLimiter()
 
 
-def _rate_limited(scope: str) -> Any:
+def _rate_limited(
+    scope: str,
+    *,
+    unavailable: tuple[str, str] = (
+        "import_rate_limiter_unavailable",
+        "Imports are temporarily unavailable.",
+    ),
+    exceeded: tuple[str, str] = (
+        "rate_limit_exceeded",
+        "Too many requests. Please try again later.",
+    ),
+) -> Any:
     """A route dependency spending one request of the signed-in user's `scope` budget (#115).
+
+    `unavailable` and `exceeded` are the (code, message) of the 503 and the 429.
 
     The user is resolved first, so an anonymous caller gets 401 and spends nothing. It
     runs before FastAPI validates the body, so an invalid import still spends budget.
@@ -121,14 +141,14 @@ def _rate_limited(scope: str) -> Any:
         except AuthRateLimiterUnavailableError as exc:
             raise ApiError(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                code="import_rate_limiter_unavailable",
-                message="Imports are temporarily unavailable.",
+                code=unavailable[0],
+                message=unavailable[1],
             ) from exc
         if not allowed:
             raise ApiError(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                code="rate_limit_exceeded",
-                message="Too many requests. Please try again later.",
+                code=exceeded[0],
+                message=exceeded[1],
             )
 
     return Depends(_spend)
@@ -402,3 +422,243 @@ async def _preview(
         resolutions=resolutions,
     )
     return ImportPreviewEnvelope(preview=preview)
+
+
+# Exports (#274, AID-490): each under its source's own path, so a router without the
+# `/imports` prefix. `/download`, not `/export`: `POST /seasons/{season_id}/decks/{deck_id}/export`
+# copies a season deck to the profile. The caller is always the owner: the reads are the view's own service
+# calls with the caller as owner, so another player's Vault, deck or pool is never found.
+# Included before the seasons router (`app/api/router.py`), whose
+# `/{season_id}/decks/{owner_user_id}/{deck_id}` would otherwise take the season deck path.
+export_router = APIRouter(tags=["exports"])
+
+# One budget for every export (D-167, AID-491), on the import limiter's shared counters.
+_EXPORT_LIMIT = _rate_limited(
+    "export",
+    unavailable=("export_rate_limiter_unavailable", "Exports are temporarily unavailable."),
+    exceeded=("export_rate_limit_exceeded", "Too many exports. Wait a minute and try again."),
+)
+ExportFormatQuery = Annotated[
+    ExportFormat,
+    Query(alias="format", description="csv, xlsx (Excel), moxfield or archidekt."),
+]
+_EXPORT_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {
+        "description": "The export file, as an attachment.",
+        "content": {
+            "text/csv": {"schema": {"type": "string"}},
+            "text/plain": {"schema": {"type": "string"}},
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {"type": "string", "format": "binary"}
+            },
+        },
+    }
+}
+# The Season Pool is read in pages of this size until every row is in the file.
+_POOL_EXPORT_PAGE = 500
+
+
+@export_router.get(
+    "/profile/me/vault/download",
+    response_class=Response,
+    responses=_EXPORT_RESPONSES,
+    dependencies=[_EXPORT_LIMIT],
+)
+async def download_profile_vault(
+    request: Request,
+    export_format: ExportFormatQuery,
+    context: AuthenticatedSessionContext = Depends(require_permission("profile_vault.read")),
+    db: AsyncSession = Depends(get_db_session),
+) -> Response:
+    """The caller's own Profile Vault, every card, as a file."""
+    try:
+        result = await profile_vault.get_profile_vault(db, user_id=context.user.id)
+    except profile_vault.ProfileVaultServiceError as exc:
+        raise _api_error(exc) from exc
+    rows = [ExportRow.of(item.card, item.set_record, item.total_quantity) for item in result.items]
+    return await _export_file(
+        db,
+        request,
+        context,
+        rows=rows,
+        export_format=export_format,
+        title="PSL Vault",
+        deck=False,
+        action="profile.vault_export",
+        resource_type="user",
+        resource_id=context.user.id,
+    )
+
+
+@export_router.get(
+    "/profile/me/decks/{deck_id}/download",
+    response_class=Response,
+    responses=_EXPORT_RESPONSES,
+    dependencies=[_EXPORT_LIMIT],
+)
+async def download_profile_deck(
+    deck_id: uuid.UUID,
+    request: Request,
+    export_format: ExportFormatQuery,
+    context: AuthenticatedSessionContext = Depends(require_permission("profile_decks.read")),
+    db: AsyncSession = Depends(get_db_session),
+) -> Response:
+    """One of the caller's own profile decks as a file."""
+    try:
+        result = await profile_decks.get_profile_deck(db, user_id=context.user.id, deck_id=deck_id)
+    except profile_decks.ProfileDeckServiceError as exc:
+        raise _api_error(exc) from exc
+    return await _export_file(
+        db,
+        request,
+        context,
+        rows=deck_rows(result.groups),
+        export_format=export_format,
+        title=result.deck.name,
+        deck=True,
+        action="profile_deck.export",
+        resource_type="profile_deck",
+        resource_id=result.deck.id,
+        target={"deck_id": str(result.deck.id)},
+    )
+
+
+@export_router.get(
+    "/seasons/{season_id}/card-pool/download",
+    response_class=Response,
+    responses=_EXPORT_RESPONSES,
+    dependencies=[_EXPORT_LIMIT],
+)
+async def download_season_pool(
+    season_id: uuid.UUID,
+    request: Request,
+    export_format: ExportFormatQuery,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_vault.read")),
+    db: AsyncSession = Depends(get_db_session),
+) -> Response:
+    """The caller's own Season Pool, every row it shows (included basic lands too), as a file."""
+    rows: list[ExportRow] = []
+    offset = 0
+    while True:
+        try:
+            page = await card_pool_services.list_card_pool(
+                db,
+                season_id=season_id,
+                owner_user_id=context.user.id,
+                actor_user_id=context.user.id,
+                actor_global_roles=context.global_roles,
+                limit=_POOL_EXPORT_PAGE,
+                offset=offset,
+            )
+        except card_pool_services.CardPoolServiceError as exc:
+            raise _season_api_error(exc) from exc
+        rows.extend(
+            ExportRow.of(item.card, item.set_record, item.entry.quantity, item.entry.finish)
+            for item in page.results
+        )
+        if not page.has_more:
+            break
+        offset += page.limit
+    return await _export_file(
+        db,
+        request,
+        context,
+        rows=rows,
+        export_format=export_format,
+        title=f"{page.season.name} season pool",
+        deck=False,
+        action="card_pool.export",
+        resource_type="season",
+        resource_id=page.season.id,
+        season_id=page.season.id,
+        target={"season_id": str(page.season.id)},
+    )
+
+
+@export_router.get(
+    "/seasons/{season_id}/decks/{deck_id}/download",
+    response_class=Response,
+    responses=_EXPORT_RESPONSES,
+    dependencies=[_EXPORT_LIMIT],
+)
+async def download_season_deck(
+    season_id: uuid.UUID,
+    deck_id: uuid.UUID,
+    request: Request,
+    export_format: ExportFormatQuery,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_decks.read")),
+    db: AsyncSession = Depends(get_db_session),
+) -> Response:
+    """One of the caller's own season decks as a file."""
+    try:
+        result = await deck_services.get_season_deck(
+            db,
+            season_id=season_id,
+            owner_user_id=context.user.id,
+            actor_user_id=context.user.id,
+            deck_id=deck_id,
+            actor_global_roles=context.global_roles,
+        )
+    except deck_services.SeasonDeckServiceError as exc:
+        raise _season_api_error(exc) from exc
+    return await _export_file(
+        db,
+        request,
+        context,
+        rows=deck_rows(result.groups),
+        export_format=export_format,
+        title=result.deck.name,
+        deck=True,
+        action="season_deck.export",
+        resource_type="season_deck",
+        resource_id=result.deck.id,
+        season_id=result.season.id,
+        target={"season_id": str(result.season.id), "deck_id": str(result.deck.id)},
+    )
+
+
+def _season_api_error(
+    exc: card_pool_services.CardPoolServiceError | deck_services.SeasonDeckServiceError,
+) -> ApiError:
+    return ApiError(status_code=exc.status_code, code=exc.code, message=exc.message)
+
+
+async def _export_file(
+    db: AsyncSession,
+    request: Request,
+    context: AuthenticatedSessionContext,
+    *,
+    rows: list[ExportRow],
+    export_format: ExportFormat,
+    title: str,
+    deck: bool,
+    action: str,
+    resource_type: str,
+    resource_id: uuid.UUID,
+    season_id: uuid.UUID | None = None,
+    target: dict[str, str] | None = None,
+) -> Response:
+    """Build the file, audit the export (D-167) and send the file as an attachment."""
+    # Writing a workbook is CPU-bound; keep it off the event loop.
+    exported = await asyncio.to_thread(
+        build_export, rows, export_format=export_format, title=title, deck=deck
+    )
+    await write_audit_event(
+        db,
+        action=action,
+        outcome=AuditOutcome.SUCCEEDED,
+        actor_user_id=context.user.id,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        season_id=season_id,
+        request_id=request_id_from_request(request),
+        # The format and size only: never card names or file content (AID-491).
+        metadata={"format": export_format.value, "row_count": len(rows), **(target or {})},
+    )
+    await db.commit()
+    return Response(
+        content=exported.content,
+        media_type=exported.media_type,
+        # build_export names files from [a-z0-9-.] only, so the name needs no quoting rules.
+        headers={"Content-Disposition": f'attachment; filename="{exported.filename}"'},
+    )

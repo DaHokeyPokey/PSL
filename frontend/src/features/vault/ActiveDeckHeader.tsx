@@ -1,4 +1,4 @@
-import { ImageIcon, Pencil, RotateCcw, Save, Upload } from "lucide-react";
+import { Download, ImageIcon, Pencil, RotateCcw, Save, Upload } from "lucide-react";
 import { useId, type FormEvent, type ReactNode } from "react";
 
 import type { DeckOwnershipCheckStatus } from "../decks/deckDrafts";
@@ -29,6 +29,8 @@ export interface ActiveDeckHeaderProps {
   /** Opens the gallery the deck's cover is chosen from (#467). */
   onChangeCover: () => void;
   onDiscard: () => void;
+  /** Opens the export dialog (#274): the saved deck as a file or copied text. */
+  onDownload: () => void;
   /** Season decks only; profile decks have nothing to export to. */
   onExport: (() => void) | null;
   onNameDraftChange: (name: string) => void;
@@ -53,6 +55,7 @@ export function ActiveDeckHeader({
   navigation,
   onChangeCover,
   onDiscard,
+  onDownload,
   onExport,
   onNameDraftChange,
   onRename,
@@ -161,6 +164,10 @@ export function ActiveDeckHeader({
             <button className="button psl-vault-toolbar-button" onClick={onChangeCover} type="button">
               <ImageIcon aria-hidden="true" size={15} />
               <span>Change cover</span>
+            </button>
+            <button className="button psl-vault-toolbar-button" onClick={onDownload} type="button">
+              <Download aria-hidden="true" size={15} />
+              <span>Export</span>
             </button>
             {onExport ? (
               <button

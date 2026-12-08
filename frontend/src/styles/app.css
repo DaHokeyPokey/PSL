@@ -9452,6 +9452,32 @@ td > .psl-included-tag {
   font-weight: 700;
 }
 
+/* The export dialog's formats (#274): name and use on the left, Download (and Copy) on the right. */
+.psl-export-formats {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.psl-export-format {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.psl-export-format p {
+  margin: 0;
+}
+
+.psl-export-format-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
 .psl-import-filters,
 .psl-import-readiness,
 .psl-import-pager {
