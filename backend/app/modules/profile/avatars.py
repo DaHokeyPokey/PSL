@@ -249,12 +249,16 @@ def _inspect_png(data: bytes) -> AvatarInspection | None:
         return None
     width = int.from_bytes(data[16:20], "big")
     height = int.from_bytes(data[20:24], "big")
-    if b"acTL" in data:
-        raise _validation_error(
-            code="avatar_animated_not_allowed",
-            message="Animated profile images are not allowed.",
-        )
-    if not data.endswith(b"\x00\x00\x00\x00IEND\xaeB`\x82"):
+    # Walk chunk headers (length, type, data, CRC) so "acTL" bytes inside chunk data don't count.
+    index = 8
+    while index + 8 <= len(data):
+        if data[index + 4 : index + 8] == b"acTL":
+            raise _validation_error(
+                code="avatar_animated_not_allowed",
+                message="Animated profile images are not allowed.",
+            )
+        index += 12 + int.from_bytes(data[index : index + 4], "big")
+    if index != len(data) or not data.endswith(b"\x00\x00\x00\x00IEND\xaeB`\x82"):
         return None
     return AvatarInspection(
         extension="png",
