@@ -35,7 +35,6 @@ from app.modules.seasons.models import (
     SeasonScheduleKind,
     SeasonScheduleRound,
     SeasonScheduleStatus,
-    SeasonStatus,
 )
 from app.modules.seasons.shared import (
     BUSINESS_TIMEZONE,
@@ -1197,6 +1196,45 @@ async def _load_open_weekly_add_picks(
     return sum(int(quantity) for quantity in result.scalars().all())
 
 
+async def _refuse_lowering_below_open_weekly_add_picks(
+    db: CardPoolDbSession,
+    *,
+    season: Season,
+    owner_user_id: uuid.UUID,
+    card_printing_id: uuid.UUID,
+    finish: CardFinish,
+    quantity: int,
+    timestamp: datetime,
+) -> None:
+    """A commissioner edit can't take the owner's open Weekly Add picks out of the pool (#537).
+
+    The Weekly Add still lists them, and a save without them would find no copies to remove.
+    """
+    open_picks = await _load_open_weekly_add_picks(
+        db,
+        season=season,
+        owner_user_id=owner_user_id,
+        card_printing_id=card_printing_id,
+        finish=finish,
+        timestamp=timestamp,
+    )
+    if quantity < open_picks:
+        raise CardPoolValidationError(
+            code="card_pool_copies_in_open_weekly_add",
+            message="This card is in the player's open Weekly Add; change it there.",
+        )
+
+
+def _refuse_ended_season(season: Season) -> None:
+    """An ended season's pools are history: its cards are the players' Vault copies now (#539)."""
+    if season.status in ENDED_SEASON_STATUSES:
+        # One code for both ended statuses, the one the Vault's finish change already shows.
+        raise CardPoolValidationError(
+            code="season_archived",
+            message="This season has ended; its pools can't change.",
+        )
+
+
 async def _sync_profile_vault_floor(
     db: CardPoolDbSession,
     *,
@@ -1375,6 +1413,7 @@ async def update_card_pool_entry(
         if effective_owner_user_id == actor_user_id:
             # Every role, admins too, changes their own pool only through the Weekly Add (#329).
             raise CardPoolPlayerEditNotAllowedError()
+        _refuse_ended_season(season)
 
         # Whether this adds copies is known once the pool row is read, below.
         card, set_record = await _load_card_for_season(
@@ -1393,6 +1432,16 @@ async def update_card_pool_entry(
         previous_quantity = 0 if entry is None else entry.quantity
         if quantity > previous_quantity:
             _ensure_card_in_play(card, set_record)
+        elif quantity < previous_quantity:
+            await _refuse_lowering_below_open_weekly_add_picks(
+                db,
+                season=season,
+                owner_user_id=effective_owner_user_id,
+                card_printing_id=card.id,
+                finish=finish,
+                quantity=quantity,
+                timestamp=timestamp,
+            )
         if entry is None:
             entry = SeasonCardPoolEntry(
                 id=uuid.uuid4(),
@@ -1500,11 +1549,7 @@ async def change_card_pool_finish(
         # The caller's own pool only (D-067): an admin outside the season has none here.
         if await _load_active_membership(db, season_id=season.id, user_id=actor_user_id) is None:
             raise CardPoolNotFoundError()
-        if season.status is SeasonStatus.ARCHIVED:
-            raise CardPoolValidationError(
-                code="season_archived",
-                message="Archived season pools cannot be changed.",
-            )
+        _refuse_ended_season(season)
         if quantity < 1 or from_finish is to_finish:
             raise CardPoolValidationError(
                 code="invalid_finish_change",
@@ -1643,7 +1688,7 @@ async def _fit_owner_season_decks_to_pool(
     deck. The newest copies go first. Basic lands are skipped: included ones have no pool
     rows (#333).
     """
-    if season.status is SeasonStatus.ARCHIVED:
+    if season.status in ENDED_SEASON_STATUSES:
         return ()
     # Every caller holds it already; taking it again in the same transaction is harmless.
     await _lock_owner_intake(db, season_id=season.id, owner_user_id=owner_user_id)
@@ -1815,6 +1860,16 @@ async def _record_weekly_intake_for_owner(
             raise CardPoolValidationError(
                 code="invalid_quantity_delta",
                 message="Quantity delta cannot reduce below zero.",
+            )
+        if entry_type == "commissioner_adjustment" and quantity_delta < 0:
+            await _refuse_lowering_below_open_weekly_add_picks(
+                db,
+                season=season,
+                owner_user_id=owner_user_id,
+                card_printing_id=card.id,
+                finish=finish,
+                quantity=new_quantity,
+                timestamp=timestamp,
             )
         entry.quantity = new_quantity
         entry.updated_at = timestamp
@@ -2213,6 +2268,7 @@ async def record_commissioner_weekly_adjustment(
                 raise CardPoolForbiddenError()
             if owner_membership.role is SeasonParticipantRole.COMMISSIONER:
                 raise CardPoolForbiddenError()
+        _refuse_ended_season(season)
         result = await _record_weekly_intake_for_owner(
             db,
             season=season,

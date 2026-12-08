@@ -5762,7 +5762,8 @@ async def _cancel_the_sandbox_season(sessionmaker: Any, world: SimpleNamespace) 
         )
 
 
-async def _edit_the_reduced_card_to_zero(sessionmaker: Any, world: SimpleNamespace) -> None:
+async def _raise_the_reduced_card_to_three(sessionmaker: Any, world: SimpleNamespace) -> None:
+    # Raising: its 1 copy left is an open Weekly Add pick, which a lowering edit can't take (#537).
     async with sessionmaker() as session:
         await vault_services.update_card_pool_entry(
             session,
@@ -5771,7 +5772,7 @@ async def _edit_the_reduced_card_to_zero(sessionmaker: Any, world: SimpleNamespa
             owner_user_id=world.one_id,
             card_printing_id=world.reduced,
             finish=CardFinish.NONFOIL,
-            quantity=0,
+            quantity=3,
         )
 
 
@@ -5781,8 +5782,11 @@ async def _edit_the_reduced_card_to_zero(sessionmaker: Any, world: SimpleNamespa
     [
         # The season and its pool are gone; the added card keeps its 1 personal copy.
         (_cancel_the_sandbox_season, lambda world: {world.added: (1, 0)}),
-        # The edit empties the reduced card; the added card keeps its personal and season copy.
-        (_edit_the_reduced_card_to_zero, lambda world: {world.added: (1, 1)}),
+        # The edit raises the reduced card; the added card keeps its personal and season copy.
+        (
+            _raise_the_reduced_card_to_three,
+            lambda world: {world.reduced: (0, 3), world.added: (1, 1)},
+        ),
     ],
     ids=["season-cancel", "direct-pool-edit"],
 )
