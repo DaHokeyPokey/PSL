@@ -24,12 +24,6 @@ class RegisterRequest(BaseModel):
     def normalize_username(cls, value: str) -> str:
         return auth_services.validate_public_username(value)
 
-    @field_validator("password")
-    @classmethod
-    def validate_password(cls, value: str) -> str:
-        auth_services.validate_password(value)
-        return value
-
 
 class VerifyEmailRequest(BaseModel):
     token: str = Field(min_length=16, max_length=512)
