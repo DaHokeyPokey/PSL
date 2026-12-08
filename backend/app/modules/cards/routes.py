@@ -120,7 +120,7 @@ async def search_cards(
         card_services.CardSearchOrder,
         Query(),
     ] = card_services.CardSearchOrder.NAME_ASC,
-    limit: Annotated[int, Query(ge=1, le=200)] = 25,
+    limit: Annotated[int, Query(ge=1, le=500)] = 25,
     offset: Annotated[int, Query(ge=0, le=_MAX_CARD_SEARCH_OFFSET)] = 0,
     _context: AuthenticatedSessionContext = Depends(require_verified_user),
     db: card_services.SearchDbSession = Depends(get_db_session),

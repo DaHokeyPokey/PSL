@@ -167,8 +167,9 @@ export const VAULT_RARITY_OPTIONS = [
 ] as const;
 
 export const VAULT_MANA_VALUE_OPTIONS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10+"] as const;
-export const VAULT_PAGE_SIZE_OPTIONS = [25, 50, 100, 200] as const;
-// Every card window opens in card-number order on the first page size (#461).
+export const VAULT_PAGE_SIZE_OPTIONS = [25, 50, 100, 200, 500] as const;
+// Every card window opens in card-number order at VAULT_DEFAULT_PAGE_SIZE cards per page (#461, #282).
+export const VAULT_DEFAULT_PAGE_SIZE = 100;
 export const VAULT_DEFAULT_CARD_ORDER = "collector_number_asc" satisfies CardSearchOrder;
 export const VAULT_DECK_SIZE_OPTIONS: VaultDeckSize[] = [40, 60, 100];
 // Card Search sends its order to the API, and the deck pane offers the same list.

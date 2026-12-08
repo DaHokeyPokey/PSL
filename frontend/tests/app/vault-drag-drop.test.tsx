@@ -223,7 +223,7 @@ describe("Vault drag and drop", () => {
     const searchPanel = await openSourceFromHome(user, "Card Search");
     await searchPaneCards(user, searchPanel);
     await waitFor(() => {
-      expect(screen.getByText("1-25 out of 305 cards")).toBeTruthy();
+      expect(screen.getByText("1-100 out of 305 cards")).toBeTruthy();
     });
 
     const avatarTile = within(searchPanel).getByRole("article", { name: AVATAR_AANG_CARD.name });

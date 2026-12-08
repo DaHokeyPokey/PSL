@@ -390,28 +390,61 @@ def test_card_search_passes_multi_select_filters(monkeypatch: pytest.MonkeyPatch
     assert getattr(filters, "mana_value_min") == Decimal("10")
 
 
-def test_card_search_allows_200_card_page_size(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_card_search_allows_500_card_page_size(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[dict[str, object]] = []
 
     async def fake_search_cards(*args: object, **kwargs: object) -> CardSearchPage:
         calls.append({"args": args, **kwargs})
-        return CardSearchPage(results=[], limit=200, offset=0, has_more=False, total_count=332)
+        return CardSearchPage(results=[], limit=500, offset=0, has_more=False, total_count=832)
 
     monkeypatch.setattr(card_services, "search_cards", fake_search_cards)
     app.dependency_overrides[get_db_session] = lambda: FakeDb()
     app.dependency_overrides[require_verified_user] = lambda: _verified_context()
     client = TestClient(app)
 
-    response = client.get("/api/v1/cards/search", params={"limit": "200", "offset": "0"})
+    response = client.get("/api/v1/cards/search", params={"limit": "500", "offset": "0"})
 
     assert response.status_code == 200
-    assert calls[0]["limit"] == 200
+    assert calls[0]["limit"] == 500
     assert response.json()["pagination"] == {
-        "limit": 200,
+        "limit": 500,
         "offset": 0,
         "has_more": False,
-        "total_count": 332,
+        "total_count": 832,
     }
+
+
+def test_card_search_rejects_page_size_over_500(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_search_cards(*_args: object, **_kwargs: object) -> CardSearchPage:
+        pytest.fail("Search service should not run for a page size over 500.")
+
+    monkeypatch.setattr(card_services, "search_cards", fake_search_cards)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
+    client = TestClient(app)
+
+    response = client.get("/api/v1/cards/search", params={"limit": "501", "offset": "0"})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+def test_card_search_defaults_to_25_cards_per_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict[str, object]] = []
+
+    async def fake_search_cards(*args: object, **kwargs: object) -> CardSearchPage:
+        calls.append({"args": args, **kwargs})
+        return CardSearchPage(results=[], limit=25, offset=0, has_more=False)
+
+    monkeypatch.setattr(card_services, "search_cards", fake_search_cards)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
+    client = TestClient(app)
+
+    response = client.get("/api/v1/cards/search", params={"q": "bolt"})
+
+    assert response.status_code == 200
+    assert calls[0]["limit"] == 25
 
 
 def test_card_search_allows_deep_result_offsets(monkeypatch: pytest.MonkeyPatch) -> None:

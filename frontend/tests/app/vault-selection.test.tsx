@@ -35,7 +35,7 @@ describe("Vault selection and quantities", () => {
     await searchPaneCards(user, searchPanel);
 
     await waitFor(() => {
-      expect(screen.getByText("1-25 out of 305 cards")).toBeTruthy();
+      expect(screen.getByText("1-100 out of 305 cards")).toBeTruthy();
     });
     expect(within(searchPanel).queryByRole("button", { name: "Select all source cards" })).toBeNull();
     expect(normalizedAppStyles).toContain(".psl-vault-card-selection-hotspot:hover");
@@ -55,7 +55,7 @@ describe("Vault selection and quantities", () => {
     expect(sourceSelectAllButton.textContent).not.toContain("Select all");
     expect(sourceSelectNoneButton.textContent).toContain("None");
     expect(sourceSelectNoneButton.textContent).not.toContain("Select none");
-    expect(within(searchPanel).getAllByRole("checkbox", { name: /^Select / })).toHaveLength(25);
+    expect(within(searchPanel).getAllByRole("checkbox", { name: /^Select / })).toHaveLength(100);
 
     await user.click(sourceSelectAllButton);
     expect(
@@ -362,7 +362,7 @@ describe("Vault selection and quantities", () => {
     const searchPanel = await openSourceFromHome(user, "Card Search");
     await searchPaneCards(user, searchPanel);
     await waitFor(() => {
-      expect(screen.getByText("1-25 out of 305 cards")).toBeTruthy();
+      expect(screen.getByText("1-100 out of 305 cards")).toBeTruthy();
     });
 
     const avatarTile = within(searchPanel).getByRole("article", { name: AVATAR_AANG_CARD.name });
@@ -376,7 +376,7 @@ describe("Vault selection and quantities", () => {
     await user.click(screen.getByRole("button", { name: "Next source page" }));
 
     await waitFor(() => {
-      expect(screen.getByText("26-50 out of 305 cards")).toBeTruthy();
+      expect(screen.getByText("101-200 out of 305 cards")).toBeTruthy();
     });
     expect(
       within(screen.getByRole("region", { name: "Card Search" })).queryByRole("button", {

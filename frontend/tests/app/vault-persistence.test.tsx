@@ -1391,7 +1391,7 @@ describe("Vault and season persistence", () => {
     });
 
     // The primary set has 2 fixture cards and the additional set 75; no other set is listed.
-    expect(await within(dialog).findByText("1-25 out of 77 cards")).toBeTruthy();
+    expect(await within(dialog).findByText("1-77 out of 77 cards")).toBeTruthy();
     expect(within(dialog).getByRole("article", { name: "EOE Fixture Card 001" })).toBeTruthy();
     const searchRequest = fetchMock.mock.calls
       .map(([input]) => requestUrl(input))
@@ -1409,6 +1409,8 @@ describe("Vault and season persistence", () => {
         .map((checkbox) => checkbox.parentElement?.textContent)
     ).toEqual(["Magic 2010 (M10)", "Edge of Eternities (EOE)"]);
 
+    await user.selectOptions(within(dialog).getByLabelText("Cards per page"), "25");
+    expect(await within(dialog).findByText("1-25 out of 77 cards")).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Last source page" }));
     expect(await within(dialog).findByText("76-77 out of 77 cards")).toBeTruthy();
     expect(within(dialog).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
@@ -1442,14 +1444,14 @@ describe("Vault and season persistence", () => {
         .filter((url) => url.pathname.endsWith("/cards/search"))
         .map((url) => url.searchParams.get("sets"));
 
-    expect(await within(dialog).findByText("1-25 out of 77 cards")).toBeTruthy();
+    expect(await within(dialog).findByText("1-77 out of 77 cards")).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Set" }));
     await user.click(within(dialog).getByLabelText("Magic 2010 (M10)"));
     await user.click(within(dialog).getByRole("button", { name: "Search" }));
     expect(await within(dialog).findByText("1-2 out of 2 cards")).toBeTruthy();
 
     await user.click(within(dialog).getByRole("button", { name: "Reset" }));
-    expect(await within(dialog).findByText("1-25 out of 77 cards")).toBeTruthy();
+    expect(await within(dialog).findByText("1-77 out of 77 cards")).toBeTruthy();
     // Reset clears the Set filter back to every season set, never the whole card catalogue.
     expect(searchSets()).toEqual(["m10,eoe", "m10", "m10,eoe"]);
   });
@@ -1471,6 +1473,8 @@ describe("Vault and season persistence", () => {
         .filter((url) => url.pathname.endsWith("/cards/search"))
         .map((url) => url.searchParams.get("q"));
 
+    expect(await within(dialog).findByText("1-77 out of 77 cards")).toBeTruthy();
+    await user.selectOptions(within(dialog).getByLabelText("Cards per page"), "25");
     expect(await within(dialog).findByText("1-25 out of 77 cards")).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Next source page" }));
     expect(await within(dialog).findByText("26-50 out of 77 cards")).toBeTruthy();
@@ -1497,6 +1501,8 @@ describe("Vault and season persistence", () => {
       })
     });
 
+    expect(await within(dialog).findByText("1-77 out of 77 cards")).toBeTruthy();
+    await user.selectOptions(within(dialog).getByLabelText("Cards per page"), "25");
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select EOE Fixture Card 001" }));
     await user.click(within(dialog).getByRole("button", { name: "Last source page" }));
     expect(await within(dialog).findByText("76-77 out of 77 cards")).toBeTruthy();
@@ -1798,7 +1804,7 @@ describe("Vault and season persistence", () => {
   });
 
   // The Vault search, Vault, Season Pool, deck view and pool pop-up open the same way (#461).
-  it("opens the picker sorted by card number on the first page size, like every other card window", async () => {
+  it("opens the picker sorted by card number at 100 cards per page, like every other card window", async () => {
     const { dialog, fetchMock } = await openWeeklyAddVault({
       submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
     });
@@ -1807,11 +1813,12 @@ describe("Vault and season persistence", () => {
     expect((within(dialog).getByLabelText("Order source cards") as HTMLSelectElement).value).toBe(
       "collector_number_asc"
     );
-    expect((within(dialog).getByLabelText("Cards per page") as HTMLSelectElement).value).toBe("25");
+    expect((within(dialog).getByLabelText("Cards per page") as HTMLSelectElement).value).toBe("100");
     const searchUrl = fetchMock.mock.calls
       .map(([input]) => requestUrl(input))
       .find((url) => url.pathname.endsWith("/cards/search"));
     expect(searchUrl?.searchParams.get("order")).toBe("collector_number_asc");
+    expect(searchUrl?.searchParams.get("limit")).toBe("100");
   });
 
   it("takes a pick out with Remove and unticks its card", async () => {

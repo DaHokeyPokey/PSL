@@ -1,6 +1,6 @@
 import { useState, type Dispatch, type SetStateAction } from "react";
 
-import { VAULT_DEFAULT_CARD_ORDER, VAULT_PAGE_SIZE_OPTIONS, type VaultCardOrder } from "./vaultDeckBuilderTypes";
+import { VAULT_DEFAULT_CARD_ORDER, VAULT_DEFAULT_PAGE_SIZE, type VaultCardOrder } from "./vaultDeckBuilderTypes";
 
 export type VaultCardFilterName = "set" | "mana" | "rarity" | "totalMana" | null;
 
@@ -62,7 +62,7 @@ export function useVaultCardFilters<TOrder extends VaultCardOrder = VaultCardOrd
   const [openFilter, setOpenFilter] = useState<VaultCardFilterName>(null);
   const [expandedSetGroups, setExpandedSetGroups] = useState<string[]>([]);
   const [setFilterQuery, setSetFilterQuery] = useState("");
-  const [pageSize, setPageSize] = useState<number>(VAULT_PAGE_SIZE_OPTIONS[0]);
+  const [pageSize, setPageSize] = useState<number>(VAULT_DEFAULT_PAGE_SIZE);
   const [page, setPage] = useState(1);
   // Card-number order is in every window's order list, the card search API's included.
   const [order, setOrder] = useState<TOrder>(VAULT_DEFAULT_CARD_ORDER as TOrder);
