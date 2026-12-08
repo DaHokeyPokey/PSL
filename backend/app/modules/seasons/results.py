@@ -733,7 +733,9 @@ def _playoff_locked_error(blockers: tuple[str, ...]) -> ResultValidationError:
     )
 
 
-def _refuse_locked_regular_season(*, season: Season, schedule: SeasonSchedule) -> None:
+async def _refuse_locked_result(
+    db: ResultDbSession, *, season: Season, schedule: SeasonSchedule, match: SeasonMatch
+) -> None:
     # An archived season is frozen, playoffs included (#533).
     if season.status is SeasonStatus.ARCHIVED:
         raise ResultValidationError(
@@ -743,6 +745,15 @@ def _refuse_locked_regular_season(*, season: Season, schedule: SeasonSchedule) -
         )
     # Publishing the bracket finalizes the regular season (snapshot, seeds); reopening unlocks it.
     if schedule.kind is SeasonScheduleKind.PLAYOFF:
+        from app.modules.seasons.playoffs import _load_playoff_match_by_match_id
+
+        # A correction keeps the next match it replaced off the bracket as history (D-158).
+        if await _load_playoff_match_by_match_id(db, match_id=match.id) is None:
+            raise ResultValidationError(
+                ("playoff_match_replaced",),
+                code="playoff_result_locked",
+                message="This playoff match was replaced in the bracket; its result can't change.",
+            )
         return
     if season.regular_season_finalized_at is not None:
         raise ResultValidationError(
@@ -828,7 +839,7 @@ async def _load_player_action(
         actor_global_roles=actor_global_roles,
     )
     _require_match_participant(match, actor_user_id=actor_user_id)
-    _refuse_locked_regular_season(season=season, schedule=schedule)
+    await _refuse_locked_result(db, season=season, schedule=schedule, match=match)
     return _PlayerAction(
         season=season,
         schedule=schedule,
@@ -1544,7 +1555,7 @@ async def _confirm_if_still_due(
         or entry.updated_at != entry_version
     ):
         return False
-    _refuse_locked_regular_season(season=season, schedule=schedule)
+    await _refuse_locked_result(db, season=season, schedule=schedule, match=match)
     await _confirm_entry(
         db,
         season=season,
@@ -1707,7 +1718,7 @@ async def resolve_match_result(
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
         )
-        _refuse_locked_regular_season(season=season, schedule=schedule)
+        await _refuse_locked_result(db, season=season, schedule=schedule, match=match)
         result = await _load_match_result(db, match_id=match.id, for_update=True)
         if result is None:
             result = _create_pending_result(season=season, schedule=schedule, match=match)
@@ -1828,7 +1839,7 @@ async def reset_match_result(
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
         )
-        _refuse_locked_regular_season(season=season, schedule=schedule)
+        await _refuse_locked_result(db, season=season, schedule=schedule, match=match)
         result = await _load_match_result(db, match_id=match.id, for_update=True)
         if result is None:
             result = _create_pending_result(season=season, schedule=schedule, match=match)
@@ -1901,7 +1912,7 @@ async def forfeit_match(
         actor_user_id=actor_user_id,
         actor_global_roles=actor_global_roles,
     )
-    _refuse_locked_regular_season(season=season, schedule=schedule)
+    await _refuse_locked_result(db, season=season, schedule=schedule, match=match)
     if winner_user_id == match.player_one_user_id:
         score = MatchResultScore(
             winner_user_id=winner_user_id,
@@ -1963,7 +1974,7 @@ async def cancel_match(
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
         )
-        _refuse_locked_regular_season(season=season, schedule=schedule)
+        await _refuse_locked_result(db, season=season, schedule=schedule, match=match)
         result = await _load_match_result(db, match_id=match.id, for_update=True)
         if result is None:
             result = _create_pending_result(season=season, schedule=schedule, match=match)

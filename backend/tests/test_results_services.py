@@ -16,6 +16,7 @@ from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.cards.services import CardSearchResult
 from app.modules.decks.models import SeasonDeck
 from app.modules.seasons import playoffs as playoff_services
+from app.modules.seasons import results as result_services
 from app.modules.seasons.models import (
     Notification,
     NotificationType,
@@ -27,6 +28,7 @@ from app.modules.seasons.models import (
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonPlayoffMatch,
     SeasonResultSubmission,
     SeasonResultSubmissionDeckCard,
     SeasonResultSubmissionKind,
@@ -58,6 +60,13 @@ from app.modules.seasons.schemas import MatchResultResponse
 from app.modules.seasons.standings import build_regular_season_standings
 from app.modules.users.models import User, UserStatus
 from tests.support.db_fakes import FakeExecuteResult
+from tests.test_playoff_services import (
+    _correct_with_resolve,
+    _final_rows,
+    _routed_session,
+    _semifinal_rewind_rows,
+    _silence_result_side_effects,
+)
 
 
 class FakeResultsSession:
@@ -283,6 +292,20 @@ def _deck_card_row(
     return submission_id, deck_name, snapshot, card, card_set
 
 
+def _bracket_slot(match: SeasonMatch) -> SeasonPlayoffMatch:
+    """The bracket row every playoff result write finds before it changes anything (#540)."""
+    return SeasonPlayoffMatch(
+        id=uuid.uuid4(),
+        bracket_id=uuid.uuid4(),
+        schedule_id=match.schedule_id,
+        round_number=1,
+        match_number=1,
+        label="Final",
+        bracket_stage="championship",
+        match_id=match.id,
+    )
+
+
 def _two_players(
     *, catch_up_state: str = "never", kind: SeasonScheduleKind = SeasonScheduleKind.REGULAR_SEASON
 ) -> SimpleNamespace:
@@ -310,6 +333,7 @@ def _two_players(
         two_participant=two_participant,
         commissioner_participant=commissioner_participant,
         match=match,
+        slot=None if kind is SeasonScheduleKind.REGULAR_SEASON else _bracket_slot(match),
         silent=catch_up_state == "in_catch_up" and kind is SeasonScheduleKind.REGULAR_SEASON,
     )
 
@@ -397,6 +421,7 @@ def _answering(
             [world.match],
             [world.schedule],
             [world.two_participant],
+            *([[world.slot]] if world.slot is not None else []),
             [result],
             [_entry(world)],
             *lookups,
@@ -645,6 +670,45 @@ def test_an_archived_season_refuses_every_result_write(
         "Results can't change once the season is archived.",
     )
     assert world.match.status is SeasonMatchStatus.SCHEDULED
+    assert (db.added, db.commit_count) == ([], 0)
+
+
+@pytest.mark.parametrize("action", list(_RESULT_WRITES))
+def test_a_playoff_match_replaced_in_the_bracket_refuses_every_result_write(action: str) -> None:
+    # A correction that rebuilds the next playoff match keeps the old one, cancelled, off the
+    # bracket (D-158). With no bracket row pointing at it, its history never changes (#540,
+    # D-146): nothing past the bracket lookup is read, and nothing is written.
+    world = _two_players(kind=SeasonScheduleKind.PLAYOFF)
+    world.match.status = SeasonMatchStatus.CANCELLED
+    write, actor, fields = _RESULT_WRITES[action]
+    db = FakeResultsSession(
+        execute_results=[
+            [world.season],
+            [world.match],
+            [world.schedule],
+            [getattr(world, f"{actor}_participant")],
+            [],
+        ]
+    )
+
+    with pytest.raises(ResultValidationError) as refused:
+        asyncio.run(
+            write(
+                db,
+                season_id=world.season.id,
+                match_id=world.match.id,
+                actor_user_id=getattr(world, actor).id,
+                actor_global_roles=(),
+                **fields(world),
+            )
+        )
+
+    assert (refused.value.status_code, refused.value.code, refused.value.message) == (
+        422,
+        "playoff_result_locked",
+        "This playoff match was replaced in the bracket; its result can't change.",
+    )
+    assert world.match.status is SeasonMatchStatus.CANCELLED
     assert (db.added, db.commit_count) == ([], 0)
 
 
@@ -1141,7 +1205,7 @@ def test_confirming_the_entry_confirms_the_result_and_notifies(
         else [[_round(world.match, kind)], [world.one, world.two], participants, [admin]]
     )
     db = _answering(world, result, *notify_lookups, [])
-    entry = db.execute_results[5][0]
+    entry = db.execute_results[5 if regular else 6][0]
     entry.season_deck_id = deck_id
     entry.season_deck_name = "Week One Tempo"
 
@@ -1527,6 +1591,7 @@ def test_commissioner_resolution_notifies_unless_a_regular_catch_up_match(
             [match],
             [schedule],
             [commissioner_participant],
+            *([] if kind is SeasonScheduleKind.REGULAR_SEASON else [[_bracket_slot(match)]]),
             [disputed_result],
             [entry],
             # The submitted decks: none.
@@ -1845,3 +1910,50 @@ def test_a_reset_or_cancelled_match_tells_each_player_which_match(
         one.id: body.format(opponent="player-two"),
         two.id: body.format(opponent="Player One"),
     }
+
+
+@pytest.mark.parametrize("undo", ["withdraw", "reset"])
+def test_once_the_next_playoff_matchs_entry_is_withdrawn_or_reset_the_match_before_it_can_change(
+    monkeypatch: pytest.MonkeyPatch, undo: str
+) -> None:
+    # Both leave the final's result row (a reset keeps its entry too), and neither blocks
+    # correcting the semifinal for good any more (#540): the final is rebuilt with the new
+    # winner, and the old one stays, cancelled, with its rows (D-158).
+    async def silent(*args: object, **kwargs: object) -> None:
+        del args, kwargs
+
+    _silence_result_side_effects(monkeypatch)
+    monkeypatch.setattr(result_services, "_notify_other_player", silent)
+    rows = _semifinal_rewind_rows()
+    final_rows = _final_rows(rows, SeasonMatchResultStatus.PENDING, entry_attempts=(1,))
+    winner_seat = _participant(season_id=rows["season"].id, user_id=rows["winner"].id)
+    db = _routed_session(rows, *final_rows, winner_seat)
+    undo_action, actor = (
+        (withdraw_match_result, rows["winner"])
+        if undo == "withdraw"
+        else (reset_match_result, rows["commissioner"])
+    )
+
+    asyncio.run(
+        undo_action(
+            db,
+            season_id=rows["season"].id,
+            match_id=rows["final_match"].id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+        )
+    )
+    asyncio.run(_correct_with_resolve(db, rows))
+
+    new_final = next(item for item in db.added if isinstance(item, SeasonMatch))
+    assert rows["semifinal_slot"].winner_user_id == rows["loser"].id
+    assert rows["final_slot"].match_id == new_final.id
+    assert (new_final.player_one_user_id, new_final.player_two_user_id) == (
+        rows["loser"].id,
+        rows["other_finalist"].id,
+    )
+    assert rows["final_match"].status is SeasonMatchStatus.CANCELLED
+    assert rows["final_result"].status is SeasonMatchResultStatus.CANCELLED
+    assert [
+        statement for statement in db.deleted_statements if statement.table is SeasonMatch.__table__
+    ] == []

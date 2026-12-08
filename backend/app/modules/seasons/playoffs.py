@@ -27,6 +27,7 @@ from app.modules.seasons.models import (
     SeasonPlayoffBracketStatus,
     SeasonPlayoffMatch,
     SeasonPlayoffSeed,
+    SeasonResultSubmission,
     SeasonSchedule,
     SeasonScheduleKind,
     SeasonScheduleParticipant,
@@ -1561,6 +1562,22 @@ async def advance_playoff_match_result(
         raise
 
 
+async def _later_match_started(db: PlayoffDbSession, *, result: SeasonMatchResult) -> bool:
+    """Its result stands or its current attempt has an entry waiting (#540, D-158)."""
+    if result.status is SeasonMatchResultStatus.CANCELLED:
+        return False
+    # Confirmed, forfeit, or disputed, which always answers a waiting entry.
+    if result.status is not SeasonMatchResultStatus.PENDING:
+        return True
+    submissions = await db.execute(
+        select(SeasonResultSubmission).where(SeasonResultSubmission.match_id == result.match_id)
+    )
+    return any(
+        submission.attempt_number == result.attempt_number
+        for submission in submissions.scalars().all()
+    )
+
+
 async def rewind_playoff_match_result(
     db: PlayoffDbSession,
     *,
@@ -1578,7 +1595,7 @@ async def rewind_playoff_match_result(
     if bracket.status is SeasonPlayoffBracketStatus.FINALIZED:
         raise PlayoffValidationError(("playoff_bracket_finalized",))
 
-    destinations: list[tuple[SeasonPlayoffMatch, str | None]] = []
+    destinations: list[tuple[SeasonPlayoffMatch, str | None, SeasonMatchResult | None]] = []
     for destination_id, slot in (
         (playoff_match.winner_to_match_id, playoff_match.winner_to_slot),
         (playoff_match.loser_to_match_id, playoff_match.loser_to_slot),
@@ -1588,21 +1605,33 @@ async def rewind_playoff_match_result(
         destination = await _load_playoff_match(db, playoff_match_id=destination_id)
         if destination is None:
             continue
-        if (
-            destination.match_id is not None
-            and await _load_match_result(db, match_id=destination.match_id) is not None
-        ):
+        later_result = (
+            await _load_match_result(db, match_id=destination.match_id)
+            if destination.match_id is not None
+            else None
+        )
+        if later_result is not None and await _later_match_started(db, result=later_result):
             raise PlayoffValidationError(("playoff_later_match_started",))
-        destinations.append((destination, slot))
+        destinations.append((destination, slot, later_result))
 
-    for destination, slot in destinations:
+    for destination, slot, later_result in destinations:
         _clear_destination_slot(destination, slot=slot)
-        unplayed_match_id = destination.match_id
-        if unplayed_match_id is not None:
-            # The bracket row references the match, so it must let go before the match is deleted.
-            destination.match_id = None
-            await db.flush()
-            await db.execute(delete(SeasonMatch).where(SeasonMatch.id == unplayed_match_id))
+        later_match_id = destination.match_id
+        if later_match_id is None:
+            continue
+        # The bracket row references the match, so it must let go before the match is deleted.
+        destination.match_id = None
+        await db.flush()
+        # A submission is always stored with its result row, so no result row means no rows.
+        if later_result is None:
+            await db.execute(delete(SeasonMatch).where(SeasonMatch.id == later_match_id))
+            continue
+        # Its undone entries are history (D-146): it stays off the bracket, cancelled (D-158).
+        later_result.status = SeasonMatchResultStatus.CANCELLED
+        later_match_rows = await db.execute(
+            select(SeasonMatch).where(SeasonMatch.id == later_match_id)
+        )
+        cast(SeasonMatch, later_match_rows.scalars().first()).status = SeasonMatchStatus.CANCELLED
     playoff_match.winner_user_id = None
     playoff_match.loser_user_id = None
 
