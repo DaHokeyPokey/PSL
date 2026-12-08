@@ -84,11 +84,10 @@ test("member opens viewers in their own windows", async ({ context, page }) => {
     await weeklyAddButton.click();
     const weeklyAdd = await windowOpened;
 
-    // Its own window on the same session: the PSL header with Open PSL, no navbar, and no pop-up on the page.
+    // Its own window on the same session: the PSL header with the window's title, no navbar, and no pop-up on the page.
     await expect(weeklyAdd).toHaveURL(new RegExp(`/window${seasonHref}/weekly-add\\?week=\\d+$`));
     await expect(weeklyAdd.getByRole("heading", { level: 1, name: /^Weekly Add · / })).toBeVisible();
     await expect(weeklyAdd).toHaveTitle(/^Weekly Add · .+ · PSL$/);
-    await expect(weeklyAdd.getByRole("link", { name: "Open PSL" })).toHaveAttribute("href", "/home");
     await expect(weeklyAdd.getByRole("navigation", { name: "main navigation" })).toHaveCount(0);
     await expect(page.getByRole("dialog", { name: "Weekly Add" })).toHaveCount(0);
 
