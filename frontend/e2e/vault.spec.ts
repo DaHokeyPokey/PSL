@@ -5,6 +5,8 @@ import { expectComputedDisplay, expectGridLayout, loginAs, users } from "./helpe
 const deckName = "Issue 11 E2E Deck";
 
 test("navigates into Vault and creates, reloads, and removes a persisted profile deck", async ({ page }) => {
+  // Every step below reuses this one login (the auth rate limit), so the journey needs more than the 30 s default.
+  test.setTimeout(60_000);
   await loginAs(page, users.member);
 
   const mainNavigation = page.getByRole("navigation", { name: "main navigation" });
@@ -518,5 +520,111 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     await page.getByRole("button", { name: "Deck Builder workspace" }).click();
     await expect.poll(columnCount).toBe(1);
     await assertRowsReadable();
+  });
+
+  // Same login again; #525: each card list's controls row (Display, range, pages, Order by) fits its half-width pane.
+  await test.step("keeps the card list controls row inside its pane with nothing overlapping", async () => {
+    const imageUri = "data:image/svg+xml," + encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="140" height="196"><rect width="140" height="196" fill="white"/></svg>'
+    );
+    const rowCard = (id: string, name: string) => ({
+      id,
+      name,
+      set: { id: "row-set", code: "tst", name: "Row Test", released_at: null },
+      collector_number: "1",
+      rarity: "common",
+      mana_cost: "{1}",
+      cmc: "1",
+      type_line: "Artifact",
+      oracle_text: null,
+      power: null,
+      toughness: null,
+      colors: [],
+      color_identity: [],
+      keywords: [],
+      layout: "normal",
+      image_uris: { normal: imageUri, small: imageUri },
+      finishes: ["nonfoil"]
+    });
+    // A five-digit total and four-digit page count, as a full card database gives Card Search.
+    await page.route("**/api/v1/cards/search?**", async (route) => {
+      const limit = Number(new URL(route.request().url()).searchParams.get("limit") ?? "25");
+      await route.fulfill({
+        json: {
+          items: Array.from({ length: limit }, (_, index) => rowCard(`row-search-${index + 1}`, `Row Search ${index + 1}`)),
+          pagination: { limit, offset: 0, has_more: true, total_count: 31245 }
+        }
+      });
+    });
+    await page.route("**/api/v1/profile/me/vault", async (route) => {
+      await route.fulfill({
+        json: {
+          vault: {
+            owner: { id: "user-1", username: "member", display_name: "Member" },
+            items: Array.from({ length: 30 }, (_, index) => ({
+              id: `row-entry-${index + 1}`,
+              owner_user_id: "user-1",
+              card: rowCard(`row-vault-${index + 1}`, `Row Vault ${index + 1}`),
+              personal_quantity: 2,
+              season_floor_quantity: 0,
+              total_quantity: 2,
+              updated_at: "2026-12-07T12:00:00Z"
+            }))
+          }
+        }
+      });
+    });
+
+    await page.setViewportSize({ width: 1249, height: 1000 });
+    await page.goto("/vault");
+    const leftPane = page.getByRole("region", { name: "Left pane", exact: true });
+    const rightPane = page.getByRole("region", { name: "Right pane", exact: true });
+    await leftPane.getByRole("button", { name: "Open left Card Search", exact: true }).click();
+    await leftPane.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(leftPane.getByRole("img", { name: "Row Search 1", exact: true })).toBeVisible();
+    await expect(leftPane.locator(".psl-vault-source-range")).toHaveText("1-25 out of 31245 cards");
+    await rightPane.getByRole("button", { name: "Open right Vault", exact: true }).click();
+    await rightPane.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(rightPane.getByRole("img", { name: "Row Vault 1", exact: true })).toBeVisible();
+    await expect(rightPane.locator(".psl-vault-source-total")).toHaveText("30 printings · 60 copies");
+
+    // Only the window width changes: the rows follow their panes without a reload, which keeps this long test short.
+    for (const width of [1249, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 1000 });
+      const rows = page.locator(".psl-vault-source-result-controls:visible");
+      await expect(rows).toHaveCount(2);
+      const layouts = await rows.evaluateAll((elements) =>
+        elements.map((row) => {
+          type Box = { left: number; right: number; top: number; bottom: number };
+          // A squeezed item's content runs past its box, so each box reaches as far as its content does.
+          const childBoxes = (selector: string): Box[] =>
+            Array.from(row.querySelector(selector)?.children ?? [], (child) => {
+              const { left, right, top, bottom } = child.getBoundingClientRect();
+              return { left, right: Math.max(right, left + child.scrollWidth), top, bottom };
+            });
+          const overlaps = (a: Box, b: Box) =>
+            a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+          const range = row.querySelector(".psl-vault-source-range");
+          const orderBox = row.querySelector(".psl-vault-order-select")?.getBoundingClientRect();
+          const panelBox = row.closest(".psl-vault-search-panel")?.getBoundingClientRect();
+          const pageButtons = childBoxes(".psl-vault-source-pagination");
+          return {
+            rowOverflow: row.scrollWidth - row.clientWidth,
+            rangeOverflow: range ? range.scrollWidth - range.clientWidth : Number.NaN,
+            leftOverPageButtons: childBoxes(".psl-vault-source-control-left").some((item) =>
+              pageButtons.some((button) => overlaps(item, button))
+            ),
+            orderPastPanel: orderBox && panelBox ? orderBox.right - panelBox.right : Number.NaN
+          };
+        })
+      );
+      for (const [index, layout] of layouts.entries()) {
+        const label = `${width}px, row ${index + 1}`;
+        expect(layout.rowOverflow, `${label}: the row fits its width`).toBeLessThanOrEqual(0);
+        expect(layout.rangeOverflow, `${label}: the range shows in full`).toBeLessThanOrEqual(0);
+        expect(layout.leftOverPageButtons, `${label}: the left group ends before the page buttons`).toBe(false);
+        expect(layout.orderPastPanel, `${label}: Order by ends inside the panel`).toBeLessThanOrEqual(0);
+      }
+    }
   });
 });
