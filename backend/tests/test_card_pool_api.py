@@ -402,86 +402,30 @@ def test_update_card_pool_entry_route_refuses_a_players_own_pool() -> None:
     assert [type(item) for item in db.added] == [AuditLog]
 
 
-def test_record_weekly_intake_route_uses_current_user_and_returns_safe_entry(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    fake_db = FakeDb()
-    actor = _user()
-    set_record = _set_record()
-    season = _season(set_record.id, actor.id)
-    card = _card_record(set_record.id)
-    entry = _pool_entry(
-        season_id=season.id,
-        user_id=actor.id,
-        card_printing_id=card.id,
-        finish=CardFinish.NONFOIL,
-        quantity=3,
-    )
-    intake_entry = SeasonCardPoolWeeklyIntakeEntry(
-        id=uuid.uuid4(),
-        season_id=season.id,
-        user_id=actor.id,
-        week_number=2,
-        card_printing_id=card.id,
-        finish=CardFinish.NONFOIL,
-        quantity_delta=3,
-        entry_type="player_add",
-        created_by_user_id=actor.id,
-        created_at=datetime(2026, 6, 8, 12, 0, tzinfo=UTC),
-    )
+def test_the_player_weekly_intake_route_is_gone(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Players change their pool only through the Weekly Add (#329): no trading pool cards (#581).
     calls: list[dict[str, object]] = []
 
-    async def fake_record_weekly_intake(*args: object, **kwargs: object) -> WeeklyIntakeResult:
-        calls.append({"args": args, **kwargs})
-        return WeeklyIntakeResult(
-            intake_entry=intake_entry,
-            pool_entry=entry,
-            card=card,
-            set_record=set_record,
-        )
+    async def fake_record_weekly_intake(*args: object, **kwargs: object) -> None:
+        calls.append(kwargs)
+        raise CardPoolForbiddenError()
 
-    monkeypatch.setattr(
-        card_pool_services,
-        "record_weekly_intake",
-        fake_record_weekly_intake,
-    )
-    app.dependency_overrides[get_db_session] = lambda: fake_db
-    app.dependency_overrides[require_verified_user] = lambda: _verified_context(user=actor)
-    client = TestClient(app)
+    monkeypatch.setattr(card_pool_services, "record_weekly_intake", fake_record_weekly_intake)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
 
-    response = client.post(
-        f"/api/v1/seasons/{season.id}/card-pool/weekly-intake",
+    response = TestClient(app).post(
+        f"/api/v1/seasons/{uuid.uuid4()}/card-pool/weekly-intake",
         json={
-            "week_number": 2,
-            "card_printing_id": str(card.id),
+            "week_number": 1,
+            "card_printing_id": str(uuid.uuid4()),
             "finish": "nonfoil",
-            "quantity_delta": 3,
+            "quantity_delta": -1,
         },
-        headers={"X-Request-ID": "weekly-intake-1"},
     )
 
-    assert response.status_code == 200
-    assert calls == [
-        {
-            "args": (fake_db,),
-            "season_id": season.id,
-            "actor_user_id": actor.id,
-            "actor_global_roles": (),
-            "week_number": 2,
-            "card_printing_id": card.id,
-            "finish": CardFinish.NONFOIL,
-            "quantity_delta": 3,
-            "request_id": "weekly-intake-1",
-        }
-    ]
-    assert response.json()["entry"]["season_id"] == str(season.id)
-    assert response.json()["entry"]["owner_user_id"] == str(actor.id)
-    assert response.json()["entry"]["quantity"] == 3
-    assert response.json()["intake"]["week_number"] == 2
-    assert response.json()["intake"]["quantity_delta"] == 3
-    assert response.json()["intake"]["entry_type"] == "player_add"
-    assert "email" not in response.text
-    assert "scryfall_id" not in response.text
+    assert response.status_code in {404, 405}
+    assert calls == []
 
 
 def test_get_weekly_intake_allowance_route_returns_button_state_contract(
@@ -5675,6 +5619,57 @@ def test_after_a_refused_commissioner_edit_the_weekly_add_still_saves_without_th
     assert _stored_quantities(world) == {}
 
 
+@pytest.mark.parametrize("quantity_delta", [-1, 0])
+def test_weekly_intake_only_adds_cards_and_a_refusal_changes_nothing(quantity_delta: int) -> None:
+    # A removal would trade any pool card, even an initial-pool one, for a new pick (#581).
+    world = _storing_finish_world(nonfoil=2)
+    _store(
+        world,
+        _profile_entry(
+            user_id=world.owner.id, card_printing_id=world.card.id, season_floor_quantity=2
+        ),
+    )
+
+    def week_one_allowance() -> tuple[int, int]:
+        allowance = asyncio.run(
+            get_weekly_intake_allowance(
+                world.db,
+                season_id=world.season.id,
+                actor_user_id=world.owner.id,
+                week_number=1,
+                now=_IN_WEEK_ONE,
+            )
+        )
+        return allowance.submitted_cards, allowance.remaining_cards
+
+    allowance_before = week_one_allowance()
+
+    error = _refused_pool_edit(
+        world,
+        lambda world: asyncio.run(
+            record_weekly_intake(
+                world.db,
+                season_id=world.season.id,
+                actor_user_id=world.owner.id,
+                week_number=1,
+                card_printing_id=world.card.id,
+                finish=CardFinish.NONFOIL,
+                quantity_delta=quantity_delta,
+                now=_IN_WEEK_ONE,
+            )
+        ),
+    )
+
+    assert (error.status_code, error.code, error.message) == (
+        422,
+        "weekly_intake_quantity_must_be_positive",
+        "Weekly intake can only add cards.",
+    )
+    assert _stored_quantities(world) == {(world.owner.id, CardFinish.NONFOIL): 2}
+    assert _vault_rows(world) == [(world.card.id, 0, 2)]
+    assert week_one_allowance() == allowance_before
+
+
 # Pool edits that would otherwise go through: the owner holds 2 copies and no open picks.
 _POOL_EDITS = [
     lambda world: _edit_pool(world, 1, now=_IN_WEEK_ONE),
@@ -6032,16 +6027,6 @@ _CARD_REQUEST = {"card_printing_id": str(uuid.uuid4()), "owner_user_id": str(uui
             {**_CARD_REQUEST, "week_number": 1},
             -100_000,
             -100_001,
-        ),
-        (
-            "record_weekly_intake",
-            "POST",
-            "card-pool/weekly-intake",
-            "body",
-            "week_number",
-            {**_CARD_REQUEST, "quantity_delta": 1},
-            1_000,
-            1_001,
         ),
         (
             "upsert_weekly_submission",

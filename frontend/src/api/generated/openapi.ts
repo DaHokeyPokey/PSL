@@ -891,23 +891,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/seasons/{season_id}/card-pool/weekly-intake": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Record Weekly Intake */
-        post: operations["record_weekly_intake_api_v1_seasons__season_id__card_pool_weekly_intake_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/seasons/{season_id}/card-pool/weekly-intake/allowance": {
         parameters: {
             query?: never;
@@ -5376,20 +5359,6 @@ export interface components {
             eligible: boolean;
             /** Submitted Cards */
             submitted_cards: number;
-            /** Week Number */
-            week_number: number;
-        };
-        /** WeeklyIntakeRequest */
-        WeeklyIntakeRequest: {
-            /**
-             * Card Printing Id
-             * Format: uuid
-             */
-            card_printing_id: string;
-            /** @default nonfoil */
-            finish: components["schemas"]["CardFinish"];
-            /** Quantity Delta */
-            quantity_delta: number;
             /** Week Number */
             week_number: number;
         };
@@ -12682,131 +12651,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CommissionerWeeklyAdjustmentRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WeeklyIntakeEnvelope"];
-                };
-            };
-            /** @description PSL error envelope. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiErrorResponse"];
-                };
-            };
-            /** @description PSL error envelope. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiErrorResponse"];
-                };
-            };
-            /** @description PSL error envelope. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiErrorResponse"];
-                };
-            };
-            /** @description PSL error envelope. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiErrorResponse"];
-                };
-            };
-            /** @description PSL error envelope. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiErrorResponse"];
-                };
-            };
-            /** @description PSL error envelope. */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiErrorResponse"];
-                };
-            };
-            /** @description PSL error envelope. */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiErrorResponse"];
-                };
-            };
-            /** @description PSL error envelope. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiErrorResponse"];
-                };
-            };
-            /** @description PSL error envelope. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiErrorResponse"];
-                };
-            };
-            /** @description PSL error envelope. */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiErrorResponse"];
-                };
-            };
-            /** @description PSL error envelope. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiErrorResponse"];
-                };
-            };
-        };
-    };
-    record_weekly_intake_api_v1_seasons__season_id__card_pool_weekly_intake_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                season_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["WeeklyIntakeRequest"];
             };
         };
         responses: {

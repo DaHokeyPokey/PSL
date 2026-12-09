@@ -32,19 +32,14 @@ class CardPoolEntryUpdateRequest(BaseModel):
     quantity: int = Field(ge=0, le=MAX_PROFILE_VAULT_QUANTITY)
 
 
-class WeeklyIntakeRequest(BaseModel):
+class CommissionerWeeklyAdjustmentRequest(BaseModel):
     model_config = ConfigDict(use_enum_values=False)
 
     week_number: int = Field(ge=1, le=MAX_WEEK_NUMBER)
     card_printing_id: uuid.UUID
     finish: CardFinish = CardFinish.NONFOIL
-    # A player's Weekly Add is bounded by the allowance check instead.
-    quantity_delta: int
-
-
-class CommissionerWeeklyAdjustmentRequest(WeeklyIntakeRequest):
-    owner_user_id: uuid.UUID
     quantity_delta: int = Field(ge=-MAX_PROFILE_VAULT_QUANTITY, le=MAX_PROFILE_VAULT_QUANTITY)
+    owner_user_id: uuid.UUID
 
 
 class WeeklySubmissionItemRequest(BaseModel):
@@ -401,7 +396,6 @@ __all__ = [
     "WeeklyIntakeAllowanceEnvelope",
     "WeeklyIntakeAllowanceResponse",
     "WeeklyIntakeEnvelope",
-    "WeeklyIntakeRequest",
     "WeeklyIntakeResponse",
     "WeeklySubmissionEnvelope",
     "WeeklySubmissionItemRequest",

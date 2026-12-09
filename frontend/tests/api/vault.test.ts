@@ -5,7 +5,6 @@ import {
   loadCardPool,
   loadCardPoolBreakdown,
   loadWeeklySubmission,
-  recordWeeklyIntake,
   updateCardPoolEntry,
   upsertWeeklySubmission
 } from "../../src/api/vault";
@@ -71,19 +70,6 @@ function cardPoolEntryEnvelope(quantity = 4): unknown {
   };
   return {
     entry: pool.pool.items[0]
-  };
-}
-
-function weeklyIntakeEnvelope(quantity = 6): unknown {
-  return {
-    intake: {
-      id: "intake-1",
-      week_number: 2,
-      quantity_delta: 3,
-      entry_type: "player_add",
-      created_at: "2026-06-08T12:00:00Z"
-    },
-    entry: (cardPoolEntryEnvelope(quantity) as { entry: unknown }).entry
   };
 }
 
@@ -282,39 +268,6 @@ describe("card pool API", () => {
     );
     expect(entry.finish).toBe("nonfoil");
     expect(entry.quantity).toBe(4);
-  });
-
-  it("records weekly intake through the player weekly-intake endpoint", async () => {
-    const fetchMock = vi.fn(async () => jsonResponse(weeklyIntakeEnvelope()));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    const result = await recordWeeklyIntake({
-      cardPrintingId: "card-1",
-      finish: "nonfoil",
-      quantityDelta: 3,
-      seasonId: "season-1",
-      weekNumber: 2
-    });
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/v1/seasons/season-1/card-pool/weekly-intake",
-      expect.objectContaining({
-        body: JSON.stringify({
-          card_printing_id: "card-1",
-          finish: "nonfoil",
-          quantity_delta: 3,
-          week_number: 2
-        }),
-        credentials: "include",
-        method: "POST"
-      })
-    );
-    expect(result.intake).toMatchObject({
-      entryType: "player_add",
-      quantityDelta: 3,
-      weekNumber: 2
-    });
-    expect(result.entry.quantity).toBe(6);
   });
 
   it("supports owner-targeted season-vault updates for elevated editors", async () => {
