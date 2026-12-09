@@ -1133,6 +1133,8 @@ function useVaultWorkspace({
   // A Collection's count, sets and value follow the saved Vault (#283): after each saved change the library's
   // counts and the open Collection's detail load again. Its cards already follow from savedOwnedCards.
   const collectionsVaultRef = useRef(savedOwnedCards);
+  // Only the latest saved change's deck list is taken: an earlier one answering late has older counts.
+  const collectionsRefreshRef = useRef(0);
   useEffect(() => {
     if (collectionsVaultRef.current === savedOwnedCards) {
       return;
@@ -1141,8 +1143,14 @@ function useVaultWorkspace({
     if (isSeasonWorkspace || !decks.some((deck) => deck.isCollection)) {
       return;
     }
+    collectionsRefreshRef.current += 1;
+    const refresh = collectionsRefreshRef.current;
     void loadProfileDecks()
-      .then((profileDecks) => setDecks((currentDecks) => mergeProfileDeckSummaries(currentDecks, profileDecks)))
+      .then((profileDecks) => {
+        if (collectionsRefreshRef.current === refresh) {
+          setDecks((currentDecks) => mergeProfileDeckSummaries(currentDecks, profileDecks));
+        }
+      })
       // The counts stay as they were until the next load.
       .catch(() => undefined);
     if (activeDeck?.isCollection) {
@@ -1156,7 +1164,8 @@ function useVaultWorkspace({
     setActiveDeckId(deckId);
     setDeckPaneView("workspace");
     setDeckSelectedCardIds([]);
-    void ensureDeckDetailLoaded(deckId);
+    // A Collection has no draft and follows the saved Vault, so it is read again each time it opens (#283).
+    void ensureDeckDetailLoaded(deckId, { reload: decks.some((deck) => deck.deckId === deckId && deck.isCollection) });
   }
 
   // The import returns the whole saved Vault; taking it as saved and draft, like the first load,
@@ -2437,6 +2446,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     releaseSourceCardsIntoDeck,
     releaseSourceCardsIntoVault,
     reloadActiveDeck: () => reloadDeck(activeDeckIdOrFallback),
+    reloadProfileVault: () => setVaultReloadKey((key) => key + 1),
     resetDeckFilters,
     resetModuleFilters,
     searchModuleCards,

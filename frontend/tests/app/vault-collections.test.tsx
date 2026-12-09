@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { confirmStep, findStepDialog } from "../confirmStep";
@@ -11,8 +11,10 @@ import {
   cardSearchResponse,
   dragSelectedTileToTarget,
   jsonResponse,
+  openDeckFromHome,
   openPaneModule,
   openSourceFromHome,
+  profileDeckDetailEnvelope,
   profileDeckEnvelope,
   profileDeckListEnvelope,
   profileVaultCardFixture,
@@ -58,6 +60,14 @@ function collectionSummary(cardCount: number) {
   };
 }
 
+// The Collection after 0, 1 and 2 Vault saves: the first removes Lightning Bolt (3 copies, $6.00), the second
+// Ornithopter ($1.25).
+const COLLECTION_AFTER_SAVES = [
+  { cardCount: 4, owned: 2, value: "7.25" },
+  { cardCount: 1, owned: 1, value: "1.25" },
+  { cardCount: 0, owned: 0, value: "0.00" }
+];
+
 function collectionDetail({ cardCount, owned, value }: { cardCount: number; owned: number; value: string }) {
   return {
     deck: {
@@ -80,21 +90,24 @@ function collectionDetail({ cardCount, owned, value }: { cardCount: number; owne
   };
 }
 
-// The Collection is listed from the start, or only once the test creates it.
+// The Collection is listed from the start, or only once the test creates it. Each Vault save removes the next
+// Magic 2010 card (COLLECTION_AFTER_SAVES).
 function collectionFetch({ exists = true }: { exists?: boolean } = {}) {
-  let vaultItems = VAULT_ITEMS;
+  let vaultSaves = 0;
   let isListed = exists;
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
     const method = init?.method ?? "GET";
-    const boltRemoved = vaultItems.length < VAULT_ITEMS.length;
     if (url.pathname.endsWith("/profile/me/vault") && method === "PUT") {
-      vaultItems = VAULT_ITEMS.filter((item) => item.card !== PROFILE_VAULT_LIGHTNING_BOLT_CARD);
-      return jsonResponse(profileVaultEnvelope({ items: vaultItems, version: "vault-v2" }));
+      vaultSaves += 1;
+      return jsonResponse(
+        profileVaultEnvelope({ items: VAULT_ITEMS.slice(vaultSaves), version: `vault-v${vaultSaves + 1}` })
+      );
     }
     if (url.pathname.endsWith("/profile/me/vault")) {
-      return jsonResponse(profileVaultEnvelope({ items: vaultItems }));
+      return jsonResponse(profileVaultEnvelope({ items: VAULT_ITEMS.slice(vaultSaves) }));
     }
+    const collection = COLLECTION_AFTER_SAVES[vaultSaves]!;
     if (url.pathname.endsWith("/profile/me/decks") && method === "POST") {
       isListed = true;
       return jsonResponse({ deck: collectionSummary(4) }, { status: 201 });
@@ -102,17 +115,16 @@ function collectionFetch({ exists = true }: { exists?: boolean } = {}) {
     if (url.pathname.endsWith("/profile/me/decks")) {
       return jsonResponse(
         profileDeckListEnvelope([
-          ...(isListed ? [collectionSummary(boltRemoved ? 1 : 4)] : []),
+          ...(isListed ? [collectionSummary(collection.cardCount)] : []),
           (profileDeckEnvelope({ deckId: "deck-1", name: "Burn", position: 1 }) as { deck: unknown }).deck
         ])
       );
     }
     if (url.pathname.endsWith("/profile/me/decks/collection-1")) {
-      return jsonResponse(
-        boltRemoved
-          ? collectionDetail({ cardCount: 1, owned: 1, value: "1.25" })
-          : collectionDetail({ cardCount: 4, owned: 2, value: "7.25" })
-      );
+      return jsonResponse(collectionDetail(collection));
+    }
+    if (url.pathname.endsWith("/profile/me/decks/deck-1")) {
+      return jsonResponse(profileDeckDetailEnvelope({ deckId: "deck-1", name: "Burn" }));
     }
     if (url.pathname.endsWith("/cards/sets/search")) {
       return setSearchResponse(url);
@@ -273,4 +285,117 @@ describe("Collections (#283)", () => {
     expect(within(panel).getByText("Value: $1.25")).toBeTruthy();
     expect(within(panel).getByRole("list", { name: "Deck status" }).textContent).toBe("1 card");
   }, 20000);
+
+  it("reads a Collection again when it opens after a Vault save made while another deck was open", async () => {
+    globalThis.fetch = collectionFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await openCollection(user);
+    const vaultPanel = await openSourceFromHome(user, "Vault", "left");
+
+    // Burn is open, with an unsaved card, while the Vault save lands.
+    const burn = await openDeckFromHome(user, "Burn");
+    const serra = await within(vaultPanel).findByRole("article", { name: "Serra Angel" });
+    await user.click(within(serra).getByRole("checkbox", { name: "Select Serra Angel" }));
+    dragSelectedTileToTarget(serra, burn);
+    expect(await within(burn).findByRole("article", { name: "Serra Angel" })).toBeTruthy();
+    await deleteVaultCardAndSave(user, vaultPanel, "Lightning Bolt");
+
+    // Its tile now reads "1 card".
+    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(await screen.findByRole("button", { name: /^Core Set.*1 card/ }));
+    const collection = screen.getByRole("region", { name: "Core Set" });
+    expect(await within(collection).findByText("Magic 2010: 1 out of 249")).toBeTruthy();
+    expect(within(collection).getByText("Value: $1.25")).toBeTruthy();
+
+    // Burn's draft is untouched.
+    const reopenedBurn = await openDeckFromHome(user, "Burn");
+    expect(await within(reopenedBurn).findByRole("article", { name: "Serra Angel" })).toBeTruthy();
+    expect((within(reopenedBurn).getByRole("button", { name: "Save Deck" }) as HTMLButtonElement).disabled).toBe(false);
+  }, 20000);
+
+  it("waits for the Vault before calling a Collection empty, and retries a failed Vault read", async () => {
+    const collectionServer = collectionFetch();
+    let answerFirstVaultRead: ((response: Response) => void) | undefined;
+    let vaultReads = 0;
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "GET" && requestUrl(input).pathname.endsWith("/profile/me/vault")) {
+        vaultReads += 1;
+        if (vaultReads === 1) {
+          return new Promise<Response>((resolve) => {
+            answerFirstVaultRead = resolve;
+          });
+        }
+      }
+      return collectionServer(input, init);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const panel = await openCollection(user);
+
+    expect(within(panel).getByText("Loading Vault.")).toBeTruthy();
+    expect(within(panel).queryByText("No Vault cards from these sets")).toBeNull();
+
+    answerFirstVaultRead?.(jsonResponse({}, { status: 500 }));
+    expect(await within(panel).findByText("The request could not be completed. Please try again.")).toBeTruthy();
+    expect(within(panel).queryByText("No Vault cards from these sets")).toBeNull();
+
+    await user.click(within(panel).getByRole("button", { name: "Try again" }));
+    expect(await within(panel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+  }, 20000);
+
+  it("keeps the latest Vault save's counts when an earlier save's deck list answers last", async () => {
+    const collectionServer = collectionFetch();
+    // Deck list and Collection reads after each Vault save, held until the test answers them.
+    const held: Array<{ save: number; path: string; answer: () => void }> = [];
+    let save = 0;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await collectionServer(input, init);
+      const path = requestUrl(input).pathname;
+      if (save > 0 && (init?.method ?? "GET") === "GET" && /\/profile\/me\/decks(\/collection-1)?$/.test(path)) {
+        const heldSave = save;
+        return new Promise<Response>((resolve) => held.push({ save: heldSave, path, answer: () => resolve(response) }));
+      }
+      return response;
+    }) as unknown as typeof fetch;
+    const answer = (heldSave: number, isDeckList: boolean) =>
+      held.find((read) => read.save === heldSave && read.path.endsWith("/decks") === isDeckList)!.answer();
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const panel = await openCollection(user);
+    const vaultPanel = await openSourceFromHome(user, "Vault", "left");
+
+    save = 1;
+    await deleteVaultCardAndSave(user, vaultPanel, "Lightning Bolt");
+    save = 2;
+    await deleteVaultCardAndSave(user, vaultPanel, "Ornithopter");
+    await waitFor(() => expect(held).toHaveLength(4));
+
+    // The second save's reads answer first; the first save's deck list answers last.
+    answer(2, true);
+    answer(2, false);
+    expect(await within(panel).findByText("Magic 2010: 0 out of 249")).toBeTruthy();
+    answer(1, false);
+    answer(1, true);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+    expect(within(panel).getByRole("list", { name: "Deck status" }).textContent).toBe("0 cards");
+    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    const tile = await screen.findByRole("button", { name: /^Core Set.*cards/ });
+    expect(tile.querySelector(".psl-deck-box-card-count")?.textContent).toBe("0 cards");
+  }, 20000);
 });
+
+// Deletes a Vault card through its tile and saves the Vault.
+async function deleteVaultCardAndSave(user: ReturnType<typeof userEvent.setup>, vaultPanel: HTMLElement, name: string) {
+  const tile = await within(vaultPanel).findByRole("article", { name });
+  await user.click(within(tile).getByRole("checkbox", { name: `Select ${name}` }));
+  await user.hover(within(vaultPanel).getByRole("article", { name }));
+  fireEvent.click(within(vaultPanel).getByRole("button", { name: `Delete ${name}` }));
+  await confirmStep(user, "Delete card");
+  await user.click(screen.getByRole("button", { name: "Save Vault" }));
+  await confirmStep(user, "Save Vault");
+}

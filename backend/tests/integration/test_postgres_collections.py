@@ -394,6 +394,21 @@ async def _deck_count(owner: User) -> int:
         return count or 0
 
 
+async def _deck_row(deck_id: UUID) -> tuple[str, int | None, int, bool] | None:
+    async with db_session.get_sessionmaker()() as db:
+        row = (
+            await db.execute(
+                select(
+                    ProfileDeck.name,
+                    ProfileDeck.minimum_legal_card_count,
+                    ProfileDeck.sort_order,
+                    ProfileDeck.is_collection,
+                ).where(ProfileDeck.id == deck_id)
+            )
+        ).first()
+        return None if row is None else (row[0], row[1], row[2], row[3])
+
+
 def test_a_collection_with_an_unknown_set_is_refused_and_the_database_keeps_the_shapes_apart(
     postgres_engine: AsyncEngine,
     integration_loop: asyncio.AbstractEventLoop,
@@ -493,5 +508,6 @@ def test_the_collection_downgrade_refuses_while_a_collection_exists_and_deletes_
         upgraded = _run_alembic("upgrade", "head")
     assert upgraded.returncode == 0, upgraded.stderr
     assert run(_collection_columns(postgres_engine)) == at_head
-    # The plain deck kept its size through both directions.
+    # The plain deck kept its name, size and place through both directions, and is still a deck.
     assert run(_deck_count(owner)) == 1
+    assert run(_deck_row(deck.id)) == ("Kept Deck", 40, 9, False)
