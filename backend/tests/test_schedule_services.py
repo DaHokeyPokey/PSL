@@ -1207,6 +1207,55 @@ def test_edit_published_match_refuses_a_week_not_on_the_schedule() -> None:
     assert match.round_id == schedule.rounds[0].id
 
 
+# Weeks start Jun 7, 14 and 21; 04:00 UTC is midnight in New York in June.
+@pytest.mark.parametrize(
+    ("from_week", "to_week", "now"),
+    [
+        (3, 2, datetime(2099, 6, 14, 4, 0, tzinfo=UTC)),
+        (2, 1, datetime(2099, 6, 8, 12, 0, tzinfo=UTC)),
+    ],
+    ids=["started_today", "started_earlier"],
+)
+def test_edit_published_match_refuses_a_move_to_a_week_that_has_started(
+    from_week: int, to_week: int, now: datetime
+) -> None:
+    # A move into a started week unlocked its result entry at once (#588).
+    schedule = _published_schedule()
+    match = schedule.week(from_week)[0]
+
+    with pytest.raises(ScheduleValidationError) as refusal:
+        schedule.edit(match, round_number=to_week, now=now)
+
+    assert refusal.value.code == "target_week_started"
+    assert refusal.value.blockers == ("target_week_started",)
+    assert refusal.value.message == "You can only move a match to a week that hasn't started."
+    assert match.round_id == schedule.rounds[from_week - 1].id
+    assert schedule.db.commit_count == 0
+    assert schedule.db.rollback_count == 1
+
+
+@pytest.mark.parametrize(
+    ("from_week", "to_week", "now"),
+    [
+        # 03:59 UTC on Jun 14 is still 11:59 PM on Jun 13 in New York.
+        (3, 2, datetime(2099, 6, 14, 3, 59, tzinfo=UTC)),
+        (2, 3, datetime(2099, 6, 8, 12, 0, tzinfo=UTC)),
+    ],
+    ids=["starts_tomorrow", "later_week"],
+)
+def test_edit_published_match_moves_a_match_to_a_week_that_has_not_started(
+    from_week: int, to_week: int, now: datetime
+) -> None:
+    schedule = _published_schedule()
+    match = schedule.week(from_week)[0]
+
+    result = schedule.edit(match, round_number=to_week, now=now)
+
+    assert result.round.round_number == to_week
+    assert match.round_id == schedule.rounds[to_week - 1].id
+    assert schedule.db.commit_count == 1
+
+
 @pytest.mark.parametrize("reason", ["removed_from_season", "not_on_schedule"])
 def test_edit_published_match_refuses_a_player_not_active_on_the_schedule(reason: str) -> None:
     schedule = _published_schedule()

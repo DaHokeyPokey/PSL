@@ -471,3 +471,40 @@ def test_edit_published_match_route_caps_the_round_number(
     assert over.json()["error"]["details"][0]["loc"] == ["body", "round_number"]
     assert at_limit.status_code == 404
     assert rounds == [1_000]
+
+
+def test_edit_published_match_route_refuses_a_week_that_has_started(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_edit_published_match(*args: object, **kwargs: object) -> None:
+        del args, kwargs
+        raise schedule_services.ScheduleValidationError(
+            ("target_week_started",),
+            code="target_week_started",
+            message="You can only move a match to a week that hasn't started.",
+        )
+
+    monkeypatch.setattr(schedule_services, "edit_published_match", fake_edit_published_match)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("schedule.write",)
+    )
+    client = TestClient(app)
+
+    response = client.put(
+        f"/api/v1/seasons/{uuid.uuid4()}/schedule/matches/{uuid.uuid4()}",
+        json={
+            "round_number": 2,
+            "player_one_user_id": str(uuid.uuid4()),
+            "player_two_user_id": str(uuid.uuid4()),
+        },
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "error": {
+            "code": "target_week_started",
+            "message": "You can only move a match to a week that hasn't started.",
+            "request_id": ANY,
+        }
+    }
