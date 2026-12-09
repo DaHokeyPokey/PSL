@@ -10906,14 +10906,13 @@ textarea.textarea:focus-visible,
   isolation: isolate;
 }
 
+/* The cover, or the empty box, fills the whole picture under its gold border (#578). */
 .psl-deck-box-card-interior {
   position: absolute;
-  inset: 0.7rem 0.55rem 0.55rem;
+  inset: 0;
   display: grid;
   place-items: center;
   overflow: hidden;
-  border-radius: 0.4rem;
-  background: rgba(0, 0, 0, 0.3);
 }
 
 .psl-deck-box-card-art,
@@ -10946,36 +10945,6 @@ textarea.textarea:focus-visible,
   border: 1px dashed rgba(255, 248, 230, 0.38);
   border-radius: 0.3rem;
   content: "";
-}
-
-/* Up to three key cards peek out of the box's top, fanned like Rhystic Tracker's deck boxes (#467). */
-.psl-deck-box-card-peeks {
-  position: absolute;
-  inset: 0.2rem 10% auto;
-  z-index: 2;
-  display: flex;
-  justify-content: center;
-  height: 28%;
-  pointer-events: none;
-}
-
-.psl-deck-box-card-peek {
-  width: 38%;
-  height: 100%;
-  margin-inline: -4%;
-  border-radius: 0.35rem 0.35rem 0 0;
-  box-shadow: 0 0.2rem 0.5rem rgba(0, 0, 0, 0.45);
-  object-fit: cover;
-  object-position: top;
-  transform-origin: bottom center;
-}
-
-.psl-deck-box-card-peek-1 {
-  transform: rotate(-7deg);
-}
-
-.psl-deck-box-card-peek-3 {
-  transform: rotate(7deg);
 }
 
 /* The gallery a deck's cover is chosen from (#467). */
@@ -11032,33 +11001,6 @@ textarea.textarea:focus-visible,
   display: grid;
   justify-items: start;
   gap: 0.5rem;
-}
-
-.psl-deck-box-card-lid {
-  position: absolute;
-  inset: 0 0 auto;
-  z-index: 1;
-  display: block;
-  height: 46%;
-  border: 1px solid rgba(214, 168, 73, 0.7);
-  border-radius: 0.65rem 0.65rem 0.4rem 0.4rem;
-  background: linear-gradient(145deg, rgba(67, 45, 29, 0.98), rgba(21, 16, 14, 0.98));
-  box-shadow: inset 0 1px 0 rgba(255, 248, 230, 0.12), 0 0.35rem 0.8rem rgba(0, 0, 0, 0.34);
-  transform-origin: top center;
-  transition: transform 280ms ease;
-}
-
-.psl-deck-box-card-lid::after {
-  position: absolute;
-  inset: 0.45rem;
-  border: 1px solid rgba(255, 223, 150, 0.2);
-  border-radius: 0.35rem;
-  content: "";
-}
-
-.psl-deck-box-card:hover .psl-deck-box-card-lid,
-.psl-deck-box-card:focus-visible .psl-deck-box-card-lid {
-  transform: perspective(45rem) rotateX(-36deg) translateY(-0.35rem);
 }
 
 .psl-deck-box-card-content {
@@ -11118,18 +11060,12 @@ textarea.textarea:focus-visible,
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .psl-deck-box-card,
-  .psl-deck-box-card-lid {
+  .psl-deck-box-card {
     transition: none;
   }
 
   .psl-deck-box-card:hover,
   .psl-deck-box-card:focus-visible {
-    transform: none;
-  }
-
-  .psl-deck-box-card:hover .psl-deck-box-card-lid,
-  .psl-deck-box-card:focus-visible .psl-deck-box-card-lid {
     transform: none;
   }
 }
