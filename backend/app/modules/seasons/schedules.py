@@ -1541,6 +1541,17 @@ async def edit_published_match(
                 code="round_not_found",
                 message="That week isn't on the schedule.",
             )
+        # A started week unlocks result entry at once; catch-up builds past weeks on purpose.
+        if (
+            target_round.round_start_date is not None
+            and target_round.round_start_date <= _business_today(now)
+            and not season.in_catch_up
+        ):
+            raise ScheduleValidationError(
+                ("target_week_started",),
+                code="target_week_started",
+                message="You can only move a match to a week that hasn't started.",
+            )
         player_one = await _load_active_participant_by_user(
             db,
             season_id=season.id,

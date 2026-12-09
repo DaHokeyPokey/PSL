@@ -1113,6 +1113,62 @@ describe("Commissioner portal routes", () => {
   });
 
   it.each([
+    // 03:59 UTC on 2026-06-06 is still June 5 in New York, so Week 1 hasn't started yet.
+    { now: "2026-06-06T03:59:00Z", weeks: ["Week 1", "Week 2", "Week 3"] },
+    // New York midnight: Week 1 starts today, so it is left out.
+    { now: "2026-06-06T04:00:00Z", weeks: ["Week 2", "Week 3"] }
+  ])("offers only weeks that haven't started and shows the refusal when a week starts first ($now, #588)", async ({ now, weeks }) => {
+    // Only Date is faked, so Testing Library's polling keeps running.
+    vi.useFakeTimers({ now: new Date(now), toFake: ["Date"] });
+    const message = "You can only move a match to a week that hasn't started.";
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "schedule.write"]))
+      .mockResolvedValueOnce(
+        commissionerDashboardResponse({
+          focus: "current",
+          season: seasonDetail({
+            active_participant_count: 2,
+            lifecycle_phase: "regular_season",
+            name: "Current Season",
+            status: "active"
+          }),
+          current_week_label: "Week 1",
+          members: []
+        })
+      )
+      // Week 1 starts on 2026-06-06; weeks 2 and 3 are far ahead.
+      .mockResolvedValueOnce(scheduleEnvelope({}, "2099-07-11", "2099-07-18"))
+      .mockResolvedValueOnce(standingsResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
+      )
+      .mockResolvedValueOnce(jsonResponse({ error: { code: "target_week_started", message } }, { status: 422 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const schedule = await screen.findByLabelText("Current season schedule");
+    await within(schedule).findByText("Week 1 of 3");
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    fireEvent.click(within(schedule).getByRole("button", { name: "Edit match Commissioner vs Ember Mage" }));
+    const weekOptions = within(within(schedule).getByLabelText("Match week")).getAllByRole("option");
+    expect(weekOptions.map((option) => option.textContent)).toEqual(weeks);
+
+    fireEvent.change(within(schedule).getByLabelText("Match week"), { target: { value: "3" } });
+    fireEvent.click(within(schedule).getByRole("button", { name: "Save match" }));
+    await fireConfirmStep("Save match");
+
+    expect(await within(await findStepDialog("Save match")).findByText(message)).toBeTruthy();
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      6,
+      "/api/v1/seasons/season-1/schedule/matches/match-1",
+      expect.objectContaining({ method: "PUT" })
+    );
+    expect(screen.queryByText("Match updated.")).toBeNull();
+  });
+
+  it.each([
     { canEdit: true, now: "2099-07-11T03:59:00Z", offsetSeconds: 0 },
     { canEdit: false, now: "2099-07-11T04:00:00Z", offsetSeconds: 0 },
     // The sandbox clock runs an hour ahead, so New York midnight has already passed.
