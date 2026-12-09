@@ -32,7 +32,10 @@ from app.modules.seasons.models import (
 )
 from app.modules.users.models import User, UserStatus
 from app.modules.vault import services as card_pool_services
-from tests.support.season_api_fixtures import LARGEST_PACK_TOTAL_SQL
+from tests.support.season_api_fixtures import (
+    LARGEST_PACK_TOTAL_SQL,
+    PUBLISHED_SCHEDULE_LAST_ROUND_SQL,
+)
 from tests.support.season_api_fixtures import FakeSeasonSession as LenientSeasonSession
 
 
@@ -72,6 +75,8 @@ class FakeSeasonSession:
     async def execute(self, statement: object) -> FakeExecuteResult:
         if str(statement).startswith(LARGEST_PACK_TOTAL_SQL):
             return FakeExecuteResult([0])
+        if str(statement).startswith(PUBLISHED_SCHEDULE_LAST_ROUND_SQL):
+            return FakeExecuteResult([])
         return FakeExecuteResult(self.execute_results.pop(0))
 
     async def flush(self) -> None:

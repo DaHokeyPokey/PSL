@@ -4822,6 +4822,34 @@ describe("Commissioner Manage Season", () => {
     });
   });
 
+  it("shows the server's reason when the regular season would end before the schedule's last round (#587)", async () => {
+    const setup = { lifecycle_phase: "scheduled", status: "scheduled" };
+    const beforeLastRound = "The schedule's last round starts after the regular season ends.";
+    const fetchMock = manageFetchMock({
+      season: setup,
+      extra: (method, path) =>
+        method === "PUT" && path === "/api/v1/seasons/season-1/settings"
+          ? jsonResponse({ error: { code: "schedule_exceeds_regular_season", message: beforeLastRound } }, { status: 422 })
+          : undefined
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    // The form sets no date limit of its own; the server says why (AID-506).
+    fireEvent.change(await screen.findByLabelText("Season end date"), { target: { value: "2026-07-11" } });
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await confirmStep(user, "Save settings");
+
+    const refused = await findStepDialog("Save settings");
+    await waitFor(() => {
+      expect(within(refused).getByRole("alert").textContent).toBe(beforeLastRound);
+    });
+    expect(requestBodies(fetchMock, "PUT", "/settings").at(-1)).toMatchObject({ season_end_date: "2026-07-11" });
+    expect(screen.queryByText("Season settings saved.")).toBeNull();
+  });
+
   it("lets commissioners correct another participant's pool, but not their own", async () => {
     const entryResponses = [
       jsonResponse({ error: { code: "pool_locked", message: "The season pool is locked." } }, { status: 409 }),
