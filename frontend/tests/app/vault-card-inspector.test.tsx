@@ -297,6 +297,7 @@ describe("Vault card inspector", () => {
 function ownedCopy(overrides: Partial<OwnedVaultCard> = {}): OwnedVaultCard {
   return {
     ...STANDARD_CARD,
+    finish: "nonfoil",
     finishes: [],
     ownershipId: `owned-${overrides.cardId ?? STANDARD_CARD.cardId}-${overrides.finishes?.[0] ?? "any"}`,
     personalQuantity: overrides.quantity ?? 1,

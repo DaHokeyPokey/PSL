@@ -1,7 +1,7 @@
 import type { CardSearchOrder, SearchPagination } from "../../api/cards";
 import type { DeckCardSummary, SeasonDeckMatch, SeasonDeckStats } from "../../api/decks";
 import type { ProfileVaultSeasonHold } from "../../api/profile";
-import type { CardPoolEntry } from "../../api/vault";
+import type { CardFinish, CardPoolEntry } from "../../api/vault";
 import type { VaultCardFilterName, VaultCardFilterSnapshot } from "./useVaultCardFilters";
 
 export type VaultModule = "Search" | "Vault" | "Deck";
@@ -62,9 +62,13 @@ export interface VaultCardSummary {
 }
 
 export interface OwnedVaultCard extends VaultCardSummary {
+  // The row's finish: one card per printing and finish in the Vault and the Season Pool (#334, #577).
+  finish: CardFinish;
   // A Season Pool's included basic land copy: tagged Included and left out of pool counts (#333).
   isIncluded?: boolean;
   ownershipId: string;
+  // The finishes a Vault card's printing comes in, for Change finish in its pop-up (#577).
+  printingFinishes?: CardFinish[];
   // The Season Pool row this card shows, for Change finish in its pop-up (#334).
   poolEntry?: CardPoolEntry;
   personalQuantity: number;

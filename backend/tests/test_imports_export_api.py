@@ -479,3 +479,40 @@ def test_the_season_pool_export_holds_every_row_the_pool_shows_across_pages(
         "row_count": 5,
         "season_id": str(world.season.id),
     }
+
+
+@pytest.mark.parametrize("export_format", FORMATS)
+def test_the_vault_export_writes_each_rows_finish(
+    world: SimpleNamespace, export_format: str
+) -> None:
+    # One Vault row per printing and finish (#577): the foil copy reads back as foil.
+    world.bolt.finishes = ["nonfoil", "foil"]
+    _store_rows(
+        world,
+        world.bolt,
+        ProfileVaultEntry(
+            id=uuid.uuid4(),
+            user_id=world.me.id,
+            card_printing_id=world.bolt.id,
+            finish=CardFinish.FOIL,
+            personal_quantity=4,
+            season_floor_quantity=0,
+        ),
+    )
+    exported = _export(world, "vault", export_format)
+    filename = exported.headers["content-disposition"].split('filename="')[1].rstrip('"')
+
+    preview = _send(
+        "POST",
+        "/api/v1/imports/preview/file",
+        params={"destination": "profile_vault", "filename": filename},
+        content=exported.content,
+        headers={"content-type": "application/octet-stream"},
+    )
+
+    assert preview.status_code == 200, preview.text
+    rows = preview.json()["preview"]["rows"]
+    assert sorted((row["quantity"], row["finish_hint"] == "foil") for row in rows) == [
+        (3, False),
+        (4, True),
+    ]

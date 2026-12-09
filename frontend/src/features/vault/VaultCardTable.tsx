@@ -9,6 +9,7 @@ import {
   ManaCost,
   RarityTag,
   SetSymbol,
+  formatDisplayLabel,
   isUnownedVaultCard,
   vaultCardFaceImageUri,
   vaultCardSelectionLimit
@@ -24,6 +25,7 @@ type VaultCardColumnId =
   | "set"
   | "released"
   | "rarity"
+  | "finish"
   | "quantity"
   | "selected";
 
@@ -45,6 +47,8 @@ const VAULT_CARD_COLUMNS: readonly VaultCardColumn[] = [
   { id: "set", label: "Set", sortKey: "set" },
   { id: "released", label: "Release date", sortKey: "released" },
   { id: "rarity", label: "Rarity", sortKey: "rarity" },
+  // One row per printing and finish (#577); an unowned printing has no row, so no finish.
+  { id: "finish", label: "Finish" },
   { id: "quantity", label: "Quantity", sortKey: "quantity" },
   { id: "selected", label: "Selected" }
 ];
@@ -188,6 +192,8 @@ export function VaultCardTable({
         );
       case "rarity":
         return <RarityTag rarity={card.rarity} />;
+      case "finish":
+        return isUnownedVaultCard(card) ? "—" : formatDisplayLabel(card.finish);
       case "quantity":
         return card.quantity;
       case "selected": {

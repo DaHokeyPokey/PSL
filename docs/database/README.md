@@ -309,6 +309,17 @@ The downgrade drops the seven columns and the check, and nothing else. The price
 
 Rolling back only the image is safe: an older image doesn't read the new columns, and its inserts get `price_currency` from the server default.
 
+### Migration 0045 Vault finishes
+
+Migration `20261208_0045` stores a finish for every profile Vault card (#577, D-170, D-172). `profile_vault_entries` gets `finish` (the `card_finish` enum: `nonfoil`, `foil`, `etched`; not null, server default `nonfoil`), and the unique key `profile_vault_entries_user_card_finish_uq` on (user, printing, finish) replaces the key on (user, printing). It locks `seasons`, `season_card_pool_entries` and `profile_vault_entries` until it commits, so no season end, pool write or Vault save lands mid-split. Existing rows get their finish, and every player's total per printing stays the same (D-146):
+
+- The player's own copies (`personal_quantity`) take the printing's only finish when it comes in exactly one; every other printing, including one with no finish list, gives `nonfoil` (D-173). Copies moved in from seasons that already ended count as the player's own; their old pool finish isn't rebuilt from history.
+- Season-held copies (`season_floor_quantity`) are split by finish as the running seasons' Season Pool rows hold them (D-174), adding a row per other finish. A row those pools hold only in its own finish is already right and stays untouched. A stored floor those rows don't add up to stays on the own-copies row, so no copy is lost; the next pool sync of that card sets it per finish.
+
+The downgrade loses no finish (D-146). Like any downgrade it needs a verified backup and explicit operator approval ([Migration failure recovery](#migration-failure-recovery)). It locks `profile_vault_entries` until it commits. While every row is `nonfoil`, each printing has one row, so it restores the key per printing and drops the column. Once any row is foil or etched (so a printing may have two finish rows), it refuses and changes nothing; restore a database backup taken before `20261208_0045` instead.
+
+Rolling back only the image is not safe after `20261208_0045`: an older image reads one Vault row per printing, so with a printing in two finishes it counts and syncs only one of them. Roll the image back only to a version that contains #577, or restore a database backup taken before `20261208_0045`. Until the upgrade runs, the new image on the old schema fails wherever it reads or writes the Vault, because it expects `finish`; run the upgrade right after the image update.
+
 ### Distributed Scryfall sync lock
 
 Scryfall bulk sync uses PostgreSQL session-level advisory lock key `16001016`. Key is fixed in application code and is not derived from request data or runtime hashing. Lock scope is one PostgreSQL database, so every web worker and scheduled job must use the same database to coordinate.

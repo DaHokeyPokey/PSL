@@ -804,7 +804,8 @@ async def _build_vault_summary(
                 ),
                 0,
             ),
-            func.count(ProfileVaultEntry.id),
+            # Different cards are printings; a printing owned in two finishes counts once (#577).
+            func.count(func.distinct(ProfileVaultEntry.card_printing_id)),
         ).where(
             ProfileVaultEntry.user_id == user_id,
             (ProfileVaultEntry.personal_quantity + ProfileVaultEntry.season_floor_quantity) > 0,

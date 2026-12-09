@@ -166,16 +166,16 @@ describe("import row reconciliation", () => {
     expect(importReadiness(preview([sideboard], "profile_deck"), [included("exact-1")]).ready).toBe(false);
   });
 
-  it("commits only included rows, each on the printing the user settled on, with its line, quantity and section", () => {
+  it("commits only included rows, each on the printing the user settled on, with its line, quantity, section and finish hint", () => {
     const rows = [
-      { ...EXACT, lineNumber: 1, quantity: 4, section: "mainboard" as const },
+      { ...EXACT, finishHint: "foil", lineNumber: 1, quantity: 4, section: "mainboard" as const },
       { ...AMBIGUOUS, lineNumber: 2, quantity: 2, section: "commander" as const },
       { ...UNRESOLVED, lineNumber: 3 }
     ];
 
     expect(importCommitRows(preview(rows), [included("exact-1"), included("ambiguous-2"), excluded(null)])).toEqual([
-      { cardPrintingId: "exact-1", lineNumber: 1, quantity: 4, section: "mainboard" },
-      { cardPrintingId: "ambiguous-2", lineNumber: 2, quantity: 2, section: "commander" }
+      { cardPrintingId: "exact-1", finishHint: "foil", lineNumber: 1, quantity: 4, section: "mainboard" },
+      { cardPrintingId: "ambiguous-2", finishHint: null, lineNumber: 2, quantity: 2, section: "commander" }
     ]);
   });
 

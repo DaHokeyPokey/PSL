@@ -1,5 +1,9 @@
+import type { CardFinish } from "../../api/vault";
+
+// One Vault row: a printing in one finish (#577).
 type VaultQuantityCard = {
   cardId: string;
+  finish: CardFinish;
   personalQuantity: number;
 };
 
@@ -76,8 +80,18 @@ export function profileVaultSaveItems(ownedCards: VaultSaveCard[]) {
     )
     .map((ownedCard) => ({
       cardPrintingId: ownedCard.cardId,
+      finish: ownedCard.finish,
       personalQuantity: ownedCard.personalQuantity
     }));
+}
+
+// The finish a card added without one gets: nonfoil, then foil, then etched; nonfoil for an empty list (#577).
+export function preferredFinish(finishes: readonly string[]): CardFinish {
+  return (["nonfoil", "foil", "etched"] as const).find((finish) => finishes.includes(finish)) ?? "nonfoil";
+}
+
+function vaultRowKey(ownedCard: VaultQuantityCard): string {
+  return `${ownedCard.cardId}:${ownedCard.finish}`;
 }
 
 export function profileVaultDraftIsDirty(
@@ -89,11 +103,11 @@ export function profileVaultDraftIsDirty(
   }
 
   const savedCardMap = new Map(
-    savedOwnedCards.map((ownedCard) => [ownedCard.cardId, ownedCard.personalQuantity])
+    savedOwnedCards.map((ownedCard) => [vaultRowKey(ownedCard), ownedCard.personalQuantity])
   );
 
   return draftOwnedCards.some(
-    (ownedCard) => savedCardMap.get(ownedCard.cardId) !== ownedCard.personalQuantity
+    (ownedCard) => savedCardMap.get(vaultRowKey(ownedCard)) !== ownedCard.personalQuantity
   );
 }
 
@@ -110,24 +124,40 @@ export function profileVaultDraftChanges(
   savedOwnedCards: VaultQuantityCard[],
   draftOwnedCards: VaultQuantityCard[]
 ): string {
-  const savedQuantities = new Map(savedOwnedCards.map((ownedCard) => [ownedCard.cardId, ownedCard.personalQuantity]));
-  let added = 0;
-  let removed = 0;
-  for (const ownedCard of draftOwnedCards) {
-    const change = ownedCard.personalQuantity - (savedQuantities.get(ownedCard.cardId) ?? 0);
-    savedQuantities.delete(ownedCard.cardId);
-    if (change > 0) {
-      added += change;
-    } else {
-      removed -= change;
+  // Each Vault row's change, by printing and finish (#577).
+  const rowChanges = new Map<string, { cardId: string; change: number }>();
+  for (const [ownedCards, sign] of [
+    [savedOwnedCards, -1],
+    [draftOwnedCards, 1]
+  ] as const) {
+    for (const ownedCard of ownedCards) {
+      const key = vaultRowKey(ownedCard);
+      const row = rowChanges.get(key) ?? { cardId: ownedCard.cardId, change: 0 };
+      row.change += sign * ownedCard.personalQuantity;
+      rowChanges.set(key, row);
     }
   }
-  for (const quantity of savedQuantities.values()) {
-    removed += quantity;
+  // Within a printing, a copy that left one finish for another changed finish.
+  const printings = new Map<string, { added: number; removed: number }>();
+  for (const { cardId, change } of rowChanges.values()) {
+    const printing = printings.get(cardId) ?? { added: 0, removed: 0 };
+    printing.added += Math.max(change, 0);
+    printing.removed += Math.max(-change, 0);
+    printings.set(cardId, printing);
+  }
+  let added = 0;
+  let removed = 0;
+  let changedFinish = 0;
+  for (const printing of printings.values()) {
+    const moved = Math.min(printing.added, printing.removed);
+    changedFinish += moved;
+    added += printing.added - moved;
+    removed += printing.removed - moved;
   }
   return countedCardChanges([
     [added, "added"],
-    [removed, "removed"]
+    [removed, "removed"],
+    [changedFinish, "changed finish"]
   ]);
 }
 

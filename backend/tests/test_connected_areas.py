@@ -521,11 +521,14 @@ def test_the_builder_check_and_the_saved_profile_deck_give_the_same_ownership() 
     cards = _ownership_fixture_cards(world)
     me = world.me
 
-    def vault_row(card: CardPrinting, personal: int, floor: int = 0) -> ProfileVaultEntry:
+    def vault_row(
+        card: CardPrinting, personal: int, floor: int = 0, finish: CardFinish = CardFinish.NONFOIL
+    ) -> ProfileVaultEntry:
         return ProfileVaultEntry(
             id=uuid.uuid4(),
             user_id=me.id,
             card_printing_id=card.id,
+            finish=finish,
             personal_quantity=personal,
             season_floor_quantity=floor,
         )
@@ -539,11 +542,13 @@ def test_the_builder_check_and_the_saved_profile_deck_give_the_same_ownership() 
         created_at=datetime(2026, 6, 5, 12, tzinfo=UTC),
         updated_at=datetime(2026, 6, 5, 12, tzinfo=UTC),
     )
-    # Bolt: 1 personal + 1 held by a season, of 3 played. Giant Growth: a row with no copies.
+    # Bolt: 1 personal nonfoil + 1 foil held by a season, of 3 played: decks count a printing
+    # over every finish (#577). Giant Growth: a row with no copies.
     _store_rows(
         world,
         deck,
-        vault_row(world.bolt, 1, 1),
+        vault_row(world.bolt, 1),
+        vault_row(world.bolt, 0, 1, CardFinish.FOIL),
         vault_row(cards["Snow-Covered Plains"], 1),
         vault_row(cards["Giant Growth"], 0),
         vault_row(cards["Shock"], 2),

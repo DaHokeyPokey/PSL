@@ -66,8 +66,8 @@ import {
   seasonDeckDraftFromDetail,
   type DeckDraftCard
 } from "../decks/deckDrafts";
-import { cloneDeckCards } from "./vaultDeckBuilderState";
-import type { CardPoolEntry } from "../../api/vault";
+import { cloneDeckCards, preferredFinish } from "./vaultDeckBuilderState";
+import type { CardFinish, CardPoolEntry } from "../../api/vault";
 import type { ProfileVaultEntry } from "../../api/profile";
 
 
@@ -128,6 +128,7 @@ export function VaultConfirmationDialog({
 
 export function VaultSearchCardTile({
   card,
+  finishLabel,
   imageButtonLabel = `View details for ${card.name}`,
   isSelected,
   isDraggable = false,
@@ -147,6 +148,8 @@ export function VaultSearchCardTile({
   stackCount
 }: {
   card: VaultCardSummary;
+  // An owned card's finish, under the card (#577), as the Season page pool pop-up shows it.
+  finishLabel?: string;
   // Names what onSelect does; callers whose click is not "view details" pass their own.
   imageButtonLabel?: string;
   isSelected: boolean;
@@ -266,6 +269,7 @@ export function VaultSearchCardTile({
           </button>
         ) : null}
       </div>
+      {finishLabel ? <span className="psl-vault-card-finish">{finishLabel}</span> : null}
     </article>
   );
 }
@@ -1844,10 +1848,21 @@ export function seasonVaultDeckFromDetail(currentDeck: VaultDeck, detail: Season
   };
 }
 
+// The finishes a card's list names, as stored values; the list may hold display labels.
+export function cardFinishes(finishes: readonly string[]): CardFinish[] {
+  return finishes
+    .map((finish) => finish.toLowerCase())
+    .filter((finish): finish is CardFinish => finish === "nonfoil" || finish === "foil" || finish === "etched");
+}
+
+// A card added to the Vault joins its printing's row in the preferred finish (#577).
 export function addCardsToOwnedVault(ownedCards: OwnedVaultCard[], cardsToAdd: VaultCardSummary[]): OwnedVaultCard[] {
   const nextOwnedCards = [...ownedCards];
   for (const card of cardsToAdd) {
-    const existingIndex = nextOwnedCards.findIndex((ownedCard) => ownedCard.cardId === card.cardId);
+    const finish = preferredFinish(cardFinishes(card.finishes));
+    const existingIndex = nextOwnedCards.findIndex(
+      (ownedCard) => ownedCard.cardId === card.cardId && ownedCard.finish === finish
+    );
     if (existingIndex >= 0) {
       const existingOwnedCard = nextOwnedCards[existingIndex];
       nextOwnedCards[existingIndex] = {
@@ -1858,21 +1873,60 @@ export function addCardsToOwnedVault(ownedCards: OwnedVaultCard[], cardsToAdd: V
       continue;
     }
 
-    nextOwnedCards.push(createOwnedVaultCard(card));
+    nextOwnedCards.push(createOwnedVaultCard(card, finish, 1));
   }
 
   return nextOwnedCards;
 }
 
-export function createOwnedVaultCard(card: VaultCardSummary): OwnedVaultCard {
+// An unsaved Vault row: `quantity` of the player's own copies of the card in `finish`.
+export function createOwnedVaultCard(
+  card: VaultCardSummary,
+  finish: CardFinish,
+  quantity: number,
+  printingFinishes = cardFinishes(card.finishes)
+): OwnedVaultCard {
   return {
     ...card,
-    ownershipId: `draft-${card.cardId}`,
-    personalQuantity: 1,
+    finish,
+    finishes: [formatDisplayLabel(finish)],
+    ownershipId: `draft-${card.cardId}-${finish}`,
+    personalQuantity: quantity,
+    printingFinishes,
     seasonFloorQuantity: 0,
     seasonHolds: [],
-    quantity: 1
+    quantity
   };
+}
+
+// Change finish on a Vault card (#577): moves the player's own copies to the printing's row in
+// `toFinish`, a draft change Save Vault keeps. Season-held copies stay; their finish follows the pool.
+export function withMovedVaultFinish(
+  ownedCards: OwnedVaultCard[],
+  ownershipId: string,
+  toFinish: CardFinish,
+  quantity: number
+): OwnedVaultCard[] {
+  const source = ownedCards.find((ownedCard) => ownedCard.ownershipId === ownershipId);
+  const moved = Math.min(quantity, source?.personalQuantity ?? 0);
+  if (!source || moved <= 0 || source.finish === toFinish) {
+    return ownedCards;
+  }
+  const isTarget = (ownedCard: OwnedVaultCard) => ownedCard.cardId === source.cardId && ownedCard.finish === toFinish;
+  const withCopies = (ownedCard: OwnedVaultCard, change: number) => ({
+    ...ownedCard,
+    personalQuantity: ownedCard.personalQuantity + change,
+    quantity: ownedCard.quantity + change
+  });
+  const nextOwnedCards = ownedCards.flatMap((ownedCard) => {
+    if (ownedCard === source) {
+      return ownedCard.quantity > moved ? [withCopies(ownedCard, -moved)] : [];
+    }
+    return [isTarget(ownedCard) ? withCopies(ownedCard, moved) : ownedCard];
+  });
+  return ownedCards.some(isTarget)
+    ? nextOwnedCards
+    : [...nextOwnedCards, createOwnedVaultCard(source, toFinish, moved, source.printingFinishes)];
 }
 
 const UNOWNED_OWNERSHIP_PREFIX = "unowned:";
@@ -1881,6 +1935,7 @@ const UNOWNED_OWNERSHIP_PREFIX = "unowned:";
 export function unownedVaultCard(card: VaultCardSummary): OwnedVaultCard {
   return {
     ...card,
+    finish: preferredFinish(cardFinishes(card.finishes)),
     ownershipId: `${UNOWNED_OWNERSHIP_PREFIX}${card.cardId}`,
     personalQuantity: 0,
     seasonFloorQuantity: 0,
@@ -1909,7 +1964,8 @@ export function ownedVaultCardFromProfileVaultEntry(entry: ProfileVaultEntry): O
     cardId: entry.card.id,
     collectorNumber: entry.card.collectorNumber,
     colors: colorsFromManaCost(entry.card.manaCost),
-    finishes: [],
+    finish: entry.finish,
+    finishes: [formatDisplayLabel(entry.finish)],
     imageUris: entry.card.imageUris,
     keywords: [],
     layout: null,
@@ -1920,6 +1976,7 @@ export function ownedVaultCardFromProfileVaultEntry(entry: ProfileVaultEntry): O
     ownershipId: entry.id,
     personalQuantity: entry.personalQuantity,
     power: null,
+    printingFinishes: cardFinishes(entry.card.finishes),
     quantity: entry.totalQuantity,
     rarity: entry.card.rarity ? formatDisplayLabel(entry.card.rarity) : "Unknown",
     seasonFloorQuantity: entry.seasonFloorQuantity,
@@ -1940,6 +1997,7 @@ export function ownedVaultCardFromSeasonCardPoolEntry(entry: CardPoolEntry): Own
     cardId: entry.card.id,
     collectorNumber: entry.card.collectorNumber,
     colors: colorsFromManaCost(entry.card.manaCost),
+    finish: entry.finish,
     finishes: [formatDisplayLabel(entry.finish)],
     imageUris: entry.card.imageUris,
     isIncluded: entry.includedBasicLand,

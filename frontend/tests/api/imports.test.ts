@@ -229,8 +229,10 @@ describe("imports API", () => {
                 cmc: "2",
                 type_line: "Creature - Cat",
                 oracle_text: "When Helpful Hunter enters, gain 1 life.",
-                image_uris: {}
+                image_uris: {},
+                finishes: ["nonfoil", "foil"]
               },
+              finish: "foil",
               personal_quantity: 2,
               season_floor_quantity: 0,
               total_quantity: 2,
@@ -242,20 +244,22 @@ describe("imports API", () => {
     );
 
     const vault = await commitImportToProfileVault([
-      { cardPrintingId: "printing-1", lineNumber: 1, quantity: 2 }
+      { cardPrintingId: "printing-1", finishHint: "foil", lineNumber: 1, quantity: 2 }
     ]);
 
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/imports/commit/profile-vault",
       expect.objectContaining({
         body: JSON.stringify({
-          rows: [{ card_printing_id: "printing-1", line_number: 1, quantity: 2 }]
+          // The file's finish goes with the row; the server falls back to the preferred finish (#577).
+          rows: [{ card_printing_id: "printing-1", line_number: 1, quantity: 2, finish_hint: "foil" }]
         }),
         credentials: "include",
         method: "POST"
       })
     );
     expect(vault.items[0]?.personalQuantity).toBe(2);
+    expect(vault.items[0]?.finish).toBe("foil");
     expect(vault.items[0]?.card.id).toBe("printing-1");
   });
 

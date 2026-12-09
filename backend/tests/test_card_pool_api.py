@@ -273,11 +273,13 @@ def _profile_entry(
     card_printing_id: uuid.UUID,
     personal_quantity: int = 0,
     season_floor_quantity: int = 0,
+    finish: CardFinish = CardFinish.NONFOIL,
 ) -> ProfileVaultEntry:
     return ProfileVaultEntry(
         id=uuid.uuid4(),
         user_id=user_id,
         card_printing_id=card_printing_id,
+        finish=finish,
         personal_quantity=personal_quantity,
         season_floor_quantity=season_floor_quantity,
         created_at=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
@@ -4623,7 +4625,8 @@ def test_weekly_submission_adds_a_second_finish_of_a_picked_card_as_its_own_pick
     ] == [(CardFinish.NONFOIL, 1), (CardFinish.FOIL, 1)]
     # Both picks count against the week: 2 of the 6 initial packs' 84 cards.
     assert (result.allowance.submitted_cards, result.allowance.remaining_cards) == (2, 82)
-    assert world.db.session.scalars(select(ProfileVaultEntry)).one().season_floor_quantity == 2
+    # The Vault holds each season copy in its pool finish (#577).
+    assert _vault_finish_rows(world) == {CardFinish.NONFOIL: (0, 1), CardFinish.FOIL: (0, 1)}
     # Each saved pick names its printing's finishes, so a reopened pick can change finish.
     response = WeeklySubmissionEnvelope.from_result(result).model_dump(mode="json")
     assert sorted(
@@ -4748,9 +4751,13 @@ def test_weekly_submission_refuses_raising_a_blocked_printing_across_finishes() 
 
 
 def _edit_pool(
-    world: SimpleNamespace, quantity: int, *, now: datetime | None = None
+    world: SimpleNamespace,
+    quantity: int,
+    *,
+    now: datetime | None = None,
+    finish: CardFinish = CardFinish.NONFOIL,
 ) -> CardPoolEntryResult:
-    """An admin sets the owner's non-foil copies of the world's card."""
+    """An admin sets the owner's copies of the world's card in `finish` (non-foil by default)."""
     return asyncio.run(
         update_card_pool_entry(
             world.db,
@@ -4759,7 +4766,7 @@ def _edit_pool(
             actor_global_roles=(GlobalRole.ADMIN,),
             owner_user_id=world.owner.id,
             card_printing_id=world.card.id,
-            finish=CardFinish.NONFOIL,
+            finish=finish,
             quantity=quantity,
             now=now,
         )
@@ -4887,12 +4894,39 @@ def _store_weekly_add_pick(world: SimpleNamespace, quantity: int, *, week_number
     )
 
 
-def test_change_card_pool_finish_moves_copies_and_keeps_the_total_and_profile_floor() -> None:
+def _vault_finish_rows(world: SimpleNamespace) -> dict[CardFinish, tuple[int, int]]:
+    """The owner's Vault rows of world.card: finish -> (personal, season floor)."""
+    world.db.session.expire_all()
+    return {
+        entry.finish: (entry.personal_quantity, entry.season_floor_quantity)
+        for entry in world.db.session.scalars(
+            select(ProfileVaultEntry).where(
+                ProfileVaultEntry.user_id == world.owner.id,
+                ProfileVaultEntry.card_printing_id == world.card.id,
+            )
+        ).all()
+    }
+
+
+def test_change_card_pool_finish_moves_copies_and_keeps_the_total_and_moves_the_vault_copies(
+) -> None:
     world = _finish_world(nonfoil=3, foil=1)
-    profile_entry = _profile_entry(
-        user_id=world.owner.id, card_printing_id=world.card.id, season_floor_quantity=4
+    world.db = _StoringSQLiteSession(world.db.session)
+    _store(
+        world,
+        _profile_entry(
+            user_id=world.owner.id,
+            card_printing_id=world.card.id,
+            personal_quantity=1,
+            season_floor_quantity=3,
+        ),
+        _profile_entry(
+            user_id=world.owner.id,
+            card_printing_id=world.card.id,
+            season_floor_quantity=1,
+            finish=CardFinish.FOIL,
+        ),
     )
-    _store(world, profile_entry)
     owner = world.owner.id
     assert _deck_owned_copies(world, copies_in_deck=4) == 4
 
@@ -4903,8 +4937,9 @@ def test_change_card_pool_finish_moves_copies_and_keeps_the_total_and_profile_fl
     assert (from_result.entry.finish, from_result.entry.quantity) == (CardFinish.NONFOIL, 1)
     assert (to_result.entry.finish, to_result.entry.quantity) == (CardFinish.FOIL, 3)
     assert _stored_quantities(world) == {(owner, CardFinish.NONFOIL): 1, (owner, CardFinish.FOIL): 3}
-    # Same printing, same total: the profile Vault floor and the allowance count stay put.
-    assert world.db.session.get(ProfileVaultEntry, profile_entry.id).season_floor_quantity == 4
+    # The held Vault copies follow the pool to the new finish; the player's own copy stays (#577).
+    assert _vault_finish_rows(world) == {CardFinish.NONFOIL: (1, 1), CardFinish.FOIL: (0, 3)}
+    # Same printing, same total: the allowance count stays put.
     assert not any(isinstance(item, SeasonCardPoolWeeklyIntakeEntry) for item in world.db.added)
     audit_logs = [item for item in world.db.added if isinstance(item, AuditLog)]
     assert [(log.action, log.outcome, log.actor_user_id) for log in audit_logs] == [
@@ -4922,6 +4957,101 @@ def test_change_card_pool_finish_moves_copies_and_keeps_the_total_and_profile_fl
         "to_quantity": 3,
     }
     assert world.db.commit_count == 1
+
+
+def test_a_commissioner_adjustment_changes_only_the_vault_row_of_its_finish() -> None:
+    world = _finish_world(nonfoil=0, foil=1)
+    world.db = _StoringSQLiteSession(world.db.session)
+    world.db.session.execute(
+        update(SeasonParticipant)
+        .where(SeasonParticipant.user_id == world.viewer.id)
+        .values(role=SeasonParticipantRole.COMMISSIONER)
+    )
+    _store(
+        world,
+        _profile_entry(user_id=world.owner.id, card_printing_id=world.card.id, personal_quantity=2),
+        _profile_entry(
+            user_id=world.owner.id,
+            card_printing_id=world.card.id,
+            season_floor_quantity=1,
+            finish=CardFinish.FOIL,
+        ),
+    )
+
+    asyncio.run(
+        record_commissioner_weekly_adjustment(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=world.viewer.id,
+            actor_global_roles=(),
+            owner_user_id=world.owner.id,
+            week_number=1,
+            card_printing_id=world.card.id,
+            finish=CardFinish.FOIL,
+            quantity_delta=1,
+            request_id="adjust-foil",
+            now=_AFTER_WEEK_ONE,
+        )
+    )
+
+    assert _vault_finish_rows(world) == {CardFinish.NONFOIL: (2, 0), CardFinish.FOIL: (0, 2)}
+
+
+def test_a_pool_edit_changes_only_the_vault_row_of_its_finish() -> None:
+    world = _finish_world(nonfoil=1, foil=1)
+    world.db = _StoringSQLiteSession(world.db.session)
+    _store(
+        world,
+        _profile_entry(
+            user_id=world.owner.id,
+            card_printing_id=world.card.id,
+            personal_quantity=2,
+            season_floor_quantity=1,
+        ),
+        _profile_entry(
+            user_id=world.owner.id,
+            card_printing_id=world.card.id,
+            season_floor_quantity=1,
+            finish=CardFinish.FOIL,
+        ),
+    )
+
+    _edit_pool(world, 3, finish=CardFinish.FOIL)
+
+    # The foil copies' Vault row follows the pool; the non-foil row keeps its copies (#577).
+    assert _vault_finish_rows(world) == {CardFinish.NONFOIL: (2, 1), CardFinish.FOIL: (0, 3)}
+
+
+def test_an_ended_seasons_copies_move_into_the_vault_in_their_pool_finish() -> None:
+    world = _finish_world(nonfoil=1, foil=2)
+    world.db = _StoringSQLiteSession(world.db.session)
+    _store(
+        world,
+        _profile_entry(
+            user_id=world.owner.id,
+            card_printing_id=world.card.id,
+            personal_quantity=1,
+            season_floor_quantity=1,
+        ),
+        _profile_entry(
+            user_id=world.owner.id,
+            card_printing_id=world.card.id,
+            season_floor_quantity=2,
+            finish=CardFinish.FOIL,
+        ),
+    )
+    world.season.status = SeasonStatus.COMPLETED
+    world.db.session.commit()
+
+    asyncio.run(
+        card_pool_services.move_ended_season_cards_to_profile_vaults(
+            world.db, season_id=world.season.id, timestamp=_AFTER_WEEK_ONE
+        )
+    )
+    # Its caller commits, in the transaction that ends the season.
+    world.db.session.commit()
+
+    assert _vault_finish_rows(world) == {CardFinish.NONFOIL: (2, 0), CardFinish.FOIL: (2, 0)}
 
 
 def test_change_card_pool_finish_adds_the_new_finish_row_and_deletes_an_emptied_row() -> None:

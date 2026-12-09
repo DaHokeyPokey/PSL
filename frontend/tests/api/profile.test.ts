@@ -91,7 +91,7 @@ function profileEnvelope({
   };
 }
 
-function profileVaultEnvelope(personalQuantity = 2, seasonFloorQuantity = 1): unknown {
+function profileVaultEnvelope(personalQuantity = 2, seasonFloorQuantity = 1, finish = "foil"): unknown {
   return {
     vault: {
       owner: {
@@ -121,8 +121,10 @@ function profileVaultEnvelope(personalQuantity = 2, seasonFloorQuantity = 1): un
             cmc: "2",
             type_line: "Creature - Cat",
             oracle_text: "When Helpful Hunter enters, gain 1 life.",
-            image_uris: { small: "https://cards.scryfall.io/small/front/test.jpg" }
+            image_uris: { small: "https://cards.scryfall.io/small/front/test.jpg" },
+            finishes: ["nonfoil", "foil"]
           },
+          finish,
           personal_quantity: personalQuantity,
           season_floor_quantity: seasonFloorQuantity,
           total_quantity: personalQuantity + seasonFloorQuantity,
@@ -628,12 +630,15 @@ describe("profile API", () => {
     expect(vault.items[0]).toMatchObject({
       id: "profile-entry-1",
       ownerUserId: "user-1",
+      // One row per printing and finish, with the printing's finishes for Change finish (#577).
+      finish: "foil",
       personalQuantity: 2,
       seasonFloorQuantity: 1,
       seasonHolds: [{ quantity: 1, seasonId: "season-1", seasonName: "Season Alpha" }],
       totalQuantity: 3,
       card: {
         collectorNumber: "16",
+        finishes: ["nonfoil", "foil"],
         name: "Helpful Hunter",
         set: {
           code: "fdn",
@@ -654,6 +659,7 @@ describe("profile API", () => {
       [
         {
           cardPrintingId: "card-1",
+          finish: "foil",
           personalQuantity: 3
         }
       ],
@@ -667,6 +673,7 @@ describe("profile API", () => {
           items: [
             {
               card_printing_id: "card-1",
+              finish: "foil",
               personal_quantity: 3
             }
           ],

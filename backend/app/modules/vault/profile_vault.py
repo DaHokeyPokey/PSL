@@ -14,6 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.security import utc_now
 from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import AuditWriteError, write_audit_event
+from app.modules.cards.enums import CardFinish
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.imports import limits
 from app.modules.seasons.models import Season
@@ -48,6 +49,8 @@ class ProfileVaultDbSession(Protocol):
 class ProfileVaultSaveItem:
     card_printing_id: uuid.UUID
     personal_quantity: int
+    # One Vault row per printing and finish (#577); an item without one is nonfoil.
+    finish: CardFinish = CardFinish.NONFOIL
 
 
 @dataclass(frozen=True)
@@ -65,6 +68,8 @@ class ProfileVaultImportItem:
     quantity: int
     # Only names the source row in errors.
     line_number: int | None = None
+    # The file's finish; one the printing doesn't come in falls back to its preferred finish.
+    finish_hint: str | None = None
 
 
 @dataclass(frozen=True)
@@ -144,7 +149,8 @@ def profile_vault_version(entries: Iterable[ProfileVaultEntry]) -> str:
     Built from the rows a Vault read returns (total above 0); a 0/0 row reads as no row.
     """
     rows = sorted(
-        f"{entry.card_printing_id}:{entry.personal_quantity}:{entry.season_floor_quantity}"
+        f"{entry.card_printing_id}:{entry.finish.value}:{entry.personal_quantity}:"
+        f"{entry.season_floor_quantity}"
         for entry in entries
         if profile_vault_total_quantity(entry) > 0
     )
@@ -217,7 +223,11 @@ async def _load_profile_vault_results(
             ProfileVaultEntry.user_id == user_id,
             (ProfileVaultEntry.personal_quantity + ProfileVaultEntry.season_floor_quantity) > 0,
         )
-        .order_by(CardPrinting.search_name.asc(), CardPrinting.collector_number.asc())
+        .order_by(
+            CardPrinting.search_name.asc(),
+            CardPrinting.collector_number.asc(),
+            ProfileVaultEntry.finish.asc(),
+        )
     )
     rows = cast(list[tuple[ProfileVaultEntry, CardPrinting, ScryfallSet]], result.all())
     if not rows:
@@ -228,7 +238,7 @@ async def _load_profile_vault_results(
             entry=entry,
             card=card,
             set_record=set_record,
-            season_holds=tuple(season_holds.get(card.id, ())),
+            season_holds=tuple(season_holds.get((card.id, entry.finish), ())),
         )
         for entry, card, set_record in rows
     ]
@@ -238,24 +248,35 @@ async def _load_profile_vault_season_holds(
     db: ProfileVaultDbSession,
     *,
     user_id: uuid.UUID,
-) -> dict[uuid.UUID, list[ProfileVaultSeasonHold]]:
-    """The owner's pool copies per card and running season, in one grouped query."""
+) -> dict[tuple[uuid.UUID, CardFinish], list[ProfileVaultSeasonHold]]:
+    """The owner's pool copies per card, finish and running season, in one grouped query."""
     held_quantity = func.sum(SeasonCardPoolEntry.quantity)
     result = await db.execute(
-        select(SeasonCardPoolEntry.card_printing_id, Season.id, Season.name, held_quantity)
+        select(
+            SeasonCardPoolEntry.card_printing_id,
+            SeasonCardPoolEntry.finish,
+            Season.id,
+            Season.name,
+            held_quantity,
+        )
         .join(Season, Season.id == SeasonCardPoolEntry.season_id)
         .where(
             SeasonCardPoolEntry.user_id == user_id,
             # The same rule as the Vault floor: an ended season's copies are the player's own.
             Season.status.not_in(ENDED_SEASON_STATUSES),
         )
-        .group_by(SeasonCardPoolEntry.card_printing_id, Season.id, Season.name)
+        .group_by(
+            SeasonCardPoolEntry.card_printing_id,
+            SeasonCardPoolEntry.finish,
+            Season.id,
+            Season.name,
+        )
         .having(held_quantity > 0)
         .order_by(Season.name, Season.id)
     )
-    holds: dict[uuid.UUID, list[ProfileVaultSeasonHold]] = {}
-    for card_id, season_id, season_name, quantity in result.all():
-        holds.setdefault(card_id, []).append(
+    holds: dict[tuple[uuid.UUID, CardFinish], list[ProfileVaultSeasonHold]] = {}
+    for card_id, finish, season_id, season_name, quantity in result.all():
+        holds.setdefault((card_id, finish), []).append(
             ProfileVaultSeasonHold(
                 season_id=season_id, season_name=season_name, quantity=int(quantity)
             )
@@ -275,6 +296,31 @@ async def get_profile_vault(
         owner=user,
         items=await _load_profile_vault_results(db, user_id=user.id),
     )
+
+
+def _comes_in(card: CardPrinting, finish: CardFinish) -> bool:
+    """Whether the printing comes in the finish; one with no finishes listed takes nonfoil."""
+    return finish.value in card.finishes or (not card.finishes and finish is CardFinish.NONFOIL)
+
+
+def _preferred_finish(finishes: Iterable[str]) -> CardFinish:
+    """Nonfoil, then foil, then etched, as the Weekly Add picks one; nonfoil with none listed."""
+    listed = set(finishes)
+    for finish in (CardFinish.NONFOIL, CardFinish.FOIL, CardFinish.ETCHED):
+        if finish.value in listed:
+            return finish
+    return CardFinish.NONFOIL
+
+
+def _change_metadata(result: ProfileVaultEntryResult) -> dict[str, object]:
+    entry = result.entry
+    return {
+        "card_printing_id": str(result.card.id),
+        "finish": entry.finish.value,
+        "personal_quantity": entry.personal_quantity,
+        "season_floor_quantity": entry.season_floor_quantity,
+        "total_quantity": profile_vault_total_quantity(entry),
+    }
 
 
 def _validate_profile_vault_quantity(personal_quantity: int) -> None:
@@ -318,7 +364,7 @@ async def save_profile_vault(
     request_id: str | None = None,
     now: datetime | None = None,
 ) -> ProfileVaultResult:
-    """Replace the owner's personal quantities with `items`.
+    """Replace the owner's personal quantities with `items`, per printing and finish.
 
     `vault_version` is the version the client loaded; if the Vault has changed since (a
     season ended or was cancelled, intake, another tab's save), the whole save is refused.
@@ -334,15 +380,16 @@ async def save_profile_vault(
         if user is None:
             raise ProfileVaultNotFoundError()
 
-        seen_card_ids: set[uuid.UUID] = set()
+        seen_keys: set[tuple[uuid.UUID, CardFinish]] = set()
         for item in items:
             _validate_profile_vault_quantity(item.personal_quantity)
-            if item.card_printing_id in seen_card_ids:
+            key = (item.card_printing_id, item.finish)
+            if key in seen_keys:
                 raise ProfileVaultValidationError(
                     code="duplicate_profile_vault_card",
                     message="A card is listed twice in this Vault save. Refresh the page.",
                 )
-            seen_card_ids.add(item.card_printing_id)
+            seen_keys.add(key)
 
         # Locked first, so a season floor sync (e.g. a cancel) finishes before this save reads.
         # The lock and the read cover every one of the owner's entries, not only the sent cards.
@@ -354,13 +401,15 @@ async def save_profile_vault(
             result.entry for result in existing_results
         ):
             raise ProfileVaultStaleError()
-        existing_by_card_id = {result.card.id: result for result in existing_results}
-        resolved_by_card_id: dict[uuid.UUID, ProfileVaultEntryResult] = {}
+        existing_by_key = {
+            (result.card.id, result.entry.finish): result for result in existing_results
+        }
+        resolved: list[ProfileVaultEntryResult] = []
         entries_to_delete: list[ProfileVaultEntry] = []
         change_metadata: list[dict[str, object]] = []
 
         for item in items:
-            existing = existing_by_card_id.get(item.card_printing_id)
+            existing = existing_by_key.get((item.card_printing_id, item.finish))
             floor = 0 if existing is None else existing.entry.season_floor_quantity
             if item.personal_quantity + floor > MAX_PROFILE_VAULT_QUANTITY:
                 # Import's code for the same bound; the rollback undoes earlier items (#304).
@@ -370,20 +419,14 @@ async def save_profile_vault(
                     "hold. No changes were made.",
                 )
             if existing is not None:
+                # A saved row keeps its finish even if a later card sync no longer lists it.
                 entry = existing.entry
                 if entry.personal_quantity != item.personal_quantity:
                     entry.personal_quantity = item.personal_quantity
                     entry.updated_at = timestamp
-                    change_metadata.append(
-                        {
-                            "card_printing_id": str(existing.card.id),
-                            "personal_quantity": entry.personal_quantity,
-                            "season_floor_quantity": entry.season_floor_quantity,
-                            "total_quantity": profile_vault_total_quantity(entry),
-                        }
-                    )
+                    change_metadata.append(_change_metadata(existing))
                 if profile_vault_total_quantity(entry) > 0:
-                    resolved_by_card_id[item.card_printing_id] = existing
+                    resolved.append(existing)
                 else:
                     entries_to_delete.append(entry)
                 continue
@@ -401,47 +444,37 @@ async def save_profile_vault(
                     message="Card printing is not available.",
                 )
             card, set_record = card_pair
+            if not _comes_in(card, item.finish):
+                # The Season Pool's code for the same rule.
+                raise ProfileVaultValidationError(
+                    code="finish_not_available",
+                    message="This card printing doesn't come in that finish.",
+                )
             entry = ProfileVaultEntry(
                 id=uuid.uuid4(),
                 user_id=user.id,
                 card_printing_id=card.id,
+                finish=item.finish,
                 personal_quantity=item.personal_quantity,
                 season_floor_quantity=0,
                 created_at=timestamp,
                 updated_at=timestamp,
             )
             db.add(entry)
-            resolved_by_card_id[card.id] = ProfileVaultEntryResult(
-                entry=entry,
-                card=card,
-                set_record=set_record,
-            )
-            change_metadata.append(
-                {
-                    "card_printing_id": str(card.id),
-                    "personal_quantity": entry.personal_quantity,
-                    "season_floor_quantity": entry.season_floor_quantity,
-                    "total_quantity": profile_vault_total_quantity(entry),
-                }
-            )
+            added = ProfileVaultEntryResult(entry=entry, card=card, set_record=set_record)
+            resolved.append(added)
+            change_metadata.append(_change_metadata(added))
 
-        for card_id, existing in existing_by_card_id.items():
-            if card_id in seen_card_ids:
+        for key, existing in existing_by_key.items():
+            if key in seen_keys:
                 continue
             entry = existing.entry
             if entry.personal_quantity != 0:
                 entry.personal_quantity = 0
                 entry.updated_at = timestamp
-                change_metadata.append(
-                    {
-                        "card_printing_id": str(existing.card.id),
-                        "personal_quantity": entry.personal_quantity,
-                        "season_floor_quantity": entry.season_floor_quantity,
-                        "total_quantity": profile_vault_total_quantity(entry),
-                    }
-                )
+                change_metadata.append(_change_metadata(existing))
             if profile_vault_total_quantity(entry) > 0:
-                resolved_by_card_id[card_id] = existing
+                resolved.append(existing)
             else:
                 entries_to_delete.append(entry)
 
@@ -467,8 +500,13 @@ async def save_profile_vault(
         return ProfileVaultResult(
             owner=user,
             items=sorted(
-                resolved_by_card_id.values(),
-                key=lambda result: (result.card.search_name, result.card.collector_number),
+                resolved,
+                # The read's order: card_finish sorts nonfoil, foil, etched.
+                key=lambda result: (
+                    result.card.search_name,
+                    result.card.collector_number,
+                    list(CardFinish).index(result.entry.finish),
+                ),
             ),
         )
     except ProfileVaultServiceError as exc:
@@ -540,13 +578,10 @@ async def import_profile_vault(
         if user is None:
             raise ProfileVaultNotFoundError()
 
-        added: Counter[uuid.UUID] = Counter()
-        for item in items:
-            added[item.card_printing_id] += item.quantity
-        card_ids = sorted(added)
+        card_ids = sorted({item.card_printing_id for item in items})
         # Card search's allowed-printing rule, as the Vault save and import resolution use it.
         available = await db.execute(
-            select(CardPrinting.id)
+            select(CardPrinting.id, CardPrinting.finishes)
             .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
             .where(
                 CardPrinting.id.in_(card_ids),
@@ -554,14 +589,31 @@ async def import_profile_vault(
                 ScryfallSet.is_allowed_for_beta.is_(True),
             )
         )
-        available_ids = set(available.scalars().all())
-        unavailable = [item for item in items if item.card_printing_id not in available_ids]
+        finishes_by_card_id: dict[uuid.UUID, list[str]] = {
+            card_id: finishes for card_id, finishes in available.all()
+        }
+        unavailable = [item for item in items if item.card_printing_id not in finishes_by_card_id]
         if unavailable:
             raise _import_rejected(
                 "import_printing_not_available",
                 "A card printing in the import is not available in PSL.",
                 unavailable,
             )
+
+        # The file's finish when the printing comes in it, else the preferred one, as the
+        # Weekly Add import picks it (#577); rows for one printing and finish are summed.
+        item_keys: dict[ProfileVaultImportItem, tuple[uuid.UUID, CardFinish]] = {}
+        added: Counter[tuple[uuid.UUID, CardFinish]] = Counter()
+        for item in items:
+            finishes = finishes_by_card_id[item.card_printing_id]
+            finish = (
+                CardFinish(item.finish_hint)
+                if item.finish_hint in finishes and item.finish_hint in CardFinish
+                else _preferred_finish(finishes)
+            )
+            item_keys[item] = (item.card_printing_id, finish)
+            added[item.card_printing_id, finish] += item.quantity
+        keys = sorted(added, key=lambda key: (key[0], key[1].value))
 
         existing = await db.execute(
             select(ProfileVaultEntry)
@@ -572,38 +624,41 @@ async def import_profile_vault(
             .order_by(ProfileVaultEntry.id)
             .with_for_update()
         )
-        entries = {entry.card_printing_id: entry for entry in existing.scalars().all()}
+        entries = {
+            (entry.card_printing_id, entry.finish): entry for entry in existing.scalars().all()
+        }
         # MAX_ROWS * MAX_ROW_QUANTITY is over the bound, so a new entry is checked too.
         too_many = {
-            card_id
-            for card_id in card_ids
-            if added[card_id]
-            + (profile_vault_total_quantity(entries[card_id]) if card_id in entries else 0)
+            key
+            for key in keys
+            if added[key] + (profile_vault_total_quantity(entries[key]) if key in entries else 0)
             > MAX_PROFILE_VAULT_QUANTITY
         }
         if too_many:
             raise _import_rejected(
                 "import_vault_quantity_exceeded",
                 "The import would put more copies of a card in the Vault than it can hold.",
-                [item for item in items if item.card_printing_id in too_many],
+                [item for item in items if item_keys[item] in too_many],
             )
 
-        for card_id in card_ids:
-            entry = entries.get(card_id)
+        for key in keys:
+            entry = entries.get(key)
             if entry is None:
+                card_id, finish = key
                 db.add(
                     ProfileVaultEntry(
                         id=uuid.uuid4(),
                         user_id=user.id,
                         card_printing_id=card_id,
-                        personal_quantity=added[card_id],
+                        finish=finish,
+                        personal_quantity=added[key],
                         season_floor_quantity=0,
                         created_at=timestamp,
                         updated_at=timestamp,
                     )
                 )
             else:
-                entry.personal_quantity += added[card_id]
+                entry.personal_quantity += added[key]
                 entry.updated_at = timestamp
         await db.flush()
         vault_items = await _load_profile_vault_results(db, user_id=user.id)

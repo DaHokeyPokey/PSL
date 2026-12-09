@@ -48,8 +48,8 @@ E2E_CATALOG_CARDS = (
 )
 # The Vault import journey's member (#124); no other spec uses it.
 E2E_VAULT_EMAIL = "psl_member_03@example.test"
-# (card label, personal quantity, season floor quantity), restored on every run.
-E2E_STARTING_VAULT = (("ember-scout", 1, 2),)
+# (card label, finish, personal quantity, season floor quantity), restored on every run.
+E2E_STARTING_VAULT = (("ember-scout", CardFinish.NONFOIL, 1, 2),)
 
 
 def _ensure_e2e_seed_allowed() -> None:
@@ -257,12 +257,13 @@ async def _seed_starting_vault(db: AsyncSession) -> None:
             ),
         )
     )
-    for label, personal_quantity, season_floor_quantity in E2E_STARTING_VAULT:
+    for label, finish, personal_quantity, season_floor_quantity in E2E_STARTING_VAULT:
         db.add(
             ProfileVaultEntry(
                 id=uuid4(),
                 user_id=user_id,
                 card_printing_id=_catalog_id(label),
+                finish=finish,
                 personal_quantity=personal_quantity,
                 season_floor_quantity=season_floor_quantity,
             )

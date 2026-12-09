@@ -58,11 +58,18 @@ function heldCopiesNotice(deletedCards: OwnedVaultCard[]): string | null {
   const seasonNames = [
     ...new Set(deletedCards.flatMap((ownedCard) => ownedCard.seasonHolds.map((hold) => hold.seasonName)))
   ];
-  const holders =
-    seasonNames.length > 0 ? new Intl.ListFormat("en", { type: "conjunction" }).format(seasonNames) : null;
+  const list = (items: string[]) => new Intl.ListFormat("en", { type: "conjunction" }).format(items);
+  const holders = seasonNames.length > 0 ? list(seasonNames) : null;
+  // Held copies keep their Season Pool finish (#577), so the notice names each finish.
+  const finishCopies = (["nonfoil", "foil", "etched"] as const).flatMap((finish) => {
+    const copies = deletedCards
+      .filter((ownedCard) => ownedCard.finish === finish)
+      .reduce((total, ownedCard) => total + ownedCard.seasonFloorQuantity, 0);
+    return copies > 0 ? [`${copies} ${finish} ${copies === 1 ? "copy" : "copies"}`] : [];
+  });
   return heldCopies === 1
-    ? `1 copy is held by ${holders ?? "a season pool"} and was not removed.`
-    : `${heldCopies} copies are held by ${holders ?? "season pools"} and were not removed.`;
+    ? `${list(finishCopies)} is held by ${holders ?? "a season pool"} and was not removed.`
+    : `${list(finishCopies)} are held by ${holders ?? "season pools"} and were not removed.`;
 }
 type SourceModule = Extract<VaultModule, "Search" | "Vault">;
 type SourcePointerDragStart = { ids: string[]; module: SourceModule; x: number; y: number };

@@ -19,7 +19,7 @@ from app.main import app
 from app.modules.auth.dependencies import require_verified_user
 from app.modules.auth.models import GlobalRole
 from app.modules.auth.services import AuthenticatedSessionContext
-from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
 from app.modules.profile import avatars as profile_avatars
 from app.modules.profile import dashboard as profile_dashboard
 from app.modules.profile import services as profile_services
@@ -144,6 +144,7 @@ def make_profile_vault_result(
         id=uuid.uuid4(),
         user_id=user.id,
         card_printing_id=card.id,
+        finish=CardFinish.FOIL,
         personal_quantity=2,
         season_floor_quantity=1,
         created_at=datetime(2026, 6, 4, 12, 0, tzinfo=UTC),
@@ -620,6 +621,9 @@ def test_get_profile_vault_returns_current_user_vault(
     assert response.status_code == 200
     assert response.json()["vault"]["items"][0]["card"]["id"] == str(card.id)
     assert response.json()["vault"]["items"][0]["total_quantity"] == 3
+    # Each entry is one printing in one finish, with the finishes the printing comes in (#577).
+    assert response.json()["vault"]["items"][0]["finish"] == "foil"
+    assert response.json()["vault"]["items"][0]["card"]["finishes"] == ["nonfoil", "foil"]
     assert response.json()["vault"]["items"][0]["card"]["set"]["icon_svg_uri"] == (
         "https://svgs.scryfall.io/sets/bro.svg"
     )
@@ -669,7 +673,8 @@ def test_save_profile_vault_passes_full_payload(
                 {
                     "card_printing_id": str(card.id),
                     "personal_quantity": 2,
-                }
+                },
+                {"card_printing_id": str(card.id), "personal_quantity": 1, "finish": "foil"},
             ],
             **sent_version,
         },
@@ -680,9 +685,11 @@ def test_save_profile_vault_passes_full_payload(
     assert seen["vault_version"] == passed_version
     items = seen["items"]
     assert isinstance(items, list)
-    assert len(items) == 1
-    assert items[0].card_printing_id == card.id
-    assert items[0].personal_quantity == 2
+    # An item without a finish is nonfoil (#577).
+    assert [(item.card_printing_id, item.personal_quantity, item.finish) for item in items] == [
+        (card.id, 2, CardFinish.NONFOIL),
+        (card.id, 1, CardFinish.FOIL),
+    ]
     # The saved Vault's version comes back for the next save.
     assert response.json()["vault"]["vault_version"] == getattr(result, "version")
 

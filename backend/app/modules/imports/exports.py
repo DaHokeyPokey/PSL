@@ -48,7 +48,7 @@ class ExportRow:
     set_name: str
     collector_number: str
     scryfall_id: uuid.UUID
-    # A Season Pool row's finish; the Vault and decks keep none.
+    # A Season Pool or Vault row's finish (#577); decks keep none.
     finish: CardFinish | None = None
 
     @classmethod

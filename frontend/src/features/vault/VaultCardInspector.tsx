@@ -6,7 +6,7 @@ import {
   type DeckCardUsage,
   type SeasonDeckStats
 } from "../../api/decks";
-import type { CardFinish, CardPoolEntry, CardPoolFinishChange } from "../../api/vault";
+import type { CardFinish, CardPoolFinishChange } from "../../api/vault";
 import { useConfirmAction, type ConfirmActionRequest } from "../../components/useConfirmAction";
 import { MatchRecordLine } from "./DeckMatchesPanel";
 import {
@@ -278,33 +278,42 @@ export interface VaultCardInspectorUsage {
   seasonId?: string;
   // Unset until the page has its deck list, so a tag only opens a deck the page can load.
   onOpenDeck?: (deckId: string) => void;
-  // Set for a stored Season Pool row: Change finish moves its copies to another finish (#334).
+  // Set for a stored Season Pool row (#334) or the player's own copies in a Vault card (#577): Change finish
+  // moves its copies to another finish.
   finishChange?: ChangeFinishFormProps;
 }
 
 interface ChangeFinishFormProps {
-  entry: CardPoolEntry;
+  // The finish the copies are in, and the finishes the printing comes in.
+  finish: CardFinish;
+  finishes: readonly string[];
+  // The copies that can move; none hides the form.
+  movableQuantity: number;
   // Held by the page, so a closed and reopened pop-up still waits for a change that is out.
   isPending: boolean;
-  onChange: (toFinish: CardFinish, quantity: number) => Promise<void>;
+  onChange: (toFinish: CardFinish, quantity: number) => Promise<void> | void;
+  // Ends the success message: the Vault's change is a draft that Save Vault keeps.
+  successNote?: string;
 }
 
 function ChangeFinishForm({
   cardName,
   confirmAction,
-  entry,
+  finish,
+  finishes,
   isPending,
-  onChange
+  movableQuantity,
+  onChange,
+  successNote
 }: ChangeFinishFormProps & { cardName: string; confirmAction: (request: ConfirmActionRequest) => void }) {
-  const otherFinishes = entry.card.finishes.filter(
-    (finish): finish is CardFinish =>
-      (finish === "nonfoil" || finish === "foil" || finish === "etched") && finish !== entry.finish
+  const otherFinishes = finishes.filter(
+    (printed): printed is CardFinish =>
+      (printed === "nonfoil" || printed === "foil" || printed === "etched") && printed !== finish
   );
   const [quantity, setQuantity] = useState(1);
   const [toFinish, setToFinish] = useState(otherFinishes[0]);
 
-  // Included basic lands are never stored (#333), so they have no copies to move.
-  if (entry.includedBasicLand || !toFinish) {
+  if (movableQuantity < 1 || !toFinish) {
     return null;
   }
 
@@ -314,7 +323,7 @@ function ChangeFinishForm({
     const copies = `${quantity} ${quantity === 1 ? "copy" : "copies"}`;
     confirmAction({
       confirmLabel: "Change finish",
-      message: `Move ${copies} of ${cardName} from ${entry.finish} to ${toFinish}?`,
+      message: `Move ${copies} of ${cardName} from ${finish} to ${toFinish}?`,
       run: async () => {
         try {
           await onChange(toFinish, quantity);
@@ -323,7 +332,7 @@ function ChangeFinishForm({
         }
         setQuantity(1);
       },
-      success: `Moved ${copies} to ${toFinish}.`,
+      success: `Moved ${copies} to ${toFinish}.${successNote ? ` ${successNote}` : ""}`,
       title: "Change finish"
     });
   };
@@ -337,7 +346,7 @@ function ChangeFinishForm({
           <input
             className="input is-small"
             disabled={isPending}
-            max={entry.quantity}
+            max={movableQuantity}
             min={1}
             onChange={(event) => setQuantity(Math.trunc(Number(event.target.value)) || 0)}
             type="number"
@@ -363,7 +372,7 @@ function ChangeFinishForm({
         <div className="control">
           <button
             className="button is-small is-primary"
-            disabled={isPending || quantity < 1 || quantity > entry.quantity}
+            disabled={isPending || quantity < 1 || quantity > movableQuantity}
             type="submit"
           >
             Change finish

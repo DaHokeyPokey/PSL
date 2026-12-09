@@ -2769,6 +2769,11 @@ export interface components {
              * Format: uuid
              */
             card_printing_id: string;
+            /**
+             * Finish Hint
+             * @description The preview row's finish hint. The copies go in that finish when the printing comes in it, else in its preferred finish: nonfoil, then foil, then etched.
+             */
+            finish_hint?: string | null;
             /** Line Number */
             line_number?: number | null;
             /** Quantity */
@@ -3852,6 +3857,8 @@ export interface components {
             cmc: string | null;
             /** Collector Number */
             collector_number: string;
+            /** Finishes */
+            finishes: string[];
             /**
              * Id
              * Format: uuid
@@ -3884,6 +3891,7 @@ export interface components {
         /** ProfileVaultEntryResponse */
         ProfileVaultEntryResponse: {
             card: components["schemas"]["ProfileVaultCardResponse"];
+            finish: components["schemas"]["CardFinish"];
             /**
              * Id
              * Format: uuid
@@ -3931,6 +3939,11 @@ export interface components {
              * Format: uuid
              */
             card_printing_id: string;
+            /**
+             * @description One of the finishes the printing comes in; leave it out for nonfoil.
+             * @default nonfoil
+             */
+            finish: components["schemas"]["CardFinish"];
             /** Personal Quantity */
             personal_quantity: number;
         };

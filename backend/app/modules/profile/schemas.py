@@ -8,6 +8,7 @@ from typing import Self
 from pydantic import BaseModel, Field, model_validator
 
 from app.modules.auth import services as auth_services
+from app.modules.cards.enums import CardFinish
 from app.modules.cards.schemas import CardSetSummary
 from app.modules.decks.schemas import ProfileDeckCardSummaryResponse, SeasonDeckStatsResponse
 from app.modules.profile.dashboard import (
@@ -519,6 +520,8 @@ class ProfileVaultCardResponse(BaseModel):
     type_line: str | None
     oracle_text: str | None
     image_uris: dict[str, object]
+    # The printing's finishes, so a Vault card can change to another one (#577).
+    finishes: list[str]
 
     @classmethod
     def from_result(cls, result: ProfileVaultEntryResult) -> Self:
@@ -534,6 +537,7 @@ class ProfileVaultCardResponse(BaseModel):
             type_line=card.type_line,
             oracle_text=card.oracle_text,
             image_uris=card.image_uris,
+            finishes=card.finishes,
         )
 
 
@@ -547,11 +551,13 @@ class ProfileVaultEntryResponse(BaseModel):
     id: uuid.UUID
     owner_user_id: uuid.UUID
     card: ProfileVaultCardResponse
+    # One entry per printing and finish (#577); season copies keep their Season Pool finish.
+    finish: CardFinish
     personal_quantity: int
     season_floor_quantity: int
     total_quantity: int
     updated_at: datetime
-    # The running seasons whose pools make up season_floor_quantity.
+    # The running seasons whose pools make up season_floor_quantity, in this finish.
     season_holds: list[ProfileVaultSeasonHoldResponse]
 
     @classmethod
@@ -561,6 +567,7 @@ class ProfileVaultEntryResponse(BaseModel):
             id=entry.id,
             owner_user_id=entry.user_id,
             card=ProfileVaultCardResponse.from_result(result),
+            finish=entry.finish,
             personal_quantity=entry.personal_quantity,
             season_floor_quantity=entry.season_floor_quantity,
             total_quantity=result.total_quantity,
@@ -612,11 +619,16 @@ class ProfileVaultEnvelope(BaseModel):
 class ProfileVaultSaveItemRequest(BaseModel):
     card_printing_id: uuid.UUID
     personal_quantity: int = Field(ge=0, le=MAX_PROFILE_VAULT_QUANTITY)
+    finish: CardFinish = Field(
+        default=CardFinish.NONFOIL,
+        description="One of the finishes the printing comes in; leave it out for nonfoil.",
+    )
 
     def to_service_item(self) -> ProfileVaultSaveItem:
         return ProfileVaultSaveItem(
             card_printing_id=self.card_printing_id,
             personal_quantity=self.personal_quantity,
+            finish=self.finish,
         )
 
 

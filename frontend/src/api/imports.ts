@@ -61,7 +61,10 @@ export async function previewImportFile(
 export async function commitImportToProfileVault(
   rows: ImportCommitRow[]
 ): Promise<ProfileVaultDetail> {
-  const body: Schemas["ImportCommitRequest"] = { rows: rows.map(commitRowBody) };
+  // The Vault keeps the file's finish (#577); a deck keeps none.
+  const body: Schemas["ImportCommitRequest"] = {
+    rows: rows.map((row) => ({ ...commitRowBody(row), finish_hint: row.finishHint ?? null }))
+  };
   const response = await apiFetch<unknown>("/imports/commit/profile-vault", {
     body,
     method: "POST"

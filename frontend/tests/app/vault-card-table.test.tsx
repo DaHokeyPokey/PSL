@@ -94,6 +94,7 @@ describe("Vault card table view", () => {
       "Set",
       "Release date",
       "Rarity",
+      "Finish",
       "Quantity",
       "Selected",
       "Actions"
@@ -104,12 +105,13 @@ describe("Vault card table view", () => {
     expect(within(boltCells[3] as HTMLElement).getByLabelText("Mana cost R")).toBeTruthy();
     expect(within(boltCells[3] as HTMLElement).getByRole("img", { name: "red mana" }).className).toBe("ms ms-cost ms-r");
     // The fixture set has no release date.
-    expect(boltCells.slice(4, 10).map((cell) => cell.textContent)).toEqual([
+    expect(boltCells.slice(4, 11).map((cell) => cell.textContent)).toEqual([
       "1",
       "Instant",
       "Magic 2010",
       "—",
       "Common",
+      "Nonfoil",
       "3"
     ]);
     // A decorative card-type icon sits before the type text.
@@ -256,7 +258,7 @@ describe("Vault card table view", () => {
     expect(within(table).getByLabelText("3 selected Lightning Bolt cards").textContent).toBe("x3");
     // Lightning Bolt has 3 owned copies, so the count stops there.
     expect(addOne).toHaveProperty("disabled", true);
-    expect(within(tableRow(table, "Lightning Bolt")).getAllByRole("cell")[9]?.textContent).toBe("3");
+    expect(within(tableRow(table, "Lightning Bolt")).getAllByRole("cell")[10]?.textContent).toBe("3");
 
     await user.click(within(viewGroup).getByRole("button", { name: "Grid view" }));
     const boltTile = await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" });
@@ -421,16 +423,29 @@ describe("Vault card table sorting, columns, and unowned cards", () => {
       "Set",
       "Release date",
       "Rarity",
+      "Finish",
       "Quantity",
       "Selected"
     ]);
 
     await user.click(within(chooser).getByRole("checkbox", { name: "Art" }));
     await user.click(within(chooser).getByRole("checkbox", { name: "Release date" }));
-    const hiddenHeaders = ["Select", "Name", "Mana cost", "Mana value", "Type", "Set", "Rarity", "Quantity", "Selected", "Actions"];
+    const hiddenHeaders = [
+      "Select",
+      "Name",
+      "Mana cost",
+      "Mana value",
+      "Type",
+      "Set",
+      "Rarity",
+      "Finish",
+      "Quantity",
+      "Selected",
+      "Actions"
+    ];
     const table = within(vaultPanel).getByRole("table", { name: "Vault cards" });
     expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual(hiddenHeaders);
-    expect(within(tableRow(table, "Lightning Bolt")).getAllByRole("cell")).toHaveLength(10);
+    expect(within(tableRow(table, "Lightning Bolt")).getAllByRole("cell")).toHaveLength(11);
     expect(JSON.parse(window.localStorage.getItem(VAULT_COLUMNS_STORAGE_KEY) ?? "null")).toEqual(["art", "released"]);
     // The Deck Library keeps its own choice.
     expect(window.localStorage.getItem("psl.deckLibrary.columns")).toBeNull();
@@ -493,7 +508,9 @@ describe("Vault card table sorting, columns, and unowned cards", () => {
     expect(unownedRow.querySelector(".psl-vault-card-table-art")).toBeTruthy();
     expect(unownedRow.getAttribute("draggable")).not.toBe("true");
     expect(within(unownedRow).getByRole("checkbox", { name: "Select Ornithopter" })).toHaveProperty("disabled", true);
-    expect(within(unownedRow).getAllByRole("cell")[9]?.textContent).toBe("0");
+    // An unowned printing has no Vault row, so no finish.
+    expect(within(unownedRow).getAllByRole("cell")[9]?.textContent).toBe("—");
+    expect(within(unownedRow).getAllByRole("cell")[10]?.textContent).toBe("0");
     expect(within(unownedRow).queryByRole("button", { name: "Delete Ornithopter" })).toBeNull();
 
     // Dragging the unowned row adds nothing to the deck.

@@ -4518,7 +4518,8 @@ a.button[aria-disabled="true"] {
   min-width: 0;
 }
 
-.psl-season-player-pool-finish {
+.psl-season-player-pool-finish,
+.psl-vault-card-finish {
   color: var(--psl-text-muted);
   font-size: 0.78rem;
   text-align: center;
