@@ -275,6 +275,8 @@ def _score(row: SeasonResultSubmission | SeasonMatchResult) -> tuple[Any, ...]:
 
 def _report_own_side(db: Session, match: SeasonMatch, user_id: uuid.UUID) -> SeasonResultSubmission:
     """The player reports their own side by hand before "Complete this week"."""
+    # Agreed for the season's first day, so it has started by midday (#583).
+    match.agreed_match_date = SEASON_START
     asyncio.run(
         submit_match_result(
             SyncBackedSession(db),

@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any, Literal, Protocol, cast
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
@@ -351,6 +351,18 @@ def format_match_time(moment: datetime, timezone: str | None) -> str:
 def format_match_date(value: date) -> str:
     # A match agreed for a date without a time (D-155), "Wed, Dec 9", as formatMatchDate shows it.
     return f"{value:%a}, {value:%b} {value.day}"
+
+
+def agreed_match_start(
+    *, agreed_match_date: date | None, agreed_match_time_at: datetime | None
+) -> datetime | None:
+    """When a match starts (#527, D-155, #583), as agreedMatchStart works it out on the match
+    page: at its agreed time; else 12:00 AM New York on its agreed date; else not yet known."""
+    if agreed_match_time_at is not None:
+        return agreed_match_time_at
+    if agreed_match_date is not None:
+        return datetime.combine(agreed_match_date, time(), tzinfo=ZoneInfo(BUSINESS_TIMEZONE))
+    return None
 
 
 class PlayoffEndBeforeBracketError(SeasonServiceError):

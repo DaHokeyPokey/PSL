@@ -225,6 +225,8 @@ def _regular_week(db: Session, *, dated_rounds: bool = True) -> SimpleNamespace:
         bye_participant_id=players[14].id,
         bye_user_id=players[14].user_id,
     )
+    # The tester's match has started by the time they report it by hand (#583).
+    match["reported"].agreed_match_date = WEEK_TWO.date()
     past_match = _match(season, past, 9, players[0], players[2])
     future_match = _match(season, future, 10, players[0], players[3])
     results = [
@@ -380,6 +382,39 @@ def test_one_player_enters_the_other_confirms_and_it_confirms_with_deck_snapshot
             )
         ).all()
         assert [(card.card_name, card.set_code) for card in snapshot] == [("Lightning Bolt", "clu")]
+
+
+@pytest.mark.parametrize(
+    ("agreed_on", "agreed_after"),
+    [
+        (None, (WEEK_TWO.date(), WEEK_TWO)),
+        (date(2026, 6, 12), (WEEK_TWO.date(), WEEK_TWO)),
+        (date(2026, 6, 9), (date(2026, 6, 9), None)),
+    ],
+    ids=["no_agreement", "agreed_for_later_in_the_week", "already_started"],
+)
+def test_a_match_not_started_by_the_sandbox_clock_is_agreed_for_now_and_confirmed(
+    db: Session, agreed_on: date | None, agreed_after: tuple[date, datetime | None]
+) -> None:
+    # A result goes in only once its match starts (#583), so "Complete this week" agrees a match
+    # that hasn't started yet for its own now, as the player who enters it.
+    world = _regular_week(db)
+    both = world.match["both"]
+    both.agreed_match_date = agreed_on
+    db.flush()
+
+    outcome = _report_week_two(db, world)
+
+    assert both.id in outcome.confirmed_match_ids
+    assert outcome.failed_matches == ()
+    agreed_at = both.agreed_match_time_at
+    # SQLite reads the time back without its UTC zone.
+    assert (
+        both.agreed_match_date,
+        agreed_at and agreed_at.replace(tzinfo=UTC),
+    ) == agreed_after
+    if agreed_on is None:
+        assert both.agreed_match_time_set_by_user_id == both.player_one_user_id
 
 
 def test_the_confirmed_match_shows_both_decks_with_their_current_names_and_printings(

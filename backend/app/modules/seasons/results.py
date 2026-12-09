@@ -41,6 +41,7 @@ from app.modules.seasons.shared import (
     MatchNotice,
     _load_match_notice,
     _notify_user,
+    agreed_match_start,
     format_match_time,
 )
 from app.modules.seasons.standings import StandingRow, build_regular_season_standings
@@ -1107,6 +1108,18 @@ async def submit_match_result(
                 ("match_not_open_for_submission",),
                 code="match_not_open_for_submission",
                 message="This match is finished or cancelled, so it takes no new result.",
+            )
+        # Like the match page, entry waits for the match to start: an early entry would open the
+        # Weekly Adds early and lock the one before it (#583).
+        start = agreed_match_start(
+            agreed_match_date=match.agreed_match_date,
+            agreed_match_time_at=match.agreed_match_time_at,
+        )
+        if start is None or timestamp < start:
+            raise ResultValidationError(
+                ("match_not_started",),
+                code="match_not_started",
+                message="This match hasn't started yet. Enter its result once it starts.",
             )
 
         result = await _load_match_result(db, match_id=match.id, for_update=True)

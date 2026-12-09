@@ -43,6 +43,7 @@ from app.modules.seasons.shared import (
     _business_today,
     _catch_up_current_week,
     _weekly_add_current_week,
+    agreed_match_start,
     season_pool_row_conditions,
     season_set_ids,
 )
@@ -170,11 +171,9 @@ class _MatchStart:
 
     @property
     def agreed_start(self) -> datetime | None:
-        if self.agreed_time_at is not None:
-            return self.agreed_time_at
-        if self.agreed_date is not None:
-            return datetime.combine(self.agreed_date, time(), tzinfo=ZoneInfo(BUSINESS_TIMEZONE))
-        return None
+        return agreed_match_start(
+            agreed_match_date=self.agreed_date, agreed_match_time_at=self.agreed_time_at
+        )
 
     def started(self, timestamp: datetime) -> bool:
         start = self.agreed_start

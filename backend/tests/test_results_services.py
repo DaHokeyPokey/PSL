@@ -323,6 +323,8 @@ def _two_players(
     match = _match(
         season=season, schedule=schedule, player_one=one_participant, player_two=two_participant
     )
+    # Agreed for the season's first day, so it has started by the time anyone enters (#583).
+    match.agreed_match_date = date(2099, 6, 1)
     return SimpleNamespace(
         one=one,
         two=two,
@@ -645,6 +647,79 @@ def test_a_second_entry_is_refused_so_the_player_confirms_or_disputes_instead(ac
     assert (refused.value.status_code, refused.value.code) == (409, "result_already_entered")
     assert db.added == []
     assert db.rollback_count == 1
+
+
+def _enter_as_player_one(db: FakeResultsSession, world: SimpleNamespace, now: datetime) -> Any:
+    return asyncio.run(
+        submit_match_result(
+            db,
+            season_id=world.season.id,
+            match_id=world.match.id,
+            actor_user_id=world.one.id,
+            actor_global_roles=(),
+            score=_one_wins(world),
+            now=now,
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("agreed_on", "agreed_at", "now"),
+    [
+        (None, None, ENTERED_AT),
+        (date(2099, 6, 2), ENTERED_AT + timedelta(minutes=1), ENTERED_AT),
+        # 12:00 AM New York on Jun 3 is 4:00 AM UTC, so UTC's Jun 3 is still too early.
+        (date(2099, 6, 3), None, datetime(2099, 6, 3, 3, 59, tzinfo=UTC)),
+    ],
+    ids=["no_agreement", "before_the_agreed_time", "before_new_york_reaches_the_agreed_date"],
+)
+def test_an_entry_before_the_match_starts_is_refused_and_opens_no_weekly_add(
+    agreed_on: date | None, agreed_at: datetime | None, now: datetime
+) -> None:
+    # The match page takes a result only once the match starts, and so does the server (#583):
+    # an early entry would open the Weekly Adds early and lock the one before it.
+    world = _two_players()
+    world.match.agreed_match_date, world.match.agreed_match_time_at = agreed_on, agreed_at
+    db = _entering(world)
+
+    with pytest.raises(ResultValidationError) as refused:
+        _enter_as_player_one(db, world, now)
+
+    assert (refused.value.status_code, refused.value.code, refused.value.message) == (
+        422,
+        "match_not_started",
+        "This match hasn't started yet. Enter its result once it starts.",
+    )
+    # Nothing is written: no result, no entry, no notice of an open Weekly Add.
+    assert (db.added, db.commit_count, db.rollback_count) == ([], 0, 1)
+    assert world.match.result_activity_started_at is None
+
+
+@pytest.mark.parametrize(
+    ("agreed_on", "agreed_at"),
+    [(date(2099, 6, 2), ENTERED_AT), (date(2099, 6, 2), None)],
+    ids=["at_the_agreed_time", "after_12_am_new_york_on_the_agreed_date"],
+)
+def test_an_entry_once_the_match_starts_is_accepted(
+    agreed_on: date, agreed_at: datetime | None
+) -> None:
+    world = _two_players()
+    world.match.agreed_match_date, world.match.agreed_match_time_at = agreed_on, agreed_at
+    db = _entering(
+        world,
+        [date(2099, 6, 1)],
+        [_round(world.match, SeasonScheduleKind.REGULAR_SEASON)],
+        [world.one, world.two],
+        [],
+        [],
+    )
+
+    context = _enter_as_player_one(db, world, ENTERED_AT)
+
+    entry = next(item for item in db.added if isinstance(item, SeasonResultSubmission))
+    assert context.all_submissions == (entry,)
+    assert world.match.result_activity_started_at == ENTERED_AT
+    assert db.commit_count == 1
 
 
 # Each result write: the service, who makes it, and its own fields.
