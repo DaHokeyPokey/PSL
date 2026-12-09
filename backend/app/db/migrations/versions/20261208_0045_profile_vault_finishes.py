@@ -12,8 +12,10 @@ player and printing. Existing rows get their finish so every printing keeps its 
   several finishes, or none, gives nonfoil (D-173). Copies moved in from seasons that already ended
   are the player's own; their old pool finish isn't rebuilt from history.
 - Season-held copies (season_floor_quantity) split by finish as the running seasons' Season Pool
-  rows hold them (D-174). A stored floor those rows don't add up to stays on the own-copies row,
-  so no copy is lost; the next pool sync of that card sets it per finish.
+  rows hold them (D-174). First the upgrade refuses, changing nothing, while any player's stored
+  floor for a printing differs from the copies those rows hold, a row-less printing included
+  (AID-499): every later sync is per finish, so a floor no pool finish holds would stay locked.
+  Reconcile such floors with the running seasons' Season Pools, then upgrade.
 
 The downgrade drops the finish and restores the key per printing. It loses no finish (D-146,
 AID-497): while any row isn't nonfoil, it refuses; restore a backup taken before this revision
@@ -43,6 +45,19 @@ _HELD = """
     GROUP BY pool.user_id, pool.card_printing_id, pool.finish
     HAVING SUM(pool.quantity) > 0
 """
+# Players' printings whose stored floor isn't their running pools' copies, a printing with only
+# one of the two included. Read before the split, when each has one row per player and printing.
+_MISMATCHED_FLOORS = f"""
+    SELECT count(*)
+    FROM profile_vault_entries AS entry
+    FULL JOIN (
+        SELECT held.user_id, held.card_printing_id, SUM(held.quantity) AS quantity
+        FROM ({_HELD}) AS held
+        GROUP BY held.user_id, held.card_printing_id
+    ) AS pools
+        ON pools.user_id = entry.user_id AND pools.card_printing_id = entry.card_printing_id
+    WHERE COALESCE(entry.season_floor_quantity, 0) <> COALESCE(pools.quantity, 0)
+"""
 
 
 def upgrade() -> None:
@@ -50,6 +65,15 @@ def upgrade() -> None:
     op.execute(
         "LOCK TABLE seasons, season_card_pool_entries, profile_vault_entries IN EXCLUSIVE MODE"
     )
+    # Every later sync is per finish, so a floor split from a count no pool holds stays locked.
+    mismatched = op.get_bind().scalar(sa.text(_MISMATCHED_FLOORS))
+    if mismatched:
+        cards = "Vault card holds" if mismatched == 1 else "Vault cards hold"
+        raise RuntimeError(
+            f"Refusing to add the Vault finish: {mismatched} {cards} a season-held count that "
+            "the running seasons' Season Pools don't add up to (#577, AID-499). Reconcile those "
+            "season-held counts with the running seasons' Season Pools, then upgrade again."
+        )
     op.add_column(
         _TABLE,
         sa.Column(
@@ -72,8 +96,9 @@ def upgrade() -> None:
             AND card.finishes ->> 0 IN ('foil', 'etched')
         """
     )
-    # Rows whose floor is exactly their running pools' copies split by those pools' finishes. A row
-    # the pools hold only in its own finish is already right, and stays untouched.
+    # Every floor is its running pools' copies (checked above), so the rows the pools hold in
+    # another finish split by those pools' finishes. A row the pools hold only in its own finish is
+    # already right, and stays untouched.
     op.execute(
         f"""
         CREATE TEMPORARY TABLE vault_finish_split ON COMMIT DROP AS
@@ -82,8 +107,7 @@ def upgrade() -> None:
         JOIN ({_HELD}) AS held
             ON held.user_id = entry.user_id AND held.card_printing_id = entry.card_printing_id
         GROUP BY entry.id
-        HAVING SUM(held.quantity) = entry.season_floor_quantity
-            AND bool_or(held.finish <> entry.finish)
+        HAVING bool_or(held.finish <> entry.finish)
         """
     )
     op.execute(

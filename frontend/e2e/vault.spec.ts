@@ -353,8 +353,11 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
                 cmc: "1",
                 type_line: "Artifact",
                 oracle_text: null,
-                image_uris: { normal: imageUri, small: imageUri }
+                image_uris: { normal: imageUri, small: imageUri },
+                finishes: ["nonfoil"]
               },
+              // One Vault entry per printing and finish (#577).
+              finish: "nonfoil",
               personal_quantity: 2,
               season_floor_quantity: 0,
               total_quantity: 2,
@@ -386,7 +389,7 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     await viewGroup.getByRole("button", { name: "Table view" }).click();
     const table = vaultPanel.getByRole("table", { name: "Vault cards" });
     await expect(table).toBeVisible();
-    for (const header of ["Art", "Name", "Mana cost", "Mana value", "Type", "Set", "Rarity", "Quantity", "Actions"]) {
+    for (const header of ["Art", "Name", "Mana cost", "Mana value", "Type", "Set", "Rarity", "Finish", "Quantity", "Actions"]) {
       await expect(table.getByRole("columnheader", { name: header, exact: true })).toBeAttached();
     }
     await expect(table.getByRole("button", { name: "View details for Table Card 26" })).toBeVisible();
@@ -563,6 +566,7 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
               id: `row-entry-${index + 1}`,
               owner_user_id: "user-1",
               card: rowCard(`row-vault-${index + 1}`, `Row Vault ${index + 1}`),
+              finish: "nonfoil",
               personal_quantity: 2,
               season_floor_quantity: 0,
               total_quantity: 2,

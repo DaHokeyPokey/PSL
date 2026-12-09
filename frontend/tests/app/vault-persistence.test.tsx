@@ -5881,29 +5881,39 @@ describe("Vault finishes (#577)", () => {
   const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
   type VaultRow = NonNullable<Parameters<typeof profileVaultEnvelope>[0]>["items"];
 
-  // The Vault holds `rows`; a save answers with the rows it sent. `boltFinishes` replaces the search
-  // Lightning Bolt's finishes.
-  function finishVaultFetch(rows: VaultRow, boltFinishes?: string[]) {
+  // The Vault holds `rows`, one per printing and finish. A save sets each row's own copies as the
+  // server does: season floors and holds stay, and a row left with no copies goes. `boltFinishes`
+  // replaces the search Lightning Bolt's finishes.
+  function finishVaultFetch(rows: NonNullable<VaultRow>, boltFinishes?: string[]) {
+    let stored = rows;
+    let version = "vault-v1";
     return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = requestUrl(input);
       if (url.pathname.endsWith("/profile/me/vault") && init?.method === "PUT") {
         const body = JSON.parse(String(init.body)) as {
           items: Array<{ card_printing_id: string; finish: "etched" | "foil" | "nonfoil"; personal_quantity: number }>;
         };
-        return jsonResponse(
-          profileVaultEnvelope({
-            items: body.items.map((item) => ({
-              card: rows?.find((row) => row.card.id === item.card_printing_id)?.card ?? PROFILE_VAULT_LIGHTNING_BOLT_CARD,
+        const isRow = (row: (typeof stored)[number], item: (typeof body.items)[number]) =>
+          row.card.id === item.card_printing_id && (row.finish ?? "nonfoil") === item.finish;
+        stored = [
+          ...stored.map((row) => ({
+            ...row,
+            personalQuantity: body.items.find((item) => isRow(row, item))?.personal_quantity ?? 0
+          })),
+          ...body.items
+            .filter((item) => !stored.some((row) => isRow(row, item)))
+            .map((item) => ({
+              card: stored.find((row) => row.card.id === item.card_printing_id)?.card ?? PROFILE_VAULT_LIGHTNING_BOLT_CARD,
               finish: item.finish,
               personalQuantity: item.personal_quantity,
               seasonFloorQuantity: 0
-            })),
-            version: "vault-v2"
-          })
-        );
+            }))
+        ].filter((row) => row.personalQuantity + row.seasonFloorQuantity > 0);
+        version = "vault-v2";
+        return jsonResponse(profileVaultEnvelope({ items: stored, version }));
       }
       if (url.pathname.endsWith("/profile/me/vault")) {
-        return jsonResponse(profileVaultEnvelope({ items: rows }));
+        return jsonResponse(profileVaultEnvelope({ items: stored, version }));
       }
       if (url.pathname.endsWith("/cards/sets/search")) {
         return setSearchResponse(url);
@@ -6088,6 +6098,25 @@ describe("Vault finishes (#577)", () => {
         vault_version: "vault-v1"
       }
     ]);
+
+    // The nonfoil row keeps the copy its season holds, so it survives the save as a held-only row.
+    expect(tileFinishes(vaultPanel)).toEqual(["Foil", "Nonfoil"]);
+    await user.click(
+      within(finishTile(vaultPanel, "Nonfoil")).getByRole("button", { name: "View details for Lightning Bolt" })
+    );
+    const heldDialog = await screen.findByRole("dialog", { name: "Lightning Bolt details" });
+    const heldPrinting = within(heldDialog).getByRole("group", { name: "Card printing" });
+    expect(within(heldPrinting).getByText("Nonfoil")).toBeTruthy();
+    expect(within(heldPrinting).getByText("You own 3")).toBeTruthy();
+    expect(within(heldDialog).queryByRole("form", { name: "Change finish" })).toBeNull();
+    await user.click(within(heldDialog).getAllByRole("button", { name: "Close card details" })[0]!);
+
+    // Reopened, the Vault reads both rows back: 2 own foil copies and the held nonfoil one.
+    cleanup();
+    renderVaultRoute();
+    const reopenedPanel = await openFinishVault(user);
+    expect(tileFinishes(reopenedPanel)).toEqual(["Foil", "Nonfoil"]);
+    expect(within(reopenedPanel).getByText("1 printing · 3 copies")).toBeTruthy();
   });
 
   it("names each held copy's finish when Delete cannot remove it", async () => {

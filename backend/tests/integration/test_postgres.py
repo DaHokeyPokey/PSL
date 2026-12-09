@@ -194,14 +194,29 @@ def postgres_engine(
 
 
 @pytest.fixture(autouse=True)
-def _no_foil_or_etched_vault_rows_left(request: pytest.FixtureRequest) -> Iterator[None]:
-    """Migration 0045's downgrade refuses while any Vault row is foil or etched (#577, D-146), and
-    this module's migration tests run it, so no test leaves such a row for the next one."""
+def _vault_ready_for_migration_0045(request: pytest.FixtureRequest) -> Iterator[None]:
+    """This module's migration tests run migration 0045 both ways, and it refuses foil or etched
+    Vault rows on the way down and floors the running pools don't add up to on the way up (#577,
+    AID-499). So no test leaves either, nor a running season's foil or etched pool copy, which
+    0045 would split into a foil or etched Vault row again on the next test's upgrade."""
     yield
     if "postgres_engine" not in request.fixturenames:
         return
     loop = request.getfixturevalue("integration_loop")
-    loop.run_until_complete(_delete_foil_and_etched_vault_rows(db_session.get_sessionmaker()))
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def forget_running_foil_and_etched_pool_copies() -> None:
+        async with sessionmaker.begin() as session:
+            await session.execute(
+                text(
+                    "DELETE FROM season_card_pool_entries AS pool USING seasons AS season "
+                    "WHERE season.id = pool.season_id AND pool.finish <> 'nonfoil' "
+                    "AND season.status NOT IN ('completed', 'archived')"
+                )
+            )
+
+    loop.run_until_complete(forget_running_foil_and_etched_pool_copies())
+    loop.run_until_complete(_align_vault_with_the_running_pools(sessionmaker))
 
 
 def test_migration_head_and_runtime_search_path(
@@ -5000,9 +5015,19 @@ async def _vault_quantities(sessionmaker: Any, user_id: UUID) -> dict[_VaultKey,
         }
 
 
-async def _delete_foil_and_etched_vault_rows(sessionmaker: Any) -> None:
-    """Clears the Vault rows migration 0045's downgrade refuses to lose (#577), so a test can
-    run the migrations below it. Below 0045 there is no finish, so nothing to clear."""
+async def _align_vault_with_the_running_pools(sessionmaker: Any) -> None:
+    """Readies the Vault for migration 0045 either way (#577): its downgrade refuses while any row is
+    foil or etched (D-146), and its upgrade while a player's stored floor for a printing isn't
+    the running pools' copies (AID-499). Tests seed rows freely, so this drops foil and etched
+    rows and sets each printing's floor, on one row, to its running pools' copies over every
+    finish. Below 0045 there is no finish to drop."""
+    running_copies = (
+        "SELECT pool.user_id, pool.card_printing_id, SUM(pool.quantity) AS quantity "
+        "FROM season_card_pool_entries AS pool "
+        "JOIN seasons AS season ON season.id = pool.season_id "
+        "WHERE season.status NOT IN ('completed', 'archived') "
+        "GROUP BY pool.user_id, pool.card_printing_id HAVING SUM(pool.quantity) > 0"
+    )
     async with sessionmaker.begin() as session:
         await session.execute(
             text(
@@ -5012,6 +5037,34 @@ async def _delete_foil_and_etched_vault_rows(sessionmaker: Any) -> None:
                 "AND column_name = 'finish') THEN "
                 "DELETE FROM profile_vault_entries WHERE finish <> 'nonfoil'; "
                 "END IF; END $$"
+            )
+        )
+        await session.execute(
+            text(
+                "UPDATE profile_vault_entries AS entry "
+                "SET season_floor_quantity = COALESCE(held.quantity, 0) "
+                "FROM profile_vault_entries AS same "
+                f"LEFT JOIN ({running_copies}) AS held "
+                "ON held.user_id = same.user_id AND held.card_printing_id = same.card_printing_id "
+                "WHERE same.id = entry.id "
+                "AND entry.season_floor_quantity <> COALESCE(held.quantity, 0)"
+            )
+        )
+        await session.execute(
+            text(
+                "INSERT INTO profile_vault_entries (id, user_id, card_printing_id, "
+                "personal_quantity, season_floor_quantity, created_at, updated_at) "
+                "SELECT gen_random_uuid(), held.user_id, held.card_printing_id, 0, held.quantity, "
+                f"now(), now() FROM ({running_copies}) AS held "
+                "WHERE NOT EXISTS (SELECT 1 FROM profile_vault_entries AS entry "
+                "WHERE entry.user_id = held.user_id "
+                "AND entry.card_printing_id = held.card_printing_id)"
+            )
+        )
+        await session.execute(
+            text(
+                "DELETE FROM profile_vault_entries "
+                "WHERE personal_quantity = 0 AND season_floor_quantity = 0"
             )
         )
 
@@ -5989,8 +6042,8 @@ def test_vault_floor_repair_migration_fixes_stale_floors_and_leaves_correct_ones
     assert integration_loop.run_until_complete(correct_entry_updated_at()) == {untouched_at}
 
     # Running the repair again changes nothing: it sets the floor per printing, and 0045 splits it
-    # by finish again.
-    integration_loop.run_until_complete(_delete_foil_and_etched_vault_rows(sessionmaker))
+    # by finish again. The foil rows go first, as 0045's downgrade refuses them (#577).
+    integration_loop.run_until_complete(_align_vault_with_the_running_pools(sessionmaker))
     assert _downgrade_from_head(before_repair).returncode == 0
     rerun = _run_alembic("upgrade", "head")
     assert rerun.returncode == 0, rerun.stderr
@@ -6582,9 +6635,9 @@ def test_vault_season_end_repair_migration_moves_ended_seasons_cards_once(
     ) == {correct: (0, 4)}
     assert integration_loop.run_until_complete(correct_entry_updated_at(correct)) == {untouched_at}
 
-    # Earlier tests' running seasons hold foil copies that 0045 has split out again, and 0045
-    # would refuse first (#577).
-    integration_loop.run_until_complete(_delete_foil_and_etched_vault_rows(sessionmaker))
+    # 0045 refuses foil rows on the way down and floors the pools don't hold on the way up (#577,
+    # AID-499), so the Vault matches the running pools before the migrations run.
+    integration_loop.run_until_complete(_align_vault_with_the_running_pools(sessionmaker))
     # Undoing the repair is refused and changes nothing: upgrading again would move the
     # ended seasons' copies a second time.
     refused = _run_alembic("downgrade", before_repair)
@@ -6934,6 +6987,8 @@ def test_empty_pool_rows_migration_deletes_rows_at_zero_and_reruns_cleanly(
                     _pool_entry(season_id, player_id, cards[0], CardFinish.NONFOIL, 0),
                     _pool_entry(season_id, player_id, cards[0], CardFinish.FOIL, 2),
                     _pool_entry(season_id, player_id, cards[1], CardFinish.NONFOIL, 0),
+                    # The Vault holds the pool's copies, or migration 0045 refuses (AID-499).
+                    _vault_entry(player_id, cards[0], 0, 2),
                 ]
             )
         return cards
@@ -6962,7 +7017,9 @@ def test_empty_pool_rows_migration_deletes_rows_at_zero_and_reruns_cleanly(
     expected = [(cards[0], CardFinish.FOIL, 2)]
     assert integration_loop.run_until_complete(pool_rows()) == expected
 
-    # The downgrade restores nothing, and running the migration again changes nothing.
+    # The downgrade restores nothing, and running the migration again changes nothing. 0045 has
+    # split the foil copies into a foil Vault row, which its downgrade refuses (#577).
+    integration_loop.run_until_complete(_align_vault_with_the_running_pools(sessionmaker))
     assert _run_alembic("downgrade", before_migration).returncode == 0
     assert integration_loop.run_until_complete(pool_rows()) == expected
     rerun = _run_alembic("upgrade", "head")
@@ -7698,6 +7755,11 @@ def test_bye_picks_migration_moves_each_bye_pack_to_its_bye_week_and_reruns_clea
                 totals[user_id, card_id] = totals.get((user_id, card_id), 0) + quantity
             session.add_all(
                 _pool_entry(season_id, user_id, card_id, CardFinish.NONFOIL, quantity)
+                for (user_id, card_id), quantity in totals.items()
+            )
+            # The Vault holds the pool's copies, or migration 0045 refuses (AID-499).
+            session.add_all(
+                _vault_entry(user_id, card_id, 0, quantity)
                 for (user_id, card_id), quantity in totals.items()
             )
         return x_card, y_card
