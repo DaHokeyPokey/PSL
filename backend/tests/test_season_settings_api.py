@@ -23,6 +23,8 @@ from app.modules.seasons.models import (
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonScheduleKind,
+    SeasonScheduleStatus,
     SeasonStatus,
     WeekDay,
 )
@@ -33,7 +35,9 @@ from app.modules.seasons.services import (
     create_season,
 )
 from tests.support.season_api_fixtures import (
+    PUBLISHED_SCHEDULE_LAST_ROUND_SQL,
     FakeDb,
+    FakeExecuteResult,
     FakeSeasonSession,
     _season,
     _set_record,
@@ -771,6 +775,104 @@ def test_draft_settings_accept_a_start_date_before_business_today() -> None:
     )
 
     assert season.season_start_date == start
+    assert db.commit_count == 1
+
+
+class _PublishedScheduleSession(FakeSeasonSession):
+    """The season has a published 5-round regular schedule; other queries stay in queue order."""
+
+    async def execute(self, statement: Any) -> FakeExecuteResult:
+        if str(statement).startswith(PUBLISHED_SCHEDULE_LAST_ROUND_SQL):
+            params = statement.compile().params
+            published_regular = (
+                params["kind_1"] is SeasonScheduleKind.REGULAR_SEASON
+                and params["status_1"] is SeasonScheduleStatus.PUBLISHED
+            )
+            return FakeExecuteResult([5] if published_regular else [])
+        return await super().execute(statement)
+
+
+def _published_season(start: date | None) -> tuple[Season, FakeSeasonSession]:
+    actor = _user()
+    season = _season(
+        uuid.uuid4(),
+        actor.id,
+        selected_set_id=None,
+        status=SeasonStatus.SCHEDULED,
+        catch_up=False,
+        season_start_date=start,
+        season_end_date=date(2099, 3, 1),
+        playoff_start_date=date(2099, 3, 8),
+        playoff_end_date=date(2099, 3, 15),
+    )
+    commissioner = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
+    )
+    return season, _PublishedScheduleSession(execute_results=[[season], [commissioner]])
+
+
+def _save_season_dates(db: FakeSeasonSession, season: Season, *, start: date, end: date) -> None:
+    asyncio.run(
+        season_services.update_season_settings(
+            db,
+            season_id=season.id,
+            actor_user_id=season.created_by_user_id,
+            actor_is_admin=False,
+            selected_set_id=None,
+            secondary_selected_set_id=None,
+            name=None,
+            season_start_date=start,
+            week_start_day=season.week_start_day,
+            business_timezone=season.business_timezone,
+            season_end_date=end,
+            playoff_start_date=season.playoff_start_date,
+            playoff_end_date=season.playoff_end_date,
+            playoff_slots=season.playoff_slots,
+            participant_limit=season.participant_limit,
+            deck_minimum_size=season.deck_minimum_size,
+            initial_pack_count=season.initial_pack_count,
+            season_pack_count=season.season_pack_count,
+            secondary_season_pack_count=season.secondary_season_pack_count,
+            max_copies_per_card=season.max_copies_per_card,
+        )
+    )
+
+
+# The published schedule's 5 rounds start weekly from the season start, so round 5 starts
+# 4 weeks after it (#587).
+_START = date(2099, 1, 3)
+_ROUND_5_START = date(2099, 1, 31)
+
+
+@pytest.mark.parametrize("saved_start", [_START, None])
+def test_settings_refuse_ending_the_regular_season_before_the_schedules_last_round(
+    saved_start: date | None,
+) -> None:
+    # An unset start set in the same save dates the rounds from the new start (AID-506).
+    season, db = _published_season(saved_start)
+
+    with pytest.raises(season_services.SeasonValidationError) as error:
+        _save_season_dates(db, season, start=_START, end=_ROUND_5_START - timedelta(days=1))
+
+    assert error.value.status_code == 422
+    assert error.value.code == "schedule_exceeds_regular_season"
+    assert error.value.message == "The schedule's last round starts after the regular season ends."
+    assert (season.season_start_date, season.season_end_date) == (saved_start, date(2099, 3, 1))
+    assert db.commit_count == 0
+
+
+@pytest.mark.parametrize("end", [_ROUND_5_START, _ROUND_5_START + timedelta(weeks=2)])
+def test_settings_save_an_end_date_that_covers_the_schedules_last_round(end: date) -> None:
+    season, db = _published_season(_START)
+
+    _save_season_dates(db, season, start=_START, end=end)
+
+    assert season.season_end_date == end
     assert db.commit_count == 1
 
 def test_create_season_rejects_overlapping_draft_window(

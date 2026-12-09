@@ -88,6 +88,9 @@ class FakeExecuteResult:
 # The largest pool and Pre-Week 1 totals behind the lowest pack counts (#459). The fake sessions
 # answer them with no cards saved, outside the queued results.
 LARGEST_PACK_TOTAL_SQL = "SELECT max(anon_1.cards)"
+# A published regular schedule's last round, checked when a settings save moves the season dates
+# (#587). The fake sessions answer that there is no published schedule, outside the queue.
+PUBLISHED_SCHEDULE_LAST_ROUND_SQL = "SELECT max(season_schedule_rounds.round_number)"
 
 class FakeSeasonSession:
     def __init__(self, execute_results: list[list[object]]) -> None:
@@ -105,6 +108,8 @@ class FakeSeasonSession:
         self.executed_statements.append(statement)
         if str(statement).startswith(LARGEST_PACK_TOTAL_SQL):
             return FakeExecuteResult([0])
+        if str(statement).startswith(PUBLISHED_SCHEDULE_LAST_ROUND_SQL):
+            return FakeExecuteResult([])
         if self.execute_results:
             return FakeExecuteResult(self.execute_results.pop(0))
         return FakeExecuteResult([])

@@ -730,6 +730,24 @@ async def _load_playoff_bracket_end_date(
     last_round_date = cast(date | None, result.scalars().first())
     return last_round_date + timedelta(days=1) if last_round_date is not None else None
 
+
+async def _load_published_schedule_last_round(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+) -> int | None:
+    result = await db.execute(
+        select(func.max(SeasonScheduleRound.round_number))
+        .join(SeasonSchedule, SeasonSchedule.id == SeasonScheduleRound.schedule_id)
+        .where(
+            SeasonSchedule.season_id == season_id,
+            SeasonSchedule.kind == SeasonScheduleKind.REGULAR_SEASON,
+            SeasonSchedule.status == SeasonScheduleStatus.PUBLISHED,
+        )
+    )
+    return cast(int | None, result.scalars().first())
+
+
 async def update_season_settings(
     db: SeasonDbSession,
     *,
@@ -881,6 +899,29 @@ async def update_season_settings(
             playoff_end_date is None or playoff_end_date < bracket_end_date
         ):
             raise PlayoffEndBeforeBracketError(bracket_end_date)
+        # As at publish (#314), the regular season can't end before a published schedule's last
+        # round starts; that round is dated from the start date this save keeps (#587).
+        if (
+            season_start_date is not None
+            and season_end_date is not None
+            and (
+                season_start_date != season.season_start_date
+                or season_end_date != season.season_end_date
+            )
+        ):
+            last_round_number = await _load_published_schedule_last_round(db, season_id=season.id)
+            last_regular_round_start = (
+                schedules._round_start_date(
+                    Season(season_start_date=season_start_date), last_round_number
+                )
+                if last_round_number is not None
+                else None
+            )
+            if last_regular_round_start is not None and season_end_date < last_regular_round_start:
+                raise SeasonValidationError(
+                    code="schedule_exceeds_regular_season",
+                    message="The schedule's last round starts after the regular season ends.",
+                )
         if (
             include_commissioner_as_member != season.include_commissioner_as_member
             and await _has_published_regular_schedule(db, season_id=season.id)
