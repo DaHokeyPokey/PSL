@@ -381,6 +381,20 @@ async def _read_import_body(request: Request) -> bytes:
     return b"".join(chunks)
 
 
+# At most this many import sources parse at once, in any format; others wait for a slot.
+# One workbook at the limits peaks near 229 MiB, and the rate limit is per user (#584).
+IMPORT_PARSE_MAX_CONCURRENCY = 2
+_import_parse_slots = asyncio.Semaphore(IMPORT_PARSE_MAX_CONCURRENCY)
+
+
+def _release_import_parse_slot(task: asyncio.Task[Any]) -> None:
+    try:
+        task.exception()
+    except asyncio.CancelledError:
+        pass
+    _import_parse_slots.release()
+
+
 async def _preview(
     db: SearchDbSession,
     destination: ImportDestination,
@@ -391,15 +405,26 @@ async def _preview(
     worksheet: int | None = None,
     season_set_ids: Set[uuid.UUID] | None = None,
 ) -> ImportPreviewEnvelope:
-    # Parsing a large workbook is CPU-bound; keep it off the event loop.
-    parsed = await asyncio.to_thread(
-        parse_import_source,
-        kind=_KINDS[destination],
-        text=text,
-        data=data,
-        filename=filename,
-        sheet_index=worksheet,
-    )
+    # Parsing a large workbook is CPU-bound; keep it off the event loop, a few at a time.
+    await _import_parse_slots.acquire()
+    try:
+        task = asyncio.create_task(
+            asyncio.to_thread(
+                parse_import_source,
+                kind=_KINDS[destination],
+                text=text,
+                data=data,
+                filename=filename,
+                sheet_index=worksheet,
+            )
+        )
+    except BaseException:
+        _import_parse_slots.release()
+        raise
+    # A thread cannot be stopped, so its slot is freed when it finishes, even if the request
+    # is cancelled.
+    task.add_done_callback(_release_import_parse_slot)
+    parsed = await asyncio.shield(task)
     if isinstance(parsed, SheetChoice):
         preview = ImportPreviewResponse.worksheet_required(
             destination=destination, filename=filename, choice=parsed

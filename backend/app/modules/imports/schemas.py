@@ -168,11 +168,13 @@ class ImportPreviewRow(BaseModel):
     finish_hint: str | None = None
     source_metadata: dict[str, str] = {}
     printing: ImportPrintingSummary | None = None
-    candidates: list[ImportPrintingSummary] = []
+    # The index of the row's candidate printings in the preview's `candidate_sets`, or null
+    # when it has none; rows with the same card share one set (#584).
+    candidate_set: int | None = None
     candidate_count: int = 0
 
     @classmethod
-    def from_resolution(cls, resolution: RowResolution) -> Self:
+    def from_resolution(cls, resolution: RowResolution, candidate_set: int | None) -> Self:
         row = resolution.row
         return cls(
             line_number=row.line_number,
@@ -190,7 +192,7 @@ class ImportPreviewRow(BaseModel):
             printing=None
             if resolution.printing is None
             else ImportPrintingSummary.from_result(resolution.printing),
-            candidates=[ImportPrintingSummary.from_result(c) for c in resolution.candidates],
+            candidate_set=candidate_set,
             candidate_count=resolution.candidate_count,
         )
 
@@ -229,6 +231,9 @@ class ImportPreviewResponse(BaseModel):
     total_rows: int = 0
     counts: ImportPreviewCounts = ImportPreviewCounts()
     rows: list[ImportPreviewRow] = []
+    # The ambiguous and inferred rows' candidate printings, in candidate order and at most
+    # 20 each, listed once per card however many rows name it (#584).
+    candidate_sets: list[list[ImportPrintingSummary]] = []
 
     @classmethod
     def worksheet_required(
@@ -252,9 +257,17 @@ class ImportPreviewResponse(BaseModel):
         parsed: ParseResult,
         resolutions: Sequence[RowResolution],
     ) -> Self:
+        # Rows that share a match share its candidates, so each set gets one index.
+        set_indexes: dict[tuple[CardSearchResult, ...], int] = {}
+        for resolution in resolutions:
+            if resolution.candidates:
+                set_indexes.setdefault(resolution.candidates, len(set_indexes))
         rows = sorted(
             [
-                *(ImportPreviewRow.from_resolution(resolution) for resolution in resolutions),
+                *(
+                    ImportPreviewRow.from_resolution(r, set_indexes.get(r.candidates))
+                    for r in resolutions
+                ),
                 *(ImportPreviewRow.from_parse_issue(issue) for issue in parsed.issues),
             ],
             key=lambda row: row.line_number,
@@ -272,6 +285,10 @@ class ImportPreviewResponse(BaseModel):
             total_rows=len(rows),
             counts=ImportPreviewCounts(**counts),
             rows=rows,
+            candidate_sets=[
+                [ImportPrintingSummary.from_result(c) for c in candidates]
+                for candidates in set_indexes
+            ],
         )
 
 

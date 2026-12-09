@@ -47,6 +47,7 @@ function previewEnvelope(overrides: Record<string, unknown> = {}): unknown {
       total_rows: 3,
       counts: { exact: 3, inferred: 0, ambiguous: 0, unresolved: 0, unsupported: 0, parse_error: 0 },
       rows: [],
+      candidate_sets: [],
       ...overrides
     }
   };
@@ -162,7 +163,7 @@ function previewRow(lineNumber: number, status: string, overrides: Record<string
     finish_hint: null,
     source_metadata: {},
     printing: null,
-    candidates: [],
+    candidate_set: null,
     candidate_count: 0,
     ...overrides
   };
@@ -179,6 +180,14 @@ function printing(setName: string, setCode: string, collectorNumber: string): Re
   };
 }
 
+// The inferred and ambiguous rows' candidates; rows point at them by index, as the backend sends them (#584).
+const MIXED_CANDIDATE_SETS = [
+  [printing("Limited Edition Alpha", "lea", "54"), printing("Limited Edition Beta", "leb", "55")],
+  [
+    printing("Limited Edition Alpha", "lea", "294"),
+    { ...printing("Limited Edition Beta", "leb", "295"), rarity: null, finishes: ["nonfoil", "foil"] }
+  ]
+];
 // One row of each status, carrying the details that status shows.
 const MIXED_ROWS = [
   previewRow(1, "exact", {
@@ -193,17 +202,14 @@ const MIXED_ROWS = [
     card_name: "Counterspell",
     printing: printing("Limited Edition Alpha", "lea", "54"),
     candidate_count: 2,
-    candidates: [printing("Limited Edition Alpha", "lea", "54"), printing("Limited Edition Beta", "leb", "55")]
+    candidate_set: 0
   }),
   // The backend lists at most 20 candidates, so the count can be larger than the list.
   previewRow(3, "ambiguous", {
     card_name: "Forest",
     section: "mainboard",
     candidate_count: 12,
-    candidates: [
-      printing("Limited Edition Alpha", "lea", "294"),
-      { ...printing("Limited Edition Beta", "leb", "295"), rarity: null, finishes: ["nonfoil", "foil"] }
-    ]
+    candidate_set: 1
   }),
   previewRow(4, "unresolved", {
     card_name: null,
@@ -226,13 +232,15 @@ const MIXED_ROWS = [
 const MIXED_PREVIEW = previewEnvelope({
   total_rows: 6,
   counts: { exact: 1, inferred: 1, ambiguous: 1, unresolved: 1, unsupported: 1, parse_error: 1 },
-  rows: MIXED_ROWS
+  rows: MIXED_ROWS,
+  candidate_sets: MIXED_CANDIDATE_SETS
 });
 const MIXED_DECK_PREVIEW = previewEnvelope({
   destination: "profile_deck",
   total_rows: 6,
   counts: { exact: 1, inferred: 1, ambiguous: 1, unresolved: 1, unsupported: 1, parse_error: 1 },
-  rows: MIXED_ROWS
+  rows: MIXED_ROWS,
+  candidate_sets: MIXED_CANDIDATE_SETS
 });
 const ALPHA_COUNTERSPELL = "Limited Edition Alpha (LEA) #54 · common · nonfoil";
 const BETA_COUNTERSPELL = "Limited Edition Beta (LEB) #55 · common · nonfoil";
@@ -1368,8 +1376,12 @@ describe("Profile import wizard row reconciliation", () => {
             card_name: "Island",
             section: "sideboard",
             candidate_count: 2,
-            candidates: [printing("Limited Edition Alpha", "lea", "288"), printing("Limited Edition Beta", "leb", "289")]
+            candidate_set: 2
           })
+        ],
+        candidate_sets: [
+          ...MIXED_CANDIDATE_SETS,
+          [printing("Limited Edition Alpha", "lea", "288"), printing("Limited Edition Beta", "leb", "289")]
         ]
       })
     );
@@ -2296,7 +2308,8 @@ describe("Import preview review data", () => {
         previewEnvelope({
           total_rows: 120,
           counts: { exact: 20, inferred: 20, ambiguous: 20, unresolved: 20, unsupported: 20, parse_error: 20 },
-          rows
+          rows,
+          candidate_sets: MIXED_CANDIDATE_SETS
         })
       )
     );

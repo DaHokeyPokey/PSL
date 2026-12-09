@@ -6,6 +6,7 @@ import {
   importedPrintingRows,
   importReadiness,
   initialRowStates,
+  rowCandidates,
   sectionExclusionReason,
   type ImportRowState
 } from "../../../src/features/vault/importReconciliation";
@@ -46,7 +47,7 @@ function row(status: PreviewRow["status"], overrides: Partial<PreviewRow> = {}):
     finishHint: null,
     sourceMetadata: {},
     printing: null,
-    candidates: [],
+    candidateSet: null,
     candidateCount: 0,
     ...overrides
   };
@@ -63,17 +64,24 @@ function preview(rows: PreviewRow[], destination: ImportDestination = "profile_v
     worksheets: [],
     totalRows: rows.length,
     counts: { exact: 0, inferred: 0, ambiguous: 0, unresolved: 0, unsupported: 0, parseError: 0 },
-    rows
+    rows,
+    candidateSets: CANDIDATE_SETS
   };
 }
+
+// Rows point at these by index, as the backend lists each card's candidates once (#584).
+const CANDIDATE_SETS = [
+  [printing("inferred-1"), printing("inferred-2")],
+  [printing("ambiguous-1"), printing("ambiguous-2")]
+];
 
 const EXACT = row("exact", { printing: printing("exact-1") });
 const INFERRED = row("inferred", {
   printing: printing("inferred-1"),
-  candidates: [printing("inferred-1"), printing("inferred-2")],
+  candidateSet: 0,
   candidateCount: 2
 });
-const AMBIGUOUS = row("ambiguous", { candidates: [printing("ambiguous-1"), printing("ambiguous-2")], candidateCount: 2 });
+const AMBIGUOUS = row("ambiguous", { candidateSet: 1, candidateCount: 2 });
 const UNRESOLVED = row("unresolved");
 // A backend printing on a row that cannot import must never become a choice.
 const UNSUPPORTED = row("unsupported", { printing: printing("unsupported-1") });
@@ -83,6 +91,17 @@ const included = (printingId: string | null): ImportRowState => ({ excluded: fal
 const excluded = (printingId: string | null): ImportRowState => ({ excluded: true, printingId });
 
 describe("import row reconciliation", () => {
+  it("reads a row's candidates from the preview's shared candidate sets", () => {
+    const rows = [INFERRED, AMBIGUOUS, { ...AMBIGUOUS, lineNumber: 2 }, EXACT];
+
+    expect(rows.map((item) => rowCandidates(item, preview(rows)).map((option) => option.id))).toEqual([
+      ["inferred-1", "inferred-2"],
+      ["ambiguous-1", "ambiguous-2"],
+      ["ambiguous-1", "ambiguous-2"],
+      []
+    ]);
+  });
+
   it("starts exact and inferred rows on the backend printing, ambiguous rows unchosen, and unsupported rows excluded", () => {
     expect(initialRowStates(preview([EXACT, INFERRED, AMBIGUOUS, UNRESOLVED, UNSUPPORTED, PARSE_ERROR]))).toEqual([
       included("exact-1"),

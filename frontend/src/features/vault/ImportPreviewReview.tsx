@@ -2,7 +2,13 @@ import { useRef, useState, type ChangeEvent, type Ref } from "react";
 import { flushSync } from "react-dom";
 
 import type { ImportPreview } from "../../api/imports";
-import { importReadiness, rowBlocksImport, sectionExclusionReason, type ImportRowState } from "./importReconciliation";
+import {
+  importReadiness,
+  rowBlocksImport,
+  rowCandidates,
+  sectionExclusionReason,
+  type ImportRowState
+} from "./importReconciliation";
 
 type PreviewRow = ImportPreview["rows"][number];
 type RowStatus = PreviewRow["status"];
@@ -268,10 +274,11 @@ export function ImportPreviewReview({
                   const label = rowLabel(row);
                   const sectionReason = sectionExclusionReason(row, preview.destination);
                   // Only backend candidates can be chosen, so no other row can get an invented printing.
+                  const candidates = rowCandidates(row, preview);
                   const canChoose =
                     sectionReason === null &&
                     (row.status === "ambiguous" || row.status === "inferred") &&
-                    row.candidates.length > 0;
+                    candidates.length > 0;
                   return (
                     <tr className={state.excluded ? "psl-import-row-excluded" : undefined} key={position}>
                       <td>{row.lineNumber}</td>
@@ -291,7 +298,7 @@ export function ImportPreviewReview({
                                 value={state.printingId ?? ""}
                               >
                                 {row.status === "ambiguous" ? <option value="">Choose a printing</option> : null}
-                                {row.candidates.map((candidate) => (
+                                {candidates.map((candidate) => (
                                   <option key={candidate.id} value={candidate.id}>
                                     {printingOption(candidate)}
                                   </option>

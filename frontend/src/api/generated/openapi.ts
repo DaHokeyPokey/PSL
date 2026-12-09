@@ -2860,6 +2860,11 @@ export interface components {
         /** ImportPreviewResponse */
         ImportPreviewResponse: {
             /**
+             * Candidate Sets
+             * @default []
+             */
+            candidate_sets: components["schemas"]["ImportPrintingSummary"][][];
+            /**
              * @default {
              *       "ambiguous": 0,
              *       "exact": 0,
@@ -2906,11 +2911,8 @@ export interface components {
              * @default 0
              */
             candidate_count: number;
-            /**
-             * Candidates
-             * @default []
-             */
-            candidates: components["schemas"]["ImportPrintingSummary"][];
+            /** Candidate Set */
+            candidate_set: number | null;
             /** Card Name */
             card_name: string | null;
             /** Collector Number */

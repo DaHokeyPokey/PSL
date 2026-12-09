@@ -71,9 +71,10 @@ function previewEnvelope(overrides: Record<string, unknown> = {}): unknown {
           issue: null,
           printing: printing(),
           candidate_count: 1,
-          candidates: [printing()]
+          candidate_set: 0
         }
       ],
+      candidate_sets: [[printing()]],
       ...overrides
     }
   };
@@ -108,13 +109,14 @@ describe("imports API", () => {
       cardName: "Helpful Hunter",
       sourceMetadata: { category: "Lifegain" },
       candidateCount: 1,
+      candidateSet: 0,
       printing: {
         id: "printing-1",
         collectorNumber: "16",
         set: { code: "fdn", releasedAt: "2024-11-15" }
       }
     });
-    expect(preview.rows[0]?.candidates[0]?.set.releasedAt).toBe("2024-11-15");
+    expect(preview.candidateSets[0]?.[0]?.set.releasedAt).toBe("2024-11-15");
   });
 
   it("keeps source metadata keys as the server sent them", async () => {

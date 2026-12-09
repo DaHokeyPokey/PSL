@@ -2104,6 +2104,17 @@
       },
       "ImportPreviewResponse": {
         "properties": {
+          "candidate_sets": {
+            "default": [],
+            "items": {
+              "items": {
+                "$ref": "#/components/schemas/ImportPrintingSummary"
+              },
+              "type": "array"
+            },
+            "title": "Candidate Sets",
+            "type": "array"
+          },
           "counts": {
             "$ref": "#/components/schemas/ImportPreviewCounts",
             "default": {
@@ -2194,7 +2205,8 @@
           "selected_worksheet",
           "total_rows",
           "counts",
-          "rows"
+          "rows",
+          "candidate_sets"
         ],
         "title": "ImportPreviewResponse",
         "type": "object"
@@ -2206,13 +2218,16 @@
             "title": "Candidate Count",
             "type": "integer"
           },
-          "candidates": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/ImportPrintingSummary"
-            },
-            "title": "Candidates",
-            "type": "array"
+          "candidate_set": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Set"
           },
           "card_name": {
             "anyOf": [
@@ -2352,7 +2367,7 @@
           "finish_hint",
           "source_metadata",
           "printing",
-          "candidates",
+          "candidate_set",
           "candidate_count"
         ],
         "title": "ImportPreviewRow",
