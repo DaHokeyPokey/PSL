@@ -2218,7 +2218,12 @@ async def record_weekly_intake(
     timestamp = now or utc_now()
     try:
         _validate_week_number(week_number)
-        _validate_quantity_delta(quantity_delta)
+        # Removals and swaps go through the Weekly Add, among the open week's picks (#329, #581).
+        if quantity_delta < 1:
+            raise CardPoolValidationError(
+                code="weekly_intake_quantity_must_be_positive",
+                message="Weekly intake can only add cards.",
+            )
         season = await _load_season(db, season_id=season_id, for_share=True)
         if season is None:
             raise CardPoolNotFoundError()
@@ -2246,15 +2251,15 @@ async def record_weekly_intake(
             entry_type="player_add",
             request_id=request_id,
             timestamp=timestamp,
-            # One finish of one printing: any increase raises its total.
-            adding=quantity_delta > 0,
+            # One finish of one printing, only added: it raises the printing's total.
+            adding=True,
         )
         await _fit_owner_season_decks_to_pool(
             db,
             season=season,
             owner_user_id=actor_user_id,
             actor_user_id=actor_user_id,
-            added_card_printing_ids={result.card.id} if quantity_delta > 0 else set(),
+            added_card_printing_ids={result.card.id},
             request_id=request_id,
             timestamp=timestamp,
         )
