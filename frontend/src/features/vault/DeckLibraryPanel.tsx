@@ -292,7 +292,6 @@ export function DeckLibraryPanel({
                   cardCount: vaultDeckTotalCardCount(deck),
                   colorIdentity: deck.colorIdentity,
                   id: deck.deckId,
-                  keyCards: deck.keyCards,
                   minimumLegalCardCount: deck.deckSize,
                   name: deck.name,
                   representativeCard: deck.representativeCard,
