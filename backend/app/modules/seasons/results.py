@@ -177,15 +177,16 @@ def _entry_of(submissions: tuple[SeasonResultSubmission, ...]) -> SeasonResultSu
 
 def result_auto_confirm_at(*, round_start_date: date | None, entered_at: datetime) -> datetime:
     """When an unanswered entry confirms itself (#498): the end of the match's week, midnight
-    New York time a week after the round starts, as Weekly Adds count weeks; or, for an entry
-    made or last edited after that, LATE_ENTRY_ANSWER_WINDOW after it."""
+    New York time a week after the round starts, as Weekly Adds count weeks; but never sooner
+    than LATE_ENTRY_ANSWER_WINDOW after the entry was made or last edited, so the other player
+    always has that long to answer (#582)."""
     late_deadline = entered_at + LATE_ENTRY_ANSWER_WINDOW
     if round_start_date is None:
         return late_deadline
     week_end = datetime.combine(
         round_start_date + timedelta(days=7), time(), tzinfo=ZoneInfo(BUSINESS_TIMEZONE)
     )
-    return week_end if entered_at < week_end else late_deadline
+    return max(week_end, late_deadline)
 
 
 def _validate_score(*, match: SeasonMatch, score: MatchResultScore) -> None:
