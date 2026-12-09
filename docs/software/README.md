@@ -212,7 +212,7 @@ Live backend API areas under `/api/v1` include:
 
 ## Match results
 
-One player enters a match result on the match page: winner, score, an optional note and the deck they played. The other player confirms it, which makes it the final result, or disputes it, with an optional note, which leaves it to the commissioner. Until it is answered, the entering player can edit or withdraw the entry, and the weekly board and the playoff cards show "Awaiting confirmation". An entry nobody answers confirms itself at the end of its week (midnight America/New_York); one made or last edited after that confirms itself 48 hours later. See `backend/README.md` for the endpoints.
+One player enters a match result on the match page: winner, score, an optional note and the deck they played. The other player confirms it, which makes it the final result, or disputes it, with an optional note, which leaves it to the commissioner. Until it is answered, the entering player can edit or withdraw the entry, and the weekly board and the playoff cards show "Awaiting confirmation". An entry nobody answers confirms itself at the end of its week (midnight America/New_York), but never sooner than 48 hours after it was made or last edited, so the other player always has at least 48 hours to answer. See `backend/README.md` for the endpoints.
 
 ## Auth and permissions
 

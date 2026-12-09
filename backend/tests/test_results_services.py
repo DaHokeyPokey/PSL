@@ -511,6 +511,34 @@ def test_entering_a_result_keeps_the_match_open_and_tells_the_other_player() -> 
     assert db.commit_count == 1
 
 
+# The match's week starts Jun 1 and ends at midnight New York time a week later.
+WEEK_ONE_ENDS = datetime(2099, 6, 8, 4, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("entered_at", "auto_confirm_at"),
+    [
+        (WEEK_ONE_ENDS - timedelta(days=3), WEEK_ONE_ENDS),
+        # #582: two minutes before the week ends used to leave the other player two minutes.
+        (
+            WEEK_ONE_ENDS - timedelta(minutes=2),
+            WEEK_ONE_ENDS - timedelta(minutes=2) + timedelta(hours=48),
+        ),
+        (WEEK_ONE_ENDS + timedelta(days=1), WEEK_ONE_ENDS + timedelta(days=1, hours=48)),
+    ],
+    ids=["early_in_the_week", "last_minutes_of_the_week", "after_the_week"],
+)
+def test_the_other_player_always_gets_at_least_48_hours_to_answer_an_entry(
+    entered_at: datetime, auto_confirm_at: datetime
+) -> None:
+    assert (
+        result_services.result_auto_confirm_at(
+            round_start_date=date(2099, 6, 1), entered_at=entered_at
+        )
+        == auto_confirm_at
+    )
+
+
 @pytest.mark.parametrize("in_catch_up", [False, True])
 def test_an_entry_snapshots_the_chosen_season_deck(in_catch_up: bool) -> None:
     # A catch-up season takes a past week's result the same way, silently.

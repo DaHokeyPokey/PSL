@@ -73,6 +73,46 @@ def test_one_failing_entry_skips_only_that_entry_and_the_pass_goes_on(
     assert "secret host" not in caplog.text
 
 
+def test_an_entry_in_its_weeks_last_minutes_confirms_48_hours_later_not_at_the_weeks_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # #582: an entry two minutes before its week ended confirmed itself two minutes later.
+    week_ends = datetime(2099, 6, 8, 4, 0, tzinfo=UTC)  # midnight New York, a week after Jun 1
+    entered_at = week_ends - timedelta(minutes=2)
+    row = (uuid.uuid4(), uuid.uuid4(), entered_at, date(2099, 6, 1))
+    confirmed_at: list[datetime] = []
+
+    async def auto_confirm_entry(db: Any, *, timestamp: datetime, **kwargs: Any) -> bool:
+        del db, kwargs
+        confirmed_at.append(timestamp)
+        return True
+
+    class FakeSession:
+        def add(self, value: object) -> None:
+            raise AssertionError(value)
+
+        async def execute(self, statement: Any) -> FakeExecuteResult:
+            del statement
+            return FakeExecuteResult([row])
+
+        async def flush(self) -> None:
+            return None
+
+        async def commit(self) -> None:
+            return None
+
+        async def rollback(self) -> None:
+            return None
+
+    monkeypatch.setattr(result_services, "_auto_confirm_entry", auto_confirm_entry)
+    deadline = entered_at + timedelta(hours=48)
+
+    for now in (week_ends, deadline - timedelta(seconds=1), deadline):
+        asyncio.run(result_services.auto_confirm_due_results(FakeSession(), now=now))
+
+    assert confirmed_at == [deadline]
+
+
 def test_the_auto_confirm_loop_runs_a_pass_every_few_minutes_and_outlives_a_failed_pass(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
