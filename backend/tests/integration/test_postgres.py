@@ -8,6 +8,7 @@ import subprocess
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterator
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -433,6 +434,7 @@ def test_midseason_import_drop_waits_for_and_refuses_an_uncommitted_leftover(
     downgraded = _downgrade_from_head(_PRE_MIDSEASON_DROP_REVISION)
     assert downgraded.returncode == 0, downgraded.stderr
     try:
+        integration_loop.run_until_complete(_set_price_columns(sessionmaker, add=True))
         integration_loop.run_until_complete(insert_season())
 
         returncode, stderr = integration_loop.run_until_complete(
@@ -450,6 +452,7 @@ def test_midseason_import_drop_waits_for_and_refuses_an_uncommitted_leftover(
         )
     finally:
         integration_loop.run_until_complete(delete_rows())
+        integration_loop.run_until_complete(_set_price_columns(sessionmaker, add=False))
         restored = _run_alembic("upgrade", "head")
         assert restored.returncode == 0, restored.stderr
 
@@ -5919,10 +5922,12 @@ def test_vault_floor_repair_migration_fixes_stale_floors_and_leaves_correct_ones
     downgraded = _downgrade_from_head(before_repair)
     assert downgraded.returncode == 0, downgraded.stderr
     try:
+        integration_loop.run_until_complete(_set_price_columns(sessionmaker, add=True))
         stale_season_only, stale_with_personal, stale_partial, correct = (
             integration_loop.run_until_complete(seed())
         )
     finally:
+        integration_loop.run_until_complete(_set_price_columns(sessionmaker, add=False))
         upgraded = _run_alembic("upgrade", "head")
     assert upgraded.returncode == 0, upgraded.stderr
 
@@ -6478,10 +6483,12 @@ def test_vault_season_end_repair_migration_moves_ended_seasons_cards_once(
     downgraded = _downgrade_from_head(before_repair)
     assert downgraded.returncode == 0, downgraded.stderr
     try:
+        integration_loop.run_until_complete(_set_price_columns(sessionmaker, add=True))
         _, cancelled_with_personal, completed, archived_and_running, no_entry, correct = (
             integration_loop.run_until_complete(seed())
         )
     finally:
+        integration_loop.run_until_complete(_set_price_columns(sessionmaker, add=False))
         upgraded = _run_alembic("upgrade", "head")
     assert upgraded.returncode == 0, upgraded.stderr
 
@@ -6867,8 +6874,10 @@ def test_empty_pool_rows_migration_deletes_rows_at_zero_and_reruns_cleanly(
     downgraded = _run_alembic("downgrade", before_migration)
     assert downgraded.returncode == 0, downgraded.stderr
     try:
+        integration_loop.run_until_complete(_set_price_columns(sessionmaker, add=True))
         cards = integration_loop.run_until_complete(seed())
     finally:
+        integration_loop.run_until_complete(_set_price_columns(sessionmaker, add=False))
         upgraded = _run_alembic("upgrade", "head")
     assert upgraded.returncode == 0, upgraded.stderr
 
@@ -7842,13 +7851,33 @@ _LATER_COLUMNS = (
     ("season_decks", "cover_card_printing_id", "uuid"),
     ("season_matches", "agreed_match_date", "date"),
 )
+# The card prices and the price currency (#283): every test that seeds users or cards with
+# today's models at an older revision needs these.
+_PRICE_LATER_COLUMNS = (
+    ("card_printings", "price_usd", "numeric(10, 2)"),
+    ("card_printings", "price_usd_foil", "numeric(10, 2)"),
+    ("card_printings", "price_usd_etched", "numeric(10, 2)"),
+    ("card_printings", "price_eur", "numeric(10, 2)"),
+    ("card_printings", "price_eur_foil", "numeric(10, 2)"),
+    ("card_printings", "price_eur_etched", "numeric(10, 2)"),
+    ("users", "price_currency", "varchar(3) NOT NULL DEFAULT 'usd'"),
+)
 
 
-async def _set_later_columns(sessionmaker: Any, *, add: bool) -> None:
+async def _set_price_columns(sessionmaker: Any, *, add: bool) -> None:
+    await _set_later_columns(sessionmaker, add=add, columns=_PRICE_LATER_COLUMNS)
+
+
+async def _set_later_columns(
+    sessionmaker: Any,
+    *,
+    add: bool,
+    columns: tuple[tuple[str, str, str], ...] | None = None,
+) -> None:
     """Adds the later revisions' columns while a test seeds at an older revision with today's
     models, and drops them again before the upgrade adds them."""
     async with sessionmaker() as session:
-        for table, column, column_type in _LATER_COLUMNS:
+        for table, column, column_type in columns or (*_LATER_COLUMNS, *_PRICE_LATER_COLUMNS):
             await session.execute(
                 text(
                     f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {column_type}"
@@ -8089,8 +8118,10 @@ def test_notification_types_migration_relabels_system_notifications_by_title(
     downgraded = _run_alembic("downgrade", _BYE_PICKS_REVISION)
     assert downgraded.returncode == 0, downgraded.stderr
     try:
+        integration_loop.run_until_complete(_set_price_columns(sessionmaker, add=True))
         integration_loop.run_until_complete(seed())
     finally:
+        integration_loop.run_until_complete(_set_price_columns(sessionmaker, add=False))
         upgraded = _run_alembic("upgrade", "head")
     assert upgraded.returncode == 0, upgraded.stderr
     assert integration_loop.run_until_complete(types()) == relabeled
@@ -8175,6 +8206,9 @@ def test_agreed_date_downgrade_waits_for_and_refuses_an_uncommitted_date_only_ag
     sessionmaker = db_session.get_sessionmaker()
     world = integration_loop.run_until_complete(_seed_catch_up_season(sessionmaker))
     match_id = world.match_ids[2]
+    # Later revisions come off first, so the refusal leaves this one current.
+    at_revision = _run_alembic("downgrade", _AGREED_DATE_REVISION)
+    assert at_revision.returncode == 0, at_revision.stderr
 
     async def downgrade_while_the_date_is_uncommitted() -> tuple[int, str]:
         async with sessionmaker() as writer:
@@ -8215,3 +8249,237 @@ def test_agreed_date_downgrade_waits_for_and_refuses_an_uncommitted_date_only_ag
     finally:
         # A date-only agreement left behind would refuse every later downgrade in this module.
         integration_loop.run_until_complete(_set_agreed(sessionmaker, match_id, on=None, at=None))
+        restored = _run_alembic("upgrade", "head")
+    assert restored.returncode == 0, restored.stderr
+
+
+_PRICES_REVISION = "20261208_0044"
+_PRICE_COLUMNS = (
+    "price_eur",
+    "price_eur_etched",
+    "price_eur_foil",
+    "price_usd",
+    "price_usd_etched",
+    "price_usd_foil",
+)
+
+
+async def _price_columns(engine: AsyncEngine) -> list[tuple[Any, ...]]:
+    async with engine.connect() as connection:
+        result = await connection.execute(
+            text(
+                """
+                SELECT table_name, column_name, data_type, is_nullable, column_default,
+                       character_maximum_length, numeric_precision, numeric_scale
+                FROM information_schema.columns
+                WHERE table_schema = current_schema()
+                  AND (
+                    (table_name = 'users' AND column_name = 'price_currency')
+                    OR (table_name = 'card_printings' AND column_name LIKE 'price\\_%')
+                  )
+                ORDER BY table_name, column_name
+                """
+            )
+        )
+        return [tuple(row) for row in result]
+
+
+def test_prices_migration_adds_the_price_and_currency_columns_and_the_downgrade_drops_them(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+    migration = _alembic_scripts().get_revision(_PRICES_REVISION)
+    assert migration is not None
+    before_migration = migration.down_revision
+    assert isinstance(before_migration, str)
+    user_id = uuid4()
+    added = [
+        *(("card_printings", name, "numeric", "YES", None, None, 10, 2) for name in _PRICE_COLUMNS),
+        ("users", "price_currency", "character varying", "NO", "'usd'::character varying", 3)
+        + (None, None),
+    ]
+
+    def columns() -> list[tuple[Any, ...]]:
+        return integration_loop.run_until_complete(_price_columns(postgres_engine))
+
+    async def set_currency(value: str) -> None:
+        async with sessionmaker.begin() as session:
+            await session.execute(
+                text("UPDATE users SET price_currency = :value WHERE id = :id"),
+                {"id": user_id, "value": value},
+            )
+
+    async def seed_a_eur_account() -> None:
+        async with sessionmaker.begin() as session:
+            session.add(
+                User(
+                    id=user_id,
+                    email=f"price-{user_id.hex[:8]}@example.test",
+                    username=f"price{user_id.hex[:8]}",
+                    password_hash="integration-only",
+                    status=UserStatus.ACTIVE,
+                )
+            )
+        await set_currency("eur")
+        # Only usd and eur are stored, whatever writes the row.
+        with pytest.raises(IntegrityError, match="users_price_currency_ck"):
+            await set_currency("gbp")
+
+    async def stored_currency() -> str | None:
+        async with sessionmaker() as session:
+            return cast(
+                str | None,
+                await session.scalar(
+                    text("SELECT price_currency FROM users WHERE id = :id"), {"id": user_id}
+                ),
+            )
+
+    assert columns() == added
+    integration_loop.run_until_complete(seed_a_eur_account())
+    downgraded = _run_alembic("downgrade", before_migration)
+    try:
+        assert downgraded.returncode == 0, downgraded.stderr
+        assert columns() == []
+    finally:
+        upgraded = _run_alembic("upgrade", "head")
+    assert upgraded.returncode == 0, upgraded.stderr
+    assert columns() == added
+    # An account from before the migration gets USD, with no backfill of card prices.
+    assert integration_loop.run_until_complete(stored_currency()) == "usd"
+
+
+class PricedScryfallClient(EmptyScryfallClient):
+    def __init__(self, prices: dict[str, object]) -> None:
+        self.prices = prices
+
+    async def fetch_sets(self) -> list[dict[str, object]]:
+        return [dict(_PRICED_SET)]
+
+    async def iter_default_cards(self, download_uri: str) -> AsyncIterator[dict[str, object]]:
+        yield {**_PRICED_CARD, "prices": self.prices}
+
+
+_PRICED_SET: dict[str, object] = {
+    "id": str(uuid4()),
+    "code": "zpr",
+    "name": "Priced Set",
+    "set_type": "expansion",
+    "released_at": "2026-12-01",
+    "card_count": 1,
+    "digital": False,
+}
+_PRICED_CARD: dict[str, object] = {
+    "id": str(uuid4()),
+    "oracle_id": str(uuid4()),
+    "set": "zpr",
+    "name": "Priced Card",
+    "lang": "en",
+    "collector_number": "1",
+    "rarity": "common",
+    "layout": "normal",
+    "games": ["paper"],
+    "finishes": ["nonfoil", "foil"],
+    "digital": False,
+    "oversized": False,
+    "promo": False,
+    "set_type": "expansion",
+}
+
+
+def test_postgres_sync_stores_prices_updates_them_and_rewrites_no_unchanged_price(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+    card_id = UUID(str(_PRICED_CARD["id"]))
+
+    async def run_sync(prices: dict[str, object]) -> tuple[int, tuple[Any, ...]]:
+        async with postgres_engine.connect() as lock_connection:
+            async with sessionmaker() as db:
+                run = await sync_scryfall_cards(
+                    db,
+                    client=PricedScryfallClient(prices),
+                    lock=PostgresScryfallSyncLock(lock_connection),
+                )
+        assert run.status is ScryfallSyncRunStatus.SUCCEEDED, run.safe_error_summary
+        async with sessionmaker() as db:
+            card = (
+                await db.scalars(select(CardPrinting).where(CardPrinting.scryfall_id == card_id))
+            ).one()
+            stored = (
+                card.price_usd,
+                card.price_usd_foil,
+                card.price_usd_etched,
+                card.price_eur,
+                card.price_eur_foil,
+                card.price_eur_etched,
+            )
+        return run.cards_upserted_count, stored
+
+    async def check_prices() -> None:
+        first: dict[str, object] = {
+            "usd": "1.5",
+            "usd_foil": "12.349",
+            "eur": "0.07",
+            "eur_foil": None,
+        }
+        assert await run_sync(first) == (
+            1,
+            (Decimal("1.50"), Decimal("12.35"), None, Decimal("0.07"), None, None),
+        )
+        # The same prices read back from Postgres compare equal, so the row isn't written again.
+        assert (await run_sync(first))[0] == 0
+        assert await run_sync({"usd": "99999999.99", "eur_etched": "3", "usd_foil": "junk"}) == (
+            1,
+            (Decimal("99999999.99"), None, None, None, None, Decimal("3.00")),
+        )
+
+    integration_loop.run_until_complete(check_prices())
+
+
+def test_a_new_account_shows_prices_in_usd_until_the_profile_saves_eur(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    async def check_database() -> None:
+        sessionmaker = db_session.get_sessionmaker()
+        user_id = uuid4()
+        async with sessionmaker.begin() as session:
+            session.add(
+                User(
+                    id=user_id,
+                    email=f"cur-{user_id.hex[:8]}@example.test",
+                    username=f"cur{user_id.hex[:8]}",
+                    password_hash="integration-only",
+                    status=UserStatus.ACTIVE,
+                    email_verified_at=datetime(2026, 12, 8, tzinfo=UTC),
+                )
+            )
+
+        async with sessionmaker() as session:
+            view = await profile_services.get_profile(session, user_id=user_id, settings=Settings())
+            assert view.user.price_currency == "usd"
+
+        for _ in range(2):
+            async with sessionmaker() as session:
+                view = await profile_services.update_profile(
+                    session, user_id=user_id, settings=Settings(), price_currency="eur"
+                )
+                assert view.user.price_currency == "eur"
+
+        async with sessionmaker() as session:
+            stored = await session.scalar(select(User.price_currency).where(User.id == user_id))
+            audits = (
+                await session.scalars(
+                    select(AuditLog.metadata_json).where(
+                        AuditLog.action == "user.profile_update",
+                        AuditLog.actor_user_id == user_id,
+                    )
+                )
+            ).all()
+        assert stored == "eur"
+        # Saving the same currency twice audits once.
+        assert audits == [{"price_currency": {"before": "usd", "after": "eur"}}]
+
+    integration_loop.run_until_complete(check_database())

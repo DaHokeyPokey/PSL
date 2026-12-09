@@ -3644,6 +3644,12 @@ export interface components {
             league_stats: components["schemas"]["ProfileLeagueStatsResponse"];
             playoff_stats: components["schemas"]["ProfilePlayoffStatsResponse"];
             /**
+             * Price Currency
+             * @description The currency the player's card prices show in.
+             * @enum {string}
+             */
+            price_currency: "usd" | "eur";
+            /**
              * Recent Matches
              * @description The last 5 counted matches, newest first.
              */
@@ -3825,6 +3831,11 @@ export interface components {
         };
         /** ProfileUpdateRequest */
         ProfileUpdateRequest: {
+            /**
+             * Price Currency
+             * @description Leave it out to keep the saved currency; null is refused.
+             */
+            price_currency?: ("usd" | "eur") | null;
             /** Selected Title Id */
             selected_title_id?: string | null;
             /**

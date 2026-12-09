@@ -4462,6 +4462,15 @@
           "playoff_stats": {
             "$ref": "#/components/schemas/ProfilePlayoffStatsResponse"
           },
+          "price_currency": {
+            "description": "The currency the player's card prices show in.",
+            "enum": [
+              "usd",
+              "eur"
+            ],
+            "title": "Price Currency",
+            "type": "string"
+          },
           "recent_matches": {
             "description": "The last 5 counted matches, newest first.",
             "items": {
@@ -4517,6 +4526,7 @@
           "display_name",
           "avatar_url",
           "timezone",
+          "price_currency",
           "selected_title",
           "available_titles",
           "current_season",
@@ -4949,6 +4959,22 @@
       },
       "ProfileUpdateRequest": {
         "properties": {
+          "price_currency": {
+            "anyOf": [
+              {
+                "enum": [
+                  "usd",
+                  "eur"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Leave it out to keep the saved currency; null is refused.",
+            "title": "Price Currency"
+          },
           "selected_title_id": {
             "anyOf": [
               {

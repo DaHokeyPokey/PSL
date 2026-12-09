@@ -210,6 +210,18 @@ def _as_decimal(value: object) -> Decimal | None:
         return None
 
 
+_PRICE_LIMIT = Decimal("100000000")  # card_printings prices are Numeric(10, 2)
+
+
+def _as_price(value: object) -> Decimal | None:
+    """A price in cents-precision, or None for one the price columns can't hold."""
+    price = _as_decimal(value)
+    if price is None or not price.is_finite() or not 0 <= price < _PRICE_LIMIT:
+        return None
+    # Rounded here, as the column would, so an unchanged price compares equal on the next sync.
+    return price.quantize(Decimal("0.01"))
+
+
 def _as_str_list(value: object) -> list[str]:
     if not isinstance(value, list):
         return []
@@ -409,6 +421,7 @@ def _map_card_fields(
     if scryfall_id is None or set_record is None or name is None or collector_number is None:
         return None
 
+    prices = _as_json_object(raw_card.get("prices"))
     return {
         "scryfall_id": scryfall_id,
         "oracle_id": _parse_uuid(raw_card.get("oracle_id")),
@@ -436,6 +449,12 @@ def _map_card_fields(
         "oversized": _as_bool(raw_card.get("oversized")),
         "promo": _as_bool(raw_card.get("promo")),
         "is_allowed_for_beta": is_allowed,
+        "price_usd": _as_price(prices.get("usd")),
+        "price_usd_foil": _as_price(prices.get("usd_foil")),
+        "price_usd_etched": _as_price(prices.get("usd_etched")),
+        "price_eur": _as_price(prices.get("eur")),
+        "price_eur_foil": _as_price(prices.get("eur_foil")),
+        "price_eur_etched": _as_price(prices.get("eur_etched")),
         "scryfall_updated_at": _parse_datetime(raw_card.get("updated_at")),
     }
 

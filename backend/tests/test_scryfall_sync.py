@@ -6,6 +6,7 @@ import json
 import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 
@@ -1404,3 +1405,101 @@ def test_app_runs_one_scryfall_sync_loop_only_in_worker_mode(
         assert client.get("/healthz").status_code == 200
 
     assert events == expected_events
+
+
+_PRICE_FIELDS = (
+    "price_usd",
+    "price_usd_foil",
+    "price_usd_etched",
+    "price_eur",
+    "price_eur_foil",
+    "price_eur_etched",
+)
+
+
+def _prices(card: CardPrinting) -> tuple[Decimal | None, ...]:
+    return tuple(getattr(card, field) for field in _PRICE_FIELDS)
+
+
+def test_sync_stores_each_printings_usd_and_eur_prices_and_updates_them_on_a_later_sync() -> None:
+    # #283: prices are only as fresh as the last sync, so each sync overwrites them.
+    card_id = str(uuid.uuid4())
+    set_payload = _set_payload()
+    first_prices = {
+        "usd": "1.50",
+        "usd_foil": "3.25",
+        "usd_etched": "4.00",
+        "eur": "1.20",
+        "eur_foil": "2.90",
+        "eur_etched": "3.10",
+        "tix": "0.02",
+    }
+    first = FakeSession()
+    _run_sync(
+        first,
+        FakeScryfallClient(sets=[set_payload], cards=[_card_payload(id=card_id, prices=first_prices)]),
+    )
+    stored_set = next(item for item in first.added if isinstance(item, ScryfallSet))
+    stored_card = next(item for item in first.added if isinstance(item, CardPrinting))
+
+    assert _prices(stored_card) == (
+        Decimal("1.50"),
+        Decimal("3.25"),
+        Decimal("4.00"),
+        Decimal("1.20"),
+        Decimal("2.90"),
+        Decimal("3.10"),
+    )
+
+    later_prices = {"usd": "2.75", "usd_foil": None, "eur": "2.10"}
+    _run_sync(
+        FakeSession(existing_sets=[stored_set], existing_cards=[stored_card]),
+        FakeScryfallClient(sets=[set_payload], cards=[_card_payload(id=card_id, prices=later_prices)]),
+    )
+
+    assert _prices(stored_card) == (Decimal("2.75"), None, None, Decimal("2.10"), None, None)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {},
+        {"prices": None},
+        {"prices": "1.50"},
+        {"prices": {}},
+        {"prices": {"usd": None, "eur": None}},
+        {"prices": {"usd": "not a price", "eur": ["1.20"], "usd_foil": True}},
+        {"prices": {"usd": "NaN", "eur": "Infinity", "usd_foil": "-1.00", "eur_foil": "100000000"}},
+    ],
+)
+def test_sync_stores_no_price_when_scryfall_has_none_or_sends_one_it_cannot_read(
+    overrides: dict[str, object],
+) -> None:
+    db = FakeSession()
+
+    sync_run = _run_sync(
+        db, FakeScryfallClient(sets=[_set_payload()], cards=[_card_payload(**overrides)])
+    )
+
+    stored_card = next(item for item in db.added if isinstance(item, CardPrinting))
+    assert _prices(stored_card) == (None,) * 6
+    # A bad price never fails the card.
+    assert (sync_run.status, sync_run.cards_failed_count) == (ScryfallSyncRunStatus.SUCCEEDED, 0)
+
+
+def test_sync_rounds_a_price_to_cents_so_an_unchanged_price_is_not_rewritten() -> None:
+    card_id = str(uuid.uuid4())
+    set_payload = _set_payload()
+    client = FakeScryfallClient(
+        sets=[set_payload], cards=[_card_payload(id=card_id, prices={"usd": "1.239", "eur": 2})]
+    )
+    first = FakeSession()
+    _run_sync(first, client)
+    stored_set = next(item for item in first.added if isinstance(item, ScryfallSet))
+    stored_card = next(item for item in first.added if isinstance(item, CardPrinting))
+
+    assert (stored_card.price_usd, stored_card.price_eur) == (Decimal("1.24"), Decimal("2.00"))
+
+    again = _run_sync(FakeSession(existing_sets=[stored_set], existing_cards=[stored_card]), client)
+
+    assert again.cards_upserted_count == 0

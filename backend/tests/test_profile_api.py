@@ -61,6 +61,7 @@ def make_user() -> User:
         display_name="Player",
         password_hash="$argon2id$hash",
         status=UserStatus.ACTIVE,
+        price_currency="usd",
         email_verified_at=datetime(2026, 6, 3, 12, 0, tzinfo=UTC),
     )
 
@@ -751,3 +752,56 @@ def test_save_profile_vault_refuses_a_quantity_past_the_vault_bound(
 
     assert response.status_code == 422, response.text
     assert response.json()["error"]["code"] == "validation_error"
+
+
+@pytest.mark.parametrize(
+    ("body", "price_currency"),
+    [({"price_currency": "eur"}, "eur"), ({"username": "PlayerTwo"}, None)],
+)
+def test_update_profile_passes_the_price_currency_only_when_sent_and_returns_the_saved_one(
+    monkeypatch: pytest.MonkeyPatch,
+    body: dict[str, object],
+    price_currency: str | None,
+) -> None:
+    user = make_user()
+    user.price_currency = "eur"
+    seen: dict[str, object] = {}
+
+    async def fake_update_profile(*args: object, **kwargs: object) -> profile_services.ProfileView:
+        seen.update(kwargs)
+        return make_profile_view(user)
+
+    monkeypatch.setattr(profile_services, "update_profile", fake_update_profile)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[get_settings] = lambda: Settings()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+    client = TestClient(app)
+
+    response = client.patch("/api/v1/profile/me", json=body)
+
+    assert response.status_code == 200
+    assert seen["price_currency"] == price_currency
+    assert response.json()["profile"]["price_currency"] == "eur"
+
+
+@pytest.mark.parametrize("price_currency", ["gbp", "USD", None])
+def test_update_profile_rejects_an_unknown_price_currency(
+    monkeypatch: pytest.MonkeyPatch,
+    price_currency: object,
+) -> None:
+    user = make_user()
+
+    async def fail_update_profile(*args: object, **kwargs: object) -> profile_services.ProfileView:
+        raise AssertionError("An unknown price currency must not reach the service.")
+
+    monkeypatch.setattr(profile_services, "update_profile", fail_update_profile)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[get_settings] = lambda: Settings()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+    client = TestClient(app)
+
+    response = client.patch("/api/v1/profile/me", json={"price_currency": price_currency})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+    assert user.price_currency == "usd"

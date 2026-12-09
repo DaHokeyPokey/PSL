@@ -189,6 +189,13 @@ class CardPrinting(Base):
         default=True,
         server_default=text("true"),
     )
+    # Scryfall's own price per finish and currency as of the last card sync; null means it has none.
+    price_usd: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    price_usd_foil: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    price_usd_etched: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    price_eur: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    price_eur_foil: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    price_eur_etched: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
     scryfall_updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,

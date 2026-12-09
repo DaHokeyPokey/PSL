@@ -47,7 +47,7 @@ from app.modules.seasons.models import (
     SeasonStatus,
     WeekDay,
 )
-from app.modules.users.models import User, UserStatus
+from app.modules.users.models import PriceCurrency, User, UserStatus
 from app.modules.vault import models as vault_models
 from app.modules.vault import profile_vault as vault_profile_vault
 from app.modules.vault import services as vault_services
@@ -98,6 +98,7 @@ def make_user() -> User:
         display_name="Player",
         password_hash="$argon2id$hash",
         status=UserStatus.ACTIVE,
+        price_currency="usd",
         email_verified_at=datetime(2026, 6, 3, 12, 0, tzinfo=UTC),
     )
 
@@ -3135,3 +3136,57 @@ def test_one_season_pool_reads_the_same_on_every_page() -> None:
     assert summary.season_progress.pool_progress.owned_card_names == len(
         {item.card.name for item in pool.results}
     )
+
+
+def _profile_update_audits(db: FakeSession) -> list[AuditLog]:
+    return [
+        item
+        for item in db.added
+        if isinstance(item, AuditLog) and item.action == "user.profile_update"
+    ]
+
+
+@pytest.mark.parametrize(("before", "after"), [("usd", "eur"), ("eur", "usd")])
+def test_update_profile_saves_the_price_currency_and_audits_the_change(
+    monkeypatch: pytest.MonkeyPatch,
+    before: PriceCurrency,
+    after: PriceCurrency,
+) -> None:
+    user = make_user()
+    user.price_currency = before
+    db = FakeSession()
+
+    _update_timezone(monkeypatch, user, db, price_currency=after)
+
+    assert user.price_currency == after
+    [audit] = _profile_update_audits(db)
+    assert audit.actor_user_id == user.id
+    assert audit.metadata_json == {"price_currency": {"before": before, "after": after}}
+    assert db.commit_count == 1
+
+
+def test_update_profile_with_the_same_price_currency_writes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+    user.price_currency = "eur"
+    db = FakeSession()
+
+    _update_timezone(monkeypatch, user, db, price_currency="eur")
+
+    assert user.price_currency == "eur"
+    assert db.added == []
+    assert db.commit_count == 0
+
+
+def test_update_profile_leaves_the_price_currency_alone_when_it_is_not_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+    user.price_currency = "eur"
+    db = FakeSession()
+
+    _update_timezone(monkeypatch, user, db, timezone="America/Chicago", update_timezone=True)
+
+    assert user.price_currency == "eur"
+    assert _profile_update_audits(db) == []

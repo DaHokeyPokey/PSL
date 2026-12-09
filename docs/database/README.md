@@ -288,6 +288,27 @@ The downgrade loses no agreement (D-146). Like any downgrade it needs a verified
 
 Rolling back only the image is not safe after `20261207_0043`: an older image ignores `agreed_match_date`, so a date agreed without a time shows as no agreement and locks no Weekly Add. Roll the image back only to a version that contains #527, or restore a database backup taken before `20261207_0043`.
 
+### Migration 0044 card prices and price currency
+
+Migration `20261208_0044` stores Scryfall's card prices and each player's price currency (#283, D-168). It changes no existing row values and has no backfill.
+
+- `card_printings` gets six nullable `Numeric(10, 2)` columns: `price_usd`, `price_usd_foil`, `price_usd_etched`, `price_eur`, `price_eur_foil` and `price_eur_etched`. The card sync fills them from each card's Scryfall `prices` (`usd`, `usd_foil`, `usd_etched`, `eur`, `eur_foil`, `eur_etched`) and overwrites them on every sync, so a price is only as fresh as the last sync. Null means Scryfall has no price for that finish and currency. A price the sync can't read (not a number, negative, or 100,000,000 or more) is stored as null and doesn't fail the card. Each currency is Scryfall's own price; nothing is converted.
+- `users` gets `price_currency` (`String(3)`, not null, server default `usd`), limited to `usd` or `eur` by the check `users_price_currency_ck`. Every existing and new account starts at `usd`. `PATCH /profile/me` accepts `price_currency` as `usd` or `eur` and refuses anything else with the standard `422 validation_error`; a change is audited in `user.profile_update`. Only the player's own `/profile/me` response carries it.
+
+No API response carries a card price yet.
+
+In each environment:
+
+1. Run `alembic upgrade head`.
+2. Run the card sync from the Admin portal (**Run sync**). Every price is null until a sync writes it. A sync that finds the bulk file the last successful run already read writes nothing, so the prices arrive with the first sync after Scryfall publishes a newer `default_cards` file (about once a day).
+3. On the profile page, edit the profile summary, set **Price currency** to `EUR (€)`, save, reload, and check that it is still selected.
+
+That first sync writes every stored printing once, so it takes longer than a usual sync; check its run time and the size of `card_printings` after it.
+
+The downgrade drops the seven columns and the check, and nothing else. The prices come back with the next sync; a saved `eur` choice doesn't, so after a later upgrade every account shows `usd` again.
+
+Rolling back only the image is safe: an older image doesn't read the new columns, and its inserts get `price_currency` from the server default.
+
 ### Distributed Scryfall sync lock
 
 Scryfall bulk sync uses PostgreSQL session-level advisory lock key `16001016`. Key is fixed in application code and is not derived from request data or runtime hashing. Lock scope is one PostgreSQL database, so every web worker and scheduled job must use the same database to coordinate.

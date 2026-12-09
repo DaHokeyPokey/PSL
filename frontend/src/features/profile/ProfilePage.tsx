@@ -24,6 +24,7 @@ import {
 import {
   loadProfile,
   removeProfileAvatar,
+  type PriceCurrency,
   type ProfileCurrentSeason,
   type ProfileDetail,
   uploadProfileAvatar,
@@ -49,6 +50,7 @@ import {
 } from "./ProfileDashboardPanels";
 
 const PROFILE_TITLE_PLACEHOLDER = "Title";
+const PRICE_CURRENCY_LABELS: Record<PriceCurrency, string> = { usd: "USD ($)", eur: "EUR (€)" };
 type ProfileView = "dashboard" | "notifications" | "settings";
 type InviteAction = "accept" | "decline";
 type ResolvedInviteActionStatus = Extract<SeasonInviteStatus, "accepted" | "declined">;
@@ -99,6 +101,7 @@ export function ProfilePage() {
   const [isEditingProfileSummary, setIsEditingProfileSummary] = useState(false);
   const [draftUsername, setDraftUsername] = useState("");
   const [draftTitleId, setDraftTitleId] = useState("");
+  const [draftPriceCurrency, setDraftPriceCurrency] = useState<PriceCurrency>("usd");
   const [isSavingProfileSummary, setIsSavingProfileSummary] = useState(false);
   const [isProfilePictureDialogOpen, setIsProfilePictureDialogOpen] = useState(false);
   const [isProfilePictureDragging, setIsProfilePictureDragging] = useState(false);
@@ -126,7 +129,9 @@ export function ProfilePage() {
   const isProfileSummaryDirty =
     isEditingProfileSummary &&
     profile !== null &&
-    (draftUsername.trim() !== profile.username || (draftTitleId || null) !== (profile.selectedTitle?.id ?? null));
+    (draftUsername.trim() !== profile.username ||
+      (draftTitleId || null) !== (profile.selectedTitle?.id ?? null) ||
+      draftPriceCurrency !== profile.priceCurrency);
   const isPasswordTyped = currentPassword !== "" || newPassword !== "";
   const leaveWarning = useUnsavedChangesWarning(
     isProfileSummaryDirty || isPasswordTyped || isTimezoneUnsaved,
@@ -214,6 +219,7 @@ export function ProfilePage() {
 
     setDraftUsername(profile.username);
     setDraftTitleId(profile.selectedTitle?.id ?? "");
+    setDraftPriceCurrency(profile.priceCurrency);
     setIsEditingProfileSummary(true);
     setError(null);
   }
@@ -389,7 +395,7 @@ export function ProfilePage() {
       return;
     }
 
-    const payload: { selectedTitleId?: string | null; username?: string } = {};
+    const payload: { priceCurrency?: PriceCurrency; selectedTitleId?: string | null; username?: string } = {};
     if (normalizedUsername !== profile.username) {
       payload.username = normalizedUsername;
     }
@@ -398,6 +404,10 @@ export function ProfilePage() {
     const nextSelectedTitleId = draftTitleId || null;
     if (nextSelectedTitleId !== currentSelectedTitleId) {
       payload.selectedTitleId = nextSelectedTitleId;
+    }
+
+    if (draftPriceCurrency !== profile.priceCurrency) {
+      payload.priceCurrency = draftPriceCurrency;
     }
 
     if (Object.keys(payload).length === 0) {
@@ -409,7 +419,9 @@ export function ProfilePage() {
     const titleName = profile.availableTitles.find((title) => title.id === nextSelectedTitleId)?.name;
     confirmAction({
       confirmLabel: "Save profile summary",
-      message: `Save your profile summary? Username ${normalizedUsername}, ${titleName ? `title ${titleName}` : "no title"}.`,
+      message: `Save your profile summary? Username ${normalizedUsername}, ${titleName ? `title ${titleName}` : "no title"}${
+        payload.priceCurrency ? `, prices in ${PRICE_CURRENCY_LABELS[payload.priceCurrency]}` : ""
+      }.`,
       run: async () => {
         setIsSavingProfileSummary(true);
         try {
@@ -420,6 +432,7 @@ export function ProfilePage() {
           setProfile(updatedProfile);
           setDraftUsername(updatedProfile.username);
           setDraftTitleId(updatedProfile.selectedTitle?.id ?? "");
+          setDraftPriceCurrency(updatedProfile.priceCurrency);
           setIsEditingProfileSummary(false);
           syncSessionUser(updatedProfile);
           return undefined;
@@ -611,6 +624,20 @@ export function ProfilePage() {
                       {title.name}
                     </option>
                   ))}
+                </select>
+              </div>
+              <label className="psl-profile-field-label" htmlFor="profile-price-currency">
+                Price currency
+              </label>
+              <div className="select psl-profile-sidebar-select">
+                <select
+                  disabled={isSavingProfileSummary}
+                  id="profile-price-currency"
+                  onChange={(event) => setDraftPriceCurrency(event.target.value === "eur" ? "eur" : "usd")}
+                  value={draftPriceCurrency}
+                >
+                  <option value="usd">{PRICE_CURRENCY_LABELS.usd}</option>
+                  <option value="eur">{PRICE_CURRENCY_LABELS.eur}</option>
                 </select>
               </div>
             </form>
