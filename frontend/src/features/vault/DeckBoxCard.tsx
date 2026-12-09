@@ -2,13 +2,13 @@ import type { CSSProperties } from "react";
 
 import type { ProfileDeckSummary, SeasonDeckStats } from "../../api/decks";
 import { MagicSymbol, type MagicSymbolClass } from "../../components/MagicSymbol";
-import { vaultCardArtUri, vaultCardImageUri } from "./VaultCardPresentation";
+import { vaultCardArtUri } from "./VaultCardPresentation";
 
 export type DeckBoxContext = "profile" | "season";
 
 export type DeckBoxCardDeck = Pick<
   ProfileDeckSummary,
-  "id" | "name" | "cardCount" | "minimumLegalCardCount" | "representativeCard" | "colorIdentity" | "keyCards"
+  "id" | "name" | "cardCount" | "minimumLegalCardCount" | "representativeCard" | "colorIdentity"
 > & {
   // Season decks only; profile decks have no match stats.
   stats?: SeasonDeckStats | null;
@@ -71,9 +71,6 @@ const EMPTY_BOX_TINTS: Record<ColorIdentitySymbol, string> = {
   W: "#d9cfa6"
 };
 
-// Rhystic Tracker's deck boxes show up to three key cards peeking out (#467).
-const PEEK_CARD_LIMIT = 3;
-
 function emptyBoxStyle(symbols: ColorIdentitySymbol[]): CSSProperties {
   const tints = symbols.map((symbol) => EMPTY_BOX_TINTS[symbol]);
   // A gradient needs two stops: one color fades into itself.
@@ -85,14 +82,6 @@ export function DeckBoxCard({ context, deck, onOpen }: DeckBoxCardProps) {
   const imageUrl = deck.representativeCard
     ? vaultCardArtUri(deck.representativeCard.imageUris)
     : null;
-  // Key cards behind the cover, never the cover card itself, by name so another printing of it stays out too.
-  const peekCards = deck.keyCards
-    .filter((card) => card.name !== deck.representativeCard?.name)
-    .slice(0, PEEK_CARD_LIMIT)
-    .flatMap((card) => {
-      const peekUrl = vaultCardImageUri(card.imageUris);
-      return peekUrl ? [{ id: card.id, url: peekUrl }] : [];
-    });
   const identitySymbols = deckBoxIdentitySymbols(deck.colorIdentity);
   const identityLabel = deckBoxIdentityLabel(identitySymbols);
   const contextLabel = context === "season" ? "Season" : "Profile";
@@ -104,20 +93,6 @@ export function DeckBoxCard({ context, deck, onOpen }: DeckBoxCardProps) {
       type="button"
     >
       <span aria-hidden="true" className="psl-deck-box-card-visual">
-        {peekCards.length > 0 ? (
-          <span className="psl-deck-box-card-peeks">
-            {peekCards.map((card, index) => (
-              <img
-                alt=""
-                className={`psl-deck-box-card-peek psl-deck-box-card-peek-${index + 1}`}
-                draggable={false}
-                key={card.id}
-                loading="lazy"
-                src={card.url}
-              />
-            ))}
-          </span>
-        ) : null}
         <span className="psl-deck-box-card-interior">
           {imageUrl ? (
             <img
@@ -136,7 +111,6 @@ export function DeckBoxCard({ context, deck, onOpen }: DeckBoxCardProps) {
             />
           )}
         </span>
-        <span aria-hidden="true" className="psl-deck-box-card-lid" />
       </span>
       <span className="psl-deck-box-card-content">
         <span className="psl-deck-box-card-name">{deck.name}</span>
