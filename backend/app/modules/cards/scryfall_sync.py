@@ -216,10 +216,13 @@ _PRICE_LIMIT = Decimal("100000000")  # card_printings prices are Numeric(10, 2)
 def _as_price(value: object) -> Decimal | None:
     """A price in cents-precision, or None for one the price columns can't hold."""
     price = _as_decimal(value)
+    # In range before rounding, so quantize can't raise and no negative rounds to zero.
     if price is None or not price.is_finite() or not 0 <= price < _PRICE_LIMIT:
         return None
     # Rounded here, as the column would, so an unchanged price compares equal on the next sync.
-    return price.quantize(Decimal("0.01"))
+    cents = price.quantize(Decimal("0.01"))
+    # Rounding can carry up to the limit itself (99999999.999), which the column can't hold.
+    return cents if cents < _PRICE_LIMIT else None
 
 
 def _as_str_list(value: object) -> list[str]:

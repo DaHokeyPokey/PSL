@@ -1503,3 +1503,33 @@ def test_sync_rounds_a_price_to_cents_so_an_unchanged_price_is_not_rewritten() -
     again = _run_sync(FakeSession(existing_sets=[stored_set], existing_cards=[stored_card]), client)
 
     assert again.cards_upserted_count == 0
+
+
+@pytest.mark.parametrize(
+    ("price", "stored"),
+    [
+        ("99999999.99", Decimal("99999999.99")),
+        ("99999999.994", Decimal("99999999.99")),
+        # Rounds up past what Numeric(10, 2) holds, so it is no price, not a failed sync.
+        ("99999999.999", None),
+        ("99999999.995", None),
+        ("1E+40", None),
+        # A negative is never a price, even one that rounds to zero.
+        ("-0.001", None),
+        ("0.001", Decimal("0.00")),
+    ],
+)
+def test_sync_checks_a_price_fits_the_column_after_rounding_it_to_cents(
+    price: str, stored: Decimal | None
+) -> None:
+    db = FakeSession()
+    prices = {key: price for key in ("usd", "usd_foil", "usd_etched", "eur", "eur_foil", "eur_etched")}
+
+    sync_run = _run_sync(
+        db, FakeScryfallClient(sets=[_set_payload()], cards=[_card_payload(prices=prices)])
+    )
+
+    stored_card = next(item for item in db.added if isinstance(item, CardPrinting))
+    assert _prices(stored_card) == (stored,) * 6
+    assert all(value is None or not value.is_signed() for value in _prices(stored_card))
+    assert (sync_run.status, sync_run.cards_failed_count) == (ScryfallSyncRunStatus.SUCCEEDED, 0)
