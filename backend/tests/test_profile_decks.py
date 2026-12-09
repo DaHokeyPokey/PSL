@@ -59,6 +59,7 @@ def make_deck(
         user_id=user_id,
         name=name,
         minimum_legal_card_count=minimum_legal_card_count,
+        is_collection=False,
         sort_order=sort_order,
         created_at=datetime(2026, 6, 4, 12, 0, tzinfo=UTC),
         updated_at=datetime(2026, 6, 4, 12, 0, tzinfo=UTC),
@@ -215,6 +216,63 @@ def test_create_profile_deck_rejects_a_minimum_over_the_deck_card_limit() -> Non
     assert exc_info.value.message == (
         f"Minimum legal card count must be {limits.MAX_DECK_CARDS:,} or fewer."
     )
+    assert db.added == []
+    assert (db.commit_count, db.rollback_count) == (0, 1)
+
+
+@pytest.mark.parametrize(
+    ("minimum", "is_collection", "set_ids", "code"),
+    [
+        # A Collection (#283) needs a set and has no size.
+        (None, True, [], "collection_sets_required"),
+        (60, True, [uuid.uuid4()], "invalid_minimum_legal_card_count"),
+        # A deck still needs a size of at least 1, and has no sets.
+        (None, False, [], "invalid_minimum_legal_card_count"),
+        (0, False, [], "invalid_minimum_legal_card_count"),
+        (-1, False, [], "invalid_minimum_legal_card_count"),
+        (60, False, [uuid.uuid4()], "invalid_profile_deck_sets"),
+    ],
+)
+def test_create_profile_deck_refuses_a_deck_or_collection_of_the_wrong_shape(
+    minimum: int | None, is_collection: bool, set_ids: list[uuid.UUID], code: str
+) -> None:
+    db = FakeDeckSession()
+
+    with pytest.raises(profile_decks.ProfileDeckValidationError) as exc_info:
+        asyncio.run(
+            profile_decks.create_profile_deck(
+                db,
+                user_id=uuid.uuid4(),
+                name="Alpha",
+                minimum_legal_card_count=minimum,
+                is_collection=is_collection,
+                set_ids=set_ids,
+            )
+        )
+
+    assert exc_info.value.code == code
+    assert db.added == []
+    assert (db.commit_count, db.rollback_count) == (0, 1)
+
+
+def test_create_profile_deck_refuses_a_collection_set_that_does_not_exist() -> None:
+    known_set_id = uuid.uuid4()
+    # The set lookup finds only one of the two sets.
+    db = FakeDeckSession(execute_results=[[known_set_id]])
+
+    with pytest.raises(profile_decks.ProfileDeckValidationError) as exc_info:
+        asyncio.run(
+            profile_decks.create_profile_deck(
+                db,
+                user_id=uuid.uuid4(),
+                name="Alpha",
+                minimum_legal_card_count=None,
+                is_collection=True,
+                set_ids=[known_set_id, uuid.uuid4()],
+            )
+        )
+
+    assert exc_info.value.code == "collection_set_not_found"
     assert db.added == []
     assert (db.commit_count, db.rollback_count) == (0, 1)
 
@@ -528,6 +586,37 @@ def test_reorder_profile_decks_rejects_incomplete_order() -> None:
     assert exc_info.value.code == "invalid_profile_deck_order"
     assert db.commit_count == 0
     assert db.rollback_count == 1
+
+
+def test_saving_cards_to_a_collection_is_refused_after_the_deck_lock() -> None:
+    # A Collection's cards come from the Vault (#283); the refusal reads the deck it locked.
+    user_id = uuid.uuid4()
+    collection = make_deck(user_id=user_id, name="Alpha")
+    collection.minimum_legal_card_count = None
+    collection.is_collection = True
+    db = FakeDeckSession(execute_results=[[collection]])
+
+    with pytest.raises(profile_decks.ProfileDeckValidationError) as exc_info:
+        asyncio.run(
+            profile_decks.save_profile_deck_cards(
+                db,
+                user_id=user_id,
+                deck_id=collection.id,
+                cards=[
+                    profile_decks.ProfileDeckSaveCard(
+                        selected_card_id=None, card_printing_id=uuid.uuid4()
+                    )
+                ],
+            )
+        )
+
+    assert exc_info.value.code == "collection_cards_from_vault"
+    [lock] = db.executed_statements
+    assert str(cast(Any, lock).compile(dialect=POSTGRESQL_DIALECT)).rstrip().endswith("FOR UPDATE")
+    # Nothing but the failure audit.
+    [audit] = db.added
+    assert isinstance(audit, AuditLog)
+    assert audit.metadata_json == {"reason": "collection_cards_from_vault", "card_count": 1}
 
 
 def test_save_profile_deck_cards_replaces_cards_and_groups_warnings() -> None:

@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
 
 import type { ProfileDeckSummary, SeasonDeckStats } from "../../api/decks";
 import { MagicSymbol, type MagicSymbolClass } from "../../components/MagicSymbol";
-import { vaultCardArtUri } from "./VaultCardPresentation";
+import { deckCardCountLabel, vaultCardArtUri } from "./VaultCardPresentation";
 
 export type DeckBoxContext = "profile" | "season";
 
@@ -115,7 +115,10 @@ export function DeckBoxCard({ context, deck, onOpen }: DeckBoxCardProps) {
       <span className="psl-deck-box-card-content">
         <span className="psl-deck-box-card-name">{deck.name}</span>
         <span className="psl-deck-box-card-count">
-          {deck.cardCount} / {deck.minimumLegalCardCount} cards
+          {/* A Collection has no size target (#283). */}
+          {deck.minimumLegalCardCount === null
+            ? deckCardCountLabel(deck.cardCount)
+            : `${deck.cardCount} / ${deck.minimumLegalCardCount} cards`}
         </span>
         {deck.stats?.matchesPlayed ? (
           // The same rounded rate the deck table shows.

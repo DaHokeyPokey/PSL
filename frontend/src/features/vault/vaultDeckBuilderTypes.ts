@@ -1,5 +1,5 @@
 import type { CardSearchOrder, SearchPagination } from "../../api/cards";
-import type { DeckCardSummary, SeasonDeckMatch, SeasonDeckStats } from "../../api/decks";
+import type { DeckCardSummary, ProfileDeckCollection, SeasonDeckMatch, SeasonDeckStats } from "../../api/decks";
 import type { ProfileVaultSeasonHold } from "../../api/profile";
 import type { CardFinish, CardPoolEntry } from "../../api/vault";
 import type { VaultCardFilterName, VaultCardFilterSnapshot } from "./useVaultCardFilters";
@@ -95,11 +95,16 @@ export interface DeckCardStack {
 export interface VaultDeck {
   cards: DeckCard[];
   cardCount: number;
+  // A Collection's sets and value (#283), from its loaded detail; null for a deck and until it loads.
+  collection: ProfileDeckCollection | null;
   colorIdentity: string[];
   // The chosen cover while it shows; null while the default cover shows (#467).
   coverCardPrintingId: string | null;
   deckId: string;
-  deckSize: number;
+  // Null for a Collection, which has no size.
+  deckSize: number | null;
+  // A Collection's cards are the saved Vault's cards from its sets; it holds none of its own.
+  isCollection: boolean;
   isLoaded: boolean;
   keyCards: DeckCardSummary[];
   // Card counts by mana value 0 to 6, then 7+.

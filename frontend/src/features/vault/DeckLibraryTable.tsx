@@ -97,7 +97,7 @@ function deckCell(columnId: DeckLibraryColumnId, deck: VaultDeck): ReactNode {
     case "cards":
       return vaultDeckTotalCardCount(deck);
     case "minimum":
-      return deck.deckSize;
+      return deck.deckSize ?? "Collection";
     case "updated":
       return <time dateTime={deck.updatedAt}>{formatLocalDate(deck.updatedAt)}</time>;
     case "matches":

@@ -2,10 +2,12 @@ import { Download, ImageIcon, Pencil, RotateCcw, Save, Upload } from "lucide-rea
 import { useId, type FormEvent, type ReactNode } from "react";
 
 import type { DeckOwnershipCheckStatus } from "../decks/deckDrafts";
+import { deckCardCountLabel } from "./VaultCardPresentation";
 
 export interface ActiveDeckHeaderDeck {
   cardCount: number;
-  minimumCardCount: number;
+  // Null for a Collection (#283): no size, and its cards come from the Vault, so nothing to save or cover.
+  minimumCardCount: number | null;
   name: string;
 }
 
@@ -125,7 +127,11 @@ export function ActiveDeckHeader({
         {deck ? (
           // Explicit role: Safari drops list semantics from an unstyled list.
           <ul aria-label="Deck status" className="psl-active-deck-status" role="list">
-            <li className="psl-active-deck-count">{`${deck.cardCount} / ${deck.minimumCardCount} cards`}</li>
+            <li className="psl-active-deck-count">
+              {deck.minimumCardCount === null
+                ? deckCardCountLabel(deck.cardCount)
+                : `${deck.cardCount} / ${deck.minimumCardCount} cards`}
+            </li>
             {isDirty ? <li className="psl-active-deck-chip">Unsaved changes</li> : null}
             {hasCopyLimitWarning ? (
               <li className="psl-active-deck-chip psl-active-deck-chip-warning">Copy-limit warning</li>
@@ -143,28 +149,32 @@ export function ActiveDeckHeader({
       <div className="psl-active-deck-controls">
         {deck ? (
           <div aria-label="Deck actions" className="psl-active-deck-actions" role="group">
-            <button
-              className="button psl-vault-toolbar-button"
-              disabled={!isDirty || isSaving}
-              onClick={onSave}
-              type="button"
-            >
-              <Save aria-hidden="true" size={15} />
-              <span>{isSaving ? "Saving Deck" : "Save Deck"}</span>
-            </button>
-            <button
-              className="button psl-vault-toolbar-button"
-              disabled={!isDirty || isSaving}
-              onClick={onDiscard}
-              type="button"
-            >
-              <RotateCcw aria-hidden="true" size={15} />
-              <span>Discard Deck</span>
-            </button>
-            <button className="button psl-vault-toolbar-button" onClick={onChangeCover} type="button">
-              <ImageIcon aria-hidden="true" size={15} />
-              <span>Change cover</span>
-            </button>
+            {deck.minimumCardCount === null ? null : (
+              <>
+                <button
+                  className="button psl-vault-toolbar-button"
+                  disabled={!isDirty || isSaving}
+                  onClick={onSave}
+                  type="button"
+                >
+                  <Save aria-hidden="true" size={15} />
+                  <span>{isSaving ? "Saving Deck" : "Save Deck"}</span>
+                </button>
+                <button
+                  className="button psl-vault-toolbar-button"
+                  disabled={!isDirty || isSaving}
+                  onClick={onDiscard}
+                  type="button"
+                >
+                  <RotateCcw aria-hidden="true" size={15} />
+                  <span>Discard Deck</span>
+                </button>
+                <button className="button psl-vault-toolbar-button" onClick={onChangeCover} type="button">
+                  <ImageIcon aria-hidden="true" size={15} />
+                  <span>Change cover</span>
+                </button>
+              </>
+            )}
             <button className="button psl-vault-toolbar-button" onClick={onDownload} type="button">
               <Download aria-hidden="true" size={15} />
               <span>Export</span>

@@ -17,6 +17,7 @@ from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.decks import services as deck_services
 from app.modules.decks.models import ProfileDeck
+from app.modules.decks.profile_decks import CollectionSetResult, ProfileDeckCollectionResult
 from app.modules.decks.services import (
     ProfileDeckCardGroupResult,
     ProfileDeckCardResult,
@@ -74,6 +75,7 @@ def make_deck(
         user_id=user_id,
         name=name,
         minimum_legal_card_count=minimum_legal_card_count,
+        is_collection=False,
         sort_order=sort_order,
         created_at=datetime(2026, 6, 4, 12, 0, tzinfo=UTC),
         updated_at=datetime(2026, 6, 4, 12, 0, tzinfo=UTC),
@@ -237,6 +239,7 @@ def test_create_profile_deck_route_uses_current_user(monkeypatch: pytest.MonkeyP
         "id": str(deck.id),
         "name": "League 60",
         "minimum_legal_card_count": 60,
+        "is_collection": False,
         "card_count": 0,
         "position": 0,
         "representative_card": None,
@@ -316,6 +319,133 @@ def test_get_profile_deck_route_uses_current_user(monkeypatch: pytest.MonkeyPatc
     assert seen["user_id"] == user.id
     assert seen["deck_id"] == deck.id
     assert response.json()["deck"]["card_count"] == 12
+    # Only a Collection has sets and a value (#283).
+    assert response.json()["deck"]["collection"] is None
+
+
+def make_collection(user_id: uuid.UUID, name: str = "Alpha") -> ProfileDeck:
+    collection = make_deck(user_id=user_id, name=name)
+    collection.minimum_legal_card_count = None
+    collection.is_collection = True
+    return collection
+
+
+def test_create_profile_deck_route_passes_a_collection_and_its_sets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+    collection = make_collection(user.id)
+    set_id = uuid.uuid4()
+    seen: dict[str, object] = {}
+
+    async def fake_create_profile_deck(*args: object, **kwargs: object) -> ProfileDeckResult:
+        seen.update(kwargs)
+        return make_result(collection, card_count=7)
+
+    monkeypatch.setattr(deck_services, "create_profile_deck", fake_create_profile_deck)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+
+    response = TestClient(app).post(
+        "/api/v1/profile/me/decks",
+        json={"name": "Alpha", "is_collection": True, "set_ids": [str(set_id)]},
+    )
+
+    assert response.status_code == 201
+    assert (seen["minimum_legal_card_count"], seen["is_collection"], seen["set_ids"]) == (
+        None,
+        True,
+        [set_id],
+    )
+    deck = response.json()["deck"]
+    assert (deck["is_collection"], deck["minimum_legal_card_count"], deck["card_count"]) == (
+        True,
+        None,
+        7,
+    )
+
+
+@pytest.mark.parametrize(("set_count", "status_code"), [(2000, 201), (2001, 422)])
+def test_create_profile_deck_route_caps_a_collection_at_2000_sets(
+    monkeypatch: pytest.MonkeyPatch,
+    set_count: int,
+    status_code: int,
+) -> None:
+    # AID-501: a cap well above every Scryfall set keeps one request's set lookup bounded.
+    user = make_user()
+    calls: list[object] = []
+
+    async def fake_create_profile_deck(*args: object, **kwargs: object) -> ProfileDeckResult:
+        calls.append(kwargs["set_ids"])
+        return make_result(make_collection(user.id), card_count=0)
+
+    monkeypatch.setattr(deck_services, "create_profile_deck", fake_create_profile_deck)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+
+    response = TestClient(app).post(
+        "/api/v1/profile/me/decks",
+        json={
+            "name": "Alpha",
+            "is_collection": True,
+            "set_ids": [str(uuid.uuid4()) for _ in range(set_count)],
+        },
+    )
+
+    assert response.status_code == status_code, response.text
+    if status_code == 422:
+        assert response.json()["error"]["code"] == "validation_error"
+        assert calls == []
+    else:
+        assert [len(set_ids) for set_ids in calls if isinstance(set_ids, list)] == [2000]
+
+
+def test_get_profile_deck_route_returns_a_collections_sets_and_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+    collection = make_collection(user.id)
+    alpha = make_set()
+    promos = make_set()
+    promos.code = "plea"
+    promos.name = "Alpha Promos"
+    promos.card_count = None
+    result = ProfileDeckResult(
+        deck=collection,
+        card_count=9,
+        collection=ProfileDeckCollectionResult(
+            sets=(CollectionSetResult(alpha, 2), CollectionSetResult(promos, 1)),
+            cards=(),
+            price_currency="eur",
+            value=Decimal("12.50"),
+            unpriced_card_count=3,
+            prices_synced_at=datetime(2026, 12, 8, 3, 0, tzinfo=UTC),
+        ),
+    )
+
+    async def fake_get_profile_deck(*args: object, **kwargs: object) -> ProfileDeckResult:
+        return result
+
+    monkeypatch.setattr(deck_services, "get_profile_deck", fake_get_profile_deck)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+
+    response = TestClient(app).get(f"/api/v1/profile/me/decks/{collection.id}")
+
+    assert response.status_code == 200
+    body = response.json()["deck"]
+    assert body["card_count"] == 9
+    sets = body["collection"].pop("sets")
+    assert [(item["set"]["code"], item["owned_printing_count"], item["card_count"]) for item in sets] == [
+        ("lea", 2, 295),
+        ("plea", 1, None),
+    ]
+    assert body["collection"] == {
+        "price_currency": "eur",
+        "value": "12.50",
+        "unpriced_card_count": 3,
+        "prices_synced_at": "2026-12-08T03:00:00Z",
+    }
 
 
 def test_profile_deck_card_usage_route_reads_the_current_users_decks(

@@ -11,21 +11,29 @@ from __future__ import annotations
 import re
 import uuid
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Protocol, cast
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import ColumnElement, delete, func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.core.security import utc_now
 from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import write_audit_event
-from app.modules.cards.models import CardPrinting, ScryfallSet
-from app.modules.decks.models import ProfileDeck, ProfileDeckCard
+from app.modules.cards.enums import CardFinish
+from app.modules.cards.models import (
+    CardPrinting,
+    ScryfallSet,
+    ScryfallSyncRun,
+    ScryfallSyncRunStatus,
+)
+from app.modules.decks.models import ProfileDeck, ProfileDeckCard, ProfileDeckCollectionSet
 from app.modules.imports import limits
 from app.modules.imports.domain import SourceSection
+from app.modules.users.models import PriceCurrency, User
 from app.modules.vault.models import ProfileVaultEntry
 
 DECK_NAME_MAX_LENGTH = 120
@@ -112,6 +120,38 @@ class DeckSummaryMetadata:
 
 
 @dataclass(frozen=True)
+class CollectionSetResult:
+    """One of a Collection's sets (#283): X out of Y, with Y the set's own card count."""
+
+    set_record: ScryfallSet
+    # X: different printings from the set in the owner's Vault, whatever their copies and finishes.
+    owned_printing_count: int
+
+
+@dataclass(frozen=True)
+class CollectionCardResult:
+    """One Vault row in a Collection's sets: a printing in one finish, with its copies."""
+
+    card: CardPrinting
+    set_record: ScryfallSet
+    finish: CardFinish
+    # Personal plus season-held copies, as the Vault shows them.
+    quantity: int
+
+
+@dataclass(frozen=True)
+class ProfileDeckCollectionResult:
+    sets: tuple[CollectionSetResult, ...]
+    cards: tuple[CollectionCardResult, ...]
+    price_currency: PriceCurrency
+    # Copies times their finish's Scryfall price in price_currency, priced copies only (D-170).
+    value: Decimal
+    unpriced_card_count: int
+    # The last successful card sync, which stored the prices; None before the first.
+    prices_synced_at: datetime | None
+
+
+@dataclass(frozen=True)
 class ProfileDeckResult:
     deck: ProfileDeck
     card_count: int = 0
@@ -122,6 +162,8 @@ class ProfileDeckResult:
     color_identity: tuple[str, ...] = ()
     key_cards: tuple[tuple[CardPrinting, ScryfallSet], ...] = ()
     mana_curve: tuple[int, ...] = EMPTY_MANA_CURVE
+    # A Collection's detail only (#283).
+    collection: ProfileDeckCollectionResult | None = None
 
 
 @dataclass(frozen=True)
@@ -193,7 +235,12 @@ def _normalize_profile_deck_name(value: str) -> str:
     return _normalize_deck_name(value)
 
 
-def _validate_minimum_legal_card_count(value: int) -> None:
+def _validate_minimum_legal_card_count(value: int | None) -> None:
+    if value is None:
+        raise ProfileDeckValidationError(
+            code="invalid_minimum_legal_card_count",
+            message="Minimum legal card count is required.",
+        )
     if value < 1:
         raise ProfileDeckValidationError(
             code="invalid_minimum_legal_card_count",
@@ -204,6 +251,46 @@ def _validate_minimum_legal_card_count(value: int) -> None:
             code="invalid_minimum_legal_card_count",
             message=f"Minimum legal card count must be {limits.MAX_DECK_CARDS:,} or fewer.",
         )
+
+
+async def _new_deck_set_ids(
+    db: DeckDbSession,
+    *,
+    minimum_legal_card_count: int | None,
+    is_collection: bool,
+    set_ids: Sequence[uuid.UUID],
+) -> list[uuid.UUID]:
+    """Check a new deck's shape; a Collection's sets (#283), each once, or none for a deck.
+
+    A deck has a size and no sets. A Collection has no size and at least one set, every one of
+    them stored; a set closed to the beta still counts (AID-500).
+    """
+    if not is_collection:
+        if set_ids:
+            raise ProfileDeckValidationError(
+                code="invalid_profile_deck_sets",
+                message="Only a Collection has sets.",
+            )
+        _validate_minimum_legal_card_count(minimum_legal_card_count)
+        return []
+    if minimum_legal_card_count is not None:
+        raise ProfileDeckValidationError(
+            code="invalid_minimum_legal_card_count",
+            message="A Collection has no deck size.",
+        )
+    unique_set_ids = list(dict.fromkeys(set_ids))
+    if not unique_set_ids:
+        raise ProfileDeckValidationError(
+            code="collection_sets_required",
+            message="Pick at least one set for the Collection.",
+        )
+    result = await db.execute(select(ScryfallSet.id).where(ScryfallSet.id.in_(unique_set_ids)))
+    if len(cast(list[uuid.UUID], result.scalars().all())) != len(unique_set_ids):
+        raise ProfileDeckValidationError(
+            code="collection_set_not_found",
+            message="A set for this Collection is not available. Refresh the page and try again.",
+        )
+    return unique_set_ids
 
 
 def _copy_name(base_name: str, existing_names: set[str], *, suffix: str) -> str:
@@ -388,6 +475,137 @@ async def _load_profile_deck_card_counts(
     )
     rows = cast(list[tuple[uuid.UUID, int]], result.all())
     return {deck_id: int(count) for deck_id, count in rows}
+
+
+def _vault_copies() -> ColumnElement[int]:
+    return ProfileVaultEntry.personal_quantity + ProfileVaultEntry.season_floor_quantity
+
+
+async def _load_collection_card_counts(
+    db: DeckDbSession,
+    *,
+    user_id: uuid.UUID,
+    deck_ids: list[uuid.UUID],
+) -> dict[uuid.UUID, int]:
+    """Each Collection's copies: the owner's Vault copies in its sets, every finish (AID-500)."""
+    if not deck_ids:
+        return {}
+    result = await db.execute(
+        select(ProfileDeckCollectionSet.profile_deck_id, func.sum(_vault_copies()))
+        .join(CardPrinting, CardPrinting.set_id == ProfileDeckCollectionSet.set_id)
+        .join(ProfileVaultEntry, ProfileVaultEntry.card_printing_id == CardPrinting.id)
+        .where(
+            ProfileDeckCollectionSet.profile_deck_id.in_(deck_ids),
+            ProfileVaultEntry.user_id == user_id,
+        )
+        .group_by(ProfileDeckCollectionSet.profile_deck_id)
+    )
+    rows = cast(list[tuple[uuid.UUID, int]], result.all())
+    return {deck_id: int(count) for deck_id, count in rows}
+
+
+async def _load_profile_deck_counts(
+    db: DeckDbSession,
+    *,
+    user_id: uuid.UUID,
+    decks: list[ProfileDeck],
+) -> dict[uuid.UUID, int]:
+    """Each deck's card count; a Collection's comes from the Vault (#283)."""
+    counts = await _load_profile_deck_card_counts(
+        db, deck_ids=[deck.id for deck in decks if not deck.is_collection]
+    )
+    counts.update(
+        await _load_collection_card_counts(
+            db, user_id=user_id, deck_ids=[deck.id for deck in decks if deck.is_collection]
+        )
+    )
+    return counts
+
+
+# Each finish's Scryfall price in each currency (D-170).
+_PRICES: dict[tuple[PriceCurrency, CardFinish], Callable[[CardPrinting], Decimal | None]] = {
+    ("usd", CardFinish.NONFOIL): lambda card: card.price_usd,
+    ("usd", CardFinish.FOIL): lambda card: card.price_usd_foil,
+    ("usd", CardFinish.ETCHED): lambda card: card.price_usd_etched,
+    ("eur", CardFinish.NONFOIL): lambda card: card.price_eur,
+    ("eur", CardFinish.FOIL): lambda card: card.price_eur_foil,
+    ("eur", CardFinish.ETCHED): lambda card: card.price_eur_etched,
+}
+
+
+async def _load_collection_set_ids(db: DeckDbSession, *, deck_id: uuid.UUID) -> list[uuid.UUID]:
+    result = await db.execute(
+        select(ProfileDeckCollectionSet.set_id).where(
+            ProfileDeckCollectionSet.profile_deck_id == deck_id
+        )
+    )
+    return cast(list[uuid.UUID], result.scalars().all())
+
+
+async def _load_collection(
+    db: DeckDbSession,
+    *,
+    user_id: uuid.UUID,
+    deck_id: uuid.UUID,
+) -> ProfileDeckCollectionResult:
+    """A Collection's sets, Vault cards and value, read from the owner's Vault now (#283)."""
+    sets_result = await db.execute(
+        select(ScryfallSet)
+        .join(ProfileDeckCollectionSet, ProfileDeckCollectionSet.set_id == ScryfallSet.id)
+        .where(ProfileDeckCollectionSet.profile_deck_id == deck_id)
+        .order_by(ScryfallSet.name.asc(), ScryfallSet.code.asc())
+    )
+    sets = cast(list[ScryfallSet], sets_result.scalars().all())
+    rows_result = await db.execute(
+        select(ProfileVaultEntry, CardPrinting, ScryfallSet)
+        .join(CardPrinting, CardPrinting.id == ProfileVaultEntry.card_printing_id)
+        .join(ScryfallSet, ScryfallSet.id == CardPrinting.set_id)
+        .join(ProfileDeckCollectionSet, ProfileDeckCollectionSet.set_id == ScryfallSet.id)
+        .where(
+            ProfileDeckCollectionSet.profile_deck_id == deck_id,
+            ProfileVaultEntry.user_id == user_id,
+            _vault_copies() > 0,
+        )
+        .order_by(
+            CardPrinting.search_name.asc(),
+            CardPrinting.collector_number.asc(),
+            ProfileVaultEntry.finish.asc(),
+        )
+    )
+    rows = cast(list[tuple[ProfileVaultEntry, CardPrinting, ScryfallSet]], rows_result.all())
+    currency_result = await db.execute(select(User.price_currency).where(User.id == user_id))
+    currency = cast(PriceCurrency, currency_result.scalars().first())
+    synced_result = await db.execute(
+        select(func.max(ScryfallSyncRun.finished_at)).where(
+            ScryfallSyncRun.status == ScryfallSyncRunStatus.SUCCEEDED
+        )
+    )
+    prices_synced_at = cast(datetime | None, synced_result.scalars().first())
+
+    printings_by_set: defaultdict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
+    cards: list[CollectionCardResult] = []
+    value = Decimal("0.00")
+    unpriced_card_count = 0
+    for entry, card, set_record in rows:
+        quantity = _profile_vault_total_quantity(entry)
+        printings_by_set[set_record.id].add(card.id)
+        cards.append(CollectionCardResult(card, set_record, entry.finish, quantity))
+        price = _PRICES[(currency, entry.finish)](card)
+        if price is None:
+            unpriced_card_count += quantity
+        else:
+            value += price * quantity
+    return ProfileDeckCollectionResult(
+        sets=tuple(
+            CollectionSetResult(set_record, len(printings_by_set[set_record.id]))
+            for set_record in sets
+        ),
+        cards=tuple(cards),
+        price_currency=currency,
+        value=value,
+        unpriced_card_count=unpriced_card_count,
+        prices_synced_at=prices_synced_at,
+    )
 
 
 async def _load_profile_deck_summary_metadata(
@@ -767,13 +985,21 @@ async def _add_profile_deck(
     *,
     user_id: uuid.UUID,
     name: str,
-    minimum_legal_card_count: int,
+    minimum_legal_card_count: int | None,
     request_id: str | None,
     timestamp: datetime,
+    is_collection: bool = False,
+    set_ids: Sequence[uuid.UUID] = (),
 ) -> ProfileDeck:
-    """Validate and add one empty profile deck with its create audit; the caller commits."""
+    """Validate and add one empty profile deck or Collection with its create audit; the caller
+    commits."""
     normalized_name = _normalize_profile_deck_name(name)
-    _validate_minimum_legal_card_count(minimum_legal_card_count)
+    collection_set_ids = await _new_deck_set_ids(
+        db,
+        minimum_legal_card_count=minimum_legal_card_count,
+        is_collection=is_collection,
+        set_ids=set_ids,
+    )
     if await _load_profile_deck_by_name(db, user_id=user_id, name=normalized_name) is not None:
         raise ProfileDeckValidationError(
             code="profile_deck_name_exists",
@@ -785,12 +1011,22 @@ async def _add_profile_deck(
         user_id=user_id,
         name=normalized_name,
         minimum_legal_card_count=minimum_legal_card_count,
+        is_collection=is_collection,
         sort_order=await _next_profile_sort_order(db, user_id=user_id),
         created_at=timestamp,
         updated_at=timestamp,
     )
     db.add(deck)
     await _flush_profile_deck_name(db)
+    for set_id in collection_set_ids:
+        db.add(ProfileDeckCollectionSet(profile_deck_id=deck.id, set_id=set_id))
+    metadata: dict[str, object] = {
+        "name": deck.name,
+        "minimum_legal_card_count": deck.minimum_legal_card_count,
+        "sort_order": deck.sort_order,
+    }
+    if is_collection:
+        metadata["collection_set_ids"] = [str(set_id) for set_id in collection_set_ids]
     await write_audit_event(
         db,
         action="deck.create",
@@ -799,11 +1035,7 @@ async def _add_profile_deck(
         resource_type="profile_deck",
         resource_id=deck.id,
         request_id=request_id,
-        metadata={
-            "name": deck.name,
-            "minimum_legal_card_count": deck.minimum_legal_card_count,
-            "sort_order": deck.sort_order,
-        },
+        metadata=metadata,
     )
     return deck
 
@@ -813,7 +1045,9 @@ async def create_profile_deck(
     *,
     user_id: uuid.UUID,
     name: str,
-    minimum_legal_card_count: int,
+    minimum_legal_card_count: int | None,
+    is_collection: bool = False,
+    set_ids: Sequence[uuid.UUID] = (),
     request_id: str | None = None,
     now: datetime | None = None,
 ) -> ProfileDeckResult:
@@ -825,8 +1059,13 @@ async def create_profile_deck(
             minimum_legal_card_count=minimum_legal_card_count,
             request_id=request_id,
             timestamp=now or utc_now(),
+            is_collection=is_collection,
+            set_ids=set_ids,
         )
         await db.commit()
+        if is_collection:
+            # A new Collection already holds its sets' Vault cards.
+            return await _load_profile_deck_summary(db, deck)
         return _summary_result(deck, card_count=0)
     except Exception:
         await db.rollback()
@@ -839,10 +1078,7 @@ async def list_profile_decks(
     user_id: uuid.UUID,
 ) -> list[ProfileDeckResult]:
     decks = await _load_profile_decks(db, user_id=user_id)
-    counts_by_deck_id = await _load_profile_deck_card_counts(
-        db,
-        deck_ids=[deck.id for deck in decks],
-    )
+    counts_by_deck_id = await _load_profile_deck_counts(db, user_id=user_id, decks=decks)
     summary_metadata_by_deck_id = await _load_profile_deck_summary_metadata(
         db,
         deck_ids=[deck.id for deck in decks],
@@ -888,6 +1124,13 @@ async def get_profile_deck(
     deck = await _load_profile_deck(db, user_id=user_id, deck_id=deck_id)
     if deck is None:
         raise ProfileDeckNotFoundError()
+    if deck.is_collection:
+        collection = await _load_collection(db, user_id=user_id, deck_id=deck.id)
+        return ProfileDeckResult(
+            deck=deck,
+            card_count=sum(card.quantity for card in collection.cards),
+            collection=collection,
+        )
     detail_rows = await _load_profile_deck_card_rows(db, deck_id=deck.id)
     vault_entries = await _load_profile_vault_entries(
         db,
@@ -912,6 +1155,11 @@ async def _write_profile_deck_cards(
     deck = await _load_profile_deck(db, user_id=user_id, deck_id=deck_id, for_update=True)
     if deck is None:
         raise ProfileDeckNotFoundError()
+    if deck.is_collection:
+        raise ProfileDeckValidationError(
+            code="collection_cards_from_vault",
+            message="A Collection's cards come from your Vault. Add or remove them in your Vault.",
+        )
 
     existing_rows = await _load_profile_deck_card_rows(db, deck_id=deck.id)
     existing_by_selected_card_id = {
@@ -1194,6 +1442,7 @@ async def copy_profile_deck(
             user_id=user_id,
             name=copied_name,
             minimum_legal_card_count=source.minimum_legal_card_count,
+            is_collection=source.is_collection,
             sort_order=max((deck.sort_order for deck in decks), default=-1) + 1,
             cover_card_printing_id=_kept_cover(source.cover_card_printing_id, source_rows),
             created_at=timestamp,
@@ -1201,6 +1450,10 @@ async def copy_profile_deck(
         )
         db.add(copied_deck)
         await _flush_profile_deck_name(db)
+        # A Collection's copy keeps its sets (AID-500); it has no cards of its own.
+        if source.is_collection:
+            for set_id in await _load_collection_set_ids(db, deck_id=source.id):
+                db.add(ProfileDeckCollectionSet(profile_deck_id=copied_deck.id, set_id=set_id))
 
         copied_rows: list[tuple[ProfileDeckCard, CardPrinting, ScryfallSet]] = []
         for _, card, set_record in source_rows:
@@ -1233,6 +1486,8 @@ async def copy_profile_deck(
         )
         await db.commit()
 
+        if copied_deck.is_collection:
+            return await _load_profile_deck_summary(db, copied_deck)
         vault_entries = await _load_profile_vault_entries(
             db,
             user_id=user_id,
@@ -1412,7 +1667,7 @@ async def set_profile_deck_cover(
 
 async def _load_profile_deck_summary(db: DeckDbSession, deck: ProfileDeck) -> ProfileDeckResult:
     """The deck as a deck library lists it, cover included."""
-    counts_by_deck_id = await _load_profile_deck_card_counts(db, deck_ids=[deck.id])
+    counts_by_deck_id = await _load_profile_deck_counts(db, user_id=deck.user_id, decks=[deck])
     summary_metadata_by_deck_id = await _load_profile_deck_summary_metadata(db, deck_ids=[deck.id])
     return _summary_result(
         deck,
@@ -1460,10 +1715,7 @@ async def reorder_profile_decks(
         )
         await db.commit()
 
-        counts_by_deck_id = await _load_profile_deck_card_counts(
-            db,
-            deck_ids=[deck.id for deck in reordered],
-        )
+        counts_by_deck_id = await _load_profile_deck_counts(db, user_id=user_id, decks=reordered)
         return _results_from_decks(reordered, counts_by_deck_id=counts_by_deck_id)
     except ProfileDeckServiceError:
         await db.rollback()
@@ -1474,11 +1726,14 @@ async def reorder_profile_decks(
 
 
 __all__ = [
+    "CollectionCardResult",
+    "CollectionSetResult",
     "DeckCardUsage",
     "DeckDbSession",
     "DeckOwnershipCheckResult",
     "ProfileDeckCardGroupResult",
     "ProfileDeckCardResult",
+    "ProfileDeckCollectionResult",
     "ProfileDeckDbSession",
     "ProfileDeckImportItem",
     "ProfileDeckNotFoundError",

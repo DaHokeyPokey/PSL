@@ -51,7 +51,10 @@ export interface SeasonDeckCardGroup extends ProfileDeckCardGroup {
 export interface ProfileDeckSummary {
   id: string;
   name: string;
-  minimumLegalCardCount: number;
+  // Null for a Collection, which has no size (#283).
+  minimumLegalCardCount: number | null;
+  // A Collection's cards are the player's Vault cards from its sets; cardCount is their copies.
+  isCollection: boolean;
   cardCount: number;
   position: number;
   // The deck's cover: the chosen card while it is in the deck, else the top key card (#467).
@@ -69,6 +72,26 @@ export interface ProfileDeckSummary {
 export interface ProfileDeckDetail extends ProfileDeckSummary {
   hasOwnershipWarnings: boolean;
   groups: ProfileDeckCardGroup[];
+  // A Collection's sets and value; null for a deck.
+  collection: ProfileDeckCollection | null;
+}
+
+// One of a Collection's sets: X out of Y, or X cards when Scryfall has no count (cardCount null).
+export interface CollectionSet {
+  set: DeckSetSummary;
+  ownedPrintingCount: number;
+  cardCount: number | null;
+}
+
+export interface ProfileDeckCollection {
+  sets: CollectionSet[];
+  priceCurrency: "usd" | "eur";
+  // A decimal string, as the API sends it.
+  value: string;
+  // Copies with no price for their finish, left out of the value.
+  unpricedCardCount: number;
+  // The last successful card sync, which stored the prices; null before the first.
+  pricesSyncedAt: string | null;
 }
 
 export interface SeasonDeckStats {
@@ -139,10 +162,10 @@ export interface SeasonCardUsage {
   record: SeasonDeckStats;
 }
 
-export interface CreateProfileDeckPayload {
-  name: string;
-  minimumLegalCardCount: number;
-}
+// A deck with its size, or a Collection with its sets (#283).
+export type CreateProfileDeckPayload =
+  | { name: string; minimumLegalCardCount: number }
+  | { name: string; collectionSetIds: string[] };
 
 export interface CreateSeasonDeckPayload {
   name: string;
@@ -196,10 +219,10 @@ export async function createProfileDeck(
   payload: CreateProfileDeckPayload
 ): Promise<ProfileDeckSummary> {
   const response = await apiFetch<unknown>("/profile/me/decks", {
-    body: {
-      minimum_legal_card_count: payload.minimumLegalCardCount,
-      name: payload.name
-    },
+    body:
+      "collectionSetIds" in payload
+        ? { is_collection: true, name: payload.name, set_ids: payload.collectionSetIds }
+        : { minimum_legal_card_count: payload.minimumLegalCardCount, name: payload.name },
     method: "POST"
   });
   return normalizeProfileDeckEnvelope(response);
@@ -453,10 +476,14 @@ function normalizeSeasonDeckDetailEnvelope(response: unknown): SeasonDeckDetail 
 
 function normalizeProfileDeckSummary(value: unknown): ProfileDeckSummary {
   const deck = requireRecord(value, INVALID_DECK_RESPONSE);
+  const isCollection = readBoolean(deck, "is_collection");
   return {
     id: readString(deck, "id", INVALID_DECK_RESPONSE),
     name: readString(deck, "name", INVALID_DECK_RESPONSE),
-    minimumLegalCardCount: readNumber(deck, "minimum_legal_card_count", INVALID_DECK_RESPONSE),
+    minimumLegalCardCount: isCollection
+      ? null
+      : readNumber(deck, "minimum_legal_card_count", INVALID_DECK_RESPONSE),
+    isCollection,
     cardCount: readNumber(deck, "card_count", INVALID_DECK_RESPONSE),
     position: readNumber(deck, "position", INVALID_DECK_RESPONSE),
     representativeCard:
@@ -477,7 +504,25 @@ function normalizeProfileDeckDetail(value: unknown): ProfileDeckDetail {
   return {
     ...normalizeProfileDeckSummary(deck),
     hasOwnershipWarnings: readBoolean(deck, "has_ownership_warnings"),
-    groups: readArray(deck, "groups").map(normalizeProfileDeckCardGroup)
+    groups: readArray(deck, "groups").map(normalizeProfileDeckCardGroup),
+    collection: isRecord(deck.collection) ? normalizeProfileDeckCollection(deck.collection) : null
+  };
+}
+
+function normalizeProfileDeckCollection(collection: Record<string, unknown>): ProfileDeckCollection {
+  return {
+    sets: readArray(collection, "sets").map((value) => {
+      const item = requireRecord(value, INVALID_DECK_RESPONSE);
+      return {
+        set: normalizeDeckSetSummary(item.set),
+        ownedPrintingCount: readNumber(item, "owned_printing_count", INVALID_DECK_RESPONSE),
+        cardCount: readNullableNumber(item, "card_count")
+      };
+    }),
+    priceCurrency: collection.price_currency === "eur" ? "eur" : "usd",
+    value: readString(collection, "value", INVALID_DECK_RESPONSE),
+    unpricedCardCount: readNumber(collection, "unpriced_card_count", INVALID_DECK_RESPONSE),
+    pricesSyncedAt: readNullableString(collection, "prices_synced_at")
   };
 }
 
@@ -589,21 +634,25 @@ function normalizeDeckSelectedCard(value: unknown): DeckSelectedCard {
   };
 }
 
+function normalizeDeckSetSummary(value: unknown): DeckSetSummary {
+  const set = requireRecord(value, INVALID_DECK_RESPONSE);
+  return {
+    id: readString(set, "id", INVALID_DECK_RESPONSE),
+    code: readString(set, "code", INVALID_DECK_RESPONSE),
+    name: readString(set, "name", INVALID_DECK_RESPONSE),
+    releasedAt: readNullableString(set, "released_at"),
+    iconSvgUri: readNullableString(set, "icon_svg_uri"),
+    groupCode: readNullableString(set, "group_code"),
+    groupName: readNullableString(set, "group_name")
+  };
+}
+
 function normalizeDeckCardSummary(value: unknown): DeckCardSummary {
   const card = requireRecord(value, INVALID_DECK_RESPONSE);
-  const set = requireRecord(card.set, INVALID_DECK_RESPONSE);
   return {
     id: readString(card, "id", INVALID_DECK_RESPONSE),
     name: readString(card, "name", INVALID_DECK_RESPONSE),
-    set: {
-      id: readString(set, "id", INVALID_DECK_RESPONSE),
-      code: readString(set, "code", INVALID_DECK_RESPONSE),
-      name: readString(set, "name", INVALID_DECK_RESPONSE),
-      releasedAt: readNullableString(set, "released_at"),
-      iconSvgUri: readNullableString(set, "icon_svg_uri"),
-      groupCode: readNullableString(set, "group_code"),
-      groupName: readNullableString(set, "group_name")
-    },
+    set: normalizeDeckSetSummary(card.set),
     collectorNumber: readString(card, "collector_number", INVALID_DECK_RESPONSE),
     rarity: readNullableString(card, "rarity"),
     manaCost: readNullableString(card, "mana_cost"),

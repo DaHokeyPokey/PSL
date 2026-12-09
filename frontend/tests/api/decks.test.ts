@@ -582,6 +582,78 @@ describe("deck API", () => {
     );
   });
 
+  it("creates a Collection from sets and maps its size, sets and value (#283)", async () => {
+    const collection = {
+      id: "collection-1",
+      name: "Mirage Set",
+      minimum_legal_card_count: null,
+      is_collection: true,
+      card_count: 7,
+      position: 1,
+      created_at: "2026-12-09T12:00:00Z",
+      updated_at: "2026-12-09T12:00:00Z"
+    };
+    const set = {
+      id: "set-mir",
+      code: "mir",
+      name: "Mirage",
+      released_at: "1996-10-08",
+      icon_svg_uri: null,
+      group_code: "mir",
+      group_name: "Mirage"
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ deck: collection }, { status: 201 }))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          deck: {
+            ...collection,
+            has_ownership_warnings: false,
+            groups: [],
+            collection: {
+              sets: [
+                { set, owned_printing_count: 2, card_count: 350 },
+                { set: { ...set, id: "set-pmir", code: "pmir", name: "Mirage Promos" }, owned_printing_count: 1, card_count: null }
+              ],
+              price_currency: "eur",
+              value: "12.50",
+              unpriced_card_count: 3,
+              prices_synced_at: "2026-12-08T03:00:00Z"
+            }
+          }
+        })
+      )
+      .mockResolvedValueOnce(jsonResponse(profileDeckDetailEnvelope()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const created = await createProfileDeck({ collectionSetIds: ["set-mir", "set-pmir"], name: "Mirage Set" });
+    const detail = await loadProfileDeck("collection-1");
+    const deck = await loadProfileDeck("deck-1");
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/profile/me/decks",
+      expect.objectContaining({
+        body: JSON.stringify({ is_collection: true, name: "Mirage Set", set_ids: ["set-mir", "set-pmir"] }),
+        method: "POST"
+      })
+    );
+    expect(created).toMatchObject({ cardCount: 7, isCollection: true, minimumLegalCardCount: null });
+    expect(detail.collection).toEqual({
+      sets: [
+        { cardCount: 350, ownedPrintingCount: 2, set: expect.objectContaining({ code: "mir", name: "Mirage" }) },
+        { cardCount: null, ownedPrintingCount: 1, set: expect.objectContaining({ code: "pmir", name: "Mirage Promos" }) }
+      ],
+      priceCurrency: "eur",
+      value: "12.50",
+      unpricedCardCount: 3,
+      pricesSyncedAt: "2026-12-08T03:00:00Z"
+    });
+    // A deck is not a Collection; an older response without the flag reads as a deck.
+    expect(deck).toMatchObject({ collection: null, isCollection: false, minimumLegalCardCount: 60 });
+  });
+
   it("loads and mutates season decks through season-scoped deck endpoints", async () => {
     const fetchMock = vi
       .fn()

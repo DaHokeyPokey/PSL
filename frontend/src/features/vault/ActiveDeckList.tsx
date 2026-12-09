@@ -13,6 +13,8 @@ interface ActiveDeckListProps {
   onMouseDown: (event: MouseEvent<HTMLElement>, stack: DeckCardStack) => void;
   onSelect: (card: VaultCardSummary) => void;
   onSelectionChange: (stack: DeckCardStack, isSelected: boolean) => void;
+  // A Collection's list (#283): no drag handle, selection or delete, since its cards come from the Vault.
+  readOnly?: boolean;
   stacks: readonly DeckCardStack[];
 }
 
@@ -35,6 +37,7 @@ export function ActiveDeckList({
   onMouseDown,
   onSelect,
   onSelectionChange,
+  readOnly = false,
   stacks
 }: ActiveDeckListProps) {
   const headingIdPrefix = useId();
@@ -57,24 +60,28 @@ export function ActiveDeckList({
                 const { card } = stack;
                 return (
                   <li className="psl-active-deck-list-row" key={stack.stackKey}>
-                    {/* Only the handle drags, so clicks on the row's controls never start a drag. */}
-                    <span
-                      aria-hidden="true"
-                      className="psl-active-deck-list-drag-handle"
-                      draggable
-                      onDragEnd={() => onDragEnd(stack)}
-                      onDragStart={(event) => onDragStart(event, stack)}
-                      onMouseDown={(event) => onMouseDown(event, stack)}
-                      title={`Drag ${card.name}`}
-                    >
-                      <GripVertical size={14} />
-                    </span>
-                    <input
-                      aria-label={`Select ${card.name}`}
-                      checked={isSelected(stack)}
-                      onChange={(event) => onSelectionChange(stack, event.currentTarget.checked)}
-                      type="checkbox"
-                    />
+                    {readOnly ? null : (
+                      <>
+                        {/* Only the handle drags, so clicks on the row's controls never start a drag. */}
+                        <span
+                          aria-hidden="true"
+                          className="psl-active-deck-list-drag-handle"
+                          draggable
+                          onDragEnd={() => onDragEnd(stack)}
+                          onDragStart={(event) => onDragStart(event, stack)}
+                          onMouseDown={(event) => onMouseDown(event, stack)}
+                          title={`Drag ${card.name}`}
+                        >
+                          <GripVertical size={14} />
+                        </span>
+                        <input
+                          aria-label={`Select ${card.name}`}
+                          checked={isSelected(stack)}
+                          onChange={(event) => onSelectionChange(stack, event.currentTarget.checked)}
+                          type="checkbox"
+                        />
+                      </>
+                    )}
                     <span className="psl-active-deck-list-quantity">{stack.quantity}</span>
                     <button
                       aria-label={`View details for ${card.name}`}
@@ -91,14 +98,16 @@ export function ActiveDeckList({
                     <ManaCost manaCost={card.manaCost} />
                     {stack.hasCopyLimitWarning ? <DeckListWarning label="Copy limit" /> : null}
                     {stack.hasOwnershipWarning ? <DeckListWarning label="Ownership" /> : null}
-                    <button
-                      aria-label={`Delete ${card.name}`}
-                      className="button psl-vault-toolbar-button psl-deck-home-action-button"
-                      onClick={() => onDelete(stack)}
-                      type="button"
-                    >
-                      <Trash2 aria-hidden="true" size={14} />
-                    </button>
+                    {readOnly ? null : (
+                      <button
+                        aria-label={`Delete ${card.name}`}
+                        className="button psl-vault-toolbar-button psl-deck-home-action-button"
+                        onClick={() => onDelete(stack)}
+                        type="button"
+                      >
+                        <Trash2 aria-hidden="true" size={14} />
+                      </button>
+                    )}
                   </li>
                 );
               })}

@@ -13,11 +13,12 @@ import uuid
 from collections.abc import Generator
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import ANY
 
 import pytest
 from httpx import ASGITransport, AsyncClient, Response
+from sqlalchemy import Table
 
 from app.db.session import get_db_session
 from app.main import app
@@ -25,13 +26,22 @@ from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.auth import dependencies as auth_dependencies
 from app.modules.auth.dependencies import require_verified_user
 from app.modules.auth.services import AuthenticatedSessionContext
-from app.modules.cards.models import CardFinish, CardPrinting
-from app.modules.decks.models import ProfileDeck, ProfileDeckCard, SeasonDeckCard
+from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSyncRun
+from app.modules.decks.models import (
+    ProfileDeck,
+    ProfileDeckCard,
+    ProfileDeckCollectionSet,
+    SeasonDeckCard,
+)
 from app.modules.imports import routes
 from app.modules.seasons.models import SeasonParticipantStatus
 from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
 from tests.support.import_fakes import FakeImportRateLimiter
-from tests.support.season_api_fixtures import _season_deck, _verified_context
+from tests.support.season_api_fixtures import (
+    _create_cancel_cleanup_sqlite_tables,
+    _season_deck,
+    _verified_context,
+)
 from tests.test_deck_services import _rename_world
 from tests.test_profile_services import _store_rows
 
@@ -516,3 +526,57 @@ def test_the_vault_export_writes_each_rows_finish(
         (3, False),
         (4, True),
     ]
+
+
+def test_a_collection_exports_its_sets_vault_cards_as_vault_rows(world: SimpleNamespace) -> None:
+    # A Collection's cards are its sets' Vault cards (#283, AID-500): Vault rows with their
+    # finish, as the Vault export writes them, not deck rows.
+    cast(Table, ProfileDeckCollectionSet.__table__).create(world.db.session.connection())
+    # The Collection names the last card sync; this table's PostgreSQL defaults need the helper.
+    _create_cancel_cleanup_sqlite_tables(world.db.session, models=(ScryfallSyncRun,))
+    collection = ProfileDeck(
+        id=uuid.uuid4(),
+        user_id=world.me.id,
+        name="Mirage Set",
+        minimum_legal_card_count=None,
+        is_collection=True,
+        created_at=CREATED,
+        updated_at=CREATED,
+    )
+    _store_rows(
+        world,
+        collection,
+        ProfileDeckCollectionSet(profile_deck_id=collection.id, set_id=world.bolt.set_id),
+        ProfileVaultEntry(
+            id=uuid.uuid4(),
+            user_id=world.me.id,
+            card_printing_id=world.bolt.id,
+            finish=CardFinish.FOIL,
+            personal_quantity=4,
+            season_floor_quantity=0,
+        ),
+    )
+    url = f"/api/v1/profile/me/decks/{collection.id}/download"
+
+    csv_file = _send("GET", url, params={"format": "csv"})
+    moxfield = _send("GET", url, params={"format": "moxfield"})
+
+    assert csv_file.status_code == 200, csv_file.text
+    records = list(csv.reader(io.StringIO(csv_file.content.decode("utf-8-sig"))))
+    # The Vault's columns, with no deck Section; only the owner's cards from the set (no Shock).
+    assert records[0] == [
+        "Quantity",
+        "Name",
+        "Set code",
+        "Set name",
+        "Collector number",
+        "Finish",
+        "Scryfall ID",
+    ]
+    assert sorted((row[0], row[1], row[5]) for row in records[1:]) == [
+        ("3", "Lightning Bolt", "nonfoil"),
+        ("4", "Lightning Bolt", "foil"),
+    ]
+    assert moxfield.headers["content-disposition"] == (
+        'attachment; filename="mirage-set-moxfield.csv"'
+    )

@@ -46,6 +46,7 @@ import { useDeckLibraryDensity } from "./useDeckLibraryView";
 import { isLandCard, useHideLands } from "./useHideLands";
 import { createVaultWorkspaceRenderers, vaultModuleLabel, vaultPaneHomeLabel } from "./VaultWorkspacePanels";
 import type { DeckNameDraft } from "./ActiveDeckHeader";
+import { CollectionSetPicker } from "./CollectionSetPicker";
 import { DeckCoverDialog } from "./DeckCoverDialog";
 import { ExportDialog, type ExportDialogProps } from "./ExportDialog";
 import { ImportWizardDialog } from "./ImportWizardDialog";
@@ -55,6 +56,7 @@ import {
   cardMatchesManaColor,
   cardMatchesManaValue,
   cardMatchesVaultFilters,
+  collectionCardStacks,
   deckCardSelectionKey,
   deckCardFromDraftCard,
   deckCardStackFromGroup,
@@ -660,7 +662,9 @@ function useVaultWorkspace({
   // Bumped when another PSL page or window changed the saved Vault (#475), so it loads again.
   const [vaultReloadKey, setVaultReloadKey] = useState(0);
   const [deckNameDraft, setDeckNameDraft] = useState("");
-  const [deckSizeDraft, setDeckSizeDraft] = useState<VaultDeckSize>(40);
+  // A deck's size, or a Collection (#283) with the sets it holds.
+  const [deckSizeDraft, setDeckSizeDraft] = useState<VaultDeckSize | "collection">(40);
+  const [collectionSetCodesDraft, setCollectionSetCodesDraft] = useState<string[]>([]);
   // A deck name being typed (#466): in the Rename Deck dialog from the library, or in place in the open deck's header.
   const [renameDraft, setRenameDraft] = useState<(DeckNameDraft & { deckId: string; inHeader: boolean }) | null>(null);
   // The deck whose cover gallery is open (#467).
@@ -716,8 +720,10 @@ function useVaultWorkspace({
   const activeDeckDraftCards = activeDeckCards.map(deckDraftCardFromDeckCard);
   // The server works out ownership and copy limits (#495); a season deck needs its season to ask.
   const ownershipCheck = useDeckOwnershipCheck({
-    cards: activeDeck?.isLoaded && (!isSeasonWorkspace || seasonId) ? activeDeckDraftCards : null,
-    deckId: activeDeck?.deckId ?? null,
+    cards:
+      activeDeck?.isLoaded && !activeDeck.isCollection && (!isSeasonWorkspace || seasonId) ? activeDeckDraftCards : null,
+    // A Collection holds no cards of its own, so nothing is checked for it (#283).
+    deckId: activeDeck && !activeDeck.isCollection ? activeDeck.deckId : null,
     ownershipSource: savedOwnedCards,
     reloadKey: poolReloadKey,
     seasonId: isSeasonWorkspace ? (seasonId ?? null) : null
@@ -725,7 +731,12 @@ function useVaultWorkspace({
   const activeDeckSummary = activeDeck
     ? buildDeckDraftSummary(activeDeckDraftCards, ownershipCheck.answer, ownershipCheck.status)
     : null;
-  const activeDeckStacks = activeDeckSummary ? activeDeckSummary.groups.map(deckCardStackFromGroup) : [];
+  // A Collection's cards are the saved Vault's cards from its sets (#283), so they follow every Vault save.
+  const activeDeckStacks = activeDeck?.collection
+    ? collectionCardStacks(savedOwnedCards, activeDeck.collection)
+    : activeDeckSummary
+      ? activeDeckSummary.groups.map(deckCardStackFromGroup)
+      : [];
   const searchSetFilterItems = groupSetFilterItems(filterSetsForQuery(availableSets, searchSetFilterQuery));
   // With unowned cards showing, the set filter offers every set (Vault) or every season set (Season Pool, AID-170),
   // so a player can pick one they own nothing from.
@@ -1119,11 +1130,42 @@ function useVaultWorkspace({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedCard]);
 
+  // A Collection's count, sets and value follow the saved Vault (#283): after each saved change the library's
+  // counts and the open Collection's detail load again. Its cards already follow from savedOwnedCards.
+  const collectionsVaultRef = useRef(savedOwnedCards);
+  // Only the latest saved change's deck list is taken: an earlier one answering late has older counts.
+  const collectionsRefreshRef = useRef(0);
+  useEffect(() => {
+    if (collectionsVaultRef.current === savedOwnedCards) {
+      return;
+    }
+    collectionsVaultRef.current = savedOwnedCards;
+    if (isSeasonWorkspace || !decks.some((deck) => deck.isCollection)) {
+      return;
+    }
+    collectionsRefreshRef.current += 1;
+    const refresh = collectionsRefreshRef.current;
+    void loadProfileDecks()
+      .then((profileDecks) => {
+        if (collectionsRefreshRef.current === refresh) {
+          setDecks((currentDecks) => mergeProfileDeckSummaries(currentDecks, profileDecks));
+        }
+      })
+      // The counts stay as they were until the next load.
+      .catch(() => undefined);
+    if (activeDeck?.isCollection) {
+      void ensureDeckDetailLoaded(activeDeck.deckId, { reload: true });
+    }
+  // Runs on a saved Vault change only; it reads the decks open at that moment.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedOwnedCards]);
+
   function openDeck(deckId: string) {
     setActiveDeckId(deckId);
     setDeckPaneView("workspace");
     setDeckSelectedCardIds([]);
-    void ensureDeckDetailLoaded(deckId);
+    // A Collection has no draft and follows the saved Vault, so it is read again each time it opens (#283).
+    void ensureDeckDetailLoaded(deckId, { reload: decks.some((deck) => deck.deckId === deckId && deck.isCollection) });
   }
 
   // The import returns the whole saved Vault; taking it as saved and draft, like the first load,
@@ -1403,7 +1445,13 @@ function useVaultWorkspace({
   // A deck takes cards only once its detail is loaded, so a save never sends a list missing its saved cards (#440).
   // Cards dropped before then wait for its load already out, or start one.
   function addCardsToDeck(deckId: string, cardsToAdd: VaultCardSummary[]) {
-    if (decks.find((deck) => deck.deckId === deckId)?.isLoaded === false) {
+    const targetDeck = decks.find((deck) => deck.deckId === deckId);
+    // The drop counts as handled, so a dragged Vault card stays in the Vault.
+    if (targetDeck?.isCollection) {
+      setDeckError(`${targetDeck.name} is a Collection: its cards come from your Vault, so add them there.`);
+      return;
+    }
+    if (targetDeck?.isLoaded === false) {
       droppedDeckCardsRef.current[deckId] = [...(droppedDeckCardsRef.current[deckId] ?? []), ...cardsToAdd];
       if (deckDetailLoadOutRef.current[deckId] !== (deckDetailRequestRef.current[deckId] ?? 0)) {
         void ensureDeckDetailLoaded(deckId);
@@ -1418,6 +1466,7 @@ function useVaultWorkspace({
   function openCreateDeckDialog() {
     setDeckNameDraft("");
     setDeckSizeDraft(40);
+    setCollectionSetCodesDraft([]);
     setIsCreateDeckDialogOpen(true);
   }
 
@@ -1425,6 +1474,7 @@ function useVaultWorkspace({
     setIsCreateDeckDialogOpen(false);
     setDeckNameDraft("");
     setDeckSizeDraft(40);
+    setCollectionSetCodesDraft([]);
   }
 
   function openDeleteSelectedDeckCardsDialog() {
@@ -1434,7 +1484,8 @@ function useVaultWorkspace({
   async function createDeck(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const nextDeckName = deckNameDraft.trim();
-    if (!nextDeckName) {
+    const isCollection = !isSeasonWorkspace && deckSizeDraft === "collection";
+    if (!nextDeckName || (isCollection && collectionSetCodesDraft.length === 0)) {
       return;
     }
 
@@ -1447,9 +1498,9 @@ function useVaultWorkspace({
     setDeckSuccess(null);
     confirmAction({
       confirmLabel: "Create deck",
-      message: `Create deck ${nextDeckName}?`,
+      message: `Create ${isCollection ? "Collection" : "deck"} ${nextDeckName}?`,
       run: () => createDeckNamed(nextDeckName),
-      success: `Deck ${nextDeckName} created.`,
+      success: `${isCollection ? "Collection" : "Deck"} ${nextDeckName} created.`,
       title: "Create deck"
     });
   }
@@ -1460,14 +1511,16 @@ function useVaultWorkspace({
         ? seasonVaultDeckFromSummary(
             await createSeasonDeck(seasonId!, { name: nextDeckName })
           )
-        : profileVaultDeckFromSummary(
-            await createProfileDeck({
-              minimumLegalCardCount: deckSizeDraft,
-              name: nextDeckName
-            })
-          );
-      // A new deck is empty, so it has no detail left to load.
-      nextDeck.isLoaded = true;
+        : deckSizeDraft === "collection"
+          ? await createCollection(nextDeckName)
+          : profileVaultDeckFromSummary(
+              await createProfileDeck({
+                minimumLegalCardCount: deckSizeDraft,
+                name: nextDeckName
+              })
+            );
+      // A new deck is empty, so it has no detail left to load; a new Collection loaded its own.
+      nextDeck.isLoaded = !nextDeck.isCollection || nextDeck.collection !== null;
       setDecks((currentDecks) => [...currentDecks, nextDeck]);
       setAreDecksLoaded(true);
       setActiveDeckId(nextDeck.deckId);
@@ -1475,6 +1528,21 @@ function useVaultWorkspace({
       closeCreateDeckDialog();
     } catch (caught) {
       throw new Error(safeDeckPersistenceError(caught, "We could not create this deck."));
+    }
+  }
+
+  // A new Collection (#283) already holds its sets' Vault cards; its detail brings the sets and value.
+  async function createCollection(nextDeckName: string): Promise<VaultDeck> {
+    const summary = await createProfileDeck({
+      collectionSetIds: availableSets.filter((set) => collectionSetCodesDraft.includes(set.code)).map((set) => set.id),
+      name: nextDeckName
+    });
+    const createdDeck = profileVaultDeckFromSummary(summary);
+    try {
+      return profileVaultDeckFromDetail(createdDeck, await loadProfileDeck(summary.id));
+    } catch {
+      // It was made; opening it loads the detail again.
+      return createdDeck;
     }
   }
 
@@ -2332,6 +2400,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
         return;
       }
       setExportDialog({
+        asCollection: activeDeck.isCollection,
         name: activeDeck.name,
         note: unsavedChangesLeftOut(activeDeck).trim(),
         target:
@@ -2377,6 +2446,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     releaseSourceCardsIntoDeck,
     releaseSourceCardsIntoVault,
     reloadActiveDeck: () => reloadDeck(activeDeckIdOrFallback),
+    reloadProfileVault: () => setVaultReloadKey((key) => key + 1),
     resetDeckFilters,
     resetModuleFilters,
     searchModuleCards,
@@ -2521,7 +2591,11 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
                   <div className="select psl-create-deck-size-select">
                     <select
                       id="new-deck-size"
-                      onChange={(event) => setDeckSizeDraft(Number(event.target.value) as VaultDeckSize)}
+                      onChange={(event) =>
+                        setDeckSizeDraft(
+                          event.target.value === "collection" ? "collection" : (Number(event.target.value) as VaultDeckSize)
+                        )
+                      }
                       value={deckSizeDraft}
                     >
                       {VAULT_DECK_SIZE_OPTIONS.map((deckSize) => (
@@ -2529,10 +2603,20 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
                           {deckSize}
                         </option>
                       ))}
+                      {/* The create dialog's own option; the import wizard's sizes stay deck sizes (#283). */}
+                      <option value="collection">Collection</option>
                     </select>
                   </div>
                 )}
               </div>
+              {!isSeasonWorkspace && deckSizeDraft === "collection" ? (
+                <CollectionSetPicker
+                  onChange={setCollectionSetCodesDraft}
+                  selectedSetCodes={collectionSetCodesDraft}
+                  setListError={setListError}
+                  sets={availableSets}
+                />
+              ) : null}
               <button
                 className="button psl-vault-action-button"
                 onClick={closeCreateDeckDialog}
@@ -2542,7 +2626,10 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
               </button>
               <button
                 className="button psl-vault-action-button"
-                disabled={deckNameDraft.trim().length === 0}
+                disabled={
+                  deckNameDraft.trim().length === 0 ||
+                  (!isSeasonWorkspace && deckSizeDraft === "collection" && collectionSetCodesDraft.length === 0)
+                }
                 type="submit"
               >
                 <Save aria-hidden="true" size={18} />

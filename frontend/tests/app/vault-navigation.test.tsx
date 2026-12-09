@@ -429,7 +429,8 @@ describe("Vault navigation and home", () => {
 
     const deckSizeSelect = screen.getByLabelText("Deck size") as HTMLSelectElement;
     expect(deckSizeSelect.value).toBe("40");
-    expect([...deckSizeSelect.options].map((option) => option.value)).toEqual(["40", "60", "100"]);
+    // Collection (#283) is the create dialog's own option; the import wizard keeps the three deck sizes.
+    expect([...deckSizeSelect.options].map((option) => option.value)).toEqual(["40", "60", "100", "collection"]);
 
     await user.type(screen.getByLabelText("Deck name"), "Forty Deck");
     await user.click(screen.getByRole("button", { name: "Save" }));

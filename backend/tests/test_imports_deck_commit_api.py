@@ -429,6 +429,38 @@ def test_a_minimum_over_the_deck_card_limit_rejects_the_import(decks: Decks, min
     assert _audits(decks.session) == []
 
 
+def _commit_fields(decks: Decks, **fields: Any) -> Any:
+    return TestClient(app).post(
+        URL,
+        json={"name": "Imported", "rows": [_row(decks.printings["opt"], 1)], **fields},
+        headers={"x-request-id": "req-113"},
+    )
+
+
+@pytest.mark.parametrize("fields", [{}, {"minimum_legal_card_count": None}], ids=["none", "null"])
+def test_the_import_still_needs_a_deck_size(decks: Decks, fields: dict[str, Any]) -> None:
+    # A new deck's size turned optional for Collections (#283); an imported deck still needs one.
+    before = _state(decks.session)
+
+    response = _commit_fields(decks, **fields)
+
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "validation_error"
+    assert _state(decks.session) == before
+    assert _audits(decks.session) == []
+
+
+def test_the_import_never_makes_a_collection(decks: Decks) -> None:
+    # Collections (#283) are made from the Vault; the import ignores the fields, as before.
+    response = _commit_fields(
+        decks, minimum_legal_card_count=60, is_collection=True, set_ids=[str(uuid.uuid4())]
+    )
+
+    assert response.status_code == 201, response.text
+    deck = response.json()["deck"]
+    assert (deck["is_collection"], deck["minimum_legal_card_count"]) == (False, 60)
+
+
 def test_a_minimum_of_the_deck_card_limit_is_committed(decks: Decks) -> None:
     response = _commit(
         _row(decks.printings["opt"], 1), minimum_legal_card_count=limits.MAX_DECK_CARDS

@@ -90,6 +90,7 @@ def make_deck(
         user_id=user_id,
         name=name,
         minimum_legal_card_count=minimum_legal_card_count,
+        is_collection=False,
         sort_order=sort_order,
         created_at=datetime(2026, 6, 4, 12, 0, tzinfo=UTC),
         updated_at=datetime(2026, 6, 4, 12, 0, tzinfo=UTC),

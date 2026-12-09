@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, model_validator
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.cards.schemas import CardSetSummary
 from app.modules.decks.models import ProfileDeck, SeasonDeck
+from app.modules.decks.profile_decks import CollectionSetResult, ProfileDeckCollectionResult
 from app.modules.decks.services import (
     DeckCardUsage,
     DeckOwnershipCheckResult,
@@ -24,6 +25,7 @@ from app.modules.decks.services import (
     SeasonDeckStats,
 )
 from app.modules.imports.limits import MAX_DECK_CARDS
+from app.modules.users.models import PriceCurrency
 
 
 def _shown_chosen_cover(
@@ -138,7 +140,10 @@ class ProfileDeckCardGroupResponse(BaseModel):
 class ProfileDeckResponse(BaseModel):
     id: uuid.UUID
     name: str
-    minimum_legal_card_count: int
+    # Null for a Collection, which has no size target (#283).
+    minimum_legal_card_count: int | None
+    # A Collection's cards are its sets' Vault cards; card_count is their copies.
+    is_collection: bool
     card_count: int
     position: int
     # The deck's cover: the chosen card while it is in the deck, else the default (#467).
@@ -157,6 +162,7 @@ class ProfileDeckResponse(BaseModel):
             id=result.deck.id,
             name=result.deck.name,
             minimum_legal_card_count=result.deck.minimum_legal_card_count,
+            is_collection=result.deck.is_collection,
             card_count=result.card_count,
             position=result.deck.sort_order,
             representative_card=(
@@ -176,9 +182,50 @@ class ProfileDeckResponse(BaseModel):
         )
 
 
+class CollectionSetResponse(BaseModel):
+    set: CardSetSummary
+    # X out of Y (#283): different printings from the set in the Vault, and Scryfall's count.
+    owned_printing_count: int
+    # Null when Scryfall has no count for the set: the set then shows "X cards".
+    card_count: int | None
+
+    @classmethod
+    def from_result(cls, result: CollectionSetResult) -> Self:
+        return cls(
+            set=CardSetSummary.from_set(result.set_record),
+            owned_printing_count=result.owned_printing_count,
+            card_count=result.set_record.card_count,
+        )
+
+
+class ProfileDeckCollectionResponse(BaseModel):
+    """A Collection's sets and value, read from the owner's Vault (#283, D-170)."""
+
+    sets: list[CollectionSetResponse]
+    price_currency: PriceCurrency
+    # Each priced copy times its finish's Scryfall price in price_currency; no conversion.
+    value: Decimal
+    # Copies with no price for their finish in price_currency, left out of the value.
+    unpriced_card_count: int
+    # The last successful card sync, which stored the prices; null before the first.
+    prices_synced_at: datetime | None
+
+    @classmethod
+    def from_result(cls, result: ProfileDeckCollectionResult) -> Self:
+        return cls(
+            sets=[CollectionSetResponse.from_result(item) for item in result.sets],
+            price_currency=result.price_currency,
+            value=result.value,
+            unpriced_card_count=result.unpriced_card_count,
+            prices_synced_at=result.prices_synced_at,
+        )
+
+
 class ProfileDeckDetailResponse(ProfileDeckResponse):
     has_ownership_warnings: bool
     groups: list[ProfileDeckCardGroupResponse]
+    # A Collection's sets and value; null for a deck.
+    collection: ProfileDeckCollectionResponse | None = None
 
     @classmethod
     def from_result(cls, result: ProfileDeckResult) -> Self:
@@ -186,6 +233,7 @@ class ProfileDeckDetailResponse(ProfileDeckResponse):
             id=result.deck.id,
             name=result.deck.name,
             minimum_legal_card_count=result.deck.minimum_legal_card_count,
+            is_collection=result.deck.is_collection,
             card_count=result.card_count,
             position=result.deck.sort_order,
             representative_card=(
@@ -204,6 +252,11 @@ class ProfileDeckDetailResponse(ProfileDeckResponse):
             updated_at=result.deck.updated_at,
             has_ownership_warnings=result.has_ownership_warnings,
             groups=[ProfileDeckCardGroupResponse.from_result(group) for group in result.groups],
+            collection=(
+                ProfileDeckCollectionResponse.from_result(result.collection)
+                if result.collection is not None
+                else None
+            ),
         )
 
 
@@ -232,8 +285,14 @@ class ProfileDeckListEnvelope(BaseModel):
 
 
 class CreateProfileDeckRequest(BaseModel):
+    """A deck with a size, or a Collection (#283) with its sets and no size; the service checks
+    which fields each needs."""
+
     name: str = Field(min_length=1, max_length=120)
-    minimum_legal_card_count: int = Field(ge=1, le=MAX_DECK_CARDS)
+    minimum_legal_card_count: int | None = Field(default=None, ge=1, le=MAX_DECK_CARDS)
+    is_collection: bool = False
+    # A Collection's sets, fixed at creation; the cap (AID-501) sits well above every Scryfall set.
+    set_ids: list[uuid.UUID] = Field(default_factory=list, max_length=2000)
 
 
 class UpdateDeckRequest(BaseModel):
@@ -555,6 +614,7 @@ class DeckOwnershipCheckResponse(BaseModel):
 
 
 __all__ = [
+    "CollectionSetResponse",
     "CreateProfileDeckRequest",
     "DeckCardUsageResponse",
     "DeckOwnershipCheckCardRequest",
@@ -563,6 +623,7 @@ __all__ = [
     "ProfileDeckCardGroupResponse",
     "ProfileDeckCardSummaryResponse",
     "ProfileDeckCardUsageEnvelope",
+    "ProfileDeckCollectionResponse",
     "ProfileDeckDetailEnvelope",
     "ProfileDeckDetailResponse",
     "ProfileDeckEnvelope",
