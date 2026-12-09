@@ -631,7 +631,11 @@ def _results_from_decks(
 
 
 def _profile_vault_quantities(vault_entries: list[ProfileVaultEntry]) -> dict[uuid.UUID, int]:
-    return {entry.card_printing_id: _profile_vault_total_quantity(entry) for entry in vault_entries}
+    # Decks keep no finish: a printing owns its copies over every finish's row (#577).
+    quantities: Counter[uuid.UUID] = Counter()
+    for entry in vault_entries:
+        quantities[entry.card_printing_id] += _profile_vault_total_quantity(entry)
+    return quantities
 
 
 def _build_profile_deck_result(

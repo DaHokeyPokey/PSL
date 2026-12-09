@@ -14,6 +14,7 @@ from sqlalchemy.sql.elements import BinaryExpression, BindParameter, BooleanClau
 
 from app.cli.admin import LOCAL_FALLBACK_SET_CODE
 from app.core.config import Settings
+from app.modules.cards.enums import CardFinish
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.vault.models import ProfileVaultEntry
 from scripts import seed_e2e
@@ -120,6 +121,8 @@ def test_seed_e2e_resets_the_reserved_member_vault_to_the_fixture() -> None:
         entry.user_id == member_id and entry.card_printing_id in catalog_ids for entry in entries
     )
     assert any(entry.season_floor_quantity > 0 and entry.personal_quantity > 0 for entry in entries)
+    # Each Vault row names its finish, one the catalog printing comes in (#577).
+    assert all(entry.finish is CardFinish.NONFOIL for entry in entries)
 
 
 def test_seed_e2e_seeds_the_catalog_after_the_active_season(

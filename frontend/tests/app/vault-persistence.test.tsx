@@ -36,6 +36,7 @@ import {
   ownershipCheckGroup,
   paneContent,
   submitPaneSearch,
+  searchPaneCards,
   findNamedCardTile
 } from "./vault-test-support";
 import { loadSignInProfile, type ProfileDetail } from "../../src/api/profile";
@@ -99,6 +100,7 @@ describe("Vault and season persistence", () => {
             items: [
               {
                 card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id,
+                finish: "nonfoil",
                 personal_quantity: 3
               }
             ],
@@ -122,6 +124,7 @@ describe("Vault and season persistence", () => {
             items: [
               {
                 card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id,
+                finish: "nonfoil",
                 personal_quantity: 4
               }
             ],
@@ -232,7 +235,7 @@ describe("Vault and season persistence", () => {
       expect(within(vaultPanel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
     });
     expect(within(vaultPanel).getByRole("status").textContent).toBe(
-      "1 copy is held by a season pool and was not removed."
+      "1 nonfoil copy is held by a season pool and was not removed."
     );
     // The message counts only the copies removed: 2 Lightning Bolt and 1 Serra Angel, not the held copy.
     expect(screen.getByText("3 cards removed. Save Vault to keep this.")).toBeTruthy();
@@ -248,6 +251,7 @@ describe("Vault and season persistence", () => {
             items: [
               {
                 card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id,
+                finish: "nonfoil",
                 personal_quantity: 0
               }
             ],
@@ -315,7 +319,7 @@ describe("Vault and season persistence", () => {
 
     expect(within(vaultPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
     expect(within(vaultPanel).getByRole("status").textContent).toBe(
-      "3 copies are held by Season Alpha and Season Beta and were not removed."
+      "3 nonfoil copies are held by Season Alpha and Season Beta and were not removed."
     );
   });
 
@@ -394,6 +398,7 @@ describe("Vault and season persistence", () => {
           items: [
             {
               card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id,
+              finish: "nonfoil",
               personal_quantity: 0
             }
           ],
@@ -5871,3 +5876,279 @@ function weekTwoSeasonResponse({
     }
   });
 }
+
+describe("Vault finishes (#577)", () => {
+  const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
+  type VaultRow = NonNullable<Parameters<typeof profileVaultEnvelope>[0]>["items"];
+
+  // The Vault holds `rows`, one per printing and finish. A save sets each row's own copies as the
+  // server does: season floors and holds stay, and a row left with no copies goes. `boltFinishes`
+  // replaces the search Lightning Bolt's finishes.
+  function finishVaultFetch(rows: NonNullable<VaultRow>, boltFinishes?: string[]) {
+    let stored = rows;
+    let version = "vault-v1";
+    return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/profile/me/vault") && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as {
+          items: Array<{ card_printing_id: string; finish: "etched" | "foil" | "nonfoil"; personal_quantity: number }>;
+        };
+        const isRow = (row: (typeof stored)[number], item: (typeof body.items)[number]) =>
+          row.card.id === item.card_printing_id && (row.finish ?? "nonfoil") === item.finish;
+        stored = [
+          ...stored.map((row) => ({
+            ...row,
+            personalQuantity: body.items.find((item) => isRow(row, item))?.personal_quantity ?? 0
+          })),
+          ...body.items
+            .filter((item) => !stored.some((row) => isRow(row, item)))
+            .map((item) => ({
+              card: stored.find((row) => row.card.id === item.card_printing_id)?.card ?? PROFILE_VAULT_LIGHTNING_BOLT_CARD,
+              finish: item.finish,
+              personalQuantity: item.personal_quantity,
+              seasonFloorQuantity: 0
+            }))
+        ].filter((row) => row.personalQuantity + row.seasonFloorQuantity > 0);
+        version = "vault-v2";
+        return jsonResponse(profileVaultEnvelope({ items: stored, version }));
+      }
+      if (url.pathname.endsWith("/profile/me/vault")) {
+        return jsonResponse(profileVaultEnvelope({ items: stored, version }));
+      }
+      if (url.pathname.endsWith("/cards/sets/search")) {
+        return setSearchResponse(url);
+      }
+      if (url.pathname.endsWith("/cards/search")) {
+        const found = (await cardSearchResponse(url).json()) as { items: SearchCardFixture[] };
+        return jsonResponse({
+          ...found,
+          items: found.items.map((item) =>
+            item.id === boltCard.id && boltFinishes ? { ...item, finishes: boltFinishes } : item
+          )
+        });
+      }
+      return verifiedUserResponse();
+    });
+  }
+
+  async function openFinishVault(user: ReturnType<typeof userEvent.setup>, pane: "left" | "right" = "left") {
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const vaultPanel = await openSourceFromHome(user, "Vault", pane);
+    await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    await within(vaultPanel).findAllByRole("article", { name: "Lightning Bolt" });
+    return vaultPanel;
+  }
+
+  function tileFinishes(vaultPanel: HTMLElement): string[] {
+    return within(vaultPanel)
+      .getAllByRole("article", { name: "Lightning Bolt" })
+      .map((tile) => tile.querySelector(".psl-vault-card-finish")?.textContent ?? "")
+      .sort();
+  }
+
+  function finishTile(vaultPanel: HTMLElement, finish: string): HTMLElement {
+    const tile = within(vaultPanel)
+      .getAllByRole("article", { name: "Lightning Bolt" })
+      .find((article) => article.querySelector(".psl-vault-card-finish")?.textContent === finish);
+    expect(tile).toBeTruthy();
+    return tile as HTMLElement;
+  }
+
+  function sentVaults(fetchMock: ReturnType<typeof finishVaultFetch>): unknown[] {
+    return fetchMock.mock.calls
+      .filter(([, init]) => init?.method === "PUT")
+      .map(([, init]) => JSON.parse(String(init?.body)));
+  }
+
+  it("shows one card per printing and finish, with its finish, in the grid and the card pop-up", async () => {
+    globalThis.fetch = finishVaultFetch([
+      { card: PROFILE_VAULT_LIGHTNING_BOLT_CARD, personalQuantity: 2, seasonFloorQuantity: 0 },
+      {
+        card: PROFILE_VAULT_LIGHTNING_BOLT_CARD,
+        finish: "foil",
+        personalQuantity: 1,
+        seasonFloorQuantity: 1,
+        seasonHolds: [{ quantity: 1, seasonId: "season-alpha", seasonName: "Season Alpha" }]
+      }
+    ]) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    const vaultPanel = await openFinishVault(user);
+
+    expect(tileFinishes(vaultPanel)).toEqual(["Foil", "Nonfoil"]);
+    // Counts of different cards still count printings.
+    expect(within(vaultPanel).getByText("1 printing · 4 copies")).toBeTruthy();
+
+    await user.click(
+      within(finishTile(vaultPanel, "Foil")).getByRole("button", { name: "View details for Lightning Bolt" })
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Lightning Bolt details" });
+    const printing = within(dialog).getByRole("group", { name: "Card printing" });
+    expect(within(printing).getByText("Foil")).toBeTruthy();
+    expect(within(printing).queryByText("Nonfoil")).toBeNull();
+    expect(within(printing).getByText("You own 4")).toBeTruthy();
+  });
+
+  it("adds a card from search in its printing's preferred finish and saves that finish", async () => {
+    const fetchMock = finishVaultFetch(
+      [
+        {
+          card: { ...PROFILE_VAULT_LIGHTNING_BOLT_CARD, finishes: ["etched", "foil"] },
+          finish: "etched",
+          personalQuantity: 1,
+          seasonFloorQuantity: 0
+        }
+      ],
+      ["etched", "foil"]
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const vaultPanel = await openFinishVault(user, "right");
+    await searchPaneCards(user, searchPanel, "Lightning");
+    const searchTile = await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
+    await user.click(within(searchTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    dragSelectedTileToTarget(searchTile, vaultPanel);
+
+    // The printing comes in etched and foil: the new copy is foil, beside the etched one.
+    await waitFor(() => expect(tileFinishes(vaultPanel)).toEqual(["Etched", "Foil"]));
+    await user.click(screen.getByRole("button", { name: "Save Vault" }));
+    expect(within(await findStepDialog("Save Vault")).getByText("Save your Vault? 1 card added.")).toBeTruthy();
+    await confirmStep(user, "Save Vault");
+
+    expect(await screen.findByText("Vault saved.")).toBeTruthy();
+    expect(sentVaults(fetchMock)).toEqual([
+      {
+        items: [
+          { card_printing_id: boltCard.id, finish: "etched", personal_quantity: 1 },
+          { card_printing_id: boltCard.id, finish: "foil", personal_quantity: 1 }
+        ],
+        vault_version: "vault-v1"
+      }
+    ]);
+  });
+
+  it("moves the player's own copies to another finish with Change finish, never the season-held ones", async () => {
+    const fetchMock = finishVaultFetch([
+      {
+        card: PROFILE_VAULT_LIGHTNING_BOLT_CARD,
+        personalQuantity: 2,
+        seasonFloorQuantity: 1,
+        seasonHolds: [{ quantity: 1, seasonId: "season-alpha", seasonName: "Season Alpha" }]
+      }
+    ]);
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    const vaultPanel = await openFinishVault(user);
+    await user.click(within(vaultPanel).getByRole("button", { name: "View details for Lightning Bolt" }));
+    const dialog = await screen.findByRole("dialog", { name: "Lightning Bolt details" });
+    const form = within(dialog).getByRole("form", { name: "Change finish" });
+    // Only the player's own copies move, and only to the printing's other finishes.
+    const copies = within(form).getByLabelText("Copies") as HTMLInputElement;
+    expect([copies.value, copies.min, copies.max]).toEqual(["1", "1", "2"]);
+    const newFinish = within(form).getByLabelText("New finish") as HTMLSelectElement;
+    expect(Array.from(newFinish.options).map((option) => option.value)).toEqual(["foil"]);
+
+    await user.clear(copies);
+    await user.type(copies, "2");
+    await user.click(within(form).getByRole("button", { name: "Change finish" }));
+    expect(
+      within(await findStepDialog("Change finish")).getByText("Move 2 copies of Lightning Bolt from nonfoil to foil?")
+    ).toBeTruthy();
+    await confirmStep(user, "Change finish");
+
+    // A draft change, like every Vault edit: nothing is sent until Save Vault.
+    expect(await screen.findByText("Moved 2 copies to foil. Save Vault to keep this.")).toBeTruthy();
+    expect(sentVaults(fetchMock)).toEqual([]);
+    expect(tileFinishes(vaultPanel)).toEqual(["Foil", "Nonfoil"]);
+    // The nonfoil card keeps only the copy a season holds, whose finish follows the Season Pool.
+    expect(within(dialog).queryByRole("form", { name: "Change finish" })).toBeNull();
+    await user.click(within(dialog).getAllByRole("button", { name: "Close card details" })[0]!);
+
+    await user.click(
+      within(finishTile(vaultPanel, "Foil")).getByRole("button", { name: "View details for Lightning Bolt" })
+    );
+    const foilDialog = await screen.findByRole("dialog", { name: "Lightning Bolt details" });
+    const foilForm = within(foilDialog).getByRole("form", { name: "Change finish" });
+    expect((within(foilForm).getByLabelText("Copies") as HTMLInputElement).max).toBe("2");
+    expect(
+      Array.from((within(foilForm).getByLabelText("New finish") as HTMLSelectElement).options).map(
+        (option) => option.value
+      )
+    ).toEqual(["nonfoil"]);
+    await user.click(within(foilDialog).getAllByRole("button", { name: "Close card details" })[0]!);
+
+    await user.click(screen.getByRole("button", { name: "Save Vault" }));
+    expect(within(await findStepDialog("Save Vault")).getByText("Save your Vault? 2 cards changed finish.")).toBeTruthy();
+    await confirmStep(user, "Save Vault");
+
+    expect(await screen.findByText("Vault saved.")).toBeTruthy();
+    expect(sentVaults(fetchMock)).toEqual([
+      {
+        items: [
+          { card_printing_id: boltCard.id, finish: "nonfoil", personal_quantity: 0 },
+          { card_printing_id: boltCard.id, finish: "foil", personal_quantity: 2 }
+        ],
+        vault_version: "vault-v1"
+      }
+    ]);
+
+    // The nonfoil row keeps the copy its season holds, so it survives the save as a held-only row.
+    expect(tileFinishes(vaultPanel)).toEqual(["Foil", "Nonfoil"]);
+    await user.click(
+      within(finishTile(vaultPanel, "Nonfoil")).getByRole("button", { name: "View details for Lightning Bolt" })
+    );
+    const heldDialog = await screen.findByRole("dialog", { name: "Lightning Bolt details" });
+    const heldPrinting = within(heldDialog).getByRole("group", { name: "Card printing" });
+    expect(within(heldPrinting).getByText("Nonfoil")).toBeTruthy();
+    expect(within(heldPrinting).getByText("You own 3")).toBeTruthy();
+    expect(within(heldDialog).queryByRole("form", { name: "Change finish" })).toBeNull();
+    await user.click(within(heldDialog).getAllByRole("button", { name: "Close card details" })[0]!);
+
+    // Reopened, the Vault reads both rows back: 2 own foil copies and the held nonfoil one.
+    cleanup();
+    renderVaultRoute();
+    const reopenedPanel = await openFinishVault(user);
+    expect(tileFinishes(reopenedPanel)).toEqual(["Foil", "Nonfoil"]);
+    expect(within(reopenedPanel).getByText("1 printing · 3 copies")).toBeTruthy();
+  });
+
+  it("names each held copy's finish when Delete cannot remove it", async () => {
+    globalThis.fetch = finishVaultFetch([
+      {
+        card: PROFILE_VAULT_LIGHTNING_BOLT_CARD,
+        personalQuantity: 1,
+        seasonFloorQuantity: 1,
+        seasonHolds: [{ quantity: 1, seasonId: "season-alpha", seasonName: "Season Alpha" }]
+      },
+      {
+        card: PROFILE_VAULT_LIGHTNING_BOLT_CARD,
+        finish: "foil",
+        personalQuantity: 0,
+        seasonFloorQuantity: 2,
+        seasonHolds: [{ quantity: 2, seasonId: "season-alpha", seasonName: "Season Alpha" }]
+      }
+    ]) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    const vaultPanel = await openFinishVault(user);
+    for (const finish of ["Nonfoil", "Foil"]) {
+      await user.click(within(finishTile(vaultPanel, finish)).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    }
+    await user.click(within(vaultPanel).getByRole("button", { name: "Bulk delete selected Vault cards" }));
+    await confirmStep(user, "Delete 2 cards");
+
+    // Season-held copies keep their Season Pool finish, so the notice names it.
+    expect(within(vaultPanel).getByRole("status").textContent).toBe(
+      "1 nonfoil copy and 2 foil copies are held by Season Alpha and were not removed."
+    );
+    expect(tileFinishes(vaultPanel)).toEqual(["Foil", "Nonfoil"]);
+  });
+});

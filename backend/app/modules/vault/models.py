@@ -150,7 +150,8 @@ class ProfileVaultEntry(Base):
         UniqueConstraint(
             "user_id",
             "card_printing_id",
-            name="profile_vault_entries_user_card_printing_uq",
+            "finish",
+            name="profile_vault_entries_user_card_finish_uq",
         ),
         CheckConstraint("personal_quantity >= 0", name="profile_vault_entries_personal_qty_ck"),
         CheckConstraint(
@@ -171,6 +172,13 @@ class ProfileVaultEntry(Base):
         UUID(as_uuid=True),
         ForeignKey("card_printings.id"),
         nullable=False,
+    )
+    # One row per printing and finish (#577); decks still count a printing over every finish.
+    finish: Mapped[CardFinish] = mapped_column(
+        SqlEnum(CardFinish, name="card_finish", values_callable=_enum_values),
+        nullable=False,
+        default=CardFinish.NONFOIL,
+        server_default=CardFinish.NONFOIL.value,
     )
     personal_quantity: Mapped[int] = mapped_column(
         Integer,

@@ -1,4 +1,4 @@
-import type { ImportDeckCommitPayload, ImportDestination, ImportPreview } from "../../api/imports";
+import type { ImportCommitRow, ImportDeckCommitPayload, ImportDestination, ImportPreview } from "../../api/imports";
 
 type PreviewRow = ImportPreview["rows"][number];
 type Printing = NonNullable<PreviewRow["printing"]>;
@@ -60,11 +60,12 @@ export function importReadiness(
   return { ready: included > 0 && blocking === 0, included, blocking };
 }
 
-// The rows a commit sends: included rows only, on the printing the user settled on. The Vault commit ignores `section`.
+// The rows a commit sends: included rows only, on the printing the user settled on. The Vault commit ignores
+// `section`, and the deck commit `finishHint`.
 export function importCommitRows(
   preview: ImportPreview,
   states: readonly ImportRowState[]
-): ImportDeckCommitPayload["rows"] {
+): Array<ImportDeckCommitPayload["rows"][number] & Pick<ImportCommitRow, "finishHint">> {
   return preview.rows.flatMap((row, position) => {
     const state = states[position];
     if (!state || state.excluded || state.printingId === null) {
@@ -74,6 +75,7 @@ export function importCommitRows(
     return [
       {
         cardPrintingId: state.printingId,
+        finishHint: row.finishHint,
         lineNumber: row.lineNumber,
         quantity: row.quantity ?? 0,
         section: row.section ?? "unknown"

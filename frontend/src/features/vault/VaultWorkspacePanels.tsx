@@ -34,6 +34,7 @@ import {
 } from "./LibraryPrimitives";
 import {
       SourceResultControls,
+  formatDisplayLabel,
   isUnownedVaultCard,
   totalCardCountLabel,
   sourceCardSelectionKey,
@@ -717,6 +718,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                 return (
                   <VaultSearchCardTile
                     card={ownedCard}
+                    finishLabel={formatDisplayLabel(ownedCard.finish)}
                     isSelected={selectedCardIds.includes(selectionId)}
                     isDraggable={true}
                     isIncluded={ownedCard.isIncluded}

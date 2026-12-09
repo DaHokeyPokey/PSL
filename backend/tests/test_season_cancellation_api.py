@@ -361,17 +361,17 @@ def test_commissioner_cancel_upcoming_season_deletes_scheduled_season_and_releas
 @pytest.mark.parametrize(
     ("other_season_status", "two_season_vault_before", "two_season_vault_after"),
     [
-        # A running season keeps its own 2 copies locked.
-        (SeasonStatus.SCHEDULED, (0, 4), (0, 2)),
+        # A running season keeps its own 2 non-foil copies locked; the foil one leaves (#577).
+        (SeasonStatus.SCHEDULED, (0, 3), {"nonfoil": (0, 2)}),
         # An ended season's 2 copies already moved to personal, so none stay locked.
-        (SeasonStatus.COMPLETED, (2, 2), (2, 0)),
+        (SeasonStatus.COMPLETED, (2, 1), {"nonfoil": (2, 0)}),
     ],
     ids=["other-season-running", "other-season-ended"],
 )
 def test_cancel_releases_the_cancelled_seasons_copies_from_player_vaults(
     other_season_status: SeasonStatus,
     two_season_vault_before: tuple[int, int],
-    two_season_vault_after: tuple[int, int],
+    two_season_vault_after: dict[str, tuple[int, int]],
 ) -> None:
     actor_id = uuid.uuid4()
     player_id = uuid.uuid4()
@@ -437,10 +437,12 @@ def test_cancel_releases_the_cancelled_seasons_copies_from_player_vaults(
                 finish=finish,
                 quantity=quantity,
             )
-        for card_id, personal_quantity, season_floor_quantity in (
-            (season_only_card_id, 0, 2),
-            (personal_card_id, 3, 1),
-            (two_season_card_id, *two_season_vault_before),
+        # One Vault row per printing and finish: season copies in their pool finish (#577).
+        for card_id, finish, personal_quantity, season_floor_quantity in (
+            (season_only_card_id, "nonfoil", 0, 2),
+            (personal_card_id, "nonfoil", 3, 1),
+            (two_season_card_id, "nonfoil", *two_season_vault_before),
+            (two_season_card_id, "foil", 0, 1),
         ):
             _insert_sqlite_row(
                 sqlite_session,
@@ -448,6 +450,7 @@ def test_cancel_releases_the_cancelled_seasons_copies_from_player_vaults(
                 id=_uuid_sql(uuid.uuid4()),
                 user_id=_uuid_sql(player_id),
                 card_printing_id=_uuid_sql(card_id),
+                finish=finish,
                 personal_quantity=personal_quantity,
                 season_floor_quantity=season_floor_quantity,
             )
@@ -464,10 +467,10 @@ def test_cancel_releases_the_cancelled_seasons_copies_from_player_vaults(
         )
 
         vault = {
-            card_id: (personal_quantity, season_floor_quantity)
-            for card_id, personal_quantity, season_floor_quantity in sqlite_session.execute(
+            (card_id, finish): (personal_quantity, season_floor_quantity)
+            for card_id, finish, personal_quantity, season_floor_quantity in sqlite_session.execute(
                 text(
-                    'SELECT card_printing_id, personal_quantity, season_floor_quantity '
+                    'SELECT card_printing_id, finish, personal_quantity, season_floor_quantity '
                     'FROM "profile_vault_entries"'
                 )
             )
@@ -475,8 +478,11 @@ def test_cancel_releases_the_cancelled_seasons_copies_from_player_vaults(
         # The season-only card drops out, personal copies stay, and the other season's
         # copies stay locked only while that season runs.
         assert vault == {
-            _uuid_sql(personal_card_id): (3, 0),
-            _uuid_sql(two_season_card_id): two_season_vault_after,
+            (_uuid_sql(personal_card_id), "nonfoil"): (3, 0),
+            **{
+                (_uuid_sql(two_season_card_id), finish): quantities
+                for finish, quantities in two_season_vault_after.items()
+            },
         }
         assert db.commit_count == 1
         assert db.rollback_count == 0

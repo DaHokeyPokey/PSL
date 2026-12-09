@@ -1638,8 +1638,8 @@ describe("Edits made while a save runs", () => {
             expect.objectContaining({
               body: JSON.stringify({
                 items: [
-                  { card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id, personal_quantity: 3 },
-                  { card_printing_id: PROFILE_VAULT_SERRA_ANGEL_CARD.id, personal_quantity: 1 }
+                  { card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id, finish: "nonfoil", personal_quantity: 3 },
+                  { card_printing_id: PROFILE_VAULT_SERRA_ANGEL_CARD.id, finish: "nonfoil", personal_quantity: 1 }
                 ],
                 vault_version: "vault-v2"
               }),

@@ -89,7 +89,8 @@ import {
   vaultCardTotalsLabel,
   vaultDeckTotalCardCount,
   vaultPagination,
-  vaultSearchPagination
+  vaultSearchPagination,
+  withMovedVaultFinish
 } from "./VaultCardPresentation";
 
 import {
@@ -2468,6 +2469,11 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
 
   // The stored Season Pool row the pop-up opened on.
   const selectedPoolEntry = poolEntryOf(selectedCard);
+  // The Vault card the pop-up opened on, as the draft holds it now (#577).
+  const selectedVaultCard =
+    !isSeasonWorkspace && selectedCard && "ownershipId" in selectedCard
+      ? ownedCards.find((owned) => owned.ownershipId === selectedCard.ownershipId)
+      : undefined;
 
   const dialogs = (
     <>
@@ -2633,11 +2639,30 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
                   onOpenDeck: areDecksLoaded ? openDeckFromCardInspector : undefined,
                   finishChange: selectedPoolEntry
                     ? {
-                        entry: selectedPoolEntry,
+                        finish: selectedPoolEntry.finish,
+                        finishes: selectedPoolEntry.card.finishes,
                         isPending: isChangingPoolFinish,
+                        // Included basic lands are never stored (#333), so they have no copies to move.
+                        movableQuantity: selectedPoolEntry.includedBasicLand ? 0 : selectedPoolEntry.quantity,
                         onChange: (toFinish, quantity) => changePoolFinish(selectedPoolEntry, toFinish, quantity)
                       }
-                    : undefined
+                    : selectedVaultCard
+                      ? {
+                          finish: selectedVaultCard.finish,
+                          finishes: selectedVaultCard.printingFinishes ?? [],
+                          isPending: false,
+                          // Only the player's own copies: season-held ones follow the Season Pool's finish.
+                          movableQuantity: selectedVaultCard.personalQuantity,
+                          onChange: (toFinish, quantity) => {
+                            setOwnedCards((cards) =>
+                              withMovedVaultFinish(cards, selectedVaultCard.ownershipId, toFinish, quantity)
+                            );
+                            // As after any added card: the moved card's row can go, so no selection points at it.
+                            setVaultSelectedCardIds([]);
+                          },
+                          successNote: "Save Vault to keep this."
+                        }
+                      : undefined
                 }
           }
         />

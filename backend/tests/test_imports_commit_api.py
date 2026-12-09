@@ -263,6 +263,59 @@ def test_duplicate_rows_for_one_printing_are_summed_before_the_merge(vault: Vaul
     assert _quantities(vault.session)[(vault.user.id, opt.id)] == (5, 4)
 
 
+def test_a_rows_finish_is_kept_and_a_missing_or_impossible_one_takes_the_preferred_finish(
+    vault: Vault,
+) -> None:
+    opt = vault.printings["opt"]
+    set_id = opt.set_id
+    two_finishes = _printing(set_id, "10", "Shock", finishes=["nonfoil", "foil"])
+    foil_first = _printing(set_id, "11", "Spark", finishes=["etched", "foil"])
+    no_finishes = _printing(set_id, "12", "Ember", finishes=[])
+    vault.session.add_all([two_finishes, foil_first, no_finishes])
+    vault.session.commit()
+
+    def hinted(printing: CardPrinting, quantity: int, hint: str | None) -> dict[str, Any]:
+        return {**_row(printing, quantity), "finish_hint": hint}
+
+    response = _commit(
+        hinted(two_finishes, 2, "foil"),
+        hinted(two_finishes, 1, None),
+        # Rows for one printing and finish are summed.
+        hinted(two_finishes, 1, "foil"),
+        # A finish the printing doesn't come in: its preferred one, foil before etched.
+        hinted(foil_first, 1, "nonfoil"),
+        hinted(foil_first, 1, "etched"),
+        hinted(no_finishes, 1, "foil"),
+        # Opt comes in nonfoil only, so its copy joins the saved nonfoil row.
+        hinted(opt, 1, "foil"),
+    )
+
+    assert response.status_code == 200, response.text
+    rows = vault.session.execute(
+        select(
+            ProfileVaultEntry.card_printing_id,
+            ProfileVaultEntry.finish,
+            ProfileVaultEntry.personal_quantity,
+            ProfileVaultEntry.season_floor_quantity,
+        ).where(ProfileVaultEntry.user_id == vault.user.id)
+    ).all()
+    assert {(card_id, finish.value): (personal, floor) for card_id, finish, personal, floor in rows} == {
+        (opt.id, "nonfoil"): (3, 4),
+        (vault.printings["pyroblast"].id, "nonfoil"): (1, 0),
+        (two_finishes.id, "foil"): (3, 0),
+        (two_finishes.id, "nonfoil"): (1, 0),
+        (foil_first.id, "foil"): (1, 0),
+        (foil_first.id, "etched"): (1, 0),
+        (no_finishes.id, "nonfoil"): (1, 0),
+    }
+    # The response lists each printing and finish as its own entry.
+    assert sorted(
+        (item["card"]["name"], item["finish"], item["personal_quantity"])
+        for item in response.json()["vault"]["items"]
+        if item["card"]["name"] in {"Shock", "Spark"}
+    ) == [("Shock", "foil", 3), ("Shock", "nonfoil", 1), ("Spark", "etched", 1), ("Spark", "foil", 1)]
+
+
 def test_a_commit_writes_one_summary_audit_event_without_the_card_list(vault: Vault) -> None:
     opt, bolt = vault.printings["opt"], vault.printings["bolt"]
 
@@ -587,7 +640,7 @@ def test_commit_requires_the_profile_vault_write_permission(vault: Vault) -> Non
     assert _audits(vault.session) == []
 
 
-def test_openapi_commit_rows_carry_only_a_printing_quantity_and_line_number() -> None:
+def test_openapi_commit_rows_carry_only_a_printing_quantity_line_number_and_finish_hint() -> None:
     schemas = app.openapi()["components"]["schemas"]
 
     assert set(schemas["ImportCommitRequest"]["properties"]) == {"rows"}
@@ -595,5 +648,7 @@ def test_openapi_commit_rows_carry_only_a_printing_quantity_and_line_number() ->
         "card_printing_id",
         "quantity",
         "line_number",
+        # The file's finish (#577); the server checks it against the printing.
+        "finish_hint",
     }
     assert schemas["ImportCommitRow"]["required"] == ["card_printing_id", "quantity"]

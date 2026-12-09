@@ -305,6 +305,8 @@ export type ProfileVaultCardFixture = {
   setName: string;
   typeLine: string;
   imageSrcIncludes?: string;
+  // The finishes the printing comes in; nonfoil and foil when left out.
+  finishes?: string[];
 };
 
 export function profileVaultCardFixture(card: SearchCardFixture): ProfileVaultCardFixture {
@@ -318,7 +320,8 @@ export function profileVaultCardFixture(card: SearchCardFixture): ProfileVaultCa
     setCode: card.set.code,
     setName: card.set.name,
     typeLine: card.type_line,
-    imageSrcIncludes: card.id
+    imageSrcIncludes: card.id,
+    finishes: card.finishes
   };
 }
 
@@ -335,6 +338,8 @@ export function profileVaultEnvelope({
   card?: ProfileVaultCardFixture;
   items?: Array<{
     card: ProfileVaultCardFixture;
+    // The row's finish (#577); nonfoil when left out.
+    finish?: "etched" | "foil" | "nonfoil";
     personalQuantity: number;
     seasonFloorQuantity: number;
     seasonHolds?: Array<{ seasonId: string; seasonName: string; quantity: number }>;
@@ -352,7 +357,7 @@ export function profileVaultEnvelope({
         display_name: "Planeswalker"
       },
       items: vaultItems.map((item) => ({
-        id: `profile-entry-${item.card.id}`,
+        id: `profile-entry-${item.card.id}${item.finish && item.finish !== "nonfoil" ? `-${item.finish}` : ""}`,
         owner_user_id: "user-1",
         card: {
           id: item.card.id,
@@ -372,8 +377,10 @@ export function profileVaultEnvelope({
           image_uris: {
             normal: `https://cards.example.test/${encodeURIComponent(item.card.id)}.jpg`,
             small: `https://cards.example.test/${encodeURIComponent(item.card.id)}-small.jpg`
-          }
+          },
+          finishes: item.card.finishes ?? ["nonfoil", "foil"]
         },
+        finish: item.finish ?? "nonfoil",
         personal_quantity: item.personalQuantity,
         season_floor_quantity: item.seasonFloorQuantity,
         total_quantity: item.personalQuantity + item.seasonFloorQuantity,

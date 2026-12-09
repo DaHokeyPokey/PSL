@@ -475,7 +475,10 @@ async def download_profile_vault(
         result = await profile_vault.get_profile_vault(db, user_id=context.user.id)
     except profile_vault.ProfileVaultServiceError as exc:
         raise _api_error(exc) from exc
-    rows = [ExportRow.of(item.card, item.set_record, item.total_quantity) for item in result.items]
+    rows = [
+        ExportRow.of(item.card, item.set_record, item.total_quantity, item.entry.finish)
+        for item in result.items
+    ]
     return await _export_file(
         db,
         request,

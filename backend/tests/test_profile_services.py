@@ -21,7 +21,7 @@ from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
 from app.modules.decks import services as deck_services
-from app.modules.decks.models import SeasonDeck
+from app.modules.decks.models import ProfileDeck, SeasonDeck
 from app.modules.decks.services import SeasonDeckMatch
 from app.modules.profile import avatars
 from app.modules.profile import dashboard as profile_dashboard
@@ -171,11 +171,13 @@ def make_profile_vault_entry(
     card_printing_id: uuid.UUID,
     personal_quantity: int,
     season_floor_quantity: int,
+    finish: CardFinish = CardFinish.NONFOIL,
 ) -> vault_models.ProfileVaultEntry:
     return vault_models.ProfileVaultEntry(
         id=uuid.uuid4(),
         user_id=user_id,
         card_printing_id=card_printing_id,
+        finish=finish,
         personal_quantity=personal_quantity,
         season_floor_quantity=season_floor_quantity,
         created_at=datetime(2026, 6, 4, 12, 0, tzinfo=UTC),
@@ -1409,6 +1411,13 @@ def test_get_profile_vault_lists_each_cards_holds_by_running_season() -> None:
         personal_quantity=0,
         season_floor_quantity=3,
     )
+    held_foil_entry = make_profile_vault_entry(
+        user_id=user.id,
+        card_printing_id=held_card.id,
+        personal_quantity=0,
+        season_floor_quantity=4,
+        finish=CardFinish.FOIL,
+    )
     own_entry = make_profile_vault_entry(
         user_id=user.id,
         card_printing_id=own_card.id,
@@ -1420,11 +1429,16 @@ def test_get_profile_vault_lists_each_cards_holds_by_running_season() -> None:
     db = FakeSession(
         execute_results=[
             [user],
-            [(held_entry, held_card, set_record), (own_entry, own_card, set_record)],
-            # The grouped holds query: one row per card and running season.
             [
-                (held_card.id, alpha_id, "Season Alpha", 2),
-                (held_card.id, beta_id, "Season Beta", 1),
+                (held_entry, held_card, set_record),
+                (held_foil_entry, held_card, set_record),
+                (own_entry, own_card, set_record),
+            ],
+            # The grouped holds query: one row per card, finish and running season (#577).
+            [
+                (held_card.id, CardFinish.NONFOIL, alpha_id, "Season Alpha", 2),
+                (held_card.id, CardFinish.FOIL, alpha_id, "Season Alpha", 4),
+                (held_card.id, CardFinish.NONFOIL, beta_id, "Season Beta", 1),
             ],
         ]
     )
@@ -1437,11 +1451,13 @@ def test_get_profile_vault_lists_each_cards_holds_by_running_season() -> None:
     )
 
     hold = vault_profile_vault.ProfileVaultSeasonHold
+    # Each finish's row lists the seasons holding copies in that finish.
     assert [item.season_holds for item in result.items] == [
         (
             hold(season_id=alpha_id, season_name="Season Alpha", quantity=2),
             hold(season_id=beta_id, season_name="Season Beta", quantity=1),
         ),
+        (hold(season_id=alpha_id, season_name="Season Alpha", quantity=4),),
         (),
     ]
 
@@ -1724,6 +1740,228 @@ def test_save_profile_vault_accepts_the_vault_bound_with_no_season_copies() -> N
 
     assert db.commit_count == 1
     assert [item.total_quantity for item in result.items] == [100_000]
+
+
+def _save_vault(
+    db: FakeSession, user: User, *items: vault_profile_vault.ProfileVaultSaveItem
+) -> vault_profile_vault.ProfileVaultResult:
+    return asyncio.run(
+        vault_profile_vault.save_profile_vault(
+            cast(vault_profile_vault.ProfileVaultDbSession, db),
+            user_id=user.id,
+            items=list(items),
+            request_id="req-577",
+        )
+    )
+
+
+def test_save_profile_vault_keeps_each_finish_of_a_printing_apart(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+    set_record = make_set_record()
+    card = make_card_printing(set_record.id, name="Llanowar Stalker", collector_number="168")
+    nonfoil = make_profile_vault_entry(
+        user_id=user.id, card_printing_id=card.id, personal_quantity=1, season_floor_quantity=0
+    )
+    foil = make_profile_vault_entry(
+        user_id=user.id,
+        card_printing_id=card.id,
+        personal_quantity=2,
+        season_floor_quantity=1,
+        finish=CardFinish.FOIL,
+    )
+    db = FakeSession(
+        execute_results=[
+            [user],
+            [nonfoil.id, foil.id],  # the id-ordered row lock
+            [(nonfoil, card, set_record), (foil, card, set_record)],
+            [],  # no season holds
+        ]
+    )
+    audits: list[dict[str, object]] = []
+
+    async def fake_write_audit_event(*args: object, **kwargs: object) -> None:
+        del args
+        audits.append(cast(dict[str, object], kwargs["metadata"]))
+
+    monkeypatch.setattr(vault_profile_vault, "write_audit_event", fake_write_audit_event)
+
+    save = vault_profile_vault.ProfileVaultSaveItem
+    result = _save_vault(
+        db,
+        user,
+        save(card_printing_id=card.id, personal_quantity=3),
+        save(card_printing_id=card.id, personal_quantity=2, finish=CardFinish.FOIL),
+    )
+
+    # One printing in two finishes: two rows, and the foil one's save changes nothing.
+    assert [(item.entry.finish, item.total_quantity) for item in result.items] == [
+        (CardFinish.NONFOIL, 3),
+        (CardFinish.FOIL, 3),
+    ]
+    assert (foil.personal_quantity, foil.season_floor_quantity) == (2, 1)
+    # The audit names the finish of the row it changed.
+    assert audits == [
+        {
+            "items": [
+                {
+                    "card_printing_id": str(card.id),
+                    "finish": "nonfoil",
+                    "personal_quantity": 3,
+                    "season_floor_quantity": 0,
+                    "total_quantity": 3,
+                }
+            ],
+            "item_count": 1,
+        }
+    ]
+
+
+def test_save_profile_vault_refuses_one_printing_and_finish_listed_twice() -> None:
+    user = make_user()
+    card_id = uuid.uuid4()
+    db = FakeSession(execute_results=[[user]])
+    save = vault_profile_vault.ProfileVaultSaveItem
+
+    with pytest.raises(vault_profile_vault.ProfileVaultValidationError) as exc_info:
+        _save_vault(
+            db,
+            user,
+            save(card_printing_id=card_id, personal_quantity=1, finish=CardFinish.FOIL),
+            save(card_printing_id=card_id, personal_quantity=2, finish=CardFinish.FOIL),
+        )
+
+    assert exc_info.value.code == "duplicate_profile_vault_card"
+
+
+@pytest.mark.parametrize(
+    ("finishes", "finish", "saved"),
+    [
+        (["nonfoil", "foil"], CardFinish.FOIL, True),
+        (["foil"], CardFinish.NONFOIL, False),
+        (["nonfoil"], CardFinish.ETCHED, False),
+        # A printing with no finishes listed takes nonfoil, and only nonfoil.
+        ([], CardFinish.NONFOIL, True),
+        ([], CardFinish.FOIL, False),
+    ],
+)
+def test_save_profile_vault_adds_a_card_only_in_a_finish_its_printing_comes_in(
+    finishes: list[str], finish: CardFinish, saved: bool
+) -> None:
+    user = make_user()
+    set_record = make_set_record()
+    card = make_card_printing(set_record.id, name="Llanowar Stalker", collector_number="168")
+    card.finishes = finishes
+    db = FakeSession(execute_results=[[user], [], [], [(card, set_record)]])
+    item = vault_profile_vault.ProfileVaultSaveItem(
+        card_printing_id=card.id, personal_quantity=1, finish=finish
+    )
+
+    if saved:
+        result = _save_vault(db, user, item)
+        assert [(item.entry.finish, item.total_quantity) for item in result.items] == [(finish, 1)]
+        return
+    with pytest.raises(vault_profile_vault.ProfileVaultValidationError) as exc_info:
+        _save_vault(db, user, item)
+    assert exc_info.value.code == "finish_not_available"
+    assert db.rollback_count == 1
+
+
+def test_save_profile_vault_saves_an_item_without_a_finish_as_nonfoil() -> None:
+    user = make_user()
+    set_record = make_set_record()
+    card = make_card_printing(set_record.id, name="Llanowar Stalker", collector_number="168")
+    db = FakeSession(execute_results=[[user], [], [], [(card, set_record)]])
+
+    result = _save_vault(
+        db, user, vault_profile_vault.ProfileVaultSaveItem(card_printing_id=card.id, personal_quantity=2)
+    )
+
+    assert [item.entry.finish for item in result.items] == [CardFinish.NONFOIL]
+
+
+def test_save_profile_vault_keeps_a_saved_finish_its_printing_no_longer_lists() -> None:
+    # A later card sync dropped foil from the printing: the saved foil copies stay foil.
+    user = make_user()
+    set_record = make_set_record()
+    card = make_card_printing(set_record.id, name="Llanowar Stalker", collector_number="168")
+    card.finishes = ["nonfoil"]
+    foil = make_profile_vault_entry(
+        user_id=user.id,
+        card_printing_id=card.id,
+        personal_quantity=1,
+        season_floor_quantity=0,
+        finish=CardFinish.FOIL,
+    )
+    db = FakeSession(execute_results=[[user], [foil.id], [(foil, card, set_record)], []])
+
+    result = _save_vault(
+        db,
+        user,
+        vault_profile_vault.ProfileVaultSaveItem(
+            card_printing_id=card.id, personal_quantity=4, finish=CardFinish.FOIL
+        ),
+    )
+
+    assert [(item.entry.finish, item.total_quantity) for item in result.items] == [
+        (CardFinish.FOIL, 4)
+    ]
+
+
+def test_the_vault_version_changes_with_a_finish() -> None:
+    user_id, card_id = uuid.uuid4(), uuid.uuid4()
+
+    def version(finish: CardFinish) -> str:
+        entry = make_profile_vault_entry(
+            user_id=user_id,
+            card_printing_id=card_id,
+            personal_quantity=1,
+            season_floor_quantity=0,
+            finish=finish,
+        )
+        return vault_profile_vault.profile_vault_version([entry])
+
+    assert version(CardFinish.NONFOIL) != version(CardFinish.FOIL)
+
+
+def test_vault_summary_counts_a_printing_owned_in_two_finishes_once() -> None:
+    session = Session(_cancel_cleanup_engine())
+    _create_cancel_cleanup_sqlite_tables(
+        session, models=(vault_models.ProfileVaultEntry, ProfileDeck)
+    )
+    user_id, card_id, other_card_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    session.add_all(
+        [
+            make_profile_vault_entry(
+                user_id=user_id, card_printing_id=card_id, personal_quantity=1, season_floor_quantity=0
+            ),
+            make_profile_vault_entry(
+                user_id=user_id,
+                card_printing_id=card_id,
+                personal_quantity=2,
+                season_floor_quantity=0,
+                finish=CardFinish.FOIL,
+            ),
+            make_profile_vault_entry(
+                user_id=user_id,
+                card_printing_id=other_card_id,
+                personal_quantity=0,
+                season_floor_quantity=1,
+            ),
+        ]
+    )
+    session.commit()
+
+    summary = asyncio.run(
+        profile_services._build_vault_summary(
+            cast(profile_services.ProfileDbSession, SQLiteSeasonSession(session)),
+            user_id=user_id,
+        )
+    )
+
+    # Copies count every finish; different cards count printings (#577).
+    assert (summary.cards_available, summary.unique_printings) == (4, 2)
 
 
 def test_vault_summary_counts_the_players_profile_decks() -> None:

@@ -193,6 +193,32 @@ def postgres_engine(
             db_session.get_sessionmaker.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+def _vault_ready_for_migration_0045(request: pytest.FixtureRequest) -> Iterator[None]:
+    """This module's migration tests run migration 0045 both ways, and it refuses foil or etched
+    Vault rows on the way down and floors the running pools don't add up to on the way up (#577,
+    AID-499). So no test leaves either, nor a running season's foil or etched pool copy, which
+    0045 would split into a foil or etched Vault row again on the next test's upgrade."""
+    yield
+    if "postgres_engine" not in request.fixturenames:
+        return
+    loop = request.getfixturevalue("integration_loop")
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def forget_running_foil_and_etched_pool_copies() -> None:
+        async with sessionmaker.begin() as session:
+            await session.execute(
+                text(
+                    "DELETE FROM season_card_pool_entries AS pool USING seasons AS season "
+                    "WHERE season.id = pool.season_id AND pool.finish <> 'nonfoil' "
+                    "AND season.status NOT IN ('completed', 'archived')"
+                )
+            )
+
+    loop.run_until_complete(forget_running_foil_and_etched_pool_copies())
+    loop.run_until_complete(_align_vault_with_the_running_pools(sessionmaker))
+
+
 def test_migration_head_and_runtime_search_path(
     postgres_engine: AsyncEngine,
     integration_loop: asyncio.AbstractEventLoop,
@@ -4952,27 +4978,95 @@ def _pool_entry(
 
 
 def _vault_entry(
-    user_id: UUID, card_id: UUID, personal_quantity: int, season_floor_quantity: int
+    user_id: UUID,
+    card_id: UUID,
+    personal_quantity: int,
+    season_floor_quantity: int,
+    finish: CardFinish = CardFinish.NONFOIL,
 ) -> ProfileVaultEntry:
     return ProfileVaultEntry(
         id=uuid4(),
         user_id=user_id,
         card_printing_id=card_id,
+        finish=finish,
         personal_quantity=personal_quantity,
         season_floor_quantity=season_floor_quantity,
     )
 
 
-async def _vault_quantities(sessionmaker: Any, user_id: UUID) -> dict[UUID, tuple[int, int]]:
+# A Vault row's key in these tests: nonfoil by printing, another finish by (printing, finish).
+type _VaultKey = UUID | tuple[UUID, CardFinish]
+
+
+async def _vault_quantities(sessionmaker: Any, user_id: UUID) -> dict[_VaultKey, tuple[int, int]]:
+    """A player's Vault rows: nonfoil by printing, another finish by (printing, finish) (#577)."""
     async with sessionmaker() as session:
         rows = await session.execute(
             select(
                 ProfileVaultEntry.card_printing_id,
+                ProfileVaultEntry.finish,
                 ProfileVaultEntry.personal_quantity,
                 ProfileVaultEntry.season_floor_quantity,
             ).where(ProfileVaultEntry.user_id == user_id)
         )
-        return {card_id: (personal, floor) for card_id, personal, floor in rows}
+        return {
+            card_id if finish is CardFinish.NONFOIL else (card_id, finish): (personal, floor)
+            for card_id, finish, personal, floor in rows
+        }
+
+
+async def _align_vault_with_the_running_pools(sessionmaker: Any) -> None:
+    """Readies the Vault for migration 0045 either way (#577): its downgrade refuses while any row is
+    foil or etched (D-146), and its upgrade while a player's stored floor for a printing isn't
+    the running pools' copies (AID-499). Tests seed rows freely, so this drops foil and etched
+    rows and sets each printing's floor, on one row, to its running pools' copies over every
+    finish. Below 0045 there is no finish to drop."""
+    running_copies = (
+        "SELECT pool.user_id, pool.card_printing_id, SUM(pool.quantity) AS quantity "
+        "FROM season_card_pool_entries AS pool "
+        "JOIN seasons AS season ON season.id = pool.season_id "
+        "WHERE season.status NOT IN ('completed', 'archived') "
+        "GROUP BY pool.user_id, pool.card_printing_id HAVING SUM(pool.quantity) > 0"
+    )
+    async with sessionmaker.begin() as session:
+        await session.execute(
+            text(
+                "DO $$ BEGIN "
+                "IF EXISTS (SELECT 1 FROM information_schema.columns "
+                "WHERE table_schema = current_schema() AND table_name = 'profile_vault_entries' "
+                "AND column_name = 'finish') THEN "
+                "DELETE FROM profile_vault_entries WHERE finish <> 'nonfoil'; "
+                "END IF; END $$"
+            )
+        )
+        await session.execute(
+            text(
+                "UPDATE profile_vault_entries AS entry "
+                "SET season_floor_quantity = COALESCE(held.quantity, 0) "
+                "FROM profile_vault_entries AS same "
+                f"LEFT JOIN ({running_copies}) AS held "
+                "ON held.user_id = same.user_id AND held.card_printing_id = same.card_printing_id "
+                "WHERE same.id = entry.id "
+                "AND entry.season_floor_quantity <> COALESCE(held.quantity, 0)"
+            )
+        )
+        await session.execute(
+            text(
+                "INSERT INTO profile_vault_entries (id, user_id, card_printing_id, "
+                "personal_quantity, season_floor_quantity, created_at, updated_at) "
+                "SELECT gen_random_uuid(), held.user_id, held.card_printing_id, 0, held.quantity, "
+                f"now(), now() FROM ({running_copies}) AS held "
+                "WHERE NOT EXISTS (SELECT 1 FROM profile_vault_entries AS entry "
+                "WHERE entry.user_id = held.user_id "
+                "AND entry.card_printing_id = held.card_printing_id)"
+            )
+        )
+        await session.execute(
+            text(
+                "DELETE FROM profile_vault_entries "
+                "WHERE personal_quantity = 0 AND season_floor_quantity = 0"
+            )
+        )
 
 
 @pytest.mark.usefixtures("postgres_engine")
@@ -5003,7 +5097,9 @@ def test_cancelling_a_season_releases_its_copies_from_player_vaults_in_postgres(
                     _pool_entry(other_season_id, world.one_id, two_season, CardFinish.NONFOIL, 2),
                     _vault_entry(world.one_id, season_only, 0, 2),
                     _vault_entry(world.one_id, kept_personal, 3, 1),
-                    _vault_entry(world.one_id, two_season, 0, 3),
+                    # The Vault holds each season copy in its pool finish (#577).
+                    _vault_entry(world.one_id, two_season, 0, 2),
+                    _vault_entry(world.one_id, two_season, 0, 1, CardFinish.FOIL),
                 ]
             )
 
@@ -5205,7 +5301,8 @@ def test_deleting_a_draft_season_releases_its_pool_from_player_vaults_in_postgre
                     ),
                     _pool_entry(draft.season_id, draft.member_id, floor_only, CardFinish.FOIL, 2),
                     _vault_entry(draft.member_id, kept_personal, 3, 1),
-                    _vault_entry(draft.member_id, floor_only, 0, 2),
+                    # Held in its pool finish (#577).
+                    _vault_entry(draft.member_id, floor_only, 0, 2, CardFinish.FOIL),
                 ]
             )
 
@@ -5635,7 +5732,7 @@ def test_a_vault_save_during_a_season_cancel_keeps_its_personal_copies_in_postgr
 
     monkeypatch.setattr(vault_services, "_load_profile_vault_entry", pause_after_the_vault_read)
 
-    async def race() -> tuple[UUID, dict[UUID, tuple[int, int]]]:
+    async def race() -> tuple[UUID, dict[_VaultKey, tuple[int, int]]]:
         world = await _seed_sandbox_week(sessionmaker)
         (card,) = await _seed_vault_floor_printings(sessionmaker, 1)
         async with sessionmaker.begin() as session:
@@ -5705,7 +5802,7 @@ def test_a_vault_save_and_a_season_cancel_over_two_cards_both_finish_in_postgres
         vault_services, "_load_profile_vault_entry", pause_after_the_first_vault_read
     )
 
-    async def race() -> tuple[UUID, UUID, dict[UUID, tuple[int, int]]]:
+    async def race() -> tuple[UUID, UUID, dict[_VaultKey, tuple[int, int]]]:
         world = await _seed_sandbox_week(sessionmaker)
         cards = await _seed_vault_floor_printings(sessionmaker, 2)
         async with sessionmaker.begin() as session:
@@ -5830,7 +5927,7 @@ def test_a_two_card_weekly_submission_and_another_season_writer_both_finish_in_p
                 now=world.now,
             )
 
-    async def race() -> dict[UUID, tuple[int, int]]:
+    async def race() -> dict[_VaultKey, tuple[int, int]]:
         # Week 1 already added 2 of the reduced card; the player owns 1 of the added card.
         async with sessionmaker.begin() as session:
             set_id = await session.scalar(
@@ -5931,14 +6028,22 @@ def test_vault_floor_repair_migration_fixes_stale_floors_and_leaves_correct_ones
         upgraded = _run_alembic("upgrade", "head")
     assert upgraded.returncode == 0, upgraded.stderr
 
-    expected = {stale_with_personal: (3, 0), stale_partial: (0, 2), correct: (1, 2)}
+    # Migration 0045 then holds each season copy in its pool finish (#577).
+    expected = {
+        stale_with_personal: (3, 0),
+        stale_partial: (0, 1),
+        (stale_partial, CardFinish.FOIL): (0, 1),
+        correct: (1, 2),
+    }
     assert integration_loop.run_until_complete(_vault_quantities(sessionmaker, player_id)) == expected
     assert integration_loop.run_until_complete(_vault_quantities(sessionmaker, other_player_id)) == {
         correct: (0, 4)
     }
     assert integration_loop.run_until_complete(correct_entry_updated_at()) == {untouched_at}
 
-    # Running the repair again changes nothing.
+    # Running the repair again changes nothing: it sets the floor per printing, and 0045 splits it
+    # by finish again. The foil rows go first, as 0045's downgrade refuses them (#577).
+    integration_loop.run_until_complete(_align_vault_with_the_running_pools(sessionmaker))
     assert _downgrade_from_head(before_repair).returncode == 0
     rerun = _run_alembic("upgrade", "head")
     assert rerun.returncode == 0, rerun.stderr
@@ -5950,7 +6055,7 @@ async def _seed_season_end_vault(sessionmaker: Any) -> SimpleNamespace:
 
     Player one owns 1 copy of `season_only` and holds 3 more from the season (2 nonfoil, 1
     foil), and holds 1 `shared` from the season next to 2 from a running season. Player two
-    holds 2 `season_only` from the season.
+    holds 2 `season_only` from the season. The Vault holds each in its pool finish (#577).
     """
     today = season_shared._business_today(datetime.now(UTC))
     # Its playoffs ended 10 days ago, so it can be archived.
@@ -5983,7 +6088,8 @@ async def _seed_season_end_vault(sessionmaker: Any) -> SimpleNamespace:
                 _pool_entry(season_id, one_id, shared, CardFinish.NONFOIL, 1),
                 _pool_entry(running_season_id, one_id, shared, CardFinish.NONFOIL, 2),
                 _pool_entry(season_id, two_id, season_only, CardFinish.NONFOIL, 2),
-                _vault_entry(one_id, season_only, 1, 3),
+                _vault_entry(one_id, season_only, 1, 2),
+                _vault_entry(one_id, season_only, 0, 1, CardFinish.FOIL),
                 _vault_entry(one_id, shared, 0, 3),
                 _vault_entry(two_id, season_only, 0, 2),
             ]
@@ -6044,8 +6150,13 @@ def test_a_season_end_makes_its_cards_the_players_own_once_in_postgres(
 
     async def end_the_season() -> None:
         world = await _seed_season_end_vault(sessionmaker)
-        # The same totals, and only the running season's 2 `shared` copies stay locked.
-        player_one_after = {world.season_only: (4, 0), world.shared: (1, 2)}
+        # The same totals, each copy in its finish, and only the running season's 2 `shared`
+        # copies stay locked.
+        player_one_after = {
+            world.season_only: (3, 0),
+            (world.season_only, CardFinish.FOIL): (1, 0),
+            world.shared: (1, 2),
+        }
         player_two_after = {world.season_only: (2, 0)}
         if finalize_first:
             await _finalize_two_player_playoffs(sessionmaker, world)
@@ -6106,7 +6217,7 @@ def test_a_running_seasons_copies_stay_locked_under_main_vault_edits_in_postgres
                 ]
             )
 
-        async def save_own_copies(quantity: int) -> dict[UUID, tuple[int, int]]:
+        async def save_own_copies(quantity: int) -> dict[_VaultKey, tuple[int, int]]:
             async with sessionmaker() as session:
                 await profile_vault.save_profile_vault(
                     cast(profile_vault.ProfileVaultDbSession, session),
@@ -6142,13 +6253,17 @@ def test_a_running_seasons_copies_stay_locked_under_main_vault_edits_in_postgres
 
 async def _vault_season_holds(
     sessionmaker: Any, user_id: UUID
-) -> dict[UUID, list[tuple[UUID, str, int]]]:
+) -> dict[_VaultKey, list[tuple[UUID, str, int]]]:
+    """Each Vault card's holds, keyed like `_vault_quantities`: nonfoil by card id, other
+    finishes by (card id, finish) (#577)."""
     async with sessionmaker() as session:
         vault = await profile_vault.get_profile_vault(
             cast(profile_vault.ProfileVaultDbSession, session), user_id=user_id
         )
         return {
-            item.card.id: [
+            item.card.id
+            if item.entry.finish is CardFinish.NONFOIL
+            else (item.card.id, item.entry.finish): [
                 (hold.season_id, hold.season_name, hold.quantity) for hold in item.season_holds
             ]
             for item in vault.items
@@ -6164,7 +6279,9 @@ async def _load_vault_tab(
             cast(profile_vault.ProfileVaultDbSession, session), user_id=user_id
         )
         return vault.version, [
-            profile_vault.ProfileVaultSaveItem(card_printing_id=item.card.id, personal_quantity=0)
+            profile_vault.ProfileVaultSaveItem(
+                card_printing_id=item.card.id, finish=item.entry.finish, personal_quantity=0
+            )
             for item in vault.items
         ]
 
@@ -6199,9 +6316,10 @@ def test_the_vault_lists_each_cards_holds_by_running_season_in_postgres(
             )
             names = {season_id: name for season_id, name in seasons}
 
-        # Both finishes of one season add up, and a card two seasons hold lists both.
+        # Each finish lists its own copies (#577), and a card two seasons hold lists both.
         assert await _vault_season_holds(sessionmaker, world.one_id) == {
-            world.season_only: [(ending, names[ending], 3)],
+            world.season_only: [(ending, names[ending], 2)],
+            (world.season_only, CardFinish.FOIL): [(ending, names[ending], 1)],
             world.shared: sorted(
                 [(ending, names[ending], 1), (running, names[running], 2)],
                 key=lambda hold: hold[1],
@@ -6218,6 +6336,7 @@ def test_the_vault_lists_each_cards_holds_by_running_season_in_postgres(
         # An ended season holds nothing; only the running season's copies stay listed.
         assert await _vault_season_holds(sessionmaker, world.one_id) == {
             world.season_only: [],
+            (world.season_only, CardFinish.FOIL): [],
             world.shared: [(running, names[running], 2)],
         }
 
@@ -6249,7 +6368,12 @@ def test_a_vault_tab_loaded_before_a_season_end_cannot_save_over_its_moved_copie
                 actor_user_id=world.commissioner_id,
                 actor_is_admin=False,
             )
-        moved = {world.season_only: (4, 0), world.shared: (1, 2), late_card: (2, 0)}
+        moved = {
+            world.season_only: (3, 0),
+            (world.season_only, CardFinish.FOIL): (1, 0),
+            world.shared: (1, 2),
+            late_card: (2, 0),
+        }
         assert await _vault_quantities(sessionmaker, world.one_id) == moved
 
         # The tab's full-replacement delete would drop the unseen card's 2 moved copies.
@@ -6278,7 +6402,11 @@ def test_a_vault_tab_loaded_before_another_tabs_save_cannot_overwrite_it_in_post
         tab_b_version, _ = await _load_vault_tab(sessionmaker, world.one_id)
 
         await _save_vault_tab(sessionmaker, world.one_id, tab_a_delete, tab_a_version)
-        after_tab_a = {world.season_only: (0, 3), world.shared: (0, 3)}
+        after_tab_a = {
+            world.season_only: (0, 2),
+            (world.season_only, CardFinish.FOIL): (0, 1),
+            world.shared: (0, 3),
+        }
         assert await _vault_quantities(sessionmaker, world.one_id) == after_tab_a
 
         # Tab B still shows 1 own season_only and adds 1, which would undo tab A's delete.
@@ -6507,6 +6635,9 @@ def test_vault_season_end_repair_migration_moves_ended_seasons_cards_once(
     ) == {correct: (0, 4)}
     assert integration_loop.run_until_complete(correct_entry_updated_at(correct)) == {untouched_at}
 
+    # 0045 refuses foil rows on the way down and floors the pools don't hold on the way up (#577,
+    # AID-499), so the Vault matches the running pools before the migrations run.
+    integration_loop.run_until_complete(_align_vault_with_the_running_pools(sessionmaker))
     # Undoing the repair is refused and changes nothing: upgrading again would move the
     # ended seasons' copies a second time.
     refused = _run_alembic("downgrade", before_repair)
@@ -6763,7 +6894,7 @@ def test_two_overlapping_weekly_add_saves_of_the_same_list_apply_it_once_in_post
 
     monkeypatch.setattr(vault_services, "_fit_owner_season_decks_to_pool", hold_the_first_save)
 
-    async def race() -> tuple[dict[str, UUID], dict[UUID, int], dict[UUID, tuple[int, int]]]:
+    async def race() -> tuple[dict[str, UUID], dict[UUID, int], dict[_VaultKey, tuple[int, int]]]:
         world = await _seed_sandbox_week(sessionmaker)
         cards = dict(zip(("a", "b"), await _seed_vault_floor_printings(sessionmaker, 2)))
         async with sessionmaker.begin() as session:
@@ -6856,6 +6987,8 @@ def test_empty_pool_rows_migration_deletes_rows_at_zero_and_reruns_cleanly(
                     _pool_entry(season_id, player_id, cards[0], CardFinish.NONFOIL, 0),
                     _pool_entry(season_id, player_id, cards[0], CardFinish.FOIL, 2),
                     _pool_entry(season_id, player_id, cards[1], CardFinish.NONFOIL, 0),
+                    # The Vault holds the pool's copies, or migration 0045 refuses (AID-499).
+                    _vault_entry(player_id, cards[0], 0, 2),
                 ]
             )
         return cards
@@ -6884,7 +7017,9 @@ def test_empty_pool_rows_migration_deletes_rows_at_zero_and_reruns_cleanly(
     expected = [(cards[0], CardFinish.FOIL, 2)]
     assert integration_loop.run_until_complete(pool_rows()) == expected
 
-    # The downgrade restores nothing, and running the migration again changes nothing.
+    # The downgrade restores nothing, and running the migration again changes nothing. 0045 has
+    # split the foil copies into a foil Vault row, which its downgrade refuses (#577).
+    integration_loop.run_until_complete(_align_vault_with_the_running_pools(sessionmaker))
     assert _run_alembic("downgrade", before_migration).returncode == 0
     assert integration_loop.run_until_complete(pool_rows()) == expected
     rerun = _run_alembic("upgrade", "head")
@@ -7622,6 +7757,11 @@ def test_bye_picks_migration_moves_each_bye_pack_to_its_bye_week_and_reruns_clea
                 _pool_entry(season_id, user_id, card_id, CardFinish.NONFOIL, quantity)
                 for (user_id, card_id), quantity in totals.items()
             )
+            # The Vault holds the pool's copies, or migration 0045 refuses (AID-499).
+            session.add_all(
+                _vault_entry(user_id, card_id, 0, quantity)
+                for (user_id, card_id), quantity in totals.items()
+            )
         return x_card, y_card
 
     async def saved_picks() -> dict[tuple[UUID, int, UUID], int]:
@@ -7851,8 +7991,8 @@ _LATER_COLUMNS = (
     ("season_decks", "cover_card_printing_id", "uuid"),
     ("season_matches", "agreed_match_date", "date"),
 )
-# The card prices and the price currency (#283): every test that seeds users or cards with
-# today's models at an older revision needs these.
+# The card prices and the price currency (#283), and the Vault finish (#577): every test that
+# seeds users, cards or Vault rows with today's models at an older revision needs these.
 _PRICE_LATER_COLUMNS = (
     ("card_printings", "price_usd", "numeric(10, 2)"),
     ("card_printings", "price_usd_foil", "numeric(10, 2)"),
@@ -7861,6 +8001,7 @@ _PRICE_LATER_COLUMNS = (
     ("card_printings", "price_eur_foil", "numeric(10, 2)"),
     ("card_printings", "price_eur_etched", "numeric(10, 2)"),
     ("users", "price_currency", "varchar(3) NOT NULL DEFAULT 'usd'"),
+    ("profile_vault_entries", "finish", "card_finish NOT NULL DEFAULT 'nonfoil'"),
 )
 
 

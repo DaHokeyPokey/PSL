@@ -1,5 +1,6 @@
 import { apiFetch } from "./client";
 import { normalizeSeasonDeckStats, type SeasonDeckStats } from "./decks";
+import type { CardFinish } from "./vault";
 
 const INVALID_PROFILE_RESPONSE = "Invalid profile response.";
 
@@ -201,6 +202,8 @@ export interface ProfileVaultCard {
   typeLine: string | null;
   oracleText: string | null;
   imageUris: Record<string, unknown>;
+  // The finishes the printing comes in, for Change finish (#577).
+  finishes: string[];
 }
 
 // Copies of a card that one running season's pool holds; together they make up the floor.
@@ -214,6 +217,8 @@ export interface ProfileVaultEntry {
   id: string;
   ownerUserId: string;
   card: ProfileVaultCard;
+  // One row per printing and finish (#577); season-held copies keep their Season Pool finish.
+  finish: CardFinish;
   personalQuantity: number;
   seasonFloorQuantity: number;
   seasonHolds: ProfileVaultSeasonHold[];
@@ -230,6 +235,7 @@ export interface ProfileVaultDetail {
 
 export interface SaveProfileVaultItem {
   cardPrintingId: string;
+  finish: CardFinish;
   personalQuantity: number;
 }
 
@@ -318,6 +324,7 @@ export async function saveProfileVault(
     body: {
       items: items.map((item) => ({
         card_printing_id: item.cardPrintingId,
+        finish: item.finish,
         personal_quantity: item.personalQuantity
       })),
       vault_version: vaultVersion
@@ -512,8 +519,10 @@ function normalizeProfileVaultEntry(value: unknown): ProfileVaultEntry {
       cmc: readNullableString(card, "cmc"),
       typeLine: readNullableString(card, "type_line"),
       oracleText: readNullableString(card, "oracle_text"),
-      imageUris: readRecord(card, "image_uris")
+      imageUris: readRecord(card, "image_uris"),
+      finishes: readArray(card, "finishes").filter((finish): finish is string => typeof finish === "string")
     },
+    finish: readCardFinish(entry, "finish"),
     personalQuantity: readNumber(entry, "personal_quantity", INVALID_PROFILE_RESPONSE),
     seasonFloorQuantity: readNumber(entry, "season_floor_quantity", INVALID_PROFILE_RESPONSE),
     seasonHolds: readArray(entry, "season_holds").map(normalizeProfileVaultSeasonHold),
@@ -713,6 +722,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function readRecord(value: Record<string, unknown>, field: string): Record<string, unknown> {
   const fieldValue = value[field];
   return isRecord(fieldValue) ? fieldValue : {};
+}
+
+function readCardFinish(value: Record<string, unknown>, field: string): CardFinish {
+  const fieldValue = value[field];
+  if (fieldValue === "etched" || fieldValue === "foil" || fieldValue === "nonfoil") {
+    return fieldValue;
+  }
+  throw new Error(INVALID_PROFILE_RESPONSE);
 }
 
 function readArray(value: Record<string, unknown>, field: string): unknown[] {

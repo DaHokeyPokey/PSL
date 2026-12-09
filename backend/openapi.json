@@ -1892,6 +1892,18 @@
             "title": "Card Printing Id",
             "type": "string"
           },
+          "finish_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The preview row's finish hint. The copies go in that finish when the printing comes in it, else in its preferred finish: nonfoil, then foil, then etched.",
+            "title": "Finish Hint"
+          },
           "line_number": {
             "anyOf": [
               {
@@ -5035,6 +5047,13 @@
             "title": "Collector Number",
             "type": "string"
           },
+          "finishes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Finishes",
+            "type": "array"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -5107,7 +5126,8 @@
           "cmc",
           "type_line",
           "oracle_text",
-          "image_uris"
+          "image_uris",
+          "finishes"
         ],
         "title": "ProfileVaultCardResponse",
         "type": "object"
@@ -5141,6 +5161,9 @@
         "properties": {
           "card": {
             "$ref": "#/components/schemas/ProfileVaultCardResponse"
+          },
+          "finish": {
+            "$ref": "#/components/schemas/CardFinish"
           },
           "id": {
             "format": "uuid",
@@ -5181,6 +5204,7 @@
           "id",
           "owner_user_id",
           "card",
+          "finish",
           "personal_quantity",
           "season_floor_quantity",
           "total_quantity",
@@ -5239,6 +5263,11 @@
             "format": "uuid",
             "title": "Card Printing Id",
             "type": "string"
+          },
+          "finish": {
+            "$ref": "#/components/schemas/CardFinish",
+            "default": "nonfoil",
+            "description": "One of the finishes the printing comes in; leave it out for nonfoil."
           },
           "personal_quantity": {
             "maximum": 100000.0,

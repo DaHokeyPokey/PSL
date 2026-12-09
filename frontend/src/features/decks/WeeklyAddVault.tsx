@@ -18,6 +18,7 @@ import { RowPager } from "../vault/ImportPreviewReview";
 import { VaultCardResultSurface } from "../vault/VaultCardResultSurface";
 import type { ImportedPrintingRow } from "../vault/importReconciliation";
 import { useVaultCardFilters, type VaultCardFilterSnapshot } from "../vault/useVaultCardFilters";
+import { preferredFinish } from "../vault/vaultDeckBuilderState";
 import {
   VAULT_MANA_FILTERS,
   VAULT_MANA_VALUE_OPTIONS,
@@ -443,14 +444,4 @@ function printingFinishes(item: WeeklyAddDraftItem): CardFinish[] {
     (finish): finish is CardFinish => finish === "nonfoil" || finish === "foil" || finish === "etched"
   );
   return finishes.includes(item.finish) ? finishes : [item.finish, ...finishes];
-}
-
-function preferredFinish(finishes: string[]): CardFinish {
-  if (finishes.includes("nonfoil")) {
-    return "nonfoil";
-  }
-  if (finishes.includes("foil")) {
-    return "foil";
-  }
-  return "etched";
 }

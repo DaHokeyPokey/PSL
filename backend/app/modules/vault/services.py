@@ -323,6 +323,7 @@ async def _load_profile_vault_entry(
     *,
     owner_user_id: uuid.UUID,
     card_printing_id: uuid.UUID,
+    finish: CardFinish,
 ) -> ProfileVaultEntry | None:
     # Locked, so a concurrent personal save cannot change the row between this read and the sync.
     result = await db.execute(
@@ -330,9 +331,11 @@ async def _load_profile_vault_entry(
         .where(
             ProfileVaultEntry.user_id == owner_user_id,
             ProfileVaultEntry.card_printing_id == card_printing_id,
+            ProfileVaultEntry.finish == finish,
         )
         .with_for_update()
     )
+    # One row at most: the unique key is (user, printing, finish).
     return cast(ProfileVaultEntry | None, result.scalars().first())
 
 
@@ -376,6 +379,7 @@ async def _load_total_season_floor_quantity(
     *,
     owner_user_id: uuid.UUID,
     card_printing_id: uuid.UUID,
+    finish: CardFinish,
 ) -> int:
     result = await db.execute(
         select(func.coalesce(func.sum(SeasonCardPoolEntry.quantity), 0))
@@ -383,6 +387,8 @@ async def _load_total_season_floor_quantity(
         .where(
             SeasonCardPoolEntry.user_id == owner_user_id,
             SeasonCardPoolEntry.card_printing_id == card_printing_id,
+            # The Vault holds season copies in their pool finish (#577).
+            SeasonCardPoolEntry.finish == finish,
             # Only running seasons lock copies; an ended season's copies are the player's own.
             Season.status.not_in(ENDED_SEASON_STATUSES),
         )
@@ -1243,20 +1249,23 @@ async def _sync_profile_vault_floor(
     *,
     owner_user_id: uuid.UUID,
     card_printing_id: uuid.UUID,
+    finish: CardFinish,
     timestamp: datetime,
 ) -> dict[str, int | str]:
-    """Set the profile vault floor to the season pool total; return the audit metadata."""
+    """Set the Vault row's floor to the season pools' copies in its finish; return the audit metadata."""
     # The row lock first, then the sum in a new statement: under READ COMMITTED the sum then
     # sees whatever the writer we waited for committed, such as another season ending (#277).
     profile_entry = await _load_profile_vault_entry(
         db,
         owner_user_id=owner_user_id,
         card_printing_id=card_printing_id,
+        finish=finish,
     )
     season_floor_quantity = await _load_total_season_floor_quantity(
         db,
         owner_user_id=owner_user_id,
         card_printing_id=card_printing_id,
+        finish=finish,
     )
     profile_sync_action = "noop"
     profile_personal_quantity = 0
@@ -1284,6 +1293,7 @@ async def _sync_profile_vault_floor(
                 id=uuid.uuid4(),
                 user_id=owner_user_id,
                 card_printing_id=card_printing_id,
+                finish=finish,
                 personal_quantity=0,
                 season_floor_quantity=season_floor_quantity,
                 created_at=timestamp,
@@ -1312,21 +1322,26 @@ async def move_ended_season_cards_to_profile_vaults(
     season_id: uuid.UUID,
     timestamp: datetime,
 ) -> None:
-    """Make an ended season's pool copies its players' own Vault copies.
+    """Make an ended season's pool copies its players' own Vault copies, in their pool finish.
 
     Call it once, in the transaction that ends the season, after its ended status is flushed,
-    so the floor sync no longer counts it. Every card keeps its Vault total; the season's pool
-    rows stay as they are for its history.
+    so the floor sync no longer counts it. Every card keeps its Vault total and finish (#577);
+    the season's pool rows stay as they are for its history.
     """
     season_cards = (
         await db.execute(
             select(
                 SeasonCardPoolEntry.user_id,
                 SeasonCardPoolEntry.card_printing_id,
+                SeasonCardPoolEntry.finish,
                 func.sum(SeasonCardPoolEntry.quantity),
             )
             .where(SeasonCardPoolEntry.season_id == season_id)
-            .group_by(SeasonCardPoolEntry.user_id, SeasonCardPoolEntry.card_printing_id)
+            .group_by(
+                SeasonCardPoolEntry.user_id,
+                SeasonCardPoolEntry.card_printing_id,
+                SeasonCardPoolEntry.finish,
+            )
             .having(func.sum(SeasonCardPoolEntry.quantity) > 0)
         )
     ).all()
@@ -1335,15 +1350,16 @@ async def move_ended_season_cards_to_profile_vaults(
     # These players' rows for these cards: a superset of the held keys, in two short lists.
     await _lock_profile_vault_entries(
         db,
-        ProfileVaultEntry.user_id.in_({user_id for user_id, _, _ in season_cards}),
-        ProfileVaultEntry.card_printing_id.in_({card_id for _, card_id, _ in season_cards}),
+        ProfileVaultEntry.user_id.in_({user_id for user_id, _, _, _ in season_cards}),
+        ProfileVaultEntry.card_printing_id.in_({card_id for _, card_id, _, _ in season_cards}),
     )
-    # shortcut: ~3 queries per (player, card); switch to set-based SQL like migration 0032 if finalize/archive gets slow.
-    for owner_user_id, card_printing_id, quantity in season_cards:
+    # shortcut: ~3 queries per (player, card, finish); switch to set-based SQL like migration 0032 if finalize/archive gets slow.
+    for owner_user_id, card_printing_id, finish, quantity in season_cards:
         entry = await _load_profile_vault_entry(
             db,
             owner_user_id=owner_user_id,
             card_printing_id=card_printing_id,
+            finish=finish,
         )
         if entry is None:
             db.add(
@@ -1351,6 +1367,7 @@ async def move_ended_season_cards_to_profile_vaults(
                     id=uuid.uuid4(),
                     user_id=owner_user_id,
                     card_printing_id=card_printing_id,
+                    finish=finish,
                     personal_quantity=int(quantity),
                     season_floor_quantity=0,
                     created_at=timestamp,
@@ -1363,6 +1380,7 @@ async def move_ended_season_cards_to_profile_vaults(
             db,
             owner_user_id=owner_user_id,
             card_printing_id=card_printing_id,
+            finish=finish,
             timestamp=timestamp,
         )
 
@@ -1466,6 +1484,7 @@ async def update_card_pool_entry(
             db,
             owner_user_id=effective_owner_user_id,
             card_printing_id=card.id,
+            finish=finish,
             timestamp=timestamp,
         )
 
@@ -1538,10 +1557,10 @@ async def change_card_pool_finish(
 ) -> tuple[CardPoolEntryResult, CardPoolEntryResult]:
     """Move copies of one printing in the caller's own pool to another finish (#334).
 
-    The printing and the pool total stay the same, so the allowance, the profile Vault floor
-    (per printing) and deck ownership (per printing) do not change, and season decks need no
-    fitting. Returns the from-finish and to-finish rows; a row left at 0 copies is deleted, as
-    every pool write deletes it (#335).
+    The printing and the pool total stay the same, so the allowance and deck ownership (per
+    printing) do not change, and season decks need no fitting. The Vault holds season copies in
+    their pool finish, so its held copies move too (#577). Returns the from-finish and to-finish
+    rows; a row left at 0 copies is deleted, as every pool write deletes it (#335).
     """
     timestamp = now or utc_now()
     try:
@@ -1618,6 +1637,20 @@ async def change_card_pool_finish(
         from_entry.updated_at = timestamp
         await db.flush()
         await _delete_pool_entry_at_zero(db, from_entry)
+        # Both finishes' Vault rows, in id order, as every writer of several Vault rows takes them.
+        await _lock_profile_vault_entries(
+            db,
+            ProfileVaultEntry.user_id == actor_user_id,
+            ProfileVaultEntry.card_printing_id == card.id,
+        )
+        for finish in (from_finish, to_finish):
+            await _sync_profile_vault_floor(
+                db,
+                owner_user_id=actor_user_id,
+                card_printing_id=card.id,
+                finish=finish,
+                timestamp=timestamp,
+            )
 
         await write_audit_event(
             db,
@@ -1897,6 +1930,7 @@ async def _record_weekly_intake_for_owner(
         db,
         owner_user_id=owner_user_id,
         card_printing_id=card.id,
+        finish=finish,
         timestamp=timestamp,
     )
 
@@ -2076,12 +2110,14 @@ async def upsert_weekly_submission(
             (key, desired.get(key, 0) - existing.get(key, 0))
             for key in set(existing) | set(desired)
         ]
-        changed_card_ids = {card_id for (card_id, _), delta in deltas if delta != 0}
+        changed_keys = {key for key, delta in deltas if delta != 0}
+        changed_card_ids = {card_id for card_id, _ in changed_keys}
         # A pick moved to another finish leaves its printing's total as it was (D-119).
         net_delta_by_card_id: Counter[uuid.UUID] = Counter()
         for (card_id, _), delta in deltas:
             net_delta_by_card_id[card_id] += delta
-        if len(changed_card_ids) > 1:
+        # One Vault row per printing and finish (#577): two finishes of one card are two rows.
+        if len(changed_keys) > 1:
             # The Season (share) and the owner intake lock are held from above, as a single
             # intake takes them before its Vault row; then the Vault rows in id order.
             await _lock_profile_vault_entries(

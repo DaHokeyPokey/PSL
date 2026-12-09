@@ -619,9 +619,14 @@ async def _delete_published_season_owned_rows(
             SeasonCardPoolWeeklyIntakeEntry.season_id == season_id
         )
     )
+    # Per finish: the Vault holds season copies in their pool finish (#577).
     held_vault_cards = (
         await db.execute(
-            select(SeasonCardPoolEntry.user_id, SeasonCardPoolEntry.card_printing_id)
+            select(
+                SeasonCardPoolEntry.user_id,
+                SeasonCardPoolEntry.card_printing_id,
+                SeasonCardPoolEntry.finish,
+            )
             .where(SeasonCardPoolEntry.season_id == season_id)
             .distinct()
         )
@@ -631,16 +636,17 @@ async def _delete_published_season_owned_rows(
         # These players' rows for these cards: a superset of the held keys, in two short lists.
         await _lock_profile_vault_entries(
             db,
-            ProfileVaultEntry.user_id.in_({user_id for user_id, _ in held_vault_cards}),
-            ProfileVaultEntry.card_printing_id.in_({card_id for _, card_id in held_vault_cards}),
+            ProfileVaultEntry.user_id.in_({user_id for user_id, _, _ in held_vault_cards}),
+            ProfileVaultEntry.card_printing_id.in_({card_id for _, card_id, _ in held_vault_cards}),
         )
     # Release this season's copies from each player's Vault; other seasons' copies stay.
-    # shortcut: ~2 queries per (player, card); switch to set-based SQL like migration 0032 if cancel gets slow.
-    for owner_user_id, card_printing_id in held_vault_cards:
+    # shortcut: ~2 queries per (player, card, finish); switch to set-based SQL like migration 0032 if cancel gets slow.
+    for owner_user_id, card_printing_id, finish in held_vault_cards:
         await _sync_profile_vault_floor(
             db,
             owner_user_id=owner_user_id,
             card_printing_id=card_printing_id,
+            finish=finish,
             timestamp=timestamp,
         )
     await db.execute(delete(SeasonFinalSnapshot).where(SeasonFinalSnapshot.season_id == season_id))

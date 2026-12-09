@@ -1463,8 +1463,8 @@ const VAULT_READY_PREVIEW = previewEnvelope({
 });
 const VAULT_COMMIT_BODY = JSON.stringify({
   rows: [
-    { card_printing_id: "printing-m10-146", line_number: 1, quantity: 4 },
-    { card_printing_id: "printing-lea-294", line_number: 2, quantity: 3 }
+    { card_printing_id: "printing-m10-146", line_number: 1, quantity: 4, finish_hint: null },
+    { card_printing_id: "printing-lea-294", line_number: 2, quantity: 3, finish_hint: null }
   ]
 });
 // Exact rows in the mainboard, the commander zone and the sideboard, which a Profile Deck does not take.
@@ -1973,8 +1973,8 @@ describe("Profile import wizard on the Vault page", () => {
     expect(savedBody.items).toHaveLength(2);
     expect(savedBody.items).toEqual(
       expect.arrayContaining([
-        { card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id, personal_quantity: 5 },
-        { card_printing_id: PROFILE_VAULT_SERRA_ANGEL_CARD.id, personal_quantity: 1 }
+        { card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id, finish: "nonfoil", personal_quantity: 5 },
+        { card_printing_id: PROFILE_VAULT_SERRA_ANGEL_CARD.id, finish: "nonfoil", personal_quantity: 1 }
       ])
     );
     // The import changed the Vault, so the save is made against the imported Vault's version.

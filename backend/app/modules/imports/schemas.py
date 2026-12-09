@@ -57,12 +57,20 @@ class ImportCommitRow(BaseModel):
     quantity: int
     # The preview row's line number, only echoed back to point at rejected rows.
     line_number: int | None = None
+    finish_hint: str | None = Field(
+        default=None,
+        description=(
+            "The preview row's finish hint. The copies go in that finish when the printing comes "
+            "in it, else in its preferred finish: nonfoil, then foil, then etched."
+        ),
+    )
 
     def to_service_item(self) -> ProfileVaultImportItem:
         return ProfileVaultImportItem(
             card_printing_id=self.card_printing_id,
             quantity=self.quantity,
             line_number=self.line_number,
+            finish_hint=self.finish_hint,
         )
 
 
