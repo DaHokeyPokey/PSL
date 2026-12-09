@@ -39,7 +39,7 @@ from app.modules.seasons.models import (
 )
 from app.modules.seasons.shared import _business_today
 from app.modules.seasons.standings import StandingRow, build_regular_season_standings
-from app.modules.users.models import User
+from app.modules.users.models import PriceCurrency, User
 from app.modules.vault import profile_vault as vault_profile_vault
 from app.modules.vault.models import ProfileVaultEntry
 from app.modules.vault.services import SeasonCardAllowance, load_season_card_allowance
@@ -951,6 +951,7 @@ async def update_profile(
     update_selected_title: bool = False,
     timezone: str | None = None,
     update_timezone: bool = False,
+    price_currency: PriceCurrency | None = None,
     request_id: str | None = None,
 ) -> ProfileView:
     try:
@@ -1016,6 +1017,14 @@ async def update_profile(
                         "after": str(title.id),
                     }
                 user.selected_title_id = title.id
+
+        # None means the request left the currency out.
+        if price_currency is not None and price_currency != user.price_currency:
+            metadata["price_currency"] = {
+                "before": user.price_currency,
+                "after": price_currency,
+            }
+            user.price_currency = price_currency
 
         timezone_metadata: dict[str, object] | None = None
         if update_timezone and timezone != user.timezone:

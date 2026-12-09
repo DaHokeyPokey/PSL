@@ -124,6 +124,7 @@ async def update_profile(
             update_selected_title="selected_title_id" in payload.model_fields_set,
             timezone=payload.timezone,
             update_timezone="timezone" in payload.model_fields_set,
+            price_currency=payload.price_currency,
             request_id=request_context.request_id,
         )
     except profile_services.ProfileServiceError as exc:

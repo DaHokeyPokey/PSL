@@ -20,11 +20,13 @@ function jsonResponse(body: unknown, init?: ResponseInit): Response {
 
 function profileEnvelope({
   avatarUrl = null,
+  priceCurrency = "usd",
   selectedTitle = null,
   timezone = null,
   username = "planeswalker"
 }: {
   avatarUrl?: string | null;
+  priceCurrency?: unknown;
   selectedTitle?: { id: string; name: string } | null;
   timezone?: string | null;
   username?: string;
@@ -36,6 +38,7 @@ function profileEnvelope({
       display_name: "Planeswalker",
       avatar_url: avatarUrl,
       timezone,
+      price_currency: priceCurrency,
       selected_title: selectedTitle,
       available_titles: [
         { id: "title-1", name: "League Champion" },
@@ -556,6 +559,25 @@ describe("profile API", () => {
     });
     expect(profile.selectedTitle).toEqual({ id: "title-2", name: "Draft Master" });
     expect(profile.username).toBe("deckmaster");
+  });
+
+  it.each(["usd", "eur"] as const)("patches the price currency %s and reads the saved one back", async (currency) => {
+    const fetchMock = vi.fn(async () => jsonResponse(profileEnvelope({ priceCurrency: currency })));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const profile = await updateProfile({ priceCurrency: currency });
+
+    const patchCalls = fetchMock.mock.calls as unknown as Array<[string, RequestInit | undefined]>;
+    expect(JSON.parse(String(patchCalls[0]?.[1]?.body))).toEqual({ price_currency: currency });
+    expect(profile.priceCurrency).toBe(currency);
+  });
+
+  it.each([undefined, null, "gbp"])("reads the price currency %s as USD, the default", async (currency) => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse(profileEnvelope({ priceCurrency: currency }))
+    ) as unknown as typeof fetch;
+
+    expect((await loadProfile()).priceCurrency).toBe("usd");
   });
 
   it.each([

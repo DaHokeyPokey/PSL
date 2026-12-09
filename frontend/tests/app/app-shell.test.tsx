@@ -56,9 +56,11 @@ function profileResponse({
   username = "planeswalker",
   selectedTitle = null,
   currentSeason,
+  priceCurrency = "usd",
   timezone = null
 }: {
   avatarUrl?: string | null;
+  priceCurrency?: string;
   username?: string;
   selectedTitle?: { id: string; name: string } | null;
   currentSeason?: Record<string, unknown>;
@@ -71,6 +73,7 @@ function profileResponse({
       display_name: "Planeswalker",
       avatar_url: avatarUrl,
       timezone,
+      price_currency: priceCurrency,
       selected_title: selectedTitle,
       available_titles: [
         { id: "title-1", name: "League Champion" },
@@ -869,6 +872,57 @@ describe("AppShell", () => {
       })
     );
     expect((screen.getByLabelText("New password") as HTMLInputElement).value).toBe("");
+  });
+
+  it("shows the price currency in the profile summary form, saves a change and reloads it", async () => {
+    // #283: USD is every account's default; the saved choice comes back with the profile.
+    let savedCurrency = "usd";
+    const baseFetch = createProfileRouteFetch();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/v1/profile/me") {
+        if (init?.method === "PATCH") {
+          savedCurrency = (JSON.parse(String(init.body)) as { price_currency: string }).price_currency;
+        }
+        return profileResponse({ priceCurrency: savedCurrency });
+      }
+      return baseFetch(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const patchBodies = () =>
+      fetchMock.mock.calls
+        .filter(([, init]) => init?.method === "PATCH")
+        .map(([, init]) => JSON.parse(String(init?.body)) as unknown);
+    const currencySelect = () => screen.getByLabelText("Price currency") as HTMLSelectElement;
+    const user = userEvent.setup();
+
+    const firstVisit = renderProfileShell();
+    await user.click(await screen.findByRole("button", { name: "Edit profile summary" }));
+    expect(Array.from(currencySelect().options).map((option) => [option.value, option.textContent])).toEqual([
+      ["usd", "USD ($)"],
+      ["eur", "EUR (€)"]
+    ]);
+    expect(currencySelect().value).toBe("usd");
+
+    await user.selectOptions(currencySelect(), "EUR (€)");
+    await user.click(screen.getByRole("button", { name: "Save profile summary" }));
+    const dialog = await findStepDialog("Save profile summary");
+    expect(
+      within(dialog).getByText("Save your profile summary? Username planeswalker, no title, prices in EUR (€).")
+    ).toBeTruthy();
+    await confirmStep(user, "Save profile summary");
+    expect(await screen.findByText("Profile summary saved.")).toBeTruthy();
+    expect(patchBodies()).toEqual([{ price_currency: "eur" }]);
+
+    await user.click(screen.getByRole("button", { name: "Edit profile summary" }));
+    expect(currencySelect().value).toBe("eur");
+    // Saving with nothing changed sends nothing.
+    await user.click(screen.getByRole("button", { name: "Save profile summary" }));
+    expect(patchBodies()).toHaveLength(1);
+
+    firstVisit.unmount();
+    renderProfileShell();
+    await user.click(await screen.findByRole("button", { name: "Edit profile summary" }));
+    expect(currencySelect().value).toBe("eur");
   });
 
   it("confirms a profile summary save: Cancel keeps the edits, an error keeps the dialog, Save shows a message", async () => {

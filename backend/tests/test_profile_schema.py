@@ -81,6 +81,7 @@ def make_profile_view(
             display_name="Player",
             password_hash="$argon2id$hash",
             status=UserStatus.ACTIVE,
+            price_currency="usd",
         ),
         available_titles=(),
         selected_title=None,
@@ -401,3 +402,39 @@ def test_profile_response_serializes_the_dashboard() -> None:
         "67%",
         "67%",
     )
+
+
+def test_users_have_a_price_currency_column_that_defaults_to_usd_and_takes_usd_or_eur() -> None:
+    users = Base.metadata.tables["users"]
+    price_currency = users.c["price_currency"]
+
+    assert price_currency.nullable is False
+    assert price_currency.type.length == 3  # type: ignore[attr-defined]
+    assert price_currency.default.arg == "usd"  # type: ignore[union-attr]
+    assert price_currency.server_default.arg == "usd"  # type: ignore[union-attr]
+    [check] = [item for item in users.constraints if item.name == "users_price_currency_ck"]
+    assert str(check.sqltext) == "price_currency IN ('usd', 'eur')"  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("price_currency", ["usd", "eur"])
+def test_profile_update_request_takes_usd_or_eur_as_the_price_currency(price_currency: str) -> None:
+    payload = ProfileUpdateRequest(price_currency=price_currency)  # type: ignore[arg-type]
+
+    assert payload.model_fields_set == {"price_currency"}
+    assert payload.price_currency == price_currency
+
+
+@pytest.mark.parametrize("price_currency", ["gbp", "USD", "", None, 1])
+def test_profile_update_request_rejects_any_other_price_currency(price_currency: object) -> None:
+    with pytest.raises(ValidationError):
+        ProfileUpdateRequest(price_currency=price_currency)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("price_currency", ["usd", "eur"])
+def test_profile_response_includes_the_users_price_currency(price_currency: str) -> None:
+    view = make_profile_view(profile_dashboard.ProfileDashboard())
+    view.user.price_currency = price_currency  # type: ignore[assignment]
+
+    body = ProfileResponse.from_view(view).model_dump(mode="json")
+
+    assert body["price_currency"] == price_currency

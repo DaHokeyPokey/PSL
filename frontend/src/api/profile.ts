@@ -233,6 +233,9 @@ export interface SaveProfileVaultItem {
   personalQuantity: number;
 }
 
+// The currency card prices show in; each uses Scryfall's own price, with no conversion.
+export type PriceCurrency = "usd" | "eur";
+
 export interface ProfileDetail {
   id: string;
   username: string;
@@ -240,6 +243,7 @@ export interface ProfileDetail {
   avatarUrl: string | null;
   // IANA zone name; null means the browser's zone.
   timezone: string | null;
+  priceCurrency: PriceCurrency;
   selectedTitle: ProfileTitleOption | null;
   availableTitles: ProfileTitleOption[];
   currentSeason: ProfileCurrentSeason;
@@ -260,6 +264,7 @@ export interface UpdateProfilePayload {
   selectedTitleId?: string | null;
   // null clears it; leaving it out leaves it unchanged.
   timezone?: string | null;
+  priceCurrency?: PriceCurrency;
 }
 
 export async function loadProfile(): Promise<ProfileDetail> {
@@ -287,6 +292,10 @@ export async function updateProfile(payload: UpdateProfilePayload): Promise<Prof
 
   if ("timezone" in payload) {
     body.timezone = payload.timezone ?? null;
+  }
+
+  if (payload.priceCurrency !== undefined) {
+    body.price_currency = payload.priceCurrency;
   }
 
   const response = await apiFetch<unknown>("/profile/me", {
@@ -351,6 +360,8 @@ function normalizeProfile(value: unknown): ProfileDetail {
     displayName: readNullableString(profile, "display_name"),
     avatarUrl: readNullableString(profile, "avatar_url"),
     timezone: readNullableString(profile, "timezone"),
+    // USD is every account's default.
+    priceCurrency: profile.price_currency === "eur" ? "eur" : "usd",
     selectedTitle: normalizeNullableTitleOption(profile.selected_title),
     availableTitles: readArray(profile, "available_titles").map(normalizeTitleOption),
     currentSeason: normalizeCurrentSeason(profile.current_season),

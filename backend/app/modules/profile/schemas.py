@@ -32,6 +32,7 @@ from app.modules.profile.services import (
     ProfileView,
     VaultSummary,
 )
+from app.modules.users.models import PriceCurrency
 from app.modules.vault.profile_vault import (
     MAX_PROFILE_VAULT_QUANTITY,
     ProfileVaultEntryResult,
@@ -439,6 +440,9 @@ class ProfileResponse(BaseModel):
     timezone: str | None = Field(
         description="The user's IANA zone name; null means the browser's zone."
     )
+    price_currency: PriceCurrency = Field(
+        description="The currency the player's card prices show in."
+    )
     selected_title: ProfileTitleOptionResponse | None
     available_titles: list[ProfileTitleOptionResponse]
     current_season: ProfileCurrentSeasonResponse
@@ -466,6 +470,7 @@ class ProfileResponse(BaseModel):
             display_name=view.user.display_name,
             avatar_url=view.avatar_url,
             timezone=view.user.timezone,
+            price_currency=view.user.price_currency,
             selected_title=(
                 ProfileTitleOptionResponse.from_option(view.selected_title)
                 if view.selected_title is not None
@@ -630,11 +635,17 @@ class ProfileUpdateRequest(BaseModel):
         max_length=64,
         description="An IANA zone name; null clears it so times show in the browser's zone.",
     )
+    price_currency: PriceCurrency | None = Field(
+        default=None,
+        description="Leave it out to keep the saved currency; null is refused.",
+    )
 
     @model_validator(mode="after")
     def validate_fields(self) -> Self:
         if not self.model_fields_set:
             raise ValueError("At least one profile field must be updated.")
+        if "price_currency" in self.model_fields_set and self.price_currency is None:
+            raise ValueError("Price currency must be usd or eur.")
         return self
 
     @model_validator(mode="after")

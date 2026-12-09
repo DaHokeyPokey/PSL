@@ -3,13 +3,27 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, UniqueConstraint, func, text
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy import Enum as SqlEnum
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+
+# The currency a player's card prices show in; each uses Scryfall's own price, unconverted.
+PriceCurrency = Literal["usd", "eur"]
 
 
 class UserStatus(StrEnum):
@@ -29,6 +43,7 @@ class User(Base):
         UniqueConstraint("username", name="users_username_uq"),
         Index("users_status_idx", "status"),
         Index("users_username_lower_uq", text("lower(username)"), unique=True),
+        CheckConstraint("price_currency IN ('usd', 'eur')", name="users_price_currency_ck"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -43,6 +58,12 @@ class User(Base):
     avatar_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     # IANA zone name the user's times show in; null means the browser's own zone.
     timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    price_currency: Mapped[PriceCurrency] = mapped_column(
+        String(3),
+        nullable=False,
+        default="usd",
+        server_default="usd",
+    )
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[UserStatus] = mapped_column(
         SqlEnum(UserStatus, name="user_status", values_callable=_enum_values),

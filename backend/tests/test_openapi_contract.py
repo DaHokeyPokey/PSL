@@ -96,3 +96,19 @@ def test_export_script_runs_without_pythonpath() -> None:
     )
 
     assert result.returncode == 0, result.stderr
+
+
+def test_only_the_players_own_profile_carries_a_price_currency_and_nothing_carries_a_price() -> None:
+    schemas = app.openapi()["components"]["schemas"]
+    properties = {name: set(schema.get("properties", {})) for name, schema in schemas.items()}
+
+    carrying_currency = {name for name, names in properties.items() if "price_currency" in names}
+    carrying_a_price = {
+        name
+        for name, names in properties.items()
+        if any(prop.startswith(("price_usd", "price_eur")) for prop in names)
+    }
+
+    # #283: the owner's profile and its update only; card prices stay server-side for now.
+    assert carrying_currency == {"ProfileResponse", "ProfileUpdateRequest"}
+    assert carrying_a_price == set()
