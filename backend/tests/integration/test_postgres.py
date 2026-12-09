@@ -4127,6 +4127,11 @@ async def _seed_sandbox_week(sessionmaker: Any) -> SimpleNamespace:
     )
 
 
+async def _agree_for_now(sessionmaker: Any, match_id: UUID, now: datetime) -> None:
+    """Agrees the match for now, so a player can enter its result (#583)."""
+    await _set_agreed(sessionmaker, match_id, on=season_shared._business_today(now), at=now)
+
+
 async def _stored_match(sessionmaker: Any, match_id: UUID) -> SimpleNamespace:
     async with sessionmaker() as session:
         result = (
@@ -4177,6 +4182,7 @@ def test_sandbox_week_report_matches_a_manual_report_that_lands_after_its_read_i
 
     async def overlap() -> tuple[SimpleNamespace, Any, result_services.MatchResultScore]:
         world = await _seed_sandbox_week(sessionmaker)
+        await _agree_for_now(sessionmaker, world.match_id, world.now)
         planned = sandbox_week_results._random_score(
             world.one_id, world.two_id, random.Random(seed)
         )
@@ -6716,6 +6722,7 @@ def test_a_weekly_add_removal_changes_only_later_result_deck_snapshots_in_postgr
             )
 
         async def report(match_id: UUID) -> list[UUID]:
+            await _agree_for_now(sessionmaker, match_id, world.now)
             async with sessionmaker() as session:
                 await result_services.submit_match_result(
                     session,
@@ -7382,6 +7389,7 @@ def test_a_catch_up_season_takes_past_weekly_adds_lists_whats_missing_and_finish
 
         # One week 2 player enters a result, the other disputes it, and the commissioner
         # resolves it: silently.
+        await _agree_for_now(sessionmaker, world.match_ids[2], world.now)
         async with sessionmaker() as session:
             entered = await result_services.submit_match_result(
                 session,
@@ -7534,6 +7542,7 @@ def test_a_fully_past_catch_up_season_stays_open_until_it_is_finished_in_postgre
         assert edited.match.player_one_user_id == world.two_id
         # Players can still report a past result and save the last week's Weekly Add,
         # whose allowance comes from that result: one enters it, the other confirms it.
+        await _agree_for_now(sessionmaker, world.match_ids[2], world.now)
         async with sessionmaker() as session:
             entered = await result_services.submit_match_result(
                 session,

@@ -2372,6 +2372,8 @@ def _open_match_rows(
         player_two_participant_id=uuid.uuid4(),
         player_one_user_id=commissioner.id,
         player_two_user_id=_user(1).id,
+        # Agreed for the day the actions run, so it has started when a result is entered (#583).
+        agreed_match_date=date(2099, 9, 3),
     )
     # A playoff match is always on the bracket, and its result writes check that (#540).
     slot = (

@@ -188,6 +188,10 @@ def _world(match_count: int = 1) -> SimpleNamespace:
             player_two_participant_id=seats["bea"].id,
             player_one_user_id=ann.id,
             player_two_user_id=bea.id,
+            # Agreed for 12:00 AM New York on the first day, so a result can go in (#583). A
+            # time, not only a date: the agreed-date downgrade refuses a date without one.
+            agreed_match_date=date(2026, 6, 1),
+            agreed_match_time_at=datetime(2026, 6, 1, 4, 0, tzinfo=UTC),
         )
         for _ in range(match_count)
     ]
@@ -2393,6 +2397,9 @@ def test_correcting_a_playoff_result_keeps_the_next_matchs_undone_entry_in_postg
         player_two_participant_id=world.seats["cal"].id,
         player_one_user_id=world.ann.id,
         player_two_user_id=world.cal.id,
+        # Started before Ann enters it, like the world's matches (#583).
+        agreed_match_date=date(2026, 6, 1),
+        agreed_match_time_at=datetime(2026, 6, 1, 4, 0, tzinfo=UTC),
     )
     bracket = SeasonPlayoffBracket(
         id=uuid4(),

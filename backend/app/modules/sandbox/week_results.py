@@ -44,7 +44,7 @@ from app.modules.seasons.results import (
     confirm_match_result,
     submit_match_result,
 )
-from app.modules.seasons.shared import _lifecycle_state
+from app.modules.seasons.shared import _business_today, _lifecycle_state, agreed_match_start
 
 ONE_WEEK = timedelta(weeks=1)
 RESOLVED_STATUSES = frozenset(
@@ -124,17 +124,25 @@ async def _locked_match_state(
     *,
     season_id: uuid.UUID,
     match_id: uuid.UUID,
-) -> tuple[SeasonMatchResultStatus, tuple[SeasonResultSubmission, ...]]:
+) -> tuple[SeasonMatch | None, SeasonMatchResultStatus, tuple[SeasonResultSubmission, ...]]:
     """Re-reads the match under the row locks entering and confirming take, in their order.
 
     A manual report is then either already committed here or waits for this transaction.
     populate_existing refreshes rows this session loaded earlier, which the submission reuses.
     """
-    for statement in (
-        select(Season).where(Season.id == season_id),
-        select(SeasonMatch).where(SeasonMatch.id == match_id),
-    ):
-        await db.execute(statement.with_for_update().execution_options(populate_existing=True))
+    await db.execute(
+        select(Season)
+        .where(Season.id == season_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    match_rows = await db.execute(
+        select(SeasonMatch)
+        .where(SeasonMatch.id == match_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    match = cast(SeasonMatch | None, match_rows.scalars().first())
     rows = await db.execute(
         select(SeasonMatchResult)
         .where(SeasonMatchResult.match_id == match_id)
@@ -143,11 +151,26 @@ async def _locked_match_state(
     )
     result = cast(SeasonMatchResult | None, rows.scalars().first())
     if result is None:
-        return SeasonMatchResultStatus.PENDING, ()
+        return match, SeasonMatchResultStatus.PENDING, ()
     submissions = await _load_attempt_submissions(
         db, match_id=match_id, attempt_number=result.attempt_number
     )
-    return result.status, submissions
+    return match, result.status, submissions
+
+
+def _start_if_ahead(match: SeasonMatch | None, *, user_id: uuid.UUID, now: datetime) -> None:
+    """A result goes in only once its match starts (#583), so a match that hasn't started by the
+    sandbox's clock is agreed for that now, as the player who enters it. A match that is gone
+    is left to the result path, which refuses it."""
+    if match is None:
+        return
+    start = agreed_match_start(
+        agreed_match_date=match.agreed_match_date, agreed_match_time_at=match.agreed_match_time_at
+    )
+    if start is None or start > now:
+        match.agreed_match_time_at = now
+        match.agreed_match_date = _business_today(now)
+        match.agreed_match_time_set_by_user_id = user_id
 
 
 def _error_code(exc: ResultServiceError) -> str:
@@ -213,7 +236,8 @@ async def report_week_results(
     not necessarily one round label. Matches the bracket creates during the call wait for the
     next call. One player enters the result and the other confirms it (#498), through the
     normal result path, acting as each player, so deck snapshots are saved and playoff
-    winners advance.
+    winners advance. A result goes in only once its match starts (#583), so a match that hasn't
+    started by `now` is first agreed for `now`, by the player who enters it.
 
     Before each side, the match is re-read under the row locks the result path takes. An
     entry that is already in (a manual one, or an earlier call's) is confirmed as it stands,
@@ -272,7 +296,7 @@ async def report_week_results(
             else []
         )
         while True:
-            status, submissions = await _locked_match_state(
+            locked_match, status, submissions = await _locked_match_state(
                 db, season_id=season_id, match_id=match_id
             )
             submitted_user_ids = {submission.user_id for submission in submissions}
@@ -308,6 +332,7 @@ async def report_week_results(
                         now=now,
                     )
                 else:
+                    _start_if_ahead(locked_match, user_id=user_id, now=now)
                     await submit_match_result(
                         db,
                         season_id=season_id,
