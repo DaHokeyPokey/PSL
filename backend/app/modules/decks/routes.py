@@ -60,6 +60,8 @@ async def create_profile_deck(
             user_id=context.user.id,
             name=payload.name,
             minimum_legal_card_count=payload.minimum_legal_card_count,
+            is_collection=payload.is_collection,
+            set_ids=payload.set_ids,
             request_id=request_context.request_id,
         )
     except deck_services.ProfileDeckServiceError as exc:

@@ -472,10 +472,12 @@ function panelDeck(index: number, overrides: Partial<PanelDeck> = {}): PanelDeck
   return {
     cards: [],
     cardCount: 40,
+    collection: null,
     colorIdentity: ["R"],
     coverCardPrintingId: null,
     deckId: `deck-${index}`,
     deckSize: 40,
+    isCollection: false,
     isLoaded: false,
     keyCards: [],
     manaCurve: EMPTY_CURVE,

@@ -5,6 +5,8 @@ import { downloadExport, type ExportFormat, type ExportTarget } from "../../api/
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 
 export interface ExportDialogProps {
+  /** A Collection (#283) exports as Vault rows, so it reads like the Vault's export. */
+  asCollection?: boolean;
   /** Shown in the title: "Export <name>". */
   name: string;
   /** What the export leaves out, such as unsaved changes; empty for nothing. */
@@ -46,11 +48,11 @@ type Outcome = { kind: "done" | "error"; message: string };
 
 // The four export formats for the player's own Vault, Season Pool or deck (#274). Files come
 // from the server; a deck's site formats can also be copied as text to paste into the site.
-export function ExportDialog({ name, note = "", onClose, target }: ExportDialogProps) {
+export function ExportDialog({ asCollection = false, name, note = "", onClose, target }: ExportDialogProps) {
   const headingId = useId();
   const [isPending, setIsPending] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
-  const isDeck = target.kind === "profile-deck" || target.kind === "season-deck";
+  const isDeck = !asCollection && (target.kind === "profile-deck" || target.kind === "season-deck");
 
   async function run(choice: FormatChoice, copy: boolean) {
     setIsPending(true);

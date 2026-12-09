@@ -99,6 +99,7 @@ def test_export_season_deck_route_returns_profile_deck_summary(
             user_id=actor.id,
             name="Season Build",
             minimum_legal_card_count=season.deck_minimum_size,
+            is_collection=False,
             sort_order=0,
             created_at=datetime(2026, 6, 5, 12, 0, tzinfo=UTC),
             updated_at=datetime(2026, 6, 5, 12, 0, tzinfo=UTC),

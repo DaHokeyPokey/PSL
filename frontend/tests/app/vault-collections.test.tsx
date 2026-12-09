@@ -1,0 +1,276 @@
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+import { confirmStep, findStepDialog } from "../confirmStep";
+import {
+  BASE_SEARCH_CARDS,
+  PROFILE_VAULT_LIGHTNING_BOLT_CARD,
+  PROFILE_VAULT_SERRA_ANGEL_CARD,
+  type SearchCardFixture,
+  cardSearchResponse,
+  dragSelectedTileToTarget,
+  jsonResponse,
+  openPaneModule,
+  openSourceFromHome,
+  profileDeckEnvelope,
+  profileDeckListEnvelope,
+  profileVaultCardFixture,
+  profileVaultEnvelope,
+  renderVaultRoute,
+  requestUrl,
+  setSearchResponse,
+  verifiedUserResponse
+} from "./vault-test-support";
+
+// Collections (#283): a deck whose cards are the player's Vault cards from the sets picked when it was made.
+
+const PROFILE_VAULT_ORNITHOPTER_CARD = profileVaultCardFixture(BASE_SEARCH_CARDS[4] as SearchCardFixture);
+
+// Bolt and Ornithopter are Magic 2010 cards; Serra Angel is from Dominaria United, outside the Collection.
+const VAULT_ITEMS = [
+  { card: PROFILE_VAULT_LIGHTNING_BOLT_CARD, personalQuantity: 2, seasonFloorQuantity: 1 },
+  { card: PROFILE_VAULT_ORNITHOPTER_CARD, finish: "foil" as const, personalQuantity: 1, seasonFloorQuantity: 0 },
+  { card: PROFILE_VAULT_SERRA_ANGEL_CARD, personalQuantity: 2, seasonFloorQuantity: 0 }
+];
+
+const M10 = {
+  id: "set-m10",
+  code: "m10",
+  name: "Magic 2010",
+  released_at: null,
+  icon_svg_uri: null,
+  group_code: "m10",
+  group_name: "Magic 2010"
+};
+const PROMOS = { ...M10, id: "set-slp", code: "slp", name: "Secret Lair Promo", group_code: "slp", group_name: "Secret Lair Promo" };
+
+function collectionSummary(cardCount: number) {
+  return {
+    id: "collection-1",
+    name: "Core Set",
+    minimum_legal_card_count: null,
+    is_collection: true,
+    card_count: cardCount,
+    position: 0,
+    created_at: "2026-12-09T12:00:00Z",
+    updated_at: "2026-12-09T12:00:00Z"
+  };
+}
+
+function collectionDetail({ cardCount, owned, value }: { cardCount: number; owned: number; value: string }) {
+  return {
+    deck: {
+      ...collectionSummary(cardCount),
+      has_ownership_warnings: false,
+      groups: [],
+      collection: {
+        sets: [
+          { set: M10, owned_printing_count: owned, card_count: 249 },
+          // Scryfall has no card count for this set.
+          { set: PROMOS, owned_printing_count: 0, card_count: null }
+        ],
+        price_currency: "usd",
+        value,
+        unpriced_card_count: 1,
+        // 10:00 PM on Dec 7 in New York.
+        prices_synced_at: "2026-12-08T03:00:00Z"
+      }
+    }
+  };
+}
+
+// The Collection is listed from the start, or only once the test creates it.
+function collectionFetch({ exists = true }: { exists?: boolean } = {}) {
+  let vaultItems = VAULT_ITEMS;
+  let isListed = exists;
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input);
+    const method = init?.method ?? "GET";
+    const boltRemoved = vaultItems.length < VAULT_ITEMS.length;
+    if (url.pathname.endsWith("/profile/me/vault") && method === "PUT") {
+      vaultItems = VAULT_ITEMS.filter((item) => item.card !== PROFILE_VAULT_LIGHTNING_BOLT_CARD);
+      return jsonResponse(profileVaultEnvelope({ items: vaultItems, version: "vault-v2" }));
+    }
+    if (url.pathname.endsWith("/profile/me/vault")) {
+      return jsonResponse(profileVaultEnvelope({ items: vaultItems }));
+    }
+    if (url.pathname.endsWith("/profile/me/decks") && method === "POST") {
+      isListed = true;
+      return jsonResponse({ deck: collectionSummary(4) }, { status: 201 });
+    }
+    if (url.pathname.endsWith("/profile/me/decks")) {
+      return jsonResponse(
+        profileDeckListEnvelope([
+          ...(isListed ? [collectionSummary(boltRemoved ? 1 : 4)] : []),
+          (profileDeckEnvelope({ deckId: "deck-1", name: "Burn", position: 1 }) as { deck: unknown }).deck
+        ])
+      );
+    }
+    if (url.pathname.endsWith("/profile/me/decks/collection-1")) {
+      return jsonResponse(
+        boltRemoved
+          ? collectionDetail({ cardCount: 1, owned: 1, value: "1.25" })
+          : collectionDetail({ cardCount: 4, owned: 2, value: "7.25" })
+      );
+    }
+    if (url.pathname.endsWith("/cards/sets/search")) {
+      return setSearchResponse(url);
+    }
+    if (url.pathname.endsWith("/cards/search")) {
+      return cardSearchResponse(url);
+    }
+    return verifiedUserResponse();
+  });
+}
+
+async function openCollection(user: ReturnType<typeof userEvent.setup>) {
+  await openPaneModule(user, "right", "Decks");
+  const library = await screen.findByRole("region", { name: "Decks" });
+  await user.click(await within(library).findByRole("button", { name: /^Core Set.*cards/ }));
+  const panel = screen.getByRole("region", { name: "Core Set" });
+  await within(panel).findByText("Magic 2010: 2 out of 249");
+  return panel;
+}
+
+describe("Collections (#283)", () => {
+  it("creates a Collection from the sets picked, and Save waits for a set", async () => {
+    const fetchMock = collectionFetch({ exists: false });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await openPaneModule(user, "right", "Decks");
+
+    await user.click(await screen.findByRole("button", { name: "Create deck" }));
+    await user.type(screen.getByLabelText("Deck name"), "Core Set");
+    expect(screen.queryByRole("group", { name: "Collection sets" })).toBeNull();
+    await user.selectOptions(screen.getByLabelText("Deck size"), "Collection");
+    const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+
+    // The Vault Set filter's list and search: a set and a set inside a group.
+    const picker = screen.getByRole("group", { name: "Collection sets" });
+    await user.type(within(picker).getByRole("searchbox", { name: "Search Collection sets" }), "magic");
+    expect(within(picker).queryByRole("checkbox", { name: "Dominaria United (DMU)" })).toBeNull();
+    await user.click(within(picker).getByRole("checkbox", { name: "Magic 2010 (M10)" }));
+    expect(save.disabled).toBe(false);
+    await user.click(within(picker).getByRole("checkbox", { name: "Magic 2010 (M10)" }));
+    expect(save.disabled).toBe(true);
+    await user.click(within(picker).getByRole("checkbox", { name: "Magic 2010 (M10)" }));
+    await user.clear(within(picker).getByRole("searchbox", { name: "Search Collection sets" }));
+    await user.click(within(picker).getByRole("button", { name: "Expand Edge of Eternities sets" }));
+    await user.click(within(picker).getByRole("checkbox", { name: "Edge of Eternities: Stellar Sights (EOS)" }));
+    expect(within(picker).getByText("2 sets picked")).toBeTruthy();
+
+    await user.click(save);
+    expect(within(await findStepDialog("Create deck")).getByText("Create Collection Core Set?")).toBeTruthy();
+    await confirmStep(user, "Create deck");
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/profile/me/decks",
+        expect.objectContaining({
+          body: JSON.stringify({ is_collection: true, name: "Core Set", set_ids: ["set-m10", "set-eos"] }),
+          method: "POST"
+        })
+      );
+    });
+    // The new Collection opens with its Vault cards and sets.
+    const panel = screen.getByRole("region", { name: "Core Set" });
+    expect(await within(panel).findByText("Magic 2010: 2 out of 249")).toBeTruthy();
+    expect(within(panel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+  });
+
+  it("shows its sets' Vault cards, X out of Y per set and the value, and offers no way to edit them", async () => {
+    globalThis.fetch = collectionFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await openPaneModule(user, "right", "Decks");
+    const library = await screen.findByRole("region", { name: "Decks" });
+
+    // N cards, with no size target; no cover to choose.
+    const tile = await within(library).findByRole("button", { name: /^Core Set.*cards/ });
+    expect(tile.querySelector(".psl-deck-box-card-count")?.textContent).toBe("4 cards");
+    expect(within(library).queryByRole("button", { name: "Change cover of Core Set" })).toBeNull();
+    expect(within(library).getByRole("button", { name: "Change cover of Burn" })).toBeTruthy();
+    await user.click(within(within(library).getByRole("group", { name: "Deck library view" })).getByRole("button", { name: "Table view" }));
+    const row = within(library).getByRole("button", { name: "Open Core Set" }).closest("tr") as HTMLTableRowElement;
+    const cells = within(row).getAllByRole("cell");
+    expect([cells[4]?.textContent, cells[5]?.textContent]).toEqual(["4", "Collection"]);
+    await user.click(within(within(library).getByRole("group", { name: "Deck library view" })).getByRole("button", { name: "Grid view" }));
+
+    const panel = await openCollection(user);
+    expect(within(panel).getByText("Secret Lair Promo: 0 cards")).toBeTruthy();
+    expect(within(panel).getByText("Value: $7.25")).toBeTruthy();
+    expect(within(panel).getByText("1 card has no price")).toBeTruthy();
+    expect(within(panel).getByText("Prices from Scryfall as of the last card sync, Dec 7, 2026, 10:00 PM EST.")).toBeTruthy();
+    expect(within(panel).queryByText("Deck composition")).toBeNull();
+    expect(within(panel).getByRole("list", { name: "Deck status" }).textContent).toBe("4 cards");
+    for (const name of ["Save Deck", "Discard Deck", "Change cover"]) {
+      expect(within(panel).queryByRole("button", { name })).toBeNull();
+    }
+    expect(within(panel).getByRole("button", { name: "Export" })).toBeTruthy();
+
+    // Every Vault card from its sets, personal and season-held copies; none from other sets.
+    const bolt = within(panel).getByRole("article", { name: "Lightning Bolt" });
+    expect(within(bolt).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("x3");
+    const ornithopter = within(panel).getByRole("article", { name: "Ornithopter" });
+    expect(within(ornithopter).getByText("Foil")).toBeTruthy();
+    expect(within(panel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
+    // The card list keeps its search.
+    await user.type(within(panel).getByRole("searchbox", { name: "Deck search" }), "Ornithopter");
+    await waitFor(() => expect(within(panel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull());
+    await user.clear(within(panel).getByRole("searchbox", { name: "Deck search" }));
+
+    // No selecting, removing or dragging its cards.
+    await user.hover(within(panel).getByRole("article", { name: "Lightning Bolt" }));
+    expect(within(panel).queryByRole("checkbox", { name: "Select Lightning Bolt" })).toBeNull();
+    expect(within(panel).queryByRole("button", { name: "Delete Lightning Bolt" })).toBeNull();
+    await user.click(within(panel).getByRole("button", { name: "List view" }));
+    const list = within(panel).getByRole("region", { name: "Deck list" });
+    expect(within(list).getByText("Lightning Bolt")).toBeTruthy();
+    expect(within(list).queryByRole("checkbox")).toBeNull();
+    expect(within(list).queryByRole("button", { name: /^Delete / })).toBeNull();
+
+    // A Vault card dropped on it adds nothing and stays in the Vault.
+    const vaultPanel = await openSourceFromHome(user, "Vault", "left");
+    const serra = await within(vaultPanel).findByRole("article", { name: "Serra Angel" });
+    await user.click(within(serra).getByRole("checkbox", { name: "Select Serra Angel" }));
+    dragSelectedTileToTarget(serra, panel);
+    expect(
+      await within(panel).findByText("Core Set is a Collection: its cards come from your Vault, so add them there.")
+    ).toBeTruthy();
+    expect(within(panel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(vaultPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
+  }, 20000);
+
+  it("follows a saved Vault change at once, and not an unsaved one", async () => {
+    const fetchMock = collectionFetch();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const panel = await openCollection(user);
+    const vaultPanel = await openSourceFromHome(user, "Vault", "left");
+
+    const vaultBolt = await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" });
+    await user.click(within(vaultBolt).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await user.hover(within(vaultPanel).getByRole("article", { name: "Lightning Bolt" }));
+    fireEvent.click(within(vaultPanel).getByRole("button", { name: "Delete Lightning Bolt" }));
+    await confirmStep(user, "Delete card");
+    // Unsaved: the Collection still shows the saved Vault.
+    expect(within(panel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Save Vault" }));
+    await confirmStep(user, "Save Vault");
+
+    expect(await within(panel).findByText("Magic 2010: 1 out of 249")).toBeTruthy();
+    expect(within(panel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
+    expect(within(panel).getByRole("article", { name: "Ornithopter" })).toBeTruthy();
+    expect(within(panel).getByText("Value: $1.25")).toBeTruthy();
+    expect(within(panel).getByRole("list", { name: "Deck status" }).textContent).toBe("1 card");
+  }, 20000);
+});

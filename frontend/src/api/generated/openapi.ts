@@ -635,7 +635,7 @@ export interface paths {
         };
         /**
          * Download Profile Deck
-         * @description One of the caller's own profile decks as a file.
+         * @description One of the caller's own profile decks as a file; a Collection as its Vault rows (#283).
          */
         get: operations["download_profile_deck_api_v1_profile_me_decks__deck_id__download_get"];
         put?: never;
@@ -2635,6 +2635,14 @@ export interface components {
             /** Released At */
             released_at: string | null;
         };
+        /** CollectionSetResponse */
+        CollectionSetResponse: {
+            /** Card Count */
+            card_count: number | null;
+            /** Owned Printing Count */
+            owned_printing_count: number;
+            set: components["schemas"]["CardSetSummary"];
+        };
         /** CommissionerDashboardMemberResponse */
         CommissionerDashboardMemberResponse: {
             /** Match Record */
@@ -2680,12 +2688,23 @@ export interface components {
             /** Week Number */
             week_number: number;
         };
-        /** CreateProfileDeckRequest */
+        /**
+         * CreateProfileDeckRequest
+         * @description A deck with a size, or a Collection (#283) with its sets and no size; the service checks
+         *     which fields each needs.
+         */
         CreateProfileDeckRequest: {
+            /**
+             * Is Collection
+             * @default false
+             */
+            is_collection: boolean;
             /** Minimum Legal Card Count */
-            minimum_legal_card_count: number;
+            minimum_legal_card_count?: number | null;
             /** Name */
             name: string;
+            /** Set Ids */
+            set_ids?: string[];
         };
         /** CreateSeasonDeckRequest */
         CreateSeasonDeckRequest: {
@@ -2782,6 +2801,8 @@ export interface components {
         /**
          * ImportDeckCommitRequest
          * @description A new Profile Deck's name and minimum size, as for any new deck, and its rows.
+         *
+         *     Never a Collection (#283): those are made from the Vault, so the size stays required.
          */
         ImportDeckCommitRequest: {
             /** Minimum Legal Card Count */
@@ -3351,6 +3372,25 @@ export interface components {
             /** Decks */
             decks: components["schemas"]["DeckCardUsageResponse"][];
         };
+        /**
+         * ProfileDeckCollectionResponse
+         * @description A Collection's sets and value, read from the owner's Vault (#283, D-170).
+         */
+        ProfileDeckCollectionResponse: {
+            /**
+             * Price Currency
+             * @enum {string}
+             */
+            price_currency: "usd" | "eur";
+            /** Prices Synced At */
+            prices_synced_at: string | null;
+            /** Sets */
+            sets: components["schemas"]["CollectionSetResponse"][];
+            /** Unpriced Card Count */
+            unpriced_card_count: number;
+            /** Value */
+            value: string;
+        };
         /** ProfileDeckDetailEnvelope */
         ProfileDeckDetailEnvelope: {
             deck: components["schemas"]["ProfileDeckDetailResponse"];
@@ -3359,6 +3399,7 @@ export interface components {
         ProfileDeckDetailResponse: {
             /** Card Count */
             card_count: number;
+            collection?: components["schemas"]["ProfileDeckCollectionResponse"] | null;
             /** Color Identity */
             color_identity?: string[];
             /** Cover Card Printing Id */
@@ -3377,12 +3418,14 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Is Collection */
+            is_collection: boolean;
             /** Key Cards */
             key_cards: components["schemas"]["ProfileDeckCardSummaryResponse"][];
             /** Mana Curve */
             mana_curve: number[];
             /** Minimum Legal Card Count */
-            minimum_legal_card_count: number;
+            minimum_legal_card_count: number | null;
             /** Name */
             name: string;
             /** Position */
@@ -3421,12 +3464,14 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Is Collection */
+            is_collection: boolean;
             /** Key Cards */
             key_cards: components["schemas"]["ProfileDeckCardSummaryResponse"][];
             /** Mana Curve */
             mana_curve: number[];
             /** Minimum Legal Card Count */
-            minimum_legal_card_count: number;
+            minimum_legal_card_count: number | null;
             /** Name */
             name: string;
             /** Position */

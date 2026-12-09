@@ -77,6 +77,15 @@ describe("Export dialog (#274)", () => {
     expect(within(vaultDialog).queryByRole("button", { name: /^Copy / })).toBeNull();
   });
 
+  it("exports a Collection like the Vault: collection files and no deck list to copy (#283)", () => {
+    render(<ExportDialog asCollection name="Core Set" onClose={vi.fn()} target={DECK} />);
+
+    const dialog = screen.getByRole("dialog", { name: "Export Core Set" });
+    expect(within(dialog).getAllByRole("button", { name: /^Download / })).toHaveLength(4);
+    expect(within(dialog).queryByRole("button", { name: /^Copy / })).toBeNull();
+    expect(within(dialog).getByText("A collection file for Moxfield's import.")).toBeTruthy();
+  });
+
   it.each([
     ["this runtime's Blob", (response: Response) => response],
     ["Node's Blob", (response: Response) => withNodeBlob(response, "workbook")]

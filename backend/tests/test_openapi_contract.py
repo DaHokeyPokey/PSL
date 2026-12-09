@@ -109,6 +109,11 @@ def test_only_the_players_own_profile_carries_a_price_currency_and_nothing_carri
         if any(prop.startswith(("price_usd", "price_eur")) for prop in names)
     }
 
-    # #283: the owner's profile and its update only; card prices stay server-side for now.
-    assert carrying_currency == {"ProfileResponse", "ProfileUpdateRequest"}
+    # #283: the owner's profile and its update, and the owner's Collection detail with its total
+    # value in that currency (D-170); card prices themselves stay server-side.
+    assert carrying_currency == {
+        "ProfileDeckCollectionResponse",
+        "ProfileResponse",
+        "ProfileUpdateRequest",
+    }
     assert carrying_a_price == set()

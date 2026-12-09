@@ -197,7 +197,7 @@ Current SQLAlchemy model groups include:
 - Auth/RBAC/session/rate limiting: `User`, `Role`, `ModulePermission`, `RolePermission`, `UserRole`, `UserSession`, `AccountActionToken`, `AuthRateLimitCounter`
 - Scryfall/card data: `ScryfallSet`, `CardPrinting`, `ScryfallSyncRun`
 - Profile/title data: `Title`, `UserTitle`
-- Profile decks: `ProfileDeck`, `ProfileDeckCard`
+- Profile decks: `ProfileDeck`, `ProfileDeckCard`, `ProfileDeckCollectionSet`
 - Season decks: `SeasonDeck`, `SeasonDeckCard`
 - Profile vault: `ProfileVaultEntry`
 - Season card pools: `SeasonCardPoolEntry`
@@ -295,7 +295,7 @@ Migration `20261208_0044` stores Scryfall's card prices and each player's price 
 - `card_printings` gets six nullable `Numeric(10, 2)` columns: `price_usd`, `price_usd_foil`, `price_usd_etched`, `price_eur`, `price_eur_foil` and `price_eur_etched`. The card sync fills them from each card's Scryfall `prices` (`usd`, `usd_foil`, `usd_etched`, `eur`, `eur_foil`, `eur_etched`) and overwrites them on every sync, so a price is only as fresh as the last sync. Null means Scryfall has no price for that finish and currency. A price the sync can't read (not a number, negative, or 100,000,000 or more) is stored as null and doesn't fail the card. Each currency is Scryfall's own price; nothing is converted.
 - `users` gets `price_currency` (`String(3)`, not null, server default `usd`), limited to `usd` or `eur` by the check `users_price_currency_ck`. Every existing and new account starts at `usd`. `PATCH /profile/me` accepts `price_currency` as `usd` or `eur` and refuses anything else with the standard `422 validation_error`; a change is audited in `user.profile_update`. Only the player's own `/profile/me` response carries it.
 
-No API response carries a card price yet.
+No API response carries a card price itself; from migration 0046, a Collection's detail carries its total value.
 
 In each environment:
 
@@ -321,6 +321,23 @@ Before any change, the upgrade refuses and changes nothing while any player's st
 The downgrade loses no finish (D-146). Like any downgrade it needs a verified backup and explicit operator approval ([Migration failure recovery](#migration-failure-recovery)). It locks `profile_vault_entries` until it commits. While every row is `nonfoil`, each printing has one row, so it restores the key per printing and drops the column. Once any row is foil or etched (so a printing may have two finish rows), it refuses and changes nothing; restore a database backup taken before `20261208_0045` instead.
 
 Rolling back only the image is not safe after `20261208_0045`: an older image reads one Vault row per printing, so with a printing in two finishes it counts and syncs only one of them. Roll the image back only to a version that contains #577, or restore a database backup taken before `20261208_0045`. Until the upgrade runs, the new image on the old schema fails wherever it reads or writes the Vault, because it expects `finish`; run the upgrade right after the image update.
+
+### Migration 0046 Collections
+
+Migration `20261209_0046` adds Collections (#283, D-168): a profile deck whose cards are the owner's Vault cards from the sets picked when it was made. It changes no existing row and has no backfill.
+
+- `profile_decks` gets `is_collection` (boolean, not null, server default false), so every existing deck stays a deck. `minimum_legal_card_count` turns nullable, and the check `profile_decks_minimum_legal_card_count_ck` now reads: a Collection has no size, and a deck has a size above 0.
+- `profile_deck_collection_sets` links a Collection to its sets: `profile_deck_id` (foreign key to `profile_decks`, deleted with the deck) and `set_id` (foreign key to `scryfall_sets`), with both as the primary key. A Collection's sets are fixed when it is made; a copy keeps them.
+- A Collection stores no `profile_deck_cards` rows. Every read works out its cards, its `N cards` (every Vault copy in its sets, personal and season-held, every finish), each set's `X out of Y` (different printings owned, out of the set's Scryfall `card_count`) and its value from the owner's Vault, so a Vault change shows at once. The value adds each copy's Scryfall price for its finish in the player's `price_currency`, with no conversion; copies with no price are counted, not valued. Saving cards to a Collection and choosing its cover are refused.
+
+In each environment:
+
+1. Run `alembic upgrade head`.
+2. In the Vault, create a deck, pick **Collection** as its size, pick a set you own cards from, and save. Check that the Collection shows those cards, each set's `X out of Y`, and the value; then remove a card from the Vault and check that the Collection follows.
+
+The downgrade deletes no Collection (D-146). Like any downgrade it needs a verified backup and explicit operator approval ([Migration failure recovery](#migration-failure-recovery)). It locks `profile_decks` until it commits. While no Collection exists, it drops the links table and `is_collection`, restores the old check, and makes `minimum_legal_card_count` not null again. Once any Collection exists, it refuses and changes nothing; restore a database backup taken before `20261209_0046` instead.
+
+Rolling back only the image is not safe once any Collection exists: an older image reads a Collection's null size as an error when it lists the player's decks, and treats the Collection as an empty deck it can save cards to. Roll the image back only to a version that contains #283, or restore a database backup taken before `20261209_0046`. Until the upgrade runs, the new image on the old schema fails wherever it reads profile decks, because it expects `is_collection`; run the upgrade right after the image update.
 
 ### Distributed Scryfall sync lock
 

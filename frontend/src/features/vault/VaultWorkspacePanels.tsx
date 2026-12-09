@@ -21,6 +21,7 @@ import type {
 import { ToastNotification } from "../../components/ToastNotification";
 import { ActiveDeckHeader, type DeckNameDraft } from "./ActiveDeckHeader";
 import { ActiveDeckList } from "./ActiveDeckList";
+import { CollectionSetsPanel } from "./CollectionSetsPanel";
 import { DeckAnalyticsPanel } from "./DeckAnalyticsPanel";
 import { DeckMatchesPanel } from "./DeckMatchesPanel";
 import { DeckLibraryPanel } from "./DeckLibraryPanel";
@@ -755,6 +756,8 @@ function renderPaneHome(pane: VaultPane): ReactNode {
   function renderDeckModule(pane: VaultPane): ReactNode {
     const paneHomeLabel = vaultPaneHomeLabel(pane);
     const stackSelectionId = (stack: DeckCardStack) => deckCardSelectionKey(activeDeckIdOrFallback, stack.stackKey);
+    // A Collection's cards are its sets' saved Vault cards (#283): shown, filtered and exported, never edited here.
+    const isCollection = activeDeck?.isCollection ?? false;
 
     if (deckPaneView === "home") {
       return (
@@ -805,7 +808,8 @@ function renderPaneHome(pane: VaultPane): ReactNode {
     return (
       <section
         aria-label={activeDeck?.name ?? "Deck"}
-        className={["psl-vault-module-panel", deckDropTargetClassName(activeDeckIdOrFallback)]
+        // A Collection takes no dropped cards; a drop on it is refused with a message (addCardsToDeck).
+        className={["psl-vault-module-panel", isCollection ? null : deckDropTargetClassName(activeDeckIdOrFallback)]
           .filter(Boolean)
           .join(" ")}
         id="deck-builder-panel"
@@ -984,7 +988,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
         </div>
 
         <div
-          className={`psl-deck-builder-surface ${deckDropTargetClassName(activeDeckIdOrFallback)}`.trim()}
+          className={`psl-deck-builder-surface ${isCollection ? "" : deckDropTargetClassName(activeDeckIdOrFallback)}`.trim()}
         >
           <VaultCardResultSurface
             beforeContent={
@@ -1011,7 +1015,11 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                   </div>
                 ) : null}
                 {/* The whole draft, not the filtered page the cards below show. */}
-                <DeckAnalyticsPanel stacks={activeDeckStacks} />
+                {activeDeck?.collection ? (
+                  <CollectionSetsPanel collection={activeDeck.collection} />
+                ) : isCollection ? null : (
+                  <DeckAnalyticsPanel stacks={activeDeckStacks} />
+                )}
                 {/* matches stays null until the detail loads, so a failed load never reads as unplayed. */}
                 {isSeasonWorkspace && seasonId && activeDeck?.matches && !isLoadingActiveDeck ? (
                   <DeckMatchesPanel
@@ -1032,7 +1040,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                 </div>
               ) : (
                 <div className="psl-vault-empty-state psl-deck-empty-state">
-                  Empty deck
+                  {isCollection ? "No Vault cards from these sets" : "Empty deck"}
                 </div>
               )
             }
@@ -1047,6 +1055,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
               deckCardView === "list"
                 ? (stacks) => (
                     <ActiveDeckList
+                      readOnly={isCollection}
                       isSelected={(stack) => deckSelectedCardIds.includes(stackSelectionId(stack))}
                       onDelete={(stack) =>
                         deleteDeckCardStack(activeDeckIdOrFallback, stack.stackKey, stackSelectionId(stack))
@@ -1065,6 +1074,20 @@ function renderPaneHome(pane: VaultPane): ReactNode {
             }
             renderItem={(deckCardStack: DeckCardStack) => {
               const selectionId = stackSelectionId(deckCardStack);
+              if (isCollection) {
+                const { card } = deckCardStack;
+                return (
+                  <VaultSearchCardTile
+                    card={card}
+                    finishLabel={"finish" in card ? formatDisplayLabel(String(card.finish)) : undefined}
+                    isSelected={false}
+                    key={`${activeDeckIdOrFallback}-${deckCardStack.stackKey}`}
+                    onSelect={inspectCard}
+                    selectionMode={false}
+                    stackCount={deckCardStack.quantity}
+                  />
+                );
+              }
               return (
                 <VaultSearchCardTile
                   card={deckCardStack.card}

@@ -13,8 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.modules.cards.schemas import CardSetSummary
 from app.modules.cards.services import CardSearchResult
 from app.modules.decks.profile_decks import ProfileDeckImportItem
-from app.modules.decks.schemas import CreateProfileDeckRequest
 from app.modules.imports.domain import ImportDestination, ParseResult, RowIssue, SourceSection
+from app.modules.imports.limits import MAX_DECK_CARDS
 from app.modules.imports.resolution import RowResolution
 from app.modules.imports.xlsx_parser import SheetChoice
 from app.modules.vault.profile_vault import ProfileVaultImportItem
@@ -104,9 +104,14 @@ class ImportDeckCommitRow(BaseModel):
         )
 
 
-class ImportDeckCommitRequest(CreateProfileDeckRequest):
-    """A new Profile Deck's name and minimum size, as for any new deck, and its rows."""
+class ImportDeckCommitRequest(BaseModel):
+    """A new Profile Deck's name and minimum size, as for any new deck, and its rows.
 
+    Never a Collection (#283): those are made from the Vault, so the size stays required.
+    """
+
+    name: str = Field(min_length=1, max_length=120)
+    minimum_legal_card_count: int = Field(ge=1, le=MAX_DECK_CARDS)
     rows: list[ImportDeckCommitRow]
 
 

@@ -311,17 +311,20 @@ export function DeckLibraryPanel({
                   <Pencil aria-hidden="true" size={14} />
                   <span>Rename</span>
                 </button>
-                <button
-                  aria-label={`Change cover of ${deck.name}`}
-                  className="button psl-vault-toolbar-button psl-deck-home-action-button"
-                  onClick={() => {
-                    openDeckCoverDialog(deck);
-                  }}
-                  type="button"
-                >
-                  <ImageIcon aria-hidden="true" size={14} />
-                  <span>Cover</span>
-                </button>
+                {/* A Collection keeps the default cover (#283). */}
+                {deck.isCollection ? null : (
+                  <button
+                    aria-label={`Change cover of ${deck.name}`}
+                    className="button psl-vault-toolbar-button psl-deck-home-action-button"
+                    onClick={() => {
+                      openDeckCoverDialog(deck);
+                    }}
+                    type="button"
+                  >
+                    <ImageIcon aria-hidden="true" size={14} />
+                    <span>Cover</span>
+                  </button>
+                )}
                 <button
                   aria-label={`Copy ${deck.name}`}
                   className="button psl-vault-toolbar-button psl-deck-home-action-button"

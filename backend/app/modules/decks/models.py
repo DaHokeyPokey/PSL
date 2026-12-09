@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -14,7 +15,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy.sql import func
+from sqlalchemy.sql import expression, func
 
 from app.db.base import Base
 
@@ -23,8 +24,12 @@ class ProfileDeck(Base):
     __tablename__ = "profile_decks"
     __table_args__ = (
         UniqueConstraint("user_id", "name", name="profile_decks_user_name_uq"),
+        # A deck has a size target; a Collection (#283) has none. IS NOT NULL, because a check
+        # whose answer is NULL passes.
         CheckConstraint(
-            "minimum_legal_card_count > 0",
+            "(is_collection AND minimum_legal_card_count IS NULL) "
+            "OR (NOT is_collection AND minimum_legal_card_count IS NOT NULL "
+            "AND minimum_legal_card_count > 0)",
             name="profile_decks_minimum_legal_card_count_ck",
         ),
         CheckConstraint("sort_order >= 0", name="profile_decks_sort_order_ck"),
@@ -39,7 +44,11 @@ class ProfileDeck(Base):
         nullable=False,
     )
     name: Mapped[str] = mapped_column(String(120), nullable=False)
-    minimum_legal_card_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    minimum_legal_card_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # A Collection (#283): its cards are the owner's Vault cards from its sets, read on every read.
+    is_collection: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=expression.false()
+    )
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     # The cover a player chose from the deck's cards (#467); null shows the default cover.
     cover_card_printing_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -57,6 +66,23 @@ class ProfileDeck(Base):
         nullable=False,
         server_default=func.now(),
         onupdate=func.now(),
+    )
+
+
+class ProfileDeckCollectionSet(Base):
+    """A set a Collection (#283) holds the owner's Vault cards from; fixed at creation."""
+
+    __tablename__ = "profile_deck_collection_sets"
+
+    profile_deck_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("profile_decks.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    set_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("scryfall_sets.id"),
+        primary_key=True,
     )
 
 
@@ -152,4 +178,10 @@ class SeasonDeckCard(Base):
     )
 
 
-__all__ = ["ProfileDeck", "ProfileDeckCard", "SeasonDeck", "SeasonDeckCard"]
+__all__ = [
+    "ProfileDeck",
+    "ProfileDeckCard",
+    "ProfileDeckCollectionSet",
+    "SeasonDeck",
+    "SeasonDeckCard",
+]

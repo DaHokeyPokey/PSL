@@ -1608,6 +1608,7 @@ async def export_season_deck_to_profile(
             user_id=actor_user_id,
             name=export_name,
             minimum_legal_card_count=season.deck_minimum_size,
+            is_collection=False,
             sort_order=max((deck.sort_order for deck in existing_profile_decks), default=-1) + 1,
             cover_card_printing_id=_kept_cover(source.cover_card_printing_id, source_rows),
             created_at=timestamp,

@@ -30,6 +30,7 @@ import {
 import { ApiClientError } from "../../api/client";
 import {
   type DeckCardSummary,
+  type ProfileDeckCollection,
   type ProfileDeckDetail,
   type ProfileDeckSummary,
   type SeasonDeckDetail,
@@ -165,7 +166,8 @@ export function VaultSearchCardTile({
   onIncreaseQuantity?: () => void;
   onMouseDown?: (event: MouseEvent<HTMLElement>) => void;
   onMouseUp?: () => void;
-  onSelectionChange: (isSelected: boolean) => void;
+  // Left out where cards can't be selected, such as a Collection's (#283): the tile then has no checkbox.
+  onSelectionChange?: (isSelected: boolean) => void;
   onSelect: (card: VaultCardSummary) => void;
   selectedQuantity?: number;
   selectionMode: boolean;
@@ -214,16 +216,18 @@ export function VaultSearchCardTile({
       onMouseUp={onMouseUp}
     >
       <div className="psl-vault-search-card-frame">
-        <label className="psl-vault-card-selection-hotspot">
-          <input
-            aria-label={`Select ${card.name}`}
-            checked={isSelected}
-            className="psl-vault-card-select-checkbox"
-            disabled={isUnowned}
-            onChange={(event) => onSelectionChange(event.currentTarget.checked)}
-            type="checkbox"
-          />
-        </label>
+        {onSelectionChange ? (
+          <label className="psl-vault-card-selection-hotspot">
+            <input
+              aria-label={`Select ${card.name}`}
+              checked={isSelected}
+              className="psl-vault-card-select-checkbox"
+              disabled={isUnowned}
+              onChange={(event) => onSelectionChange(event.currentTarget.checked)}
+              type="checkbox"
+            />
+          </label>
+        ) : null}
         <button
           aria-label={imageButtonLabel}
           className="psl-vault-search-card-button"
@@ -1627,6 +1631,25 @@ export function deckCardStackFromGroup(group: {
   };
 }
 
+// A Collection's cards (#283): each saved Vault row from its sets, with every copy, personal and season-held.
+export function collectionCardStacks(
+  savedOwnedCards: readonly OwnedVaultCard[],
+  collection: ProfileDeckCollection
+): DeckCardStack[] {
+  const setCodes = new Set(collection.sets.map(({ set }) => set.code.toUpperCase()));
+  return savedOwnedCards
+    .filter((ownedCard) => ownedCard.quantity > 0 && setCodes.has(ownedCard.setCode.toUpperCase()))
+    .map((ownedCard) => ({
+      card: ownedCard,
+      excessQuantity: 0,
+      hasCopyLimitWarning: false,
+      hasOwnershipWarning: false,
+      quantity: ownedCard.quantity,
+      stackKey: ownedCard.ownershipId,
+      uncoveredQuantity: 0
+    }));
+}
+
 export function orderDeckCardStacks(deckCardStacks: DeckCardStack[], order: VaultCardOrder): DeckCardStack[] {
   return [...deckCardStacks].sort((firstDeckCardStack, secondDeckCardStack) =>
     compareVaultCards(firstDeckCardStack.card, secondDeckCardStack.card, order)
@@ -1638,6 +1661,10 @@ export function deckCardTotal(deckCards: DeckCard[]): number {
 }
 
 export function vaultDeckTotalCardCount(deck: VaultDeck): number {
+  // A Collection's count comes from the server, which works it out from the Vault (#283).
+  if (deck.isCollection) {
+    return deck.cardCount;
+  }
   if (deck.isLoaded) {
     return deckCardTotal(deck.cards);
   }
@@ -1647,6 +1674,11 @@ export function vaultDeckTotalCardCount(deck: VaultDeck): number {
 
 export function totalCardCountLabel(totalCardCount: number): string {
   return `${totalCardCount} total card${totalCardCount === 1 ? "" : "s"}`;
+}
+
+// A Collection's count, with no size target (#283): "1 card", "4 cards".
+export function deckCardCountLabel(cardCount: number): string {
+  return `${cardCount} card${cardCount === 1 ? "" : "s"}`;
 }
 
 export function deckCardSummaryFromVaultCard(card: VaultCardSummary): DeckCardSummary {
@@ -1739,7 +1771,9 @@ export function mergeProfileDeckSummaries(currentDecks: VaultDeck[], summaries: 
       ...profileVaultDeckFromSummary(summary),
       cards: existingDeck ? cloneDeckCards(existingDeck.cards) : [],
       savedCards: existingDeck ? cloneDeckCards(existingDeck.savedCards) : [],
-      isLoaded: existingDeck?.isLoaded ?? false
+      isLoaded: existingDeck?.isLoaded ?? false,
+      // Summaries carry no sets; keep the ones a loaded Collection detail brought (#283).
+      collection: existingDeck?.collection ?? null
     };
   });
   const mergedDeckIds = new Set(mergedDecks.map((deck) => deck.deckId));
@@ -1766,10 +1800,12 @@ export function profileVaultDeckFromSummary(summary: ProfileDeckSummary): VaultD
   return {
     cards: [],
     cardCount: summary.cardCount,
+    collection: null,
     colorIdentity: summary.colorIdentity,
     coverCardPrintingId: summary.coverCardPrintingId,
     deckId: summary.id,
     deckSize: summary.minimumLegalCardCount,
+    isCollection: summary.isCollection,
     isLoaded: false,
     keyCards: summary.keyCards,
     manaCurve: summary.manaCurve,
@@ -1790,9 +1826,11 @@ export function profileVaultDeckFromDetail(currentDeck: VaultDeck, detail: Profi
     ...currentDeck,
     cards: cloneDeckCards(cards),
     cardCount: detail.cardCount,
+    collection: detail.collection,
     colorIdentity: detail.colorIdentity,
     coverCardPrintingId: detail.coverCardPrintingId,
     deckSize: detail.minimumLegalCardCount,
+    isCollection: detail.isCollection,
     isLoaded: true,
     keyCards: detail.keyCards,
     manaCurve: detail.manaCurve,
@@ -1807,10 +1845,12 @@ export function seasonVaultDeckFromSummary(summary: SeasonDeckSummary): VaultDec
   return {
     cards: [],
     cardCount: summary.cardCount,
+    collection: null,
     colorIdentity: summary.colorIdentity,
     coverCardPrintingId: summary.coverCardPrintingId,
     deckId: summary.id,
     deckSize: summary.minimumLegalCardCount,
+    isCollection: false,
     isLoaded: false,
     keyCards: summary.keyCards,
     manaCurve: summary.manaCurve,

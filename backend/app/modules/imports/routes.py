@@ -506,19 +506,27 @@ async def download_profile_deck(
     context: AuthenticatedSessionContext = Depends(require_permission("profile_decks.read")),
     db: AsyncSession = Depends(get_db_session),
 ) -> Response:
-    """One of the caller's own profile decks as a file."""
+    """One of the caller's own profile decks as a file; a Collection as its Vault rows (#283)."""
     try:
         result = await profile_decks.get_profile_deck(db, user_id=context.user.id, deck_id=deck_id)
     except profile_decks.ProfileDeckServiceError as exc:
         raise _api_error(exc) from exc
+    collection = result.collection
     return await _export_file(
         db,
         request,
         context,
-        rows=deck_rows(result.groups),
+        rows=(
+            deck_rows(result.groups)
+            if collection is None
+            else [
+                ExportRow.of(item.card, item.set_record, item.quantity, item.finish)
+                for item in collection.cards
+            ]
+        ),
         export_format=export_format,
         title=result.deck.name,
-        deck=True,
+        deck=collection is None,
         action="profile_deck.export",
         resource_type="profile_deck",
         resource_id=result.deck.id,

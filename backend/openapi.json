@@ -1577,6 +1577,35 @@
         "title": "CardSetSummary",
         "type": "object"
       },
+      "CollectionSetResponse": {
+        "properties": {
+          "card_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Count"
+          },
+          "owned_printing_count": {
+            "title": "Owned Printing Count",
+            "type": "integer"
+          },
+          "set": {
+            "$ref": "#/components/schemas/CardSetSummary"
+          }
+        },
+        "required": [
+          "set",
+          "owned_printing_count",
+          "card_count"
+        ],
+        "title": "CollectionSetResponse",
+        "type": "object"
+      },
       "CommissionerDashboardMemberResponse": {
         "properties": {
           "match_record": {
@@ -1711,23 +1740,44 @@
         "type": "object"
       },
       "CreateProfileDeckRequest": {
+        "description": "A deck with a size, or a Collection (#283) with its sets and no size; the service checks\nwhich fields each needs.",
         "properties": {
+          "is_collection": {
+            "default": false,
+            "title": "Is Collection",
+            "type": "boolean"
+          },
           "minimum_legal_card_count": {
-            "maximum": 10000.0,
-            "minimum": 1.0,
-            "title": "Minimum Legal Card Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minimum Legal Card Count"
           },
           "name": {
             "maxLength": 120,
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "set_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 2000,
+            "title": "Set Ids",
+            "type": "array"
           }
         },
         "required": [
-          "name",
-          "minimum_legal_card_count"
+          "name"
         ],
         "title": "CreateProfileDeckRequest",
         "type": "object"
@@ -1928,7 +1978,7 @@
         "type": "object"
       },
       "ImportDeckCommitRequest": {
-        "description": "A new Profile Deck's name and minimum size, as for any new deck, and its rows.",
+        "description": "A new Profile Deck's name and minimum size, as for any new deck, and its rows.\n\nNever a Collection (#283): those are made from the Vault, so the size stays required.",
         "properties": {
           "minimum_legal_card_count": {
             "maximum": 10000.0,
@@ -3732,6 +3782,56 @@
         "title": "ProfileDeckCardUsageEnvelope",
         "type": "object"
       },
+      "ProfileDeckCollectionResponse": {
+        "description": "A Collection's sets and value, read from the owner's Vault (#283, D-170).",
+        "properties": {
+          "price_currency": {
+            "enum": [
+              "usd",
+              "eur"
+            ],
+            "title": "Price Currency",
+            "type": "string"
+          },
+          "prices_synced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prices Synced At"
+          },
+          "sets": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionSetResponse"
+            },
+            "title": "Sets",
+            "type": "array"
+          },
+          "unpriced_card_count": {
+            "title": "Unpriced Card Count",
+            "type": "integer"
+          },
+          "value": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sets",
+          "price_currency",
+          "value",
+          "unpriced_card_count",
+          "prices_synced_at"
+        ],
+        "title": "ProfileDeckCollectionResponse",
+        "type": "object"
+      },
       "ProfileDeckDetailEnvelope": {
         "properties": {
           "deck": {
@@ -3749,6 +3849,16 @@
           "card_count": {
             "title": "Card Count",
             "type": "integer"
+          },
+          "collection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileDeckCollectionResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "color_identity": {
             "items": {
@@ -3790,6 +3900,10 @@
             "title": "Id",
             "type": "string"
           },
+          "is_collection": {
+            "title": "Is Collection",
+            "type": "boolean"
+          },
           "key_cards": {
             "items": {
               "$ref": "#/components/schemas/ProfileDeckCardSummaryResponse"
@@ -3805,8 +3919,15 @@
             "type": "array"
           },
           "minimum_legal_card_count": {
-            "title": "Minimum Legal Card Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minimum Legal Card Count"
           },
           "name": {
             "title": "Name",
@@ -3836,6 +3957,7 @@
           "id",
           "name",
           "minimum_legal_card_count",
+          "is_collection",
           "card_count",
           "position",
           "key_cards",
@@ -3911,6 +4033,10 @@
             "title": "Id",
             "type": "string"
           },
+          "is_collection": {
+            "title": "Is Collection",
+            "type": "boolean"
+          },
           "key_cards": {
             "items": {
               "$ref": "#/components/schemas/ProfileDeckCardSummaryResponse"
@@ -3926,8 +4052,15 @@
             "type": "array"
           },
           "minimum_legal_card_count": {
-            "title": "Minimum Legal Card Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minimum Legal Card Count"
           },
           "name": {
             "title": "Name",
@@ -3957,6 +4090,7 @@
           "id",
           "name",
           "minimum_legal_card_count",
+          "is_collection",
           "card_count",
           "position",
           "key_cards",
@@ -16256,7 +16390,7 @@
     },
     "/api/v1/profile/me/decks/{deck_id}/download": {
       "get": {
-        "description": "One of the caller's own profile decks as a file.",
+        "description": "One of the caller's own profile decks as a file; a Collection as its Vault rows (#283).",
         "operationId": "download_profile_deck_api_v1_profile_me_decks__deck_id__download_get",
         "parameters": [
           {
