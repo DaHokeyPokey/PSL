@@ -421,8 +421,16 @@ def test_season_create_contract_round_trips_ordered_additional_sets(
         },
     ]
 
+# Admin, and a non-admin season commissioner holding only the required grant (#585).
+@pytest.mark.parametrize(
+    ("roles", "permissions"),
+    [((GlobalRole.ADMIN,), ()), ((), ("season_settings.write",))],
+    ids=["admin", "commissioner_with_grant"],
+)
 def test_update_season_settings_passes_all_additional_sets_to_service(
     monkeypatch: pytest.MonkeyPatch,
+    roles: tuple[GlobalRole, ...],
+    permissions: tuple[str, ...],
 ) -> None:
     fake_db = FakeDb()
     commissioner = _user(username="commish")
@@ -461,7 +469,8 @@ def test_update_season_settings_passes_all_additional_sets_to_service(
     monkeypatch.setattr(season_services, "update_season_settings", fake_update_season_settings)
     app.dependency_overrides[get_db_session] = lambda: fake_db
     app.dependency_overrides[require_verified_user] = lambda: _verified_context(
-        roles=(GlobalRole.ADMIN,),
+        roles=roles,
+        permissions=permissions,
         user=commissioner,
     )
     client = TestClient(app)
@@ -479,6 +488,8 @@ def test_update_season_settings_passes_all_additional_sets_to_service(
     )
 
     assert response.status_code == 200
+    assert len(calls) == 1
+    assert calls[0]["actor_is_admin"] is bool(roles)
     assert calls[0]["additional_selected_set_ids"] == [
         first_additional_set.id,
         second_additional_set.id,

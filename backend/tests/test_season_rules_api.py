@@ -525,10 +525,16 @@ def test_season_response_without_rules_has_null_rules(monkeypatch: pytest.Monkey
     )
 
 
+# Admin, and a non-admin season commissioner holding only the required grant (#585).
+@pytest.mark.parametrize(
+    ("admin", "permissions"),
+    [(True, ()), (False, ("season_settings.write",))],
+    ids=["admin", "commissioner_with_grant"],
+)
 def test_put_rules_passes_the_text_and_returns_the_current_rules(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, admin: bool, permissions: tuple[str, ...]
 ) -> None:
-    admin = _user(username="admin")
+    actor = _user(username="admin")
     season_id = uuid.uuid4()
     calls: list[dict[str, object]] = []
 
@@ -538,14 +544,15 @@ def test_put_rules_passes_the_text_and_returns_the_current_rules(
 
     monkeypatch.setattr(season_services, "save_season_rules", fake_save_season_rules)
 
-    response = _client_as(admin, admin=True).put(
+    response = _client_as(actor, admin=admin, permissions=permissions).put(
         f"/api/v1/seasons/{season_id}/rules", json={"rules_text": "x" * 20_000}
     )
 
     assert response.status_code == 200
+    assert len(calls) == 1
     assert calls[0]["season_id"] == season_id
-    assert calls[0]["actor_user_id"] == admin.id
-    assert calls[0]["actor_is_admin"] is True
+    assert calls[0]["actor_user_id"] == actor.id
+    assert calls[0]["actor_is_admin"] is admin
     assert calls[0]["rules_text"] == "x" * 20_000
     assert response.json() == {
         "rules_text": "x" * 20_000,
