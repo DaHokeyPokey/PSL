@@ -46,7 +46,9 @@ def test_copy_for_moxfield_keeps_printings_foils_and_the_sideboard() -> None:
         (4, 1, "Zurzoth, Chaos Rider", "jmp", "27", None, MAIN),
         (5, 1, "Swamp", "7ed", "349★", None, MAIN),
         (6, 1, "Arcane Signet", "plst", "ODY-315", None, MAIN),
-        (9, 1, "Blood Moon", "2xm", "118", None, SIDE),
+        # `*E*` is Moxfield's etched marker (#590).
+        (7, 1, "Sol Ring", "cmm", "400", "etched", MAIN),
+        (10, 1, "Blood Moon", "2xm", "118", None, SIDE),
     ]
     assert all(dict(row.source_metadata) == {} for row in result.rows)
 
