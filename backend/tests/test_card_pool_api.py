@@ -5763,6 +5763,41 @@ def test_a_running_seasons_pool_edits_still_fit_its_decks(
     assert world.db.commit_count == 1
 
 
+def test_a_pool_save_fits_decks_to_only_the_rows_the_season_pool_shows() -> None:
+    # A draft season's set changed after Card X went into the pool, so the Season Pool hides it.
+    world = _storing_finish_world(nonfoil=2)
+    old_set = _set_record(code="old", name="Old Set")
+    card_x = _card_record(
+        old_set.id, name="Card X", search_name="card x", collector_number="7", cmc=None
+    )
+    _store(world, old_set)
+    _store(
+        world,
+        card_x,
+        _pool_entry(
+            season_id=world.season.id,
+            user_id=world.owner.id,
+            card_printing_id=card_x.id,
+            quantity=1,
+        ),
+    )
+    deck = _store_season_deck(world, "Deck X", world.card, card_x)
+
+    _edit_pool(world, 1, now=_IN_WEEK_ONE)
+
+    # The fit drops Card X as the deck's ownership check does (#599).
+    assert _deck_cards(world, deck) == ["42"]
+    owned = asyncio.run(
+        deck_services._load_season_card_pool_entries(
+            world.db,
+            season_id=world.season.id,
+            user_id=world.owner.id,
+            card_printing_ids={world.card.id, card_x.id},
+        )
+    )
+    assert [entry.card_printing_id for entry in owned] == [world.card.id]
+
+
 def test_a_commissioner_weekly_adjustment_also_updates_the_owners_decks() -> None:
     world = _swap_world(printings=1)
     (card,) = world.cards

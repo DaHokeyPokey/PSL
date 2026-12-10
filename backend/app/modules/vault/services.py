@@ -1753,10 +1753,8 @@ async def _fit_owner_season_decks_to_pool(
             CardPrinting.search_name,
         )
         .join(CardPrinting, CardPrinting.id == SeasonCardPoolEntry.card_printing_id)
-        .where(
-            SeasonCardPoolEntry.season_id == season.id,
-            SeasonCardPoolEntry.user_id == owner_user_id,
-        )
+        # The rows the Season Pool shows, as the deck ownership check counts them (#599).
+        .where(*season_pool_row_conditions(season.id), SeasonCardPoolEntry.user_id == owner_user_id)
         .order_by(SeasonCardPoolEntry.id)
     )
     owned: Counter[uuid.UUID] = Counter()
