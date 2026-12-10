@@ -562,7 +562,7 @@ def test_put_rules_rejects_text_over_the_limit(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(season_services, "save_season_rules", fake_save_season_rules)
 
-    response = _client_as(_user()).put(
+    response = _client_as(_user(), permissions=("season_settings.write",)).put(
         f"/api/v1/seasons/{uuid.uuid4()}/rules", json={"rules_text": "x" * 20_001}
     )
 
@@ -570,17 +570,37 @@ def test_put_rules_rejects_text_over_the_limit(monkeypatch: pytest.MonkeyPatch) 
     assert calls == []
 
 
-def test_put_rules_answers_a_player_with_403(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_put_rules_answers_another_seasons_commissioner_with_403(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     async def fake_save_season_rules(*args: object, **kwargs: object) -> None:
         raise SeasonForbiddenError()
 
     monkeypatch.setattr(season_services, "save_season_rules", fake_save_season_rules)
 
-    response = _client_as(_user()).put(
+    response = _client_as(_user(), permissions=("season_settings.write",)).put(
         f"/api/v1/seasons/{uuid.uuid4()}/rules", json={"rules_text": "Rules"}
     )
 
     assert response.status_code == 403
+
+
+def test_put_rules_requires_settings_write_permission(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A season's commissioner whose global commissioner role was removed (#585).
+    calls: list[object] = []
+
+    async def fake_save_season_rules(*args: object, **kwargs: object) -> None:
+        calls.append(kwargs)
+
+    monkeypatch.setattr(season_services, "save_season_rules", fake_save_season_rules)
+
+    response = _client_as(_user(username="commish")).put(
+        f"/api/v1/seasons/{uuid.uuid4()}/rules", json={"rules_text": "Rules"}
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "permission_required"
+    assert calls == []
 
 
 def test_rules_version_routes_return_the_list_and_one_version(

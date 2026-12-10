@@ -297,6 +297,39 @@ def test_commissioner_invite_search_returns_username_only_candidates(
     assert "ember@example.test" not in response.text
     assert "Ember Mage" not in response.text
 
+
+@pytest.mark.parametrize(
+    ("service_name", "method", "path", "body"),
+    [
+        ("send_season_invite", "POST", "invites", {"invitee_user_id": str(uuid.uuid4())}),
+        ("remove_season_participant", "DELETE", f"participants/{uuid.uuid4()}", None),
+    ],
+)
+def test_invite_and_remove_require_invites_write_permission(
+    monkeypatch: pytest.MonkeyPatch,
+    service_name: str,
+    method: str,
+    path: str,
+    body: dict[str, str] | None,
+) -> None:
+    # A season's commissioner whose global commissioner role was removed (#585).
+    calls: list[object] = []
+
+    async def fake_service(*args: object, **kwargs: object) -> None:
+        calls.append(kwargs)
+
+    monkeypatch.setattr(season_services, service_name, fake_service)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        user=_user(username="commish")
+    )
+
+    response = TestClient(app).request(method, f"/api/v1/seasons/{uuid.uuid4()}/{path}", json=body)
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "permission_required"
+    assert calls == []
+
 def test_invite_candidate_search_does_not_match_email_substrings() -> None:
     actor = _user(username="commish")
     set_record = _set_record()

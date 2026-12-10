@@ -1558,7 +1558,7 @@ async def update_season_settings(
     season_id: uuid.UUID,
     payload: SeasonUpdateRequest,
     request: Request,
-    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    context: AuthenticatedSessionContext = Depends(require_permission("season_settings.write")),
     db: season_services.SeasonDbSession = Depends(get_db_session),
 ) -> SeasonEnvelope:
     request_context = request_context_from_request(request)
@@ -1598,7 +1598,7 @@ async def update_season_rules(
     season_id: uuid.UUID,
     payload: SeasonRulesUpdateRequest,
     request: Request,
-    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    context: AuthenticatedSessionContext = Depends(require_permission("season_settings.write")),
     db: season_services.SeasonDbSession = Depends(get_db_session),
 ) -> SeasonRulesResponse:
     request_context = request_context_from_request(request)
@@ -1768,7 +1768,7 @@ async def remove_season_participant(
     season_id: uuid.UUID,
     participant_user_id: uuid.UUID,
     request: Request,
-    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    context: AuthenticatedSessionContext = Depends(require_permission("season_invites.write")),
     db: season_services.SeasonDbSession = Depends(get_db_session),
 ) -> None:
     request_context = request_context_from_request(request)
@@ -1794,7 +1794,7 @@ async def send_season_invite(
     season_id: uuid.UUID,
     payload: SeasonInviteCreateRequest,
     request: Request,
-    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    context: AuthenticatedSessionContext = Depends(require_permission("season_invites.write")),
     db: season_services.SeasonDbSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
     email_sender: EmailSender = Depends(get_email_sender),

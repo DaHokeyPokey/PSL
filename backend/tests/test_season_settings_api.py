@@ -484,6 +484,30 @@ def test_update_season_settings_passes_all_additional_sets_to_service(
         second_additional_set.id,
     ]
 
+
+def test_update_season_settings_requires_settings_write_permission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A season's commissioner whose global commissioner role was removed (#585).
+    calls: list[object] = []
+
+    async def fake_update_season_settings(*args: object, **kwargs: object) -> None:
+        calls.append(kwargs)
+
+    monkeypatch.setattr(season_services, "update_season_settings", fake_update_season_settings)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        user=_user(username="commish")
+    )
+
+    response = TestClient(app).put(
+        f"/api/v1/seasons/{uuid.uuid4()}/settings", json={"participant_limit": 10}
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "permission_required"
+    assert calls == []
+
 def test_create_season_adds_creator_commissioner_participant_and_audit_event() -> None:
     actor = _user()
     set_record = _set_record()
