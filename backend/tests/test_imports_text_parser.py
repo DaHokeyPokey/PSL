@@ -139,14 +139,18 @@ def test_printing_hint_only_splits_a_trailing_set_code(
 
 
 @pytest.mark.parametrize(
-    ("line", "collector_number"),
+    ("line", "collector_number", "finish_hint"),
     [
-        ("1 Winota, Joiner of Forces (IKO) 349 *F*", "349"),
-        ("1 Winota, Joiner of Forces (IKO) *F*", None),
+        ("1 Winota, Joiner of Forces (IKO) 349 *F*", "349", "foil"),
+        ("1 Winota, Joiner of Forces (IKO) *F*", None, "foil"),
+        # Moxfield's etched marker (#590).
+        ("1 Winota, Joiner of Forces (IKO) 349 *E*", "349", "etched"),
+        ("1 Winota, Joiner of Forces (IKO) *E*", None, "etched"),
+        ("1 Winota, Joiner of Forces (IKO) 349", "349", None),
     ],
 )
-def test_trailing_foil_marker_after_a_printing_hint_sets_the_finish_hint(
-    line: str, collector_number: str | None
+def test_trailing_finish_marker_after_a_printing_hint_sets_the_finish_hint(
+    line: str, collector_number: str | None, finish_hint: str | None
 ) -> None:
     result = parse_text(line, kind=ImportKind.DECK)
 
@@ -156,16 +160,17 @@ def test_trailing_foil_marker_after_a_printing_hint_sets_the_finish_hint(
         "Winota, Joiner of Forces",
         "iko",
         collector_number,
-        "foil",
+        finish_hint,
     )
     assert row.source_text == line
 
 
-def test_foil_marker_without_a_printing_hint_stays_part_of_the_name() -> None:
-    row = parse_text("1 Winota, Joiner of Forces *F*", kind=ImportKind.DECK).rows[0]
+@pytest.mark.parametrize("marker", ["*F*", "*E*"])
+def test_finish_marker_without_a_printing_hint_stays_part_of_the_name(marker: str) -> None:
+    row = parse_text(f"1 Winota, Joiner of Forces {marker}", kind=ImportKind.DECK).rows[0]
 
     assert (row.card_name, row.set_code, row.finish_hint) == (
-        "Winota, Joiner of Forces *F*",
+        f"Winota, Joiner of Forces {marker}",
         None,
         None,
     )
@@ -178,8 +183,10 @@ def test_foil_marker_without_a_printing_hint_stays_part_of_the_name() -> None:
         ("1 (MH2)", "import_missing_card_identity"),
         ("1 Lightning Bolt (M21) 140 extra", "import_invalid_printing_hint"),
         ("1 Lightning Bolt (M21) 140 *F* extra", "import_invalid_printing_hint"),
-        ("1 Lightning Bolt (M21) 140 *E*", "import_invalid_printing_hint"),
+        ("1 Lightning Bolt (M21) 140 *E* extra", "import_invalid_printing_hint"),
+        ("1 Lightning Bolt (M21) 140 *X*", "import_invalid_printing_hint"),
         ("1 Lightning Bolt (M21) *F* *F*", "import_invalid_printing_hint"),
+        ("1 Lightning Bolt (M21) *F* *E*", "import_invalid_printing_hint"),
         ("1 Lightning Bolt )M21(", "import_invalid_printing_hint"),
     ],
 )

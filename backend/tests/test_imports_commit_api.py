@@ -286,8 +286,9 @@ def test_a_rows_finish_is_kept_and_a_missing_or_impossible_one_takes_the_preferr
         hinted(foil_first, 1, "nonfoil"),
         hinted(foil_first, 1, "etched"),
         hinted(no_finishes, 1, "foil"),
-        # Opt comes in nonfoil only, so its copy joins the saved nonfoil row.
+        # Opt comes in nonfoil only, so its foil and etched copies join the saved nonfoil row.
         hinted(opt, 1, "foil"),
+        hinted(opt, 1, "etched"),
     )
 
     assert response.status_code == 200, response.text
@@ -300,7 +301,7 @@ def test_a_rows_finish_is_kept_and_a_missing_or_impossible_one_takes_the_preferr
         ).where(ProfileVaultEntry.user_id == vault.user.id)
     ).all()
     assert {(card_id, finish.value): (personal, floor) for card_id, finish, personal, floor in rows} == {
-        (opt.id, "nonfoil"): (3, 4),
+        (opt.id, "nonfoil"): (4, 4),
         (vault.printings["pyroblast"].id, "nonfoil"): (1, 0),
         (two_finishes.id, "foil"): (3, 0),
         (two_finishes.id, "nonfoil"): (1, 0),

@@ -26,12 +26,13 @@ from app.modules.imports.domain import (
 
 # Lines are untrusted: keep matching linear (fullmatch with no nested repeats, rpartition).
 _CARD_LINE = re.compile(r"(?P<quantity>[+-]?[0-9]+)[xX]?(?:\s+(?P<rest>.*))?")
-# A trailing `*F*` (Moxfield's foil marker) is never read as the collector number.
+# A trailing `*F*` or `*E*` (Moxfield's foil and etched markers) is never read as the collector number.
 _PRINTING_HINT = re.compile(
     r"(?P<set_code>[A-Za-z0-9]+)\)"
-    r"(?:\s+(?!\*F\*(?!\S))(?P<collector_number>\S+))?"
-    r"(?:\s+(?P<foil>\*F\*))?"
+    r"(?:\s+(?!\*[FE]\*(?!\S))(?P<collector_number>\S+))?"
+    r"(?:\s+(?P<finish>\*[FE]\*))?"
 )
+_FINISH_MARKERS = {"*F*": "foil", "*E*": "etched"}
 # Archidekt category flags such as `{top}` or `{noDeck}`.
 _CATEGORY_FLAG = re.compile(r"\{[^{}]*\}")
 
@@ -168,7 +169,7 @@ def _card_row(
     hint = _PRINTING_HINT.fullmatch(tail) if paren and (not head or head[-1].isspace()) else None
     if hint is not None:
         name, set_code, collector_number = head, hint["set_code"], hint["collector_number"]
-        finish_hint = "foil" if hint["foil"] else None
+        finish_hint = _FINISH_MARKERS.get(hint["finish"])
     if not _parentheses_close_name(name):
         return RowIssue(
             line_number=line_number,
