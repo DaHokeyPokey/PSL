@@ -20,6 +20,7 @@ import {
   SeasonParticipant,
   adjustDraftPlayoffSeeds,
   finalizePlayoffBracket,
+  generatePlayoffBracket,
   loadPlayoffBracket,
   loadPlayoffBracketById,
   loadRegularSeasonSnapshotForPlayoff,
@@ -36,6 +37,7 @@ import { formatLifecyclePhase } from "../seasons/seasonSettings";
 import { CANNOT_UNDO, useConfirmAction, type ConfirmActionRequest } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { safeSeasonError } from "../seasons/seasonErrors";
+import { GENERATE_PLAYOFFS_AGAIN_STEP } from "./playoffFormat";
 
 const PLAY_IN_STAGE = "play_in";
 
@@ -162,9 +164,10 @@ export function PlayoffBracketPage() {
   }
 
   // Every playoff action confirms first; a refused one keeps the step open with the reason (#361).
+  // An action that answers null has opened another step instead.
   function mutateBracket(
     step: Omit<ConfirmActionRequest, "run" | "success">,
-    action: () => Promise<PlayoffBracket>,
+    action: () => Promise<PlayoffBracket | null>,
     message: string
   ) {
     setError(null);
@@ -174,6 +177,9 @@ export function PlayoffBracketPage() {
         setIsMutating(true);
         try {
           const nextBracket = await action();
+          if (!nextBracket) {
+            return null;
+          }
           setBracket(nextBracket);
           setSeedOrder(seedOrderFromBracket(nextBracket));
           navigate(`/seasons/${encodeURIComponent(currentSeason.id)}/playoffs/${encodeURIComponent(nextBracket.id)}`, {
@@ -209,7 +215,41 @@ export function PlayoffBracketPage() {
           "This publishes the playoff bracket, freezes the regular-season snapshot, and moves members onto the dedicated playoff page. You can reopen playoff approval only before playoff results or submissions are recorded.",
         title: "Approve Playoffs & Complete Regular Season"
       },
-      () => publishPlayoffBracket(currentSeason.id),
+      async () => {
+        try {
+          return await publishPlayoffBracket(currentSeason.id);
+        } catch (caught) {
+          // The standings now order the same players differently (#594): let the commissioner choose.
+          if (caught instanceof ApiClientError && caught.code === "playoff_seed_order_differs") {
+            askToKeepSeedOrder(caught.userMessage);
+            return null;
+          }
+          throw caught;
+        }
+      },
+      "Playoffs approved and the regular season is complete."
+    );
+  }
+
+  function askToKeepSeedOrder(message: string) {
+    mutateBracket(
+      {
+        alternative: {
+          label: "Regenerate bracket",
+          run: () => {
+            mutateBracket(
+              GENERATE_PLAYOFFS_AGAIN_STEP,
+              () => generatePlayoffBracket(currentSeason.id),
+              "Playoff bracket generated."
+            );
+            return null;
+          }
+        },
+        confirmLabel: "Publish with these seeds",
+        message,
+        title: "Approve Playoffs & Complete Regular Season"
+      },
+      () => publishPlayoffBracket(currentSeason.id, true),
       "Playoffs approved and the regular season is complete."
     );
   }

@@ -1347,6 +1347,11 @@ class PlayoffSeedAdjustmentRequest(BaseModel):
     seed_user_ids: list[uuid.UUID] = Field(min_length=1)
 
 
+class PlayoffPublishRequest(BaseModel):
+    # Publish the draft's seeds even when the standings now order the players differently (#594).
+    keep_seed_order: bool = False
+
+
 class PlayoffScheduleResponse(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
 

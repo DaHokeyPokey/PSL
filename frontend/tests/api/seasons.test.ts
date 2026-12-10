@@ -1542,7 +1542,8 @@ describe("season API", () => {
     expect(fetchMock).toHaveBeenNthCalledWith(
       4,
       "/api/v1/seasons/season-1/playoffs/publish",
-      expect.objectContaining({ method: "POST" })
+      // By default the server checks the seed order (#594).
+      expect.objectContaining({ body: JSON.stringify({ keep_seed_order: false }), method: "POST" })
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       5,

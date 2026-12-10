@@ -48,6 +48,7 @@ from app.modules.seasons.schemas import (
     NotificationsResponse,
     PlayoffBracketEnvelope,
     PlayoffGenerateRequest,
+    PlayoffPublishRequest,
     PlayoffSeedAdjustmentRequest,
     RegularSeasonSnapshotEnvelope,
     ResultConfirmRequest,
@@ -1494,6 +1495,8 @@ async def adjust_draft_playoff_seeds(
 async def publish_playoff_bracket(
     season_id: uuid.UUID,
     request: Request,
+    # No body checks the seed order, as keep_seed_order false does.
+    payload: PlayoffPublishRequest | None = None,
     context: AuthenticatedSessionContext = Depends(require_permission("playoffs.write")),
     db: playoff_services.PlayoffDbSession = Depends(get_db_session),
 ) -> PlayoffBracketEnvelope:
@@ -1504,6 +1507,7 @@ async def publish_playoff_bracket(
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
             request_id=request_context_from_request(request).request_id,
+            keep_seed_order=payload is not None and payload.keep_seed_order,
         )
     except playoff_services.PlayoffServiceError as exc:
         _raise_playoff_api_error(exc)

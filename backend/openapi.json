@@ -3310,6 +3310,17 @@
         "title": "PlayoffMatchResponse",
         "type": "object"
       },
+      "PlayoffPublishRequest": {
+        "properties": {
+          "keep_seed_order": {
+            "default": false,
+            "title": "Keep Seed Order",
+            "type": "boolean"
+          }
+        },
+        "title": "PlayoffPublishRequest",
+        "type": "object"
+      },
       "PlayoffScheduleResponse": {
         "properties": {
           "id": {
@@ -26289,6 +26300,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PlayoffPublishRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {

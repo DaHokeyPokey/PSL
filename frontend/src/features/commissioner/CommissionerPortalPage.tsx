@@ -42,6 +42,7 @@ import {
 } from "../../api/seasons";
 import { formatOptionalDate } from "../../app/formatTime";
 import { playerName } from "../../app/playerName";
+import { GENERATE_PLAYOFFS_AGAIN_STEP } from "../playoffs/playoffFormat";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
 import { formatScheduleMatch } from "../schedule/ScheduleWeekTable";
 import { todayDateString } from "../../app/sandboxClock";
@@ -399,10 +400,13 @@ function CommissionerDashboard() {
     setActionError(null);
     setNotice(null);
     confirmAction({
-      confirmLabel: again ? "Generate again" : "Generate playoff bracket",
-      message: again
-        ? "This replaces the draft bracket with new seeds from the current standings. A hand-made seed order is replaced. Agreed match times stay only where the same two players still meet in the same round."
-        : "Generate the playoff bracket from the current standings?",
+      ...(again
+        ? GENERATE_PLAYOFFS_AGAIN_STEP
+        : {
+            confirmLabel: "Generate playoff bracket",
+            message: "Generate the playoff bracket from the current standings?",
+            title: "Generate playoff bracket"
+          }),
       run: async () => {
         setIsGeneratingPlayoffBracket(true);
         try {
@@ -416,8 +420,7 @@ function CommissionerDashboard() {
         } finally {
           setIsGeneratingPlayoffBracket(false);
         }
-      },
-      title: again ? "Generate the bracket again" : "Generate playoff bracket"
+      }
     });
   }
 

@@ -1174,10 +1174,15 @@ export async function adjustDraftPlayoffSeeds(
   return normalizePlayoffBracketEnvelope(response);
 }
 
-export async function publishPlayoffBracket(seasonId: string): Promise<PlayoffBracket> {
+// keepSeedOrder publishes the draft's seeds even when the standings now order the players differently (#594).
+export async function publishPlayoffBracket(seasonId: string, keepSeedOrder = false): Promise<PlayoffBracket> {
   const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/playoffs/publish", "post">>(
     `/seasons/${encodeURIComponent(seasonId)}/playoffs/publish`,
-    { method: "POST" }
+    {
+      // The body is optional, so ApiOperationRequestBody can't name it.
+      body: { keep_seed_order: keepSeedOrder } satisfies ApiSchema<"PlayoffPublishRequest">,
+      method: "POST"
+    }
   );
   return normalizePlayoffBracketEnvelope(response);
 }

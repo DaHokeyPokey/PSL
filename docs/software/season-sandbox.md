@@ -169,7 +169,7 @@ If a summary says the sandbox clock stayed where it was, some work failed and th
 
 1. As `psl_commissioner`, open the Commissioner portal **Dashboard** (`/commissioner`).
 2. In **Closeout & playoff prep**, the checklist should say "Every visible regular-season match is closed." Select **Generate playoff bracket**.
-3. Select **Open playoff page**, then **Approve Playoffs & Complete Regular Season**, and confirm in the dialog. This publishes the bracket.
+3. Select **Open playoff page**, then **Approve Playoffs & Complete Regular Season**, and confirm in the dialog. This publishes the bracket. If a result changed the standings' order after the bracket was generated, or you saved your own seed order, the dialog says the seeds differ from the current standings: select **Regenerate bracket** to seed from the standings again, or **Publish with these seeds** to keep the bracket's order.
 
 ### Play the playoffs
 
