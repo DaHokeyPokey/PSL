@@ -525,10 +525,16 @@ def test_season_response_without_rules_has_null_rules(monkeypatch: pytest.Monkey
     )
 
 
+# Admin, and a non-admin season commissioner holding only the required grant (#585).
+@pytest.mark.parametrize(
+    ("admin", "permissions"),
+    [(True, ()), (False, ("season_settings.write",))],
+    ids=["admin", "commissioner_with_grant"],
+)
 def test_put_rules_passes_the_text_and_returns_the_current_rules(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, admin: bool, permissions: tuple[str, ...]
 ) -> None:
-    admin = _user(username="admin")
+    actor = _user(username="admin")
     season_id = uuid.uuid4()
     calls: list[dict[str, object]] = []
 
@@ -538,14 +544,15 @@ def test_put_rules_passes_the_text_and_returns_the_current_rules(
 
     monkeypatch.setattr(season_services, "save_season_rules", fake_save_season_rules)
 
-    response = _client_as(admin, admin=True).put(
+    response = _client_as(actor, admin=admin, permissions=permissions).put(
         f"/api/v1/seasons/{season_id}/rules", json={"rules_text": "x" * 20_000}
     )
 
     assert response.status_code == 200
+    assert len(calls) == 1
     assert calls[0]["season_id"] == season_id
-    assert calls[0]["actor_user_id"] == admin.id
-    assert calls[0]["actor_is_admin"] is True
+    assert calls[0]["actor_user_id"] == actor.id
+    assert calls[0]["actor_is_admin"] is admin
     assert calls[0]["rules_text"] == "x" * 20_000
     assert response.json() == {
         "rules_text": "x" * 20_000,
@@ -562,7 +569,7 @@ def test_put_rules_rejects_text_over_the_limit(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(season_services, "save_season_rules", fake_save_season_rules)
 
-    response = _client_as(_user()).put(
+    response = _client_as(_user(), permissions=("season_settings.write",)).put(
         f"/api/v1/seasons/{uuid.uuid4()}/rules", json={"rules_text": "x" * 20_001}
     )
 
@@ -570,17 +577,37 @@ def test_put_rules_rejects_text_over_the_limit(monkeypatch: pytest.MonkeyPatch) 
     assert calls == []
 
 
-def test_put_rules_answers_a_player_with_403(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_put_rules_answers_another_seasons_commissioner_with_403(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     async def fake_save_season_rules(*args: object, **kwargs: object) -> None:
         raise SeasonForbiddenError()
 
     monkeypatch.setattr(season_services, "save_season_rules", fake_save_season_rules)
 
-    response = _client_as(_user()).put(
+    response = _client_as(_user(), permissions=("season_settings.write",)).put(
         f"/api/v1/seasons/{uuid.uuid4()}/rules", json={"rules_text": "Rules"}
     )
 
     assert response.status_code == 403
+
+
+def test_put_rules_requires_settings_write_permission(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A season's commissioner whose global commissioner role was removed (#585).
+    calls: list[object] = []
+
+    async def fake_save_season_rules(*args: object, **kwargs: object) -> None:
+        calls.append(kwargs)
+
+    monkeypatch.setattr(season_services, "save_season_rules", fake_save_season_rules)
+
+    response = _client_as(_user(username="commish")).put(
+        f"/api/v1/seasons/{uuid.uuid4()}/rules", json={"rules_text": "Rules"}
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "permission_required"
+    assert calls == []
 
 
 def test_rules_version_routes_return_the_list_and_one_version(

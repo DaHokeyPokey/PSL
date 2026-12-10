@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db_session
 from app.main import app
 from app.modules.audit.models import AuditLog
-from app.modules.auth.dependencies import require_verified_user
+from app.modules.auth.dependencies import get_email_sender, require_verified_user
+from app.modules.auth.email import LocalEmailPreviewSender
 from app.modules.seasons import membership as season_membership
 from app.modules.seasons import schedules as season_schedules
 from app.modules.seasons import services as season_services
@@ -296,6 +297,91 @@ def test_commissioner_invite_search_returns_username_only_candidates(
     }
     assert "ember@example.test" not in response.text
     assert "Ember Mage" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("service_name", "method", "path", "body"),
+    [
+        ("send_season_invite", "POST", "invites", {"invitee_user_id": str(uuid.uuid4())}),
+        ("remove_season_participant", "DELETE", f"participants/{uuid.uuid4()}", None),
+    ],
+)
+def test_invite_and_remove_require_invites_write_permission(
+    monkeypatch: pytest.MonkeyPatch,
+    service_name: str,
+    method: str,
+    path: str,
+    body: dict[str, str] | None,
+) -> None:
+    # A season's commissioner whose global commissioner role was removed (#585).
+    calls: list[object] = []
+
+    async def fake_service(*args: object, **kwargs: object) -> None:
+        calls.append(kwargs)
+
+    monkeypatch.setattr(season_services, service_name, fake_service)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        user=_user(username="commish")
+    )
+
+    response = TestClient(app).request(method, f"/api/v1/seasons/{uuid.uuid4()}/{path}", json=body)
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "permission_required"
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("service_name", "method", "path", "body", "expected_status"),
+    [
+        ("send_season_invite", "POST", "invites", {"invitee_user_id": str(uuid.uuid4())}, 201),
+        ("remove_season_participant", "DELETE", f"participants/{uuid.uuid4()}", None, 204),
+    ],
+)
+def test_invite_and_remove_succeed_with_only_invites_write_permission(
+    monkeypatch: pytest.MonkeyPatch,
+    service_name: str,
+    method: str,
+    path: str,
+    body: dict[str, str] | None,
+    expected_status: int,
+) -> None:
+    # A non-admin season commissioner holding only the required grant (#585).
+    commissioner = _user(username="commish")
+    invitee = _user(username="member")
+    season = _season(_set_record().id, commissioner.id, status=SeasonStatus.SCHEDULED)
+    invite = SeasonInvite(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        invitee_user_id=invitee.id,
+        invited_by_user_id=commissioner.id,
+        token_hash="sha256:invite",
+        status=SeasonInviteStatus.PENDING,
+        expires_at=datetime(2026, 7, 1, 12, 0, tzinfo=UTC),
+        sent_at=datetime(2026, 6, 25, 12, 0, tzinfo=UTC),
+    )
+    calls: list[dict[str, object]] = []
+
+    async def fake_service(*args: object, **kwargs: object) -> SeasonInviteMutationResult:
+        calls.append(kwargs)
+        # The remove route ignores the result.
+        return SeasonInviteMutationResult(
+            invite=invite, season=season, invitee=invitee, actor=commissioner
+        )
+
+    monkeypatch.setattr(season_services, service_name, fake_service)
+    app.dependency_overrides[get_db_session] = lambda: FakeSeasonSession([])
+    app.dependency_overrides[get_email_sender] = lambda: LocalEmailPreviewSender()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_invites.write",), user=commissioner
+    )
+
+    response = TestClient(app).request(method, f"/api/v1/seasons/{season.id}/{path}", json=body)
+
+    assert response.status_code == expected_status
+    assert len(calls) == 1
+    assert (calls[0]["actor_user_id"], calls[0]["actor_is_admin"]) == (commissioner.id, False)
 
 def test_invite_candidate_search_does_not_match_email_substrings() -> None:
     actor = _user(username="commish")
