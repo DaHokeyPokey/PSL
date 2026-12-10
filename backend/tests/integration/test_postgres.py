@@ -1486,6 +1486,20 @@ def _sets_a_session_cookie(response: httpx.Response) -> bool:
     )
 
 
+def _clears_the_session_cookie(response: httpx.Response) -> bool:
+    """True when the only Set-Cookie header is logout's clear: empty value, expired now."""
+    headers = response.headers.get_list("set-cookie")
+    if len(headers) != 1:
+        return False
+    attributes = headers[0].split("; ")
+    return attributes[0] == f'{get_settings().session_cookie_name}=""' and {
+        "Max-Age=0",
+        "Path=/",
+        "HttpOnly",
+        "SameSite=lax",
+    } <= set(attributes)
+
+
 @pytest.mark.usefixtures("postgres_engine")
 def test_an_expired_session_is_refused_and_not_extended_in_postgres(
     integration_loop: asyncio.AbstractEventLoop,
@@ -1528,6 +1542,8 @@ def test_an_expired_session_is_refused_and_not_extended_in_postgres(
         assert response.status_code == 401
         assert response.json()["error"]["code"] == "unauthenticated"
         assert not _sets_a_session_cookie(response)
+        # #617: the refusal tells the browser to drop the dead cookie.
+        assert _clears_the_session_cookie(response)
         async with db_session.get_engine().connect() as connection:
             stored = await connection.scalar(
                 select(UserSession.expires_at).where(UserSession.id == expired.session.id)
