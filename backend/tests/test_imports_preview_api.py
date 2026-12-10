@@ -7,6 +7,8 @@ threads because TestClient runs the app in its own thread.
 from __future__ import annotations
 
 import asyncio
+import threading
+import time
 import uuid
 from collections.abc import Generator
 from dataclasses import dataclass
@@ -29,6 +31,7 @@ from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.decks.models import ProfileDeck, ProfileDeckCard
 from app.modules.imports import limits, routes
+from app.modules.imports.dispatch import parse_import_source
 from app.modules.imports.domain import ImportDestination
 from app.modules.seasons.models import (
     Season,
@@ -163,6 +166,11 @@ def _preview(response: Any) -> dict[str, Any]:
     return preview
 
 
+def _candidates(preview: dict[str, Any], row: dict[str, Any]) -> list[dict[str, Any]]:
+    candidates: list[dict[str, Any]] = preview["candidate_sets"][row["candidate_set"]]
+    return candidates
+
+
 def _post_text(
     destination: str = "profile_vault", body: str = PASTED, *, season_id: uuid.UUID | None = None
 ) -> Any:
@@ -233,17 +241,18 @@ def test_text_preview_for_the_vault_keeps_ambiguous_names_and_counts_every_statu
     assert bolt["printing"] is None
     assert bolt["issue"]["code"] == "import_ambiguous_card_name"
     assert bolt["candidate_count"] == 2
-    assert [candidate["id"] for candidate in bolt["candidates"]] == [
+    candidates = _candidates(preview, bolt)
+    assert [candidate["id"] for candidate in candidates] == [
         str(catalog.printings["bolt_new"].id),
         str(catalog.printings["bolt_old"].id),
     ]
-    assert bolt["candidates"][0]["set"]["code"] == "new"
-    assert bolt["candidates"][0]["collector_number"] == "1"
+    assert candidates[0]["set"]["code"] == "new"
+    assert candidates[0]["collector_number"] == "1"
 
     opt = rows[1]
     assert opt["printing"]["id"] == str(catalog.printings["opt"].id)
     assert opt["issue"] is None
-    assert opt["candidates"] == []
+    assert opt["candidate_set"] is None
     assert opt["candidate_count"] == 0
     assert rows[4]["set_code"] == "new"
     assert rows[4]["collector_number"] == "3"
@@ -268,7 +277,22 @@ def test_text_preview_for_a_deck_infers_the_newest_printing(catalog: Catalog) ->
     assert bolt["issue"]["code"] == "import_inferred_printing"
     assert bolt["printing"]["id"] == str(catalog.printings["bolt_new"].id)
     assert bolt["candidate_count"] == 2
-    assert len(bolt["candidates"]) == 2
+    assert len(_candidates(preview, bolt)) == 2
+
+
+def test_rows_with_the_same_card_share_one_candidate_set(catalog: Catalog) -> None:
+    body = "4 Lightning Bolt\n1 Opt\n2 lightning bolt\n1 Lightning Bolt\n"
+
+    for destination in ("profile_vault", "profile_deck"):
+        preview = _preview(_post_text(destination, body))
+
+        # Each card's printings are listed once; its rows point at them (#584).
+        bolts = [row for row in preview["rows"] if row["card_name"] != "Opt"]
+        assert [row["candidate_set"] for row in bolts] == [0, 0, 0]
+        assert [[c["id"] for c in s] for s in preview["candidate_sets"]] == [
+            [str(catalog.printings["bolt_new"].id), str(catalog.printings["bolt_old"].id)]
+        ]
+        assert all("candidates" not in row for row in preview["rows"])
 
 
 @pytest.mark.parametrize(
@@ -446,6 +470,55 @@ def test_file_preview_checks_the_permission_before_reading_the_body(
 
     assert (caught.value.status_code, caught.value.code) == (403, "permission_required")
     assert parse_calls == []
+
+
+def test_three_workbook_previews_at_once_parse_at_most_two_together(
+    catalog: Catalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Fresh slots: an asyncio.Semaphore binds to the first event loop that waits on it.
+    monkeypatch.setattr(
+        routes, "_import_parse_slots", asyncio.Semaphore(routes.IMPORT_PARSE_MAX_CONCURRENCY)
+    )
+    lock = threading.Lock()
+    active = peak = 0
+
+    def slow_parse(**kwargs: Any) -> Any:
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        time.sleep(0.05)
+        with lock:
+            active -= 1
+        return parse_import_source(**kwargs)
+
+    monkeypatch.setattr(routes, "parse_import_source", slow_parse)
+    workbook = workbooks.single_sheet()
+
+    async def receive() -> Message:
+        return {"type": "http.request", "body": workbook, "more_body": False}
+
+    async def preview_three() -> list[Any]:
+        return await asyncio.gather(
+            *(
+                routes.preview_file_import(
+                    _request(receive),
+                    ImportDestination.PROFILE_VAULT,
+                    filename="collection.xlsx",
+                    worksheet=None,
+                    context=_verified_context(permissions=BOTH_PERMISSIONS),
+                    db=catalog.db,
+                )
+                for _ in range(3)
+            )
+        )
+
+    envelopes = asyncio.run(preview_three())
+
+    # The third request waits for a slot instead of holding a third workbook in memory (#584).
+    assert routes.IMPORT_PARSE_MAX_CONCURRENCY == 2
+    assert peak == 2
+    assert [envelope.preview.total_rows for envelope in envelopes] == [5, 5, 5]
 
 
 def test_text_over_the_limit_is_rejected(catalog: Catalog) -> None:
@@ -630,7 +703,7 @@ def test_weekly_add_text_preview_matches_only_the_season_sets(
     assert bolt["status"] == "ambiguous"
     assert bolt["printing"] is None
     assert bolt["candidate_count"] == 2
-    assert [candidate["id"] for candidate in bolt["candidates"]] == [
+    assert [candidate["id"] for candidate in _candidates(preview, bolt)] == [
         str(catalog.printings["bolt_new"].id),
         str(season.printings["bolt_extra"].id),
     ]

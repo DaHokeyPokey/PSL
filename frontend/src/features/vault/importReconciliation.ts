@@ -23,6 +23,11 @@ export function sectionExclusionReason(row: PreviewRow, destination: ImportDesti
   return `Rows in the ${row.section} section aren't added to a Profile Deck.`;
 }
 
+// A row's candidate printings; the preview lists each card's candidates once for every row naming it (#584).
+export function rowCandidates(row: PreviewRow, preview: ImportPreview): Printing[] {
+  return row.candidateSet === null ? [] : (preview.candidateSets[row.candidateSet] ?? []);
+}
+
 // Exact and inferred rows start on the backend printing, ambiguous rows unchosen,
 // and unsupported rows, or rows from a section the destination rejects, excluded.
 export function initialRowStates(preview: ImportPreview): ImportRowState[] {
@@ -88,7 +93,7 @@ export function importCommitRows(
 export function importedPrintingRows(preview: ImportPreview, states: readonly ImportRowState[]): ImportedPrintingRow[] {
   return preview.rows.flatMap((row, position) => {
     const state = states[position];
-    const printing = [row.printing, ...row.candidates].find(
+    const printing = [row.printing, ...rowCandidates(row, preview)].find(
       (option): option is Printing => option !== null && option.id === state?.printingId
     );
     return state && !state.excluded && printing

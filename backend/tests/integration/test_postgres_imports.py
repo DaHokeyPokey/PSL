@@ -181,6 +181,14 @@ def _preview_rows(response: Response) -> dict[int, dict[str, Any]]:
     return {row["line_number"]: row for row in response.json()["preview"]["rows"]}
 
 
+def _candidates(response: Response, row: dict[str, Any]) -> list[dict[str, Any]]:
+    """A preview row's candidate printings, from the preview's shared `candidate_sets`."""
+    candidates: list[dict[str, Any]] = response.json()["preview"]["candidate_sets"][
+        row["candidate_set"]
+    ]
+    return candidates
+
+
 def _resolved(rows: dict[int, dict[str, Any]]) -> dict[int, tuple[Any, ...]]:
     """Each preview row's status, section, printing and quantity."""
     return {
@@ -277,10 +285,8 @@ def test_a_vault_import_commits_the_reviewed_preview_rows_in_postgres(
                 7: ("ambiguous", "collection", None, 2),
             }
             assert rows[7]["issue"]["code"] == "import_ambiguous_card_name"
-            assert [card["id"] for card in rows[7]["candidates"]] == [
-                str(newer_twin.id),
-                str(twin.id),
-            ]
+            candidates = _candidates(preview, rows[7])
+            assert [card["id"] for card in candidates] == [str(newer_twin.id), str(twin.id)]
             assert await _vault(user.id) == before  # A preview writes nothing.
 
             # Until the user picks a printing the ambiguous row has none: sent as it is, it
@@ -293,7 +299,7 @@ def test_a_vault_import_commits_the_reviewed_preview_rows_in_postgres(
             assert await _vault(user.id) == before
 
             # The user picks the older printing, not the first candidate.
-            rows[7]["printing"] = rows[7]["candidates"][1]
+            rows[7]["printing"] = candidates[1]
             committed = await api.post(
                 VAULT_COMMIT, json={"rows": [*reviewed, _commit_row(rows[7])]}
             )
@@ -361,13 +367,11 @@ def test_a_deck_import_commits_the_reviewed_preview_rows_in_postgres(
                 9: ("exact", "maybeboard", str(maybe.id), 1),
             }
             assert rows[4]["issue"]["code"] == "import_inferred_printing"
-            assert [card["id"] for card in rows[4]["candidates"]] == [
-                str(newer_scout.id),
-                str(scout.id),
-            ]
+            candidates = _candidates(preview, rows[4])
+            assert [card["id"] for card in candidates] == [str(newer_scout.id), str(scout.id)]
 
             # The user swaps the suggestion for the other candidate.
-            rows[4]["printing"] = rows[4]["candidates"][1]
+            rows[4]["printing"] = candidates[1]
             sent = [_commit_row(row) for row in rows.values()]
             rejected = await api.post(DECK_COMMIT, json={**deck, "rows": sent})
             # Sideboard and maybeboard rows reject the whole import.

@@ -5378,7 +5378,7 @@ function previewRow(
     finish_hint: finishHint,
     source_metadata: {},
     printing,
-    candidates: [],
+    candidate_set: null,
     candidate_count: 0
   };
 }
@@ -5403,7 +5403,8 @@ function weeklyAddPreviewEnvelope(rows: Record<string, unknown>[]) {
         unsupported: 0,
         parse_error: 0
       },
-      rows
+      rows,
+      candidate_sets: []
     }
   };
 }

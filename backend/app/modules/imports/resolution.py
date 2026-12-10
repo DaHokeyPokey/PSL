@@ -123,7 +123,12 @@ async def resolve_printings(
         result = await db.execute(_candidates().where(CardPrinting.search_name.in_(names)))
         for card, set_record, allowed in result.all():
             by_name[card.search_name].append((card, set_record, bool(allowed)))
-    return tuple(_resolve_name(resolution, by_name, season_set_ids) for resolution in resolutions)
+    # One match per distinct (name, set code), reused by every row with it, so the work
+    # grows with the distinct cards, not the rows (#584).
+    matched: dict[tuple[str, str], RowResolution] = {}
+    return tuple(
+        _resolve_name(resolution, by_name, season_set_ids, matched) for resolution in resolutions
+    )
 
 
 async def resolve_for_destination(
@@ -275,11 +280,29 @@ def _resolve_name(
     resolution: RowResolution,
     by_name: dict[str, list[_Candidate]],
     season_set_ids: Set[UUID] | None,
+    matched: dict[tuple[str, str], RowResolution],
 ) -> RowResolution:
     name = _name_key(resolution)
     if name is None:
         return resolution
     row = resolution.row
+    set_code = (row.set_code or "").strip().lower()
+    first = matched.get((name, set_code))
+    if first is None:
+        first = matched[name, set_code] = _match_name(row, name, set_code, by_name, season_set_ids)
+        return first
+    # Rows with the same name and set code share the first one's match; only the row differs.
+    issue = None if first.issue is None else replace(first.issue, line_number=row.line_number)
+    return replace(first, row=row, issue=issue)
+
+
+def _match_name(
+    row: ImportRow,
+    name: str,
+    set_code: str,
+    by_name: dict[str, list[_Candidate]],
+    season_set_ids: Set[UUID] | None,
+) -> RowResolution:
     if not _matchable(name):
         return _issue(
             row,
@@ -290,7 +313,6 @@ def _resolve_name(
     matches = by_name.get(name, [])
     usable = [m for m in matches if m[2]]
     in_season = [m for m in usable if _in_season(m, season_set_ids)]
-    set_code = (row.set_code or "").strip().lower()
     # The set code narrows the match; when it finds no allowed printing, any set may.
     allowed = [m for m in in_season if m[1].code.lower() == set_code] or in_season
     if not allowed:

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.imports import limits
+from app.modules.imports import resolution as resolution_module
 from app.modules.imports.domain import (
     ImportDestination,
     ImportRow,
@@ -547,6 +548,29 @@ def test_duplicate_imported_names_resolve_every_row_from_one_query(catalog: Cata
     assert _candidate_ids(resolutions[0]) == _candidate_ids(resolutions[2])
     assert _candidate_ids(resolutions[0]) == _opt_candidate_ids(catalog)
     assert len(catalog.statements) == 1
+
+
+def test_rows_with_one_ambiguous_name_share_one_match_and_one_sort(
+    catalog: Catalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (single,) = _resolve_all(catalog, _named_row(1, "Opt"))
+    ordered: list[object] = []
+    candidate_order = resolution_module._candidate_order
+
+    def counted_order(candidate: Any) -> Any:
+        ordered.append(candidate)
+        return candidate_order(candidate)
+
+    monkeypatch.setattr(resolution_module, "_candidate_order", counted_order)
+    rows = [_named_row(line, " opt" if line % 2 else "Opt") for line in range(1, 1001)]
+
+    resolutions = _resolve_all(catalog, *rows)
+
+    # One sort of Opt's six allowed printings for the whole batch, not one per row (#584).
+    assert len(ordered) == single.candidate_count == 6
+    assert [r.row for r in resolutions] == rows
+    assert all(_summary(r) == _summary(single) for r in resolutions)
+    assert [r.issue.line_number if r.issue else None for r in resolutions] == list(range(1, 1001))
 
 
 def test_only_rows_without_any_exact_identifier_fall_back_to_the_name(catalog: Catalog) -> None:
