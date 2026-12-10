@@ -29,6 +29,7 @@ import {
   loadSeasonParticipants,
   loadSeasonSchedule,
   loadSeasonStandings,
+  publishSeasonSchedule,
   setScheduleMainTable,
   validateDraftSchedule,
   type CommissionerDashboardResponse,
@@ -63,7 +64,8 @@ const CATCH_UP_NOTHING_MISSING =
 type CancelSeasonDialogStep = "first" | "final";
 type CommissionerMessageQueue = "ask" | "disputes";
 // Why the published schedule is missing, when the commissioner can fix it from the dashboard.
-type DraftScheduleProblem = "missing" | "roster_changed" | "exceeds_regular_season";
+// "ready": a valid draft waits for the commissioner to publish it; loading the page never does (#586).
+type DraftScheduleProblem = "missing" | "ready" | "roster_changed" | "exceeds_regular_season";
 
 interface DashboardMatchEditForm {
   roundNumber: string;
@@ -510,25 +512,53 @@ function CommissionerDashboard() {
     confirmAction({
       confirmLabel: replaceExisting ? "Regenerate schedule" : "Generate schedule",
       message: replaceExisting
-        ? "Regenerate the schedule? This replaces the current draft schedule."
-        : "Generate the schedule for this season?",
+        ? "Regenerate and publish the schedule? This replaces the current draft schedule. Pending invites are cancelled and no one else can join."
+        : "Generate and publish the schedule? Pending invites are cancelled and no one else can join.",
       run: async () => {
         setIsGeneratingSchedule(true);
+        let hasNewDraft = false;
         try {
           await generateDraftSchedule(seasonId, replaceExisting);
-          // Loading the dashboard publishes the fresh draft.
+          hasNewDraft = true;
+          await publishSeasonSchedule(seasonId);
           setDashboard(await loadCommissionerDashboard());
-          setScheduleReloadKey((key) => key + 1);
         } catch (caught) {
           throw new Error(
             safeSeasonError(caught, replaceExisting ? "Schedule could not be regenerated." : "Schedule could not be generated.")
           );
         } finally {
+          // A refused publish leaves the new draft, so the card rechecks what blocks it.
+          if (hasNewDraft) {
+            setScheduleReloadKey((key) => key + 1);
+          }
           setIsGeneratingSchedule(false);
         }
       },
       success: replaceExisting ? "Schedule regenerated." : "Schedule generated.",
       title: replaceExisting ? "Regenerate schedule" : "Generate schedule"
+    });
+  }
+
+  function publishSchedule() {
+    const seasonId = currentSeasonId;
+    setScheduleError(null);
+    confirmAction({
+      confirmLabel: "Publish schedule",
+      message: "Publish the schedule? Pending invites are cancelled and no one else can join.",
+      run: async () => {
+        setIsGeneratingSchedule(true);
+        try {
+          await publishSeasonSchedule(seasonId);
+          setDashboard(await loadCommissionerDashboard());
+          setScheduleReloadKey((key) => key + 1);
+        } catch (caught) {
+          throw new Error(safeSeasonError(caught, "Schedule could not be published."));
+        } finally {
+          setIsGeneratingSchedule(false);
+        }
+      },
+      success: "Schedule published.",
+      title: "Publish schedule"
     });
   }
 
@@ -875,6 +905,7 @@ function CommissionerDashboard() {
           }
           onMainTableChange={(match, isMainTable) => setMainTableMatch(match, isMainTable)}
           onPageChange={setSchedulePageIndex}
+          onPublish={publishSchedule}
           onRegenerate={() => generateSchedule(true)}
           onSave={saveEditedMatch}
           onUpdateEditField={updateEditField}
@@ -1010,6 +1041,7 @@ function DashboardScheduleSection({
   onOpenMatch,
   onMainTableChange,
   onPageChange,
+  onPublish,
   onRegenerate,
   onSave,
   onUpdateEditField,
@@ -1033,6 +1065,7 @@ function DashboardScheduleSection({
   onOpenMatch: (matchId: string) => void;
   onMainTableChange: (match: ScheduleMatch, isMainTable: boolean) => void;
   onPageChange: (pageIndex: number) => void;
+  onPublish: () => void;
   onRegenerate: () => void;
   onSave: () => void;
   onUpdateEditField: <K extends keyof DashboardMatchEditForm>(
@@ -1095,6 +1128,19 @@ function DashboardScheduleSection({
             type="button"
           >
             Regenerate schedule
+          </button>
+        </div>
+      ) : null}
+      {!isLoading && draftProblem === "ready" ? (
+        <div className="psl-commissioner-empty-copy" role="status">
+          <p>The draft schedule is ready to publish.</p>
+          <button
+            className="button psl-vault-action-button"
+            disabled={isGenerating}
+            onClick={onPublish}
+            type="button"
+          >
+            Publish schedule
           </button>
         </div>
       ) : null}
@@ -1712,6 +1758,9 @@ async function findDraftScheduleProblem(
   }
   try {
     const validation = await validateDraftSchedule(seasonId);
+    if (validation.isValid) {
+      return "ready";
+    }
     if (validation.blockers.includes("schedule_membership_changed")) {
       return "roster_changed";
     }

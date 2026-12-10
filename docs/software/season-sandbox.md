@@ -140,19 +140,19 @@ Accept every invite before you move the clock: an invite expires seven days afte
 
 ### Generate and publish the schedule
 
-Generate the schedule after every invite is accepted. A draft made earlier no longer matches the player list, and the Dashboard then offers **Regenerate schedule** instead of publishing it.
+Generate the schedule after every invite is accepted. A draft made earlier no longer matches the player list, and the Dashboard then offers **Regenerate schedule** instead of **Publish schedule**.
 
 1. As `psl_commissioner`, on **Upcoming Seasons**, open your season, then open **Schedule**. It shows "No schedule available." and **Generate schedule**.
 2. Select **Generate schedule**. The draft appears one week at a time, and **Shuffle schedule** now works if you want other pairings.
 
-The draft is published when you open the Commissioner portal **Dashboard** while the season is current, which starts on the season start date. You do that right after the **Season start** jump below. Publishing closes the roster: pending invites are canceled and new invites can no longer be accepted.
+The draft stays a draft until you publish it with **Publish schedule** on the Commissioner portal **Dashboard**, which offers it while the season is current, from the season start date. You do that right after the **Season start** jump below. Opening the Dashboard never publishes anything. Publishing closes the roster: pending invites are canceled and new invites can no longer be accepted.
 
 Upcoming Seasons lists a season only before its start date. Once the season is current, generate the schedule from the **Dashboard** instead: its **Schedule** card shows "This season has no schedule yet." and **Generate schedule**, which generates and publishes the schedule in one step.
 
 ### Play the regular season
 
 1. In the toolbar, check that **Season** shows your season. Select **Season start** if the toolbar offers it: the page reloads, and the toolbar shows `regular season · week 1`. If the toolbar already shows `regular season · week 1`, the season starts today, so there is no jump to make.
-2. Open the Commissioner portal **Dashboard** (`/commissioner`). This publishes the draft, and the **Schedule** card shows the first week's matches. If the card shows **Generate schedule** instead, select it.
+2. Open the Commissioner portal **Dashboard** (`/commissioner`). The **Schedule** card shows "The draft schedule is ready to publish." Select **Publish schedule** and confirm, and the card shows the first week's matches. If the card shows **Generate schedule** instead, select it: it generates and publishes the schedule in one step.
 3. Play your own week by hand as `psl_commissioner`. From your season page (the current-season card on Home), open **Season Vault / Decks**, add this week's cards with **Weekly Add** and **Save Weekly Add**, optionally build and save a season deck of at least 40 cards, then open your match, enter the result and select **Submit result**. **Deck played (optional)** can stay on `No deck`. Until your opponent answers, you can **Edit** or **Withdraw** your entry.
 4. Close your match. While **Include me** is off, Complete this week leaves every match you play in open, even when your side is already in, and the playoffs cannot be generated while any regular-season match is open. Either switch to your opponent and select **Confirm** (or **Dispute**, which leaves the match for the commissioner), or tick **Include me**: your opponent confirms your entry, and Complete this week also fills the rest of your weekly adds and saves you a "Sandbox Deck". An entry nobody answers confirms itself at the end of its week, by the sandbox clock.
 5. Select **Complete this week**. For every other player it adds the week's cards up to their allowance, keeps a "Sandbox Deck" at the season's minimum size, and reports their matches: one player enters a random best-of-three score and the other confirms it. A player with too few cards for the deck plays without one. Then it moves the clock to the next week's start.

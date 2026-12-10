@@ -1951,7 +1951,7 @@ def test_postgres_sync_skips_only_a_bulk_file_a_successful_run_already_read(
     integration_loop.run_until_complete(check_skip())
 
 
-def test_commissioner_dashboard_loads_after_auto_publish_rolls_back(
+def test_commissioner_dashboard_loads_a_current_season_without_a_published_schedule(
     postgres_engine: AsyncEngine,
     integration_loop: asyncio.AbstractEventLoop,
 ) -> None:
@@ -1997,7 +1997,7 @@ def test_commissioner_dashboard_loads_after_auto_publish_rolls_back(
             )
 
         try:
-            # No draft schedule exists, so the dashboard's auto-publish fails and rolls back.
+            # No schedule is published, so the dashboard shows the schedule as pending.
             async with sessionmaker() as session:
                 result = await season_services.get_commissioner_dashboard(
                     session,
@@ -3072,9 +3072,9 @@ def test_publish_schedule_rereads_a_commissioner_flag_changed_after_the_season_w
                     )
                 )
 
-        async with sessionmaker() as dashboard_session:
-            # The dashboard loads the season before auto-publish takes its lock.
-            preloaded = await dashboard_session.get(Season, season_id)
+        async with sessionmaker() as publish_session:
+            # The session loads the season before publish takes its lock.
+            preloaded = await publish_session.get(Season, season_id)
             assert preloaded is not None
             assert preloaded.include_commissioner_as_member is False
 
@@ -3087,7 +3087,7 @@ def test_publish_schedule_rereads_a_commissioner_flag_changed_after_the_season_w
 
             with pytest.raises(schedule_services.ScheduleValidationError) as error:
                 await schedule_services.publish_schedule(
-                    dashboard_session,
+                    publish_session,
                     season_id=season_id,
                     actor_user_id=commissioner_id,
                     actor_global_roles=(),

@@ -7,7 +7,6 @@ from typing import cast
 
 from sqlalchemy import func, select
 
-from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import CardPrinting
 from app.modules.seasons.models import (
     Season,
@@ -103,18 +102,9 @@ async def get_commissioner_dashboard(
 
     focus, season = chosen
     current_schedule: SeasonSchedule | None = None
-    season_id = season.id
     if focus == "current":
-        current_schedule = await _load_or_publish_current_regular_schedule(
-            db,
-            season_id=season_id,
-            actor_user_id=actor_user_id,
-            actor_global_roles=(GlobalRole.ADMIN,) if actor_is_admin else (),
-        )
-        if current_schedule is None:
-            # The failed auto-publish rolled the session back, which expires the loaded season.
-            reloaded = await db.execute(select(Season).where(Season.id == season_id))
-            season = cast(Season, reloaded.scalars().one())
+        # A read: publishing is the commissioner's explicit step, never a side effect (#586).
+        current_schedule = await _load_published_regular_schedule(db, season_id=season.id)
     selected_set = (
         await _load_allowed_set(db, set_id=season.selected_set_id, held=True)
         if season.selected_set_id is not None
@@ -190,31 +180,6 @@ async def _build_current_commissioner_dashboard_state(
         )
     )
     return current_week_label, members
-
-async def _load_or_publish_current_regular_schedule(
-    db: SeasonDbSession,
-    *,
-    season_id: uuid.UUID,
-    actor_user_id: uuid.UUID,
-    actor_global_roles: tuple[GlobalRole, ...],
-) -> SeasonSchedule | None:
-    published_schedule = await _load_published_regular_schedule(db, season_id=season_id)
-    if published_schedule is not None:
-        return published_schedule
-
-    from app.modules.seasons import schedules as schedule_services
-
-    try:
-        result = await schedule_services.publish_schedule(
-            db,
-            season_id=season_id,
-            actor_user_id=actor_user_id,
-            actor_global_roles=actor_global_roles,
-            request_id=None,
-        )
-    except schedule_services.ScheduleServiceError:
-        return None
-    return result.schedule
 
 def _dashboard_member_result(
     *,
