@@ -14,7 +14,7 @@ import {
   X
 } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
 import {
@@ -203,7 +203,8 @@ function CommissionerDashboard() {
   const [isCancelingSeason, setIsCancelingSeason] = useState(false);
   // A failed cancel stays in its dialog (#361).
   const [cancelSeasonError, setCancelSeasonError] = useState<string | null>(null);
-  const [isCatchUpDialogOpen, setIsCatchUpDialogOpen] = useState(false);
+  // The season the Finish catch-up dialog is open for: the focus or one from the list (#628).
+  const [catchUpSeasonId, setCatchUpSeasonId] = useState<string | null>(null);
   const [catchUpStatus, setCatchUpStatus] = useState<SeasonCatchUpStatus | null>(null);
   const [catchUpStatusError, setCatchUpStatusError] = useState<string | null>(null);
   const [isFinishingCatchUp, setIsFinishingCatchUp] = useState(false);
@@ -433,7 +434,13 @@ function CommissionerDashboard() {
     setNotice(null);
     try {
       await cancelSeason(cancelableSeasonId);
-      setDashboard({ focus: "none", season: null, currentWeekLabel: null, members: [] });
+      setDashboard((current) => ({
+        focus: "none",
+        season: null,
+        currentWeekLabel: null,
+        members: [],
+        seasonsNeedingAction: current?.seasonsNeedingAction ?? []
+      }));
       setSchedule(null);
       setCancelSeasonDialogStep(null);
       setNotice(`${cancelSeasonLabel} season canceled.`);
@@ -445,7 +452,7 @@ function CommissionerDashboard() {
   }
 
   async function requestFinishCatchUp(seasonId: string) {
-    setIsCatchUpDialogOpen(true);
+    setCatchUpSeasonId(seasonId);
     setCatchUpStatus(null);
     setCatchUpStatusError(null);
     setActionError(null);
@@ -457,13 +464,27 @@ function CommissionerDashboard() {
     }
   }
 
-  async function confirmFinishCatchUp(seasonId: string) {
+  async function confirmFinishCatchUp() {
+    const seasonId = catchUpSeasonId;
+    if (seasonId === null) {
+      return;
+    }
     setIsFinishingCatchUp(true);
     try {
       const finishedSeason = await finishCatchUp(seasonId);
-      setDashboard((current) => (current ? { ...current, season: finishedSeason } : current));
-      setIsCatchUpDialogOpen(false);
-      setNotice("Catch-up finished.");
+      setCatchUpSeasonId(null);
+      if (seasonId === dashboard?.season?.id) {
+        setDashboard((current) => (current ? { ...current, season: finishedSeason } : current));
+        setNotice("Catch-up finished.");
+        return;
+      }
+      // A listed season: the focus and the list recompute, and it may now need Archive (#628).
+      try {
+        setDashboard(await loadCommissionerDashboard());
+        setNotice("Catch-up finished.");
+      } catch {
+        setNotice("Catch-up finished. Reload the page to see the latest dashboard.");
+      }
     } catch (caught) {
       // The dialog stays open with the error, so the commissioner can retry or keep catch-up (#361).
       setCatchUpStatusError(safeSeasonError(caught, "Catch-up could not be finished."));
@@ -705,6 +726,17 @@ function CommissionerDashboard() {
     );
   }
 
+  const finishCatchUpDialog = (
+    <DashboardFinishCatchUpDialog
+      error={catchUpStatusError}
+      isFinishing={isFinishingCatchUp}
+      isOpen={catchUpSeasonId !== null}
+      onCancel={() => setCatchUpSeasonId(null)}
+      onConfirm={() => void confirmFinishCatchUp()}
+      status={catchUpStatus}
+    />
+  );
+
   if (!dashboard || dashboard.focus === "none" || !dashboard.season) {
     return (
       <section
@@ -725,6 +757,11 @@ function CommissionerDashboard() {
           </div>
           <LayoutDashboard aria-hidden="true" size={24} />
         </div>
+        <DashboardSeasonsNeedingAction
+          onFinishCatchUp={(seasonId) => void requestFinishCatchUp(seasonId)}
+          seasons={dashboard?.seasonsNeedingAction ?? []}
+        />
+        {finishCatchUpDialog}
       </section>
     );
   }
@@ -873,6 +910,10 @@ function CommissionerDashboard() {
         </div>
       </div>
 
+      <DashboardSeasonsNeedingAction
+        onFinishCatchUp={(seasonId) => void requestFinishCatchUp(seasonId)}
+        seasons={dashboard.seasonsNeedingAction}
+      />
       {canInviteUsers ? <SeasonInvitePanel invites={invites} seasonId={activeSeason.id} /> : null}
       {isCurrentSeason ? (
         <DashboardPlayoffPrepSection
@@ -942,16 +983,51 @@ function CommissionerDashboard() {
         seasonName={activeSeason.name}
         step={cancelSeasonDialogStep}
       />
-      <DashboardFinishCatchUpDialog
-        error={catchUpStatusError}
-        isFinishing={isFinishingCatchUp}
-        isOpen={isCatchUpDialogOpen}
-        onCancel={() => setIsCatchUpDialogOpen(false)}
-        onConfirm={() => void confirmFinishCatchUp(activeSeason.id)}
-        status={catchUpStatus}
-      />
+      {finishCatchUpDialog}
       {/* Last, so Back or a link opens it over any dialog still open (#361). */}
       {leaveWarning}
+    </section>
+  );
+}
+
+// The focus shows one season; every other season still waiting on the commissioner links to its
+// Manage page, so none drops out of reach (#628).
+function DashboardSeasonsNeedingAction({
+  onFinishCatchUp,
+  seasons
+}: {
+  onFinishCatchUp: (seasonId: string) => void;
+  seasons: CommissionerDashboardResponse["seasonsNeedingAction"];
+}) {
+  if (seasons.length === 0) {
+    return null;
+  }
+  return (
+    <section aria-labelledby="seasons-needing-action-heading" className="psl-commissioner-panel">
+      <h3 className="title is-6" id="seasons-needing-action-heading">
+        Other seasons that need you
+      </h3>
+      <ul>
+        {seasons.map((season) => (
+          <li key={season.id}>
+            <Link to={`/commissioner/seasons/${encodeURIComponent(season.id)}/manage`}>{season.name}</Link>
+            {": "}
+            {season.action === "archive" ? (
+              "Archive"
+            ) : (
+              // The Manage page has no Finish catch-up, so the list offers it here.
+              <button
+                aria-label={`Finish catch-up for ${season.name}`}
+                className="button is-small psl-vault-action-button"
+                onClick={() => onFinishCatchUp(season.id)}
+                type="button"
+              >
+                Finish catch-up
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

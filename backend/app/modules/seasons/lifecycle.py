@@ -61,7 +61,9 @@ from .shared import (
     ENDED_SEASON_STATUSES,
     PUBLISHED_LIFECYCLE_STATUSES,
     RESERVED_LIFECYCLE_STATUSES,
+    CommissionerSeasonAction,
     CommissionerSeasonFocusKind,
+    CommissionerSeasonNeedingActionResult,
     CreatedSeasonResult,
     PlayoffEndBeforeBracketError,
     SeasonCapacityError,
@@ -357,8 +359,11 @@ def _choose_commissioner_focus(
             current.append(season)
         elif lifecycle.status is SeasonStatus.SCHEDULED:
             upcoming.append(season)
-        elif lifecycle.status in {SeasonStatus.COMPLETED, SeasonStatus.ARCHIVED} and (
-            _season_in_dashboard_completed_buffer(season, now=now)
+        # Nothing archives a season on its own, so an ended season stays until it is archived;
+        # only an archived one leaves after the buffer (#628).
+        elif lifecycle.status is SeasonStatus.COMPLETED or (
+            lifecycle.status is SeasonStatus.ARCHIVED
+            and _season_in_dashboard_completed_buffer(season, now=now)
         ):
             completed.append(season)
 
@@ -369,6 +374,26 @@ def _choose_commissioner_focus(
     if upcoming:
         return "upcoming", min(upcoming, key=lambda season: season.season_start_date or date.max)
     return None
+
+def _commissioner_seasons_needing_action(
+    seasons: list[Season],
+    *,
+    focus_season: Season | None,
+) -> tuple[CommissionerSeasonNeedingActionResult, ...]:
+    needing_action: list[CommissionerSeasonNeedingActionResult] = []
+    for season in sorted(seasons, key=_season_completion_date):
+        action: CommissionerSeasonAction
+        if season is focus_season:
+            continue
+        if season.in_catch_up:
+            action = "finish_catch_up"
+        # Ended by its dates and not archived: Archive works now (`can_archive` uses the same dates).
+        elif _lifecycle_state(season).status is SeasonStatus.COMPLETED:
+            action = "archive"
+        else:
+            continue
+        needing_action.append(CommissionerSeasonNeedingActionResult(season=season, action=action))
+    return tuple(needing_action)
 
 async def list_commissioner_upcoming_seasons(
     db: SeasonDbSession,

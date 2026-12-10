@@ -582,6 +582,7 @@ def test_commissioner_dashboard_returns_current_summary_and_member_cards(
             auto_archive_due_at=None,
         ),
     )
+    catch_up_season = _season(set_record.id, commissioner.id, name="Catch-up Season")
     calls: list[dict[str, object]] = []
 
     async def fake_get_commissioner_dashboard(*args: object, **kwargs: object) -> (
@@ -592,6 +593,12 @@ def test_commissioner_dashboard_returns_current_summary_and_member_cards(
             focus="current",
             detail=detail,
             current_week_label="Week 3",
+            seasons_needing_action=(
+                season_services.CommissionerSeasonNeedingActionResult(
+                    season=catch_up_season,
+                    action="finish_catch_up",
+                ),
+            ),
             members=(
                 CommissionerDashboardMemberResult(
                     user=commissioner,
@@ -655,6 +662,9 @@ def test_commissioner_dashboard_returns_current_summary_and_member_cards(
             "match_record": "1-1",
             "total_card_pool_count": 48,
         },
+    ]
+    assert body["seasons_needing_action"] == [
+        {"id": str(catch_up_season.id), "name": "Catch-up Season", "action": "finish_catch_up"}
     ]
 
 def test_commissioner_focus_selects_current_before_upcoming(
@@ -823,6 +833,169 @@ def test_commissioner_focus_keeps_a_fully_past_season_in_catch_up_current(
     assert result.focus == "current"
     assert result.detail is not None
     assert result.detail.season is season
+
+@pytest.mark.parametrize(
+    ("status", "now", "expected_focus"),
+    [
+        (SeasonStatus.ACTIVE, datetime(2026, 6, 20, 12, 0, tzinfo=UTC), "latest_completed"),
+        (SeasonStatus.COMPLETED, datetime(2026, 6, 20, 12, 0, tzinfo=UTC), "latest_completed"),
+        (SeasonStatus.ARCHIVED, datetime(2026, 6, 10, 12, 0, tzinfo=UTC), "latest_completed"),
+        (SeasonStatus.ARCHIVED, datetime(2026, 6, 20, 12, 0, tzinfo=UTC), "upcoming"),
+    ],
+    ids=[
+        "not_archived_past_the_buffer",
+        "finalized_not_archived_past_the_buffer",
+        "archived_inside_the_buffer",
+        "archived_past_the_buffer",
+    ],
+)
+def test_commissioner_focus_keeps_an_ended_season_until_it_is_archived(
+    monkeypatch: pytest.MonkeyPatch,
+    status: SeasonStatus,
+    now: datetime,
+    expected_focus: str,
+) -> None:
+    actor = _user(username="commish")
+    set_record = _set_record()
+    # The playoffs ended on 4 June, so the 7-day buffer runs out after 11 June (#628).
+    ended_season = _season(
+        set_record.id,
+        actor.id,
+        name="Ended Season",
+        status=status,
+        season_start_date=date(2026, 5, 1),
+        season_end_date=date(2026, 5, 28),
+        playoff_start_date=date(2026, 5, 29),
+        playoff_end_date=date(2026, 6, 4),
+    )
+    upcoming_season = _season(
+        set_record.id,
+        actor.id,
+        name="Upcoming Season",
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2026, 7, 4),
+        season_end_date=date(2026, 8, 29),
+    )
+    db = FakeSeasonSession(execute_results=[[upcoming_season, ended_season], [set_record]])
+    monkeypatch.setattr(season_shared, "utc_now", lambda: now)
+
+    result = asyncio.run(
+        season_services.get_commissioner_dashboard(
+            db,
+            actor_user_id=actor.id,
+        )
+    )
+
+    assert result.focus == expected_focus
+    assert result.detail is not None
+    assert result.detail.season is (
+        upcoming_season if expected_focus == "upcoming" else ended_season
+    )
+    # The focus season is never listed again, and an archived season needs nothing.
+    assert result.seasons_needing_action == ()
+
+
+def test_commissioner_dashboard_lists_the_other_seasons_that_need_an_action(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    actor = _user(username="commish")
+    set_record = _set_record()
+    current_season = _season(
+        set_record.id,
+        actor.id,
+        name="Current Season",
+        status=SeasonStatus.ACTIVE,
+        season_start_date=date(2026, 6, 1),
+        season_end_date=date(2026, 8, 31),
+    )
+    # Every date has passed, but catch-up is still open, so it counts as current too; the newer
+    # season wins the focus (#628).
+    catch_up_season = _season(
+        set_record.id,
+        actor.id,
+        name="Catch-up Season",
+        status=SeasonStatus.ACTIVE,
+        catch_up=True,
+        season_start_date=date(2026, 2, 7),
+        season_end_date=date(2026, 4, 25),
+        playoff_start_date=date(2026, 4, 30),
+        playoff_end_date=date(2026, 5, 7),
+    )
+    unarchived_season = _season(
+        set_record.id,
+        actor.id,
+        name="Unarchived Season",
+        status=SeasonStatus.COMPLETED,
+        season_start_date=date(2026, 1, 3),
+        season_end_date=date(2026, 3, 28),
+        playoff_start_date=date(2026, 4, 4),
+        playoff_end_date=date(2026, 4, 11),
+    )
+    # Playoffs finalized before their end date: Archive won't work until then, so it isn't listed.
+    finalized_early_season = _season(
+        set_record.id,
+        actor.id,
+        name="Finalized Early Season",
+        status=SeasonStatus.COMPLETED,
+        season_start_date=date(2026, 3, 7),
+        season_end_date=date(2026, 5, 30),
+        playoff_start_date=date(2026, 6, 6),
+        playoff_end_date=date(2026, 6, 27),
+    )
+    archived_season = _season(
+        set_record.id,
+        actor.id,
+        name="Archived Season",
+        status=SeasonStatus.ARCHIVED,
+        season_start_date=date(2025, 10, 4),
+        season_end_date=date(2025, 12, 27),
+        playoff_start_date=date(2026, 1, 3),
+        playoff_end_date=date(2026, 1, 10),
+    )
+    upcoming_season = _season(
+        set_record.id,
+        actor.id,
+        name="Upcoming Season",
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2026, 9, 5),
+        season_end_date=date(2026, 11, 28),
+        playoff_start_date=date(2026, 12, 5),
+        playoff_end_date=date(2026, 12, 12),
+    )
+    db = FakeSeasonSession(
+        execute_results=[
+            [
+                current_season,
+                catch_up_season,
+                unarchived_season,
+                finalized_early_season,
+                archived_season,
+                upcoming_season,
+            ],
+            [],  # No published schedule yet.
+            [set_record],
+        ]
+    )
+    monkeypatch.setattr(
+        season_shared,
+        "utc_now",
+        lambda: datetime(2026, 6, 15, 12, 0, tzinfo=UTC),
+    )
+
+    result = asyncio.run(
+        season_services.get_commissioner_dashboard(
+            db,
+            actor_user_id=actor.id,
+        )
+    )
+
+    assert result.focus == "current"
+    assert result.detail is not None
+    assert result.detail.season is current_season
+    assert [(item.season, item.action) for item in result.seasons_needing_action] == [
+        (unarchived_season, "archive"),
+        (catch_up_season, "finish_catch_up"),
+    ]
 
 def test_commissioner_dashboard_current_includes_week_standings_and_pool_counts(
     monkeypatch: pytest.MonkeyPatch,
