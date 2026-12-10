@@ -4,7 +4,7 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Coroutine, Generator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Never, TypeVar, cast
 from unittest.mock import ANY
@@ -16,6 +16,7 @@ from starlette.types import Message, Receive, Scope, Send
 
 from app.core.config import Settings, get_settings
 from app.core.errors import ApiError
+from app.core.security import utc_now
 from app.db.session import get_db_session
 from app.main import app
 from app.modules.audit.models import AuditLog, AuditOutcome
@@ -41,7 +42,9 @@ from app.modules.auth.services import (
     LoginResult,
     RegistrationResult,
 )
+from app.modules.auth.sessions import SESSION_TTL, build_user_session
 from app.modules.users.models import User, UserStatus
+from tests.support.db_fakes import FakeExecuteResult
 
 _T = TypeVar("_T")
 
@@ -84,6 +87,18 @@ class AuditCapturingDb(FakeDb):
 
     async def __aexit__(self, *exc_info: object) -> None:
         return None
+
+
+class StoredSessionDb(AuditCapturingDb):
+    """Answers the real session check's queries from one stored session and its user."""
+
+    def __init__(self, session: UserSession, user: User) -> None:
+        super().__init__()
+        self.rows: dict[object, list[object]] = {UserSession: [session], User: [user]}
+
+    async def execute(self, statement: Any) -> FakeExecuteResult:
+        # Role and permission lookups find nothing: the checks under test need only these rows.
+        return FakeExecuteResult(self.rows.get(statement.column_descriptions[0]["entity"], []))
 
 
 class FakeAuthRateLimiter:
@@ -252,6 +267,15 @@ def make_session(user_id: uuid.UUID) -> UserSession:
         user_id=user_id,
         session_token_hash="sha256:session",
         expires_at=datetime(2026, 6, 7, 12, 0, tzinfo=UTC),
+    )
+
+
+def _sets_a_session_cookie(response: Any) -> bool:
+    """True when a Set-Cookie header gives the session cookie a value; clearing it doesn't count."""
+    prefix = f"{get_settings().session_cookie_name}="
+    return any(
+        header.startswith(prefix) and header.split(";", 1)[0].removeprefix(prefix).strip('"')
+        for header in response.headers.get_list("set-cookie")
     )
 
 
@@ -1602,6 +1626,43 @@ def test_me_blocks_disabled_accounts() -> None:
 
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "account_disabled"
+
+
+def test_an_expired_session_is_refused_and_not_extended() -> None:
+    user = make_user()
+    expired = build_user_session(
+        user_id=user.id, now=utc_now() - SESSION_TTL - timedelta(minutes=1)
+    )
+    expires_at = expired.session.expires_at
+    app.dependency_overrides[get_db_session] = lambda: StoredSessionDb(expired.session, user)
+    client = TestClient(app, cookies={"psl_session": expired.raw_session_token})
+
+    response = client.get("/api/v1/auth/me")
+
+    assert response.status_code == 401
+    assert response.json() == {
+        "error": {
+            "code": "unauthenticated",
+            "message": "Authentication required.",
+            "request_id": ANY,
+        }
+    }
+    assert expired.session.expires_at == expires_at
+    assert not _sets_a_session_cookie(response)
+
+
+def test_a_disabled_account_with_a_live_session_is_refused_and_signed_out() -> None:
+    user = make_user(status=UserStatus.DISABLED)
+    live = build_user_session(user_id=user.id)
+    app.dependency_overrides[get_db_session] = lambda: StoredSessionDb(live.session, user)
+    client = TestClient(app, cookies={"psl_session": live.raw_session_token})
+
+    response = client.get("/api/v1/auth/me")
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "account_disabled"
+    assert live.session.revoked_at is not None
+    assert not _sets_a_session_cookie(response)
 
 
 def test_require_verified_user_blocks_pending_users() -> None:
