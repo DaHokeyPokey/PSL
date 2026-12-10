@@ -118,6 +118,7 @@ export interface VaultCardInteractionModel {
   setSavedVaultVersion: StateSetter<string | null>;
   // Bumped by every save taken in, so a Vault load sent before it is dropped.
   vaultWriteRef: MutableRefObject<number>;
+  isWorkspaceVaultLoaded: boolean;
   setIsWorkspaceVaultLoaded: StateSetter<boolean>;
   setDecks: StateSetter<VaultDeck[]>;
   // Adds cards to a deck at once, or once its detail loads (#440).
@@ -135,7 +136,7 @@ export interface VaultCardInteractionModel {
 }
 
 export function createVaultCardInteractions(model: VaultCardInteractionModel) {
-  const { activeDeck, activeDeckDropTargetId, activeVaultDropTargetPane, isSeasonWorkspace, ownedCards, paginatedSearchCards, searchSelectedCardIds, searchSelectedCardQuantities, setSearchSelectedCardIds, setSearchSelectedCardQuantities, vaultSelectedCardIds, vaultSelectedCardQuantities, setVaultSelectedCardIds, setVaultSelectedCardQuantities, deckSelectedCardIds, setDeckSelectedCardIds, setDeckDragSelectionIds, sourceDragSelectionIds, setSourceDragSelectionIds, setSourceDragModule, setActiveDeckDropTargetId, setActiveVaultDropTargetPane, sourceDragSelectionIdsRef, sourceDragModuleRef, sourceDropHandledRef, sourceDragFinishedRef, sourcePointerDragStartRef, deckDragSelectionIdsRef, deckDragFinishedRef, deckPointerDragStartRef, sourceDropModule, sourceDropTargetIsAvailable, vaultDropTargetIsAvailable, visibleSearchSelectionIds, visibleVaultSelectionIds, visibleDeckSelectionIds, currentVaultFilters, submittedVaultFilters, setSubmittedVaultFilters, setOwnedCards, setSavedOwnedCards, savedVaultVersion, setSavedVaultVersion, vaultWriteRef, setIsWorkspaceVaultLoaded, setProfileVaultError, setVaultNotice, setIsSavingProfileVault, setVaultPage, confirmAction, setDecks, addCardsToDeck, setPaneModule, paneModule } = model;
+  const { activeDeck, activeDeckDropTargetId, activeVaultDropTargetPane, isSeasonWorkspace, ownedCards, paginatedSearchCards, searchSelectedCardIds, searchSelectedCardQuantities, setSearchSelectedCardIds, setSearchSelectedCardQuantities, vaultSelectedCardIds, vaultSelectedCardQuantities, setVaultSelectedCardIds, setVaultSelectedCardQuantities, deckSelectedCardIds, setDeckSelectedCardIds, setDeckDragSelectionIds, sourceDragSelectionIds, setSourceDragSelectionIds, setSourceDragModule, setActiveDeckDropTargetId, setActiveVaultDropTargetPane, sourceDragSelectionIdsRef, sourceDragModuleRef, sourceDropHandledRef, sourceDragFinishedRef, sourcePointerDragStartRef, deckDragSelectionIdsRef, deckDragFinishedRef, deckPointerDragStartRef, sourceDropModule, sourceDropTargetIsAvailable, vaultDropTargetIsAvailable, visibleSearchSelectionIds, visibleVaultSelectionIds, visibleDeckSelectionIds, currentVaultFilters, submittedVaultFilters, setSubmittedVaultFilters, setOwnedCards, setSavedOwnedCards, savedVaultVersion, setSavedVaultVersion, vaultWriteRef, isWorkspaceVaultLoaded, setIsWorkspaceVaultLoaded, setProfileVaultError, setVaultNotice, setIsSavingProfileVault, setVaultPage, confirmAction, setDecks, addCardsToDeck, setPaneModule, paneModule } = model;
 
 function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     setSearchSelectedCardIds((currentSelectionIds) =>
@@ -803,7 +804,8 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
 
   function addSourceCardsToVault(selectionIds: string[], pane: VaultPane): boolean {
     const cardsToAdd = selectedSourceCards("Search", selectionIds);
-    if (cardsToAdd.length === 0) {
+    // A Vault still loading, or one that failed to load, takes no cards (#627).
+    if (!isWorkspaceVaultLoaded || cardsToAdd.length === 0) {
       return false;
     }
 

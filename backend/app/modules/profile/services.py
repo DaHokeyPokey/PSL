@@ -906,7 +906,7 @@ async def save_profile_vault(
     *,
     user_id: uuid.UUID,
     items: list[ProfileVaultSaveItem],
-    vault_version: str | None = None,
+    vault_version: str | None,
     request_id: str | None = None,
     now: datetime | None = None,
 ) -> ProfileVaultResult:

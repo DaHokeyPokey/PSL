@@ -546,6 +546,7 @@ def test_a_vault_write_waiting_on_a_vault_row_does_not_deadlock_with_its_writer(
             )
         )
         reached, release = asyncio.Event(), asyncio.Event()
+        loaded = await _run(profile_vault.get_profile_vault, user_id=owner.id)
 
         async def vault_row_writer() -> str:
             async with db_session.get_sessionmaker()() as db:
@@ -578,6 +579,7 @@ def test_a_vault_write_waiting_on_a_vault_row_does_not_deadlock_with_its_writer(
                         card_printing_id=new_card, personal_quantity=1
                     ),
                 ],
+                vault_version=loaded.version,
             )
             if write == "save"
             else _run(

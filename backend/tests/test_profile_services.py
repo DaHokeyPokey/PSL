@@ -1526,10 +1526,8 @@ def test_profile_vault_domain_exports_are_vault_owned() -> None:
     assert callable(vault_profile_vault.save_profile_vault)
 
 
-@pytest.mark.parametrize("sends_version", [True, False], ids=["current-version", "no-version"])
 def test_save_profile_vault_replaces_personal_quantities_and_preserves_floor(
     monkeypatch: pytest.MonkeyPatch,
-    sends_version: bool,
 ) -> None:
     user = make_user()
     removed_set = make_set_record(code="one", name="Phyrexia: All Will Be One")
@@ -1582,9 +1580,8 @@ def test_save_profile_vault_replaces_personal_quantities_and_preserves_floor(
 
     save_item_cls = getattr(profile_services, "ProfileVaultSaveItem")
     save_profile_vault = getattr(profile_services, "save_profile_vault")
-    # The version this client loaded matches the stored Vault; an older client sends none.
+    # The version this client loaded matches the stored Vault.
     stored_version = vault_profile_vault.profile_vault_version([removed_entry, kept_entry])
-    loaded_version = stored_version if sends_version else None
     result = asyncio.run(
         save_profile_vault(
             cast(profile_services.ProfileDbSession, db),
@@ -1593,7 +1590,7 @@ def test_save_profile_vault_replaces_personal_quantities_and_preserves_floor(
                 save_item_cls(card_printing_id=kept_card.id, personal_quantity=0),
                 save_item_cls(card_printing_id=added_card.id, personal_quantity=1),
             ],
-            vault_version=loaded_version,
+            vault_version=stored_version,
             request_id="req-456",
         )
     )
@@ -1611,7 +1608,12 @@ def test_save_profile_vault_replaces_personal_quantities_and_preserves_floor(
     assert items_by_card_id[added_card.id].total_quantity == 1
 
 
-def test_save_profile_vault_refuses_a_save_made_against_an_older_vault_version() -> None:
+# A save with no version (its Vault never loaded) is refused too: it would wipe every copy it
+# doesn't list (#627).
+@pytest.mark.parametrize("sends_version", [True, False], ids=["older-version", "no-version"])
+def test_save_profile_vault_refuses_a_save_made_against_an_older_vault_version(
+    sends_version: bool,
+) -> None:
     user = make_user()
     set_record = make_set_record()
     card = make_card_printing(set_record.id, name="Llanowar Stalker", collector_number="168")
@@ -1619,7 +1621,7 @@ def test_save_profile_vault_refuses_a_save_made_against_an_older_vault_version()
     loaded = make_profile_vault_entry(
         user_id=user.id, card_printing_id=card.id, personal_quantity=0, season_floor_quantity=2
     )
-    loaded_version = vault_profile_vault.profile_vault_version([loaded])
+    loaded_version = vault_profile_vault.profile_vault_version([loaded]) if sends_version else None
     # ... then the season ended and moved them into the personal quantity.
     stored = make_profile_vault_entry(
         user_id=user.id, card_printing_id=card.id, personal_quantity=2, season_floor_quantity=0
@@ -1663,7 +1665,12 @@ def test_a_vault_write_locks_its_owner_for_no_key_update(write: str) -> None:
     session = cast(vault_profile_vault.ProfileVaultDbSession, db)
     owner_id = uuid.uuid4()
     write_call = (
-        vault_profile_vault.save_profile_vault(session, user_id=owner_id, items=[])
+        vault_profile_vault.save_profile_vault(
+            session,
+            user_id=owner_id,
+            items=[],
+            vault_version=vault_profile_vault.profile_vault_version([]),
+        )
         if write == "save"
         else vault_profile_vault.import_profile_vault(
             session,
@@ -1730,6 +1737,7 @@ def test_save_profile_vault_audits_failed_duplicate_card_save() -> None:
                     save_item_cls(card_printing_id=card_id, personal_quantity=1),
                     save_item_cls(card_printing_id=card_id, personal_quantity=2),
                 ],
+                vault_version=vault_profile_vault.profile_vault_version([]),
                 request_id="req-789",
             )
         )
@@ -1778,6 +1786,7 @@ def test_save_profile_vault_refuses_a_total_past_the_vault_bound_and_changes_not
                         card_printing_id=card.id, personal_quantity=100_000
                     )
                 ],
+                vault_version=vault_profile_vault.profile_vault_version([entry]),
                 request_id="req-304",
             )
         )
@@ -1815,6 +1824,7 @@ def test_save_profile_vault_accepts_the_vault_bound_with_no_season_copies() -> N
                     card_printing_id=card.id, personal_quantity=100_000
                 )
             ],
+            vault_version=vault_profile_vault.profile_vault_version([]),
             request_id="req-304",
         )
     )
@@ -1824,13 +1834,18 @@ def test_save_profile_vault_accepts_the_vault_bound_with_no_season_copies() -> N
 
 
 def _save_vault(
-    db: FakeSession, user: User, *items: vault_profile_vault.ProfileVaultSaveItem
+    db: FakeSession,
+    user: User,
+    *items: vault_profile_vault.ProfileVaultSaveItem,
+    loaded: list[vault_models.ProfileVaultEntry] | None = None,
 ) -> vault_profile_vault.ProfileVaultResult:
+    """Saves `items` over the Vault the client loaded: `loaded`, empty by default."""
     return asyncio.run(
         vault_profile_vault.save_profile_vault(
             cast(vault_profile_vault.ProfileVaultDbSession, db),
             user_id=user.id,
             items=list(items),
+            vault_version=vault_profile_vault.profile_vault_version(loaded or []),
             request_id="req-577",
         )
     )
@@ -1874,6 +1889,7 @@ def test_save_profile_vault_keeps_each_finish_of_a_printing_apart(
         user,
         save(card_printing_id=card.id, personal_quantity=3),
         save(card_printing_id=card.id, personal_quantity=2, finish=CardFinish.FOIL),
+        loaded=[nonfoil, foil],
     )
 
     # One printing in two finishes: two rows, and the foil one's save changes nothing.
@@ -1983,6 +1999,7 @@ def test_save_profile_vault_keeps_a_saved_finish_its_printing_no_longer_lists() 
         vault_profile_vault.ProfileVaultSaveItem(
             card_printing_id=card.id, personal_quantity=4, finish=CardFinish.FOIL
         ),
+        loaded=[foil],
     )
 
     assert [(item.entry.finish, item.total_quantity) for item in result.items] == [

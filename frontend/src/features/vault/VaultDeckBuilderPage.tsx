@@ -839,7 +839,9 @@ function useVaultWorkspace({
         ? "Vault"
         : null);
   const sourceDropTargetIsAvailable = sourceDropModule !== null;
-  const vaultDropTargetIsAvailable = !isSeasonWorkspace && sourceDropModule === "Search";
+  // Like a deck (#440), the Vault takes cards and saves only once loaded: a save from a Vault that never loaded
+  // would set every copy it doesn't list to 0 (#627).
+  const vaultDropTargetIsAvailable = !isSeasonWorkspace && isWorkspaceVaultLoaded && sourceDropModule === "Search";
   const allVisibleSearchCardsSelected =
     visibleSearchSelectionIds.length > 0 &&
     visibleSearchSelectionIds.every((selectionId) => searchSelectedCardIds.includes(selectionId));
@@ -853,7 +855,8 @@ function useVaultWorkspace({
   const vaultFiltersAreActive =
     vaultFilters.filtersAreActive() || Object.values(submittedVaultFilters).some((value) => value.length > 0);
   const deckFiltersAreActive = deckFilters.filtersAreActive();
-  const vaultIsDirty = !isSeasonWorkspace && profileVaultDraftIsDirty(savedOwnedCards, ownedCards);
+  const vaultIsDirty =
+    !isSeasonWorkspace && isWorkspaceVaultLoaded && profileVaultDraftIsDirty(savedOwnedCards, ownedCards);
   // Read when a Vault reload answers, which may be after the player changed the Vault.
   const vaultIsDirtyRef = useRef(false);
   useEffect(() => {
@@ -2026,6 +2029,7 @@ function useVaultWorkspace({
     setSavedOwnedCards,
     savedVaultVersion,
     setSavedVaultVersion,
+    isWorkspaceVaultLoaded,
     setIsWorkspaceVaultLoaded,
     setProfileVaultError,
     vaultWriteRef,

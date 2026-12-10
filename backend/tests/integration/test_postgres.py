@@ -5205,12 +5205,13 @@ def test_cancelling_a_season_releases_its_copies_from_player_vaults_in_postgres(
         }
 
         # The card that used to be locked can now be deleted from the Vault.
-        async with sessionmaker() as session:
-            await profile_vault.save_profile_vault(
-                cast(profile_vault.ProfileVaultDbSession, session),
-                user_id=world.one_id,
-                items=[profile_vault.ProfileVaultSaveItem(card_printing_id=kept_personal, personal_quantity=0)],
-            )
+        version, _ = await _load_vault_tab(sessionmaker, world.one_id)
+        await _save_vault_tab(
+            sessionmaker,
+            world.one_id,
+            [profile_vault.ProfileVaultSaveItem(card_printing_id=kept_personal, personal_quantity=0)],
+            version,
+        )
         assert await _vault_quantities(sessionmaker, world.one_id) == {two_season: (0, 2)}
 
     integration_loop.run_until_complete(cancel_then_delete())
@@ -5845,6 +5846,8 @@ def test_a_vault_save_during_a_season_cancel_keeps_its_personal_copies_in_postgr
                     cast(profile_vault.ProfileVaultDbSession, session),
                     user_id=world.one_id,
                     items=[profile_vault.ProfileVaultSaveItem(card_printing_id=card, personal_quantity=3)],
+                    # The save reads the Vault once the cancel commits: the empty Vault it leaves.
+                    vault_version=profile_vault.profile_vault_version([]),
                 )
 
         cancelling = asyncio.create_task(cancel())
@@ -5926,6 +5929,10 @@ def test_a_vault_save_and_a_season_cancel_over_two_cards_both_finish_in_postgres
                         profile_vault.ProfileVaultSaveItem(card_printing_id=earlier, personal_quantity=3),
                         profile_vault.ProfileVaultSaveItem(card_printing_id=held, personal_quantity=1),
                     ],
+                    # The save reads the Vault once the cancel commits: 1 own copy of each card.
+                    vault_version=profile_vault.profile_vault_version(
+                        [_vault_entry(world.one_id, card, 1, 0) for card in cards]
+                    ),
                 )
 
         saving = asyncio.create_task(save_the_earlier_card())
@@ -6270,12 +6277,8 @@ def test_a_season_end_makes_its_cards_the_players_own_once_in_postgres(
         assert season_pool_total == 6
 
         # The moved copies are the player's own now, so the main Vault can delete them.
-        async with sessionmaker() as session:
-            await profile_vault.save_profile_vault(
-                cast(profile_vault.ProfileVaultDbSession, session),
-                user_id=world.one_id,
-                items=[],
-            )
+        version, _ = await _load_vault_tab(sessionmaker, world.one_id)
+        await _save_vault_tab(sessionmaker, world.one_id, [], version)
         assert await _vault_quantities(sessionmaker, world.one_id) == {world.shared: (0, 2)}
 
     integration_loop.run_until_complete(end_the_season())
@@ -6305,16 +6308,13 @@ def test_a_running_seasons_copies_stay_locked_under_main_vault_edits_in_postgres
             )
 
         async def save_own_copies(quantity: int) -> dict[_VaultKey, tuple[int, int]]:
-            async with sessionmaker() as session:
-                await profile_vault.save_profile_vault(
-                    cast(profile_vault.ProfileVaultDbSession, session),
-                    user_id=world.one_id,
-                    items=[
-                        profile_vault.ProfileVaultSaveItem(
-                            card_printing_id=card, personal_quantity=quantity
-                        )
-                    ],
-                )
+            version, _ = await _load_vault_tab(sessionmaker, world.one_id)
+            await _save_vault_tab(
+                sessionmaker,
+                world.one_id,
+                [profile_vault.ProfileVaultSaveItem(card_printing_id=card, personal_quantity=quantity)],
+                version,
+            )
             return await _vault_quantities(sessionmaker, world.one_id)
 
         # Adding 3 shows 5, with the season's 2 locked.
