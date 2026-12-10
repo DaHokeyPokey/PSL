@@ -16,6 +16,8 @@ from app.modules.seasons import schedules as schedule_services
 from app.modules.seasons import services as season_services
 from app.modules.seasons import shared as season_shared
 from app.modules.seasons.models import (
+    SeasonInvite,
+    SeasonInviteStatus,
     SeasonMatch,
     SeasonMatchResult,
     SeasonMatchResultStatus,
@@ -1142,9 +1144,12 @@ def test_commissioner_dashboard_keeps_results_against_an_opted_out_commissioner_
     ]
 
 
-def test_commissioner_dashboard_auto_publishes_current_draft_schedule(
+@pytest.mark.parametrize("actor_is_admin", [False, True], ids=["commissioner", "admin"])
+def test_commissioner_dashboard_leaves_a_valid_draft_schedule_unpublished(
     monkeypatch: pytest.MonkeyPatch,
+    actor_is_admin: bool,
 ) -> None:
+    # Loading the dashboard is a read: it never publishes a draft or cancels invites (#586).
     commissioner = _user(username="commish")
     member = _user(username="embermage", display_name="Ember Mage")
     set_record = _set_record()
@@ -1181,33 +1186,18 @@ def test_commissioner_dashboard_auto_publishes_current_draft_schedule(
         status=SeasonScheduleStatus.DRAFT,
         version=1,
     )
-    round_one = SeasonScheduleRound(
-        id=uuid.uuid4(),
-        schedule_id=draft_schedule.id,
-        round_number=1,
-        label="Week 1",
-        round_start_date=date(2026, 6, 6),
-    )
-    round_two = SeasonScheduleRound(
-        id=uuid.uuid4(),
-        schedule_id=draft_schedule.id,
-        round_number=2,
-        label="Week 2",
-        round_start_date=date(2026, 6, 13),
-    )
-    match = SeasonMatch(
+    pending_invite = SeasonInvite(
         id=uuid.uuid4(),
         season_id=season.id,
-        schedule_id=draft_schedule.id,
-        round_id=round_one.id,
-        status=SeasonMatchStatus.SCHEDULED,
-        is_bye=False,
-        player_one_participant_id=commissioner_participant.id,
-        player_two_participant_id=member_participant.id,
-        player_one_user_id=commissioner.id,
-        player_two_user_id=member.id,
+        invitee_user_id=uuid.uuid4(),
+        invited_by_user_id=commissioner.id,
+        token_hash="sha256:pending",
+        status=SeasonInviteStatus.PENDING,
+        expires_at=datetime(2026, 6, 20, 12, 0, tzinfo=UTC),
+        sent_at=datetime(2026, 6, 14, 12, 0, tzinfo=UTC),
     )
-    class DashboardAutoPublishSession(FakeSeasonSession):
+
+    class DashboardSession(FakeSeasonSession):
         async def execute(self, statement: object) -> FakeExecuteResult:
             self.executed_statements.append(statement)
             statement_text = str(statement)
@@ -1226,19 +1216,10 @@ def test_commissioner_dashboard_auto_publishes_current_draft_schedule(
                 )
             if "FROM season_participants" in statement_text:
                 return FakeExecuteResult([commissioner_participant, member_participant])
-            if "FROM season_invites" in statement_text:
-                return FakeExecuteResult([])
-            if "FROM season_schedules" in statement_text:
-                return FakeExecuteResult([])
-            if "FROM season_schedule_rounds" in statement_text:
-                return FakeExecuteResult([round_one, round_two])
-            if "FROM season_matches" in statement_text:
-                return FakeExecuteResult([match])
-            if "FROM season_match_results" in statement_text:
-                return FakeExecuteResult([])
+            # Only the draft exists, so the published-schedule read finds nothing.
             return FakeExecuteResult([])
 
-    db = DashboardAutoPublishSession(execute_results=[])
+    db = DashboardSession(execute_results=[])
     monkeypatch.setattr(
         season_shared,
         "utc_now",
@@ -1247,9 +1228,10 @@ def test_commissioner_dashboard_auto_publishes_current_draft_schedule(
     publish_calls: list[dict[str, object]] = []
 
     async def fake_publish_schedule(*args: object, **kwargs: object) -> object:
+        # Does what publishing does: the draft goes live and pending invites are cancelled.
         publish_calls.append(kwargs)
         draft_schedule.status = SeasonScheduleStatus.PUBLISHED
-        draft_schedule.published_at = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
+        pending_invite.status = SeasonInviteStatus.CANCELED
 
         class Result:
             schedule = draft_schedule
@@ -1261,21 +1243,17 @@ def test_commissioner_dashboard_auto_publishes_current_draft_schedule(
     result = asyncio.run(
         season_services.get_commissioner_dashboard(
             db,
-            actor_user_id=commissioner.id,
+            actor_is_admin=actor_is_admin,
+            actor_user_id=uuid.uuid4() if actor_is_admin else commissioner.id,
         )
     )
 
-    assert publish_calls == [
-        {
-            "season_id": season.id,
-            "actor_user_id": commissioner.id,
-            "actor_global_roles": (),
-            "request_id": None,
-        }
-    ]
-    assert draft_schedule.status is SeasonScheduleStatus.PUBLISHED
+    assert publish_calls == []
+    assert draft_schedule.status is SeasonScheduleStatus.DRAFT
+    assert pending_invite.status is SeasonInviteStatus.PENDING
+    assert (db.added, db.commit_count, db.rollback_count) == ([], 0, 0)
     assert result.focus == "current"
-    assert result.current_week_label == "Week 2"
+    assert result.current_week_label == "Schedule pending"
     assert [member.match_record for member in result.members] == ["0-0", "0-0"]
 
 def test_commissioner_focus_selects_season_for_admin_without_commissioner_participation(
