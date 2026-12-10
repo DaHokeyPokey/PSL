@@ -14,7 +14,8 @@ export interface CurrentUser {
 
 export type CurrentUserSession =
   | { status: "authenticated"; user: CurrentUser }
-  | { status: "unauthenticated" }
+  // message: why a signed-in session ended, shown on the sign-in page (#589).
+  | { status: "unauthenticated"; message?: string }
   | { status: "unverified"; user?: CurrentUser }
   | { status: "disabled" }
   | { status: "error"; message: string };

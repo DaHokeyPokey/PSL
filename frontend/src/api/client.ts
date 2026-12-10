@@ -3,6 +3,14 @@ import type { components } from "./generated/openapi";
 const DEFAULT_ERROR_MESSAGE = "The request could not be completed. Please try again.";
 const DEFAULT_API_BASE_PATH = "/api/v1";
 
+// The auth session context's answer to a 401 (#589). It is asked as each request starts and returns what
+// ends that request's session, so a late 401 from a session that has since ended leaves a new one alone.
+let onUnauthenticated: (() => () => void) | null = null;
+
+export function setUnauthenticatedHandler(handler: (() => () => void) | null): void {
+  onUnauthenticated = handler;
+}
+
 export type ApiErrorKind =
   | "authentication"
   | "authorization"
@@ -92,6 +100,7 @@ async function sendApiRequest(path: string, options: ApiFetchOptions): Promise<R
     credentials: "include",
     headers
   };
+  const endSession = onUnauthenticated?.();
   let response: Response;
 
   try {
@@ -105,9 +114,18 @@ async function sendApiRequest(path: string, options: ApiFetchOptions): Promise<R
     try {
       body = await readResponseBody(response);
     } catch (error) {
+      // An unreadable 401 has no code to show a wrong password, so it is a session that ended.
+      if (response.status === 401) {
+        endSession?.();
+      }
       throw ApiClientError.fromTransport(error, response.status);
     }
-    throw new ApiClientError(response.status, body);
+    const error = new ApiClientError(response.status, body);
+    // A wrong password (invalid_credentials) is a form error, not a session that ended.
+    if (error.status === 401 && error.code !== "invalid_credentials") {
+      endSession?.();
+    }
+    throw error;
   }
 
   return response;

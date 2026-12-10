@@ -798,7 +798,180 @@ describe("auth route behavior", () => {
       expect(paths.at(-1)).toBe("/home");
     });
   });
+
+  it("signs out when a signed-in page's data load gets a 401, and returns to that page after signing in", async () => {
+    const paths: string[] = [];
+    // The session was fine at startup and has ended since (expired, or a password changed elsewhere).
+    let sessionEnded = true;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+
+      if (url === "/api/v1/auth/login" && method === "POST") {
+        sessionEnded = false;
+        return verifiedUserResponse();
+      }
+
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return sessionEnded
+          ? jsonResponse({ error: { code: "unauthenticated", message: "Authentication required." } }, { status: 401 })
+          : profileResponse();
+      }
+
+      if (url.startsWith("/api/v1/seasons/notifications") && method === "GET") {
+        return notificationsResponse();
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/profile", (path) => paths.push(path));
+
+    // #589: one handler for every page; the top bar no longer shows the player signed in.
+    expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+    expect(await screen.findByText("Your session ended. Sign in again.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Open user menu" })).toBeNull();
+    expect(screen.queryByText("Please sign in to continue.")).toBeNull();
+
+    await submitLogin(user);
+
+    expect(await screen.findByRole("heading", { name: "planeswalker" })).toBeTruthy();
+    await waitFor(() => {
+      expect(paths.at(-1)).toBe("/profile");
+    });
+  });
+
+  it("keeps a 401 on the sign-in page a form error", async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/v1/auth/login" && init?.method === "POST") {
+        return jsonResponse(
+          { error: { code: "invalid_credentials", message: "Invalid email/username or password." } },
+          { status: 401 }
+        );
+      }
+      return jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 });
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/login");
+    await submitLogin(user);
+
+    expect((await screen.findByRole("alert")).textContent).toContain("Invalid email/username or password.");
+    expect(screen.getByRole("form", { name: "Log in" })).toBeTruthy();
+    expect(screen.queryByText("Your session ended. Sign in again.")).toBeNull();
+  });
+
+  it("ends the session on a 401 whose body cannot be read", async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return unreadableUnauthorizedResponse();
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    }) as unknown as typeof fetch;
+
+    renderAt("/profile");
+
+    expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+    expect(await screen.findByText("Your session ended. Sign in again.")).toBeTruthy();
+  });
+
+  it.each([
+    ["a 401", () => jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })],
+    ["a 401 whose body cannot be read", unreadableUnauthorizedResponse]
+  ])(
+    "keeps a new sign-in when %s comes late from a request of the ended session",
+    async (_label, lateAnswer) => {
+      // Both of the Home page's loads go out on a session that has ended; the answers come when the test says.
+      let answerOldProfile: (response: Response) => void = () => undefined;
+      let answerOldNotifications: (response: Response) => void = () => undefined;
+      let profileCalls = 0;
+      let notificationCalls = 0;
+      let sessionEnded = false;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+
+        if (url === "/api/v1/auth/me" && method === "GET") {
+          return verifiedUserResponse();
+        }
+
+        if (url === "/api/v1/auth/login" && method === "POST") {
+          sessionEnded = false;
+          return verifiedUserResponse();
+        }
+
+        if (url === "/api/v1/profile/me" && method === "GET") {
+          profileCalls += 1;
+          if (profileCalls === 1) {
+            return new Promise<Response>((resolve) => {
+              answerOldProfile = resolve;
+            });
+          }
+          return sessionEnded
+            ? jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
+            : profileResponse();
+        }
+
+        if (url.startsWith("/api/v1/seasons/notifications") && method === "GET") {
+          notificationCalls += 1;
+          if (notificationCalls === 1) {
+            return new Promise<Response>((resolve) => {
+              answerOldNotifications = resolve;
+            });
+          }
+          return notificationsResponse();
+        }
+
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      }) as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      renderAt("/home");
+      await waitFor(() => {
+        expect(notificationCalls).toBe(1);
+      });
+
+      // The first answer ends the session; the player signs in again and is back on Home.
+      answerOldProfile(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }));
+      expect(await screen.findByText("Your session ended. Sign in again.")).toBeTruthy();
+      await submitLogin(user);
+      expect(await screen.findByRole("button", { name: "Open user menu" })).toBeTruthy();
+      await waitFor(() => {
+        expect(notificationCalls).toBe(2);
+      });
+
+      // The old request's late 401 belongs to the ended session, so the new one stays (#589 review).
+      answerOldNotifications(lateAnswer());
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(screen.queryByRole("form", { name: "Log in" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Open user menu" })).toBeTruthy();
+
+      // A 401 from a request of the new session still ends it.
+      sessionEnded = true;
+      await user.click(screen.getByRole("button", { name: "Open user menu" }));
+      expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Open user menu" })).toBeNull();
+    }
+  );
 });
+
+// A 401 whose JSON body the client cannot read.
+function unreadableUnauthorizedResponse(): Response {
+  return new Response("not json", { headers: { "Content-Type": "application/json" }, status: 401 });
+}
 
 function sessionAwareFetch({ loggedIn }: { loggedIn: boolean }): typeof fetch {
   let isLoggedIn = loggedIn;

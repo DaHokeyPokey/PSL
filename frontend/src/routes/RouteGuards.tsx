@@ -30,7 +30,13 @@ export function RequireAuthenticated() {
   }
 
   if (session.status === "unauthenticated") {
-    return <Navigate replace state={wasAuthenticated ? undefined : { from: location }} to="/login" />;
+    // A session the server ended says why on the sign-in page, and signing in comes back here (#589).
+    const state = session.message
+      ? { from: location, successMessage: session.message }
+      : wasAuthenticated
+        ? undefined
+        : { from: location };
+    return <Navigate replace state={state} to="/login" />;
   }
 
   if (session.status === "unverified") {

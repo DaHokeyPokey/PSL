@@ -795,7 +795,7 @@ describe("AppShell", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("changes password from the profile sidebar after a confirm step and says so in a toast", async () => {
+  it("changes password from the profile sidebar after a confirm step, then sends the player to sign in again", async () => {
     let failChange = true;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -812,9 +812,17 @@ describe("AppShell", () => {
       if (url === "/api/v1/auth/password-change" && method === "POST") {
         if (failChange) {
           failChange = false;
-          return jsonResponse({ error: { code: "password_incorrect", message: "Current password is incorrect." } }, { status: 400 });
+          // The server's answer to a wrong current password: a 401 that is not a session that ended (#589).
+          return jsonResponse(
+            { error: { code: "invalid_credentials", message: "Invalid email/username or password." } },
+            { status: 401 }
+          );
         }
         return jsonResponse({ message: "Password changed." });
+      }
+
+      if (url === "/api/v1/auth/login" && method === "POST") {
+        return verifiedUserResponse();
       }
 
       throw new Error(`Unexpected request: ${method} ${url}`);
@@ -853,12 +861,18 @@ describe("AppShell", () => {
 
     await user.click(screen.getByRole("button", { name: "Change password" }));
     await confirmStep(user, "Change password");
-    expect(await within(await findStepDialog("Change password")).findByText("Current password is incorrect.")).toBeTruthy();
-    expect(screen.queryByText("Password changed.")).toBeNull();
+    expect(
+      await within(await findStepDialog("Change password")).findByText("Invalid email/username or password.")
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open user menu" })).toBeTruthy();
+    expect(screen.queryByRole("form", { name: "Log in" })).toBeNull();
 
+    // The change ends every session of the player, this one too: the app signs out and says why (#589).
     await confirmStep(user, "Change password");
-    expect(await screen.findByText("Password changed.")).toBeTruthy();
-    expect(document.querySelector(".psl-auth-form .help.is-success")).toBeNull();
+    expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+    expect(await screen.findByText("Password changed. Sign in with your new password.")).toBeTruthy();
+    expect(screen.queryByText("Password changed.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open user menu" })).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(changeCalls()).toBe(2);
     expect(fetchMock).toHaveBeenCalledWith(
@@ -871,7 +885,13 @@ describe("AppShell", () => {
         method: "POST"
       })
     );
-    expect((screen.getByLabelText("New password") as HTMLInputElement).value).toBe("");
+
+    // Signing in again comes back to the profile, and the top bar loads the current season's link again.
+    await user.type(screen.getByLabelText("Username or email"), "planeswalker");
+    await user.type(screen.getByLabelText("Password"), "Passw0rd!");
+    await user.click(screen.getByRole("button", { name: "Log in" }));
+    expect(await screen.findByRole("heading", { name: "planeswalker" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Season: League Season Alpha" })).toBeTruthy();
   });
 
   it("shows the price currency in the profile summary form, saves a change and reloads it", async () => {

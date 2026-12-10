@@ -2,6 +2,7 @@ import { createContext, Suspense, useCallback, useEffect, useMemo, useRef, useSt
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { loadCurrentUser, logoutUser } from "../api/auth";
+import { setUnauthenticatedHandler } from "../api/client";
 import { loadProfile, loadSignInProfile, type ProfileCurrentSeason } from "../api/profile";
 import type { SandboxStatus } from "../api/sandbox";
 import {
@@ -54,6 +55,10 @@ export function AppShell() {
   // profile answer shows, and only to the user it was loaded for.
   const menuLoadRef = useRef(0);
   const menuUserIdRef = useRef<string | null>(null);
+  // Set with each session change, so a request sees the session it starts in. The period is bumped with each
+  // change of signed-in user, signing out and in again included, so a late 401 ends only its own period (#589).
+  const isSignedInRef = useRef(false);
+  const sessionPeriodRef = useRef(0);
   const isHomePage = location.pathname === "/home";
   const isVaultPage = isVaultPath(location.pathname) || isSeasonVaultPath(location.pathname);
   useReloadOnNewBuild(buildKey);
@@ -62,15 +67,33 @@ export function AppShell() {
   // when there is none or no one is signed in. Set before the new session renders.
   const setSession = useCallback((nextSession: AuthSessionState) => {
     setViewerTimeZone("user" in nextSession ? (nextSession.user?.timezone ?? null) : null);
+    isSignedInRef.current = nextSession.status === "authenticated";
     const nextUserId = nextSession.status === "authenticated" ? nextSession.user.id : null;
     if (nextUserId !== menuUserIdRef.current) {
       // A new signed-in period (or none) starts with no menu profile and no pending menu load.
       menuUserIdRef.current = nextUserId;
       menuLoadRef.current += 1;
+      sessionPeriodRef.current += 1;
       setMenuProfile(null);
     }
     setSessionState(nextSession);
   }, []);
+
+  // A 401 while signed in means the server ended the session (#589): sign out here too, and the guard
+  // sends the player to sign in. Signed out (the sign-in pages, the first session check) a 401 stays the page's own.
+  // Each request keeps the period it started in: a late 401 from an ended period leaves a new sign-in alone.
+  useEffect(() => {
+    setUnauthenticatedHandler(() => {
+      const period = sessionPeriodRef.current;
+      const startedSignedIn = isSignedInRef.current;
+      return () => {
+        if (startedSignedIn && sessionPeriodRef.current === period) {
+          setSession({ message: "Your session ended. Sign in again.", status: "unauthenticated" });
+        }
+      };
+    });
+    return () => setUnauthenticatedHandler(null);
+  }, [setSession]);
 
   const refreshSession = useCallback(async () => {
     const nextSession = await loadCurrentUser();
