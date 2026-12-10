@@ -1071,29 +1071,29 @@ def test_password_reset_email_limit_applies_from_every_address(
         expected_links if account_exists else []
     )
     assert rate_limit_counters.limits["auth.password_reset_email"] == (3, 15 * 60)
-    assert rate_limit_counters.limits["auth.password_reset_email_daily"] == (10, 24 * 60 * 60)
+    # The only per-email count (#631, D-188): no daily cap a stranger could use up.
+    email_scopes = {scope for scope in rate_limit_counters.limits if "email" in scope}
+    assert email_scopes == {"auth.password_reset_email"}
 
 
-def test_password_reset_email_daily_limit_counts_only_requests_the_short_limit_let_through(
+def test_password_reset_email_limit_has_no_daily_cap(
     monkeypatch: pytest.MonkeyPatch,
     rate_limit_counters: CountingRateLimitStore,
 ) -> None:
+    """Spent requests never add up to a daily cap (#631, D-188), so the member's own request
+    still sends a link after someone else has spent every 15-minute window."""
     emails, sender = _count_reset_calls(monkeypatch)
     attempt = 0
-    # 15-minute windows: 3 of 5 sent, then 3, 3, and 1 of 2 once the day's 10 are spent.
-    for burst in (5, 3, 3, 2):
-        for _ in range(burst):
+    # Five 15-minute windows of 4 requests, well inside 24 hours: 3 sent and 1 refused in each.
+    for window in range(1, 6):
+        for _ in range(4):
             response = _request_reset_from(f"203.0.113.{attempt}")
             assert (response.status_code, response.json()) == (202, _RESET_REPLY)
             attempt += 1
+        assert len(emails) == len(sender.sent) == 3 * window
         rate_limit_counters.now += 15 * 60
 
-    assert len(emails) == 10
-    assert len(sender.sent) == 10
-
-    rate_limit_counters.now += 24 * 60 * 60
-    assert _request_reset_from("198.51.100.7").status_code == 202
-    assert len(sender.sent) == 11
+    assert len(sender.sent) == 15
 
 
 def test_password_reset_email_limit_keys_on_the_hmac_of_the_normalised_email(
@@ -1122,18 +1122,14 @@ def test_password_reset_email_limit_keys_on_the_hmac_of_the_normalised_email(
     assert all(_RESET_EMAIL not in key.casefold() for key in email_keys)
 
 
-@pytest.mark.parametrize(
-    "failing_scope", ["auth.password_reset_email", "auth.password_reset_email_daily"]
-)
 def test_password_reset_email_limiter_failure_fails_closed(
     monkeypatch: pytest.MonkeyPatch,
     rate_limit_counters: CountingRateLimitStore,
-    failing_scope: str,
 ) -> None:
     emails, sender = _count_reset_calls(monkeypatch)
 
     async def fail_email_counter(*, scope: str, **kwargs: Any) -> bool:
-        if scope == failing_scope:
+        if scope == "auth.password_reset_email":
             raise auth_dependencies.AuthRateLimiterUnavailableError()
         return await rate_limit_counters.consume(scope=scope, **kwargs)
 

@@ -37,13 +37,11 @@ _AUTH_RATE_LIMIT_SCOPES = {
 _LOGIN_IDENTIFIER_RATE_LIMIT_SCOPE = "auth.login_identifier"
 LOGIN_IDENTIFIER_RATE_LIMIT_MAX_ATTEMPTS = 10
 _LOGIN_IDENTIFIER_RATE_LIMIT_WINDOW_SECONDS = 15 * 60
-# Reset requests per email address from any address (#536): 3 per 15 minutes and 10 a day,
-# as (scope, max attempts, window seconds) in the order they are spent; fixed in code.
+# Reset requests per email address from any address (#536): 3 per 15 minutes; fixed in code.
+# No daily cap (#631, D-188): anyone who knows the email could spend it and block the reset.
 _PASSWORD_RESET_EMAIL_RATE_LIMIT_SCOPE = "auth.password_reset_email"
-_PASSWORD_RESET_EMAIL_RATE_LIMITS = (
-    (_PASSWORD_RESET_EMAIL_RATE_LIMIT_SCOPE, 3, 15 * 60),
-    (f"{_PASSWORD_RESET_EMAIL_RATE_LIMIT_SCOPE}_daily", 10, 24 * 60 * 60),
-)
+_PASSWORD_RESET_EMAIL_RATE_LIMIT_MAX_ATTEMPTS = 3
+_PASSWORD_RESET_EMAIL_RATE_LIMIT_WINDOW_SECONDS = 15 * 60
 # A browser that signed in to an account gets its own count of sign-ins to that account, with
 # the same budget, so guessing the account name can't lock the player's browser out (#387).
 TRUSTED_BROWSER_COOKIE_NAME = "psl_trusted_browser"
@@ -295,25 +293,18 @@ async def _spend_password_reset_email(email: str, *, settings: Settings) -> bool
     """Spend one reset request for this email, whichever address sends it; False once over.
 
     The key is the HMAC of the email PasswordResetRequest has already normalised the way
-    request_password_reset looks it up, so real and unknown emails are counted alike. The
-    daily count is spent only when the 15-minute one allows, so a refused burst doesn't
-    use up the day.
+    request_password_reset looks it up, so real and unknown emails are counted alike.
     """
-    client_key_hash = rate_limit_client_key(
-        email,
-        purpose=f"{_PASSWORD_RESET_EMAIL_RATE_LIMIT_SCOPE}-rate-limit-email",
-        settings=settings,
+    return await consume_rate_limit(
+        scope=_PASSWORD_RESET_EMAIL_RATE_LIMIT_SCOPE,
+        client_key_hash=rate_limit_client_key(
+            email,
+            purpose=f"{_PASSWORD_RESET_EMAIL_RATE_LIMIT_SCOPE}-rate-limit-email",
+            settings=settings,
+        ),
+        max_attempts=_PASSWORD_RESET_EMAIL_RATE_LIMIT_MAX_ATTEMPTS,
+        window_seconds=_PASSWORD_RESET_EMAIL_RATE_LIMIT_WINDOW_SECONDS,
     )
-    for scope, max_attempts, window_seconds in _PASSWORD_RESET_EMAIL_RATE_LIMITS:
-        allowed = await consume_rate_limit(
-            scope=scope,
-            client_key_hash=client_key_hash,
-            max_attempts=max_attempts,
-            window_seconds=window_seconds,
-        )
-        if not allowed:
-            return False
-    return True
 
 
 def _rate_limit_exceeded_error() -> ApiError:
