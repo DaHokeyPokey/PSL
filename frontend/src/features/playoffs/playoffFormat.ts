@@ -2,6 +2,14 @@ import type { SeasonDetail } from "../../api/seasons";
 
 // Matches the backend: a 16-player bracket plus a play-in.
 const MAX_PLAYOFF_PLAYERS = 17;
+
+// The Dashboard's Generate again step, also offered when approval finds the seed order changed (#594).
+export const GENERATE_PLAYOFFS_AGAIN_STEP = {
+  confirmLabel: "Generate again",
+  message:
+    "This replaces the draft bracket with new seeds from the current standings. A hand-made seed order is replaced. Agreed match times stay only where the same two players still meet in the same round.",
+  title: "Generate the bracket again"
+};
 // The roster can still change while a season is in setup.
 const SETUP_PHASES = new Set(["draft", "published_incomplete", "scheduled"]);
 

@@ -2928,6 +2928,244 @@ describe("season routes", () => {
     expect(screen.queryByText("playoff_seeds_out_of_date")).toBeNull();
   });
 
+  describe("a draft whose seed order differs from the standings (#594)", () => {
+    const seedOrderMessage =
+      "The seeds differ from the current standings. Regenerate the bracket, or publish with these seeds.";
+    const seedOrderRefusal = () =>
+      jsonResponse({ error: { code: "playoff_seed_order_differs", message: seedOrderMessage } }, { status: 422 });
+
+    async function approveIntoSeedOrderChoice(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(await screen.findByRole("button", { name: "Approve Playoffs & Complete Regular Season" }));
+      await confirmStep(user, "Approve Playoffs & Complete Regular Season");
+      return findStepDialog("Publish with these seeds");
+    }
+
+    it("shows the server's message with both choices, and Publish with these seeds keeps the draft's order", async () => {
+      const user = userEvent.setup();
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(verifiedUserResponse(["playoffs.write"]))
+        .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
+        .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
+        .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft")))
+        .mockResolvedValueOnce(seedOrderRefusal())
+        .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")));
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+      renderAt("/seasons/season-1/playoffs/bracket-1");
+
+      const choice = await approveIntoSeedOrderChoice(user);
+      expect(within(choice).getByText(seedOrderMessage)).toBeTruthy();
+      expect(within(choice).getByRole("button", { name: "Regenerate bracket" })).toBeTruthy();
+      expect(screen.queryByText("playoff_seed_order_differs")).toBeNull();
+      // The first approval asks the server to check the order.
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        5,
+        "/api/v1/seasons/season-1/playoffs/publish",
+        expect.objectContaining({ body: JSON.stringify({ keep_seed_order: false }), method: "POST" })
+      );
+
+      await user.click(within(choice).getByRole("button", { name: "Publish with these seeds" }));
+
+      expect(await screen.findByText("Playoffs approved and the regular season is complete.")).toBeTruthy();
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        6,
+        "/api/v1/seasons/season-1/playoffs/publish",
+        expect.objectContaining({ body: JSON.stringify({ keep_seed_order: true }), method: "POST" })
+      );
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("starts the regenerate flow from Regenerate bracket", async () => {
+      const paths: string[] = [];
+      const user = userEvent.setup();
+      const draft = playoffBracketEnvelope("draft") as { playoff_bracket: Record<string, unknown> };
+      const regenerated = { playoff_bracket: { ...draft.playoff_bracket, id: "bracket-2" } };
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(verifiedUserResponse(["playoffs.write"]))
+        .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
+        .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
+        .mockResolvedValueOnce(jsonResponse(draft))
+        .mockResolvedValueOnce(seedOrderRefusal())
+        .mockResolvedValueOnce(jsonResponse(regenerated, { status: 201 }))
+        // The page loads the new draft it moved to.
+        .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
+        .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
+        .mockResolvedValueOnce(jsonResponse(regenerated));
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+      renderAt("/seasons/season-1/playoffs/bracket-1", (path) => paths.push(path));
+
+      const choice = await approveIntoSeedOrderChoice(user);
+      await user.click(within(choice).getByRole("button", { name: "Regenerate bracket" }));
+
+      // The same step as the Dashboard's Generate again.
+      const regenerate = await findStepDialog("Generate again");
+      expect(within(regenerate).getByText(/replaces the draft bracket with new seeds from the current standings/i)).toBeTruthy();
+      expect(fetchMock).toHaveBeenCalledTimes(5);
+      await user.click(within(regenerate).getByRole("button", { name: "Generate again" }));
+
+      expect(await screen.findByText("Playoff bracket generated.")).toBeTruthy();
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        6,
+        "/api/v1/seasons/season-1/playoffs/generate",
+        expect.objectContaining({ method: "POST" })
+      );
+      await waitFor(() => expect(paths.at(-1)).toBe("/seasons/season-1/playoffs/bracket-2"));
+    });
+
+    it("drops unsaved seed edits on Regenerate bracket without the leave prompt, then warns again for new edits", async () => {
+      const paths: string[] = [];
+      const user = userEvent.setup();
+      const draft = playoffBracketEnvelope("draft") as { playoff_bracket: Record<string, unknown> };
+      const regenerated = { playoff_bracket: { ...draft.playoff_bracket, id: "bracket-2" } };
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(verifiedUserResponse(["playoffs.write"]))
+        .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
+        .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
+        .mockResolvedValueOnce(jsonResponse(draft))
+        .mockResolvedValueOnce(seedOrderRefusal())
+        .mockResolvedValueOnce(jsonResponse(regenerated, { status: 201 }))
+        .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
+        .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
+        .mockResolvedValueOnce(jsonResponse(regenerated));
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const seedOnePlayer = () => (screen.getByLabelText("Seed 1 player") as HTMLSelectElement).value;
+
+      renderAt("/seasons/season-1/playoffs/bracket-1", (path) => paths.push(path));
+
+      // Unsaved seed edits, then approval finds the order differs and the commissioner regenerates.
+      await user.selectOptions(await screen.findByLabelText("Seed 1 player"), "user-2");
+      await user.selectOptions(screen.getByLabelText("Seed 2 player"), "user-1");
+      const choice = await approveIntoSeedOrderChoice(user);
+      await user.click(within(choice).getByRole("button", { name: "Regenerate bracket" }));
+      await confirmStep(user, "Generate again");
+
+      // Generate again already said the hand-made order is replaced: no second prompt.
+      expect(await screen.findByText("Playoff bracket generated.")).toBeTruthy();
+      await waitFor(() => expect(paths.at(-1)).toBe("/seasons/season-1/playoffs/bracket-2"));
+      expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+      expect(seedOnePlayer()).toBe("user-1");
+      expect(fetchMock).toHaveBeenCalledTimes(9);
+
+      // New unsaved edits on the new draft still warn before leaving.
+      await user.selectOptions(screen.getByLabelText("Seed 1 player"), "user-2");
+      await user.selectOptions(screen.getByLabelText("Seed 2 player"), "user-1");
+      await user.click(screen.getByRole("link", { name: "Go to Profile" }));
+      expect(within(await findLeaveDialog()).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
+    });
+
+    it("keeps the playoff page's leave warning when Generate again fails", async () => {
+      const user = userEvent.setup();
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(verifiedUserResponse(["playoffs.write"]))
+        .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
+        .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
+        .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft")))
+        .mockResolvedValueOnce(seedOrderRefusal())
+        .mockResolvedValueOnce(
+          jsonResponse(
+            { error: { code: "regular_season_unresolved_matches", message: "Every regular-season match needs a final result." } },
+            { status: 422 }
+          )
+        );
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+      renderAt("/seasons/season-1/playoffs/bracket-1");
+
+      await user.selectOptions(await screen.findByLabelText("Seed 1 player"), "user-2");
+      await user.selectOptions(screen.getByLabelText("Seed 2 player"), "user-1");
+      const choice = await approveIntoSeedOrderChoice(user);
+      await user.click(within(choice).getByRole("button", { name: "Regenerate bracket" }));
+      await confirmStep(user, "Generate again");
+      const regenerate = await findStepDialog("Generate again");
+      expect(await within(regenerate).findByText("Every regular-season match needs a final result.")).toBeTruthy();
+      await user.click(within(regenerate).getByRole("button", { name: "Cancel" }));
+
+      await user.click(screen.getByRole("link", { name: "Go to Profile" }));
+      expect(within(await findLeaveDialog()).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
+    });
+
+    it("never lets a generation that finishes after the page was left drop another page's unsaved changes", async () => {
+      const paths: string[] = [];
+      const user = userEvent.setup();
+      let answerGenerate: (response: Response) => void = () => undefined;
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (url === "/api/v1/auth/me") {
+          return verifiedUserResponse(["playoffs.write"]);
+        }
+        if (url === "/api/v1/profile/me") {
+          return menuProfileResponse();
+        }
+        if (url === "/api/v1/seasons/season-1") {
+          return jsonResponse(seasonEnvelope("commissioner", "active"));
+        }
+        if (url.startsWith("/api/v1/seasons/season-1/participants")) {
+          return jsonResponse(participantsResponse(true));
+        }
+        if (url === "/api/v1/seasons/season-1/playoffs/bracket-1") {
+          return jsonResponse(playoffBracketEnvelope("draft"));
+        }
+        if (url === "/api/v1/seasons/season-1/playoffs/publish" && method === "POST") {
+          return seedOrderRefusal();
+        }
+        if (url === "/api/v1/seasons/season-1/playoffs/generate" && method === "POST") {
+          // Held until the commissioner has left the playoff page.
+          return new Promise<Response>((resolve) => {
+            answerGenerate = resolve;
+          });
+        }
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+      // The browser's Back button, which the confirm step's backdrop doesn't stop: a POP in the router's history.
+      function BrowserBack() {
+        const navigate = useNavigate();
+        return (
+          <button onClick={() => void navigate(-1)} type="button">
+            Browser Back
+          </button>
+        );
+      }
+      render(
+        <MemoryDataRouter initialEntries={["/profile", "/seasons/season-1/playoffs/bracket-1"]}>
+          <PathRecorder onPathChange={(path) => paths.push(path)} />
+          <BrowserBack />
+          <AppRoutes />
+        </MemoryDataRouter>
+      );
+
+      // A clean draft: approval finds the order differs, and Generate again is still running when the commissioner goes Back.
+      const choice = await approveIntoSeedOrderChoice(user);
+      await user.click(within(choice).getByRole("button", { name: "Regenerate bracket" }));
+      await confirmStep(user, "Generate again");
+      await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/playoffs/generate"))).toBe(true));
+      await user.click(screen.getByRole("button", { name: "Browser Back" }));
+      await waitFor(() => expect(paths.at(-1)).toBe("/profile"));
+
+      // An unsaved timezone on Profile, then the generation finishes and its page tries to show the new draft.
+      await user.click(await screen.findByRole("button", { name: "Site Settings" }));
+      await user.selectOptions(screen.getByLabelText("Timezone"), "America/Los_Angeles");
+      const draft = playoffBracketEnvelope("draft") as { playoff_bracket: Record<string, unknown> };
+      await act(async () => {
+        answerGenerate(jsonResponse({ playoff_bracket: { ...draft.playoff_bracket, id: "bracket-2" } }, { status: 201 }));
+      });
+
+      // Profile's own warning still guards its edits: Stay keeps them on Profile.
+      const leaveDialog = await findLeaveDialog();
+      expect(within(leaveDialog).getByText("You have unsaved changes to your timezone. Leave without saving?")).toBeTruthy();
+      await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
+      expect(paths.at(-1)).toBe("/profile");
+      expect((screen.getByLabelText("Timezone") as HTMLSelectElement).value).toBe("America/Los_Angeles");
+    });
+  });
+
   it("keeps draft playoff routes private for non-managers", async () => {
     const fetchMock = vi
       .fn()

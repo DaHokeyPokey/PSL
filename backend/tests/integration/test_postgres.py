@@ -2665,8 +2665,13 @@ def test_generating_a_reopened_draft_playoff_bracket_again_replaces_its_rows_in_
                 actor_global_roles=(),
             )
         async with sessionmaker() as session:
+            # The commissioner chose to keep the hand-made order over the standings' (#594).
             published = await playoff_services.publish_playoff_bracket(
-                session, season_id=season_id, actor_user_id=commissioner_id, actor_global_roles=()
+                session,
+                season_id=season_id,
+                actor_user_id=commissioner_id,
+                actor_global_roles=(),
+                keep_seed_order=True,
             )
         # Both quarterfinal pairs agree a time while the bracket is published.
         for season_match in published.season_matches:

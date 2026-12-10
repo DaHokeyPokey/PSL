@@ -3208,6 +3208,14 @@ export interface components {
             /** Winner User Id */
             winner_user_id: string | null;
         };
+        /** PlayoffPublishRequest */
+        PlayoffPublishRequest: {
+            /**
+             * Keep Seed Order
+             * @default false
+             */
+            keep_seed_order: boolean;
+        };
         /** PlayoffScheduleResponse */
         PlayoffScheduleResponse: {
             /**
@@ -17838,7 +17846,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PlayoffPublishRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

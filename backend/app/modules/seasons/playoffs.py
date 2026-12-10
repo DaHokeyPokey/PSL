@@ -1371,6 +1371,7 @@ async def publish_playoff_bracket(
     actor_global_roles: tuple[GlobalRole, ...],
     request_id: str | None = None,
     now: datetime | None = None,
+    keep_seed_order: bool = False,
 ) -> PlayoffBracketResult:
     timestamp = now or utc_now()
     try:
@@ -1429,7 +1430,7 @@ async def publish_playoff_bracket(
             regular_matches=regular_matches,
             regular_results=regular_results,
         )
-        # A hand-made order of the same players publishes; a changed field needs a new bracket.
+        # A changed field needs a new bracket, whatever the commissioner chooses.
         if {seed.user_id for seed in seeds} != {user.id for _, user in qualifiers}:
             raise PlayoffValidationError(
                 ("playoff_seeds_out_of_date",),
@@ -1437,6 +1438,19 @@ async def publish_playoff_bracket(
                 message=(
                     "The players in this draft bracket no longer match the regular-season "
                     "standings. Generate the bracket again, then approve playoffs."
+                ),
+            )
+        # A correction or a hand-made order can leave the same players in another order: the
+        # draft's order publishes only when the commissioner chooses to keep it (#594).
+        if not keep_seed_order and [seed.user_id for seed in seeds] != [
+            user.id for _, user in qualifiers
+        ]:
+            raise PlayoffValidationError(
+                ("playoff_seed_order_differs",),
+                code="playoff_seed_order_differs",
+                message=(
+                    "The seeds differ from the current standings. Regenerate the bracket, or "
+                    "publish with these seeds."
                 ),
             )
         bracket.status = SeasonPlayoffBracketStatus.PUBLISHED

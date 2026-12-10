@@ -757,7 +757,8 @@ def test_publish_playoff_bracket_approves_regular_season_captures_snapshot_and_k
             [regular_match],
             [final_result],
             [loser_seed, winner_seed],
-            # The same two players the standings qualify, so the hand-made order still publishes.
+            # The same two players the standings qualify: the hand-made order publishes once the
+            # commissioner chooses to keep it (#594).
             list(participant_rows),
             [],
             # The playoff schedule's matches, which a reopened bracket keeps with their agreed times.
@@ -776,6 +777,7 @@ def test_publish_playoff_bracket_approves_regular_season_captures_snapshot_and_k
             actor_global_roles=(),
             request_id="request-123",
             now=timestamp,
+            keep_seed_order=True,
         )
     )
 
@@ -810,9 +812,12 @@ def test_publish_playoff_bracket_approves_regular_season_captures_snapshot_and_k
 
 
 @pytest.mark.parametrize("change", ["seeded_player_dropped", "unseeded_player_qualifies"])
+# Keeping the draft's seed order never gets past a changed field (#594).
+@pytest.mark.parametrize("keep_seed_order", [False, True])
 def test_publish_playoff_bracket_refuses_seeds_that_no_longer_match_the_standings(
     monkeypatch: pytest.MonkeyPatch,
     change: str,
+    keep_seed_order: bool,
 ) -> None:
     actor = _user(0, username="commissioner")
     season = _season(actor.id)
@@ -896,6 +901,7 @@ def test_publish_playoff_bracket_refuses_seeds_that_no_longer_match_the_standing
                 actor_global_roles=(),
                 request_id="request-123",
                 now=datetime(2099, 9, 2, 12, 0, tzinfo=UTC),
+                keep_seed_order=keep_seed_order,
             )
         )
 
@@ -905,6 +911,162 @@ def test_publish_playoff_bracket_refuses_seeds_that_no_longer_match_the_standing
     assert bracket.status is SeasonPlayoffBracketStatus.DRAFT
     assert db.commit_count == 0
     assert db.rollback_count == 1
+
+
+def publish_after_a_reordering_correction(
+    *, draft_order_matches: bool = False
+) -> tuple[User, Season, SeasonPlayoffBracket, list[SeasonPlayoffSeed], FakePlayoffSession]:
+    """A draft generated while player 1 led, a corrected result that now ranks player 2 first,
+    and the reads publish takes. The API test reuses it."""
+    actor = _user(0, username="commissioner")
+    season = _season(actor.id)
+    manager = _participant(
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    playoff_schedule = _playoff_schedule(season.id, SeasonScheduleStatus.DRAFT)
+    bracket = _bracket(season, playoff_schedule)
+    regular_schedule = _regular_schedule(season.id)
+    rows = tuple(
+        (_participant(season_id=season.id, user_id=user.id), user) for user in (_user(1), _user(2))
+    )
+    regular_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=regular_schedule.id,
+        round_id=uuid.uuid4(),
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_participant_id=rows[0][0].id,
+        player_two_participant_id=rows[1][0].id,
+        player_one_user_id=rows[0][1].id,
+        player_two_user_id=rows[1][1].id,
+    )
+    corrected_result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=regular_schedule.id,
+        match_id=regular_match.id,
+        status=SeasonMatchResultStatus.CONFIRMED,
+        attempt_number=2,
+        winner_user_id=regular_match.player_two_user_id,
+        player_one_game_wins=1,
+        player_two_game_wins=2,
+    )
+    seeded_rows = rows[::-1] if draft_order_matches else rows
+    seeds = [
+        SeasonPlayoffSeed(
+            id=uuid.uuid4(),
+            bracket_id=bracket.id,
+            seed_number=seed_number,
+            season_participant_id=participant.id,
+            user_id=user.id,
+        )
+        for seed_number, (participant, user) in enumerate(seeded_rows, start=1)
+    ]
+    db = FakePlayoffSession(
+        execute_results=[
+            [season],
+            [manager],
+            [bracket],
+            [playoff_schedule],
+            [],
+            [regular_schedule],
+            [regular_match],
+            [corrected_result],
+            list(seeds),
+            list(rows),
+            # A publish goes on to read the bracket's matches, the schedule's matches and results.
+            [],
+            [],
+            [],
+        ]
+    )
+    return actor, season, bracket, seeds, db
+
+
+def _silence_final_snapshot(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
+    calls: list[dict[str, object]] = []
+
+    async def fake_capture_final_snapshot(*args: object, **kwargs: object) -> object:
+        calls.append(kwargs)
+        return object()
+
+    monkeypatch.setattr(
+        "app.modules.seasons.playoffs.capture_final_snapshot",
+        fake_capture_final_snapshot,
+        raising=False,
+    )
+    return calls
+
+
+def test_publish_refuses_a_draft_whose_seed_order_differs_from_the_standings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _silence_final_snapshot(monkeypatch)
+    actor, season, bracket, _, db = publish_after_a_reordering_correction()
+
+    with pytest.raises(PlayoffValidationError) as raised:
+        asyncio.run(
+            publish_playoff_bracket(
+                db, season_id=season.id, actor_user_id=actor.id, actor_global_roles=()
+            )
+        )
+
+    assert (raised.value.status_code, raised.value.code, raised.value.message) == (
+        422,
+        "playoff_seed_order_differs",
+        "The seeds differ from the current standings. Regenerate the bracket, or publish with "
+        "these seeds.",
+    )
+    assert bracket.status is SeasonPlayoffBracketStatus.DRAFT
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
+
+
+def test_publish_with_keep_seed_order_publishes_the_drafts_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    snapshot_calls = _silence_final_snapshot(monkeypatch)
+    actor, season, bracket, seeds, db = publish_after_a_reordering_correction()
+
+    result = asyncio.run(
+        publish_playoff_bracket(
+            db,
+            season_id=season.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            keep_seed_order=True,
+        )
+    )
+
+    assert bracket.status is SeasonPlayoffBracketStatus.PUBLISHED
+    assert result.seeds == tuple(seeds)
+    # Player 1 stays seed 1, though the standings now rank player 2 first.
+    assert snapshot_calls[0]["seed_number_by_user_id"] == {
+        seeds[0].user_id: 1,
+        seeds[1].user_id: 2,
+    }
+    assert db.commit_count == 1
+
+
+def test_publish_a_draft_in_the_standings_order_needs_no_flag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _silence_final_snapshot(monkeypatch)
+    actor, season, bracket, _, db = publish_after_a_reordering_correction(
+        draft_order_matches=True
+    )
+
+    asyncio.run(
+        publish_playoff_bracket(
+            db, season_id=season.id, actor_user_id=actor.id, actor_global_roles=()
+        )
+    )
+
+    assert bracket.status is SeasonPlayoffBracketStatus.PUBLISHED
+    assert db.commit_count == 1
 
 
 def test_get_playoff_bracket_allows_global_admin_without_season_participation() -> None:

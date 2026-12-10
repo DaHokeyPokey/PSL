@@ -26,7 +26,10 @@ from app.modules.seasons.models import (
 )
 from app.modules.seasons.playoffs import PlayoffBracketResult
 from app.modules.users.models import User, UserStatus
-from tests.test_playoff_services import reopen_blocked_by_result_activity
+from tests.test_playoff_services import (
+    publish_after_a_reordering_correction,
+    reopen_blocked_by_result_activity,
+)
 
 
 class FakeDb:
@@ -420,3 +423,49 @@ def test_publish_playoff_bracket_answers_a_snapshot_refusal_as_a_422(
 
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "timezone_required"
+
+
+def test_publish_playoff_bracket_says_when_the_seed_order_differs_from_the_standings() -> None:
+    actor, season, _, _, db = publish_after_a_reordering_correction()
+    app.dependency_overrides[get_db_session] = lambda: db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("playoffs.write",),
+        user=actor,
+    )
+    client = TestClient(app)
+
+    # No body means check the order.
+    response = client.post(f"/api/v1/seasons/{season.id}/playoffs/publish")
+
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert (error["code"], error["message"]) == (
+        "playoff_seed_order_differs",
+        "The seeds differ from the current standings. Regenerate the bracket, or publish with "
+        "these seeds.",
+    )
+
+
+def test_publish_playoff_bracket_with_keep_seed_order_publishes_the_drafts_seeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_capture_final_snapshot(*args: object, **kwargs: object) -> object:
+        return object()
+
+    monkeypatch.setattr(playoff_services, "capture_final_snapshot", fake_capture_final_snapshot)
+    actor, season, _, seeds, db = publish_after_a_reordering_correction()
+    app.dependency_overrides[get_db_session] = lambda: db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("playoffs.write",),
+        user=actor,
+    )
+    client = TestClient(app)
+
+    response = client.post(
+        f"/api/v1/seasons/{season.id}/playoffs/publish", json={"keep_seed_order": True}
+    )
+
+    assert response.status_code == 200
+    bracket = response.json()["playoff_bracket"]
+    assert bracket["status"] == "published"
+    assert [seed["user_id"] for seed in bracket["seeds"]] == [str(seed.user_id) for seed in seeds]

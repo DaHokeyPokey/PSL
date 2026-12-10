@@ -33,6 +33,8 @@ export function useUnsavedChangesWarning(isDirty: boolean, label: string): React
 
   useEffect(() => {
     if (!isDirty) {
+      // The changes it let go are gone: later edits on the same page warn again (#594).
+      isLeavingRef.current = false;
       return undefined;
     }
     function warn(event: BeforeUnloadEvent) {

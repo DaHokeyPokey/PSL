@@ -6,6 +6,8 @@ import { ToastNotification } from "./ToastNotification";
 export const CANNOT_UNDO = "This can't be undone in the app.";
 
 export interface ConfirmActionRequest {
+  // A second choice beside the confirm button; its run follows the same rules as run (#594).
+  alternative?: { label: string; run: () => unknown };
   cancelLabel?: string;
   confirmLabel: string;
   danger?: boolean;
@@ -41,15 +43,16 @@ export function useConfirmAction() {
     setError(null);
   }
 
-  async function confirm() {
+  async function confirm(chooseAlternative = false) {
     const current = request;
-    if (!current) {
+    const run = chooseAlternative ? current?.alternative?.run : current?.run;
+    if (!current || !run) {
       return;
     }
     setPendingRequest(current);
     setError(null);
     try {
-      const result = await current.run();
+      const result = await run();
       setRequest((shown) => (shown === current ? null : shown));
       const message = typeof result === "string" ? result : result === null ? undefined : current.success;
       if (message) {
@@ -70,6 +73,11 @@ export function useConfirmAction() {
             <button className="button" disabled={isPending} onClick={cancel} type="button">
               {request?.cancelLabel ?? "Cancel"}
             </button>
+            {request?.alternative ? (
+              <button className="button is-light" disabled={isPending} onClick={() => void confirm(true)} type="button">
+                {request.alternative.label}
+              </button>
+            ) : null}
             <button
               className={`button ${request?.danger ? "is-danger" : "is-primary"}`}
               disabled={isPending}
