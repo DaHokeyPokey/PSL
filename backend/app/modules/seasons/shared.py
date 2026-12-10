@@ -1277,6 +1277,32 @@ async def _load_largest_pack_totals(
     return int(largest_pool or 0), int(largest_pre_week_one or 0)
 
 
+async def _validate_new_sets_keep_pool_cards(
+    db: SeasonDbSession, *, season_id: uuid.UUID, set_ids: list[uuid.UUID]
+) -> None:
+    """Refuse new sets that would hide cards the Season Pool shows now (D-186, #622).
+
+    The Vault would still count the hidden cards, so the commissioner removes them first.
+    """
+    hidden_entry_id = (
+        (
+            await db.execute(
+                select(SeasonCardPoolEntry.id)
+                .join(CardPrinting, CardPrinting.id == SeasonCardPoolEntry.card_printing_id)
+                .where(*season_pool_row_conditions(season_id), CardPrinting.set_id.not_in(set_ids))
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if hidden_entry_id is not None:
+        raise SeasonValidationError(
+            code="season_set_change_hides_pool_cards",
+            message="Remove the pool cards outside the new sets before changing the season's sets.",
+        )
+
+
 def _pack_count_floor(cards: int, pack_count: int) -> int:
     """The fewest packs that still hold `cards`; never above the count the season has now."""
     return min(pack_count, -(-cards // PACK_SIZE))

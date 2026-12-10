@@ -113,6 +113,7 @@ from .shared import (
     _schedule_rounds_to_redate,
     _season_lifecycle_window,
     _user_name,
+    _validate_new_sets_keep_pool_cards,
     _validate_season_starts_on_week_start_day,
     _validate_settings,
     _validate_settings_mutability,
@@ -1027,6 +1028,17 @@ async def update_season_settings(
             if old_value != new_value
         ]
         changed_fields = [field_name for field_name, _, _ in changes]
+        # Published seasons lock their sets above, so only a draft gets here.
+        if {"selected_set_id", "additional_selected_set_ids"} & set(changed_fields):
+            await _validate_new_sets_keep_pool_cards(
+                db,
+                season_id=season.id,
+                set_ids=[
+                    set_id
+                    for set_id in (selected_set_id, *additional_selected_set_ids)
+                    if set_id is not None
+                ],
+            )
         pack_changes = {
             field_name: {"old": old_value, "new": new_value}
             for field_name, old_value, new_value in changes
