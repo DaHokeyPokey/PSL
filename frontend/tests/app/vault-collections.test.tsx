@@ -11,6 +11,7 @@ import {
   cardSearchResponse,
   dragSelectedTileToTarget,
   jsonResponse,
+  normalizedAppStyles,
   openDeckFromHome,
   openPaneModule,
   openSourceFromHome,
@@ -146,7 +147,7 @@ async function openCollection(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("Collections (#283)", () => {
-  it("creates a Collection from the sets picked, and Save waits for a set", async () => {
+  it("creates a Collection from the sets picked in a dropdown, and Save waits for a set (#604)", async () => {
     const fetchMock = collectionFetch({ exists: false });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -161,8 +162,29 @@ describe("Collections (#283)", () => {
     const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
 
-    // The Vault Set filter's list and search: a set and a set inside a group.
+    // jsdom applies no CSS, so read the app.css rule: the dialog stays within the window and scrolls inside, so no
+    // content can push Save and Cancel off-screen.
+    const dialog = screen.getByRole("dialog", { name: "Create Deck" });
+    expect(dialog.classList.contains("psl-vault-modal")).toBe(true);
+    const modalDeclarations = [...normalizedAppStyles.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter(([, selectors = ""]) => selectors.split(",").some((selector) => selector.trim() === ".psl-vault-modal"))
+      .map(([, , declarations = ""]) => declarations)
+      .join("");
+    expect(modalDeclarations).toContain("max-height: calc(100dvh - 2rem);");
+    expect(modalDeclarations).toContain("overflow-y: auto;");
+
+    // The sets sit in a closed dropdown, like the Vault Set filter, not a list at full length.
     const picker = screen.getByRole("group", { name: "Collection sets" });
+    const setsDropdown = within(picker).getByRole("button", { name: "Sets" });
+    expect(setsDropdown.getAttribute("aria-expanded")).toBe("false");
+    expect(setsDropdown.textContent).toBe("None");
+    expect(within(picker).queryByRole("searchbox", { name: "Search Collection sets" })).toBeNull();
+    expect(within(picker).queryByRole("checkbox")).toBeNull();
+    expect(within(picker).getByText("0 sets picked")).toBeTruthy();
+
+    // Opened, it holds the Vault Set filter's list and search: a set and a set inside a group.
+    await user.click(setsDropdown);
+    expect(setsDropdown.getAttribute("aria-expanded")).toBe("true");
     await user.type(within(picker).getByRole("searchbox", { name: "Search Collection sets" }), "magic");
     expect(within(picker).queryByRole("checkbox", { name: "Dominaria United (DMU)" })).toBeNull();
     await user.click(within(picker).getByRole("checkbox", { name: "Magic 2010 (M10)" }));
@@ -174,6 +196,7 @@ describe("Collections (#283)", () => {
     await user.click(within(picker).getByRole("button", { name: "Expand Edge of Eternities sets" }));
     await user.click(within(picker).getByRole("checkbox", { name: "Edge of Eternities: Stellar Sights (EOS)" }));
     expect(within(picker).getByText("2 sets picked")).toBeTruthy();
+    expect(setsDropdown.textContent).toBe("2");
 
     await user.click(save);
     expect(within(await findStepDialog("Create deck")).getByText("Create Collection Core Set?")).toBeTruthy();
