@@ -97,8 +97,11 @@ def catalog() -> Generator[Catalog]:
         "opt_disallowed": _named(tst.id, "32", "Opt", is_allowed_for_beta=False),
         "opt_blocked_set": _named(blocked.id, "9", "Opt"),
         "helix": _named(tst.id, "50", "Lightning Helix"),
-        "fire_ice": _named(tst.id, "60", "Fire // Ice"),
-        "delver": _named(tst.id, "61", "Delver of Secrets // Insectile Aberration"),
+        "fire_ice": _named(tst.id, "60", "Fire // Ice", layout="split"),
+        "delver": _named(
+            tst.id, "61", "Delver of Secrets // Insectile Aberration", layout="transform"
+        ),
+        "bonecrusher": _named(tst.id, "64", "Bonecrusher Giant // Stomp", layout="adventure"),
         "hans": _named(tst.id, "62", "Ach! Hans, Run!"),
         "forbidden": _named(tst.id, "63", "Forbidden Card", is_allowed_for_beta=False),
         "forbidden_blocked_set": _named(blocked.id, "63", "Forbidden Card"),
@@ -267,6 +270,53 @@ def test_unknown_exact_identifiers_stay_unresolved_without_name_fallback(
     assert all(bolt.name == r.row.card_name for r in resolutions)
 
 
+def test_arena_and_mtgo_set_codes_match_when_no_scryfall_set_has_the_code(
+    catalog: Catalog,
+) -> None:
+    dom = _set_record(code="dom", name="Dominaria", arena_code="dar", mtgo_code="dar")
+    con = _set_record(code="con", name="Conflux", mtgo_code="cfx")
+    arena = _set_record(code="ar1", arena_code="pre")
+    mtgo = _set_record(code="mo1", mtgo_code="pre")
+    # Its Arena code is another set's Scryfall code, so that code never means this set.
+    clash = _set_record(code="cl1", arena_code="tst")
+    printings = {
+        "elves": _named(dom.id, "168", "Llanowar Elves"),
+        "conflux": _named(con.id, "1", "Conflux Card"),
+        "arena": _named(arena.id, "7", "Arena Card"),
+        "mtgo": _named(mtgo.id, "7", "MTGO Card"),
+        "clash": _named(clash.id, "404", "Clash Card"),
+    }
+    catalog.session.add_all([dom, con, arena, mtgo, clash])
+    catalog.session.flush()
+    catalog.session.add_all(printings.values())
+    catalog.session.commit()
+    catalog.session.expunge_all()
+
+    resolutions = _resolve_all(
+        catalog,
+        _row(1, set_code=" DAR ", collector_number="168"),
+        _row(2, set_code="cfx", collector_number="1"),
+        # The Arena code is tried before the MTGO code.
+        _row(3, set_code="pre", collector_number="7"),
+        _row(4, set_code="tst", collector_number="404"),
+        _row(5, set_code="zzz", collector_number="168"),
+        _row(6, set_code="dom", collector_number="168"),
+    )
+
+    # AID-043: an unknown code keeps its result; the row's name ("Test Bolt") is never tried.
+    unknown = (ResolutionStatus.UNRESOLVED, "import_unknown_printing", None)
+    assert [(r.status, _code(r), _printing_id(r)) for r in resolutions] == [
+        (ResolutionStatus.EXACT, None, printings["elves"].id),
+        (ResolutionStatus.EXACT, None, printings["conflux"].id),
+        (ResolutionStatus.EXACT, None, printings["arena"].id),
+        unknown,
+        unknown,
+        (ResolutionStatus.EXACT, None, printings["elves"].id),
+    ]
+    # One query for the Scryfall set codes, one for the Arena and MTGO codes it did not find.
+    assert len(catalog.statements) == 2
+
+
 def test_rows_without_a_full_exact_identifier_are_left_unqueried(catalog: Catalog) -> None:
     resolutions = _resolve(
         catalog,
@@ -404,7 +454,8 @@ def test_the_query_count_does_not_grow_with_the_row_count(catalog: Catalog) -> N
         *rows,
     )
 
-    assert small_count == len(catalog.statements) == 2
+    # Plus one for the Arena and MTGO codes of the set codes no Scryfall set has (#591).
+    assert (small_count, len(catalog.statements)) == (2, 3)
     assert len(large) == limits.MAX_ROWS
     expected = [bolt.id, catalog.printings["seven"].id]
     assert [_printing_id(r) for r in small] == [_printing_id(r) for r in large[:2]] == expected
@@ -446,22 +497,50 @@ def test_a_name_with_one_allowed_printing_resolves_after_case_and_space_folding(
     assert (helix.candidates, helix.candidate_count) == ((), 0)
 
 
-def test_full_split_and_double_faced_names_match_but_a_single_face_does_not(
+def test_full_names_and_front_faces_match_but_split_halves_and_back_faces_do_not(
     catalog: Catalog,
 ) -> None:
     resolutions = _resolve_all(
         catalog,
         _named_row(1, "FIRE // ICE"),
         _named_row(2, "Delver of Secrets // Insectile Aberration"),
-        _named_row(3, "Fire"),
-        _named_row(4, "Delver of Secrets"),
+        # Arena and MTGO exports name a double-faced or adventure card by its front face (#591).
+        _named_row(3, "Delver of Secrets"),
+        _named_row(4, " bonecrusher GIANT "),
+        # A split card's half, or any back face, is not the card.
+        _named_row(5, "Fire"),
+        _named_row(6, "Ice"),
+        _named_row(7, "Insectile Aberration"),
+        _named_row(8, "Stomp"),
     )
 
+    p = catalog.printings
+    unknown = (ResolutionStatus.UNRESOLVED, "import_unknown_card_name", None)
     assert [(r.status, _code(r), _printing_id(r)) for r in resolutions] == [
-        (ResolutionStatus.EXACT, None, catalog.printings["fire_ice"].id),
-        (ResolutionStatus.EXACT, None, catalog.printings["delver"].id),
-        (ResolutionStatus.UNRESOLVED, "import_unknown_card_name", None),
-        (ResolutionStatus.UNRESOLVED, "import_unknown_card_name", None),
+        (ResolutionStatus.EXACT, None, p["fire_ice"].id),
+        (ResolutionStatus.EXACT, None, p["delver"].id),
+        (ResolutionStatus.EXACT, None, p["delver"].id),
+        (ResolutionStatus.EXACT, None, p["bonecrusher"].id),
+        *[unknown] * 4,
+    ]
+    # One query for the full names, one for the front faces of the names it did not find.
+    assert len(catalog.statements) == 2
+
+
+def test_a_full_name_match_wins_over_a_front_face(catalog: Catalog) -> None:
+    # A card whose whole name is another card's front face.
+    giant = _named(catalog.printings["bolt"].set_id, "70", "Bonecrusher Giant")
+    catalog.session.add(giant)
+    catalog.session.commit()
+    catalog.session.expunge_all()
+
+    resolutions = _resolve_all(
+        catalog, _named_row(1, "Bonecrusher Giant"), _named_row(2, "Delver of Secrets")
+    )
+
+    assert [(r.status, _printing_id(r)) for r in resolutions] == [
+        (ResolutionStatus.EXACT, giant.id),
+        (ResolutionStatus.EXACT, catalog.printings["delver"].id),
     ]
 
 
@@ -638,7 +717,7 @@ def test_candidates_are_capped_at_twenty_with_the_total_count(catalog: Catalog) 
     assert _candidate_ids(resolution) == expected[:20]
 
 
-def test_the_full_resolution_stays_at_three_queries_for_large_batches(catalog: Catalog) -> None:
+def test_the_full_resolution_stays_at_five_queries_for_large_batches(catalog: Catalog) -> None:
     bolt = catalog.printings["bolt"]
     first_rows = (
         _row(1, scryfall_id=bolt.scryfall_id),
@@ -657,7 +736,9 @@ def test_the_full_resolution_stays_at_three_queries_for_large_batches(catalog: C
     ]
     large = _resolve_all(catalog, *first_rows, *rows)
 
-    assert small_count == len(catalog.statements) == 3
+    # Plus one each for the unknown set codes' Arena and MTGO codes and the unknown names'
+    # front faces (#591).
+    assert (small_count, len(catalog.statements)) == (3, 5)
     assert len(large) == limits.MAX_ROWS
     expected = [bolt.id, catalog.printings["seven"].id, catalog.printings["helix"].id]
     assert [_printing_id(r) for r in small] == [_printing_id(r) for r in large[:3]] == expected
