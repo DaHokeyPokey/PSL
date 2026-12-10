@@ -100,6 +100,8 @@ export function UpcomingSeasonsPage() {
     (session.user.roles.includes("admin") || hasPermission(session.user.permissions, "schedule.write"));
   // Live selection for async handlers, whose closures keep the season they started with.
   const selectedSeasonIdRef = useRef(selectedSeasonId);
+  // Numbers each schedule load, so a reset or a newer load drops an older load's answer.
+  const scheduleLoadRef = useRef(0);
 
   useEffect(() => {
     selectedSeasonIdRef.current = selectedSeasonId;
@@ -176,23 +178,35 @@ export function UpcomingSeasonsPage() {
       if (isScheduleLoading || hasLoadedSchedule) {
         return;
       }
+      // Opening another season, or reopening this one, resets the schedule; only the latest load's answer shows.
+      scheduleLoadRef.current += 1;
+      const load = scheduleLoadRef.current;
+      const isLatestLoad = () => load === scheduleLoadRef.current;
       setIsScheduleLoading(true);
       setError(null);
       setNotice(null);
       try {
         const existingSchedule = await loadOptionalSchedule(seasonId, "draft");
         // A season with a published schedule must not get a second, unpublishable draft.
-        setCanGenerateSchedule(
-          existingSchedule === null && (await loadOptionalSchedule(seasonId, "published")) === null
-        );
+        const canGenerate =
+          existingSchedule === null && (await loadOptionalSchedule(seasonId, "published")) === null;
+        if (!isLatestLoad()) {
+          return;
+        }
+        setCanGenerateSchedule(canGenerate);
         setSchedule(existingSchedule);
         setSchedulePageIndex(0);
         setHasLoadedSchedule(true);
       } catch {
+        if (!isLatestLoad()) {
+          return;
+        }
         setHasLoadedSchedule(true);
         setError("Schedule could not be loaded.");
       } finally {
-        setIsScheduleLoading(false);
+        if (isLatestLoad()) {
+          setIsScheduleLoading(false);
+        }
       }
     },
     [hasLoadedSchedule, isScheduleLoading]
@@ -217,6 +231,7 @@ export function UpcomingSeasonsPage() {
   }
 
   function resetScheduleState() {
+    scheduleLoadRef.current += 1;
     setIsScheduleCollapsed(true);
     setSchedule(null);
     setHasLoadedSchedule(false);
