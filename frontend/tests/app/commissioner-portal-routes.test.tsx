@@ -4076,6 +4076,48 @@ describe("Commissioner portal routes", () => {
     });
   });
 
+  it("shows the server's reason when a draft's new set would hide pool cards (#622)", async () => {
+    const hidesPoolCards = "Remove the pool cards outside the new sets before changing the season's sets.";
+    const baseFetch = createSeasonWithSetSearchFetchMock([seasonDetail()]);
+    const fetchMock = vi.fn((path: string, init?: RequestInit) =>
+      init?.method === "PUT"
+        ? Promise.resolve(
+            jsonResponse(
+              { error: { code: "season_set_change_hides_pool_cards", message: hidesPoolCards } },
+              { status: 422 }
+            )
+          )
+        : baseFetch(path, init)
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/create-season");
+
+    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(savedDrafts.disabled).toBe(false);
+    });
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    await fireConfirmStep("Load draft");
+    await user.click(screen.getByLabelText("Primary deck set"));
+    await user.click(await screen.findByLabelText("Aetherdrift (DFT)"));
+
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await fireConfirmStep("Save draft");
+
+    const refused = await findStepDialog("Save draft");
+    await waitFor(() => {
+      expect(within(refused).getByRole("alert").textContent).toBe(hidesPoolCards);
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/settings",
+      expect.objectContaining({ body: expect.stringContaining("\"selected_set_id\":\"set-dft\""), method: "PUT" })
+    );
+    expect(screen.queryByText("Draft saved.")).toBeNull();
+  });
+
   it.each(["Primary deck set", "Additional sets"])(
     "keeps the %s picker open and the draft unsaved when Enter is pressed in its Filter sets box",
     async (pickerLabel) => {

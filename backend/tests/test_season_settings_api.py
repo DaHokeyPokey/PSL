@@ -3,10 +3,12 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app.db.session import get_db_session
 from app.main import app
@@ -34,6 +36,7 @@ from app.modules.seasons.services import (
     SeasonLifecycleState,
     create_season,
 )
+from app.modules.vault.models import SeasonCardPoolEntry
 from tests.support.season_api_fixtures import (
     PUBLISHED_SCHEDULE_LAST_ROUND_SQL,
     FakeDb,
@@ -44,6 +47,13 @@ from tests.support.season_api_fixtures import (
     _user,
     _verified_context,
     clear_dependency_overrides,  # noqa: F401
+)
+from tests.test_card_pool_api import (
+    _card_record,
+    _pool_entry,
+    _pool_world,
+    _save_season_settings,
+    _store,
 )
 
 
@@ -1245,3 +1255,115 @@ def test_validate_settings_rejects_a_value_over_each_limit(field: str, limit: in
 
 def test_validate_settings_accepts_every_limit() -> None:
     season_shared._validate_settings(**_valid_settings(**dict(_SETTINGS_LIMITS)))
+
+
+_HIDES_POOL_CARDS = (
+    422,
+    "season_set_change_hides_pool_cards",
+    "Remove the pool cards outside the new sets before changing the season's sets.",
+)
+
+
+def _draft_with_pool(copies: dict[str, int], *, added: tuple[str, ...] = ()) -> SimpleNamespace:
+    """A SQLite draft season on set a (plus `added` sets) whose owner holds `copies` of a card
+    from each named set (a, b or c)."""
+    sets = {code: _set_record(code=code, name=f"Set {code}") for code in ("a", "b", "c")}
+    cards = {
+        code: _card_record(set_record.id, cmc=None, collector_number=code)
+        for code, set_record in sets.items()
+    }
+    world = _pool_world(
+        sets["a"],
+        additional_sets=tuple(sets[code] for code in added),
+        other_sets=tuple(sets[code] for code in ("b", "c") if code not in added),
+        cards=tuple(cards.values()),
+    )
+    _store(
+        world,
+        *(
+            _pool_entry(
+                season_id=world.season.id,
+                user_id=world.owner.id,
+                card_printing_id=cards[code].id,
+                quantity=quantity,
+            )
+            for code, quantity in copies.items()
+        ),
+    )
+    world.sets = sets
+    return world
+
+
+def _save_sets(world: SimpleNamespace, *codes: str) -> Any:
+    """Saves the draft's settings unchanged except for its sets; no codes clears them."""
+    set_ids = [world.sets[code].id for code in codes]
+    return _save_season_settings(
+        world,
+        selected_set_id=set_ids[0] if set_ids else None,
+        secondary_selected_set_id=set_ids[1] if len(set_ids) > 1 else None,
+        additional_selected_set_ids=set_ids[1:],
+        secondary_season_pack_count=0,
+    )
+
+
+def _stored_sets_and_pool(world: SimpleNamespace) -> tuple[object, list[int]]:
+    session = world.db.session
+    return (
+        session.execute(select(Season.selected_set_id)).scalar_one(),
+        sorted(session.execute(select(SeasonCardPoolEntry.quantity)).scalars()),
+    )
+
+
+@pytest.mark.parametrize(
+    ("added", "copies", "new_sets"),
+    [
+        ((), {"a": 2}, ("b",)),
+        (("c",), {"c": 1}, ("a",)),
+        ((), {"a": 2}, ()),
+    ],
+    ids=["new base set", "dropped added set", "sets cleared"],
+)
+def test_draft_settings_refuse_a_set_change_that_hides_pool_cards(
+    added: tuple[str, ...], copies: dict[str, int], new_sets: tuple[str, ...]
+) -> None:
+    # D-186 (#622): the Season Pool would hide these cards while the Vault still counts them.
+    world = _draft_with_pool(copies, added=added)
+    before = _stored_sets_and_pool(world)
+
+    with pytest.raises(season_services.SeasonValidationError) as error:
+        _save_sets(world, *new_sets)
+
+    assert (error.value.status_code, error.value.code, error.value.message) == _HIDES_POOL_CARDS
+    assert _stored_sets_and_pool(world) == before
+    assert world.db.commit_count == 0
+
+
+@pytest.mark.parametrize(
+    ("copies", "new_sets"),
+    [
+        ({"a": 2}, ("b", "a")),
+        ({}, ("b",)),
+        ({"a": 0}, ("b",)),
+        ({"c": 2}, ("b",)),
+    ],
+    ids=["cards stay in the sets", "no pool cards", "no copies left", "cards already outside"],
+)
+def test_draft_settings_save_a_set_change_that_hides_no_pool_cards(
+    copies: dict[str, int], new_sets: tuple[str, ...]
+) -> None:
+    world = _draft_with_pool(copies)
+
+    detail = _save_sets(world, *new_sets)
+
+    assert detail.selected_set.id == world.sets[new_sets[0]].id
+    assert world.db.commit_count == 1
+
+
+def test_draft_settings_save_other_settings_beside_pool_cards_outside_the_sets() -> None:
+    # Cards a set change hid before the rule (D-187) don't block saves that keep the sets.
+    world = _draft_with_pool({"a": 2, "c": 1})
+
+    detail = _save_season_settings(world, deck_minimum_size=60)
+
+    assert detail.season.deck_minimum_size == 60
+    assert world.db.commit_count == 1
