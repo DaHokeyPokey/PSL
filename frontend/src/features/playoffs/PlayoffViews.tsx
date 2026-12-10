@@ -59,11 +59,10 @@ export function PlayoffBracketPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isMutating, setIsMutating] = useState(false);
   const { confirmAction, confirmElements } = useConfirmAction();
-  // A changed but unsaved draft seed order warns before leaving (#361).
-  const leaveWarning = useUnsavedChangesWarning(
-    bracket?.status === "draft" && seedOrder.join() !== seedOrderFromBracket(bracket).join(),
-    "this form"
-  );
+  // An unsaved draft seed order warns before leaving (#361) and holds Approve, which publishes the saved order (#629).
+  const hasUnsavedSeedOrder =
+    bracket?.status === "draft" && seedOrder.join() !== seedOrderFromBracket(bracket).join();
+  const leaveWarning = useUnsavedChangesWarning(hasUnsavedSeedOrder, "this form");
 
   useEffect(() => {
     if (!seasonId || !playoffId) {
@@ -323,8 +322,9 @@ export function PlayoffBracketPage() {
               <div className="psl-playoff-manager-actions">
                 {bracket.status === "draft" ? (
                   <button
+                    aria-describedby={hasUnsavedSeedOrder ? "approve-playoffs-help" : undefined}
                     className="button is-primary"
-                    disabled={isMutating}
+                    disabled={isMutating || hasUnsavedSeedOrder}
                     onClick={handleApprove}
                     type="button"
                   >
@@ -355,6 +355,11 @@ export function PlayoffBracketPage() {
                   </>
                 ) : null}
               </div>
+            ) : null}
+            {hasUnsavedSeedOrder ? (
+              <p className="help" id="approve-playoffs-help">
+                Save seed order first.
+              </p>
             ) : null}
           </section>
 
