@@ -427,6 +427,30 @@ function julyAndAugustUpcomingResponse(): Response {
   ]);
 }
 
+// A fetch answer the test hands out when it chooses.
+function deferredResponse() {
+  let answer: (response: Response) => void = () => undefined;
+  const promise = new Promise<Response>((resolve) => {
+    answer = resolve;
+  });
+  return { answer, promise };
+}
+
+async function answerLate(answer: (response: Response) => void, response: Response) {
+  await act(async () => {
+    answer(response);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+// A schedule still loading shows no table, no empty message and no error, and cannot be shuffled.
+function expectScheduleLoading(schedule: HTMLElement) {
+  expect(within(schedule).queryByRole("table")).toBeNull();
+  expect(within(schedule).queryByText("No schedule available.")).toBeNull();
+  expect(screen.queryByText("Schedule could not be loaded.")).toBeNull();
+  expect(within(schedule).getByRole("button", { name: "Shuffle schedule" }).hasAttribute("disabled")).toBe(true);
+}
+
 // Like the backend set search, a query matches set name or code, ignoring case.
 function setSearchResponse(query = ""): Response {
   const needle = query.toLowerCase();
@@ -2787,19 +2811,16 @@ describe("Commissioner portal routes", () => {
     ["schedule", upcomingDraftScheduleResponse],
     ["failure", () => jsonResponse({ detail: "Server error" }, { status: 500 })]
   ])("keeps an earlier season's late schedule %s out of the newly opened season", async (_, lateAnswer) => {
-    let resolveJulySchedule: (response: Response) => void = () => undefined;
+    const julySchedule = deferredResponse();
+    const augustDraft = deferredResponse();
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write", "schedule.write"]))
       .mockResolvedValueOnce(julyAndAugustUpcomingResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
-      .mockReturnValueOnce(
-        new Promise<Response>((resolve) => {
-          resolveJulySchedule = resolve;
-        })
-      )
+      .mockReturnValueOnce(julySchedule.promise)
       .mockResolvedValueOnce(inviteSearchResponse())
-      .mockResolvedValueOnce(scheduleNotFoundResponse())
+      .mockReturnValueOnce(augustDraft.promise)
       .mockResolvedValueOnce(scheduleNotFoundResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -2819,17 +2840,82 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Expand upcoming season" }));
     const augustSchedule = screen.getByLabelText("Upcoming season schedule");
     fireEvent.click(within(augustSchedule).getByRole("button", { name: "Expand schedule" }));
-    expect(await within(augustSchedule).findByText("No schedule available.")).toBeTruthy();
-
-    await act(async () => {
-      resolveJulySchedule(lateAnswer());
-      await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        6,
+        "/api/v1/seasons/season-2/schedule?view=draft",
+        expect.objectContaining({ credentials: "include" })
+      );
     });
 
+    await answerLate(julySchedule.answer, lateAnswer());
+    expectScheduleLoading(augustSchedule);
+
+    await answerLate(augustDraft.answer, scheduleNotFoundResponse());
+    expect(await within(augustSchedule).findByText("No schedule available.")).toBeTruthy();
     expect(within(augustSchedule).queryByText("Commissioner vs Ember Mage")).toBeNull();
     expect(screen.queryByText("Schedule could not be loaded.")).toBeNull();
-    expect(within(augustSchedule).getByText("No schedule available.")).toBeTruthy();
     expect(within(augustSchedule).getByRole("button", { name: "Generate schedule" }).hasAttribute("disabled")).toBe(false);
+  });
+
+  // Collapsing and reopening a season, then opening its schedule, starts a second load for the same season.
+  async function loadOneSeasonScheduleTwice() {
+    const firstLoad = deferredResponse();
+    const reopenedLoad = deferredResponse();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write", "schedule.write"]))
+      .mockResolvedValueOnce(upcomingListResponse())
+      .mockResolvedValueOnce(inviteSearchResponse())
+      .mockReturnValueOnce(firstLoad.promise)
+      .mockReturnValueOnce(reopenedLoad.promise);
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
+    fireEvent.click(within(screen.getByLabelText("Upcoming season schedule")).getByRole("button", { name: "Expand schedule" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Collapse upcoming season" }));
+    fireEvent.click(screen.getByRole("button", { name: "Expand upcoming season" }));
+    const schedule = screen.getByLabelText("Upcoming season schedule");
+    fireEvent.click(within(schedule).getByRole("button", { name: "Expand schedule" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        5,
+        "/api/v1/seasons/season-1/schedule?view=draft",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+    return { firstLoad, reopenedLoad, schedule };
+  }
+
+  it("keeps a reopened season's schedule when the earlier load fails after it", async () => {
+    const { firstLoad, reopenedLoad, schedule } = await loadOneSeasonScheduleTwice();
+
+    await answerLate(reopenedLoad.answer, upcomingDraftScheduleResponse());
+    expect(await within(schedule).findByText("Commissioner vs Ember Mage")).toBeTruthy();
+    await answerLate(firstLoad.answer, jsonResponse({ detail: "Server error" }, { status: 500 }));
+
+    expect(screen.queryByText("Schedule could not be loaded.")).toBeNull();
+    expect(within(schedule).getByText("Commissioner vs Ember Mage")).toBeTruthy();
+  });
+
+  it.each([
+    ["schedule", upcomingDraftScheduleResponse],
+    ["failure", () => jsonResponse({ detail: "Server error" }, { status: 500 })]
+  ])("keeps a reopened season's schedule loading when the earlier load's %s arrives first", async (_, lateAnswer) => {
+    const { firstLoad, reopenedLoad, schedule } = await loadOneSeasonScheduleTwice();
+
+    await answerLate(firstLoad.answer, lateAnswer());
+    expectScheduleLoading(schedule);
+
+    await answerLate(reopenedLoad.answer, upcomingDraftScheduleResponse());
+    expect(await within(schedule).findByText("Commissioner vs Ember Mage")).toBeTruthy();
+    expect(screen.queryByText("Schedule could not be loaded.")).toBeNull();
+    expect(within(schedule).getByRole("button", { name: "Shuffle schedule" }).hasAttribute("disabled")).toBe(false);
   });
 
   it("does not offer Generate schedule to a user who can read but not write schedules", async () => {
@@ -3233,19 +3319,16 @@ describe("Commissioner portal routes", () => {
     ["answer", () => inviteCandidateResponse("annie")],
     ["failure", () => jsonResponse({ detail: "Server error" }, { status: 500 })]
   ])("shows only the latest member search when an earlier search's %s arrives last", async (_, lateAnswer) => {
-    let resolveFirstSearch: (response: Response) => void = () => undefined;
+    const firstSearch = deferredResponse();
+    const latestSearch = deferredResponse();
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write"]))
       .mockResolvedValueOnce(julyAndAugustUpcomingResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
-      .mockReturnValueOnce(
-        new Promise<Response>((resolve) => {
-          resolveFirstSearch = resolve;
-        })
-      )
+      .mockReturnValueOnce(firstSearch.promise)
       .mockResolvedValueOnce(inviteSearchResponse())
-      .mockResolvedValueOnce(inviteCandidateResponse("annabel"));
+      .mockReturnValueOnce(latestSearch.promise);
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/commissioner/upcoming-seasons");
@@ -3269,19 +3352,21 @@ describe("Commissioner portal routes", () => {
     expect(await screen.findByText("embermage")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Search members"), { target: { value: "anna" } });
     fireEvent.click(screen.getByRole("button", { name: "Search members" }));
-    expect(await screen.findByText("annabel")).toBeTruthy();
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      6,
-      "/api/v1/seasons/season-2/invites/search?q=anna&limit=100&offset=0",
-      expect.objectContaining({ credentials: "include" })
-    );
-
-    await act(async () => {
-      resolveFirstSearch(lateAnswer());
-      await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        6,
+        "/api/v1/seasons/season-2/invites/search?q=anna&limit=100&offset=0",
+        expect.objectContaining({ credentials: "include" })
+      );
     });
 
-    expect(screen.getByText("annabel")).toBeTruthy();
+    await answerLate(firstSearch.answer, lateAnswer());
+    expect(screen.queryByText("annie")).toBeNull();
+    expect(screen.queryByText("Members could not be searched.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Search members" }).hasAttribute("disabled")).toBe(true);
+
+    await answerLate(latestSearch.answer, inviteCandidateResponse("annabel"));
+    expect(await screen.findByText("annabel")).toBeTruthy();
     expect(screen.queryByText("annie")).toBeNull();
     expect(screen.queryByText("Members could not be searched.")).toBeNull();
     expect(screen.getByRole("button", { name: "Search members" }).hasAttribute("disabled")).toBe(false);
