@@ -176,23 +176,33 @@ export function UpcomingSeasonsPage() {
       if (isScheduleLoading || hasLoadedSchedule) {
         return;
       }
+      // The commissioner may open another season while this loads; only the selected season's answer shows.
+      const isStillSelected = () => selectedSeasonIdRef.current === seasonId;
       setIsScheduleLoading(true);
       setError(null);
       setNotice(null);
       try {
         const existingSchedule = await loadOptionalSchedule(seasonId, "draft");
         // A season with a published schedule must not get a second, unpublishable draft.
-        setCanGenerateSchedule(
-          existingSchedule === null && (await loadOptionalSchedule(seasonId, "published")) === null
-        );
+        const canGenerate =
+          existingSchedule === null && (await loadOptionalSchedule(seasonId, "published")) === null;
+        if (!isStillSelected()) {
+          return;
+        }
+        setCanGenerateSchedule(canGenerate);
         setSchedule(existingSchedule);
         setSchedulePageIndex(0);
         setHasLoadedSchedule(true);
       } catch {
+        if (!isStillSelected()) {
+          return;
+        }
         setHasLoadedSchedule(true);
         setError("Schedule could not be loaded.");
       } finally {
-        setIsScheduleLoading(false);
+        if (isStillSelected()) {
+          setIsScheduleLoading(false);
+        }
       }
     },
     [hasLoadedSchedule, isScheduleLoading]
