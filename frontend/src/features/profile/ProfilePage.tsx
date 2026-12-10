@@ -370,8 +370,12 @@ export function ProfilePage() {
       if (action === "accept") {
         refreshMenuProfile();
       }
+      // Answered, it is closed even if the read below fails, so a reselect retries the read, not the answer.
+      const answered = { ...notification, inviteClosed: true };
+      setNotifications((current) => current.map((item) => (item.id === answered.id ? answered : item)));
+      setSelectedNotification(answered);
       // Answered, it leaves the unread list (#630). A failure here shows its own error, never a failed answer.
-      await markRead(notification);
+      await markRead(answered);
       return status ? inviteActionMessage(status) : "Invite updated.";
     } catch (caught) {
       throw new Error(

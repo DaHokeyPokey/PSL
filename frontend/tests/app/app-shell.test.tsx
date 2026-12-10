@@ -1471,6 +1471,68 @@ describe("AppShell", () => {
     expect(readCalls()).toBe(1);
   });
 
+  it.each([
+    ["accept", "Accept invite", "accepted", "Invite accepted."],
+    ["decline", "Decline invite", "declined", "Invite declined."]
+  ] as const)(
+    "never offers an invite answered with %s again when its read failed, and retries the read on reselect (#630)",
+    async (action, label, inviteStatus, answeredMessage) => {
+      let failRead = true;
+      const answerUrl = `/api/v1/seasons/invites/invite-1/${action}`;
+      const readUrl = "/api/v1/seasons/notifications/notification-1/read";
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+
+        if (url === "/api/v1/auth/me" && method === "GET") {
+          return verifiedUserResponse();
+        }
+        if (url === "/api/v1/profile/me" && method === "GET") {
+          return profileResponse();
+        }
+        if (url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" && method === "GET") {
+          return jsonResponse({
+            items: [seasonInviteNotificationResponse()],
+            pagination: { limit: 25, offset: 0, has_more: false }
+          });
+        }
+        if (url === readUrl && method === "POST") {
+          if (failRead) {
+            failRead = false;
+            return jsonResponse({ detail: "Internal read trace" }, { status: 500 });
+          }
+          return jsonResponse({ notification: seasonInviteNotificationResponse("read") });
+        }
+        if (url === answerUrl && method === "POST") {
+          return jsonResponse(inviteEnvelope(inviteStatus));
+        }
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const callsTo = (path: string) => fetchMock.mock.calls.filter(([input]) => String(input) === path).length;
+      const user = userEvent.setup();
+
+      renderProfileShell();
+      await screen.findByRole("heading", { name: "planeswalker" });
+      await user.click(screen.getByRole("button", { name: "Notifications" }));
+      await user.click(await screen.findByRole("button", { name: /Friday Sealed – Invite/ }));
+      await user.click(await screen.findByRole("button", { name: label }));
+      await confirmStep(user, label);
+
+      // The answer stands; only its read failed, so the row stays listed.
+      expect(await screen.findByText(answeredMessage)).toBeTruthy();
+      expect(callsTo(readUrl)).toBe(1);
+
+      // Reselected, it is answered: no answer buttons, and opening it retries the read.
+      await user.click(screen.getByRole("button", { name: /Friday Sealed – Invite/ }));
+      expect(await screen.findByText("No unread messages.")).toBeTruthy();
+      expect(callsTo(readUrl)).toBe(2);
+      expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
+      expect(callsTo(answerUrl)).toBe(1);
+    }
+  );
+
   it("opens the season page with the rules pop-up from a season rules notification", async () => {
     const rulesNotification = (status: string) => ({
       ...seasonInviteNotificationResponse(status),
