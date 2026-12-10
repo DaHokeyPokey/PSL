@@ -9234,10 +9234,13 @@ td > .psl-included-tag {
   backdrop-filter: blur(5px);
 }
 
+/* Capped to the window and scrolling inside, so no content can push a dialog's buttons off-screen (#604). */
 .psl-vault-modal {
   display: grid;
   gap: 1rem;
   width: min(32rem, 100%);
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
   padding: 1.25rem;
   border: 1px solid var(--border-color);
   border-radius: 18px;
