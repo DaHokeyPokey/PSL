@@ -200,8 +200,10 @@ describe("Vault and season persistence", () => {
 
     const tile = await selectSearchCard(user, searchPanel, BASE_LIGHTNING_BOLT_CARD);
     dragSelectedTileToTarget(tile, vaultPanel);
+    expectNoCardInVaultPane(vaultPanel, BASE_LIGHTNING_BOLT_CARD);
     fireEvent.mouseDown(tile, { clientX: 10, clientY: 10 });
     fireEvent.mouseUp(vaultPanel, { clientX: 80, clientY: 80 });
+    expectNoCardInVaultPane(vaultPanel, BASE_LIGHTNING_BOLT_CARD);
 
     expect((within(vaultPanel).getByRole("button", { name: "Save Vault" }) as HTMLButtonElement).disabled).toBe(true);
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
@@ -234,7 +236,12 @@ describe("Vault and season persistence", () => {
     expect(await within(vaultPanel).findByText("Loading Vault.")).toBeTruthy();
     const saveVaultButton = within(vaultPanel).getByRole("button", { name: "Save Vault" }) as HTMLButtonElement;
 
-    dragSelectedTileToTarget(await selectSearchCard(user, searchPanel, BASE_LIGHTNING_BOLT_CARD), vaultPanel);
+    const tile = await selectSearchCard(user, searchPanel, BASE_LIGHTNING_BOLT_CARD);
+    dragSelectedTileToTarget(tile, vaultPanel);
+    expectNoCardInVaultPane(vaultPanel, BASE_LIGHTNING_BOLT_CARD);
+    fireEvent.mouseDown(tile, { clientX: 10, clientY: 10 });
+    fireEvent.mouseUp(vaultPanel, { clientX: 80, clientY: 80 });
+    expectNoCardInVaultPane(vaultPanel, BASE_LIGHTNING_BOLT_CARD);
     expect(saveVaultButton.disabled).toBe(true);
 
     await act(async () => {
@@ -5319,6 +5326,13 @@ async function selectSearchCard(user: ReturnType<typeof userEvent.setup>, search
   const tile = await findNamedCardTile(searchPanel, card);
   await user.click(within(tile).getByRole("checkbox", { name: `Select ${card.name}` }));
   return tile;
+}
+
+// A Vault pane whose load failed or is still out hides its card list behind that message, so its count shows
+// whether a refused drop added the card anyway (#627).
+function expectNoCardInVaultPane(vaultPanel: HTMLElement, card: TestCardTarget) {
+  expect(within(vaultPanel).queryByRole("article", { name: card.name })).toBeNull();
+  expect(within(vaultPanel).getByText("0 out of 0 cards")).toBeTruthy();
 }
 
 // Opens a season module from the pane's home card; returns the Season Pool or the Season Decks library.
