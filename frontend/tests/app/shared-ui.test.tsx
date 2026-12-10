@@ -8,7 +8,7 @@ import { Link, Route, Routes, useLocation } from "react-router-dom";
 import { ConfirmationDialog } from "../../src/components/ConfirmationDialog";
 import { NavigationSuccessToast } from "../../src/components/NavigationSuccessToast";
 import { useConfirmAction } from "../../src/components/useConfirmAction";
-import { useUnsavedChangesWarning } from "../../src/components/useUnsavedChangesWarning";
+import { currentUnsavedChanges, useUnsavedChangesWarning } from "../../src/components/useUnsavedChangesWarning";
 import { findLeaveDialog } from "../confirmStep";
 import { MemoryDataRouter } from "../dataRouter";
 
@@ -248,6 +248,9 @@ function UnsavedPage() {
       <Link to="/home">Home</Link>
       <Link to="/vault?open=pool">Open pool</Link>
       <button onClick={() => setIsDirty(false)} type="button">Save</button>
+      <button onClick={() => setIsDirty(true)} type="button">Edit</button>
+      {/* An action that already asked, as Sign out does. */}
+      <button onClick={() => currentUnsavedChanges()?.allowLeaving()} type="button">Allow leaving</button>
       {warning}
     </>
   );
@@ -300,6 +303,29 @@ describe("useUnsavedChangesWarning", () => {
     await user.click(screen.getByRole("link", { name: "Home" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(await screen.findByText("Home page")).toBeTruthy();
+  });
+
+  it("lets an action that already asked leave without the page's prompt", async () => {
+    const user = userEvent.setup();
+    renderUnsavedPage();
+
+    await user.click(screen.getByRole("button", { name: "Allow leaving" }));
+    await user.click(screen.getByRole("link", { name: "Home" }));
+
+    expect(await screen.findByText("Home page")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("asks again for changes made after the ones it let go were dropped (#594)", async () => {
+    const user = userEvent.setup();
+    renderUnsavedPage();
+
+    await user.click(screen.getByRole("button", { name: "Allow leaving" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("link", { name: "Home" }));
+
+    expect(within(await findLeaveDialog()).getByText("You have unsaved changes to your Vault. Leave without saving?")).toBeTruthy();
   });
 
   it("registers a beforeunload warning while unsaved and removes it once saved", async () => {

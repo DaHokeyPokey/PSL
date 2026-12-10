@@ -35,7 +35,7 @@ import { formatDateRange, formatLogTime } from "../../app/formatTime";
 import { playerName, slotPlayerName } from "../../app/playerName";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
 import { CANNOT_UNDO, useConfirmAction, type ConfirmActionRequest } from "../../components/useConfirmAction";
-import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
+import { currentUnsavedChanges, useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { GENERATE_PLAYOFFS_AGAIN_STEP } from "./playoffFormat";
 
@@ -239,7 +239,12 @@ export function PlayoffBracketPage() {
           run: () => {
             mutateBracket(
               GENERATE_PLAYOFFS_AGAIN_STEP,
-              () => generatePlayoffBracket(currentSeason.id),
+              async () => {
+                const nextBracket = await generatePlayoffBracket(currentSeason.id);
+                // The step said a hand-made order is replaced, so the move to the new draft doesn't ask again.
+                currentUnsavedChanges()?.allowLeaving();
+                return nextBracket;
+              },
               "Playoff bracket generated."
             );
             return null;

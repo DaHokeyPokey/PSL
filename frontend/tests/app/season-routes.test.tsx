@@ -3014,6 +3014,48 @@ describe("season routes", () => {
       );
       await waitFor(() => expect(paths.at(-1)).toBe("/seasons/season-1/playoffs/bracket-2"));
     });
+
+    it("drops unsaved seed edits on Regenerate bracket without the leave prompt, then warns again for new edits", async () => {
+      const paths: string[] = [];
+      const user = userEvent.setup();
+      const draft = playoffBracketEnvelope("draft") as { playoff_bracket: Record<string, unknown> };
+      const regenerated = { playoff_bracket: { ...draft.playoff_bracket, id: "bracket-2" } };
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(verifiedUserResponse(["playoffs.write"]))
+        .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
+        .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
+        .mockResolvedValueOnce(jsonResponse(draft))
+        .mockResolvedValueOnce(seedOrderRefusal())
+        .mockResolvedValueOnce(jsonResponse(regenerated, { status: 201 }))
+        .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
+        .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
+        .mockResolvedValueOnce(jsonResponse(regenerated));
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const seedOnePlayer = () => (screen.getByLabelText("Seed 1 player") as HTMLSelectElement).value;
+
+      renderAt("/seasons/season-1/playoffs/bracket-1", (path) => paths.push(path));
+
+      // Unsaved seed edits, then approval finds the order differs and the commissioner regenerates.
+      await user.selectOptions(await screen.findByLabelText("Seed 1 player"), "user-2");
+      await user.selectOptions(screen.getByLabelText("Seed 2 player"), "user-1");
+      const choice = await approveIntoSeedOrderChoice(user);
+      await user.click(within(choice).getByRole("button", { name: "Regenerate bracket" }));
+      await confirmStep(user, "Generate again");
+
+      // Generate again already said the hand-made order is replaced: no second prompt.
+      expect(await screen.findByText("Playoff bracket generated.")).toBeTruthy();
+      await waitFor(() => expect(paths.at(-1)).toBe("/seasons/season-1/playoffs/bracket-2"));
+      expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+      expect(seedOnePlayer()).toBe("user-1");
+      expect(fetchMock).toHaveBeenCalledTimes(9);
+
+      // New unsaved edits on the new draft still warn before leaving.
+      await user.selectOptions(screen.getByLabelText("Seed 1 player"), "user-2");
+      await user.selectOptions(screen.getByLabelText("Seed 2 player"), "user-1");
+      await user.click(screen.getByRole("link", { name: "Go to Profile" }));
+      expect(within(await findLeaveDialog()).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
+    });
   });
 
   it("keeps draft playoff routes private for non-managers", async () => {
