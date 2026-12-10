@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Search, Send } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   SeasonDetail,
@@ -44,22 +44,27 @@ export function useSeasonInvites(
     }));
   }, []);
 
+  // Keyed on the id: a reload hands over a new season object, which must keep the search (#592).
+  const seasonId = season?.id ?? null;
+  // Only the latest member load or search may show its answer; a new season drops the last one's.
+  const searchRequestRef = useRef(0);
+
   useEffect(() => {
-    let isMounted = true;
-    if (!season) {
+    searchRequestRef.current += 1;
+    const request = searchRequestRef.current;
+    const isLatest = () => request === searchRequestRef.current;
+    if (!seasonId) {
       setCandidates([]);
       setSelectedCandidateIds(new Set());
       setHasLoadedCandidates(false);
-      return () => {
-        isMounted = false;
-      };
+      return;
     }
 
     setIsSearchingMembers(true);
     setHasLoadedCandidates(false);
-    void searchSeasonInviteCandidates(season.id, { limit: INVITE_CANDIDATE_LIMIT })
+    void searchSeasonInviteCandidates(seasonId, { limit: INVITE_CANDIDATE_LIMIT })
       .then((response) => {
-        if (!isMounted) {
+        if (!isLatest()) {
           return;
         }
         setCandidates(response.items);
@@ -67,21 +72,17 @@ export function useSeasonInvites(
         setError(null);
       })
       .catch((caught) => {
-        if (isMounted) {
+        if (isLatest()) {
           setError(safeSeasonError(caught, "Members could not be loaded."));
         }
       })
       .finally(() => {
-        if (isMounted) {
+        if (isLatest()) {
           setHasLoadedCandidates(true);
           setIsSearchingMembers(false);
         }
       });
-
-    return () => {
-      isMounted = false;
-    };
-  }, [season, setError]);
+  }, [seasonId, setError]);
 
   const selectedInviteCount = candidates.filter(
     (candidate) => selectedCandidateIds.has(candidate.userId) && candidate.canInvite
@@ -99,6 +100,9 @@ export function useSeasonInvites(
     if (!season) {
       return;
     }
+    searchRequestRef.current += 1;
+    const request = searchRequestRef.current;
+    const isLatest = () => request === searchRequestRef.current;
     setIsSearchingMembers(true);
     setHasLoadedCandidates(false);
     setError(null);
@@ -108,14 +112,21 @@ export function useSeasonInvites(
         query: searchQuery,
         limit: INVITE_CANDIDATE_LIMIT
       });
+      if (!isLatest()) {
+        return;
+      }
       setCandidates(response.items);
       setSelectedCandidateIds(new Set());
       setHasLoadedCandidates(true);
     } catch (caught) {
-      setError(safeSeasonError(caught, "Members could not be searched."));
+      if (isLatest()) {
+        setError(safeSeasonError(caught, "Members could not be searched."));
+      }
     } finally {
-      setHasLoadedCandidates(true);
-      setIsSearchingMembers(false);
+      if (isLatest()) {
+        setHasLoadedCandidates(true);
+        setIsSearchingMembers(false);
+      }
     }
   }
 

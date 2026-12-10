@@ -399,6 +399,58 @@ function inviteSearchResponse(): Response {
   });
 }
 
+function inviteCandidateResponse(username: string): Response {
+  return jsonResponse({
+    items: [
+      { user_id: `user-${username}`, username, invite_id: null, invite_status: "inviteable", can_invite: true }
+    ],
+    pagination: { limit: 100, offset: 0, has_more: false }
+  });
+}
+
+function julyAndAugustUpcomingResponse(): Response {
+  return upcomingListResponse([
+    seasonDetail({
+      id: "season-1",
+      lifecycle_phase: "scheduled",
+      name: "July League",
+      season_start_date: "2026-07-04",
+      status: "scheduled"
+    }),
+    seasonDetail({
+      id: "season-2",
+      lifecycle_phase: "scheduled",
+      name: "August League",
+      season_start_date: "2026-08-01",
+      status: "scheduled"
+    })
+  ]);
+}
+
+// A fetch answer the test hands out when it chooses.
+function deferredResponse() {
+  let answer: (response: Response) => void = () => undefined;
+  const promise = new Promise<Response>((resolve) => {
+    answer = resolve;
+  });
+  return { answer, promise };
+}
+
+async function answerLate(answer: (response: Response) => void, response: Response) {
+  await act(async () => {
+    answer(response);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+// A schedule still loading shows no table, no empty message and no error, and cannot be shuffled.
+function expectScheduleLoading(schedule: HTMLElement) {
+  expect(within(schedule).queryByRole("table")).toBeNull();
+  expect(within(schedule).queryByText("No schedule available.")).toBeNull();
+  expect(screen.queryByText("Schedule could not be loaded.")).toBeNull();
+  expect(within(schedule).getByRole("button", { name: "Shuffle schedule" }).hasAttribute("disabled")).toBe(true);
+}
+
 // Like the backend set search, a query matches set name or code, ignoring case.
 function setSearchResponse(query = ""): Response {
   const needle = query.toLowerCase();
@@ -2755,6 +2807,117 @@ describe("Commissioner portal routes", () => {
     expect(within(augustSchedule).getByRole("button", { name: "Shuffle schedule" }).hasAttribute("disabled")).toBe(true);
   });
 
+  it.each([
+    ["schedule", upcomingDraftScheduleResponse],
+    ["failure", () => jsonResponse({ detail: "Server error" }, { status: 500 })]
+  ])("keeps an earlier season's late schedule %s out of the newly opened season", async (_, lateAnswer) => {
+    const julySchedule = deferredResponse();
+    const augustDraft = deferredResponse();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write", "schedule.write"]))
+      .mockResolvedValueOnce(julyAndAugustUpcomingResponse())
+      .mockResolvedValueOnce(inviteSearchResponse())
+      .mockReturnValueOnce(julySchedule.promise)
+      .mockResolvedValueOnce(inviteSearchResponse())
+      .mockReturnValueOnce(augustDraft.promise)
+      .mockResolvedValueOnce(scheduleNotFoundResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    const [julyExpand] = await screen.findAllByRole("button", { name: "Expand upcoming season" });
+    fireEvent.click(julyExpand);
+    fireEvent.click(within(screen.getByLabelText("Upcoming season schedule")).getByRole("button", { name: "Expand schedule" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        4,
+        "/api/v1/seasons/season-1/schedule?view=draft",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand upcoming season" }));
+    const augustSchedule = screen.getByLabelText("Upcoming season schedule");
+    fireEvent.click(within(augustSchedule).getByRole("button", { name: "Expand schedule" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        6,
+        "/api/v1/seasons/season-2/schedule?view=draft",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+
+    await answerLate(julySchedule.answer, lateAnswer());
+    expectScheduleLoading(augustSchedule);
+
+    await answerLate(augustDraft.answer, scheduleNotFoundResponse());
+    expect(await within(augustSchedule).findByText("No schedule available.")).toBeTruthy();
+    expect(within(augustSchedule).queryByText("Commissioner vs Ember Mage")).toBeNull();
+    expect(screen.queryByText("Schedule could not be loaded.")).toBeNull();
+    expect(within(augustSchedule).getByRole("button", { name: "Generate schedule" }).hasAttribute("disabled")).toBe(false);
+  });
+
+  // Collapsing and reopening a season, then opening its schedule, starts a second load for the same season.
+  async function loadOneSeasonScheduleTwice() {
+    const firstLoad = deferredResponse();
+    const reopenedLoad = deferredResponse();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write", "schedule.write"]))
+      .mockResolvedValueOnce(upcomingListResponse())
+      .mockResolvedValueOnce(inviteSearchResponse())
+      .mockReturnValueOnce(firstLoad.promise)
+      .mockReturnValueOnce(reopenedLoad.promise);
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
+    fireEvent.click(within(screen.getByLabelText("Upcoming season schedule")).getByRole("button", { name: "Expand schedule" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Collapse upcoming season" }));
+    fireEvent.click(screen.getByRole("button", { name: "Expand upcoming season" }));
+    const schedule = screen.getByLabelText("Upcoming season schedule");
+    fireEvent.click(within(schedule).getByRole("button", { name: "Expand schedule" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        5,
+        "/api/v1/seasons/season-1/schedule?view=draft",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+    return { firstLoad, reopenedLoad, schedule };
+  }
+
+  it("keeps a reopened season's schedule when the earlier load fails after it", async () => {
+    const { firstLoad, reopenedLoad, schedule } = await loadOneSeasonScheduleTwice();
+
+    await answerLate(reopenedLoad.answer, upcomingDraftScheduleResponse());
+    expect(await within(schedule).findByText("Commissioner vs Ember Mage")).toBeTruthy();
+    await answerLate(firstLoad.answer, jsonResponse({ detail: "Server error" }, { status: 500 }));
+
+    expect(screen.queryByText("Schedule could not be loaded.")).toBeNull();
+    expect(within(schedule).getByText("Commissioner vs Ember Mage")).toBeTruthy();
+  });
+
+  it.each([
+    ["schedule", upcomingDraftScheduleResponse],
+    ["failure", () => jsonResponse({ detail: "Server error" }, { status: 500 })]
+  ])("keeps a reopened season's schedule loading when the earlier load's %s arrives first", async (_, lateAnswer) => {
+    const { firstLoad, reopenedLoad, schedule } = await loadOneSeasonScheduleTwice();
+
+    await answerLate(firstLoad.answer, lateAnswer());
+    expectScheduleLoading(schedule);
+
+    await answerLate(reopenedLoad.answer, upcomingDraftScheduleResponse());
+    expect(await within(schedule).findByText("Commissioner vs Ember Mage")).toBeTruthy();
+    expect(screen.queryByText("Schedule could not be loaded.")).toBeNull();
+    expect(within(schedule).getByRole("button", { name: "Shuffle schedule" }).hasAttribute("disabled")).toBe(false);
+  });
+
   it("does not offer Generate schedule to a user who can read but not write schedules", async () => {
     const fetchMock = vi
       .fn()
@@ -3112,6 +3275,101 @@ describe("Commissioner portal routes", () => {
     const failedSelection = screen.getByLabelText("Select failmage") as HTMLInputElement;
     expect(failedSelection.disabled).toBe(false);
     expect(failedSelection.checked).toBe(false);
+  });
+
+  it("keeps the member search text and results when saved settings reload the season", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write"]))
+      .mockResolvedValueOnce(upcomingListResponse())
+      .mockResolvedValueOnce(inviteSearchResponse())
+      .mockResolvedValueOnce(inviteCandidateResponse("annabel"))
+      .mockResolvedValueOnce(
+        seasonEnvelope({ lifecycle_phase: "scheduled", name: "Upcoming Season", status: "scheduled" })
+      )
+      .mockResolvedValueOnce(inviteSearchResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Expand members" }));
+    expect(await screen.findByText("embermage")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Search members"), { target: { value: "ann" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search members" }));
+    expect(await screen.findByText("annabel")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit upcoming season settings" }));
+    fireEvent.change(screen.getByLabelText("Participant limit"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Close upcoming season settings editor" }));
+    const confirmDialog = screen.getByRole("dialog", { name: "Save Upcoming Season changes" });
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Upcoming season settings saved.")).toBeTruthy();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect((screen.getByLabelText("Search members") as HTMLInputElement).value).toBe("ann");
+    expect(screen.getByText("annabel")).toBeTruthy();
+    expect(screen.queryByText("embermage")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
+
+  it.each([
+    ["answer", () => inviteCandidateResponse("annie")],
+    ["failure", () => jsonResponse({ detail: "Server error" }, { status: 500 })]
+  ])("shows only the latest member search when an earlier search's %s arrives last", async (_, lateAnswer) => {
+    const firstSearch = deferredResponse();
+    const latestSearch = deferredResponse();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write"]))
+      .mockResolvedValueOnce(julyAndAugustUpcomingResponse())
+      .mockResolvedValueOnce(inviteSearchResponse())
+      .mockReturnValueOnce(firstSearch.promise)
+      .mockResolvedValueOnce(inviteSearchResponse())
+      .mockReturnValueOnce(latestSearch.promise);
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    const [julyExpand] = await screen.findAllByRole("button", { name: "Expand upcoming season" });
+    fireEvent.click(julyExpand);
+    fireEvent.click(await screen.findByRole("button", { name: "Expand members" }));
+    expect(await screen.findByText("embermage")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Search members"), { target: { value: "ann" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search members" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        4,
+        "/api/v1/seasons/season-1/invites/search?q=ann&limit=100&offset=0",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand upcoming season" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Expand members" }));
+    expect(await screen.findByText("embermage")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Search members"), { target: { value: "anna" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search members" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        6,
+        "/api/v1/seasons/season-2/invites/search?q=anna&limit=100&offset=0",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+
+    await answerLate(firstSearch.answer, lateAnswer());
+    expect(screen.queryByText("annie")).toBeNull();
+    expect(screen.queryByText("Members could not be searched.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Search members" }).hasAttribute("disabled")).toBe(true);
+
+    await answerLate(latestSearch.answer, inviteCandidateResponse("annabel"));
+    expect(await screen.findByText("annabel")).toBeTruthy();
+    expect(screen.queryByText("annie")).toBeNull();
+    expect(screen.queryByText("Members could not be searched.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Search members" }).hasAttribute("disabled")).toBe(false);
   });
 
   it("saves a new season draft from the Create a Season form", async () => {
