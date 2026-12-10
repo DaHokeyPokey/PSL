@@ -28,6 +28,8 @@ from app.modules.seasons.models import (
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonPlayoffBracket,
+    SeasonPlayoffBracketStatus,
     SeasonPlayoffMatch,
     SeasonResultSubmission,
     SeasonResultSubmissionDeckCard,
@@ -306,6 +308,18 @@ def _bracket_slot(match: SeasonMatch) -> SeasonPlayoffMatch:
     )
 
 
+def _bracket_lookups(
+    match: SeasonMatch,
+    status: SeasonPlayoffBracketStatus = SeasonPlayoffBracketStatus.PUBLISHED,
+) -> list[list[object]]:
+    """The bracket row, then its bracket, which every playoff result write finds first (#593)."""
+    slot = _bracket_slot(match)
+    bracket = SeasonPlayoffBracket(
+        id=slot.bracket_id, season_id=match.season_id, schedule_id=match.schedule_id, status=status
+    )
+    return [[slot], [bracket]]
+
+
 def _two_players(
     *, catch_up_state: str = "never", kind: SeasonScheduleKind = SeasonScheduleKind.REGULAR_SEASON
 ) -> SimpleNamespace:
@@ -335,7 +349,7 @@ def _two_players(
         two_participant=two_participant,
         commissioner_participant=commissioner_participant,
         match=match,
-        slot=None if kind is SeasonScheduleKind.REGULAR_SEASON else _bracket_slot(match),
+        bracket_lookups=_bracket_lookups(match) if kind is SeasonScheduleKind.PLAYOFF else [],
         silent=catch_up_state == "in_catch_up" and kind is SeasonScheduleKind.REGULAR_SEASON,
     )
 
@@ -423,7 +437,7 @@ def _answering(
             [world.match],
             [world.schedule],
             [world.two_participant],
-            *([[world.slot]] if world.slot is not None else []),
+            *world.bracket_lookups,
             [result],
             [_entry(world)],
             *lookups,
@@ -838,6 +852,45 @@ def test_a_playoff_match_replaced_in_the_bracket_refuses_every_result_write(acti
         "This playoff match was replaced in the bracket; its result can't change.",
     )
     assert world.match.status is SeasonMatchStatus.CANCELLED
+    assert (db.added, db.commit_count) == ([], 0)
+
+
+@pytest.mark.parametrize("action", list(_RESULT_WRITES))
+def test_a_finalized_playoff_bracket_refuses_every_result_write(action: str) -> None:
+    # Finalizing the bracket completes the season, so its playoff records and deck stats stop
+    # changing, even when the winner stays the same (#593): nothing past the bracket is read,
+    # and nothing is written.
+    world = _two_players(kind=SeasonScheduleKind.PLAYOFF)
+    world.season.status = SeasonStatus.COMPLETED
+    write, actor, fields = _RESULT_WRITES[action]
+    db = FakeResultsSession(
+        execute_results=[
+            [world.season],
+            [world.match],
+            [world.schedule],
+            [getattr(world, f"{actor}_participant")],
+            *_bracket_lookups(world.match, SeasonPlayoffBracketStatus.FINALIZED),
+        ]
+    )
+
+    with pytest.raises(ResultValidationError) as refused:
+        asyncio.run(
+            write(
+                db,
+                season_id=world.season.id,
+                match_id=world.match.id,
+                actor_user_id=getattr(world, actor).id,
+                actor_global_roles=(),
+                **fields(world),
+            )
+        )
+
+    assert (refused.value.status_code, refused.value.code, refused.value.message) == (
+        422,
+        "playoff_bracket_finalized",
+        "This playoff result can't change once the season is finalized.",
+    )
+    assert world.match.status is SeasonMatchStatus.SCHEDULED
     assert (db.added, db.commit_count) == ([], 0)
 
 
@@ -1334,7 +1387,7 @@ def test_confirming_the_entry_confirms_the_result_and_notifies(
         else [[_round(world.match, kind)], [world.one, world.two], participants, [admin]]
     )
     db = _answering(world, result, *notify_lookups, [])
-    entry = db.execute_results[5 if regular else 6][0]
+    entry = db.execute_results[5 if regular else 7][0]
     entry.season_deck_id = deck_id
     entry.season_deck_name = "Week One Tempo"
 
@@ -1720,7 +1773,7 @@ def test_commissioner_resolution_notifies_unless_a_regular_catch_up_match(
             [match],
             [schedule],
             [commissioner_participant],
-            *([] if kind is SeasonScheduleKind.REGULAR_SEASON else [[_bracket_slot(match)]]),
+            *([] if kind is SeasonScheduleKind.REGULAR_SEASON else _bracket_lookups(match)),
             [disputed_result],
             [entry],
             # The submitted decks: none.
