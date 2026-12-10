@@ -53,12 +53,15 @@ class ApiError(Exception):
         code: str,
         message: str,
         details: ErrorDetails = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.code = code
         self.message = message
         self.details = details
+        # Copied onto the error response, which is built fresh and drops a dependency's Response.
+        self.headers = headers
 
 
 def request_id_from_request(request: Request) -> str:
@@ -79,6 +82,7 @@ def _error_response(
     code: str,
     message: str,
     details: ErrorDetails = None,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     error: ErrorDetail = {
         "code": code,
@@ -88,7 +92,7 @@ def _error_response(
     if details is not None:
         error["details"] = details
 
-    return JSONResponse(status_code=status_code, content={"error": error})
+    return JSONResponse(status_code=status_code, content={"error": error}, headers=headers)
 
 
 def _safe_validation_errors(exc: RequestValidationError) -> list[ErrorDetail]:
@@ -113,6 +117,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             code=exc.code,
             message=exc.message,
             details=exc.details,
+            headers=exc.headers,
         )
 
     @app.exception_handler(StarletteHTTPException)

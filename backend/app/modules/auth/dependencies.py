@@ -489,6 +489,13 @@ def delete_session_cookie(response: Response, *, settings: Settings) -> None:
     )
 
 
+def _session_cookie_clearing_headers(settings: Settings) -> dict[str, str]:
+    """The Set-Cookie that delete_session_cookie builds, for a refusal raised as an ApiError."""
+    scratch = Response()
+    delete_session_cookie(scratch, settings=settings)
+    return {"set-cookie": scratch.headers["set-cookie"]}
+
+
 def get_optional_session_token(request: Request, settings: Settings) -> str | None:
     token = request.cookies.get(settings.session_cookie_name)
     if token is None or not token.strip():
@@ -498,7 +505,6 @@ def get_optional_session_token(request: Request, settings: Settings) -> str | No
 
 async def get_current_auth_context(
     request: Request,
-    response: Response,
     db: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
 ) -> auth_services.AuthenticatedSessionContext:
@@ -515,11 +521,11 @@ async def get_current_auth_context(
         raw_session_token=raw_session_token,
     )
     if context is None:
-        delete_session_cookie(response, settings=settings)
         raise ApiError(
             status_code=status.HTTP_401_UNAUTHORIZED,
             code="unauthenticated",
             message="Authentication required.",
+            headers=_session_cookie_clearing_headers(settings),
         )
 
     if context.user.status is UserStatus.DISABLED:
@@ -528,11 +534,11 @@ async def get_current_auth_context(
             raw_session_token=raw_session_token,
             request_context=request_context_from_request(request, settings=settings),
         )
-        delete_session_cookie(response, settings=settings)
         raise ApiError(
             status_code=status.HTTP_403_FORBIDDEN,
             code="account_disabled",
             message="Account disabled.",
+            headers=_session_cookie_clearing_headers(settings),
         )
 
     return context

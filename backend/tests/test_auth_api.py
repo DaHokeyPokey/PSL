@@ -10,12 +10,13 @@ from typing import Any, Never, TypeVar, cast
 from unittest.mock import ANY
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from starlette.types import Message, Receive, Scope, Send
 
 from app.core.config import Settings, get_settings
-from app.core.errors import ApiError
+from app.core.errors import ApiError, register_exception_handlers
 from app.core.security import utc_now
 from app.db.session import get_db_session
 from app.main import app
@@ -277,6 +278,20 @@ def _sets_a_session_cookie(response: Any) -> bool:
         header.startswith(prefix) and header.split(";", 1)[0].removeprefix(prefix).strip('"')
         for header in response.headers.get_list("set-cookie")
     )
+
+
+def _clears_the_session_cookie(response: Any) -> bool:
+    """True when the only Set-Cookie header is logout's clear: empty value, expired now."""
+    headers = response.headers.get_list("set-cookie")
+    if len(headers) != 1:
+        return False
+    attributes = headers[0].split("; ")
+    return attributes[0] == f'{get_settings().session_cookie_name}=""' and {
+        "Max-Age=0",
+        "Path=/",
+        "HttpOnly",
+        "SameSite=lax",
+    } <= set(attributes)
 
 
 def test_register_requires_invite_token() -> None:
@@ -1609,6 +1624,23 @@ def test_me_requires_authentication() -> None:
             "request_id": ANY,
         }
     }
+    # No cookie came in, so there is none to clear.
+    assert "set-cookie" not in response.headers
+
+
+def test_an_api_error_without_headers_adds_none_to_its_response() -> None:
+    bare_app = FastAPI()
+    register_exception_handlers(bare_app)
+
+    @bare_app.get("/refuse")
+    async def refuse() -> None:
+        raise ApiError(status_code=403, code="permission_required", message="Permission required.")
+
+    response = TestClient(bare_app).get("/refuse")
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "permission_required"
+    assert set(response.headers) == {"content-length", "content-type"}
 
 
 def test_me_blocks_disabled_accounts() -> None:
@@ -1649,6 +1681,7 @@ def test_an_expired_session_is_refused_and_not_extended() -> None:
     }
     assert expired.session.expires_at == expires_at
     assert not _sets_a_session_cookie(response)
+    assert _clears_the_session_cookie(response)
 
 
 def test_a_disabled_account_with_a_live_session_is_refused_and_signed_out() -> None:
@@ -1663,6 +1696,7 @@ def test_a_disabled_account_with_a_live_session_is_refused_and_signed_out() -> N
     assert response.json()["error"]["code"] == "account_disabled"
     assert live.session.revoked_at is not None
     assert not _sets_a_session_cookie(response)
+    assert _clears_the_session_cookie(response)
 
 
 def test_require_verified_user_blocks_pending_users() -> None:
