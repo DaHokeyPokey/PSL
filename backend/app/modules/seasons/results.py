@@ -27,6 +27,7 @@ from app.modules.seasons.models import (
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonPlayoffBracketStatus,
     SeasonResultSubmission,
     SeasonResultSubmissionDeckCard,
     SeasonResultSubmissionKind,
@@ -772,14 +773,28 @@ async def _refuse_locked_result(
         )
     # Publishing the bracket finalizes the regular season (snapshot, seeds); reopening unlocks it.
     if schedule.kind is SeasonScheduleKind.PLAYOFF:
-        from app.modules.seasons.playoffs import _load_playoff_match_by_match_id
+        from app.modules.seasons.playoffs import (
+            _load_bracket_by_id,
+            _load_playoff_match_by_match_id,
+        )
 
         # A correction keeps the next match it replaced off the bracket as history (D-158).
-        if await _load_playoff_match_by_match_id(db, match_id=match.id) is None:
+        playoff_match = await _load_playoff_match_by_match_id(db, match_id=match.id)
+        if playoff_match is None:
             raise ResultValidationError(
                 ("playoff_match_replaced",),
                 code="playoff_result_locked",
                 message="This playoff match was replaced in the bracket; its result can't change.",
+            )
+        # Finalizing completes the season, so even a same-winner correction is refused (#593).
+        bracket = await _load_bracket_by_id(
+            db, season_id=season.id, playoff_id=playoff_match.bracket_id
+        )
+        if bracket is not None and bracket.status is SeasonPlayoffBracketStatus.FINALIZED:
+            raise ResultValidationError(
+                ("playoff_bracket_finalized",),
+                code="playoff_bracket_finalized",
+                message="This playoff result can't change once the season is finalized.",
             )
         return
     if season.regular_season_finalized_at is not None:

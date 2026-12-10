@@ -1612,8 +1612,10 @@ def _queries_before_rewind(rows: dict[str, Any], *, action: Any) -> list[list[ob
         [rows["semifinal_match"]],
         [rows["schedule"]],
         [rows["commissioner_row"]],
-        # Every playoff result write first checks the match is still on the bracket (#540).
+        # Every playoff result write first checks the match is still on the bracket (#540) and
+        # the bracket isn't finalized (#593).
         [rows["semifinal_slot"]],
+        [rows["bracket"]],
         [rows["result"]],
     ]
     if action is result_services.cancel_match:
@@ -2041,6 +2043,50 @@ def test_correcting_only_the_score_is_allowed_after_a_later_match_has_a_result(
     assert db.commit_count == 1
 
 
+@pytest.mark.parametrize(
+    ("correct", "fields"),
+    [
+        (
+            result_services.resolve_match_result,
+            lambda rows: {
+                "score": result_services.MatchResultScore(
+                    winner_user_id=rows["winner"].id,
+                    player_one_game_wins=2,
+                    player_two_game_wins=1,
+                )
+            },
+        ),
+        (result_services.forfeit_match, lambda rows: {"winner_user_id": rows["winner"].id}),
+    ],
+    ids=["resolve", "forfeit"],
+)
+def test_a_same_winner_correction_is_refused_once_the_bracket_is_finalized(
+    monkeypatch: pytest.MonkeyPatch,
+    correct: Any,
+    fields: Any,
+) -> None:
+    # The score correction above works only until the season is finalized: after that the
+    # playoff records and deck stats stop changing, the winner kept or not (#593).
+    _silence_result_side_effects(monkeypatch)
+    rows = _semifinal_rewind_rows()
+    rows["bracket"].status = SeasonPlayoffBracketStatus.FINALIZED
+    db = _routed_session(rows)
+
+    with pytest.raises(result_services.ResultValidationError) as refused:
+        asyncio.run(correct(db, **_result_action_kwargs(rows), **fields(rows)))
+
+    assert (refused.value.status_code, refused.value.code, refused.value.message) == (
+        422,
+        "playoff_bracket_finalized",
+        "This playoff result can't change once the season is finalized.",
+    )
+    assert (rows["result"].status, rows["result"].player_two_game_wins) == (
+        SeasonMatchResultStatus.CONFIRMED,
+        0,
+    )
+    assert (db.added, db.commit_count) == ([], 0)
+
+
 def test_finalize_playoff_bracket_records_playoff_completion_outputs_and_audits() -> None:
     actor = _user(0, username="commissioner")
     existing_regular_season_finalize = datetime(2099, 9, 2, 12, 0, tzinfo=UTC)
@@ -2375,13 +2421,18 @@ def _open_match_rows(
         # Agreed for the day the actions run, so it has started when a result is entered (#583).
         agreed_match_date=date(2099, 9, 3),
     )
-    # A playoff match is always on the bracket, and its result writes check that (#540).
-    slot = (
+    # A playoff match is always on a bracket, and its result writes check both (#540, #593).
+    bracket = (
         None
         if schedule_kind is SeasonScheduleKind.REGULAR_SEASON
+        else _bracket(season, schedule, status=SeasonPlayoffBracketStatus.PUBLISHED)
+    )
+    slot = (
+        None
+        if bracket is None
         else SeasonPlayoffMatch(
             id=uuid.uuid4(),
-            bracket_id=uuid.uuid4(),
+            bracket_id=bracket.id,
             schedule_id=schedule.id,
             round_number=1,
             match_number=1,
@@ -2397,19 +2448,20 @@ def _open_match_rows(
         "schedule": schedule,
         "match": match,
         "slot": slot,
+        "bracket": bracket,
     }
 
 
 def _open_match_session(rows: dict[str, Any]) -> FakePlayoffSession:
-    # Season, match, schedule, the actor's membership and a playoff match's bracket slot;
-    # every later read (result, submissions, bracket slot) finds nothing.
+    # Season, match, schedule, the actor's membership and a playoff match's bracket slot and
+    # bracket; every later read (result, submissions, bracket slot) finds nothing.
     return FakePlayoffSession(
         [
             [rows["season"]],
             [rows["match"]],
             [rows["schedule"]],
             [rows["commissioner_row"]],
-            *([[rows["slot"]]] if rows["slot"] is not None else []),
+            *([[rows["slot"]], [rows["bracket"]]] if rows["slot"] is not None else []),
             *([] for _ in range(4)),
         ]
     )
