@@ -209,8 +209,12 @@ async def _load_season(
     db: DeckDbSession,
     *,
     season_id: uuid.UUID,
+    key_share_lock: bool = False,
 ) -> Season | None:
-    result = await db.execute(select(Season).where(Season.id == season_id))
+    statement = select(Season).where(Season.id == season_id)
+    if key_share_lock:
+        statement = statement.with_for_update(read=True, key_share=True)
+    result = await db.execute(statement)
     return cast(Season | None, result.scalars().first())
 
 
@@ -237,6 +241,7 @@ async def _load_season_deck(
     user_id: uuid.UUID,
     deck_id: uuid.UUID,
     for_update: bool = False,
+    key_share: bool = False,
 ) -> SeasonDeck | None:
     statement = select(SeasonDeck).where(
         SeasonDeck.season_id == season_id,
@@ -244,7 +249,8 @@ async def _load_season_deck(
         SeasonDeck.id == deck_id,
     )
     if for_update:
-        statement = statement.with_for_update()
+        # key_share=True renders FOR NO KEY UPDATE, which lets foreign key checks through.
+        statement = statement.with_for_update(key_share=key_share)
     result = await db.execute(statement)
     return cast(SeasonDeck | None, result.scalars().first())
 
@@ -705,8 +711,9 @@ async def _require_season_write_participant(
     *,
     season_id: uuid.UUID,
     actor_user_id: uuid.UUID,
+    lock_season: bool = False,
 ) -> tuple[Season, SeasonParticipant]:
-    season = await _load_season(db, season_id=season_id)
+    season = await _load_season(db, season_id=season_id, key_share_lock=lock_season)
     if season is None:
         raise SeasonDeckNotFoundError()
     participant = await _load_active_season_participant(
@@ -1012,11 +1019,16 @@ async def save_season_deck_cards(
         # The first lock, before the deck and ownership reads: a pool save holds it while it
         # fits this owner's decks, so this save waits and then sees the pool it left (#335).
         await _lock_owner_intake(db, season_id=season.id, owner_user_id=actor_user_id)
+        # Locked, so a delete of this deck at the same time leaves this save no deck (#598).
+        # FOR NO KEY UPDATE: a result entry naming the deck, holding its season FOR UPDATE, takes
+        # a key-share lock on it; FOR UPDATE would deadlock with that entry over this audit row.
         deck = await _load_season_deck(
             db,
             season_id=season.id,
             user_id=actor_user_id,
             deck_id=deck_id,
+            for_update=True,
+            key_share=True,
         )
         if deck is None:
             raise SeasonDeckNotFoundError()
@@ -1222,11 +1234,14 @@ async def copy_season_deck(
         # The first lock, as in save_season_deck_cards: the copies come from rows a pool save
         # may be fitting to the owner's pool (#335).
         await _lock_owner_intake(db, season_id=season.id, owner_user_id=actor_user_id)
+        # Locked as in save_season_deck_cards: a delete at the same time leaves no deck (#598).
         source = await _load_season_deck(
             db,
             season_id=season.id,
             user_id=actor_user_id,
             deck_id=deck_id,
+            for_update=True,
+            key_share=True,
         )
         if source is None:
             raise SeasonDeckNotFoundError()
@@ -1306,16 +1321,25 @@ async def delete_season_deck(
     request_id: str | None = None,
 ) -> None:
     try:
+        # The season first, FOR KEY SHARE: the lock this delete's audit row takes anyway. A result
+        # entry holds the season FOR UPDATE while it names this deck, so the two queue here; taken
+        # after the deck, each would hold what the other waits for (#598).
         season, _ = await _require_season_write_participant(
             db,
             season_id=season_id,
             actor_user_id=actor_user_id,
+            lock_season=True,
         )
+        # The locks a deck save or copy takes, in their order: one landing meanwhile waits, then
+        # finds no deck (#598). The intake lock first, or a pool save fitting this deck's cards
+        # (it holds them, then updates the deck) deadlocks with the deck lock.
+        await _lock_owner_intake(db, season_id=season.id, owner_user_id=actor_user_id)
         deck = await _load_season_deck(
             db,
             season_id=season.id,
             user_id=actor_user_id,
             deck_id=deck_id,
+            for_update=True,
         )
         if deck is None:
             raise SeasonDeckNotFoundError()
@@ -1356,10 +1380,13 @@ async def rename_season_deck(
 
     try:
         # The check saving the deck's cards makes: the owner, an active member of the season.
+        # The season FOR KEY SHARE first, as the delete takes it: the name change holds the deck
+        # FOR UPDATE, so a result entry naming it would deadlock with this audit row (#598).
         season, _ = await _require_season_write_participant(
             db,
             season_id=season_id,
             actor_user_id=actor_user_id,
+            lock_season=True,
         )
         # Locked first, so a rename racing this one waits and audits the name this one leaves.
         deck = await _load_season_deck(
@@ -1433,10 +1460,13 @@ async def set_season_deck_cover(
     """Chooses the deck's cover from its cards (#467); None goes back to the default cover."""
     try:
         # The check saving the deck's cards makes: the owner, an active member of the season.
+        # The season FOR KEY SHARE first, as the delete takes it: this holds the deck FOR UPDATE,
+        # so a result entry naming it would deadlock with this audit row (#598).
         season, _ = await _require_season_write_participant(
             db,
             season_id=season_id,
             actor_user_id=actor_user_id,
+            lock_season=True,
         )
         # Locked first, so a cover change racing this one waits and audits the cover this one leaves.
         deck = await _load_season_deck(

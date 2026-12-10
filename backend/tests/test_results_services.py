@@ -5,7 +5,7 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import ANY
 
 import pytest
@@ -62,6 +62,7 @@ from app.modules.seasons.schemas import MatchResultResponse
 from app.modules.seasons.standings import build_regular_season_standings
 from app.modules.users.models import User, UserStatus
 from tests.support.db_fakes import FakeExecuteResult
+from tests.support.sandbox_fakes import POSTGRESQL_DIALECT
 from tests.test_playoff_services import (
     _correct_with_resolve,
     _final_rows,
@@ -74,6 +75,7 @@ from tests.test_playoff_services import (
 class FakeResultsSession:
     def __init__(self, execute_results: list[Any]) -> None:
         self.execute_results = execute_results
+        self.executed_statements: list[object] = []
         self.added: list[object] = []
         self.flush_count = 0
         self.commit_count = 0
@@ -83,7 +85,7 @@ class FakeResultsSession:
         self.added.append(value)
 
     async def execute(self, statement: object) -> FakeExecuteResult:
-        del statement
+        self.executed_statements.append(statement)
         values = self.execute_results.pop(0)
         # A callable answers with rows the service has made by then, such as a deck snapshot.
         return FakeExecuteResult(values() if callable(values) else values)
@@ -611,6 +613,16 @@ def test_an_entry_snapshots_the_chosen_season_deck(in_catch_up: bool) -> None:
     )
     assert snapshot.submission_id == entry.id
     assert snapshot.season_deck_id == deck.id
+    # The season is locked FOR UPDATE before the deck is read. A deck delete takes the season's
+    # key-share lock first, so the two queue on the season and never deadlock (#598).
+    statements = [
+        str(cast(Any, statement).compile(dialect=POSTGRESQL_DIALECT))
+        for statement in db.executed_statements
+    ]
+    deck_read = next(i for i, sql in enumerate(statements) if "FROM season_decks" in sql)
+    assert "FROM seasons" in statements[0]
+    assert statements[0].rstrip().endswith(" FOR UPDATE")
+    assert deck_read > 0
     assert snapshot.card_printing_id == card_printing_id
     assert (snapshot.card_name, snapshot.set_code, snapshot.collector_number) == (
         "Lightning Bolt",

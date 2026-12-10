@@ -6,6 +6,7 @@ from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from sqlalchemy import Delete
@@ -40,6 +41,7 @@ from app.modules.seasons.models import (
 )
 from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
 from tests.support.db_fakes import FakeExecuteResult
+from tests.support.sandbox_fakes import POSTGRESQL_DIALECT
 from tests.support.season_api_fixtures import _create_cancel_cleanup_sqlite_tables, _season_deck
 from tests.test_profile_services import (
     _season_progress_world,
@@ -1169,6 +1171,83 @@ def test_save_season_deck_cards_rejects_a_basic_land_no_pool_includes(
     assert not [value for value in db.added if isinstance(value, SeasonDeckCard)]
     assert not [statement for statement in db.executed_statements if isinstance(statement, Delete)]
     assert db.rollback_count == 1
+
+
+@pytest.mark.parametrize(
+    ("write", "deck_lock"),
+    [
+        # FOR NO KEY UPDATE still waits for a delete, and lets a result entry naming the deck
+        # take its foreign key lock: FOR UPDATE would deadlock the save with that entry.
+        ("save", "FOR NO KEY UPDATE"),
+        ("copy", "FOR NO KEY UPDATE"),
+        ("delete", "FOR UPDATE"),
+    ],
+)
+def test_season_deck_writes_lock_the_deck_after_the_owner_intake_lock(
+    monkeypatch: pytest.MonkeyPatch, write: str, deck_lock: str
+) -> None:
+    # A delete racing a save or copy of the same deck: the later one waits on these locks, then
+    # finds no deck, not a database error (#598). One lock order, so no deadlock between them.
+    user_id = uuid.uuid4()
+    season = make_season(selected_set_id=uuid.uuid4(), created_by_user_id=user_id)
+    membership = make_participant(season_id=season.id, user_id=user_id)
+    db = FakeDeckSession(execute_results=[[season], [membership], []])
+
+    async def lock_owner_intake(*args: object, **kwargs: object) -> None:
+        db.executed_statements.append("owner intake lock")
+
+    monkeypatch.setattr(deck_services, "_lock_owner_intake", lock_owner_intake)
+    ids: dict[str, Any] = {
+        "season_id": season.id,
+        "actor_user_id": user_id,
+        "deck_id": uuid.uuid4(),
+    }
+    calls: dict[str, Callable[[], Coroutine[object, object, object]]] = {
+        "save": lambda: deck_services.save_season_deck_cards(db, cards=[], **ids),
+        "copy": lambda: deck_services.copy_season_deck(db, **ids),
+        "delete": lambda: deck_services.delete_season_deck(db, **ids),
+    }
+
+    with pytest.raises(deck_services.SeasonDeckNotFoundError):
+        asyncio.run(calls[write]())
+
+    intake_lock = db.executed_statements.index("owner intake lock")
+    deck_load = str(
+        cast(Any, db.executed_statements[intake_lock + 1]).compile(dialect=POSTGRESQL_DIALECT)
+    )
+    assert "FROM season_decks" in deck_load
+    assert deck_load.rstrip().endswith(f" {deck_lock}")
+
+
+@pytest.mark.parametrize("write", ["delete", "rename", "cover"])
+def test_a_season_deck_write_holding_the_deck_key_share_locks_its_season_first(
+    write: str,
+) -> None:
+    # A result entry holds the season FOR UPDATE, then takes a key-share lock on the deck it
+    # names; these writes hold the deck FOR UPDATE, then their audit row takes one on the season.
+    # Locked first, the season queues the two, so neither holds what the other waits for (#598).
+    user_id = uuid.uuid4()
+    season = make_season(selected_set_id=uuid.uuid4(), created_by_user_id=user_id)
+    db = FakeDeckSession(execute_results=[[season], [], []])
+    ids: dict[str, Any] = {
+        "season_id": season.id,
+        "actor_user_id": user_id,
+        "deck_id": uuid.uuid4(),
+    }
+    calls: dict[str, Callable[[], Coroutine[object, object, object]]] = {
+        "delete": lambda: deck_services.delete_season_deck(db, **ids),
+        "rename": lambda: deck_services.rename_season_deck(db, name="Burn", **ids),
+        "cover": lambda: deck_services.set_season_deck_cover(
+            db, cover_card_printing_id=None, **ids
+        ),
+    }
+
+    with pytest.raises(deck_services.SeasonDeckNotFoundError):
+        asyncio.run(calls[write]())
+
+    season_lock = str(cast(Any, db.executed_statements[0]).compile(dialect=POSTGRESQL_DIALECT))
+    assert "FROM seasons" in season_lock
+    assert season_lock.rstrip().endswith("FOR KEY SHARE")
 
 
 def test_season_deck_with_seventeen_plains_has_no_ownership_or_copy_limit_warning() -> None:

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 from zoneinfo import available_timezones
 
 from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import IntegrityError
 
 from app.core.config import Settings
 from app.modules.audit.models import AuditOutcome
@@ -57,6 +58,8 @@ PROFILE_AVATAR_MIN_DIMENSION = avatars.PROFILE_AVATAR_MIN_DIMENSION
 PROFILE_AVATAR_URL = avatars.PROFILE_AVATAR_URL
 PROFILE_AVATAR_NORMALIZATION_MAX_CONCURRENCY = 1
 AvatarInspection = avatars.AvatarInspection
+# The exact and the case-insensitive unique indexes on users.username.
+USERNAME_CONSTRAINTS = ("users_username_uq", "users_username_lower_uq")
 _AVATAR_NORMALIZATION_SLOTS = threading.BoundedSemaphore(
     PROFILE_AVATAR_NORMALIZATION_MAX_CONCURRENCY
 )
@@ -212,6 +215,10 @@ class ProfileValidationError(ProfileServiceError):
         details: dict[str, object] | None = None,
     ) -> None:
         super().__init__(status_code=422, code=code, message=message, details=details)
+
+
+def _username_unavailable_error() -> ProfileValidationError:
+    return ProfileValidationError(code="username_unavailable", message="Username is not available.")
 
 
 def inspect_avatar_upload(
@@ -978,10 +985,7 @@ async def update_profile(
                 )
             )
             if result.scalars().first() is not None:
-                raise ProfileValidationError(
-                    code="username_unavailable",
-                    message="Username is not available.",
-                )
+                raise _username_unavailable_error()
             if normalized_username != user.username:
                 metadata["username"] = {
                     "before": user.username,
@@ -1061,6 +1065,13 @@ async def update_profile(
         return await _build_profile_view(db, user=user, settings=settings)
     except ProfileServiceError:
         await db.rollback()
+        raise
+    except IntegrityError as exc:
+        await db.rollback()
+        # A user who took the name after the check above, in a request at the same time, is the
+        # same clash as one before it, not a server error (#598).
+        if any(name in str(exc.orig) for name in USERNAME_CONSTRAINTS):
+            raise _username_unavailable_error() from exc
         raise
     except Exception:
         await db.rollback()
