@@ -532,7 +532,8 @@ async def seed_local_active_season(db: AsyncSession) -> LocalSeedActiveSeasonRes
             selected_set_id=selected_set.id,
             secondary_selected_set_id=None,
             season_start_date=season_start_date,
-            week_start_day=WeekDay.SATURDAY,
+            # A season starts on its week start day (#600).
+            week_start_day=WeekDay(season_start_date.strftime("%A").lower()),
             business_timezone="America/New_York",
             season_end_date=today + timedelta(days=28),
             playoff_start_date=today + timedelta(days=35),

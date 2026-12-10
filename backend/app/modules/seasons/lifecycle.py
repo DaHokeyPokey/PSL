@@ -113,6 +113,7 @@ from .shared import (
     _schedule_rounds_to_redate,
     _season_lifecycle_window,
     _user_name,
+    _validate_season_starts_on_week_start_day,
     _validate_settings,
     _validate_settings_mutability,
     _validate_unique_season_name,
@@ -174,6 +175,7 @@ async def create_season(
             max_copies_per_card=max_copies_per_card,
             business_timezone=business_timezone,
         )
+        _validate_season_starts_on_week_start_day(season_start_date, week_start_day)
         await _validate_unique_season_name(db, name=name)
         conflict_probe = Season(
             id=uuid.uuid4(),
@@ -878,6 +880,9 @@ async def update_season_settings(
             week_start_day=week_start_day,
             playoff_start_date=playoff_start_date,
         )
+        # Only a changed pair is checked, so a season stored off its week start day still saves.
+        if (season_start_date, week_start_day) != (season.season_start_date, season.week_start_day):
+            _validate_season_starts_on_week_start_day(season_start_date, week_start_day)
         # playoffs imports this module, so it can't be imported at the top.
         from app.modules.seasons import playoffs, schedules
 

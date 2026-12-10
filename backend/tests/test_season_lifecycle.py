@@ -113,8 +113,9 @@ def _season(actor_user_id: uuid.UUID, set_id: uuid.UUID | None, **overrides: obj
         "created_by_user_id": actor_user_id,
         "selected_set_id": set_id,
         "secondary_selected_set_id": None,
+        # A Monday: a season starts on its week start day (#600).
         "season_start_date": date(2099, 6, 1),
-        "week_start_day": WeekDay.SATURDAY,
+        "week_start_day": WeekDay.MONDAY,
         "business_timezone": "America/New_York",
         "season_end_date": date(2099, 8, 31),
         "playoff_start_date": date(2099, 9, 7),
@@ -1088,7 +1089,7 @@ def test_published_schedules_lock_the_dates_their_rounds_follow(
     assert [round_record.round_start_date for round_record in db.rounds] == round_dates
     assert (season.season_start_date, season.week_start_day, season.playoff_start_date) == (
         date(2099, 6, 1),
-        WeekDay.SATURDAY,
+        WeekDay.MONDAY,
         date(2099, 9, 7),
     )
     assert db.commit_count == 0
@@ -1176,7 +1177,7 @@ def test_a_week_day_change_alone_cannot_clear_published_round_dates() -> None:
         date(2099, 6, 8),
         date(2099, 6, 15),
     ]
-    assert season.week_start_day is WeekDay.SATURDAY
+    assert season.week_start_day is WeekDay.MONDAY
     assert db.commit_count == 0
 
 
@@ -1317,12 +1318,18 @@ class CatchUpSettingsSession(ScheduleRoundsSession):
         return await super().execute(statement)
 
 
+def _week_day_of(day: date) -> WeekDay:
+    return WeekDay(day.strftime("%A").lower())
+
+
 def _catch_up_season(*, weeks_ago: int = 3, weeks_long: int = 8, **overrides: object) -> Season:
     start = season_shared._business_today() - timedelta(weeks=weeks_ago)
     values: dict[str, object] = {
         "status": SeasonStatus.ACTIVE,
         "catch_up": True,
         "season_start_date": start,
+        # A season starts on its week start day (#600); starts moved by whole weeks keep it.
+        "week_start_day": _week_day_of(start),
         "season_end_date": start + timedelta(weeks=weeks_long, days=-1),
         "playoff_start_date": start + timedelta(weeks=weeks_long + 2),
         "playoff_end_date": start + timedelta(weeks=weeks_long + 3),
@@ -1351,9 +1358,12 @@ def test_catch_up_lifts_the_date_locks_until_it_is_finished(
         catch_up_finished_at=datetime.now(UTC) if finished else None,
     )
     assert season.season_start_date is not None and season.season_end_date is not None
+    if field == "week_start_day":
+        # A season on its week start day can't change only the day (#600); one stored a day off can.
+        season.week_start_day = _week_day_of(season.season_start_date - timedelta(days=1))
     change: dict[str, object] = {
         "season_start_date": season.season_start_date - timedelta(weeks=1),
-        "week_start_day": WeekDay.SUNDAY,
+        "week_start_day": _week_day_of(season.season_start_date),
         "include_commissioner_as_member": False,
         "season_end_date": season.season_end_date + timedelta(days=3),
         "initial_pack_count": season.initial_pack_count - 1,

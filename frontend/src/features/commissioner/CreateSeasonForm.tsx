@@ -76,6 +76,7 @@ const DEFAULT_FORM: CreateSeasonFormState = {
   rulesText: ""
 };
 const PLAYOFF_DATE_ORDER_ERROR = "Playoff start date must be after regular season end date.";
+const SEASON_START_WEEK_DAY_ERROR = "The season must start on its week start day.";
 
 // A draft whose settings saved but whose rules did not: the save failed, with its own safe message (#361).
 class RulesNotSavedError extends Error {
@@ -159,10 +160,11 @@ export function CreateSeasonForm() {
   const canPublishSeason =
     session.status === "authenticated" &&
     hasPermission(session.user.permissions, "season_lifecycle.write");
-  const publishValidationError = validatePublishForm(form);
+  const publishValidationError = validatePublishForm(form, activeDraft);
   const isFormReadyToPublish = publishValidationError === null;
   const publishReadinessError =
-    publishValidationError === PLAYOFF_DATE_ORDER_ERROR ? publishValidationError : null;
+    seasonStartWeekDayError(form, activeDraft) ??
+    (publishValidationError === PLAYOFF_DATE_ORDER_ERROR ? publishValidationError : null);
   const isBusy = isSaving || isPublishing || isDeletingDraft;
 
   // Goes on a render after a publish, once the cleared form no longer holds the leave warning.
@@ -485,7 +487,7 @@ export function CreateSeasonForm() {
 
   function handleSaveDraft(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const validationError = validateDraftForm(form);
+    const validationError = validateDraftForm(form, activeDraft);
     if (validationError) {
       setError(validationError);
       return;
@@ -520,7 +522,7 @@ export function CreateSeasonForm() {
       setError("You do not have permission to publish seasons.");
       return;
     }
-    const validationError = validatePublishForm(form);
+    const validationError = validatePublishForm(form, activeDraft);
     if (validationError) {
       setError(validationError);
       return;
@@ -1261,7 +1263,20 @@ function RequiredLabel({ children, required = false }: { children: ReactNode; re
   );
 }
 
-function validateDraftForm(form: CreateSeasonFormState): string | null {
+// As the server: a start date off the week start day is refused, unless a saved draft keeps both as stored (#600).
+function seasonStartWeekDayError(form: CreateSeasonFormState, stored?: SeasonDetail): string | null {
+  if (!form.seasonStartDate) {
+    return null;
+  }
+  const startDay = new Date(`${form.seasonStartDate}T00:00:00Z`)
+    .toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long" })
+    .toLowerCase();
+  const keepsStored =
+    stored?.seasonStartDate === form.seasonStartDate && stored.weekStartDay === form.weekStartDay;
+  return startDay === form.weekStartDay || keepsStored ? null : SEASON_START_WEEK_DAY_ERROR;
+}
+
+function validateDraftForm(form: CreateSeasonFormState, stored?: SeasonDetail): string | null {
   if (!form.name.trim()) {
     return "Season name is required.";
   }
@@ -1273,11 +1288,11 @@ function validateDraftForm(form: CreateSeasonFormState): string | null {
   if (form.secondarySelectedSetIds.length === 0 && numberField(form.secondarySeasonPackCount, 0, 0) !== 0) {
     return "Additional set packs require an additional set.";
   }
-  return null;
+  return seasonStartWeekDayError(form, stored);
 }
 
-function validatePublishForm(form: CreateSeasonFormState): string | null {
-  const draftValidationError = validateDraftForm(form);
+function validatePublishForm(form: CreateSeasonFormState, stored?: SeasonDetail): string | null {
+  const draftValidationError = validateDraftForm(form, stored);
   if (draftValidationError) {
     return draftValidationError;
   }

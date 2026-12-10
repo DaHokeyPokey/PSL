@@ -531,7 +531,7 @@ def test_create_season_adds_creator_commissioner_participant_and_audit_event() -
             name="Season One",
             selected_set_id=set_record.id,
             secondary_selected_set_id=None,
-            season_start_date=date(2099, 6, 1),
+            season_start_date=date(2099, 6, 6),
             season_end_date=date(2099, 8, 31),
             playoff_start_date=None,
             playoff_end_date=None,
@@ -583,7 +583,7 @@ def test_create_season_persists_ordered_additional_sets() -> None:
             selected_set_id=base_set.id,
             secondary_selected_set_id=first_set.id,
             additional_selected_set_ids=[first_set.id, second_set.id],
-            season_start_date=date(2099, 6, 1),
+            season_start_date=date(2099, 6, 6),
             season_end_date=date(2099, 8, 31),
             playoff_start_date=None,
             playoff_end_date=None,
@@ -618,7 +618,7 @@ def test_create_season_can_exclude_commissioner_from_member_count() -> None:
             name="Season One",
             selected_set_id=set_record.id,
             secondary_selected_set_id=None,
-            season_start_date=date(2099, 6, 1),
+            season_start_date=date(2099, 6, 6),
             season_end_date=date(2099, 8, 31),
             playoff_start_date=None,
             playoff_end_date=None,
@@ -738,10 +738,17 @@ def test_create_season_rejects_initial_pack_count_above_season_pack_count() -> N
     assert error.value.code == "invalid_pack_counts"
     assert db.rollback_count == 1
 
+def _past_saturday() -> date:
+    # A season starts on its week start day (Saturday here), so a past start is a past Saturday.
+    return season_shared._date_on_or_after_week_day(
+        season_shared._business_today() - timedelta(weeks=4), WeekDay.SATURDAY
+    )
+
+
 def test_create_season_accepts_a_start_date_before_business_today() -> None:
     actor = _user()
     db = FakeSeasonSession(execute_results=[])
-    start = season_shared._business_today() - timedelta(weeks=3)
+    start = _past_saturday()
 
     result = asyncio.run(
         create_season(
@@ -782,7 +789,7 @@ def test_draft_settings_accept_a_start_date_before_business_today() -> None:
         joined_via="commissioner_action",
     )
     db = FakeSeasonSession(execute_results=[[season], [commissioner]])
-    start = season_shared._business_today() - timedelta(weeks=3)
+    start = _past_saturday()
 
     asyncio.run(
         season_services.update_season_settings(
@@ -810,6 +817,208 @@ def test_draft_settings_accept_a_start_date_before_business_today() -> None:
     )
 
     assert season.season_start_date == start
+    assert db.commit_count == 1
+
+
+# 2099-01-03 is a Saturday, 2099-01-05 a Monday and 2099-01-07 a Wednesday (#600).
+_SATURDAY = date(2099, 1, 3)
+_MONDAY = date(2099, 1, 5)
+_WEDNESDAY = date(2099, 1, 7)
+_OFF_WEEK_START_DAY = (
+    422,
+    "season_start_not_on_week_start_day",
+    "The season must start on its week start day.",
+)
+
+
+def _create_with_start(
+    db: FakeSeasonSession, start: date | None, week_start_day: WeekDay
+) -> CreatedSeasonResult:
+    return asyncio.run(
+        create_season(
+            db,
+            actor_user_id=_user().id,
+            name="Season One",
+            selected_set_id=None,
+            secondary_selected_set_id=None,
+            season_start_date=start,
+            season_end_date=None,
+            playoff_start_date=None,
+            playoff_end_date=None,
+            playoff_slots=4,
+            participant_limit=8,
+            deck_minimum_size=40,
+            initial_pack_count=6,
+            season_pack_count=15,
+            secondary_season_pack_count=0,
+            max_copies_per_card=None,
+            week_start_day=week_start_day,
+            business_timezone="America/New_York",
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("start", "week_start_day"),
+    [(_WEDNESDAY, WeekDay.SATURDAY), (_SATURDAY, WeekDay.MONDAY)],
+)
+def test_create_season_refuses_a_start_date_off_its_week_start_day(
+    start: date, week_start_day: WeekDay
+) -> None:
+    db = FakeSeasonSession(execute_results=[])
+
+    with pytest.raises(season_services.SeasonValidationError) as error:
+        _create_with_start(db, start, week_start_day)
+
+    assert (error.value.status_code, error.value.code, error.value.message) == _OFF_WEEK_START_DAY
+    assert db.added == []
+    assert db.commit_count == 0
+
+
+@pytest.mark.parametrize(
+    ("start", "week_start_day"),
+    [(_SATURDAY, WeekDay.SATURDAY), (_MONDAY, WeekDay.MONDAY), (None, WeekDay.WEDNESDAY)],
+)
+def test_create_season_saves_a_start_date_on_its_week_start_day(
+    start: date | None, week_start_day: WeekDay
+) -> None:
+    db = FakeSeasonSession(execute_results=[])
+
+    result = _create_with_start(db, start, week_start_day)
+
+    season = result.detail.season
+    assert (season.season_start_date, season.week_start_day) == (start, week_start_day)
+    assert db.commit_count == 1
+
+
+@pytest.mark.parametrize("reserved", [False, True], ids=["no-seasons", "after-a-reserved-season"])
+def test_create_season_defaults_save_unchanged(reserved: bool) -> None:
+    today = season_shared._business_today()
+    holder = _season(
+        uuid.uuid4(),
+        uuid.uuid4(),
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=today,
+        season_end_date=today + timedelta(weeks=6),
+        playoff_start_date=today + timedelta(weeks=7),
+        playoff_end_date=today + timedelta(weeks=8),
+    )
+    defaults = asyncio.run(
+        season_services.get_create_season_defaults(
+            FakeSeasonSession(execute_results=[[holder] if reserved else []])
+        )
+    )
+    db = FakeSeasonSession(execute_results=[])
+
+    _create_with_start(db, defaults.season_start_date, defaults.week_start_day)
+
+    assert (defaults.season_start_date > today + timedelta(weeks=8)) is reserved
+    assert db.commit_count == 1
+
+
+def _draft_on(start: date | None, week_start_day: WeekDay, **overrides: object) -> Season:
+    values: dict[str, object] = {
+        "selected_set_id": None,
+        "season_start_date": start,
+        "week_start_day": week_start_day,
+        "season_end_date": date(2099, 3, 1),
+        "playoff_start_date": date(2099, 3, 8),
+        "playoff_end_date": date(2099, 3, 15),
+    }
+    return _season(uuid.uuid4(), uuid.uuid4(), **{**values, **overrides})
+
+
+def _settings_session(season: Season) -> FakeSeasonSession:
+    commissioner = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=season.created_by_user_id,
+        role=SeasonParticipantRole.COMMISSIONER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
+    )
+    return FakeSeasonSession(execute_results=[[season], [commissioner]])
+
+
+def _save_settings(db: FakeSeasonSession, season: Season, **changes: Any) -> None:
+    settings: dict[str, Any] = {
+        "selected_set_id": season.selected_set_id,
+        "secondary_selected_set_id": season.secondary_selected_set_id,
+        "name": None,
+        "season_start_date": season.season_start_date,
+        "week_start_day": season.week_start_day,
+        "business_timezone": season.business_timezone,
+        "season_end_date": season.season_end_date,
+        "playoff_start_date": season.playoff_start_date,
+        "playoff_end_date": season.playoff_end_date,
+        "playoff_slots": season.playoff_slots,
+        "participant_limit": season.participant_limit,
+        "deck_minimum_size": season.deck_minimum_size,
+        "initial_pack_count": season.initial_pack_count,
+        "season_pack_count": season.season_pack_count,
+        "secondary_season_pack_count": season.secondary_season_pack_count,
+        "max_copies_per_card": season.max_copies_per_card,
+    }
+    asyncio.run(
+        season_services.update_season_settings(
+            db,
+            season_id=season.id,
+            actor_user_id=season.created_by_user_id,
+            actor_is_admin=False,
+            **{**settings, **changes},
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"season_start_date": _WEDNESDAY},
+        {"week_start_day": WeekDay.MONDAY},
+        {"season_start_date": _WEDNESDAY, "week_start_day": WeekDay.MONDAY},
+    ],
+    ids=["start-date", "week-start-day", "both"],
+)
+def test_settings_refuse_a_start_date_off_the_week_start_day(changes: dict[str, object]) -> None:
+    season = _draft_on(_SATURDAY, WeekDay.SATURDAY)
+    db = _settings_session(season)
+
+    with pytest.raises(season_services.SeasonValidationError) as error:
+        _save_settings(db, season, **changes)
+
+    assert (error.value.status_code, error.value.code, error.value.message) == _OFF_WEEK_START_DAY
+    assert (season.season_start_date, season.week_start_day) == (_SATURDAY, WeekDay.SATURDAY)
+    assert db.commit_count == 0
+
+
+def test_settings_save_a_start_date_on_the_week_start_day() -> None:
+    season = _draft_on(_SATURDAY, WeekDay.SATURDAY)
+    db = _settings_session(season)
+
+    _save_settings(db, season, season_start_date=_MONDAY, week_start_day=WeekDay.MONDAY)
+
+    assert (season.season_start_date, season.week_start_day) == (_MONDAY, WeekDay.MONDAY)
+    assert db.commit_count == 1
+
+
+def test_settings_save_other_settings_of_a_season_stored_off_its_week_start_day() -> None:
+    # Like Season 4 on the dev clone: started Sunday 2026-11-29 with Saturday weeks. The rule
+    # checks only a changed start date or week start day, so its other settings still save (#600).
+    start = date(2026, 11, 29)
+    season = _draft_on(
+        start,
+        WeekDay.SATURDAY,
+        status=SeasonStatus.ACTIVE,
+        season_end_date=date(2027, 1, 30),
+        playoff_start_date=date(2027, 2, 6),
+        playoff_end_date=date(2027, 2, 13),
+    )
+    db = _settings_session(season)
+
+    _save_settings(db, season, deck_minimum_size=60)
+
+    assert season.deck_minimum_size == 60
+    assert (season.season_start_date, season.week_start_day) == (start, WeekDay.SATURDAY)
     assert db.commit_count == 1
 
 
@@ -936,7 +1145,7 @@ def test_create_season_rejects_overlapping_draft_window(
                 name="New Draft",
                 selected_set_id=None,
                 secondary_selected_set_id=None,
-                season_start_date=date(2026, 7, 15),
+                season_start_date=date(2026, 7, 18),
                 season_end_date=date(2026, 9, 1),
                 playoff_start_date=date(2026, 9, 8),
                 playoff_end_date=date(2026, 9, 15),
