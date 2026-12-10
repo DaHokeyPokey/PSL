@@ -506,8 +506,22 @@ function CommissionerDashboard() {
     setEditForm((current) => ({ ...current, [field]: value }));
   }
 
+  // Runs once a publish went through: a failed refresh then ends the step with a warning, not a retry.
+  async function reloadAfterPublish(success: string): Promise<string | undefined> {
+    setScheduleReloadKey((key) => key + 1);
+    try {
+      setDashboard(await loadCommissionerDashboard());
+      return undefined;
+    } catch {
+      return `${success} Reload the page to see the latest dashboard.`;
+    }
+  }
+
   function generateSchedule(replaceExisting: boolean) {
     const seasonId = currentSeasonId;
+    const success = replaceExisting ? "Schedule regenerated." : "Schedule generated.";
+    // Kept across retries of this step, so a retry after a refused publish only publishes again.
+    let hasNewDraft = false;
     setScheduleError(null);
     confirmAction({
       confirmLabel: replaceExisting ? "Regenerate schedule" : "Generate schedule",
@@ -516,25 +530,26 @@ function CommissionerDashboard() {
         : "Generate and publish the schedule? Pending invites are cancelled and no one else can join.",
       run: async () => {
         setIsGeneratingSchedule(true);
-        let hasNewDraft = false;
         try {
-          await generateDraftSchedule(seasonId, replaceExisting);
-          hasNewDraft = true;
+          if (!hasNewDraft) {
+            await generateDraftSchedule(seasonId, replaceExisting);
+            hasNewDraft = true;
+          }
           await publishSeasonSchedule(seasonId);
-          setDashboard(await loadCommissionerDashboard());
         } catch (caught) {
+          if (hasNewDraft) {
+            // A refused publish leaves the new draft, so the card rechecks what blocks it.
+            setScheduleReloadKey((key) => key + 1);
+          }
           throw new Error(
             safeSeasonError(caught, replaceExisting ? "Schedule could not be regenerated." : "Schedule could not be generated.")
           );
         } finally {
-          // A refused publish leaves the new draft, so the card rechecks what blocks it.
-          if (hasNewDraft) {
-            setScheduleReloadKey((key) => key + 1);
-          }
           setIsGeneratingSchedule(false);
         }
+        return reloadAfterPublish(success);
       },
-      success: replaceExisting ? "Schedule regenerated." : "Schedule generated.",
+      success,
       title: replaceExisting ? "Regenerate schedule" : "Generate schedule"
     });
   }
@@ -549,13 +564,12 @@ function CommissionerDashboard() {
         setIsGeneratingSchedule(true);
         try {
           await publishSeasonSchedule(seasonId);
-          setDashboard(await loadCommissionerDashboard());
-          setScheduleReloadKey((key) => key + 1);
         } catch (caught) {
           throw new Error(safeSeasonError(caught, "Schedule could not be published."));
         } finally {
           setIsGeneratingSchedule(false);
         }
+        return reloadAfterPublish("Schedule published.");
       },
       success: "Schedule published.",
       title: "Publish schedule"

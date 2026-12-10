@@ -1595,7 +1595,8 @@ describe("Commissioner portal routes", () => {
   function unpublishedScheduleFetchMock(
     draftBlockers: string[] | null,
     generateResponse?: () => Response,
-    publishResponse?: () => Response
+    // Returns nothing to let that publish go through.
+    publishResponse?: () => Response | undefined
   ) {
     let hasFreshDraft = false;
     let isPublished = false;
@@ -1638,8 +1639,9 @@ describe("Commissioner portal routes", () => {
         return scheduleEnvelope({}, "2099-07-11", "2099-07-18");
       }
       if (url.includes("/schedule/publish") && init?.method === "POST") {
-        if (publishResponse) {
-          return publishResponse();
+        const refusal = publishResponse?.();
+        if (refusal) {
+          return refusal;
         }
         // Publishes the draft, whether just generated or already saved.
         isPublished = hasFreshDraft || draftBlockers !== null;
@@ -1666,6 +1668,19 @@ describe("Commissioner portal routes", () => {
     "/api/v1/seasons/season-1/schedule/draft/generate",
     "/api/v1/seasons/season-1/schedule/publish"
   ];
+
+  // Once a publish has gone through, the dashboard refresh fails.
+  function failDashboardAfterPublish(baseFetch: ReturnType<typeof unpublishedScheduleFetchMock>) {
+    let hasPublished = false;
+    return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      hasPublished = hasPublished || (url.includes("/schedule/publish") && init?.method === "POST");
+      if (hasPublished && url.includes("/commissioner/dashboard")) {
+        return jsonResponse({ error: { code: "internal_error", message: "Something went wrong." } }, { status: 500 });
+      }
+      return baseFetch(input, init);
+    });
+  }
 
   it("offers to regenerate the schedule when the player list changed after the draft", async () => {
     const fetchMock = unpublishedScheduleFetchMock(["schedule_membership_changed"]);
@@ -1721,6 +1736,9 @@ describe("Commissioner portal routes", () => {
     expect(postedUrls(fetchMock)).toEqual([]);
 
     fireEvent.click(publish);
+    fireEvent.click(within(await findStepDialog("Publish schedule")).getByRole("button", { name: "Cancel" }));
+    expect(postedUrls(fetchMock)).toEqual([]);
+    fireEvent.click(publish);
     expect(
       within(await findStepDialog("Publish schedule")).getByText(
         "Publish the schedule? Pending invites are cancelled and no one else can join."
@@ -1749,6 +1767,29 @@ describe("Commissioner portal routes", () => {
     expect(within(schedule).queryByText("Week 1 of 3")).toBeNull();
   });
 
+  it.each([
+    ["Publish schedule", [], ["/api/v1/seasons/season-1/schedule/publish"], "Schedule published."],
+    ["Generate schedule", null, generateThenPublish, "Schedule generated."]
+  ])(
+    "ends %s as a success when only the dashboard refresh after publishing fails",
+    async (button: string, blockers: string[] | null, posts: string[], success: string) => {
+      const fetchMock = failDashboardAfterPublish(unpublishedScheduleFetchMock(blockers));
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+      renderAt("/commissioner");
+
+      const schedule = await screen.findByLabelText("Current season schedule");
+      fireEvent.click(await within(schedule).findByRole("button", { name: button }));
+      await fireConfirmStep(button);
+
+      // The publish went through, so the step closes with a warning instead of offering a retry.
+      expect(await screen.findByText(`${success} Reload the page to see the latest dashboard.`)).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(await within(schedule).findByText("Week 1 of 3")).toBeTruthy();
+      expect(postedUrls(fetchMock)).toEqual(posts);
+    }
+  );
+
   it("generates and publishes the first schedule when the season has no draft", async () => {
     const fetchMock = unpublishedScheduleFetchMock(null);
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -1761,6 +1802,9 @@ describe("Commissioner portal routes", () => {
     expect(within(schedule).queryByRole("alert")).toBeNull();
     expect(within(schedule).queryByRole("button", { name: "Regenerate schedule" })).toBeNull();
 
+    fireEvent.click(generate);
+    fireEvent.click(within(await findStepDialog("Generate schedule")).getByRole("button", { name: "Cancel" }));
+    expect(postedUrls(fetchMock)).toEqual([]);
     fireEvent.click(generate);
     expect(
       within(await findStepDialog("Generate schedule")).getByText(
@@ -1809,6 +1853,26 @@ describe("Commissioner portal routes", () => {
     expect(await within(schedule).findByRole("button", { name: "Regenerate schedule" })).toBeTruthy();
     expect(within(schedule).queryByText("Week 1 of 3")).toBeNull();
     expect(postedUrls(fetchMock)).toEqual(generateThenPublish);
+  });
+
+  it("retries only the publish after Generate's publish was refused", async () => {
+    const refusals = [
+      jsonResponse({ error: { code: "schedule_publish_blocked", message: "Publishing failed. Try again." } }, { status: 422 })
+    ];
+    const fetchMock = unpublishedScheduleFetchMock(null, undefined, () => refusals.shift());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const schedule = await screen.findByLabelText("Current season schedule");
+    fireEvent.click(await within(schedule).findByRole("button", { name: "Generate schedule" }));
+    await fireConfirmStep("Generate schedule");
+    expect(await within(await findStepDialog("Generate schedule")).findByText("Publishing failed. Try again.")).toBeTruthy();
+    await fireConfirmStep("Generate schedule");
+
+    expect(await within(schedule).findByText("Week 1 of 3")).toBeTruthy();
+    // The draft from the first try is kept: one generate, two publishes.
+    expect(postedUrls(fetchMock)).toEqual([...generateThenPublish, "/api/v1/seasons/season-1/schedule/publish"]);
   });
 
   it("shows the error and keeps Generate schedule when generating the first schedule fails", async () => {
