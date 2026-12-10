@@ -2833,6 +2833,61 @@ describe("season routes", () => {
     expect(await screen.findByText("Draft seed order saved.")).toBeTruthy();
   });
 
+  it("keeps Approve off while the seed order has unsaved changes, and approves once it is saved (#629)", async () => {
+    const user = userEvent.setup();
+    const draft = playoffBracketEnvelope("draft") as {
+      playoff_bracket: { seeds: Array<{ user_id: string }> } & Record<string, unknown>;
+    };
+    // The server answers the save with seeds 1 and 2 swapped.
+    const saved = {
+      playoff_bracket: {
+        ...draft.playoff_bracket,
+        seeds: draft.playoff_bracket.seeds.map((seed) => ({
+          ...seed,
+          user_id: seed.user_id === "user-1" ? "user-2" : "user-1"
+        }))
+      }
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["playoffs.write"]))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
+      .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
+      .mockResolvedValueOnce(jsonResponse(draft))
+      .mockResolvedValueOnce(jsonResponse(saved))
+      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const approveButton = () =>
+      screen.getByRole("button", { name: "Approve Playoffs & Complete Regular Season" }) as HTMLButtonElement;
+
+    renderAt("/seasons/season-1/playoffs/bracket-1");
+
+    await user.selectOptions(await screen.findByLabelText("Seed 1 player"), "user-2");
+    await user.selectOptions(screen.getByLabelText("Seed 2 player"), "user-1");
+
+    expect(approveButton().disabled).toBe(true);
+    expect(screen.getByText("Save seed order first.")).toBeTruthy();
+    await user.click(approveButton());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+
+    await user.click(screen.getByRole("button", { name: "Save seed order" }));
+    await confirmStep(user, "Save seed order");
+    expect(await screen.findByText("Draft seed order saved.")).toBeTruthy();
+    expect((screen.getByLabelText("Seed 1 player") as HTMLSelectElement).value).toBe("user-2");
+    expect(approveButton().disabled).toBe(false);
+    expect(screen.queryByText("Save seed order first.")).toBeNull();
+
+    await user.click(approveButton());
+    await confirmStep(user, "Approve Playoffs & Complete Regular Season");
+    expect(await screen.findByText("Playoffs approved and the regular season is complete.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      6,
+      "/api/v1/seasons/season-1/playoffs/publish",
+      expect.objectContaining({ method: "POST" })
+    );
+  });
+
   it("asks before finalizing the season with a danger button (#361)", async () => {
     const user = userEvent.setup();
     // A published bracket whose placement matches all have winners can be finalized.
@@ -3015,7 +3070,7 @@ describe("season routes", () => {
       await waitFor(() => expect(paths.at(-1)).toBe("/seasons/season-1/playoffs/bracket-2"));
     });
 
-    it("drops unsaved seed edits on Regenerate bracket without the leave prompt, then warns again for new edits", async () => {
+    it("moves to the regenerated draft without the leave prompt, then warns for new edits", async () => {
       const paths: string[] = [];
       const user = userEvent.setup();
       const draft = playoffBracketEnvelope("draft") as { playoff_bracket: Record<string, unknown> };
@@ -3036,14 +3091,13 @@ describe("season routes", () => {
 
       renderAt("/seasons/season-1/playoffs/bracket-1", (path) => paths.push(path));
 
-      // Unsaved seed edits, then approval finds the order differs and the commissioner regenerates.
-      await user.selectOptions(await screen.findByLabelText("Seed 1 player"), "user-2");
-      await user.selectOptions(screen.getByLabelText("Seed 2 player"), "user-1");
+      // A saved draft (Approve waits while seed edits are unsaved, #629): approval finds the order differs and the
+      // commissioner regenerates.
       const choice = await approveIntoSeedOrderChoice(user);
       await user.click(within(choice).getByRole("button", { name: "Regenerate bracket" }));
       await confirmStep(user, "Generate again");
 
-      // Generate again already said the hand-made order is replaced: no second prompt.
+      // Nothing unsaved to warn about on the move to the new draft.
       expect(await screen.findByText("Playoff bracket generated.")).toBeTruthy();
       await waitFor(() => expect(paths.at(-1)).toBe("/seasons/season-1/playoffs/bracket-2"));
       expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
@@ -3057,7 +3111,7 @@ describe("season routes", () => {
       expect(within(await findLeaveDialog()).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
     });
 
-    it("keeps the playoff page's leave warning when Generate again fails", async () => {
+    it("still warns before leaving new seed edits after Generate again fails", async () => {
       const user = userEvent.setup();
       const fetchMock = vi
         .fn()
@@ -3076,8 +3130,6 @@ describe("season routes", () => {
 
       renderAt("/seasons/season-1/playoffs/bracket-1");
 
-      await user.selectOptions(await screen.findByLabelText("Seed 1 player"), "user-2");
-      await user.selectOptions(screen.getByLabelText("Seed 2 player"), "user-1");
       const choice = await approveIntoSeedOrderChoice(user);
       await user.click(within(choice).getByRole("button", { name: "Regenerate bracket" }));
       await confirmStep(user, "Generate again");
@@ -3085,6 +3137,8 @@ describe("season routes", () => {
       expect(await within(regenerate).findByText("Every regular-season match needs a final result.")).toBeTruthy();
       await user.click(within(regenerate).getByRole("button", { name: "Cancel" }));
 
+      await user.selectOptions(screen.getByLabelText("Seed 1 player"), "user-2");
+      await user.selectOptions(screen.getByLabelText("Seed 2 player"), "user-1");
       await user.click(screen.getByRole("link", { name: "Go to Profile" }));
       expect(within(await findLeaveDialog()).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
     });
