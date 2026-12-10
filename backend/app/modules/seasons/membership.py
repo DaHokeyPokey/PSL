@@ -365,6 +365,12 @@ async def send_season_invite(
                 message="Invitee not found.",
                 status_code=404,
             )
+        if invitee.status is not UserStatus.ACTIVE:
+            # Unverified, never-accepted or disabled accounts can't sign in to answer (#597).
+            raise SeasonInviteValidationError(
+                code="season_invitee_not_active",
+                message="This account can't be invited until it's active.",
+            )
         if await _load_active_participant(db, season_id=season.id, user_id=invitee.id):
             raise SeasonInviteValidationError(
                 code="already_participating",
