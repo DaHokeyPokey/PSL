@@ -798,6 +798,73 @@ describe("auth route behavior", () => {
       expect(paths.at(-1)).toBe("/home");
     });
   });
+
+  it("signs out when a signed-in page's data load gets a 401, and returns to that page after signing in", async () => {
+    const paths: string[] = [];
+    // The session was fine at startup and has ended since (expired, or a password changed elsewhere).
+    let sessionEnded = true;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+
+      if (url === "/api/v1/auth/login" && method === "POST") {
+        sessionEnded = false;
+        return verifiedUserResponse();
+      }
+
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return sessionEnded
+          ? jsonResponse({ error: { code: "unauthenticated", message: "Authentication required." } }, { status: 401 })
+          : profileResponse();
+      }
+
+      if (url.startsWith("/api/v1/seasons/notifications") && method === "GET") {
+        return notificationsResponse();
+      }
+
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/profile", (path) => paths.push(path));
+
+    // #589: one handler for every page; the top bar no longer shows the player signed in.
+    expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+    expect(await screen.findByText("Your session ended. Sign in again.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Open user menu" })).toBeNull();
+    expect(screen.queryByText("Please sign in to continue.")).toBeNull();
+
+    await submitLogin(user);
+
+    expect(await screen.findByRole("heading", { name: "planeswalker" })).toBeTruthy();
+    await waitFor(() => {
+      expect(paths.at(-1)).toBe("/profile");
+    });
+  });
+
+  it("keeps a 401 on the sign-in page a form error", async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/v1/auth/login" && init?.method === "POST") {
+        return jsonResponse(
+          { error: { code: "invalid_credentials", message: "Invalid email/username or password." } },
+          { status: 401 }
+        );
+      }
+      return jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 });
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/login");
+    await submitLogin(user);
+
+    expect((await screen.findByRole("alert")).textContent).toContain("Invalid email/username or password.");
+    expect(screen.getByRole("form", { name: "Log in" })).toBeTruthy();
+    expect(screen.queryByText("Your session ended. Sign in again.")).toBeNull();
+  });
 });
 
 function sessionAwareFetch({ loggedIn }: { loggedIn: boolean }): typeof fetch {

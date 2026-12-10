@@ -305,17 +305,21 @@ export function ProfilePage() {
       return;
     }
 
-    // The server's answer shows as a toast, not inline text (#361).
     confirmAction({
       confirmLabel: "Change password",
       message: "Change your password? You'll use the new password the next time you sign in.",
       run: async () => {
         setIsChangingPassword(true);
         try {
-          const message = await changePassword({ currentPassword, newPassword });
+          await changePassword({ currentPassword, newPassword });
           setCurrentPassword("");
           setNewPassword("");
-          return message;
+          // The server ended every session of this player, this one too: sign in again (#589).
+          if (isSaveStillCurrent()) {
+            setSession({ message: "Password changed. Sign in with your new password.", status: "unauthenticated" });
+          }
+          // The sign-in page says so instead of a toast here.
+          return null;
         } catch (caught) {
           throw new Error(safeProfileError(caught, "We could not change your password."));
         } finally {
