@@ -13,7 +13,7 @@ import {
   Trash2,
   X
 } from "lucide-react";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
@@ -205,6 +205,8 @@ function CommissionerDashboard() {
   const [cancelSeasonError, setCancelSeasonError] = useState<string | null>(null);
   // The season the Finish catch-up dialog is open for: the focus or one from the list (#628).
   const [catchUpSeasonId, setCatchUpSeasonId] = useState<string | null>(null);
+  // Counts dialog opens and closes, so a late status answer for an earlier one is dropped.
+  const catchUpRequestRef = useRef(0);
   const [catchUpStatus, setCatchUpStatus] = useState<SeasonCatchUpStatus | null>(null);
   const [catchUpStatusError, setCatchUpStatusError] = useState<string | null>(null);
   const [isFinishingCatchUp, setIsFinishingCatchUp] = useState(false);
@@ -452,16 +454,28 @@ function CommissionerDashboard() {
   }
 
   async function requestFinishCatchUp(seasonId: string) {
+    catchUpRequestRef.current += 1;
+    const request = catchUpRequestRef.current;
     setCatchUpSeasonId(seasonId);
     setCatchUpStatus(null);
     setCatchUpStatusError(null);
     setActionError(null);
     setNotice(null);
     try {
-      setCatchUpStatus(await loadCatchUpStatus(seasonId));
+      const status = await loadCatchUpStatus(seasonId);
+      if (request === catchUpRequestRef.current) {
+        setCatchUpStatus(status);
+      }
     } catch (caught) {
-      setCatchUpStatusError(safeSeasonError(caught, "What catch-up is missing could not be loaded."));
+      if (request === catchUpRequestRef.current) {
+        setCatchUpStatusError(safeSeasonError(caught, "What catch-up is missing could not be loaded."));
+      }
     }
+  }
+
+  function closeFinishCatchUp() {
+    catchUpRequestRef.current += 1;
+    setCatchUpSeasonId(null);
   }
 
   async function confirmFinishCatchUp() {
@@ -731,7 +745,7 @@ function CommissionerDashboard() {
       error={catchUpStatusError}
       isFinishing={isFinishingCatchUp}
       isOpen={catchUpSeasonId !== null}
-      onCancel={() => setCatchUpSeasonId(null)}
+      onCancel={closeFinishCatchUp}
       onConfirm={() => void confirmFinishCatchUp()}
       status={catchUpStatus}
     />

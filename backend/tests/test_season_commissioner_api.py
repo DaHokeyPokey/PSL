@@ -841,12 +841,18 @@ def test_commissioner_focus_keeps_a_fully_past_season_in_catch_up_current(
         (SeasonStatus.COMPLETED, datetime(2026, 6, 20, 12, 0, tzinfo=UTC), "latest_completed"),
         (SeasonStatus.ARCHIVED, datetime(2026, 6, 10, 12, 0, tzinfo=UTC), "latest_completed"),
         (SeasonStatus.ARCHIVED, datetime(2026, 6, 20, 12, 0, tzinfo=UTC), "upcoming"),
+        # 03:59 UTC on 12 June is still 11 June in New York, the buffer's last day.
+        (SeasonStatus.ARCHIVED, datetime(2026, 6, 12, 3, 59, tzinfo=UTC), "latest_completed"),
+        # 04:00 UTC is midnight in New York: 12 June, the day after the buffer.
+        (SeasonStatus.ARCHIVED, datetime(2026, 6, 12, 4, 0, tzinfo=UTC), "upcoming"),
     ],
     ids=[
         "not_archived_past_the_buffer",
         "finalized_not_archived_past_the_buffer",
         "archived_inside_the_buffer",
         "archived_past_the_buffer",
+        "archived_last_minute_of_the_buffer_in_new_york",
+        "archived_first_minute_after_the_buffer_in_new_york",
     ],
 )
 def test_commissioner_focus_keeps_an_ended_season_until_it_is_archived(

@@ -5355,6 +5355,97 @@ describe("Commissioner Manage Season", () => {
     });
   });
 
+  // Keep catch-up on A, then open B: A's late answer must never fill or unlock B's dialog (#628).
+  it.each([
+    { name: "A answers while B is still checking", aAnswer: "nothing missing", aFirst: true },
+    { name: "A answers after B", aAnswer: "nothing missing", aFirst: false },
+    { name: "A fails while B is still checking", aAnswer: "error", aFirst: true }
+  ])("shows only the open season's catch-up checklist: $name", async ({ aAnswer, aFirst }) => {
+    const statusA = deferredResponse();
+    const statusB = deferredResponse();
+    const fetchMock = manageFetchMock({
+      extra: (method, path) => {
+        if (path === "/api/v1/seasons/commissioner/dashboard") {
+          return commissionerDashboardResponse({
+            focus: "current",
+            season: seasonDetail({
+              id: "season-2",
+              lifecycle_phase: "regular_season",
+              name: "Saturday Sealed",
+              status: "active"
+            }),
+            current_week_label: "Week 3",
+            seasons_needing_action: [
+              { id: "season-3", name: "Spring Sealed", action: "finish_catch_up" },
+              { id: "season-4", name: "Winter Sealed", action: "finish_catch_up" }
+            ]
+          });
+        }
+        if (method === "GET" && path === "/api/v1/seasons/season-3/catch-up") {
+          return statusA.promise;
+        }
+        if (method === "GET" && path === "/api/v1/seasons/season-4/catch-up") {
+          return statusB.promise;
+        }
+        if (path.startsWith("/api/v1/seasons/season-2/schedule")) {
+          return scheduleEnvelope();
+        }
+        if (path.startsWith("/api/v1/seasons/season-2/standings")) {
+          return standingsResponse();
+        }
+        return undefined;
+      }
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const nothingMissing = "Every past match has a result and every player has a Weekly Add for each past week.";
+    const answerA = () =>
+      answerLate(
+        statusA.answer,
+        aAnswer === "error"
+          ? jsonResponse({ error: { code: "catch_up_failed", message: "Spring Sealed check failed." } }, { status: 500 })
+          : jsonResponse({ missing_results: [], missing_weekly_adds: [] })
+      );
+    const answerB = () =>
+      answerLate(
+        statusB.answer,
+        jsonResponse({
+          missing_results: [
+            { match_id: "match-1", round_number: 2, player_one_name: "Commissioner", player_two_name: "Ember Mage" }
+          ],
+          missing_weekly_adds: []
+        })
+      );
+
+    renderAt("/commissioner");
+
+    const list = await screen.findByRole("region", { name: "Other seasons that need you" });
+    await user.click(within(list).getByRole("button", { name: "Finish catch-up for Spring Sealed" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Finish catch-up" })).getByRole("button", { name: "Keep catch-up" }));
+    expect(screen.queryByRole("dialog", { name: "Finish catch-up" })).toBeNull();
+    await user.click(within(list).getByRole("button", { name: "Finish catch-up for Winter Sealed" }));
+    const dialog = await screen.findByRole("dialog", { name: "Finish catch-up" });
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/seasons/season-4/catch-up", expect.anything());
+    const confirm = () => within(dialog).getByRole("button", { name: "Finish catch-up" }) as HTMLButtonElement;
+
+    if (aFirst) {
+      await answerA();
+      // B is still checking: A's answer neither shows nor unlocks Finish.
+      expect(within(dialog).getByText("Checking what is missing…")).toBeTruthy();
+      expect(within(dialog).queryByRole("alert")).toBeNull();
+      expect(confirm().disabled).toBe(true);
+      await answerB();
+    } else {
+      await answerB();
+      await answerA();
+    }
+
+    expect(within(dialog).getByText("Week 2: Commissioner vs Ember Mage")).toBeTruthy();
+    expect(within(dialog).queryByText(nothingMissing)).toBeNull();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    expect(confirm().disabled).toBe(false);
+  });
+
   it("lets commissioners update settings and remove participants, and warns before leaving unsaved settings", async () => {
     const setup = { lifecycle_phase: "scheduled", status: "scheduled" };
     const fetchMock = manageFetchMock({
