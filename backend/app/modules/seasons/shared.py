@@ -1462,6 +1462,21 @@ def _validate_settings(
             message=f"Max copies per card must be {MAX_DECK_CARDS:,} or fewer.",
         )
 
+
+def _validate_season_starts_on_week_start_day(
+    season_start_date: date | None, week_start_day: WeekDay
+) -> None:
+    # Rounds and Weekly Add weeks run 7 days from the start date, so joining's first-week
+    # cutoff (the day before the next week start day) is round 1's last day only then (#600).
+    if season_start_date is not None and season_start_date.weekday() != _week_day_index(
+        week_start_day
+    ):
+        raise SeasonValidationError(
+            code="season_start_not_on_week_start_day",
+            message="The season must start on its week start day.",
+        )
+
+
 def _validate_settings_mutability(
     season: Season,
     *,

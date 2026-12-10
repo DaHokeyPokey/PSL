@@ -394,7 +394,7 @@ def _create(db: FakeSeasonSession, actor_id: uuid.UUID, rules_text: str | None) 
             name="Season One",
             selected_set_id=None,
             secondary_selected_set_id=None,
-            season_start_date=date(2099, 6, 1),
+            season_start_date=date(2099, 6, 6),
             season_end_date=date(2099, 8, 31),
             playoff_start_date=None,
             playoff_end_date=None,

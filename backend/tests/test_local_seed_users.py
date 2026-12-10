@@ -400,6 +400,9 @@ def test_seed_local_active_season_creates_published_in_progress_schedule_from_se
     assert season.slug == admin_cli.LOCAL_ACTIVE_SEASON_SLUG
     assert season.status is SeasonStatus.ACTIVE
     assert season.selected_set_id == synced_set.id
+    # A season starts on its week start day (#600).
+    assert season.season_start_date is not None
+    assert season.season_start_date.strftime("%A").lower() == season.week_start_day
 
     participants = [item for item in db.added if isinstance(item, SeasonParticipant)]
     assert len(participants) == 9

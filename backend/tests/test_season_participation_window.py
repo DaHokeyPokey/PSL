@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from app.modules.seasons.models import SeasonStatus
+from app.modules.seasons import schedules
+from app.modules.seasons.models import SeasonStatus, WeekDay
 from app.modules.seasons.shared import (
+    _date_on_or_after_week_day,
     _season_joining_open,
     _season_participation_window_open,
 )
@@ -39,6 +41,27 @@ def test_regular_season_participation_closes_after_the_first_week_cutoff(
     )
 
     assert _season_participation_window_open(season, now=_midday(today)) is is_open
+
+
+@pytest.mark.parametrize("week_start_day", list(WeekDay))
+def test_joining_closes_after_round_one_when_the_season_starts_on_its_week_start_day(
+    week_start_day: WeekDay,
+) -> None:
+    # A season must start on its week start day (#600), so the first-week cutoff is round 1's
+    # last day.
+    season = _season(
+        uuid.uuid4(),
+        uuid.uuid4(),
+        status=SeasonStatus.ACTIVE,
+        season_start_date=_date_on_or_after_week_day(date(2026, 6, 1), week_start_day),
+        week_start_day=week_start_day,
+    )
+    round_two_start = schedules._round_start_date(season, 2)
+    assert round_two_start is not None
+
+    last_day_of_round_one = _midday(round_two_start - timedelta(days=1))
+    assert _season_participation_window_open(season, now=last_day_of_round_one) is True
+    assert _season_participation_window_open(season, now=_midday(round_two_start)) is False
 
 
 # Three weeks past the 2026-06-05 week-1 cutoff of a season that starts 2026-06-01.

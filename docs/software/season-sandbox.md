@@ -109,7 +109,7 @@ Pick the dates before you start. The example uses the default start date for a d
 | Setting | Rule | Example |
 | --- | --- | --- |
 | Season start date | The form's default: the first Saturday on or after today | 2026-11-28 |
-| Week starts on | Saturday (the default) | |
+| Week starts on | Saturday (the default); the season must start on this day | |
 | Regular season end date | Start + 48 days (seven weeks less a day) | 2027-01-15 |
 | Playoff start date | Start + 56 days (a week after the end) | 2027-01-23 |
 | Playoff end date | Playoff start + 15 days | 2027-02-07 |

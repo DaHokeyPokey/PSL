@@ -3409,6 +3409,11 @@ describe("Commissioner portal routes", () => {
         method: "POST"
       })
     );
+    // The defaults start on their week start day, Saturday 2026-09-26, so they save unchanged (#600).
+    expect(JSON.parse(String(fetchMock.mock.calls[3][1].body))).toMatchObject({
+      season_start_date: "2026-09-26",
+      week_start_day: "saturday"
+    });
     expect(screen.getByText("Draft saved.")).toBeTruthy();
   });
 
@@ -4176,6 +4181,114 @@ describe("Commissioner portal routes", () => {
     fireEvent.change(seasonStartDate, { target: { value: "2099-01-03" } });
     expect(screen.queryByText(catchUpHelp)).toBeNull();
     expect(seasonStartDate.getAttribute("aria-describedby")).toBeNull();
+  });
+
+  it("refuses a season start off its week start day before saving, as the server does (#600)", async () => {
+    const offWeekStartDay = "The season must start on its week start day.";
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
+      .mockResolvedValueOnce(draftListResponse())
+      .mockResolvedValueOnce(
+        seasonEnvelope({ season_start_date: "2026-09-30", selected_set: null, selected_set_id: null, week_start_day: "wednesday" })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    const seasonStartDate = (await screen.findByLabelText("Season start date")) as HTMLInputElement;
+    await waitFor(() => {
+      expect(seasonStartDate.value).toBe("2026-09-26");
+    });
+    expect(screen.queryByText(offWeekStartDay)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Season name"), { target: { value: "Wednesday Sealed" } });
+    // Wednesday 2026-09-30, with weeks starting on Saturday.
+    fireEvent.change(seasonStartDate, { target: { value: "2026-09-30" } });
+    expect(screen.getByText(offWeekStartDay)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(screen.getByText(offWeekStartDay)).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    fireEvent.change(screen.getByLabelText("Week starts on"), { target: { value: "wednesday" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await fireConfirmStep("Save draft");
+
+    await waitFor(() => {
+      expect(screen.getByText("Draft saved.")).toBeTruthy();
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[3][1].body))).toMatchObject({
+      season_start_date: "2026-09-30",
+      week_start_day: "wednesday"
+    });
+    expect(screen.queryByText(offWeekStartDay)).toBeNull();
+  });
+
+  it("saves a loaded draft stored off its week start day when its start date and week start day stay (#600)", async () => {
+    // Monday 2026-06-01 with Saturday weeks, saved before the rule; the server checks only a changed pair.
+    const storedOffWeekStartDay = seasonDetail({ season_start_date: "2026-06-01" });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
+      .mockResolvedValueOnce(draftListResponse([storedOffWeekStartDay]))
+      .mockResolvedValueOnce(seasonEnvelope({ ...storedOffWeekStartDay, name: "Saturday Sealed" }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(savedDrafts.disabled).toBe(false);
+    });
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    await fireConfirmStep("Load draft");
+    expect((screen.getByLabelText("Season start date") as HTMLInputElement).value).toBe("2026-06-01");
+    expect(screen.queryByText("The season must start on its week start day.")).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Season name"), { target: { value: "Saturday Sealed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await fireConfirmStep("Save draft");
+
+    await waitFor(() => {
+      expect(screen.getByText("Draft saved.")).toBeTruthy();
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
+      "/api/v1/seasons/season-1/settings",
+      expect.objectContaining({ method: "PUT" })
+    );
+  });
+
+  it("shows the server's reason when it refuses the season start (#600)", async () => {
+    const offWeekStartDay = "The season must start on its week start day.";
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
+      .mockResolvedValueOnce(draftListResponse())
+      .mockResolvedValueOnce(
+        jsonResponse(
+          { error: { code: "season_start_not_on_week_start_day", message: offWeekStartDay } },
+          { status: 422 }
+        )
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    fireEvent.change(await screen.findByLabelText("Season name"), { target: { value: "Friday Sealed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await fireConfirmStep("Save draft");
+
+    const refused = await findStepDialog("Save draft");
+    await waitFor(() => {
+      expect(within(refused).getByRole("alert").textContent).toBe(offWeekStartDay);
+    });
+    expect(screen.queryByText("Draft saved.")).toBeNull();
   });
 });
 
@@ -5264,6 +5377,37 @@ describe("Commissioner Manage Season", () => {
       expect(within(refused).getByRole("alert").textContent).toBe(beforeLastRound);
     });
     expect(requestBodies(fetchMock, "PUT", "/settings").at(-1)).toMatchObject({ season_end_date: "2026-07-11" });
+    expect(screen.queryByText("Season settings saved.")).toBeNull();
+  });
+
+  it("shows the server's reason when the season would start off its week start day (#600)", async () => {
+    const setup = { lifecycle_phase: "scheduled", status: "scheduled" };
+    const offWeekStartDay = "The season must start on its week start day.";
+    const fetchMock = manageFetchMock({
+      season: setup,
+      extra: (method, path) =>
+        method === "PUT" && path === "/api/v1/seasons/season-1/settings"
+          ? jsonResponse({ error: { code: "season_start_not_on_week_start_day", message: offWeekStartDay } }, { status: 422 })
+          : undefined
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    // Wednesday 2026-06-10, with weeks starting on Saturday; the form leaves the rule to the server.
+    fireEvent.change(await screen.findByLabelText("Season start date"), { target: { value: "2026-06-10" } });
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await confirmStep(user, "Save settings");
+
+    const refused = await findStepDialog("Save settings");
+    await waitFor(() => {
+      expect(within(refused).getByRole("alert").textContent).toBe(offWeekStartDay);
+    });
+    expect(requestBodies(fetchMock, "PUT", "/settings").at(-1)).toMatchObject({
+      season_start_date: "2026-06-10",
+      week_start_day: "saturday"
+    });
     expect(screen.queryByText("Season settings saved.")).toBeNull();
   });
 
