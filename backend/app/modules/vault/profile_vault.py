@@ -360,7 +360,7 @@ async def save_profile_vault(
     *,
     user_id: uuid.UUID,
     items: list[ProfileVaultSaveItem],
-    vault_version: str | None = None,
+    vault_version: str | None,
     request_id: str | None = None,
     now: datetime | None = None,
 ) -> ProfileVaultResult:
@@ -368,7 +368,8 @@ async def save_profile_vault(
 
     `vault_version` is the version the client loaded; if the Vault has changed since (a
     season ended or was cancelled, intake, another tab's save), the whole save is refused.
-    None (an older client) skips the check.
+    None (a client whose Vault never loaded) is refused the same way: the save would set
+    every personal copy it doesn't list to 0 (#627).
     """
     timestamp = now or utc_now()
     try:
@@ -397,7 +398,7 @@ async def save_profile_vault(
         existing_results = await _load_profile_vault_results(db, user_id=user.id)
         # A full replacement from an outdated Vault would drop or overwrite copies that
         # changed since the client loaded it (#277).
-        if vault_version is not None and vault_version != profile_vault_version(
+        if vault_version != profile_vault_version(
             result.entry for result in existing_results
         ):
             raise ProfileVaultStaleError()

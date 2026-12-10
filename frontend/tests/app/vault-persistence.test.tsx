@@ -37,7 +37,8 @@ import {
   paneContent,
   submitPaneSearch,
   searchPaneCards,
-  findNamedCardTile
+  findNamedCardTile,
+  type TestCardTarget
 } from "./vault-test-support";
 import { loadSignInProfile, type ProfileDetail } from "../../src/api/profile";
 import { AppRoutes } from "../../src/routes/AppRoutes";
@@ -169,6 +170,90 @@ describe("Vault and season persistence", () => {
     const dialog = await findStepDialog("Save Vault");
     expect((await within(dialog).findByRole("alert")).textContent).toContain("The request could not be completed.");
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  // A save from a Vault that never loaded would set every copy it doesn't list to 0 (#627).
+  it("takes no card and keeps Save Vault off after the Vault fails to load", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/profile/me/vault") && init?.method === "PUT") {
+        return jsonResponse(profileVaultEnvelope({ items: [] }));
+      }
+      if (url.pathname.endsWith("/profile/me/vault")) {
+        return jsonResponse({ error: { code: "server_error", message: "The Vault could not be loaded." } }, { status: 500 });
+      }
+      if (url.pathname.endsWith("/cards/sets/search")) {
+        return setSearchResponse(url);
+      }
+      if (url.pathname.endsWith("/cards/search")) {
+        return cardSearchResponse(url);
+      }
+      return verifiedUserResponse();
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const vaultPanel = await openSourceFromHome(user, "Vault", "right");
+    expect(await within(vaultPanel).findByText("The request could not be completed. Please try again.")).toBeTruthy();
+
+    const tile = await selectSearchCard(user, searchPanel, BASE_LIGHTNING_BOLT_CARD);
+    dragSelectedTileToTarget(tile, vaultPanel);
+    expectNoCardInVaultPane(vaultPanel, BASE_LIGHTNING_BOLT_CARD);
+    fireEvent.mouseDown(tile, { clientX: 10, clientY: 10 });
+    fireEvent.mouseUp(vaultPanel, { clientX: 80, clientY: 80 });
+    expectNoCardInVaultPane(vaultPanel, BASE_LIGHTNING_BOLT_CARD);
+
+    expect((within(vaultPanel).getByRole("button", { name: "Save Vault" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  });
+
+  it("takes cards and turns Save Vault on only once the Vault's first load answers", async () => {
+    let answerVaultLoad: (response: Response) => void = () => undefined;
+    const heldVaultLoad = new Promise<Response>((resolve) => {
+      answerVaultLoad = resolve;
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/profile/me/vault")) {
+        return heldVaultLoad;
+      }
+      if (url.pathname.endsWith("/cards/sets/search")) {
+        return setSearchResponse(url);
+      }
+      if (url.pathname.endsWith("/cards/search")) {
+        return cardSearchResponse(url);
+      }
+      return verifiedUserResponse();
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const vaultPanel = await openSourceFromHome(user, "Vault", "right");
+    expect(await within(vaultPanel).findByText("Loading Vault.")).toBeTruthy();
+    const saveVaultButton = within(vaultPanel).getByRole("button", { name: "Save Vault" }) as HTMLButtonElement;
+
+    const tile = await selectSearchCard(user, searchPanel, BASE_LIGHTNING_BOLT_CARD);
+    dragSelectedTileToTarget(tile, vaultPanel);
+    expectNoCardInVaultPane(vaultPanel, BASE_LIGHTNING_BOLT_CARD);
+    fireEvent.mouseDown(tile, { clientX: 10, clientY: 10 });
+    fireEvent.mouseUp(vaultPanel, { clientX: 80, clientY: 80 });
+    expectNoCardInVaultPane(vaultPanel, BASE_LIGHTNING_BOLT_CARD);
+    expect(saveVaultButton.disabled).toBe(true);
+
+    await act(async () => {
+      answerVaultLoad(jsonResponse(profileVaultEnvelope({ items: [] })));
+    });
+    expect(await within(vaultPanel).findByText("Your Vault is empty.")).toBeTruthy();
+    expect(saveVaultButton.disabled).toBe(true);
+
+    // The card still selected in Card Search goes in now.
+    dragSelectedTileToTarget(await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD), vaultPanel);
+    expect(await within(vaultPanel).findByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeTruthy();
+    expect(saveVaultButton.disabled).toBe(false);
   });
 
   it("bulk deletes selected profile Vault cards and keeps season floor copies", async () => {
@@ -5233,6 +5318,21 @@ async function reloadShellSeason(user: ReturnType<typeof userEvent.setup>, seaso
       seasonName === null ? null : `Season: ${seasonName}`
     );
   });
+}
+
+// Searches for the card in Card Search and selects its tile, ready to drag.
+async function selectSearchCard(user: ReturnType<typeof userEvent.setup>, searchPanel: HTMLElement, card: TestCardTarget) {
+  await searchPaneCards(user, searchPanel, card.query ?? "");
+  const tile = await findNamedCardTile(searchPanel, card);
+  await user.click(within(tile).getByRole("checkbox", { name: `Select ${card.name}` }));
+  return tile;
+}
+
+// A Vault pane whose load failed or is still out hides its card list behind that message, so its count shows
+// whether a refused drop added the card anyway (#627).
+function expectNoCardInVaultPane(vaultPanel: HTMLElement, card: TestCardTarget) {
+  expect(within(vaultPanel).queryByRole("article", { name: card.name })).toBeNull();
+  expect(within(vaultPanel).getByText("0 out of 0 cards")).toBeTruthy();
 }
 
 // Opens a season module from the pane's home card; returns the Season Pool or the Season Decks library.
