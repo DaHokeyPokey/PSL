@@ -343,7 +343,7 @@ Season routes under the configured API prefix, currently `/api/v1`:
 - `GET /api/v1/seasons/{season_id}/participants` - returns season participants to participants/Admins.
 - `DELETE /api/v1/seasons/{season_id}/participants/{participant_user_id}` - removes a non-commissioner participant for commissioners/Admins with `season_invites.write`.
 - `GET /api/v1/seasons/{season_id}/invites/search` - lets season commissioners/Admins search active users by username/display name while returning username-only invite candidate rows and current invite status.
-- `POST /api/v1/seasons/{season_id}/invites` - sends an existing-user invite for commissioners/Admins with `season_invites.write`.
+- `POST /api/v1/seasons/{season_id}/invites` - sends an existing-user invite for commissioners/Admins with `season_invites.write`. Only active accounts can be invited: an invitee that isn't active (unverified, an unaccepted account invite, or disabled) gets `422 season_invitee_not_active`, ahead of the already-member and pending-invite conflicts.
 - `POST /api/v1/seasons/{season_id}/invites/{invite_id}/cancel` - cancels a pending season invite for commissioners/Admins.
 - `POST /api/v1/seasons/invites/accept` - accepts an authenticated invitee request-body token.
 - `POST /api/v1/seasons/invites/decline` - declines an authenticated invitee request-body token.
