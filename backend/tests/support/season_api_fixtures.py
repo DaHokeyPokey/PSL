@@ -230,8 +230,18 @@ def _cancel_cleanup_engine() -> Engine:
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
+        add_sqlite_split_part(dbapi_connection)
 
     return engine
+
+def add_sqlite_split_part(dbapi_connection: Any) -> None:
+    """Give a SQLite connection PostgreSQL's split_part, which import resolution uses (#591)."""
+
+    def split_part(value: str | None, delimiter: str, field: int) -> str | None:
+        # PostgreSQL returns '' for a field past the last one.
+        return None if value is None else [*value.split(delimiter), *[""] * field][field - 1]
+
+    dbapi_connection.create_function("split_part", 3, split_part, deterministic=True)
 
 def _uuid_sql(value: uuid.UUID) -> str:
     return value.hex

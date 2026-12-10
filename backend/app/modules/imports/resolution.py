@@ -1,11 +1,16 @@
 """Printing resolution for import rows (#108, #109, #110).
 
 Rows are matched to local `card_printings` by Scryfall ID, else by set code +
-collector number (#108). Rows with neither are then matched by exact card name,
-normalized as card search does and optionally narrowed by set code (#109).
-Nothing here matches fuzzily or calls Scryfall. A batch
-costs at most three queries, whatever its row count: one IN over the Scryfall
-IDs, one over the (set code, collector number) pairs and one over the names.
+collector number (#108). A set code that is no set's Scryfall code is tried as a
+set's Arena code, then its MTGO code, as those clients export them (#591). Rows with
+neither identifier are then matched by exact card name, normalized as card search
+does and optionally narrowed by set code (#109). A name no card has in full matches
+the front face of a double-faced, adventure or other non-split card, as Arena and
+MTGO write those (#591); a split card's half or a back face matches nothing.
+Nothing here matches fuzzily or calls Scryfall. A batch costs at most five queries,
+whatever its row count: one IN over the Scryfall IDs, one over the (set code,
+collector number) pairs, one over the pairs left whose code no Scryfall set has, one
+over the names and one over the front faces of the names left.
 That relies on the parsed-import cap (`limits.MAX_ROWS`, 10,000 rows): at up to
 3 bind parameters per row in any one query, a batch stays under PostgreSQL's
 limit of 32,767.
@@ -37,7 +42,8 @@ from collections.abc import Sequence, Set
 from dataclasses import dataclass, replace
 from uuid import UUID
 
-from sqlalchemy import Select, and_, func, select, tuple_
+from sqlalchemy import Select, Subquery, and_, func, select, tuple_, union
+from sqlalchemy.orm import aliased
 
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.cards.services import CardSearchResult, SearchDbSession, _normalized_query
@@ -73,6 +79,9 @@ _ALLOWED = and_(
 _Candidate = tuple[CardPrinting, ScryfallSet, bool]
 _Key = tuple[str, str]
 
+# What separates a multi-face card's faces in its Scryfall name.
+_FACES = " // "
+
 
 async def resolve_exact_printings(
     db: SearchDbSession, rows: Sequence[ImportRow], *, season_set_ids: Set[UUID] | None = None
@@ -102,6 +111,29 @@ async def resolve_exact_printings(
         for card, set_record, allowed in result.all():
             key = (set_record.code.lower(), card.collector_number.lower())
             by_key[key].append((card, set_record, bool(allowed)))
+    # A code that found a printing above is a Scryfall code; the rest may be Arena or MTGO codes.
+    scryfall_codes = {code for code, _ in by_key}
+    unknown = [key for key in keys if key[0] not in scryfall_codes]
+    if unknown:
+        alternate = _alternate_set_codes()
+        result = await db.execute(
+            _candidates()
+            .join(alternate, alternate.c.set_id == ScryfallSet.id)
+            .add_columns(alternate.c.code)
+            .where(
+                alternate.c.code.in_(sorted({code for code, _ in unknown})),
+                tuple_(alternate.c.code, func.lower(CardPrinting.collector_number)).in_(unknown),
+            )
+        )
+        by_alternate: defaultdict[_Key, list[_Candidate]] = defaultdict(list)
+        for card, set_record, allowed, code in result.all():
+            by_alternate[code, card.collector_number.lower()].append(
+                (card, set_record, bool(allowed))
+            )
+        for key, matches in by_alternate.items():
+            # An Arena code match wins over an MTGO code match.
+            arena = [m for m in matches if (m[1].arena_code or "").lower() == key[0]]
+            by_key[key] = arena or matches
     return tuple(_resolve_row(row, by_scryfall_id, by_key, season_set_ids) for row in rows)
 
 
@@ -123,6 +155,22 @@ async def resolve_printings(
         result = await db.execute(_candidates().where(CardPrinting.search_name.in_(names)))
         for card, set_record, allowed in result.all():
             by_name[card.search_name].append((card, set_record, bool(allowed)))
+    # Arena and MTGO name a double-faced or adventure card by its front face (#591); a full
+    # name match always wins, so only the names it did not find are tried.
+    faces = [name for name in names if name not in by_name]
+    if faces:
+        # shortcut: split_part cannot use card_printings_search_name_idx, so this scans
+        # card_printings; add an expression index on it if imports with unknown names get slow.
+        result = await db.execute(
+            _candidates().where(
+                func.split_part(CardPrinting.search_name, _FACES, 1).in_(faces),
+                # Scryfall's `split` layout: a split card's half is not the card.
+                CardPrinting.layout != "split",
+            )
+        )
+        for card, set_record, allowed in result.all():
+            front = card.search_name.split(_FACES, 1)[0]
+            by_name[front].append((card, set_record, bool(allowed)))
     # One match per distinct (name, set code), reused by every row with it, so the work
     # grows with the distinct cards, not the rows (#584).
     matched: dict[tuple[str, str], RowResolution] = {}
@@ -175,6 +223,19 @@ def _candidates() -> Select[tuple[CardPrinting, ScryfallSet, bool]]:
     return select(CardPrinting, ScryfallSet, _ALLOWED).join(
         ScryfallSet, CardPrinting.set_id == ScryfallSet.id
     )
+
+
+def _alternate_set_codes() -> Subquery:
+    """Each set's Arena and MTGO codes, lowercased, leaving out any that is a Scryfall code."""
+    other = aliased(ScryfallSet)
+    return union(
+        *(
+            select(ScryfallSet.id.label("set_id"), func.lower(code).label("code")).where(
+                ~select(other.id).where(func.lower(other.code) == func.lower(code)).exists()
+            )
+            for code in (ScryfallSet.arena_code, ScryfallSet.mtgo_code)
+        )
+    ).subquery()
 
 
 def _set_number_key(row: ImportRow) -> _Key | None:

@@ -4,7 +4,8 @@ Each source goes through the import routes on a real PostgreSQL schema: parse, l
 resolution and preview, a reviewed commit built from the preview rows the way a client
 builds it, then a reload. Card data is seeded straight into the database, so nothing
 calls Scryfall or a provider. Sign-in is overridden as in the route tests, which cover
-the session and permission checks.
+the session and permission checks. One test calls the resolver directly to count its
+queries (#591).
 
 test_postgres.py drops the schema when its module finishes, so this module migrates it
 again first, then drops it the same way when it finishes.
@@ -17,7 +18,7 @@ from collections import Counter
 from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import date
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -30,7 +31,10 @@ from app.main import app
 from app.modules.audit.models import AuditLog
 from app.modules.auth.dependencies import require_verified_user
 from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.cards.services import SearchDbSession
 from app.modules.decks.models import ProfileDeck, ProfileDeckCard
+from app.modules.imports.domain import ImportRow, ResolutionStatus, SourceSection
+from app.modules.imports.resolution import RowResolution, resolve_printings
 from app.modules.users.models import User, UserStatus
 from app.modules.vault.models import ProfileVaultEntry
 from tests.integration.test_postgres import _drop_test_schema, _run_alembic, _test_schema
@@ -93,7 +97,9 @@ def _set(prefix: str, released_at: date) -> ScryfallSet:
     )
 
 
-def _printing(card_set: ScryfallSet, name: str, number: int) -> CardPrinting:
+def _printing(
+    card_set: ScryfallSet, name: str, number: int, layout: str | None = None
+) -> CardPrinting:
     return CardPrinting(
         id=uuid4(),
         scryfall_id=uuid4(),
@@ -101,7 +107,28 @@ def _printing(card_set: ScryfallSet, name: str, number: int) -> CardPrinting:
         name=name,
         search_name=name.casefold(),
         collector_number=str(number),
+        layout=layout,
         is_allowed_for_beta=True,
+    )
+
+
+def _import_row(
+    line: int,
+    name: str,
+    set_code: str | None = None,
+    number: str | None = None,
+    *,
+    scryfall_id: UUID | None = None,
+) -> ImportRow:
+    return ImportRow(
+        line_number=line,
+        source_text=f"1 {name}",
+        quantity=1,
+        card_name=name,
+        section=SourceSection.COLLECTION,
+        set_code=set_code,
+        collector_number=number,
+        scryfall_id=scryfall_id,
     )
 
 
@@ -578,3 +605,129 @@ def test_import_queries_do_not_grow_with_the_batch_in_postgres(
     # 300: nothing runs once per row.
     assert all(count > 0 for count in (*small, *large)), (small, large)
     assert large == small
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_arena_and_mtgo_front_faces_and_set_codes_resolve_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # Arena and MTGO name a multi-face card by its front face and write their own set
+    # codes (#591).
+    tag = uuid4().hex[:8]
+    home, arena, mtgo, clash = (
+        _set(prefix, date(2020, 1, 1)) for prefix in ("fa", "fb", "fc", "fd")
+    )
+    arena_code, mtgo_code = f"ar{tag}", f"mo{tag}"
+    arena.arena_code, mtgo.mtgo_code = arena_code, mtgo_code
+    # Its Arena code is the home set's Scryfall code, so that code never means this set.
+    clash.arena_code = home.code
+    delver = _printing(home, f"Delver {tag} // Insectile {tag}", 1, "transform")
+    giant = _printing(home, f"Giant {tag} // Stomp {tag}", 2, "adventure")
+    fire_ice = _printing(home, f"Fire {tag} // Ice {tag}", 3, "split")
+    crusher = _printing(home, f"Crusher {tag}", 4, "normal")
+    crusher_adventure = _printing(home, f"Crusher {tag} // Smash {tag}", 5, "adventure")
+    elves = _printing(arena, f"Elves {tag}", 168)
+    conflux = _printing(mtgo, f"Conflux {tag}", 1)
+    clashing = _printing(clash, f"Clash {tag}", 404)
+    user = _user()
+    source = "\n".join(
+        [
+            f"1 Delver {tag}",
+            f"1 Giant {tag}",
+            f"1 Crusher {tag}",
+            f"1 Fire {tag}",
+            f"1 Insectile {tag}",
+            f"1 Elves {tag} ({arena_code.upper()}) 168",
+            f"1 Conflux {tag} ({mtgo_code}) 1",
+            f"1 Elves {tag} (zz{tag}) 168",
+            f"1 Clash {tag} ({home.code}) 404",
+        ]
+    )
+
+    async def scenario() -> dict[int, dict[str, Any]]:
+        await _seed(
+            [user, home, arena, mtgo, clash],
+            [delver, giant, fire_ice, crusher, crusher_adventure, elves, conflux, clashing],
+        )
+        async with _api_as(user) as api:
+            preview = await api.post(
+                f"{API}/imports/preview", json={"text": source, "destination": "profile_vault"}
+            )
+        return _preview_rows(preview)
+
+    rows = integration_loop.run_until_complete(scenario())
+
+    assert _resolved(rows) == {
+        1: ("exact", "collection", str(delver.id), 1),
+        2: ("exact", "collection", str(giant.id), 1),
+        # A full name match wins over the adventure card's front face.
+        3: ("exact", "collection", str(crusher.id), 1),
+        # A split card's half and a back face are not the card.
+        4: ("unresolved", "collection", None, 1),
+        5: ("unresolved", "collection", None, 1),
+        6: ("exact", "collection", str(elves.id), 1),  # by its set's Arena code
+        7: ("exact", "collection", str(conflux.id), 1),  # by its set's MTGO code
+        8: ("unresolved", "collection", None, 1),
+        9: ("unresolved", "collection", None, 1),
+    }
+    assert {line: rows[line]["issue"]["code"] for line in (4, 5, 8, 9)} == {
+        4: "import_unknown_card_name",
+        5: "import_unknown_card_name",
+        8: "import_unknown_printing",
+        9: "import_unknown_printing",
+    }
+
+
+def test_each_import_fallback_adds_one_query_whatever_the_batch_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    postgres_engine: AsyncEngine,
+) -> None:
+    tag = uuid4().hex[:8]
+    card_set = _set("fq", date(2020, 1, 1))
+    bolt, seven, helix = (
+        _printing(card_set, f"Count {name} {tag}", number)
+        for number, name in ((1, "Bolt"), (7, "Seven"), (9, "Helix"))
+    )
+    found = (
+        _import_row(1, bolt.name, scryfall_id=bolt.scryfall_id),
+        _import_row(2, seven.name, card_set.code, "7"),
+        _import_row(3, helix.name),
+    )
+    # Set codes no set has and names no card has, so both #591 fallbacks run once each.
+    unknown = [
+        _import_row(line, f"Unknown {tag} {line}", f"z{line % 50}{tag}", str(line))
+        if line % 2
+        else _import_row(line, f"Unknown {tag} {line}")
+        for line in range(4, 304)
+    ]
+    statements: list[str] = []
+
+    def record(*args: Any) -> None:
+        statements.append(args[2])
+
+    async def resolve(rows: Sequence[ImportRow]) -> tuple[tuple[RowResolution, ...], int]:
+        statements.clear()
+        event.listen(postgres_engine.sync_engine, "before_cursor_execute", record)
+        try:
+            async with db_session.get_sessionmaker()() as session:
+                resolutions = await resolve_printings(cast(SearchDbSession, session), rows)
+        finally:
+            event.remove(postgres_engine.sync_engine, "before_cursor_execute", record)
+        return resolutions, len(statements)
+
+    async def scenario() -> tuple[tuple[tuple[RowResolution, ...], int], ...]:
+        await _seed([card_set], [bolt, seven, helix])
+        return await resolve(found), await resolve([*found, *unknown])
+
+    (small, small_count), (large, large_count) = integration_loop.run_until_complete(scenario())
+
+    # Scryfall IDs, set and number pairs and names; then Arena and MTGO codes and front faces.
+    assert (small_count, large_count) == (3, 5)
+    expected = [bolt.id, seven.id, helix.id]
+    printed = [None if r.printing is None else r.printing.card.id for r in (*small, *large[:3])]
+    assert printed == expected * 2
+    assert {r.status for r in large[3:]} == {ResolutionStatus.UNRESOLVED}
+    assert {None if r.issue is None else r.issue.code for r in large[3:]} == {
+        "import_unknown_printing",
+        "import_unknown_card_name",
+    }

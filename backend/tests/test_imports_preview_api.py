@@ -54,6 +54,7 @@ from tests.support.season_api_fixtures import (
     _user,
     _uuid_sql,
     _verified_context,
+    add_sqlite_split_part,
 )
 
 TEXT_URL = "/api/v1/imports/preview"
@@ -117,6 +118,7 @@ def catalog() -> Generator[Catalog]:
     engine = create_engine(
         "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
     )
+    event.listen(engine, "connect", lambda connection, _: add_sqlite_split_part(connection))
     statements: list[str] = []
 
     @event.listens_for(engine, "before_cursor_execute")
@@ -293,6 +295,40 @@ def test_rows_with_the_same_card_share_one_candidate_set(catalog: Catalog) -> No
             [str(catalog.printings["bolt_new"].id), str(catalog.printings["bolt_old"].id)]
         ]
         assert all("candidates" not in row for row in preview["rows"])
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # Arena writes its own set codes: Dominaria is DAR there, DOM on Scryfall (#591).
+        "Deck\n4 Llanowar Elves (DAR) 168\n4 Delver of Secrets (DAR) 51\n"
+        "2 Bonecrusher Giant (DAR) 115\n",
+        # MTGO's text export has no sets and names a double-faced or adventure card by its
+        # front face.
+        "4 Llanowar Elves\n4 Delver of Secrets\n2 Bonecrusher Giant\n",
+    ],
+    ids=["arena", "mtgo"],
+)
+def test_arena_and_mtgo_exports_preview_with_every_row_resolved(
+    catalog: Catalog, body: str
+) -> None:
+    dom = _set_record(code="dom", name="Dominaria", arena_code="dar", mtgo_code="dar")
+    elves = _printing(dom.id, "168", "Llanowar Elves")
+    delver = _printing(dom.id, "51", "Delver of Secrets // Insectile Aberration")
+    giant = _printing(dom.id, "115", "Bonecrusher Giant // Stomp")
+    delver.layout, giant.layout = "transform", "adventure"
+    catalog.session.add(dom)
+    catalog.session.flush()
+    catalog.session.add_all([elves, delver, giant])
+    catalog.session.commit()
+    catalog.session.expunge_all()
+
+    preview = _preview(_post_text("profile_deck", body))
+
+    assert [row["status"] for row in preview["rows"]] == ["exact"] * 3
+    assert [row["printing"]["id"] for row in preview["rows"]] == [
+        str(card.id) for card in (elves, delver, giant)
+    ]
 
 
 @pytest.mark.parametrize(
