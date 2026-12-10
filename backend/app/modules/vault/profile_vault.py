@@ -574,7 +574,8 @@ async def import_profile_vault(
                 bad_quantities,
             )
 
-        user = await _load_user(db, user_id=user_id, for_update=True)
+        # FOR NO KEY UPDATE, as the save takes it and for its reason (#546, #598).
+        user = await _load_user(db, user_id=user_id, for_update=True, key_share=True)
         if user is None:
             raise ProfileVaultNotFoundError()
 

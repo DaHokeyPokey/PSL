@@ -14,6 +14,7 @@ from typing import Any, cast
 
 import pytest
 from PIL import Image
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -52,6 +53,7 @@ from app.modules.vault import models as vault_models
 from app.modules.vault import profile_vault as vault_profile_vault
 from app.modules.vault import services as vault_services
 from tests.support.db_fakes import FakeExecuteResult
+from tests.support.sandbox_fakes import POSTGRESQL_DIALECT
 from tests.support.season_api_fixtures import (
     SQLiteSeasonSession,
     _cancel_cleanup_engine,
@@ -66,6 +68,7 @@ from tests.support.season_api_fixtures import (
 class FakeSession:
     def __init__(self, execute_results: list[list[object]] | None = None) -> None:
         self.execute_results = execute_results or []
+        self.executed_statements: list[object] = []
         self.added: list[object] = []
         self.flush_count = 0
         self.commit_count = 0
@@ -75,7 +78,7 @@ class FakeSession:
         self.added.append(value)
 
     async def execute(self, statement: object) -> FakeExecuteResult:
-        del statement
+        self.executed_statements.append(statement)
         if not self.execute_results:
             return FakeExecuteResult([])
         return FakeExecuteResult(self.execute_results.pop(0))
@@ -805,6 +808,59 @@ def test_update_profile_rejects_unassigned_title(
 
     assert exc_info.value.code == "title_not_assigned"
     assert db.rollback_count == 1
+
+
+@pytest.mark.parametrize(
+    ("constraint", "is_name_clash"),
+    [
+        # Another user took the name after the check (#598): the check's own refusal.
+        ("users_username_lower_uq", True),
+        ("users_username_uq", True),
+        # Any other database error is no name clash and still raises.
+        ("users_email_uq", False),
+    ],
+)
+def test_a_username_change_maps_only_the_username_constraints_to_the_unavailable_refusal(
+    monkeypatch: pytest.MonkeyPatch, constraint: str, is_name_clash: bool
+) -> None:
+    user = make_user()
+    db = FakeSession(execute_results=[[]])  # the name is free at the check
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        del args, kwargs
+        return user
+
+    async def racing_flush() -> None:
+        raise IntegrityError(
+            "UPDATE",
+            {},
+            Exception(f'duplicate key value violates unique constraint "{constraint}"'),
+        )
+
+    monkeypatch.setattr(profile_services, "_load_user", fake_load_user)
+    monkeypatch.setattr(db, "flush", racing_flush)
+
+    with pytest.raises(
+        profile_services.ProfileValidationError if is_name_clash else IntegrityError
+    ) as refusal:
+        asyncio.run(
+            profile_services.update_profile(
+                cast(profile_services.ProfileDbSession, db),
+                user_id=user.id,
+                settings=Settings(),
+                username="PlayerOne",
+                update_username=True,
+            )
+        )
+
+    if is_name_clash:
+        assert isinstance(refusal.value, profile_services.ProfileValidationError)
+        assert (refusal.value.status_code, refusal.value.code, refusal.value.message) == (
+            422,
+            "username_unavailable",
+            "Username is not available.",
+        )
+    assert (db.commit_count, db.rollback_count) == (0, 1)
 
 
 def _update_timezone(
@@ -1597,6 +1653,31 @@ def test_save_profile_vault_refuses_a_save_made_against_an_older_vault_version()
     assert [log.metadata_json for log in audit_logs] == [
         {"reason": "profile_vault_stale", "item_count": 0}
     ]
+
+
+@pytest.mark.parametrize("write", ["save", "import"])
+def test_a_vault_write_locks_its_owner_for_no_key_update(write: str) -> None:
+    # Weekly Add and finalize lock Vault rows, then insert rows naming the owner; a FOR UPDATE
+    # owner lock would deadlock them (#546, #598). No owner here, so the write stops at the lock.
+    db = FakeSession()
+    session = cast(vault_profile_vault.ProfileVaultDbSession, db)
+    owner_id = uuid.uuid4()
+    write_call = (
+        vault_profile_vault.save_profile_vault(session, user_id=owner_id, items=[])
+        if write == "save"
+        else vault_profile_vault.import_profile_vault(
+            session,
+            user_id=owner_id,
+            items=[vault_profile_vault.ProfileVaultImportItem(uuid.uuid4(), quantity=1)],
+        )
+    )
+
+    with pytest.raises(vault_profile_vault.ProfileVaultNotFoundError):
+        asyncio.run(write_call)
+
+    owner_lock = str(cast(Any, db.executed_statements[0]).compile(dialect=POSTGRESQL_DIALECT))
+    assert "FROM users" in owner_lock
+    assert owner_lock.rstrip().endswith("FOR NO KEY UPDATE")
 
 
 def test_the_vault_version_changes_with_any_entry_and_not_with_row_order() -> None:
