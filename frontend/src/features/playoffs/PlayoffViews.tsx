@@ -240,9 +240,14 @@ export function PlayoffBracketPage() {
             mutateBracket(
               GENERATE_PLAYOFFS_AGAIN_STEP,
               async () => {
+                // This page's unsaved seed order, taken before the wait: by the end the commissioner may be on
+                // another page whose unsaved changes it must not release (as Sign out does).
+                const unsaved = currentUnsavedChanges();
                 const nextBracket = await generatePlayoffBracket(currentSeason.id);
                 // The step said a hand-made order is replaced, so the move to the new draft doesn't ask again.
-                currentUnsavedChanges()?.allowLeaving();
+                if (unsaved !== null && currentUnsavedChanges() === unsaved) {
+                  unsaved.allowLeaving();
+                }
                 return nextBracket;
               },
               "Playoff bracket generated."
