@@ -44,6 +44,7 @@ from app.modules.seasons.services import (
     CommissionerDashboardMemberResult,
     CommissionerDashboardResult,
     CommissionerSeasonFocusResult,
+    CommissionerSeasonNeedingActionResult,
     NotificationPage,
     SeasonCatchUpResult,
     SeasonCreateDefaultsResult,
@@ -64,6 +65,7 @@ from app.modules.seasons.shared import (
     MAX_PACK_COUNT,
     MAX_PLAYOFF_PLAYERS,
     MAX_WEEK_NUMBER,
+    CommissionerSeasonAction,
     _business_today,
     _weekly_add_current_week,
 )
@@ -506,11 +508,22 @@ class CommissionerDashboardMemberResponse(BaseModel):
         )
 
 
+class CommissionerSeasonNeedingActionResponse(BaseModel):
+    id: uuid.UUID
+    name: str
+    action: CommissionerSeasonAction
+
+    @classmethod
+    def from_result(cls, result: CommissionerSeasonNeedingActionResult) -> Self:
+        return cls(id=result.season.id, name=result.season.name, action=result.action)
+
+
 class CommissionerDashboardResponse(BaseModel):
     focus: str
     season: SeasonDetailResponse | None
     current_week_label: str | None
     members: list[CommissionerDashboardMemberResponse]
+    seasons_needing_action: list[CommissionerSeasonNeedingActionResponse]
 
     @classmethod
     def from_result(cls, result: CommissionerDashboardResult) -> Self:
@@ -525,6 +538,10 @@ class CommissionerDashboardResponse(BaseModel):
             members=[
                 CommissionerDashboardMemberResponse.from_result(member)
                 for member in result.members
+            ],
+            seasons_needing_action=[
+                CommissionerSeasonNeedingActionResponse.from_result(item)
+                for item in result.seasons_needing_action
             ],
         )
 

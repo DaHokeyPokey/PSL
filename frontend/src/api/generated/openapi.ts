@@ -2645,12 +2645,29 @@ export interface components {
             /** Members */
             members: components["schemas"]["CommissionerDashboardMemberResponse"][];
             season: components["schemas"]["SeasonDetailResponse"] | null;
+            /** Seasons Needing Action */
+            seasons_needing_action: components["schemas"]["CommissionerSeasonNeedingActionResponse"][];
         };
         /** CommissionerSeasonFocusResponse */
         CommissionerSeasonFocusResponse: {
             /** Focus */
             focus: string;
             season: components["schemas"]["SeasonDetailResponse"] | null;
+        };
+        /** CommissionerSeasonNeedingActionResponse */
+        CommissionerSeasonNeedingActionResponse: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "archive" | "finish_catch_up";
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** CommissionerWeeklyAdjustmentRequest */
         CommissionerWeeklyAdjustmentRequest: {

@@ -418,7 +418,7 @@ function SeasonLifecycleActions({
       </div>
 
       {season.autoArchiveDueAt ? (
-        <p className="is-size-7">Auto-archive due {formatDate(season.autoArchiveDueAt)}</p>
+        <p className="is-size-7">Archive due {formatDate(season.autoArchiveDueAt)}</p>
       ) : null}
     </section>
   );

@@ -81,6 +81,8 @@ ENDED_SEASON_STATUSES = (SeasonStatus.COMPLETED, SeasonStatus.ARCHIVED)
 
 CommissionerSeasonFocusKind = Literal["current", "upcoming", "latest_completed", "none"]
 
+CommissionerSeasonAction = Literal["archive", "finish_catch_up"]
+
 SeasonInviteCandidateStatus = Literal["accepted", "declined", "inviteable", "pending"]
 
 class SeasonDbSession(Protocol):
@@ -172,11 +174,18 @@ class CommissionerDashboardMemberResult:
     total_card_pool_count: int
 
 @dataclass(frozen=True)
+class CommissionerSeasonNeedingActionResult:
+    season: Season
+    action: CommissionerSeasonAction
+
+@dataclass(frozen=True)
 class CommissionerDashboardResult:
     focus: CommissionerSeasonFocusKind
     detail: SeasonDetailResult | None
     current_week_label: str | None = None
     members: tuple[CommissionerDashboardMemberResult, ...] = ()
+    # Seasons other than the focus that still wait on the commissioner (#628).
+    seasons_needing_action: tuple[CommissionerSeasonNeedingActionResult, ...] = ()
 
 @dataclass(frozen=True)
 class SeasonDraftPage:
@@ -1722,6 +1731,7 @@ __all__ = [
     "CommissionerDashboardMemberResult",
     "CommissionerDashboardResult",
     "CommissionerSeasonFocusResult",
+    "CommissionerSeasonNeedingActionResult",
     "SeasonCreateDefaultsResult",
     "SeasonDbSession",
     "SeasonDetailResult",

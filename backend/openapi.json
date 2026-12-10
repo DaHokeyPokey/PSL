@@ -1666,13 +1666,21 @@
                 "type": "null"
               }
             ]
+          },
+          "seasons_needing_action": {
+            "items": {
+              "$ref": "#/components/schemas/CommissionerSeasonNeedingActionResponse"
+            },
+            "title": "Seasons Needing Action",
+            "type": "array"
           }
         },
         "required": [
           "focus",
           "season",
           "current_week_label",
-          "members"
+          "members",
+          "seasons_needing_action"
         ],
         "title": "CommissionerDashboardResponse",
         "type": "object"
@@ -1699,6 +1707,34 @@
           "season"
         ],
         "title": "CommissionerSeasonFocusResponse",
+        "type": "object"
+      },
+      "CommissionerSeasonNeedingActionResponse": {
+        "properties": {
+          "action": {
+            "enum": [
+              "archive",
+              "finish_catch_up"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "action"
+        ],
+        "title": "CommissionerSeasonNeedingActionResponse",
         "type": "object"
       },
       "CommissionerWeeklyAdjustmentRequest": {

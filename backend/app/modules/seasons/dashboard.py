@@ -25,7 +25,7 @@ from app.modules.seasons.standings import StandingRow, build_regular_season_stan
 from app.modules.users.models import User
 from app.modules.vault.models import SeasonCardPoolEntry
 
-from .lifecycle import _choose_commissioner_focus
+from .lifecycle import _choose_commissioner_focus, _commissioner_seasons_needing_action
 from .shared import (
     CommissionerDashboardMemberResult,
     CommissionerDashboardResult,
@@ -97,8 +97,17 @@ async def get_commissioner_dashboard(
     result = await db.execute(season_query)
     seasons = cast(list[Season], result.scalars().all())
     chosen = _choose_commissioner_focus(seasons)
+    # The focus shows one season; the others that still wait on the commissioner stay listed (#628).
+    seasons_needing_action = _commissioner_seasons_needing_action(
+        seasons,
+        focus_season=chosen[1] if chosen is not None else None,
+    )
     if chosen is None:
-        return CommissionerDashboardResult(focus="none", detail=None)
+        return CommissionerDashboardResult(
+            focus="none",
+            detail=None,
+            seasons_needing_action=seasons_needing_action,
+        )
 
     focus, season = chosen
     current_schedule: SeasonSchedule | None = None
@@ -119,7 +128,11 @@ async def get_commissioner_dashboard(
         actor_user_id=actor_user_id,
     )
     if focus != "current":
-        return CommissionerDashboardResult(focus=focus, detail=detail)
+        return CommissionerDashboardResult(
+            focus=focus,
+            detail=detail,
+            seasons_needing_action=seasons_needing_action,
+        )
 
     dashboard_state = await _build_current_commissioner_dashboard_state(
         db,
@@ -131,6 +144,7 @@ async def get_commissioner_dashboard(
         detail=detail,
         current_week_label=dashboard_state[0],
         members=dashboard_state[1],
+        seasons_needing_action=seasons_needing_action,
     )
 
 async def _build_current_commissioner_dashboard_state(

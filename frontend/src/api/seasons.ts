@@ -178,11 +178,19 @@ export interface CommissionerDashboardMember {
   totalCardPoolCount: number;
 }
 
+// A season other than the dashboard's focus that still waits on the commissioner (#628).
+export interface CommissionerSeasonNeedingAction {
+  id: string;
+  name: string;
+  action: ApiSchema<"CommissionerSeasonNeedingActionResponse">["action"];
+}
+
 export interface CommissionerDashboardResponse {
   focus: CommissionerSeasonFocusKind;
   season: SeasonDetail | null;
   currentWeekLabel: string | null;
   members: CommissionerDashboardMember[];
+  seasonsNeedingAction: CommissionerSeasonNeedingAction[];
 }
 
 export interface CreateSeasonDefaults {
@@ -612,7 +620,19 @@ export async function loadCommissionerDashboard(): Promise<CommissionerDashboard
     ) as CommissionerSeasonFocusKind,
     season: body.season === null ? null : normalizeSeasonDetail(body.season),
     currentWeekLabel: readNullableString(body, "current_week_label"),
-    members: readArray(body, "members").map(normalizeCommissionerDashboardMember)
+    members: readArray(body, "members").map(normalizeCommissionerDashboardMember),
+    seasonsNeedingAction: readArray(body, "seasons_needing_action").map((value) => {
+      const item = requireRecord(value, "Invalid commissioner dashboard response.");
+      return {
+        id: readString(item, "id", "Invalid commissioner dashboard response."),
+        name: readString(item, "name", "Invalid commissioner dashboard response."),
+        action: readString(
+          item,
+          "action",
+          "Invalid commissioner dashboard response."
+        ) as CommissionerSeasonNeedingAction["action"]
+      };
+    })
   };
 }
 
