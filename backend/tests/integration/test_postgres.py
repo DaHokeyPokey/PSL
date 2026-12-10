@@ -51,7 +51,7 @@ from app.modules.auth.models import (
     GlobalRole,
     UserSession,
 )
-from app.modules.auth.sessions import create_user_session
+from app.modules.auth.sessions import SESSION_TTL, create_user_session
 from app.modules.auth.tokens import create_account_action_token
 from app.modules.cards.enums import CardFinish
 from app.modules.cards.models import (
@@ -1475,6 +1475,66 @@ def test_a_sign_in_burst_larger_than_the_pool_leaves_a_connection_for_readiness_
         integration_loop.run_until_complete(scenario())
     finally:
         app.dependency_overrides.pop(get_settings, None)
+
+
+def _sets_a_session_cookie(response: httpx.Response) -> bool:
+    """True when a Set-Cookie header gives the session cookie a value; clearing it doesn't count."""
+    prefix = f"{get_settings().session_cookie_name}="
+    return any(
+        header.startswith(prefix) and header.split(";", 1)[0].removeprefix(prefix).strip('"')
+        for header in response.headers.get_list("set-cookie")
+    )
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_an_expired_session_is_refused_and_not_extended_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # #596: a session whose stored expires_at has passed is refused and left as it was. A live
+    # session for the same account signs in first, so the 401 comes from the expiry, not the setup.
+    settings = get_settings()
+    user_id = uuid4()
+
+    async def me(raw_session_token: str) -> httpx.Response:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+            cookies={settings.session_cookie_name: raw_session_token},
+        ) as client:
+            return await client.get("/api/v1/auth/me")
+
+    async def scenario() -> None:
+        async with db_session.get_sessionmaker().begin() as session:
+            session.add(
+                User(
+                    id=user_id,
+                    email=f"expired-session-{user_id}@example.test",
+                    username=f"expired_{user_id.hex[:16]}",
+                    password_hash="integration-only",
+                    status=UserStatus.ACTIVE,
+                    email_verified_at=utc_now(),
+                )
+            )
+            await session.flush()
+            live = await create_user_session(session, user_id=user_id)
+            expired = await create_user_session(
+                session, user_id=user_id, now=utc_now() - SESSION_TTL - timedelta(minutes=1)
+            )
+            expires_at = expired.session.expires_at
+
+        assert (await me(live.raw_session_token)).status_code == 200
+        response = await me(expired.raw_session_token)
+
+        assert response.status_code == 401
+        assert response.json()["error"]["code"] == "unauthenticated"
+        assert not _sets_a_session_cookie(response)
+        async with db_session.get_engine().connect() as connection:
+            stored = await connection.scalar(
+                select(UserSession.expires_at).where(UserSession.id == expired.session.id)
+            )
+        assert stored == expires_at
+
+    integration_loop.run_until_complete(scenario())
 
 
 _OLD_PARAMETER_HASHER = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
