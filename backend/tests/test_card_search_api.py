@@ -530,6 +530,53 @@ def test_card_search_rejects_non_finite_mana_value(
     assert response.json()["error"]["message"] == "Request validation failed."
 
 
+@pytest.mark.parametrize(
+    ("path", "param"),
+    [
+        ("/api/v1/cards/search", "q"),
+        ("/api/v1/cards/search", "set"),
+        ("/api/v1/cards/search", "sets"),
+        ("/api/v1/cards/search", "rarity"),
+        ("/api/v1/cards/sets/search", "q"),
+        (f"/api/v1/seasons/{uuid.UUID(int=635)}/selected-set/cards", "q"),
+    ],
+    ids=["q", "set", "sets", "rarity", "set-search-q", "selected-set-q"],
+)
+def test_a_nul_in_a_search_parameter_is_refused_before_the_search_runs(
+    monkeypatch: pytest.MonkeyPatch, path: str, param: str
+) -> None:
+    # PostgreSQL refuses NUL in text, so these searches answered 500 (#635).
+    calls: list[str] = []
+
+    async def fake_card_search(*args: object, **kwargs: object) -> CardSearchPage:
+        calls.append("cards")
+        return CardSearchPage(results=[], limit=25, offset=0, has_more=False)
+
+    async def fake_set_search(*args: object, **kwargs: object) -> SetSearchPage:
+        calls.append("sets")
+        return SetSearchPage(results=[], limit=25, offset=0, has_more=False)
+
+    monkeypatch.setattr(card_services, "search_cards", fake_card_search)
+    monkeypatch.setattr(card_services, "search_selected_set_cards", fake_card_search)
+    monkeypatch.setattr(card_services, "search_sets", fake_set_search)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
+
+    response = TestClient(app).get(
+        path, params={param: "Hel\x00per"}, headers={"x-request-id": "req-635"}
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "error": {
+            "code": "invalid_text_nul",
+            "message": "Text can't contain a NUL character.",
+            "request_id": "req-635",
+        }
+    }
+    assert calls == []
+
+
 def test_card_search_service_treats_colorless_as_empty_color_array() -> None:
     db = FakeSearchSession(values=[])
 

@@ -299,6 +299,41 @@ def test_commissioner_invite_search_returns_username_only_candidates(
     assert "Ember Mage" not in response.text
 
 
+def test_commissioner_invite_search_refuses_a_nul_in_the_query(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # PostgreSQL refuses NUL in text, so the search answered 500 (#635).
+    calls: list[dict[str, object]] = []
+
+    async def fake_search_season_invite_candidates(
+        *args: object,
+        **kwargs: object,
+    ) -> season_services.SeasonInviteCandidatePage:
+        calls.append(kwargs)
+        return season_services.SeasonInviteCandidatePage(
+            results=[], limit=25, offset=0, has_more=False
+        )
+
+    monkeypatch.setattr(
+        season_services,
+        "search_season_invite_candidates",
+        fake_search_season_invite_candidates,
+        raising=False,
+    )
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_invites.write",),
+    )
+
+    response = TestClient(app).get(
+        f"/api/v1/seasons/{uuid.uuid4()}/invites/search", params={"q": "em\x00ber"}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_text_nul"
+    assert calls == []
+
+
 @pytest.mark.parametrize(
     ("service_name", "method", "path", "body"),
     [
