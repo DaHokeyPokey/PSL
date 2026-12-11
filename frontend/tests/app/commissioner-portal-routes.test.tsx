@@ -3574,6 +3574,61 @@ describe("Commissioner portal routes", () => {
     ).toBe("true");
   });
 
+  it("retries a failed publish of a new season by updating the season it created", async () => {
+    const scheduled = { lifecycle_phase: "scheduled", status: "scheduled" };
+    let publishAttempts = 0;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_lifecycle.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
+      .mockResolvedValueOnce(draftListResponse())
+      .mockImplementation((path: string) => {
+        if (path.startsWith("/api/v1/cards/sets/search")) {
+          return Promise.resolve(setSearchResponse(new URL(path, "http://localhost").searchParams.get("q") ?? ""));
+        }
+        if (path === "/api/v1/seasons/season-1/publish") {
+          publishAttempts += 1;
+          return Promise.resolve(
+            publishAttempts === 1 ? jsonResponse({ detail: "Server error" }, { status: 500 }) : seasonEnvelope(scheduled)
+          );
+        }
+        if (path.startsWith("/api/v1/seasons/commissioner/upcoming")) {
+          return Promise.resolve(upcomingListResponse([seasonDetail(scheduled)]));
+        }
+        return Promise.resolve(seasonEnvelope());
+      });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/create-season");
+
+    fireEvent.change(await screen.findByLabelText("Season name"), { target: { value: "Friday Sealed" } });
+    await user.click(screen.getByLabelText("Primary deck set"));
+    await user.click(await screen.findByLabelText("Aetherdrift (DFT)"));
+    fireEvent.change(screen.getByLabelText("Regular season end date"), { target: { value: "2026-12-05" } });
+    fireEvent.change(screen.getByLabelText("Playoff end date"), { target: { value: "2026-12-19" } });
+    await user.click(screen.getByRole("button", { name: "Save and publish" }));
+    await fireConfirmStep("Save and publish");
+
+    // The publish fails after the create, so the confirm step stays open for a retry (#636).
+    const refused = await findStepDialog("Save and publish");
+    await waitFor(() => {
+      expect(within(refused).getByRole("alert")).toBeTruthy();
+    });
+    await fireConfirmStep("Save and publish");
+
+    expect(await screen.findByText("Season saved and published.")).toBeTruthy();
+    const writes = fetchMock.mock.calls
+      .filter(([, init]) => init?.method && init.method !== "GET")
+      .map(([path, init]) => `${init.method} ${path}`);
+    expect(writes).toEqual([
+      "POST /api/v1/seasons",
+      "POST /api/v1/seasons/season-1/publish",
+      "PUT /api/v1/seasons/season-1/settings",
+      "POST /api/v1/seasons/season-1/publish"
+    ]);
+  });
+
   it("blocks publishing when playoffs overlap the regular season", async () => {
     const fetchMock = vi
       .fn()

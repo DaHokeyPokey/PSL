@@ -325,18 +325,18 @@ export function CreateSeasonForm() {
   }
 
   // Throws RulesNotSavedError when the draft's settings saved but its rules did not; the form keeps its edits for a retry.
-  async function persistDraft(): Promise<SeasonDetail> {
+  async function persistDraft(draftId = activeDraftId): Promise<SeasonDetail> {
     const payload = toPayload(form);
-    if (activeDraftId === null) {
+    if (draftId === null) {
       return await createSeason(payload);
     }
-    const savedSeason = await updateSeasonDraft(activeDraftId, payload);
+    const savedSeason = await updateSeasonDraft(draftId, payload);
     // A saved draft's rules have their own endpoint, which keeps every version.
     if (form.rulesText === (savedSeason.rulesText ?? "")) {
       return savedSeason;
     }
     try {
-      return { ...savedSeason, ...(await saveSeasonRules(activeDraftId, form.rulesText)) };
+      return { ...savedSeason, ...(await saveSeasonRules(draftId, form.rulesText)) };
     } catch {
       setDrafts((current) => upsertDraft(current, savedSeason));
       throw new RulesNotSavedError();
@@ -529,13 +529,16 @@ export function CreateSeasonForm() {
     }
 
     setError(null);
+    // Kept across retries of this step, so a retry after a failed publish updates the season it created (#636).
+    let draftId = activeDraftId;
     confirmAction({
       confirmLabel: "Save and publish",
       message: `Save and publish ${form.name.trim()}?`,
       run: async () => {
         setIsPublishing(true);
         try {
-          const savedSeason = await persistDraft();
+          const savedSeason = await persistDraft(draftId);
+          draftId = savedSeason.id;
           setDrafts((current) => upsertDraft(current, savedSeason));
           setActiveDraftId(savedSeason.id);
           setActiveDraftName(savedSeason.name);
