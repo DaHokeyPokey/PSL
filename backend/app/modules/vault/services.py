@@ -2073,12 +2073,9 @@ async def upsert_weekly_submission(
         season = await _load_season(db, season_id=season_id, for_share=True)
         if season is None:
             raise CardPoolNotFoundError()
-        await _require_member_or_admin(
-            db,
-            season=season,
-            actor_user_id=actor_user_id,
-            actor_global_roles=actor_global_roles,
-        )
+        # The caller's own Weekly Add only (D-189): an admin outside the season has none here.
+        if await _load_active_membership(db, season_id=season.id, user_id=actor_user_id) is None:
+            raise CardPoolNotFoundError()
         _ensure_player_weekly_intake_window_open(
             season=season,
             rounds=await _load_player_rounds(db, season_id=season.id, owner_user_id=actor_user_id),
@@ -2224,12 +2221,9 @@ async def record_weekly_intake(
         season = await _load_season(db, season_id=season_id, for_share=True)
         if season is None:
             raise CardPoolNotFoundError()
-        await _require_member_or_admin(
-            db,
-            season=season,
-            actor_user_id=actor_user_id,
-            actor_global_roles=actor_global_roles,
-        )
+        # The caller's own pool only (D-189): an admin outside the season has none here.
+        if await _load_active_membership(db, season_id=season.id, user_id=actor_user_id) is None:
+            raise CardPoolNotFoundError()
         _ensure_player_weekly_intake_window_open(
             season=season,
             rounds=await _load_player_rounds(db, season_id=season.id, owner_user_id=actor_user_id),
