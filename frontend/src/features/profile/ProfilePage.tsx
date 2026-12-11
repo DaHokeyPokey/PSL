@@ -117,6 +117,8 @@ export function ProfilePage() {
     useState<ResolvedInviteActionStatus | null>(null);
   const { confirmAction, confirmElements, showSuccess } = useConfirmAction();
   const [isLoadingNotifications, setIsLoadingNotifications] = useState(false);
+  const [hasMoreNotifications, setHasMoreNotifications] = useState(false);
+  const [isLoadingMoreNotifications, setIsLoadingMoreNotifications] = useState(false);
   const [notificationError, setNotificationError] = useState<string | null>(null);
   const [isSubmittingInviteAction, setIsSubmittingInviteAction] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
@@ -251,11 +253,32 @@ export function ProfilePage() {
     try {
       const response = await listNotifications({ status: "unread" });
       setNotifications(response.items);
+      setHasMoreNotifications(response.pagination.hasMore);
       setSelectedNotification((current) => current);
     } catch (caught) {
       setNotificationError(safeProfileError(caught, "We could not load your notifications."));
     } finally {
       setIsLoadingNotifications(false);
+    }
+  }
+
+  async function loadMoreNotifications() {
+    setNotificationError(null);
+    setIsLoadingMoreNotifications(true);
+    try {
+      // A read notification leaves the server's unread list as well as this one, so the next page starts
+      // after the ones still listed, not after the last page's offset (#641).
+      const response = await listNotifications({ status: "unread", offset: notifications.length });
+      setNotifications((current) => [
+        ...current,
+        // One that arrived since shifts the list down a place; skip what is already listed.
+        ...response.items.filter((item) => !current.some((listed) => listed.id === item.id))
+      ]);
+      setHasMoreNotifications(response.pagination.hasMore);
+    } catch (caught) {
+      setNotificationError(safeProfileError(caught, "We could not load more notifications."));
+    } finally {
+      setIsLoadingMoreNotifications(false);
     }
   }
 
@@ -706,11 +729,14 @@ export function ProfilePage() {
           {activeView === "notifications" ? (
             <ProfileNotificationsPanel
               error={notificationError}
+              hasMore={hasMoreNotifications}
               isLoading={isLoadingNotifications}
+              isLoadingMore={isLoadingMoreNotifications}
               isSubmittingInviteAction={isSubmittingInviteAction}
               notifications={notifications}
               onBack={showDashboard}
               onInviteAction={handleInviteAction}
+              onLoadMore={() => void loadMoreNotifications()}
               onSelectNotification={(notification) => void selectNotification(notification)}
               selectedNotification={selectedNotification}
               selectedInviteActionStatus={selectedInviteActionStatus}
@@ -1061,21 +1087,27 @@ function TimezoneSettingsForm({
 
 function ProfileNotificationsPanel({
   error,
+  hasMore,
   isLoading,
+  isLoadingMore,
   isSubmittingInviteAction,
   notifications,
   onBack,
   onInviteAction,
+  onLoadMore,
   onSelectNotification,
   selectedNotification,
   selectedInviteActionStatus
 }: {
   error: string | null;
+  hasMore: boolean;
   isLoading: boolean;
+  isLoadingMore: boolean;
   isSubmittingInviteAction: boolean;
   notifications: SeasonNotification[];
   onBack: () => void;
   onInviteAction: (action: InviteAction) => void;
+  onLoadMore: () => void;
   onSelectNotification: (notification: SeasonNotification) => void;
   selectedNotification: SeasonNotification | null;
   selectedInviteActionStatus: ResolvedInviteActionStatus | null;
@@ -1113,6 +1145,16 @@ function ProfileNotificationsPanel({
           ) : (
             <p className="psl-profile-notifications-empty">No unread messages.</p>
           )}
+          {!isLoading && hasMore ? (
+            <button
+              className="button psl-vault-action-button"
+              disabled={isLoadingMore}
+              onClick={onLoadMore}
+              type="button"
+            >
+              Load more
+            </button>
+          ) : null}
         </div>
         <article className="psl-profile-notification-detail" aria-live="polite">
           {selectedNotification ? (

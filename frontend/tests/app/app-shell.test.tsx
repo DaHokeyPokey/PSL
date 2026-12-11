@@ -1368,6 +1368,8 @@ describe("AppShell", () => {
     await user.click(screen.getByRole("button", { name: "Notifications" }));
     const message = await screen.findByRole("button", { name: /Friday Sealed – Invite/ });
     expect(within(message).getByText("From Commander")).toBeTruthy();
+    // One page with no more: no Load more (#641).
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
 
     await user.click(message);
 
@@ -1399,6 +1401,85 @@ describe("AppShell", () => {
     expect(readCalls()).toBe(1);
     expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
+  });
+
+  it("pages through every unread notification with Load more, and reads ones from a later page (#641)", async () => {
+    const notice = (n: number) => ({
+      id: `notification-${n}`,
+      season_id: "season-1",
+      actor_user_id: "user-2",
+      type: "season_finalized",
+      status: "unread",
+      title: "Season finalized",
+      body: null,
+      resource_type: "season",
+      resource_id: "season-1",
+      invite_actionable: null,
+      season_name: `Season ${n}`,
+      actor_name: "Commander",
+      metadata: {},
+      read_at: null,
+      archived_at: null,
+      created_at: "2026-06-25T12:00:00Z"
+    });
+    // Like the server: unread newest first, 25 to a page, and a read one leaves the unread list.
+    let unread = Array.from({ length: 26 }, (_, index) => notice(index + 1));
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse();
+      }
+      const page = /^\/api\/v1\/seasons\/notifications\?status=unread&limit=25&offset=(\d+)$/.exec(url);
+      if (page && method === "GET") {
+        const offset = Number(page[1]);
+        return jsonResponse({
+          items: unread.slice(offset, offset + 25),
+          pagination: { limit: 25, offset, has_more: unread.length > offset + 25 }
+        });
+      }
+      const read = /^\/api\/v1\/seasons\/notifications\/(notification-\d+)\/read$/.exec(url);
+      const readItem = unread.find((item) => item.id === read?.[1]);
+      if (readItem && method === "POST") {
+        unread = unread.filter((item) => item !== readItem);
+        return jsonResponse({ notification: { ...readItem, status: "read", read_at: "2026-06-25T13:00:00Z" } });
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await screen.findByRole("button", { name: /^Season 25 – / });
+    expect(screen.queryByRole("button", { name: /^Season 26 – / })).toBeNull();
+
+    // Reading one first shifts the server's unread list; the next page must still bring in the 26th.
+    await user.click(screen.getByRole("button", { name: /^Season 1 – / }));
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /^Season 1 – / })).toBeNull();
+    });
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+
+    const later = await screen.findByRole("button", { name: /^Season 26 – / });
+    expect(screen.getAllByRole("button", { name: /^Season \d+ – / })).toHaveLength(25);
+    // The last page has no more, so no Load more.
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+
+    // One from the later page reads like any other.
+    await user.click(later);
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /^Season 26 – / })).toBeNull();
+    });
+    expect(
+      within(screen.getByRole("article")).getByRole("heading", { name: "Season 26 – Season complete" })
+    ).toBeTruthy();
+    expect(unread).toHaveLength(24);
   });
 
   it("keeps an unanswered invite listed after Dashboard and back, and a failed answer keeps it unread (#630)", async () => {
