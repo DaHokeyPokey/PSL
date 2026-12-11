@@ -1158,6 +1158,68 @@ def test_an_unanswered_entry_confirms_itself_once_at_its_deadline(
     assert (stored_late.status, stored_late.winner_user_id) == (confirmed, world.bea.id)
 
 
+def test_a_dispute_after_the_deadline_finds_the_entry_confirmed_and_the_pass_leaves_it(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # Between the deadline and the next pass, a Dispute confirms the entry as the pass would
+    # (#638); the pass then finds nothing left to confirm.
+    del postgres_engine
+    run = integration_loop.run_until_complete
+    world = _world()
+    run(_seed(world))
+    match = world.matches[0]
+    run(
+        _act(
+            result_services.submit_match_result,
+            **_player(world, world.ann),
+            score=_ann_wins(world),
+            now=DURING_WEEK_ONE,
+        )
+    )
+    late = WEEK_ONE_ENDS + timedelta(minutes=4)
+
+    answered = run(
+        _act(
+            result_services.dispute_match_result,
+            **_player(world, world.bea),
+            entry_version=DURING_WEEK_ONE,
+            note="Too late to count.",
+            now=late,
+        )
+    )
+
+    def stored() -> tuple[object, ...]:
+        result = run(_stored_result(match.id))
+        return (
+            result.status,
+            result.resolution_source,
+            result.resolved_by_user_id,
+            result.resolved_at,
+            result.winner_user_id,
+            run(_stored_kinds(match.id)),
+            [audit.action for audit in run(_audits(match.id))],
+            Counter(notice.title for notice in run(_notifications(world.season.id))),
+        )
+
+    assert answered.result.status is SeasonMatchResultStatus.CONFIRMED
+    after_the_dispute = stored()
+    # Only Ann's entry is stored: no dispute and no deck. All three hear it confirmed itself.
+    assert after_the_dispute == (
+        SeasonMatchResultStatus.CONFIRMED,
+        "deadline_confirm",
+        None,
+        late,
+        world.ann.id,
+        [(SeasonResultSubmissionKind.ENTRY, world.ann.id)],
+        ["match.result_submit", "match.result_auto_confirm"],
+        Counter({"Match result entered": 2, "Match result confirmed": 3}),
+    )
+
+    run(_act(result_services.auto_confirm_due_results, now=late + timedelta(minutes=1)))
+    assert stored() == after_the_dispute
+
+
 def test_the_auto_confirm_pass_follows_the_sandbox_clock(
     postgres_engine: AsyncEngine,
     integration_loop: asyncio.AbstractEventLoop,

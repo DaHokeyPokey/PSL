@@ -676,6 +676,74 @@ def test_an_entry_past_its_deadline_can_no_longer_be_edited_or_withdrawn(
     assert (db.added, db.commit_count, db.rollback_count) == ([], 0, 1)
 
 
+@pytest.mark.parametrize(
+    ("answer", "kind", "status", "audit_action"),
+    [
+        (
+            confirm_match_result,
+            SeasonResultSubmissionKind.CONFIRM,
+            SeasonMatchResultStatus.CONFIRMED,
+            "match.result_confirm",
+        ),
+        (
+            dispute_match_result,
+            SeasonResultSubmissionKind.DISPUTE,
+            SeasonMatchResultStatus.DISPUTED,
+            "dispute.create",
+        ),
+    ],
+    ids=["confirm", "dispute"],
+)
+def test_an_answer_after_the_week_ends_is_kept_while_an_edits_48_hours_run(
+    answer: Any,
+    kind: SeasonResultSubmissionKind,
+    status: SeasonMatchResultStatus,
+    audit_action: str,
+) -> None:
+    # Edited two minutes before the week ended, the entry waits 48 hours from the edit (#582),
+    # so an answer just after the week ends is still an answer, not a deadline confirmation.
+    world = _two_players()
+    result = _pending_result(world)
+    participants = [world.one_participant, world.two_participant, world.commissioner_participant]
+    db = _answering(
+        world,
+        result,
+        [_round(world.match, SeasonScheduleKind.REGULAR_SEASON)],
+        [world.one, world.two],
+        participants,
+        [],
+        [],
+    )
+    edited_at = WEEK_ONE_ENDS - timedelta(minutes=2)
+    entry = db.execute_results[5][0]
+    entry.updated_at = edited_at
+
+    context = asyncio.run(
+        answer(
+            db,
+            season_id=world.season.id,
+            match_id=world.match.id,
+            actor_user_id=world.two.id,
+            actor_global_roles=(),
+            entry_version=edited_at,
+            now=WEEK_ONE_ENDS + timedelta(minutes=4),
+        )
+    )
+
+    assert context.result.status is status
+    assert result.resolution_source == (
+        "player_confirm" if kind is SeasonResultSubmissionKind.CONFIRM else None
+    )
+    stored = [item for item in db.added if isinstance(item, SeasonResultSubmission)]
+    assert [(submission.kind, submission.user_id) for submission in stored] == [
+        (kind, world.two.id)
+    ]
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert [(audit.action, audit.actor_user_id) for audit in audit_logs] == [
+        (audit_action, world.two.id)
+    ]
+
+
 @pytest.mark.parametrize("in_catch_up", [False, True])
 def test_an_entry_snapshots_the_chosen_season_deck(in_catch_up: bool) -> None:
     # A catch-up season takes a past week's result the same way, silently.

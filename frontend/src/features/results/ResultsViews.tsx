@@ -178,10 +178,11 @@ export function MatchResultPanel({
   // with the reason, and a stale one closes it and reloads as before. A stale one whose reload fails
   // keeps the step open with both reasons, and the form keeps its edits for a retry.
   // onSaved runs only once the confirmed change succeeded, so a form can stay open with its edits until then.
+  // message may read the saved result, for an outcome the server chose (#638).
   function mutateResult(
     step: Omit<ConfirmActionRequest, "run" | "success">,
     action: () => Promise<MatchResult>,
-    message: string,
+    message: string | ((saved: MatchResult) => string),
     onSaved?: () => void
   ) {
     confirmAction({
@@ -190,8 +191,10 @@ export function MatchResultPanel({
         setError(null);
         setIsMutating(true);
         try {
-          setResult(await action());
+          const saved = await action();
+          setResult(saved);
           onSaved?.();
+          return typeof message === "string" ? message : message(saved);
         } catch (caught) {
           const reloadMessage = caught instanceof ApiClientError ? RELOAD_MESSAGES[caught.code ?? ""] : undefined;
           if (reloadMessage === undefined) {
@@ -209,8 +212,7 @@ export function MatchResultPanel({
         } finally {
           setIsMutating(false);
         }
-      },
-      success: message
+      }
     });
   }
 
@@ -371,7 +373,11 @@ export function MatchResultPanel({
                   title: "Submit dispute"
                 },
                 () => disputeMatchResult(season.id, match.id, payload),
-                "Dispute submitted."
+                // Past the deadline the server confirms the entry instead (#638).
+                (saved) =>
+                  saved.status === "confirmed"
+                    ? "The deadline to dispute had passed, so the result was confirmed automatically."
+                    : "Dispute submitted."
               )
             }
             reportDirty={reportDirty}
