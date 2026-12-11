@@ -368,10 +368,22 @@ def test_commissioner_cancel_upcoming_season_deletes_scheduled_season_and_releas
     ],
     ids=["other-season-running", "other-season-ended"],
 )
+@pytest.mark.parametrize(
+    ("target_status", "target_catch_up", "target_year"),
+    [
+        (SeasonStatus.SCHEDULED, False, 2099),
+        # Published after its dates passed: stored active, dates all past, in catch-up (#633).
+        (SeasonStatus.ACTIVE, True, 2020),
+    ],
+    ids=["target-scheduled", "target-in-catch-up"],
+)
 def test_cancel_releases_the_cancelled_seasons_copies_from_player_vaults(
     other_season_status: SeasonStatus,
     two_season_vault_before: tuple[int, int],
     two_season_vault_after: dict[str, tuple[int, int]],
+    target_status: SeasonStatus,
+    target_catch_up: bool,
+    target_year: int,
 ) -> None:
     actor_id = uuid.uuid4()
     player_id = uuid.uuid4()
@@ -384,9 +396,9 @@ def test_cancel_releases_the_cancelled_seasons_copies_from_player_vaults(
     engine = _cancel_cleanup_engine()
     with Session(engine) as sqlite_session:
         _create_cancel_cleanup_sqlite_tables(sqlite_session, _CANCEL_MODELS_WITH_VAULT)
-        for season_id, name, status in (
-            (target_season_id, "Target Season", SeasonStatus.SCHEDULED),
-            (other_season_id, "Other Season", other_season_status),
+        for season_id, name, status, catch_up, year in (
+            (target_season_id, "Target Season", target_status, target_catch_up, target_year),
+            (other_season_id, "Other Season", other_season_status, False, 2099),
         ):
             _insert_sqlite_row(
                 sqlite_session,
@@ -395,13 +407,14 @@ def test_cancel_releases_the_cancelled_seasons_copies_from_player_vaults(
                 name=name,
                 slug=name.lower().replace(" ", "-"),
                 status=status.value,
+                catch_up=catch_up,
                 created_by_user_id=_uuid_sql(actor_id),
-                season_start_date="2099-06-01",
+                season_start_date=f"{year}-06-01",
                 week_start_day=WeekDay.SATURDAY.value,
                 business_timezone="America/New_York",
-                season_end_date="2099-08-31",
-                playoff_start_date="2099-09-07",
-                playoff_end_date="2099-09-14",
+                season_end_date=f"{year}-08-31",
+                playoff_start_date=f"{year}-09-07",
+                playoff_end_date=f"{year}-09-14",
                 playoff_slots=4,
                 participant_limit=8,
                 include_commissioner_as_member=True,
@@ -484,6 +497,13 @@ def test_cancel_releases_the_cancelled_seasons_copies_from_player_vaults(
                 for finish, quantities in two_season_vault_after.items()
             },
         }
+        pool_season_ids = {
+            season_id
+            for (season_id,) in sqlite_session.execute(
+                text('SELECT season_id FROM "season_card_pool_entries"')
+            )
+        }
+        assert pool_season_ids == {_uuid_sql(other_season_id)}
         assert db.commit_count == 1
         assert db.rollback_count == 0
 
@@ -540,8 +560,11 @@ def test_commissioner_can_cancel_current_active_season(
     "status",
     [SeasonStatus.DRAFT, SeasonStatus.COMPLETED, SeasonStatus.ARCHIVED],
 )
+# Catch-up waives only the date-based check, never the stored status (#633).
+@pytest.mark.parametrize("catch_up", [False, True], ids=["catch-up-off", "in-catch-up"])
 def test_commissioner_cancel_upcoming_season_rejects_non_scheduled_statuses(
     status: SeasonStatus,
+    catch_up: bool,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     actor = _user(username="commish")
@@ -550,6 +573,8 @@ def test_commissioner_cancel_upcoming_season_rejects_non_scheduled_statuses(
         set_record.id,
         actor.id,
         status=status,
+        catch_up=catch_up,
+        catch_up_finished_at=None,
         season_start_date=date(2099, 6, 1),
         season_end_date=date(2099, 8, 31),
         playoff_start_date=date(2099, 9, 7),
@@ -568,6 +593,56 @@ def test_commissioner_cancel_upcoming_season_rejects_non_scheduled_statuses(
         season_shared,
         "utc_now",
         lambda: datetime(2026, 6, 25, 13, 0, tzinfo=UTC),
+    )
+
+    with pytest.raises(season_services.SeasonValidationError) as error:
+        asyncio.run(
+            season_services.cancel_upcoming_season(
+                db,
+                season_id=season.id,
+                actor_user_id=actor.id,
+                actor_is_admin=False,
+                request_id="request-123",
+            )
+        )
+
+    assert error.value.code == "season_cancel_not_allowed"
+    assert db.commit_count == 0
+    assert db.rollback_count == 1
+
+
+@pytest.mark.parametrize(
+    ("catch_up", "catch_up_finished_at"),
+    [(False, None), (True, datetime(2026, 9, 20, 12, 0, tzinfo=UTC))],
+    ids=["never-in-catch-up", "catch-up-finished"],
+)
+def test_cancel_refuses_an_ended_season_that_is_not_in_catch_up(
+    catch_up: bool,
+    catch_up_finished_at: datetime | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    actor = _user(username="commish")
+    set_record = _set_record()
+    # Stored active, but every date (default 2026-06-01 to 2026-09-14) has passed.
+    season = _season(
+        set_record.id,
+        actor.id,
+        status=SeasonStatus.ACTIVE,
+        catch_up=catch_up,
+        catch_up_finished_at=catch_up_finished_at,
+    )
+    commissioner_participant = SeasonParticipant(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+        status=SeasonParticipantStatus.ACTIVE,
+        joined_via="commissioner_action",
+    )
+    db = FakeSeasonSession(execute_results=[[season], [commissioner_participant]])
+    monkeypatch.setattr(
+        "app.modules.seasons.lifecycle.utc_now",
+        lambda: datetime(2026, 10, 1, 13, 0, tzinfo=UTC),
     )
 
     with pytest.raises(season_services.SeasonValidationError) as error:
