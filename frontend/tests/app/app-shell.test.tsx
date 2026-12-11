@@ -1357,6 +1357,9 @@ describe("AppShell", () => {
       throw new Error(`Unexpected request: ${method} ${url}`);
     });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const readCalls = () =>
+      fetchMock.mock.calls.filter(([input]) => String(input) === "/api/v1/seasons/notifications/notification-1/read")
+        .length;
     const user = userEvent.setup();
 
     renderProfileShell();
@@ -1368,17 +1371,18 @@ describe("AppShell", () => {
 
     await user.click(message);
 
-    await waitFor(() => {
-      expect(screen.getByText("No unread messages.")).toBeTruthy();
-    });
-    // Opening a notification is its own confirmation, so it says so (#361).
-    expect((await screen.findByText("Notification marked as read.")).closest(".psl-toast-notification")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Friday Sealed – Invite" })).toBeTruthy();
+    // An invite still open to answer stays unread and listed until it is answered (#630).
+    const detail = screen.getByRole("article");
+    expect(await within(detail).findByRole("button", { name: "Accept invite" })).toBeTruthy();
+    expect(within(detail).getByRole("heading", { name: "Friday Sealed – Invite" })).toBeTruthy();
     expect(
-      screen.getByText("You have been invited to accept or decline this season invite.")
+      within(detail).getByText("You have been invited to accept or decline this season invite.")
     ).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Friday Sealed – Invite/ })).toBeTruthy();
+    expect(readCalls()).toBe(0);
+    expect(screen.queryByText("Notification marked as read.")).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Accept invite" }));
+    await user.click(within(detail).getByRole("button", { name: "Accept invite" }));
     expect(within(await findStepDialog("Accept invite")).getByText("Accept the invite to Friday Sealed – Invite?")).toBeTruthy();
     await confirmStep(user, "Accept invite");
 
@@ -1390,9 +1394,144 @@ describe("AppShell", () => {
     });
     // The answer is a toast now, not inline text (#361).
     expect((await screen.findByText("Invite accepted.")).closest(".psl-toast-notification")).toBeTruthy();
+    // Answered, it is marked read and leaves the unread list (#630).
+    expect(await screen.findByText("No unread messages.")).toBeTruthy();
+    expect(readCalls()).toBe(1);
     expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
   });
+
+  it("keeps an unanswered invite listed after Dashboard and back, and a failed answer keeps it unread (#630)", async () => {
+    let inviteRead = false;
+    let failAccept = true;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse();
+      }
+      if (url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" && method === "GET") {
+        // The server lists the invite only while it is unread.
+        return jsonResponse({
+          items: inviteRead ? [] : [seasonInviteNotificationResponse()],
+          pagination: { limit: 25, offset: 0, has_more: false }
+        });
+      }
+      if (url === "/api/v1/seasons/notifications/notification-1/read" && method === "POST") {
+        inviteRead = true;
+        return jsonResponse({ notification: seasonInviteNotificationResponse("read") });
+      }
+      if (url === "/api/v1/seasons/invites/invite-1/accept" && method === "POST") {
+        if (failAccept) {
+          failAccept = false;
+          return jsonResponse(
+            { error: { code: "invite_unavailable", message: "This invite could not be accepted right now." } },
+            { status: 409 }
+          );
+        }
+        return jsonResponse(inviteEnvelope("accepted"));
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const readCalls = () =>
+      fetchMock.mock.calls.filter(([input]) => String(input) === "/api/v1/seasons/notifications/notification-1/read")
+        .length;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await user.click(await screen.findByRole("button", { name: /Friday Sealed – Invite/ }));
+    expect(await screen.findByRole("button", { name: "Accept invite" })).toBeTruthy();
+
+    // Dashboard and back reloads the unread list: the invite is still there to answer.
+    await user.click(screen.getByRole("button", { name: "Dashboard" }));
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await user.click(await screen.findByRole("button", { name: /Friday Sealed – Invite/ }));
+    await user.click(await screen.findByRole("button", { name: "Accept invite" }));
+
+    // A failed answer keeps the invite unread and listed, with its error.
+    await confirmStep(user, "Accept invite");
+    const errorDialog = await findStepDialog("Accept invite");
+    expect(await within(errorDialog).findByText("This invite could not be accepted right now.")).toBeTruthy();
+    await user.click(within(errorDialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: /Friday Sealed – Invite/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Accept invite" })).toBeTruthy();
+    expect(readCalls()).toBe(0);
+
+    await user.click(screen.getByRole("button", { name: "Accept invite" }));
+    await confirmStep(user, "Accept invite");
+    expect(await screen.findByText("Invite accepted.")).toBeTruthy();
+    expect(await screen.findByText("No unread messages.")).toBeTruthy();
+    expect(readCalls()).toBe(1);
+  });
+
+  it.each([
+    ["accept", "Accept invite", "accepted", "Invite accepted."],
+    ["decline", "Decline invite", "declined", "Invite declined."]
+  ] as const)(
+    "never offers an invite answered with %s again when its read failed, and retries the read on reselect (#630)",
+    async (action, label, inviteStatus, answeredMessage) => {
+      let failRead = true;
+      const answerUrl = `/api/v1/seasons/invites/invite-1/${action}`;
+      const readUrl = "/api/v1/seasons/notifications/notification-1/read";
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+
+        if (url === "/api/v1/auth/me" && method === "GET") {
+          return verifiedUserResponse();
+        }
+        if (url === "/api/v1/profile/me" && method === "GET") {
+          return profileResponse();
+        }
+        if (url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" && method === "GET") {
+          return jsonResponse({
+            items: [seasonInviteNotificationResponse()],
+            pagination: { limit: 25, offset: 0, has_more: false }
+          });
+        }
+        if (url === readUrl && method === "POST") {
+          if (failRead) {
+            failRead = false;
+            return jsonResponse({ detail: "Internal read trace" }, { status: 500 });
+          }
+          return jsonResponse({ notification: seasonInviteNotificationResponse("read") });
+        }
+        if (url === answerUrl && method === "POST") {
+          return jsonResponse(inviteEnvelope(inviteStatus));
+        }
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const callsTo = (path: string) => fetchMock.mock.calls.filter(([input]) => String(input) === path).length;
+      const user = userEvent.setup();
+
+      renderProfileShell();
+      await screen.findByRole("heading", { name: "planeswalker" });
+      await user.click(screen.getByRole("button", { name: "Notifications" }));
+      await user.click(await screen.findByRole("button", { name: /Friday Sealed – Invite/ }));
+      await user.click(await screen.findByRole("button", { name: label }));
+      await confirmStep(user, label);
+
+      // The answer stands; only its read failed, so the row stays listed.
+      expect(await screen.findByText(answeredMessage)).toBeTruthy();
+      expect(callsTo(readUrl)).toBe(1);
+
+      // Reselected, it is answered: no answer buttons, and opening it retries the read.
+      await user.click(screen.getByRole("button", { name: /Friday Sealed – Invite/ }));
+      expect(await screen.findByText("No unread messages.")).toBeTruthy();
+      expect(callsTo(readUrl)).toBe(2);
+      expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
+      expect(callsTo(answerUrl)).toBe(1);
+    }
+  );
 
   it("opens the season page with the rules pop-up from a season rules notification", async () => {
     const rulesNotification = (status: string) => ({
@@ -1719,6 +1858,12 @@ describe("AppShell", () => {
       );
     });
     expect((await screen.findByText("Invite declined.")).closest(".psl-toast-notification")).toBeTruthy();
+    // Declining answers it too: it is marked read and leaves the unread list (#630).
+    expect(await screen.findByText("No unread messages.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/notifications/notification-1/read",
+      expect.objectContaining({ method: "POST" })
+    );
     expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
   });

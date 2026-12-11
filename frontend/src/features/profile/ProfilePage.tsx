@@ -274,25 +274,34 @@ export function ProfilePage() {
     setSelectedInviteActionStatus(null);
     setNotificationError(null);
 
-    if (notification.status === "unread") {
-      try {
-        const readNotification = await markNotificationRead(notification.id);
-        setNotifications((current) => current.filter((item) => item.id !== notification.id));
-        setSelectedNotification({
-          ...notification,
-          readAt: readNotification.readAt,
-          status: readNotification.status
-        });
-        // Opening it is the confirmation, so it says so (#361).
-        showSuccess("Notification marked as read.");
-      } catch (caught) {
-        setNotificationError(safeProfileError(caught, "We could not mark this notification read."));
+    // An invite still open to answer stays unread until it is answered (#630).
+    if (notification.status === "unread" && !isAnswerableInvite(notification)) {
+      if (!(await markRead(notification))) {
         return;
       }
+      // Opening it is the confirmation, so it says so (#361).
+      showSuccess("Notification marked as read.");
     }
 
     if (notification.type === "season_rules_updated" && notification.seasonId) {
       navigate(`/seasons/${encodeURIComponent(notification.seasonId)}?rules=open`);
+    }
+  }
+
+  // Marks a notification read and drops it from the unread list; false when that fails.
+  async function markRead(notification: SeasonNotification): Promise<boolean> {
+    try {
+      const readNotification = await markNotificationRead(notification.id);
+      setNotifications((current) => current.filter((item) => item.id !== notification.id));
+      setSelectedNotification({
+        ...notification,
+        readAt: readNotification.readAt,
+        status: readNotification.status
+      });
+      return true;
+    } catch (caught) {
+      setNotificationError(safeProfileError(caught, "We could not mark this notification read."));
+      return false;
     }
   }
 
@@ -344,12 +353,12 @@ export function ProfilePage() {
       confirmLabel: label,
       danger: action === "decline",
       message: `${action === "accept" ? "Accept" : "Decline"} the invite to ${notificationSubject(selectedNotification)}?`,
-      run: () => answerInvite(inviteId, action),
+      run: () => answerInvite(selectedNotification, inviteId, action),
       title: label
     });
   }
 
-  async function answerInvite(inviteId: string, action: InviteAction) {
+  async function answerInvite(notification: SeasonNotification, inviteId: string, action: InviteAction) {
     setIsSubmittingInviteAction(true);
     try {
       const invite =
@@ -361,6 +370,12 @@ export function ProfilePage() {
       if (action === "accept") {
         refreshMenuProfile();
       }
+      // Answered, it is closed even if the read below fails, so a reselect retries the read, not the answer.
+      const answered = { ...notification, inviteClosed: true };
+      setNotifications((current) => current.map((item) => (item.id === answered.id ? answered : item)));
+      setSelectedNotification(answered);
+      // Answered, it leaves the unread list (#630). A failure here shows its own error, never a failed answer.
+      await markRead(answered);
       return status ? inviteActionMessage(status) : "Invite updated.";
     } catch (caught) {
       throw new Error(
@@ -1118,8 +1133,7 @@ function ProfileNotificationsPanel({
                 ) : null}
               </div>
               <NotificationActionLink notification={selectedNotification} />
-              {isSeasonInviteNotification(selectedNotification) &&
-              !selectedNotification.inviteClosed ? (
+              {isAnswerableInvite(selectedNotification) ? (
                 selectedInviteActionStatus ? null : (
                   <div className="psl-profile-notification-actions">
                     <button
@@ -1329,11 +1343,13 @@ function winRateRingStyle(winRate: string): CSSProperties {
   return { "--psl-win-rate": winRate } as CSSProperties;
 }
 
-function isSeasonInviteNotification(notification: SeasonNotification): boolean {
+// An invite the player can still accept or decline (#272): it stays unread until answered (#630).
+function isAnswerableInvite(notification: SeasonNotification): boolean {
   return (
     notification.type === "season_invite" &&
     notification.resourceType === "season_invite" &&
-    notification.resourceId !== null
+    notification.resourceId !== null &&
+    !notification.inviteClosed
   );
 }
 
