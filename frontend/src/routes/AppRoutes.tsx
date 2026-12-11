@@ -103,9 +103,10 @@ export function AppRoutes() {
         <Route index element={<Navigate replace to="/login" />} />
         <Route element={<RedirectAuthenticated />}>
           <Route path="login" element={<LoginPage />} />
-          <Route path="reset-password" element={<ResetPasswordPage />} />
-          <Route path="signup" element={<SignupPage />} />
         </Route>
+        {/* Open in a signed-in browser too, so an invite or reset link keeps its token (#643). */}
+        <Route path="reset-password" element={<ResetPasswordPage />} />
+        <Route path="signup" element={<SignupPage />} />
         <Route path="verification-required" element={<VerificationRequiredPage />} />
         <Route path="verify-email" element={<VerificationRequiredPage />} />
         <Route element={<RequireAuthenticated />}>
