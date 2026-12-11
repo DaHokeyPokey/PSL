@@ -711,7 +711,10 @@ async def cancel_upcoming_season(
         )
         lifecycle = _lifecycle_state(season, now=timestamp)
         allowed_statuses = {SeasonStatus.SCHEDULED, SeasonStatus.ACTIVE}
-        if season.status not in allowed_statuses or lifecycle.status not in allowed_statuses:
+        # Catch-up holds a season current whatever its dates say, so it can be canceled (#633).
+        if season.status not in allowed_statuses or (
+            lifecycle.status not in allowed_statuses and not season.in_catch_up
+        ):
             raise SeasonValidationError(
                 code="season_cancel_not_allowed",
                 message="Only upcoming or current seasons can be canceled.",
