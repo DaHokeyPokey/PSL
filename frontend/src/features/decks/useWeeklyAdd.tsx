@@ -44,6 +44,9 @@ export function useWeeklyAdd(
   const [seasonName, setSeasonName] = useState<string | null>(initialSeasonName);
   const [seasonStartDate, setSeasonStartDate] = useState<string | null>(null);
   const [seasonSets, setSeasonSets] = useState<VaultSetSearchItem[] | null>(null);
+  // Only an active member saves a Weekly Add (#632): the button goes once the season says the viewer is not one.
+  // Null while the season loads, so a member's Weekly Add still opens before then.
+  const [isMember, setIsMember] = useState<boolean | null>(null);
   const [weeklySubmission, setWeeklySubmission] = useState<WeeklySubmission | null>(null);
   const [weeklySubmissionError, setWeeklySubmissionError] = useState<string | null>(null);
   const [currentWeekNumber, setCurrentWeekNumber] = useState(windowWeek ?? 1);
@@ -89,6 +92,7 @@ export function useWeeklyAdd(
     // The page stays mounted across seasons, so the picker must not search the previous season's sets.
     setSeasonSets(null);
     setSeasonStartDate(null);
+    setIsMember(null);
     setCatchUpLastWeek(null);
     setOpenWeeks([]);
     setLockedWeeks([]);
@@ -98,6 +102,7 @@ export function useWeeklyAdd(
         if (isMounted) {
           setSeasonName(season.name);
           setSeasonStartDate(season.seasonStartDate);
+          setIsMember(season.userIsParticipant);
           // The server works out the week, on the clock and dates it closes weeks by (#461).
           setCatchUpLastWeek(season.inCatchUp ? season.weeklyAddCurrentWeek : null);
           if (windowWeek === null) {
@@ -365,6 +370,9 @@ export function useWeeklyAdd(
 
   // The button with its note and status error; the season workspace pins it to the page top.
   function renderButton(className: string): ReactNode {
+    if (isMember === false) {
+      return null;
+    }
     return (
       <>
         <Link

@@ -5175,6 +5175,49 @@ def test_change_card_pool_finish_changes_only_the_callers_own_pool() -> None:
     assert (error.status_code, error.code) == (404, "card_pool_not_found")
 
 
+# Nor does an admin outside the season save a Weekly Add or any weekly intake in it (D-189):
+# its copies would sit in the admin's Vault, and nobody could take them out.
+@pytest.mark.parametrize(
+    "write",
+    [
+        lambda world, actor_id, now: card_pool_services.upsert_weekly_submission(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=actor_id,
+            actor_global_roles=(GlobalRole.ADMIN,),
+            week_number=1,
+            items=[
+                {"card_printing_id": world.card.id, "finish": CardFinish.NONFOIL, "quantity": 1}
+            ],
+            now=now,
+        ),
+        lambda world, actor_id, now: record_weekly_intake(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=actor_id,
+            actor_global_roles=(GlobalRole.ADMIN,),
+            week_number=1,
+            card_printing_id=world.card.id,
+            finish=CardFinish.NONFOIL,
+            quantity_delta=1,
+            now=now,
+        ),
+    ],
+    ids=["weekly add save", "weekly intake"],
+)
+def test_an_admin_outside_the_season_adds_no_weekly_cards(write: Callable[..., Any]) -> None:
+    world = _storing_finish_world(nonfoil=3)
+    outsider = _user(username="outsider", email="outsider@example.com")
+    _store(world, outsider)
+
+    error = _refused_pool_edit(
+        world, lambda world: asyncio.run(write(world, outsider.id, _IN_WEEK_ONE))
+    )
+
+    assert (error.status_code, error.code) == (404, "card_pool_not_found")
+    assert _vault_rows(world) == []
+
+
 def test_change_card_pool_finish_refuses_an_included_basic_land() -> None:
     set_record = _set_record()
     plains = _basic_land(set_record, "Plains", "272")

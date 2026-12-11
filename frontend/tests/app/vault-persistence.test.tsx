@@ -976,6 +976,28 @@ describe("Vault and season persistence", () => {
     expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("true");
   });
 
+  // Only an active member saves a Weekly Add (#632, D-189): an admin outside the season gets no button.
+  it("shows no Weekly Add button to an admin who is not in the season", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/seasons/season-1")) {
+        return weekTwoSeasonResponse({ userIsParticipant: false });
+      }
+      if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+        // An admin may still read the Weekly Add, and its week is open.
+        return jsonResponse(weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE));
+      }
+      return vaultRouteFetch()(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderSeasonVaultRoute();
+
+    await screen.findByText("Week Two Season");
+    await settleWeeklyStatus(fetchMock);
+    expect(screen.queryByRole("button", { name: "Weekly Add" })).toBeNull();
+  });
+
   // A Weekly Add button with no week to show, open or locked, looks disabled and says why (#522, #527), on both
   // pages that show it.
   // The button's row: on the Season Vault page its own area above the workspace; on /vault the toolbar, as before.
@@ -5925,6 +5947,8 @@ function weekTwoSeasonResponse({
   inCatchUp = false,
   seasonStartDate = "2026-06-02",
   selectedSet = { id: "set-1", code: "m10", name: "Magic 2010" },
+  // Whether the viewer is an active member; an admin outside the season is not.
+  userIsParticipant = true,
   // The server's week for today; the season starts with no start date on week 1.
   weeklyAddCurrentWeek = seasonStartDate === null ? 1 : 2
 }: {
@@ -5932,6 +5956,7 @@ function weekTwoSeasonResponse({
   inCatchUp?: boolean;
   seasonStartDate?: string | null;
   selectedSet?: SeasonSetFixture;
+  userIsParticipant?: boolean;
   weeklyAddCurrentWeek?: number;
 } = {}): Response {
   return jsonResponse({
@@ -5966,8 +5991,8 @@ function weekTwoSeasonResponse({
       max_copies_per_card: 2,
       active_participant_count: 2,
       pending_invite_count: 0,
-      current_user_role: "member",
-      user_is_participant: true,
+      current_user_role: userIsParticipant ? "member" : null,
+      user_is_participant: userIsParticipant,
       user_has_pending_invite: false,
       lifecycle_phase: "regular_season",
       can_publish: false,
