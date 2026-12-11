@@ -707,13 +707,13 @@ def _full_season_with_pending_invite(
     *,
     has_published_schedule: bool,
     invite_expires_at: datetime | None = None,
+    **season_overrides: object,
 ) -> tuple[Season, PublishedScheduleSession]:
     set_record = _set_record()
     season = _season(
         uuid.uuid4(),
         set_record.id,
-        status=SeasonStatus.SCHEDULED,
-        participant_limit=4,
+        **{"status": SeasonStatus.SCHEDULED, "participant_limit": 4, **season_overrides},
     )
     invite = SeasonInvite(
         id=uuid.uuid4(),
@@ -787,6 +787,47 @@ def test_expired_invites_do_not_hold_slots_before_a_schedule_is_published() -> N
 
     # Reaching the later name check proves the capacity check passed.
     assert exc_info.value.code == "season_name_not_unique"
+
+
+@pytest.mark.parametrize(
+    ("catch_up", "invites_hold_slots"),
+    [
+        pytest.param(False, False, id="joining-closed"),
+        pytest.param(True, True, id="catch-up-still-joining"),
+    ],
+)
+def test_pending_invites_hold_slots_only_while_joining_is_open(
+    catch_up: bool, invites_hold_slots: bool
+) -> None:
+    # Three weeks in, past the week-1 cutoff, with no schedule yet: Accept refuses then (#637),
+    # unless catch-up keeps joining open (#404).
+    start = season_shared._business_today() - timedelta(weeks=3)
+    season, db = _full_season_with_pending_invite(
+        has_published_schedule=False,
+        status=SeasonStatus.ACTIVE,
+        catch_up=catch_up,
+        season_start_date=start,
+        week_start_day=_week_day_of(start),
+        season_end_date=start + timedelta(weeks=8, days=-1),
+        playoff_start_date=start + timedelta(weeks=10),
+    )
+
+    if invites_hold_slots:
+        with pytest.raises(season_services.SeasonCapacityError):
+            asyncio.run(
+                _rename_with_commissioner_counting(
+                    db, season=season, include_commissioner_as_member=True
+                )
+            )
+    else:
+        with pytest.raises(season_services.SeasonValidationError) as exc_info:
+            asyncio.run(
+                _rename_with_commissioner_counting(
+                    db, season=season, include_commissioner_as_member=True
+                )
+            )
+        # Reaching the later name check proves the capacity check passed.
+        assert exc_info.value.code == "season_name_not_unique"
 
 
 def test_archive_marks_completed_season_and_records_snapshot_hook_metadata() -> None:

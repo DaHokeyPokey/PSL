@@ -113,6 +113,7 @@ from .shared import (
     _require_season_viewer,
     _rules_state,
     _schedule_rounds_to_redate,
+    _season_joining_open,
     _season_lifecycle_window,
     _user_name,
     _validate_new_sets_keep_pool_cards,
@@ -966,11 +967,10 @@ async def update_season_settings(
             )
         active_participants = await _load_active_participants(db, season_id=season.id)
         pending_invites = await _load_live_invites(db, season_id=season.id, now=utc_now())
-        # Invites can't be accepted once a schedule is published, so they stop holding slots.
+        # Invites can't be accepted once joining closes, so they stop holding slots (#637).
         slots_held_by_invites = (
             len(pending_invites)
-            if pending_invites
-            and not await _has_published_regular_schedule(db, season_id=season.id)
+            if pending_invites and await _season_joining_open(db, season=season)
             else 0
         )
         if (

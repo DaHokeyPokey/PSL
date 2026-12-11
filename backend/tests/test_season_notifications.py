@@ -13,10 +13,13 @@ from app.modules.seasons.models import (
     Season,
     SeasonInvite,
     SeasonInviteStatus,
+    SeasonStatus,
 )
 from app.modules.seasons.schemas import NotificationsResponse
+from app.modules.seasons.shared import _business_today
 from app.modules.users.models import User
 from tests.support.db_fakes import FakeExecuteResult
+from tests.support.season_api_fixtures import _season
 
 
 class FakeNotificationSession:
@@ -96,13 +99,40 @@ def make_invite_notification(user_id: uuid.UUID, invite: SeasonInvite) -> Notifi
     return notification
 
 
+def _season_started_weeks_ago(weeks: int, **overrides: object) -> Season:
+    start = _business_today() - timedelta(weeks=weeks)
+    return _season(
+        uuid.uuid4(),
+        uuid.uuid4(),
+        status=SeasonStatus.ACTIVE,
+        season_start_date=start,
+        season_end_date=start + timedelta(weeks=8),
+        **overrides,
+    )
+
+
 def test_list_notifications_reports_which_invites_can_still_be_answered() -> None:
     user_id = uuid.uuid4()
     now = utc_now()
     open_invite = make_invite(SeasonInviteStatus.PENDING, now + timedelta(days=1))
     expired_invite = make_invite(SeasonInviteStatus.PENDING, now - timedelta(seconds=1))
     replaced_invite = make_invite(SeasonInviteStatus.EXPIRED, now + timedelta(days=1))
-    invites = [open_invite, expired_invite, replaced_invite]
+    # Joining closes at the week-1 cutoff, so Accept would refuse (#637); catch-up keeps it
+    # open until a schedule is published (#404).
+    past_cutoff_invite = make_invite(SeasonInviteStatus.PENDING, now + timedelta(days=1))
+    catch_up_invite = make_invite(SeasonInviteStatus.PENDING, now + timedelta(days=1))
+    seasons = [
+        _season_started_weeks_ago(0),
+        _season_started_weeks_ago(3),
+        _season_started_weeks_ago(3, catch_up=True),
+    ]
+    for invite, season in zip(
+        (open_invite, past_cutoff_invite, catch_up_invite), seasons, strict=True
+    ):
+        invite.season_id = season.id
+    # In a season still taking players, so only their own state can make them not actionable.
+    expired_invite.season_id = replaced_invite.season_id = seasons[0].id
+    invites = [open_invite, expired_invite, replaced_invite, past_cutoff_invite, catch_up_invite]
     db = FakeNotificationSession(
         [
             [
@@ -110,6 +140,10 @@ def test_list_notifications_reports_which_invites_can_still_be_answered() -> Non
                 make_notification(user_id),
             ],
             [*invites],
+            [*seasons],
+            # The published-schedule lookups for the two seasons still taking players.
+            [],
+            [],
         ]
     )
 
@@ -123,9 +157,8 @@ def test_list_notifications_reports_which_invites_can_still_be_answered() -> Non
         )
     )
 
-    assert [
-        item.invite_actionable for item in NotificationsResponse.from_page(page).items
-    ] == [True, False, False, None]
+    items = NotificationsResponse.from_page(page).items
+    assert [item.invite_actionable for item in items] == [True, False, False, False, True, None]
 
 
 def test_list_notifications_names_each_season_and_sender() -> None:
