@@ -499,6 +499,9 @@ def test_result_flow_migration_adds_the_entered_notification_type_and_keeps_it_o
 
 WEEK_ONE_ENDS = datetime(2026, 6, 8, 4, 0, tzinfo=UTC)
 DURING_WEEK_ONE = datetime(2026, 6, 2, 16, 0, tzinfo=UTC)
+# A player's last moment to change or answer the entry: from the deadline on, it has
+# confirmed itself, whenever the pass runs (#638).
+JUST_BEFORE_WEEK_ONE_ENDS = WEEK_ONE_ENDS - timedelta(seconds=1)
 
 
 def _ann_wins(world: SimpleNamespace) -> result_services.MatchResultScore:
@@ -757,7 +760,14 @@ def test_the_entering_player_edits_or_withdraws_until_the_other_player_answers(
         )
     assert stale.value.code == "result_entry_changed"
 
-    run(_act(result_services.withdraw_match_result, **_player(world, world.ann), request_id="w-1"))
+    run(
+        _act(
+            result_services.withdraw_match_result,
+            **_player(world, world.ann),
+            request_id="w-1",
+            now=edited_at,
+        )
+    )
     after = run(_act(result_services.get_match_result_context, **_player(world, world.bea)))
     assert after.result.status is SeasonMatchResultStatus.PENDING
     assert (after.visible_submissions, after.auto_confirm_at) == ((), None)
@@ -1385,7 +1395,13 @@ def test_the_schedule_shows_an_entered_result_as_awaiting_confirmation(
         untouched.id: ("tbd", "TBD", None, None),
     }
 
-    run(_act(result_services.withdraw_match_result, **_player(world, world.ann, entered)))
+    run(
+        _act(
+            result_services.withdraw_match_result,
+            **_player(world, world.ann, entered),
+            now=DURING_WEEK_ONE,
+        )
+    )
     assert summaries()[entered.id] == ("tbd", "TBD", None, None)
 
 
@@ -1567,7 +1583,13 @@ def test_two_players_entering_the_result_at_once_store_one_entry(
                 now=DURING_WEEK_ONE,
             )
         )
-        run(_act(result_services.withdraw_match_result, **_player(world, world.ann)))
+        run(
+            _act(
+                result_services.withdraw_match_result,
+                **_player(world, world.ann),
+                now=DURING_WEEK_ONE,
+            )
+        )
         earlier_audits = ["match.result_submit", "match.result_withdraw"]
         # Each entry opens both players' Week 1 Weekly Add (#527), so both hear about it.
         earlier_notices = {"Match result entered": 2, "Match result withdrawn": 1}
@@ -1610,16 +1632,20 @@ def _rival_write(world: SimpleNamespace, rival: str) -> Coroutine[Any, Any, Any]
             result_services.edit_match_result,
             **_player(world, world.ann),
             score=_bea_wins(world),
-            now=WEEK_ONE_ENDS,
+            now=JUST_BEFORE_WEEK_ONE_ENDS,
         )
     if rival == "withdraw":
-        return _act(result_services.withdraw_match_result, **_player(world, world.ann))
+        return _act(
+            result_services.withdraw_match_result,
+            **_player(world, world.ann),
+            now=JUST_BEFORE_WEEK_ONE_ENDS,
+        )
     if rival == "dispute":
         return _act(
             result_services.dispute_match_result,
             **_player(world, world.bea),
             entry_version=DURING_WEEK_ONE,
-            now=WEEK_ONE_ENDS,
+            now=JUST_BEFORE_WEEK_ONE_ENDS,
         )
     return _act(result_services.auto_confirm_due_results, now=WEEK_ONE_ENDS)
 
@@ -1712,7 +1738,7 @@ def test_a_confirmation_and_a_competing_write_end_in_one_outcome(
         result_services.confirm_match_result,
         **_player(world, world.bea),
         entry_version=DURING_WEEK_ONE,
-        now=WEEK_ONE_ENDS,
+        now=JUST_BEFORE_WEEK_ONE_ENDS,
     )
     held = _hold_the_next_write(monkeypatch, match)
 
@@ -2471,7 +2497,7 @@ def test_correcting_a_playoff_result_keeps_the_next_matchs_undone_entry_in_postg
         "reset": (result_services.reset_match_result, world.commissioner),
         "cancel": (result_services.cancel_match, world.commissioner),
     }[undo]
-    run(_act(undo_action, **_player(world, actor, final)))
+    run(_act(undo_action, **_player(world, actor, final), now=DURING_WEEK_ONE))
 
     run(
         _act(
