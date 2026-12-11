@@ -560,8 +560,11 @@ def test_commissioner_can_cancel_current_active_season(
     "status",
     [SeasonStatus.DRAFT, SeasonStatus.COMPLETED, SeasonStatus.ARCHIVED],
 )
+# Catch-up waives only the date-based check, never the stored status (#633).
+@pytest.mark.parametrize("catch_up", [False, True], ids=["catch-up-off", "in-catch-up"])
 def test_commissioner_cancel_upcoming_season_rejects_non_scheduled_statuses(
     status: SeasonStatus,
+    catch_up: bool,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     actor = _user(username="commish")
@@ -570,6 +573,8 @@ def test_commissioner_cancel_upcoming_season_rejects_non_scheduled_statuses(
         set_record.id,
         actor.id,
         status=status,
+        catch_up=catch_up,
+        catch_up_finished_at=None,
         season_start_date=date(2099, 6, 1),
         season_end_date=date(2099, 8, 31),
         playoff_start_date=date(2099, 9, 7),
