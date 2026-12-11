@@ -267,7 +267,7 @@ def test_probe_identifier_key_is_the_one_the_login_identifier_limiter_spends(
 def test_probe_email_key_is_the_one_the_password_reset_email_limiter_spends(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The harness reads and deletes the probe's per-email reset counters (#536) by this key."""
+    """The harness reads and deletes the probe's per-email reset counter (#536) by this key."""
     import asyncio
 
     from app.core.config import Settings
@@ -291,10 +291,7 @@ def test_probe_email_key_is_the_one_the_password_reset_email_limiter_spends(
         )
     )
 
-    assert spent == [
-        (harness.PASSWORD_RESET_EMAIL_SCOPE, harness.probe_email_key_hash(config)),
-        (harness.PASSWORD_RESET_EMAIL_DAILY_SCOPE, harness.probe_email_key_hash(config)),
-    ]
+    assert spent == [(harness.PASSWORD_RESET_EMAIL_SCOPE, harness.probe_email_key_hash(config))]
 
 
 def test_find_sensitive_values_flags_raw_ips_and_secrets() -> None:

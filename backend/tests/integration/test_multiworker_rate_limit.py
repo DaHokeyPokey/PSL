@@ -185,7 +185,6 @@ def test_counter_rows_store_hmac_client_keys_for_the_probe_only(
         "auth.login_identifier",
         "auth.password_reset_request",
         "auth.password_reset_email",
-        "auth.password_reset_email_daily",
     }
     expected_hashes = {
         harness.probe_client_key_hash(harness_config, scope)
