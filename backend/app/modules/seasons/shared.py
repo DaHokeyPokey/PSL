@@ -739,6 +739,9 @@ def _lifecycle_state(season: Season, *, now: datetime | None = None) -> SeasonLi
     else:
         phase = "archive_ready"
         status = SeasonStatus.COMPLETED
+    # Finalizing the playoff final stores COMPLETED, often before the playoff end date (#640).
+    if season.status is SeasonStatus.COMPLETED:
+        status = SeasonStatus.COMPLETED
 
     return SeasonLifecycleState(
         status=status,

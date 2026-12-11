@@ -388,8 +388,9 @@ def _commissioner_seasons_needing_action(
             continue
         if season.in_catch_up:
             action = "finish_catch_up"
-        # Ended by its dates and not archived: Archive works now (`can_archive` uses the same dates).
-        elif _lifecycle_state(season).status is SeasonStatus.COMPLETED:
+        # Ended by its dates and not archived: Archive works now. A season finalized before its
+        # playoff end date reads completed, but Archive waits for that date (#640).
+        elif _lifecycle_state(season).can_archive:
             action = "archive"
         else:
             continue

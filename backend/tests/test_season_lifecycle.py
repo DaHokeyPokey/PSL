@@ -923,6 +923,49 @@ def test_season_dates_without_a_playoff_end_date_follow_the_participant_limit() 
     assert lifecycle.auto_archive_due_at == date(2099, 10, 6)
 
 
+@pytest.mark.parametrize(
+    ("stored_status", "now", "expected"),
+    [
+        (
+            SeasonStatus.COMPLETED,
+            datetime(2099, 9, 10, 12, 0, tzinfo=UTC),
+            (SeasonStatus.COMPLETED, "playoffs", False),
+        ),
+        (
+            SeasonStatus.ACTIVE,
+            datetime(2099, 9, 10, 12, 0, tzinfo=UTC),
+            (SeasonStatus.ACTIVE, "playoffs", False),
+        ),
+        (
+            SeasonStatus.COMPLETED,
+            datetime(2099, 9, 16, 12, 0, tzinfo=UTC),
+            (SeasonStatus.COMPLETED, "archive_ready", True),
+        ),
+    ],
+    ids=[
+        "finalized_before_the_playoff_end_date",
+        "not_finalized_before_the_playoff_end_date",
+        "finalized_after_the_playoff_end_date",
+    ],
+)
+def test_a_finalized_season_reads_completed_while_its_phase_follows_the_dates(
+    stored_status: SeasonStatus,
+    now: datetime,
+    expected: tuple[SeasonStatus, str, bool],
+) -> None:
+    # Finalizing the playoff final stores COMPLETED, often before the playoff end date (#640).
+    season = _season(
+        uuid.uuid4(),
+        None,
+        status=stored_status,
+        playoff_end_date=date(2099, 9, 14),
+    )
+
+    lifecycle = season_shared._lifecycle_state(season, now=now)
+
+    assert (lifecycle.status, lifecycle.phase, lifecycle.can_archive) == expected
+
+
 def test_settings_save_refuses_a_playoff_end_date_before_the_generated_bracket_ends() -> None:
     actor_user_id = uuid.uuid4()
     # Generating a nine-player bracket moved the end from 2099-09-22 to 09-29; a tab loaded

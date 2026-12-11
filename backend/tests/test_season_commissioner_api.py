@@ -901,6 +901,52 @@ def test_commissioner_focus_keeps_an_ended_season_until_it_is_archived(
     assert result.seasons_needing_action == ()
 
 
+def test_commissioner_dashboard_shows_a_season_finalized_before_its_playoff_end_date_as_completed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    commissioner = _user(username="commish")
+    # The playoff final was finalized on 2 June, before the 4 June playoff end date (#640).
+    season = _season(
+        uuid.uuid4(),
+        commissioner.id,
+        name="Finalized Season",
+        status=SeasonStatus.COMPLETED,
+        season_start_date=date(2026, 5, 1),
+        season_end_date=date(2026, 5, 28),
+        playoff_start_date=date(2026, 5, 29),
+        playoff_end_date=date(2026, 6, 4),
+        # No set to load, so the fake session's reads line up whichever focus is picked.
+        selected_set_id=None,
+    )
+    db = FakeSeasonSession(execute_results=[[season]])
+    monkeypatch.setattr(
+        season_shared,
+        "utc_now",
+        lambda: datetime(2026, 6, 2, 12, 0, tzinfo=UTC),
+    )
+    app.dependency_overrides[get_db_session] = lambda: db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_overview.write",),
+        user=commissioner,
+    )
+    client = TestClient(app)
+
+    response = client.get("/api/v1/seasons/commissioner/dashboard")
+
+    assert response.status_code == 200
+    body = response.json()
+    # Latest completed, not current, so the dashboard offers no Cancel season.
+    assert body["focus"] == "latest_completed"
+    assert body["season"]["id"] == str(season.id)
+    assert body["season"]["status"] == "completed"
+    # The phase still follows the dates, so Archive opens only after the playoff end date.
+    assert (body["season"]["lifecycle_phase"], body["season"]["can_archive"]) == (
+        "playoffs",
+        False,
+    )
+    assert body["seasons_needing_action"] == []
+
+
 def test_commissioner_dashboard_lists_the_other_seasons_that_need_an_action(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
