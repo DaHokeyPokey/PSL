@@ -2577,6 +2577,9 @@ describe("Commissioner portal routes", () => {
     // A value a select does not list leaves the field empty.
     fireEvent.change(screen.getByLabelText("Participant limit"), { target: { value: "" } });
     fireEvent.change(screen.getByLabelText("Deck minimum size"), { target: { value: "" } });
+    // A cleared pack box saves the default too, not 0 (#642).
+    fireEvent.change(screen.getByLabelText("Initial pack count"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Season packs"), { target: { value: "" } });
     expect(screen.getByText("All players make the playoffs. With 8 players: an 8-player bracket.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close upcoming season settings editor" }));
     const confirmDialog = screen.getByRole("dialog", { name: "Save Upcoming Season changes" });
@@ -2591,7 +2594,9 @@ describe("Commissioner portal routes", () => {
     const saveCall = fetchMock.mock.calls.find(([url]) => url === "/api/v1/seasons/season-1/settings");
     expect(JSON.parse(String((saveCall?.[1] as RequestInit).body))).toMatchObject({
       deck_minimum_size: SEASON_SETTING_DEFAULTS.deckMinimumSize,
-      participant_limit: SEASON_SETTING_DEFAULTS.participantLimit
+      initial_pack_count: SEASON_SETTING_DEFAULTS.initialPackCount,
+      participant_limit: SEASON_SETTING_DEFAULTS.participantLimit,
+      season_pack_count: SEASON_SETTING_DEFAULTS.seasonPackCount
     });
   });
 
@@ -3415,6 +3420,34 @@ describe("Commissioner portal routes", () => {
       week_start_day: "saturday"
     });
     expect(screen.getByText("Draft saved.")).toBeTruthy();
+  });
+
+  it("saves the shared default for a cleared pack box from the Create a Season form", async () => {
+    // #642: an empty pack box saved 0 packs.
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
+      .mockResolvedValueOnce(draftListResponse())
+      .mockResolvedValueOnce(seasonEnvelope());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    fireEvent.change(await screen.findByLabelText("Season name"), { target: { value: "Friday Sealed" } });
+    // A value a select does not list leaves the field empty.
+    fireEvent.change(screen.getByLabelText("Initial pack count"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Season packs"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await fireConfirmStep("Save draft");
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenNthCalledWith(4, "/api/v1/seasons", expect.objectContaining({ method: "POST" }));
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[3][1].body))).toMatchObject({
+      initial_pack_count: SEASON_SETTING_DEFAULTS.initialPackCount,
+      season_pack_count: SEASON_SETTING_DEFAULTS.seasonPackCount
+    });
   });
 
   it("reloads and updates a saved season draft from the Create a Season form", async () => {
@@ -5560,6 +5593,31 @@ describe("Commissioner Manage Season", () => {
     expect(await screen.findByText("Participant removed.")).toBeTruthy();
     expect(requestBodies(fetchMock, "DELETE", "/participants/user-2")).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Remove Member" })).toBeNull();
+  });
+
+  it("saves the shared default for a cleared pack box in Manage Season", async () => {
+    // #642: an empty pack box saved 0 packs.
+    const setup = { lifecycle_phase: "draft", status: "draft" };
+    const fetchMock = manageFetchMock({
+      season: setup,
+      extra: (method, path) =>
+        method === "PUT" && path === "/api/v1/seasons/season-1/settings" ? seasonEnvelope(setup) : undefined
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    await screen.findByRole("button", { name: "Save settings" });
+    await user.clear(screen.getByLabelText("Initial pack count"));
+    await user.clear(screen.getByLabelText("Season packs"));
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await confirmStep(user, "Save settings");
+    expect(await screen.findByText("Season settings saved.")).toBeTruthy();
+    expect(requestBodies(fetchMock, "PUT", "/settings").at(-1)).toMatchObject({
+      initial_pack_count: SEASON_SETTING_DEFAULTS.initialPackCount,
+      season_pack_count: SEASON_SETTING_DEFAULTS.seasonPackCount
+    });
   });
 
   it("asks before archiving a season with a danger button, and Cancel sends nothing (#361)", async () => {
