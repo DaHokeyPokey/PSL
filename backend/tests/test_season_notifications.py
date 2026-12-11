@@ -130,6 +130,8 @@ def test_list_notifications_reports_which_invites_can_still_be_answered() -> Non
         (open_invite, past_cutoff_invite, catch_up_invite), seasons, strict=True
     ):
         invite.season_id = season.id
+    # In a season still taking players, so only their own state can make them not actionable.
+    expired_invite.season_id = replaced_invite.season_id = seasons[0].id
     invites = [open_invite, expired_invite, replaced_invite, past_cutoff_invite, catch_up_invite]
     db = FakeNotificationSession(
         [
