@@ -49,6 +49,7 @@ import type { DeckNameDraft } from "./ActiveDeckHeader";
 import { CollectionSetPicker } from "./CollectionSetPicker";
 import { DeckCoverDialog } from "./DeckCoverDialog";
 import { ExportDialog, type ExportDialogProps } from "./ExportDialog";
+import { SampleHandDialog } from "./SampleHandDialog";
 import { ImportWizardDialog } from "./ImportWizardDialog";
 import { VaultCardInspector, withChangedPoolRows } from "./VaultCardInspector";
 import { createVaultCardInteractions } from "./VaultCardInteractions";
@@ -657,6 +658,8 @@ function useVaultWorkspace({
   const [isImportWizardOpen, setIsImportWizardOpen] = useState(false);
   // The export dialog (#274) and what it exports.
   const [exportDialog, setExportDialog] = useState<Omit<ExportDialogProps, "onClose"> | null>(null);
+  // The open deck's cards when Sample hand was pressed (#662); later edits don't reshuffle an open hand.
+  const [sampleHand, setSampleHand] = useState<{ cards: VaultCardSummary[]; deckName: string } | null>(null);
   // Set when the in-page Import stands in for a window the browser blocked (#475).
   const [isImportWindowBlocked, setIsImportWindowBlocked] = useState(false);
   // Bumped when another PSL page or window changed the saved Vault (#475), so it loads again.
@@ -2414,6 +2417,12 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
       });
     },
     openDeckFilter,
+    openSampleHand: () => {
+      if (!activeDeck || activeDeck.isCollection || activeDeck.cards.length === 0) {
+        return;
+      }
+      setSampleHand({ cards: activeDeck.cards.map((deckCard) => deckCard.card), deckName: activeDeck.name });
+    },
     openDeleteDeckDialog,
     openDeleteSelectedDeckCardsDialog,
     // Its own window (#475); in-page when the browser blocks it or the screen is narrow.
@@ -2768,6 +2777,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
         />
       ) : null}
       {exportDialog ? <ExportDialog {...exportDialog} onClose={() => setExportDialog(null)} /> : null}
+      {sampleHand ? <SampleHandDialog {...sampleHand} onClose={() => setSampleHand(null)} /> : null}
       {/* Rendered here, outside the Vault pane, so file drops never reach the card drop targets. */}
       {isImportWizardOpen ? (
         <ImportWizardDialog

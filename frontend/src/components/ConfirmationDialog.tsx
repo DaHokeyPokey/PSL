@@ -12,6 +12,8 @@ interface ConfirmationDialogProps {
   isPending?: boolean;
   onClose?: () => void;
   title: ReactNode;
+  // Room for wide content such as a row of card images (#662).
+  wide?: boolean;
 }
 
 export function ConfirmationDialog({
@@ -24,7 +26,8 @@ export function ConfirmationDialog({
   isOpen,
   isPending = false,
   onClose,
-  title
+  title,
+  wide = false
 }: ConfirmationDialogProps) {
   const dialogRef = useRef<HTMLElement>(null);
 
@@ -107,7 +110,7 @@ export function ConfirmationDialog({
         aria-describedby={descriptionId}
         aria-labelledby={headingId}
         aria-modal="true"
-        className="psl-vault-modal"
+        className={wide ? "psl-vault-modal psl-vault-modal-wide" : "psl-vault-modal"}
         onKeyDown={handleKeyDown}
         ref={dialogRef}
         role="dialog"

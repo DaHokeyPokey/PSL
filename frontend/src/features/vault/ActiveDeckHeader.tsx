@@ -1,4 +1,4 @@
-import { Download, ImageIcon, Pencil, RotateCcw, Save, Upload } from "lucide-react";
+import { Download, Hand, ImageIcon, Pencil, RotateCcw, Save, Upload } from "lucide-react";
 import { useId, type FormEvent, type ReactNode } from "react";
 
 import type { DeckOwnershipCheckStatus } from "../decks/deckDrafts";
@@ -40,6 +40,8 @@ export interface ActiveDeckHeaderProps {
   onRename: () => void;
   onRenameCancel: () => void;
   onRenameSubmit: () => void;
+  /** Opens the sample hand and draw odds (#662); null for a Collection, which has no deck size. */
+  onSampleHand: (() => void) | null;
   onSave: () => void;
   /** The server's ownership check of the draft: still out, or failed (#495). */
   ownershipCheckStatus: DeckOwnershipCheckStatus;
@@ -63,6 +65,7 @@ export function ActiveDeckHeader({
   onRename,
   onRenameCancel,
   onRenameSubmit,
+  onSampleHand,
   onSave,
   ownershipCheckStatus,
   selectionActions
@@ -175,6 +178,17 @@ export function ActiveDeckHeader({
                 </button>
               </>
             )}
+            {onSampleHand ? (
+              <button
+                className="button psl-vault-toolbar-button"
+                disabled={deck.cardCount === 0}
+                onClick={onSampleHand}
+                type="button"
+              >
+                <Hand aria-hidden="true" size={15} />
+                <span>Sample hand</span>
+              </button>
+            ) : null}
             <button className="button psl-vault-toolbar-button" onClick={onDownload} type="button">
               <Download aria-hidden="true" size={15} />
               <span>Export</span>

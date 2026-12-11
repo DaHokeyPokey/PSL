@@ -243,7 +243,7 @@ describe("Collections (#283)", () => {
     expect(within(panel).getByText("Prices from Scryfall as of the last card sync, Dec 7, 2026, 10:00 PM EST.")).toBeTruthy();
     expect(within(panel).queryByText("Deck composition")).toBeNull();
     expect(within(panel).getByRole("list", { name: "Deck status" }).textContent).toBe("4 cards");
-    for (const name of ["Save Deck", "Discard Deck", "Change cover"]) {
+    for (const name of ["Save Deck", "Discard Deck", "Change cover", "Sample hand"]) {
       expect(within(panel).queryByRole("button", { name })).toBeNull();
     }
     expect(within(panel).getByRole("button", { name: "Export" })).toBeTruthy();

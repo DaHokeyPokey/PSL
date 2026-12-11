@@ -757,6 +757,63 @@ describe("Active deck workspace", () => {
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
   });
 
+  // The sample hand shows card images, or the named placeholder for a card with none.
+  function sampleHandCardNames(dialog: HTMLElement): string[] {
+    return within(within(dialog).getByRole("list", { name: "Hand" }))
+      .getAllByRole("img")
+      .map((image) => image.getAttribute("alt") ?? image.getAttribute("aria-label") ?? "")
+      .sort();
+  }
+
+  it("opens a sample hand of the profile deck draft, unsaved cards included, without changing it (#662)", async () => {
+    globalThis.fetch = profileFetch("owned-bolt") as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const deckPanel = await createDeckFromHome(user, "Burn");
+    const emptyDeckButton = within(within(deckPanel).getByRole("group", { name: "Deck actions" })).getByRole("button", {
+      name: "Sample hand"
+    }) as HTMLButtonElement;
+    expect(emptyDeckButton.disabled).toBe(true);
+
+    await addSearchCardToDeck(user, searchPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD, 2);
+    await addSearchCardToDeck(user, searchPanel, deckPanel, SERRA_ANGEL_CARD);
+    await user.click(
+      within(within(deckPanel).getByRole("group", { name: "Deck actions" })).getByRole("button", { name: "Sample hand" })
+    );
+
+    const dialog = await screen.findByRole("dialog", { name: "Sample hand: Burn" });
+    expect(sampleHandCardNames(dialog)).toEqual(["Lightning Bolt", "Lightning Bolt", "Serra Angel"]);
+
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog", { name: "Sample hand: Burn" })).toBeNull();
+    expect(within(deckStatus(deckPanel)).getByText("3 / 60 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText("Unsaved changes")).toBeTruthy();
+  }, 15000);
+
+  it("opens a sample hand of a season deck from its header and leaves it saved (#662)", async () => {
+    globalThis.fetch = seasonFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+    await within(deckPanel).findByRole("article", { name: "Lightning Bolt" });
+
+    await user.click(
+      within(within(deckPanel).getByRole("group", { name: "Deck actions" })).getByRole("button", { name: "Sample hand" })
+    );
+
+    const dialog = await screen.findByRole("dialog", { name: "Sample hand: Copy Limit Deck" });
+    expect(sampleHandCardNames(dialog)).toEqual(["Lightning Bolt", "Lightning Bolt", "Lightning Bolt"]);
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Sample hand: Copy Limit Deck" })).toBeNull();
+    expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
+  });
+
   it("charts a deck loaded from the deck API by mana value, and again after it saves", async () => {
     // The deck API sends mana values as decimal strings. The Plains stays off the curve.
     const savedCards = [

@@ -9249,6 +9249,11 @@ td > .psl-included-tag {
   box-shadow: 0 24px 80px var(--shadow-color);
 }
 
+/* Room for a row of card images (#662). */
+.psl-vault-modal-wide {
+  width: min(64rem, 100%);
+}
+
 .psl-vault-modal-header {
   display: flex;
   align-items: center;
@@ -11069,6 +11074,213 @@ textarea.textarea:focus-visible,
 
   .psl-deck-box-card:hover,
   .psl-deck-box-card:focus-visible {
+    transform: none;
+  }
+}
+
+/* Sample hand and draw odds (#662). */
+.psl-sample-hand-views,
+.psl-sample-hand-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* Toolbar buttons fill their container by default; these rows keep them their own size. */
+.psl-sample-hand-views .button.psl-vault-toolbar-button,
+.psl-sample-hand-actions .button.psl-vault-toolbar-button {
+  width: auto;
+}
+
+/* The open view: the solid accent in both themes. */
+.psl-sample-hand-views .button.psl-vault-toolbar-button[aria-pressed="true"] {
+  border-color: var(--accent-gold);
+  background: var(--accent-gold);
+  color: var(--interactive-text);
+}
+
+.psl-sample-hand,
+.psl-sample-hand-odds {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.psl-sample-hand-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.psl-sample-hand-status li {
+  padding: 0.15rem 0.6rem;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+}
+
+.psl-sample-hand-prompt {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-color-strong);
+  border-radius: var(--radius-control);
+  background: var(--psl-gold-soft);
+}
+
+.psl-sample-hand-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.psl-sample-hand-card {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.psl-sample-hand-card-image {
+  display: block;
+  width: 100%;
+  aspect-ratio: 63 / 88;
+  border-radius: 6px;
+  object-fit: cover;
+  box-shadow: 0 0.5rem 1.2rem var(--shadow-color);
+}
+
+.psl-sample-hand-card-image.psl-vault-search-card-image-empty {
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+}
+
+.psl-sample-hand-card-name {
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.psl-sample-hand-card-choice {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+  transition:
+    border-color var(--motion-fast) var(--motion-ease-out),
+    opacity var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-fast) var(--motion-ease-out);
+}
+
+.psl-sample-hand-card-choice:hover {
+  transform: translateY(-2px);
+}
+
+.psl-sample-hand-card-choice:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.psl-sample-hand-card-choice[aria-pressed="true"] {
+  border-color: var(--accent-gold);
+  opacity: 0.72;
+  transform: translateY(0.4rem);
+}
+
+.psl-sample-hand-card-badge {
+  position: absolute;
+  bottom: var(--space-2);
+  left: 50%;
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  background: var(--accent-gold);
+  color: var(--interactive-text);
+  font-size: 0.75rem;
+  font-weight: 700;
+  transform: translateX(-50%);
+}
+
+.psl-sample-hand-odds-tables {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.psl-sample-hand-card-odds {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.psl-sample-hand-card-odds .field {
+  margin-bottom: 0;
+}
+
+.psl-sample-hand-card-odds .select,
+.psl-sample-hand-card-odds select {
+  width: 100%;
+}
+
+.psl-sample-hand-table {
+  width: 100%;
+  margin-bottom: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.psl-sample-hand-table caption {
+  padding-bottom: var(--space-2);
+  color: var(--text-primary);
+  font-weight: 700;
+  text-align: left;
+}
+
+.psl-sample-hand-table th,
+.psl-sample-hand-table td {
+  padding: 0.3rem 0.55rem;
+}
+
+/* Bulma colors a table footer for a light page; use the theme's text color in both themes. */
+.psl-sample-hand-table tfoot th,
+.psl-sample-hand-table tfoot td {
+  border-top: 1px solid var(--border-color-strong);
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+/* On a phone, four cards a row: a 7-card hand in two rows, with the actions in reach. */
+@media (max-width: 40rem) {
+  .psl-sample-hand-cards {
+    grid-template-columns: repeat(auto-fill, minmax(4.25rem, 1fr));
+    gap: var(--space-2);
+  }
+
+  .psl-sample-hand-card-badge {
+    bottom: var(--space-1);
+    padding: 0.05rem 0.4rem;
+    font-size: 0.65rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .psl-sample-hand-card-choice {
+    transition: none;
+  }
+
+  .psl-sample-hand-card-choice:hover,
+  .psl-sample-hand-card-choice[aria-pressed="true"] {
     transform: none;
   }
 }
