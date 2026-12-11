@@ -119,6 +119,14 @@ export function ProfilePage() {
   const [isLoadingNotifications, setIsLoadingNotifications] = useState(false);
   const [hasMoreNotifications, setHasMoreNotifications] = useState(false);
   const [isLoadingMoreNotifications, setIsLoadingMoreNotifications] = useState(false);
+  // Reads and Load more never overlap, so a page's offset (the rows still listed) is where the server's unread
+  // list goes on (#641): Load more waits for reads, and a read waits for the Load more page in flight here.
+  const loadMoreNotificationsRef = useRef<Promise<unknown> | null>(null);
+  const [pendingNotificationReads, setPendingNotificationReads] = useState(0);
+  // Each open of Notifications starts a new list; a page from an earlier one is dropped (#641).
+  const notificationListRef = useRef(0);
+  // A page the server worked out before a read reached it can land after the read; pages drop these (#641).
+  const readNotificationIdsRef = useRef(new Set<string>());
   const [notificationError, setNotificationError] = useState<string | null>(null);
   const [isSubmittingInviteAction, setIsSubmittingInviteAction] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
@@ -247,38 +255,66 @@ export function ProfilePage() {
   }
 
   async function openNotifications() {
+    const list = ++notificationListRef.current;
+    const isCurrentList = () => list === notificationListRef.current;
     setActiveView("notifications");
     setNotificationError(null);
     setIsLoadingNotifications(true);
+    loadMoreNotificationsRef.current = null;
+    setIsLoadingMoreNotifications(false);
     try {
       const response = await listNotifications({ status: "unread" });
-      setNotifications(response.items);
+      if (!isCurrentList()) {
+        return;
+      }
+      setNotifications(response.items.filter((item) => !readNotificationIdsRef.current.has(item.id)));
       setHasMoreNotifications(response.pagination.hasMore);
       setSelectedNotification((current) => current);
     } catch (caught) {
-      setNotificationError(safeProfileError(caught, "We could not load your notifications."));
+      if (isCurrentList()) {
+        setNotificationError(safeProfileError(caught, "We could not load your notifications."));
+      }
     } finally {
-      setIsLoadingNotifications(false);
+      if (isCurrentList()) {
+        setIsLoadingNotifications(false);
+      }
     }
   }
 
   async function loadMoreNotifications() {
+    if (pendingNotificationReads > 0 || loadMoreNotificationsRef.current) {
+      return;
+    }
+    const list = notificationListRef.current;
+    const isCurrentList = () => list === notificationListRef.current;
     setNotificationError(null);
     setIsLoadingMoreNotifications(true);
     try {
       // A read notification leaves the server's unread list as well as this one, so the next page starts
       // after the ones still listed, not after the last page's offset (#641).
-      const response = await listNotifications({ status: "unread", offset: notifications.length });
+      const request = listNotifications({ status: "unread", offset: notifications.length });
+      loadMoreNotificationsRef.current = request;
+      const response = await request;
+      if (!isCurrentList()) {
+        return;
+      }
       setNotifications((current) => [
         ...current,
-        // One that arrived since shifts the list down a place; skip what is already listed.
-        ...response.items.filter((item) => !current.some((listed) => listed.id === item.id))
+        // Skip what is already listed (one that arrived since shifts the list down a place) and what was read here.
+        ...response.items.filter(
+          (item) => !readNotificationIdsRef.current.has(item.id) && !current.some((listed) => listed.id === item.id)
+        )
       ]);
       setHasMoreNotifications(response.pagination.hasMore);
     } catch (caught) {
-      setNotificationError(safeProfileError(caught, "We could not load more notifications."));
+      if (isCurrentList()) {
+        setNotificationError(safeProfileError(caught, "We could not load more notifications."));
+      }
     } finally {
-      setIsLoadingMoreNotifications(false);
+      if (isCurrentList()) {
+        loadMoreNotificationsRef.current = null;
+        setIsLoadingMoreNotifications(false);
+      }
     }
   }
 
@@ -313,8 +349,13 @@ export function ProfilePage() {
 
   // Marks a notification read and drops it from the unread list; false when that fails.
   async function markRead(notification: SeasonNotification): Promise<boolean> {
+    setPendingNotificationReads((count) => count + 1);
     try {
+      // After the Load more page in flight, whatever it brings (#641). The rows are off while a page loads, but an
+      // invite answered meanwhile gets here.
+      await loadMoreNotificationsRef.current?.catch(() => undefined);
       const readNotification = await markNotificationRead(notification.id);
+      readNotificationIdsRef.current.add(notification.id);
       setNotifications((current) => current.filter((item) => item.id !== notification.id));
       setSelectedNotification({
         ...notification,
@@ -325,6 +366,8 @@ export function ProfilePage() {
     } catch (caught) {
       setNotificationError(safeProfileError(caught, "We could not mark this notification read."));
       return false;
+    } finally {
+      setPendingNotificationReads((count) => count - 1);
     }
   }
 
@@ -732,6 +775,7 @@ export function ProfilePage() {
               hasMore={hasMoreNotifications}
               isLoading={isLoadingNotifications}
               isLoadingMore={isLoadingMoreNotifications}
+              isReadPending={pendingNotificationReads > 0}
               isSubmittingInviteAction={isSubmittingInviteAction}
               notifications={notifications}
               onBack={showDashboard}
@@ -1090,6 +1134,7 @@ function ProfileNotificationsPanel({
   hasMore,
   isLoading,
   isLoadingMore,
+  isReadPending,
   isSubmittingInviteAction,
   notifications,
   onBack,
@@ -1103,6 +1148,7 @@ function ProfileNotificationsPanel({
   hasMore: boolean;
   isLoading: boolean;
   isLoadingMore: boolean;
+  isReadPending: boolean;
   isSubmittingInviteAction: boolean;
   notifications: SeasonNotification[];
   onBack: () => void;
@@ -1132,6 +1178,7 @@ function ProfileNotificationsPanel({
             notifications.map((notification) => (
               <button
                 className="psl-profile-notification-item"
+                disabled={isLoadingMore}
                 key={notification.id}
                 onClick={() => onSelectNotification(notification)}
                 type="button"
@@ -1143,12 +1190,14 @@ function ProfileNotificationsPanel({
               </button>
             ))
           ) : (
-            <p className="psl-profile-notifications-empty">No unread messages.</p>
+            <p className="psl-profile-notifications-empty">
+              {!isLoading && hasMore ? "No unread messages here. Load more to see older ones." : "No unread messages."}
+            </p>
           )}
           {!isLoading && hasMore ? (
             <button
               className="button psl-vault-action-button"
-              disabled={isLoadingMore}
+              disabled={isLoadingMore || isReadPending}
               onClick={onLoadMore}
               type="button"
             >
