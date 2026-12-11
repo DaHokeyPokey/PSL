@@ -1025,9 +1025,9 @@ _USER_MISTAKE_FAILURES: tuple[tuple[str, str], ...] = (
     ("admin.account_invite", "existing_verified_account"),
     ("admin.account_invite_delete", "invite_in_use"),
     ("admin.bootstrap_role_grant", "user_not_found"),
-    # A player's own refusals (#634): bad input, a stale page or tab, a deck rule, a pool edit
-    # outside the Weekly Add. A missing account (profile_not_found) and import_commit_failed
-    # still count.
+    # A player's own refusals (#634): bad input, a stale page or tab (or a Vault row a pool write
+    # added meanwhile, #639), a deck rule, a pool edit outside the Weekly Add. A missing account
+    # (profile_not_found) and import_commit_failed still count.
     ("user.profile_vault_save", "invalid_quantity"),
     ("user.profile_vault_save", "duplicate_profile_vault_card"),
     ("user.profile_vault_save", "profile_vault_stale"),
@@ -1039,6 +1039,7 @@ _USER_MISTAKE_FAILURES: tuple[tuple[str, str], ...] = (
     ("user.profile_vault_import", "import_invalid_quantity"),
     ("user.profile_vault_import", "import_printing_not_available"),
     ("user.profile_vault_import", "import_vault_quantity_exceeded"),
+    ("user.profile_vault_import", "profile_vault_stale"),
     ("deck.save", "profile_deck_not_found"),
     ("deck.save", "collection_cards_from_vault"),
     ("deck.save", "duplicate_profile_deck_selected_card"),
