@@ -93,7 +93,7 @@ function profileResponse({
   });
 }
 
-function notificationsResponse(count = 0): Response {
+function notificationsResponse(count = 0, hasMore = false): Response {
   const items = Array.from({ length: count }, (_, index) => ({
     id: `notification-${index + 1}`,
     season_id: "season-1",
@@ -116,7 +116,7 @@ function notificationsResponse(count = 0): Response {
 
   return jsonResponse({
     items,
-    pagination: { limit: 25, offset: 0, has_more: false }
+    pagination: { limit: 25, offset: 0, has_more: hasMore }
   });
 }
 
@@ -521,7 +521,11 @@ describe("auth route behavior", () => {
     expect(screen.queryByText(/graveyard is still face down/i)).toBeNull();
   });
 
-  it("shows the unread notification count on the home Profile card", async () => {
+  // Home loads one page of 25, so more unread than that shows as "25+" (#641).
+  it.each([
+    [2, false, "2"],
+    [25, true, "25+"]
+  ])("shows the unread notification count on the home Profile card: %i unread, more: %s", async (count, hasMore, badge) => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
@@ -538,7 +542,7 @@ describe("auth route behavior", () => {
         url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" &&
         method === "GET"
       ) {
-        return notificationsResponse(2);
+        return notificationsResponse(count, hasMore);
       }
 
       throw new Error(`Unexpected request: ${method} ${url}`);
@@ -549,7 +553,7 @@ describe("auth route behavior", () => {
 
     const profileCard = await screen.findByRole("link", { name: /^Profile\b/i });
     await waitFor(() => {
-      expect(within(profileCard).getByLabelText("2 unread notifications")).toBeTruthy();
+      expect(within(profileCard).getByLabelText(`${badge} unread notifications`).textContent).toBe(badge);
     });
   });
 

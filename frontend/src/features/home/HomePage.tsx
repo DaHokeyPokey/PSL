@@ -21,7 +21,7 @@ interface HomeCard {
   state?: { seasonName: string | null };
   status?: "error" | "loading" | "unavailable";
   title: string;
-  unreadCount?: number;
+  unreadBadge?: string;
 }
 
 export function HomePage() {
@@ -36,7 +36,7 @@ export function HomePage() {
     status: "loading",
     title: "Current season"
   });
-  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
+  const [unreadNotificationBadge, setUnreadNotificationBadge] = useState("");
 
   useEffect(() => {
     if (session.status !== "authenticated") {
@@ -78,14 +78,15 @@ export function HomePage() {
       });
 
     void listNotifications({ status: "unread" })
-      .then((response) => {
+      .then(({ items, pagination }) => {
         if (isMounted) {
-          setUnreadNotificationCount(response.items.length);
+          // Only the first page is loaded, so more than that shows as "25+" (#641).
+          setUnreadNotificationBadge(items.length === 0 ? "" : `${items.length}${pagination.hasMore ? "+" : ""}`);
         }
       })
       .catch(() => {
         if (isMounted) {
-          setUnreadNotificationCount(0);
+          setUnreadNotificationBadge("");
         }
       });
 
@@ -116,7 +117,7 @@ export function HomePage() {
       manaClass: "mana-white",
       path: "/profile",
       title: "Profile",
-      unreadCount: unreadNotificationCount
+      unreadBadge: unreadNotificationBadge
     },
     {
       description: "Manage your card pool, build decks, and tune your league list.",
@@ -195,12 +196,12 @@ function HomeFeatureCard({ card }: { card: HomeCard }) {
       <span className="psl-home-card-heading">
         <MagicSymbol className={`psl-home-card-symbol ${card.manaClass}`} symbolClass={card.manaIcon} />
         <span className="psl-home-card-title">{card.title}</span>
-        {card.unreadCount && card.unreadCount > 0 ? (
+        {card.unreadBadge ? (
           <span
-            aria-label={`${card.unreadCount} unread notifications`}
+            aria-label={`${card.unreadBadge} unread notifications`}
             className="psl-home-card-notification-badge"
           >
-            {card.unreadCount}
+            {card.unreadBadge}
           </span>
         ) : null}
       </span>

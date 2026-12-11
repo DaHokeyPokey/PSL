@@ -155,6 +155,85 @@ function seasonInviteNotificationResponse(
   };
 }
 
+// A notifications server for paging (#641): unread newest first, pageSize to a page (the real one: 25), and a
+// read leaves the unread list as soon as it arrives. The test sets the order things land in: with holdPages or
+// holdReads set, a request does its work at once but replies only on release(); with delayReads set, a read
+// reaches the server (and replies) only on release(). Releases go in the order the requests were sent.
+function unreadNotificationServer(count: number, pageSize = 25) {
+  const notice = (n: number) => ({
+    id: `notification-${n}`,
+    season_id: "season-1",
+    actor_user_id: "user-2",
+    type: "season_finalized",
+    status: "unread",
+    title: "Season finalized",
+    body: null,
+    resource_type: "season",
+    resource_id: "season-1",
+    invite_actionable: null as boolean | null,
+    season_name: `Season ${n}`,
+    actor_name: "Commander",
+    metadata: {},
+    read_at: null,
+    archived_at: null,
+    created_at: "2026-06-25T12:00:00Z"
+  });
+  const heldReplies: Array<() => void> = [];
+  const held = (respond: () => Response) =>
+    new Promise<Response>((resolve) => heldReplies.push(() => resolve(respond())));
+  const server = {
+    unread: Array.from({ length: count }, (_, index) => notice(index + 1)),
+    pageOffsets: [] as number[],
+    holdPages: false,
+    holdReads: false,
+    delayReads: false,
+    release: () => heldReplies.shift()?.(),
+    fetch: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse();
+      }
+      const answer = /^\/api\/v1\/seasons\/invites\/invite-1\/(accept|decline)$/.exec(url);
+      if (answer && method === "POST") {
+        return jsonResponse(inviteEnvelope(answer[1] === "accept" ? "accepted" : "declined"));
+      }
+      const page = /^\/api\/v1\/seasons\/notifications\?status=unread&limit=25&offset=(\d+)$/.exec(url);
+      if (page && method === "GET") {
+        const offset = Number(page[1]);
+        server.pageOffsets.push(offset);
+        const reply = jsonResponse({
+          items: server.unread.slice(offset, offset + pageSize),
+          pagination: { limit: 25, offset, has_more: server.unread.length > offset + pageSize }
+        });
+        return server.holdPages ? held(() => reply) : reply;
+      }
+      const readId = /^\/api\/v1\/seasons\/notifications\/(notification-\d+)\/read$/.exec(url)?.[1];
+      if (readId && method === "POST") {
+        const read = () => {
+          const readItem = server.unread.find((item) => item.id === readId);
+          if (!readItem) {
+            throw new Error(`Read of a notification that is not unread: ${readId}`);
+          }
+          server.unread = server.unread.filter((item) => item !== readItem);
+          return jsonResponse({ notification: { ...readItem, status: "read", read_at: "2026-06-25T13:00:00Z" } });
+        };
+        if (server.delayReads) {
+          return held(read);
+        }
+        const reply = read();
+        return server.holdReads ? held(() => reply) : reply;
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    })
+  };
+  return server;
+}
+
 function inviteEnvelope(status = "accepted"): Record<string, unknown> {
   return {
     invite: {
@@ -1368,6 +1447,8 @@ describe("AppShell", () => {
     await user.click(screen.getByRole("button", { name: "Notifications" }));
     const message = await screen.findByRole("button", { name: /Friday Sealed – Invite/ });
     expect(within(message).getByText("From Commander")).toBeTruthy();
+    // One page with no more: no Load more (#641).
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
 
     await user.click(message);
 
@@ -1399,6 +1480,250 @@ describe("AppShell", () => {
     expect(readCalls()).toBe(1);
     expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
+  });
+
+  it("pages through every unread notification with Load more, and reads ones from a later page (#641)", async () => {
+    const server = unreadNotificationServer(26);
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await screen.findByRole("button", { name: /^Season 25 – / });
+    expect(screen.queryByRole("button", { name: /^Season 26 – / })).toBeNull();
+
+    // Reading one first shifts the server's unread list; the next page must still bring in the 26th.
+    await user.click(screen.getByRole("button", { name: /^Season 1 – / }));
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /^Season 1 – / })).toBeNull();
+    });
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+
+    const later = await screen.findByRole("button", { name: /^Season 26 – / });
+    expect(screen.getAllByRole("button", { name: /^Season \d+ – / })).toHaveLength(25);
+    // The last page has no more, so no Load more.
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+
+    // One from the later page reads like any other.
+    await user.click(later);
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /^Season 26 – / })).toBeNull();
+    });
+    expect(
+      within(screen.getByRole("article")).getByRole("heading", { name: "Season 26 – Season complete" })
+    ).toBeTruthy();
+    expect(server.unread).toHaveLength(24);
+  });
+
+  it("keeps Load more off while a read is in flight, so the next page starts in the right place (#641)", async () => {
+    const server = unreadNotificationServer(26);
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await screen.findByRole("button", { name: /^Season 25 – / });
+
+    // The server takes the read at once, but its reply is held: the list still shows the row.
+    server.holdReads = true;
+    await user.click(screen.getByRole("button", { name: /^Season 1 – / }));
+    await waitFor(() => {
+      expect(server.unread).toHaveLength(25);
+    });
+    const loadMore = screen.getByRole("button", { name: "Load more" }) as HTMLButtonElement;
+    expect(loadMore.disabled).toBe(true);
+    await user.click(loadMore);
+    expect(server.pageOffsets).toEqual([0]);
+
+    server.release();
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /^Season 1 – / })).toBeNull();
+    });
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+
+    expect(await screen.findAllByRole("button", { name: /^Season 26 – / })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^Season \d+ – / })).toHaveLength(25);
+    expect(server.pageOffsets).toEqual([0, 24]);
+  });
+
+  it("keeps rows from starting a read while Load more is in flight (#641)", async () => {
+    const server = unreadNotificationServer(26);
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await screen.findByRole("button", { name: /^Season 25 – / });
+
+    server.holdPages = true;
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    await waitFor(() => {
+      expect(server.pageOffsets).toEqual([0, 25]);
+    });
+    const first = screen.getByRole("button", { name: /^Season 1 – / }) as HTMLButtonElement;
+    expect(first.disabled).toBe(true);
+    await user.click(first);
+    expect(server.unread).toHaveLength(26);
+
+    server.release();
+    await screen.findByRole("button", { name: /^Season 26 – / });
+    await user.click(screen.getByRole("button", { name: /^Season 1 – / }));
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /^Season 1 – / })).toBeNull();
+    });
+    // Every unread notification is listed once; none is left behind.
+    expect(server.unread).toHaveLength(25);
+    expect(screen.getAllByRole("button", { name: /^Season \d+ – / })).toHaveLength(25);
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  });
+
+  it("drops a Load more page from before Notifications was reopened (#641)", async () => {
+    const server = unreadNotificationServer(51);
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await screen.findByRole("button", { name: /^Season 25 – / });
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    await screen.findByRole("button", { name: /^Season 50 – / });
+
+    // The page after 50 is held while Notifications is reopened.
+    server.holdPages = true;
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    await waitFor(() => {
+      expect(server.pageOffsets).toEqual([0, 25, 50]);
+    });
+    server.holdPages = false;
+    await user.click(screen.getByRole("button", { name: "Dashboard" }));
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /^Season 26 – / })).toBeNull();
+    });
+    await screen.findByRole("button", { name: /^Season 25 – / });
+
+    // The old page lands first; the fresh list keeps Load more and pages on through 26-51, each once.
+    server.release();
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    await screen.findByRole("button", { name: /^Season 50 – / });
+    expect(screen.queryByRole("button", { name: /^Season 51 – / })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findAllByRole("button", { name: /^Season 51 – / })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^Season \d+ – / })).toHaveLength(51);
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    expect(server.pageOffsets).toEqual([0, 25, 50, 0, 25, 50]);
+  });
+
+  it("says older notifications are left to load once every listed one is read (#641)", async () => {
+    // One to a page keeps this short; the panel goes only by has_more.
+    const server = unreadNotificationServer(2, 1);
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await user.click(await screen.findByRole("button", { name: /^Season 1 – / }));
+
+    expect(await screen.findByText("No unread messages here. Load more to see older ones.")).toBeTruthy();
+    expect(screen.queryByText("No unread messages.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    await user.click(await screen.findByRole("button", { name: /^Season 2 – / }));
+
+    expect(await screen.findByText("No unread messages.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  });
+
+  it("reads an invite answered while a page loads once that page lands (#641)", async () => {
+    const server = unreadNotificationServer(26);
+    server.unread[0] = {
+      ...server.unread[0],
+      type: "season_invite",
+      resource_type: "season_invite",
+      resource_id: "invite-1",
+      invite_actionable: true
+    };
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await user.click(await screen.findByRole("button", { name: /^Season 1 – Invite/ }));
+    const detail = screen.getByRole("article");
+    await within(detail).findByRole("button", { name: "Accept invite" });
+
+    // The invite is answered while the next page is held: its read waits for that page, then goes.
+    server.holdPages = true;
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    await waitFor(() => {
+      expect(server.pageOffsets).toEqual([0, 25]);
+    });
+    await user.click(within(detail).getByRole("button", { name: "Accept invite" }));
+    await confirmStep(user, "Accept invite");
+    await waitFor(() => {
+      expect(server.fetch).toHaveBeenCalledWith(
+        "/api/v1/seasons/invites/invite-1/accept",
+        expect.objectContaining({ method: "POST" })
+      );
+    });
+    expect(server.unread).toHaveLength(26);
+
+    server.release();
+    expect(await screen.findByText("Invite accepted.")).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /^Season 1 – Invite/ })).toBeNull();
+    });
+    expect(server.unread.map((item) => item.id)).not.toContain("notification-1");
+    expect(screen.getAllByRole("button", { name: /^Season \d+ – / })).toHaveLength(25);
+  });
+
+  it("keeps a notification read across a reopen out of the new list (#641)", async () => {
+    const server = unreadNotificationServer(26);
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await screen.findByRole("button", { name: /^Season 25 – / });
+
+    // The read reaches the server only after the reopen's first page was worked out, so that page still lists
+    // it; the read's reply lands first and the page last.
+    server.delayReads = true;
+    await user.click(screen.getByRole("button", { name: /^Season 1 – / }));
+    await user.click(screen.getByRole("button", { name: "Dashboard" }));
+    server.holdPages = true;
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await waitFor(() => {
+      expect(server.pageOffsets).toEqual([0, 0]);
+    });
+    server.delayReads = false;
+    server.holdPages = false;
+    server.release();
+    expect(await screen.findByText("Notification marked as read.")).toBeTruthy();
+    expect(server.unread).toHaveLength(25);
+    server.release();
+
+    await screen.findByRole("button", { name: /^Season 25 – / });
+    expect(screen.queryByRole("button", { name: /^Season 1 – / })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /^Season \d+ – / })).toHaveLength(24);
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findAllByRole("button", { name: /^Season 26 – / })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^Season \d+ – / })).toHaveLength(25);
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    expect(server.pageOffsets).toEqual([0, 0, 24]);
   });
 
   it("keeps an unanswered invite listed after Dashboard and back, and a failed answer keeps it unread (#630)", async () => {
