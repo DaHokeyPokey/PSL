@@ -591,6 +591,33 @@ def test_rename_profile_deck_route_refuses_readers_bad_names_and_a_taken_name(
     )
 
 
+def test_rename_profile_deck_route_refuses_a_nul_before_the_rename_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # PostgreSQL refuses NUL in text, so the rename answered 500 (#635).
+    user = make_user()
+    deck = make_deck(user_id=user.id, name="Big Burn")
+    calls: list[dict[str, object]] = []
+
+    async def fake_rename_profile_deck(*args: object, **kwargs: object) -> ProfileDeckResult:
+        calls.append(kwargs)
+        return ProfileDeckResult(deck=deck, card_count=12)
+
+    monkeypatch.setattr(
+        deck_services, "rename_profile_deck", fake_rename_profile_deck, raising=False
+    )
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+
+    response = TestClient(app).patch(
+        f"/api/v1/profile/me/decks/{deck.id}", json={"name": "Big\x00Burn"}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_text_nul"
+    assert calls == []
+
+
 def test_profile_deck_patch_chooses_or_clears_the_cover_one_change_at_a_time(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -1394,3 +1394,60 @@ def test_admin_list_routes_cap_the_offset(
     assert over.json()["error"]["details"][0]["loc"] == ["query", "offset"]
     assert at_limit.status_code == 200
     assert at_limit.json()["pagination"]["offset"] == 10_000
+
+
+@pytest.mark.parametrize(
+    ("path", "service"),
+    [("members", "list_admin_members"), ("audit-logs", "list_admin_audit_logs")],
+)
+def test_admin_list_routes_refuse_a_nul_in_the_search(
+    monkeypatch: pytest.MonkeyPatch, path: str, service: str
+) -> None:
+    # PostgreSQL refuses NUL in text, so the search answered 500 (#635).
+    calls: list[dict[str, Any]] = []
+
+    async def fake_list(*args: object, **kwargs: Any) -> object:
+        calls.append(kwargs)
+        return SimpleNamespace(
+            results=(), limit=kwargs["limit"], offset=kwargs["offset"], has_more=False
+        )
+
+    monkeypatch.setattr(admin_services, service, fake_list)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(
+        roles=(GlobalRole.ADMIN,)
+    )
+
+    response = TestClient(app).get(f"/api/v1/admin/{path}", params={"query": "pla\x00yer"})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_text_nul"
+    assert calls == []
+
+
+def test_a_nul_in_a_role_slug_path_is_refused_but_an_encoded_percent_is_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # PostgreSQL refuses NUL in text, so a NUL in a text path parameter answered 500 (#635).
+    deleted: list[object] = []
+
+    async def fake_delete_role(*args: object, **kwargs: Any) -> None:
+        deleted.append(kwargs["role_slug"])
+
+    monkeypatch.setattr(admin_services, "delete_role", fake_delete_role)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(
+        roles=(GlobalRole.ADMIN,)
+    )
+    client = TestClient(app)
+
+    refused = client.delete("/api/v1/admin/rbac/roles/judge%00")
+    # "%2500" is the text "%00", not a NUL.
+    kept = client.delete("/api/v1/admin/rbac/roles/judge%2500")
+
+    assert refused.status_code == 422
+    assert refused.json()["error"]["code"] == "invalid_text_nul"
+    assert kept.status_code == 204
+    # Only the kept request reached the service; TestClient decodes the path twice, so its
+    # slug arrives as "judge\x00" here and "judge%00" under a real server.
+    assert len(deleted) == 1

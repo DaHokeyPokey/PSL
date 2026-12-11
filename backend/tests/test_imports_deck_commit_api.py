@@ -506,6 +506,24 @@ def test_the_deck_name_rules_reject_the_whole_import(decks: Decks, name: str, co
     ]
 
 
+def test_a_nul_in_the_deck_name_is_refused_before_the_import_runs(decks: Decks) -> None:
+    # PostgreSQL refuses NUL in text, so this commit answered 500 (#635).
+    before = _state(decks.session)
+
+    response = _commit(_row(decks.printings["opt"], 1), name="Mono\x00Blue")
+
+    assert response.status_code == 422, response.text
+    assert response.json() == {
+        "error": {
+            "code": "invalid_text_nul",
+            "message": "Text can't contain a NUL character.",
+            "request_id": "req-113",
+        }
+    }
+    assert _state(decks.session) == before
+    assert _audits(decks.session) == []
+
+
 @pytest.mark.parametrize(
     ("name", "minimum_legal_card_count"),
     [("", 60), ("x" * 121, 60), ("Imported", 0)],

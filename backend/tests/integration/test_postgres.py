@@ -3650,6 +3650,69 @@ def test_exact_import_resolution_keeps_unusable_set_numbers_row_local_in_postgre
 
 
 @pytest.mark.usefixtures("postgres_engine")
+def test_a_nul_in_a_search_or_a_json_text_field_is_a_422_not_a_500_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # #635: PostgreSQL text cannot hold NUL, so a NUL that reached a query answered 500.
+    settings = get_settings()
+    user_id = uuid4()
+
+    async def scenario() -> None:
+        async with db_session.get_sessionmaker().begin() as session:
+            user = User(
+                id=user_id,
+                email=f"nul-{user_id}@example.test",
+                username=f"nul_{user_id.hex[:16]}",
+                password_hash="integration-only",
+                status=UserStatus.ACTIVE,
+                email_verified_at=utc_now(),
+            )
+            session.add(user)
+            await session.flush()
+            await rbac.ensure_member_role_for_verified_user(
+                session, user=user, reason="integration", audit=False
+            )
+            created = await create_user_session(session, user_id=user_id)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+            cookies={settings.session_cookie_name: created.raw_session_token},
+            headers={"origin": "http://testserver"},
+        ) as client:
+            plain = await client.get("/api/v1/cards/search", params={"q": "Bolt"})
+            refused = [
+                await client.get("/api/v1/cards/search", params={"q": "Bo\x00lt"}),
+                await client.get("/api/v1/cards/sets/search", params={"q": "Fo\x00und"}),
+                await client.post(
+                    "/api/v1/imports/commit/profile-deck",
+                    json={
+                        "name": "Mono\x00Blue",
+                        "minimum_legal_card_count": 60,
+                        "rows": [
+                            {
+                                "card_printing_id": str(uuid4()),
+                                "quantity": 1,
+                                "section": "mainboard",
+                            }
+                        ],
+                    },
+                ),
+            ]
+
+        assert plain.status_code == 200, plain.json()
+        assert [
+            (response.status_code, response.json()["error"]["code"]) for response in refused
+        ] == [(422, "invalid_text_nul")] * 3
+        async with db_session.get_sessionmaker()() as session:
+            decks = await session.scalar(
+                select(func.count()).select_from(ProfileDeck).where(ProfileDeck.user_id == user_id)
+            )
+        assert decks == 0
+
+    integration_loop.run_until_complete(scenario())
+
+
+@pytest.mark.usefixtures("postgres_engine")
 def test_profile_vault_import_is_atomic_and_concurrent_commits_both_land_in_postgres(
     integration_loop: asyncio.AbstractEventLoop,
     monkeypatch: pytest.MonkeyPatch,

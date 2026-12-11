@@ -43,14 +43,28 @@ _LARGE_BODY_PATH_PREFIXES = ("/imports/",)
 _LARGE_BODY_ROUTES = frozenset({("PUT", "/profile/me/avatar"), ("PUT", "/profile/me/vault")})
 _MAX_AUTH_REQUEST_BODY_BYTES = 16 * 1024  # Sign-in and the other auth forms (D-092).
 _AUTH_BODY_PATH_PREFIX = "/auth/"
+# What a JSON body chunk can end with while a "\u0000" escape is still unfinished, longest first.
+_NUL_ESCAPE_STARTS = (b"\\u000", b"\\u00", b"\\u0", b"\\u", b"\\")
 
 
-class _RequestBodyTooLarge(Exception):
+class _RequestBodyRefused(Exception):
     pass
 
 
+def _read_as_json(content_type: str | None) -> bool:
+    """FastAPI's rule: a body is JSON with no Content-Type, application/json or a +json type."""
+    if not content_type:
+        return True
+    media_type = content_type.split(";", 1)[0].strip().casefold()
+    maintype, _, subtype = media_type.partition("/")
+    return maintype == "application" and (subtype == "json" or subtype.endswith("+json"))
+
+
 class _RequestBodyCapMiddleware:
-    """413 for a declared length over the cap, or once reads pass it before the response starts."""
+    """413 for a declared length over the cap, or once reads pass it before the response starts.
+
+    422 the same way once a body read as JSON carries a NUL.
+    """
 
     def __init__(self, app: ASGIApp, *, api_prefix: str) -> None:
         self.app = app
@@ -86,36 +100,54 @@ class _RequestBodyCapMiddleware:
             return
 
         received = 0
-        too_large = False
+        refusal: Callable[[Request], Response] | None = None  # Replaces the app's answer.
         response_started = False
+        # PostgreSQL refuses NUL in text (#635); file uploads are not JSON and keep theirs.
+        check_nul = _read_as_json(request.headers.get("content-type"))
+        unfinished_escape = b""  # The start of a NUL escape cut off at the end of the last chunk.
+
+        def has_nul(chunk: bytes) -> bool:
+            nonlocal unfinished_escape
+            data = unfinished_escape + chunk
+            # With escaped backslashes dropped, each "\" left starts an escape: "\\u0000" is text.
+            escapes = data.replace(b"\\\\", b"")
+            unfinished_escape = next(
+                (start for start in _NUL_ESCAPE_STARTS if escapes.endswith(start)), b""
+            )
+            # A raw NUL byte is a NUL in UTF-16 or UTF-32 JSON, which FastAPI also reads.
+            return b"\x00" in data or b"\\u0000" in escapes
 
         async def capped_receive() -> Message:
-            nonlocal received, too_large
-            if too_large:
-                raise _RequestBodyTooLarge
+            nonlocal received, refusal
+            if refusal is not None:
+                raise _RequestBodyRefused
             message = await receive()
             if message["type"] == "http.request":
-                received += len(message.get("body", b""))
+                body = message.get("body", b"")
+                received += len(body)
                 if received > cap:
-                    too_large = True
-                    raise _RequestBodyTooLarge
+                    refusal = _request_body_too_large
+                elif check_nul and has_nul(body):
+                    refusal = _text_with_nul
+                if refusal is not None:
+                    raise _RequestBodyRefused
             return message
 
         async def capped_send(message: Message) -> None:
             nonlocal response_started
-            if too_large and not response_started:
-                return  # The app's answer to the cut-off body (e.g. FastAPI's 400); the 413 replaces it.
+            if refusal is not None and not response_started:
+                return  # The app's answer to the cut-off body (e.g. FastAPI's 400); ours replaces it.
             if message["type"] == "http.response.start":
                 response_started = True
             await send(message)
 
         try:
             await self.app(scope, capped_receive, capped_send)
-        except _RequestBodyTooLarge:
+        except _RequestBodyRefused:
             if response_started:
-                raise  # Too late for a 413; the server drops the connection.
-        if too_large and not response_started:
-            await _request_body_too_large(request)(scope, receive, send)
+                raise  # Too late for a 413 or 422; the server drops the connection.
+        if refusal is not None and not response_started:
+            await refusal(request)(scope, receive, send)
 
 
 def _request_body_too_large(request: Request) -> Response:
@@ -124,6 +156,15 @@ def _request_body_too_large(request: Request) -> Response:
         status_code=status.HTTP_413_CONTENT_TOO_LARGE,
         code="request_body_too_large",
         message="Request body is too large.",
+    )
+
+
+def _text_with_nul(request: Request) -> Response:
+    return _error_response(
+        request=request,
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        code="invalid_text_nul",
+        message="Text can't contain a NUL character.",
     )
 
 
@@ -209,6 +250,7 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
             )
             if value is not None
         }
+        response: Response | None = None
         if request.method in _UNSAFE_METHODS and request.cookies.get(settings.session_cookie_name):
             if origin is not None:
                 browser_origin = normalized_origin(origin)
@@ -217,7 +259,7 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
             else:
                 browser_origin = None
             if browser_origin not in trusted_origins:
-                response: Response = JSONResponse(
+                response = JSONResponse(
                     status_code=status.HTTP_403_FORBIDDEN,
                     content={
                         "error": {
@@ -227,9 +269,13 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
                         }
                     },
                 )
-            else:
-                response = await call_next(request)
-        else:
+        # PostgreSQL refuses NUL in text (#635); in a URL a NUL can only arrive as "%00".
+        if response is None and (
+            b"%00" in (request.scope.get("raw_path") or b"")
+            or b"%00" in request.scope["query_string"]
+        ):
+            response = _text_with_nul(request)
+        if response is None:
             response = await call_next(request)
 
         response.headers.setdefault("X-Content-Type-Options", "nosniff")

@@ -308,6 +308,49 @@ def test_csrf_rejection_carries_the_request_id() -> None:
     assert kept.json()["error"]["request_id"] == "req-412-csrf"
 
 
+@pytest.mark.parametrize("query", ["probe=a%00b", "a%00=1", "%00"])
+def test_a_nul_anywhere_in_the_query_string_is_refused_on_any_route(query: str) -> None:
+    # PostgreSQL refuses NUL in text, so a NUL that reached a query answered 500 (#635).
+    client = TestClient(app)
+
+    response = client.get(f"/healthz?{query}", headers={"X-Request-ID": "req-635"})
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "error": {
+            "code": "invalid_text_nul",
+            "message": "Text can't contain a NUL character.",
+            "request_id": "req-635",
+        }
+    }
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "DENY"
+
+
+def test_an_encoded_percent_sign_before_zeros_is_not_a_nul() -> None:
+    # "%2500" is the text "%00", not a NUL.
+    client = TestClient(app)
+
+    assert client.get("/healthz?probe=%2500").status_code == 200
+    assert client.get("/api/v1/no-such-page%2500").json()["error"]["code"] == "not_found"
+
+
+@pytest.mark.parametrize("path", ["/healthz%00", "/api/v1/cards/%00/search", "/%00"])
+def test_a_nul_anywhere_in_the_url_path_is_refused_on_any_route(path: str) -> None:
+    # A NUL in a text path parameter reached PostgreSQL and answered 500 (#635).
+    response = TestClient(app).get(path, headers={"X-Request-ID": "req-635"})
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "error": {
+            "code": "invalid_text_nul",
+            "message": "Text can't contain a NUL character.",
+            "request_id": "req-635",
+        }
+    }
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
 @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
 def test_cookie_authenticated_csrf_rejects_missing_browser_source(method: str) -> None:
     client = TestClient(app, raise_server_exceptions=False)
@@ -609,6 +652,7 @@ def _raw_request(
     *,
     content_length: int | None = None,
     method: str = "POST",
+    content_type: bytes | None = b"application/json",
 ) -> tuple[list[int], Any, list[tuple[bytes, bytes]], int]:
     """Drive the app with these body chunks; TestClient would buffer the whole body first.
 
@@ -632,11 +676,9 @@ def _raw_request(
     async def send(message: Message) -> None:
         sent.append(message)
 
-    headers = [
-        (b"host", b"testserver"),
-        (b"content-type", b"application/json"),
-        (b"x-request-id", b"req-310"),
-    ]
+    headers = [(b"host", b"testserver"), (b"x-request-id", b"req-310")]
+    if content_type is not None:
+        headers.append((b"content-type", content_type))
     if content_length is not None:
         headers.append((b"content-length", str(content_length).encode()))
     scope = {
@@ -663,7 +705,7 @@ def _raw_request(
 
 @pytest.fixture
 def probe() -> tuple[FastAPI, list[int]]:
-    """The real app with one JSON-body route that records each call."""
+    """The real app with a JSON-body route and a raw-body route that record each call."""
     probe_app = app_main.create_app()
     calls: list[int] = []
 
@@ -671,6 +713,12 @@ def probe() -> tuple[FastAPI, list[int]]:
     async def probe_route(payload: dict[str, Any] = Body()) -> dict[str, int]:
         calls.append(len(payload["pad"]))
         return {"pad": len(payload["pad"])}
+
+    @probe_app.post("/raw")
+    async def raw_route(request: Request) -> dict[str, int]:
+        size = len(await request.body())
+        calls.append(size)
+        return {"size": size}
 
     return probe_app, calls
 
@@ -711,6 +759,79 @@ def test_a_body_at_the_cap_reaches_the_route(probe: tuple[FastAPI, list[int]]) -
     )
 
     assert (statuses, body, calls) == ([200], {"pad": len(pad)}, [len(pad)])
+
+
+_NUL_REFUSED = {
+    "error": {
+        "code": "invalid_text_nul",
+        "message": "Text can't contain a NUL character.",
+        "request_id": "req-310",
+    }
+}
+
+
+@pytest.mark.parametrize(
+    "chunks",
+    [
+        [b'{"pad": "a\\u0000b"}'],
+        [b'{"pad": "a\\\\\\u0000b"}'],  # an escaped backslash, then the NUL escape
+        [b'{"pad": "a\\u00', b'00b"}'],  # the escape split across two chunks
+        [b'{"pad": "a\\\\\\', b'u0000b"}'],  # split right after the escaping backslash
+        ['{"pad": "a\\u0000b"}'.encode("utf-16")],  # JSON may arrive as UTF-16 or UTF-32
+    ],
+    ids=["escape", "after-escaped-backslash", "split", "split-after-backslash", "utf-16"],
+)
+def test_a_nul_in_a_json_body_is_refused_before_the_route_runs(
+    probe: tuple[FastAPI, list[int]], chunks: list[bytes]
+) -> None:
+    # PostgreSQL refuses NUL in text, so a NUL that reached a write answered 500 (#635).
+    probe_app, calls = probe
+
+    statuses, body, headers, _ = _raw_request(probe_app, "/probe", chunks)
+
+    assert (statuses, body, calls) == ([422], _NUL_REFUSED, [])
+    assert (b"x-content-type-options", b"nosniff") in headers
+
+
+@pytest.mark.parametrize(
+    "pad",
+    [
+        [b"plain text"],
+        [b"a\\\\u0000b"],  # the text backslash-u-0-0-0-0, not a NUL
+        [b"a\\\\", b"u0000b"],  # the same, split after the escaped backslash
+    ],
+    ids=["plain", "escaped-backslash-text", "escaped-backslash-split"],
+)
+def test_a_json_body_without_a_nul_reaches_the_route_intact(
+    probe: tuple[FastAPI, list[int]], pad: list[bytes]
+) -> None:
+    probe_app, calls = probe
+
+    statuses, body, _, _ = _raw_request(probe_app, "/probe", [b'{"pad": "', *pad, b'"}'])
+
+    expected = len(json.loads(b'"' + b"".join(pad) + b'"'))
+    assert (statuses, body, calls) == ([200], {"pad": expected}, [expected])
+
+
+@pytest.mark.parametrize(
+    ("content_type", "status"),
+    [
+        (None, 422),  # FastAPI reads a body without a Content-Type as JSON
+        (b"application/json; charset=utf-8", 422),
+        (b"Application/Merge-Patch+JSON", 422),
+        (b"application/octet-stream", 200),  # file uploads (imports, avatars) are not checked
+        (b"image/png", 200),
+    ],
+)
+def test_only_a_body_read_as_json_is_checked_for_a_nul(
+    probe: tuple[FastAPI, list[int]], content_type: bytes | None, status: int
+) -> None:
+    probe_app, _ = probe
+    raw = b'"a\\u0000b\x00"'
+
+    statuses, body, _, _ = _raw_request(probe_app, "/raw", [raw], content_type=content_type)
+
+    assert (statuses, body) == ([status], _NUL_REFUSED if status == 422 else {"size": len(raw)})
 
 
 def test_the_text_import_preview_refuses_an_oversize_body_without_reading_it_all() -> None:
@@ -870,7 +991,7 @@ def test_a_body_passing_the_cap_after_the_response_started_gets_no_second_respon
         "client": ("testclient", 50000),
     }
     # Raised to the server, which drops the connection.
-    with pytest.raises(app_main._RequestBodyTooLarge):
+    with pytest.raises(app_main._RequestBodyRefused):
         asyncio.run(stream_app(scope, receive, send))
 
     statuses = [message["status"] for message in sent if message["type"] == "http.response.start"]
