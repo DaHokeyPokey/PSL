@@ -432,7 +432,8 @@ def _entering(world: SimpleNamespace, *lookups: Any) -> FakeResultsSession:
 def _answering(
     world: SimpleNamespace, result: SeasonMatchResult, *lookups: Any
 ) -> FakeResultsSession:
-    """The queries Player Two's answer takes, with Player One's entry in, then the lookups."""
+    """The queries Player Two's answer takes, with Player One's entry in and its round's start
+    date for the deadline (#638), then the lookups."""
     return FakeResultsSession(
         execute_results=[
             [world.season],
@@ -442,6 +443,7 @@ def _answering(
             *world.bracket_lookups,
             [result],
             [_entry(world)],
+            [date(2099, 6, 1)],
             *lookups,
         ]
     )
@@ -555,6 +557,191 @@ def test_the_other_player_always_gets_at_least_48_hours_to_answer_an_entry(
         )
         == auto_confirm_at
     )
+
+
+# The job confirms due entries every few minutes; until it runs, the entry still waits (#638).
+LATE_ANSWER_TIMES = [WEEK_ONE_ENDS, WEEK_ONE_ENDS + timedelta(minutes=4)]
+LATE_ANSWER_IDS = ["at_the_deadline", "before_the_job_runs"]
+
+
+@pytest.mark.parametrize("answered_at", LATE_ANSWER_TIMES, ids=LATE_ANSWER_IDS)
+@pytest.mark.parametrize("answer", [confirm_match_result, dispute_match_result])
+def test_an_answer_once_the_deadline_passes_finds_the_entry_confirmed_by_its_deadline(
+    answer: Any, answered_at: datetime
+) -> None:
+    # A late Confirm or Dispute runs the job's own confirmation (#638), so a dispute can no
+    # longer turn an overdue result into a dispute, and the answer itself isn't kept.
+    world = _two_players()
+    result = _pending_result(world)
+    participants = [world.one_participant, world.two_participant, world.commissioner_participant]
+    notify_lookups = [
+        [_round(world.match, SeasonScheduleKind.REGULAR_SEASON)],
+        [world.one, world.two],
+        participants,
+        [],
+    ]
+    db = _answering(world, result, *notify_lookups, [])
+
+    context = asyncio.run(
+        answer(
+            db,
+            season_id=world.season.id,
+            match_id=world.match.id,
+            actor_user_id=world.two.id,
+            actor_global_roles=(),
+            entry_version=ENTERED_AT,
+            request_id="request-late",
+            now=answered_at,
+        )
+    )
+
+    assert context.result is result
+    assert (
+        result.status,
+        result.resolution_source,
+        result.resolved_by_user_id,
+        result.resolved_at,
+    ) == (SeasonMatchResultStatus.CONFIRMED, "deadline_confirm", None, answered_at)
+    assert (result.winner_user_id, result.player_one_game_wins, result.player_two_game_wins) == (
+        world.one.id,
+        2,
+        1,
+    )
+    assert world.match.status is SeasonMatchStatus.COMPLETED
+    assert not any(isinstance(item, SeasonResultSubmission) for item in db.added)
+    assert [submission.kind for submission in context.all_submissions] == [
+        SeasonResultSubmissionKind.ENTRY
+    ]
+    # Everyone hears it confirmed automatically, the late answerer too.
+    notifications = [item for item in db.added if isinstance(item, Notification)]
+    assert {notification.user_id: notification.body for notification in notifications} == {
+        world.one.id: (
+            "The result of your Week 1 match vs Player Two confirmed automatically:"
+            " Player One won 2-1."
+        ),
+        world.two.id: (
+            "The result of your Week 1 match vs Player One confirmed automatically:"
+            " Player One won 2-1."
+        ),
+        world.commissioner.id: (
+            "The result of the Week 1 match Player One vs Player Two confirmed automatically:"
+            " Player One won 2-1."
+        ),
+    }
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert [
+        (audit.action, audit.actor_user_id, audit.request_id, audit.metadata_json["reason"])
+        for audit in audit_logs
+    ] == [("match.result_auto_confirm", None, None, "deadline")]
+    assert db.commit_count == 1
+
+
+@pytest.mark.parametrize("answered_at", LATE_ANSWER_TIMES, ids=LATE_ANSWER_IDS)
+@pytest.mark.parametrize("action", ["edit", "withdraw"])
+def test_an_entry_past_its_deadline_can_no_longer_be_edited_or_withdrawn(
+    action: str, answered_at: datetime
+) -> None:
+    # The entry has confirmed itself (#638): an edit would push the deadline back, and a
+    # withdrawal would undo the result, so both reload the page instead.
+    world = _two_players()
+    write, _actor, fields = _RESULT_WRITES[action]
+    entry = _entry(world)
+    db = FakeResultsSession(
+        execute_results=[
+            [world.season],
+            [world.match],
+            [world.schedule],
+            [world.one_participant],
+            [_pending_result(world)],
+            [entry],
+            [date(2099, 6, 1)],
+        ]
+    )
+
+    with pytest.raises(ResultConflictError) as refused:
+        asyncio.run(
+            write(
+                db,
+                season_id=world.season.id,
+                match_id=world.match.id,
+                actor_user_id=world.one.id,
+                actor_global_roles=(),
+                now=answered_at,
+                **fields(world),
+            )
+        )
+
+    assert (refused.value.status_code, refused.value.code) == (409, "result_entry_changed")
+    assert (entry.updated_at, entry.note) == (ENTERED_AT, None)
+    assert (db.added, db.commit_count, db.rollback_count) == ([], 0, 1)
+
+
+@pytest.mark.parametrize(
+    ("answer", "kind", "status", "audit_action"),
+    [
+        (
+            confirm_match_result,
+            SeasonResultSubmissionKind.CONFIRM,
+            SeasonMatchResultStatus.CONFIRMED,
+            "match.result_confirm",
+        ),
+        (
+            dispute_match_result,
+            SeasonResultSubmissionKind.DISPUTE,
+            SeasonMatchResultStatus.DISPUTED,
+            "dispute.create",
+        ),
+    ],
+    ids=["confirm", "dispute"],
+)
+def test_an_answer_after_the_week_ends_is_kept_while_an_edits_48_hours_run(
+    answer: Any,
+    kind: SeasonResultSubmissionKind,
+    status: SeasonMatchResultStatus,
+    audit_action: str,
+) -> None:
+    # Edited two minutes before the week ended, the entry waits 48 hours from the edit (#582),
+    # so an answer just after the week ends is still an answer, not a deadline confirmation.
+    world = _two_players()
+    result = _pending_result(world)
+    participants = [world.one_participant, world.two_participant, world.commissioner_participant]
+    db = _answering(
+        world,
+        result,
+        [_round(world.match, SeasonScheduleKind.REGULAR_SEASON)],
+        [world.one, world.two],
+        participants,
+        [],
+        [],
+    )
+    edited_at = WEEK_ONE_ENDS - timedelta(minutes=2)
+    entry = db.execute_results[5][0]
+    entry.updated_at = edited_at
+
+    context = asyncio.run(
+        answer(
+            db,
+            season_id=world.season.id,
+            match_id=world.match.id,
+            actor_user_id=world.two.id,
+            actor_global_roles=(),
+            entry_version=edited_at,
+            now=WEEK_ONE_ENDS + timedelta(minutes=4),
+        )
+    )
+
+    assert context.result.status is status
+    assert result.resolution_source == (
+        "player_confirm" if kind is SeasonResultSubmissionKind.CONFIRM else None
+    )
+    stored = [item for item in db.added if isinstance(item, SeasonResultSubmission)]
+    assert [(submission.kind, submission.user_id) for submission in stored] == [
+        (kind, world.two.id)
+    ]
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert [(audit.action, audit.actor_user_id) for audit in audit_logs] == [
+        (audit_action, world.two.id)
+    ]
 
 
 @pytest.mark.parametrize("in_catch_up", [False, True])
@@ -2120,6 +2307,8 @@ def test_once_the_next_playoff_matchs_entry_is_withdrawn_or_reset_the_match_befo
     monkeypatch.setattr(result_services, "_notify_other_player", silent)
     rows = _semifinal_rewind_rows()
     final_rows = _final_rows(rows, SeasonMatchResultStatus.PENDING, entry_attempts=(1,))
+    # Entered just now, so a withdrawal comes before its deadline (#638).
+    cast(SeasonResultSubmission, final_rows[-1]).updated_at = ENTERED_AT
     winner_seat = _participant(season_id=rows["season"].id, user_id=rows["winner"].id)
     db = _routed_session(rows, *final_rows, winner_seat)
     undo_action, actor = (
@@ -2135,6 +2324,7 @@ def test_once_the_next_playoff_matchs_entry_is_withdrawn_or_reset_the_match_befo
             match_id=rows["final_match"].id,
             actor_user_id=actor.id,
             actor_global_roles=(),
+            now=ENTERED_AT,
         )
     )
     asyncio.run(_correct_with_resolve(db, rows))

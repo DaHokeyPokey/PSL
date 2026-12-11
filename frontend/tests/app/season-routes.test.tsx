@@ -4517,6 +4517,26 @@ describe("season routes", () => {
       }
     });
 
+    it("says the result confirmed automatically when a dispute comes after the deadline (#638)", async () => {
+      // Past the deadline the server confirms the entry instead and keeps no dispute.
+      renderEntryAnswer((method, url) =>
+        method === "POST" && url.endsWith("/result/dispute")
+          ? jsonResponse(matchResultEnvelope("confirmed", [memberEntry()]))
+          : undefined
+      );
+      const user = userEvent.setup();
+
+      await user.click(await screen.findByRole("button", { name: "Dispute" }));
+      await user.click(screen.getByRole("button", { name: "Submit dispute" }));
+      await confirmStep(user, "Submit dispute");
+
+      expect(
+        await screen.findByText("The deadline to dispute had passed, so the result was confirmed automatically.")
+      ).toBeTruthy();
+      expect(screen.queryByText("Dispute submitted.")).toBeNull();
+      expect(screen.getByText("Final result")).toBeTruthy();
+    });
+
     it("reloads with a message when the entry changed before the answer", async () => {
       let changed = false;
       renderEntryAnswer((method, url) => {

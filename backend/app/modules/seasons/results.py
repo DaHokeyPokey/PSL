@@ -1220,7 +1220,8 @@ async def edit_match_result(
     request_id: str | None = None,
     now: Any | None = None,
 ) -> MatchResultContext:
-    """The entering player replaces their entry, deck snapshot included, until it's answered."""
+    """The entering player replaces their entry, deck snapshot included, until it's answered or
+    its deadline passes."""
     try:
         timestamp = now or utc_now()
         action = await _load_player_action(
@@ -1235,6 +1236,9 @@ async def edit_match_result(
         result, submissions, entry = await _load_open_entry(db, match=match)
         if entry.user_id != actor_user_id:
             raise ResultForbiddenError()
+        if timestamp >= await _entry_auto_confirm_at(db, match=match, entry=entry):
+            # Past its deadline the entry has confirmed itself, whenever the job runs (#638).
+            raise _entry_changed_error()
         deck, card_rows = await _load_chosen_deck(
             db, season_id=action.season.id, user_id=actor_user_id, season_deck_id=season_deck_id
         )
@@ -1302,9 +1306,12 @@ async def withdraw_match_result(
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...],
     request_id: str | None = None,
+    now: Any | None = None,
 ) -> MatchResultContext:
-    """The entering player removes their entry until it's answered; the match has no result."""
+    """The entering player removes their entry until it's answered or its deadline passes; the
+    match has no result."""
     try:
+        timestamp = now or utc_now()
         action = await _load_player_action(
             db,
             season_id=season_id,
@@ -1316,6 +1323,9 @@ async def withdraw_match_result(
         result, _submissions, entry = await _load_open_entry(db, match=match)
         if entry.user_id != actor_user_id:
             raise ResultForbiddenError()
+        if timestamp >= await _entry_auto_confirm_at(db, match=match, entry=entry):
+            # Past its deadline the entry has confirmed itself, whenever the job runs (#638).
+            raise _entry_changed_error()
         await db.execute(
             delete(SeasonResultSubmissionDeckCard).where(
                 SeasonResultSubmissionDeckCard.submission_id == entry.id
@@ -1408,6 +1418,35 @@ async def _confirm_entry(
     )
 
 
+async def _confirm_by_deadline(
+    db: ResultDbSession,
+    *,
+    season: Season,
+    schedule: SeasonSchedule,
+    match: SeasonMatch,
+    result: SeasonMatchResult,
+    entry: SeasonResultSubmission,
+    timestamp: datetime,
+) -> None:
+    """The unanswered entry confirms itself at its deadline (#498): run by the auto-confirm job,
+    or by a request that finds the deadline passed before the job ran (#638)."""
+    await _confirm_entry(
+        db,
+        season=season,
+        schedule=schedule,
+        match=match,
+        result=result,
+        entry=entry,
+        actor_user_id=None,
+        source="deadline_confirm",
+        body="The result of {match} confirmed automatically: {outcome}.",
+        audit_action="match.result_auto_confirm",
+        audit_metadata={"reason": "deadline"},
+        request_id=None,
+        timestamp=timestamp,
+    )
+
+
 async def _answer_entry(
     db: ResultDbSession,
     *,
@@ -1422,7 +1461,8 @@ async def _answer_entry(
     request_id: str | None,
     now: Any | None,
 ) -> MatchResultContext:
-    """The other player confirms or disputes the entry as they saw it, with their own deck."""
+    """The other player confirms or disputes the entry as they saw it, with their own deck. Once
+    its deadline has passed, the entry confirms by the deadline instead (#638)."""
     try:
         timestamp = now or utc_now()
         action = await _load_player_action(
@@ -1439,6 +1479,27 @@ async def _answer_entry(
         if entry.user_id == actor_user_id:
             # The entering player waits for the other player's answer.
             raise ResultForbiddenError()
+        if timestamp >= await _entry_auto_confirm_at(db, match=match, entry=entry):
+            # The job hasn't run yet: confirm as it would, whatever the answer, and keep none.
+            await _confirm_by_deadline(
+                db,
+                season=action.season,
+                schedule=action.schedule,
+                match=match,
+                result=result,
+                entry=entry,
+                timestamp=timestamp,
+            )
+            context = await _result_context(
+                db,
+                result=result,
+                match=match,
+                submissions=submissions,
+                actor_user_id=actor_user_id,
+                actor_is_manager=action.actor_is_manager,
+            )
+            await db.commit()
+            return context
         deck, card_rows = await _load_chosen_deck(
             db, season_id=action.season.id, user_id=actor_user_id, season_deck_id=season_deck_id
         )
@@ -1622,19 +1683,13 @@ async def _confirm_if_still_due(
     ):
         return False
     await _refuse_locked_result(db, season=season, schedule=schedule, match=match)
-    await _confirm_entry(
+    await _confirm_by_deadline(
         db,
         season=season,
         schedule=schedule,
         match=match,
         result=result,
         entry=entry,
-        actor_user_id=None,
-        source="deadline_confirm",
-        body="The result of {match} confirmed automatically: {outcome}.",
-        audit_action="match.result_auto_confirm",
-        audit_metadata={"reason": "deadline"},
-        request_id=None,
         timestamp=timestamp,
     )
     return True
