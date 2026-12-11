@@ -27,7 +27,9 @@ describe("season settings defaults", () => {
   it("reads a number field, falling back on a blank, non-number or too-small value", () => {
     expect(numberField("12", SEASON_SETTING_DEFAULTS.seasonPackCount, 0)).toBe(12);
     expect(numberField("0", SEASON_SETTING_DEFAULTS.seasonPackCount, 0)).toBe(0);
-    expect(numberField("", SEASON_SETTING_DEFAULTS.seasonPackCount, 0)).toBe(0);
+    // A cleared pack box saves the default, not 0; a typed 0 still saves 0 (#642).
+    expect(numberField("", SEASON_SETTING_DEFAULTS.seasonPackCount, 0)).toBe(15);
+    expect(numberField("  ", SEASON_SETTING_DEFAULTS.seasonPackCount, 0)).toBe(15);
     expect(numberField("abc", SEASON_SETTING_DEFAULTS.seasonPackCount, 0)).toBe(15);
     expect(numberField("0", SEASON_SETTING_DEFAULTS.deckMinimumSize)).toBe(40);
   });

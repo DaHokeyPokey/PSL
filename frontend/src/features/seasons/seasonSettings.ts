@@ -18,8 +18,12 @@ export function formatLifecyclePhase(value: string): string {
     .join(" ");
 }
 
-// A number field's value, or the fallback when it is not a number or is below min.
+// A number field's value, or the fallback when it is blank, not a number or below min.
 export function numberField(value: string, fallback: number, min = 1): number {
+  // Number("") is 0, which a pack box's min of 0 would keep (#642).
+  if (!value.trim()) {
+    return fallback;
+  }
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed >= min ? parsed : fallback;
 }
