@@ -1687,6 +1687,54 @@ def test_a_vault_write_locks_its_owner_for_no_key_update(write: str) -> None:
     assert owner_lock.rstrip().endswith("FOR NO KEY UPDATE")
 
 
+class _VaultRowClashSession(FakeSession):
+    """Its first flush meets a Vault row another writer added for the same card and finish."""
+
+    async def flush(self) -> None:
+        await super().flush()
+        if self.flush_count == 1:
+            raise IntegrityError(
+                "INSERT INTO profile_vault_entries",
+                {},
+                Exception(
+                    "duplicate key value violates unique constraint "
+                    '"profile_vault_entries_user_card_finish_uq"'
+                ),
+            )
+
+
+@pytest.mark.parametrize("write", ["save", "import"])
+def test_a_vault_write_whose_new_row_another_writer_added_gets_the_stale_refusal(
+    write: str,
+) -> None:
+    # A pool write added the card's Vault row after this write read the Vault (#639).
+    user = make_user()
+    set_record = make_set_record()
+    card = make_card_printing(set_record.id, name="Llanowar Stalker", collector_number="168")
+    if write == "save":
+        db = _VaultRowClashSession(execute_results=[[user], [], [], [(card, set_record)]])
+        write_call = vault_profile_vault.save_profile_vault(
+            cast(vault_profile_vault.ProfileVaultDbSession, db),
+            user_id=user.id,
+            items=[vault_profile_vault.ProfileVaultSaveItem(card.id, personal_quantity=2)],
+            vault_version=vault_profile_vault.profile_vault_version([]),
+        )
+    else:
+        db = _VaultRowClashSession(execute_results=[[user], [(card.id, ["nonfoil"])], []])
+        write_call = vault_profile_vault.import_profile_vault(
+            cast(vault_profile_vault.ProfileVaultDbSession, db),
+            user_id=user.id,
+            items=[vault_profile_vault.ProfileVaultImportItem(card.id, quantity=2)],
+        )
+
+    with pytest.raises(vault_profile_vault.ProfileVaultStaleError):
+        asyncio.run(write_call)
+
+    assert db.rollback_count == 1
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert [log.metadata_json["reason"] for log in audit_logs] == ["profile_vault_stale"]
+
+
 def test_the_vault_version_changes_with_any_entry_and_not_with_row_order() -> None:
     user_id = uuid.uuid4()
     first_card, second_card = uuid.uuid4(), uuid.uuid4()

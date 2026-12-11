@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select, update
+from sqlalchemy import Insert, select, update
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db_session
@@ -112,6 +112,15 @@ class FakeCardPoolSession:
 
     async def rollback(self) -> None:
         self.rollback_count += 1
+
+
+def _inserted_vault_rows(db: FakeCardPoolSession) -> list[dict[str, Any]]:
+    """The values of each Vault row insert the session ran (an ON CONFLICT insert, #639)."""
+    return [
+        statement.compile(dialect=POSTGRESQL_DIALECT).params
+        for statement in db.executed_statements
+        if isinstance(statement, Insert) and statement.table.name == ProfileVaultEntry.__tablename__
+    ]
 
 
 @pytest.fixture(autouse=True)
@@ -1158,6 +1167,8 @@ def test_update_card_pool_entry_creates_entry_for_owner_and_audits() -> None:
             [],
             [],
             [5],
+            # The Vault row insert's RETURNING: the row was inserted.
+            [uuid.uuid4()],
             [],
         ]
     )
@@ -1177,17 +1188,17 @@ def test_update_card_pool_entry_creates_entry_for_owner_and_audits() -> None:
     )
 
     created_entries = [item for item in db.added if isinstance(item, SeasonCardPoolEntry)]
-    profile_entries = [item for item in db.added if isinstance(item, ProfileVaultEntry)]
+    (profile_entry,) = _inserted_vault_rows(db)
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert result.entry is created_entries[0]
     assert created_entries[0].season_id == season.id
     assert created_entries[0].user_id == owner.id
     assert created_entries[0].finish is CardFinish.FOIL
     assert created_entries[0].quantity == 5
-    assert profile_entries[0].user_id == owner.id
-    assert profile_entries[0].card_printing_id == card.id
-    assert profile_entries[0].personal_quantity == 0
-    assert profile_entries[0].season_floor_quantity == 5
+    assert profile_entry["user_id"] == owner.id
+    assert profile_entry["card_printing_id"] == card.id
+    assert profile_entry["personal_quantity"] == 0
+    assert profile_entry["season_floor_quantity"] == 5
     assert audit_logs[0].action == "card_pool.update_quantity"
     assert audit_logs[0].outcome is AuditOutcome.SUCCEEDED
     assert audit_logs[0].season_id == season.id
@@ -1205,6 +1216,64 @@ def test_update_card_pool_entry_creates_entry_for_owner_and_audits() -> None:
     }
     assert db.commit_count == 1
     assert db.rollback_count == 0
+
+
+def test_a_pool_edit_whose_new_vault_row_another_writer_added_sets_the_floor_on_that_row() -> None:
+    # A Vault save or a pool write in another season added the owner's row after the sync's
+    # read found none, so the insert does nothing; the sync locks that row and sums again (#639).
+    actor = _user()
+    owner = _user(username="owner", email="owner@example.com")
+    set_record = _set_record()
+    season = _season(set_record.id, actor.id)
+    actor_participant = _participant(season_id=season.id, user_id=actor.id)
+    owner_participant = _participant(season_id=season.id, user_id=owner.id)
+    card = _card_record(set_record.id)
+    # 2 copies in the other season's pool, 1 of the owner's own.
+    added_meanwhile = ProfileVaultEntry(
+        id=uuid.uuid4(),
+        user_id=owner.id,
+        card_printing_id=card.id,
+        finish=CardFinish.FOIL,
+        personal_quantity=1,
+        season_floor_quantity=2,
+    )
+    db = FakeCardPoolSession(
+        execute_results=[
+            [season],
+            [actor_participant],
+            [owner_participant],
+            [(card, set_record)],
+            [],
+            [],
+            [5],
+            # The insert's RETURNING: nothing inserted.
+            [],
+            [added_meanwhile],
+            # This season's 5 and the other season's 2.
+            [7],
+            [],
+        ]
+    )
+
+    asyncio.run(
+        update_card_pool_entry(
+            db,
+            season_id=season.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(GlobalRole.ADMIN,),
+            owner_user_id=owner.id,
+            card_printing_id=card.id,
+            finish=CardFinish.FOIL,
+            quantity=5,
+        )
+    )
+
+    assert (added_meanwhile.personal_quantity, added_meanwhile.season_floor_quantity) == (1, 7)
+    audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
+    assert audit_logs[0].metadata_json["season_floor_quantity"] == 7
+    assert audit_logs[0].metadata_json["profile_sync_action"] == "updated"
+    assert audit_logs[0].metadata_json["profile_total_quantity"] == 8
+    assert db.commit_count == 1
 
 
 @pytest.mark.parametrize(
@@ -1306,6 +1375,8 @@ def test_record_weekly_intake_adds_history_and_increments_current_totals() -> No
             [],
             [],
             [3],
+            # The Vault row insert's RETURNING: the row was inserted.
+            [uuid.uuid4()],
             [],
         ]
     )
@@ -1329,7 +1400,7 @@ def test_record_weekly_intake_adds_history_and_increments_current_totals() -> No
         item for item in db.added if isinstance(item, SeasonCardPoolWeeklyIntakeEntry)
     ]
     pool_entries = [item for item in db.added if isinstance(item, SeasonCardPoolEntry)]
-    profile_entries = [item for item in db.added if isinstance(item, ProfileVaultEntry)]
+    (profile_entry,) = _inserted_vault_rows(db)
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert result.intake_entry is intake_entries[0]
     assert result.pool_entry is pool_entries[0]
@@ -1342,7 +1413,7 @@ def test_record_weekly_intake_adds_history_and_increments_current_totals() -> No
     assert intake_entries[0].entry_type == "player_add"
     assert intake_entries[0].created_by_user_id == actor.id
     assert pool_entries[0].quantity == 3
-    assert profile_entries[0].season_floor_quantity == 3
+    assert profile_entry["season_floor_quantity"] == 3
     assert audit_logs[0].action == "card_pool.weekly_intake"
     assert audit_logs[0].outcome is AuditOutcome.SUCCEEDED
     assert audit_logs[0].metadata_json == {
@@ -3624,6 +3695,8 @@ def test_update_card_pool_entry_commissioner_edit_syncs_profile_floor(
             [],
             [],
             [4],
+            # The Vault row insert's RETURNING: the row was inserted.
+            [uuid.uuid4()],
             [],
         ]
     )
@@ -3643,14 +3716,14 @@ def test_update_card_pool_entry_commissioner_edit_syncs_profile_floor(
     )
 
     created_entries = [item for item in db.added if isinstance(item, SeasonCardPoolEntry)]
-    profile_entries = [item for item in db.added if isinstance(item, ProfileVaultEntry)]
+    (profile_entry,) = _inserted_vault_rows(db)
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert result.entry is created_entries[0]
     assert created_entries[0].user_id == owner.id
     assert created_entries[0].quantity == 4
-    assert profile_entries[0].user_id == owner.id
-    assert profile_entries[0].card_printing_id == card.id
-    assert profile_entries[0].season_floor_quantity == 4
+    assert profile_entry["user_id"] == owner.id
+    assert profile_entry["card_printing_id"] == card.id
+    assert profile_entry["season_floor_quantity"] == 4
     assert audit_logs[0].metadata_json == {
         "owner_user_id": str(owner.id),
         "card_printing_id": str(card.id),

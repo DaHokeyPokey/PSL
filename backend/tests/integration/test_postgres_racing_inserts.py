@@ -11,6 +11,11 @@ delete's locks, then finds no deck; a result entry naming the deck queues with t
 rename, on the season row, so it either finds no deck or keeps the name once the delete clears
 its link, and a rename and an entry both save.
 
+A Vault write and a pool write (or two pool writes in two seasons, or a season end) that add
+the same new Vault row never fail with a server error (#639): the pool write and the season end
+put their copies on the row that is there, and the Vault save or import that comes second gets
+the stale-Vault refusal.
+
 test_postgres.py drops the schema when its module finishes, so this module migrates it again
 first, then drops it the same way when it finishes.
 """
@@ -19,32 +24,46 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.config import Settings
+from app.core.security import utc_now
 from app.db import session as db_session
 from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import write_audit_event
+from app.modules.cards.enums import CardFinish
+from app.modules.cards.models import CardPrinting
 from app.modules.decks import profile_decks
 from app.modules.decks import services as deck_services
 from app.modules.decks.models import ProfileDeck, SeasonDeck
 from app.modules.imports.domain import SourceSection
 from app.modules.profile import services as profile_services
 from app.modules.seasons import results as result_services
-from app.modules.seasons.models import SeasonResultSubmission
+from app.modules.seasons.models import (
+    Season,
+    SeasonParticipant,
+    SeasonParticipantRole,
+    SeasonParticipantStatus,
+    SeasonResultSubmission,
+    SeasonStatus,
+)
 from app.modules.users.models import User
 from app.modules.vault import profile_vault
-from app.modules.vault.models import ProfileVaultEntry
+from app.modules.vault import services as vault_services
+from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
 from tests.integration.test_postgres import (
     _drop_test_schema,
     _run_alembic,
+    _seed_sandbox_week,
     _seed_vault_floor_printings,
     _test_schema,
+    _vault_quantities,
 )
 from tests.integration.test_postgres_deck_rename import (
     _profile_world,
@@ -111,6 +130,24 @@ def _hold_the_first(
         return await write_audit(*args, **kwargs)
 
     monkeypatch.setattr(module, "write_audit_event", held)
+    return reached, release
+
+
+def _hold_before(
+    monkeypatch: pytest.MonkeyPatch, module: Any, name: str
+) -> tuple[asyncio.Event, asyncio.Event]:
+    """Pauses the first call of `module.<name>`, its transaction open, until the returned release
+    event is set. Returns (reached, release)."""
+    reached, release = asyncio.Event(), asyncio.Event()
+    call = getattr(module, name)
+
+    async def held(*args: Any, **kwargs: Any) -> Any:
+        if not reached.is_set():
+            reached.set()
+            await release.wait()
+        return await call(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, held)
     return reached, release
 
 
@@ -600,5 +637,223 @@ def test_a_vault_write_waiting_on_a_vault_row_does_not_deadlock_with_its_writer(
             (held_card, 2),
             (new_card, 1),
         ]
+
+    integration_loop.run_until_complete(scenario())
+
+
+async def _pool_world() -> SimpleNamespace:
+    """The sandbox week's season, with two cards of its set in nobody's Vault: `card`, which
+    both writers add, and `other`, which only the Vault write adds."""
+    sessionmaker = db_session.get_sessionmaker()
+    world = await _seed_sandbox_week(sessionmaker)
+    world.card, world.other = await _seed_vault_floor_printings(sessionmaker, 2)
+    async with sessionmaker.begin() as session:
+        world.set_id = await session.scalar(
+            select(CardPrinting.set_id).where(CardPrinting.id == world.card)
+        )
+        await session.execute(
+            update(Season).where(Season.id == world.season_id).values(selected_set_id=world.set_id)
+        )
+    return world
+
+
+async def _second_running_season(world: SimpleNamespace) -> UUID:
+    """Another running season, in the same set, for the world's commissioner and first player."""
+    season_id = uuid4()
+    async with db_session.get_sessionmaker().begin() as session:
+        session.add(
+            Season(
+                id=season_id,
+                name=f"Integration Season {season_id.hex[:12]}",
+                status=SeasonStatus.ACTIVE,
+                created_by_user_id=world.commissioner_id,
+                participant_limit=8,
+                selected_set_id=world.set_id,
+            )
+        )
+        await session.flush()
+        for user_id, role in (
+            (world.commissioner_id, SeasonParticipantRole.COMMISSIONER),
+            (world.one_id, SeasonParticipantRole.MEMBER),
+        ):
+            session.add(
+                SeasonParticipant(
+                    season_id=season_id,
+                    user_id=user_id,
+                    role=role,
+                    status=SeasonParticipantStatus.ACTIVE,
+                    joined_at=world.now,
+                )
+            )
+    return season_id
+
+
+def _weekly_add(world: SimpleNamespace) -> Coroutine[Any, Any, Any]:
+    """The first player's Weekly Add of 1 copy of the card."""
+    return _run(
+        vault_services.upsert_weekly_submission,
+        season_id=world.season_id,
+        actor_user_id=world.one_id,
+        week_number=1,
+        items=[{"card_printing_id": world.card, "finish": CardFinish.NONFOIL, "quantity": 1}],
+        now=world.now,
+    )
+
+
+def _pool_edit(world: SimpleNamespace, season_id: UUID) -> Coroutine[Any, Any, Any]:
+    """The commissioner's edit giving the first player 2 copies of the card in the season."""
+    return _run(
+        vault_services.update_card_pool_entry,
+        season_id=season_id,
+        actor_user_id=world.commissioner_id,
+        owner_user_id=world.one_id,
+        card_printing_id=world.card,
+        finish=CardFinish.NONFOIL,
+        quantity=2,
+    )
+
+
+def _vault_write(
+    write: str, world: SimpleNamespace, vault_version: str
+) -> Coroutine[Any, Any, Any]:
+    """The first player's Vault save or import of 3 copies of the card and 1 of the other card,
+    the card first, so the save reads the other card after adding the card's row."""
+    if write == "save":
+        return _run(
+            profile_vault.save_profile_vault,
+            user_id=world.one_id,
+            items=[
+                profile_vault.ProfileVaultSaveItem(
+                    card_printing_id=world.card, personal_quantity=3
+                ),
+                profile_vault.ProfileVaultSaveItem(
+                    card_printing_id=world.other, personal_quantity=1
+                ),
+            ],
+            vault_version=vault_version,
+        )
+    return _run(
+        profile_vault.import_profile_vault,
+        user_id=world.one_id,
+        items=[
+            profile_vault.ProfileVaultImportItem(card_printing_id=world.card, quantity=3),
+            profile_vault.ProfileVaultImportItem(card_printing_id=world.other, quantity=1),
+        ],
+    )
+
+
+@pytest.mark.parametrize("first", ["pool write", "vault write"])
+@pytest.mark.parametrize(
+    ("pool_write", "vault_write", "pool_copies"),
+    [("weekly add", "save", 1), ("pool edit", "import", 2)],
+)
+def test_a_vault_write_and_a_pool_write_adding_one_new_card_never_fail_with_a_server_error(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+    first: str,
+    pool_write: str,
+    vault_write: str,
+    pool_copies: int,
+) -> None:
+    # Neither write sees the other's new Vault row for the card, so both insert one (#639). The
+    # pool write always saves and sets the floor on the row that is there; the Vault write saves,
+    # or gets the stale refusal when the pool write's row came first.
+    async def scenario() -> None:
+        world = await _pool_world()
+        loaded = await _run(profile_vault.get_profile_vault, user_id=world.one_id)
+        pool = (
+            _weekly_add(world) if pool_write == "weekly add" else _pool_edit(world, world.season_id)
+        )
+        vault = _vault_write(vault_write, world, loaded.version)
+
+        if first == "pool write":
+            # Held after its audit event, so its Vault row is flushed.
+            held = _hold_before(monkeypatch, vault_services, "_fit_owner_season_decks_to_pool")
+            pool_outcome, vault_outcome = await _race(pool, vault, held)
+        else:
+            held = _hold_the_first(monkeypatch, profile_vault, f"user.profile_vault_{vault_write}")
+            vault_outcome, pool_outcome = await _race(vault, pool, held)
+
+        assert not isinstance(pool_outcome, BaseException), pool_outcome
+        if first == "pool write":
+            assert isinstance(vault_outcome, profile_vault.ProfileVaultStaleError), vault_outcome
+            expected = {world.card: (0, pool_copies)}
+        else:
+            assert not isinstance(vault_outcome, BaseException), vault_outcome
+            expected = {world.card: (3, pool_copies), world.other: (1, 0)}
+        assert await _vault_quantities(db_session.get_sessionmaker(), world.one_id) == expected
+
+    integration_loop.run_until_complete(scenario())
+
+
+def test_two_pool_writes_adding_one_new_card_in_two_running_seasons_both_save_its_floor(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The intake lock is per season, so neither waits for the other before its Vault row (#639).
+    async def scenario() -> None:
+        world = await _pool_world()
+        second_season_id = await _second_running_season(world)
+        held = _hold_before(monkeypatch, vault_services, "_fit_owner_season_decks_to_pool")
+
+        first, second = await _race(_weekly_add(world), _pool_edit(world, second_season_id), held)
+
+        assert not isinstance(first, BaseException), first
+        assert not isinstance(second, BaseException), second
+        # The later write counts the earlier one's season copy too: 1 + 2.
+        assert await _vault_quantities(db_session.get_sessionmaker(), world.one_id) == {
+            world.card: (0, 3)
+        }
+
+    integration_loop.run_until_complete(scenario())
+
+
+def test_a_season_end_adding_a_card_a_vault_save_just_added_puts_its_copies_on_that_row(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Finalize and archive move an ended season's pool copies into its players' Vaults (#639).
+    async def scenario() -> None:
+        world = await _pool_world()
+        await _seed(
+            SeasonCardPoolEntry(
+                id=uuid4(),
+                season_id=world.season_id,
+                user_id=world.one_id,
+                card_printing_id=world.card,
+                finish=CardFinish.NONFOIL,
+                quantity=2,
+            )
+        )
+        loaded = await _run(profile_vault.get_profile_vault, user_id=world.one_id)
+        held = _hold_the_first(monkeypatch, profile_vault, "user.profile_vault_save")
+
+        async def end_the_season() -> str:
+            async with db_session.get_sessionmaker()() as db:
+                await db.execute(
+                    update(Season)
+                    .where(Season.id == world.season_id)
+                    .values(status=SeasonStatus.COMPLETED)
+                )
+                await vault_services.move_ended_season_cards_to_profile_vaults(
+                    db, season_id=world.season_id, timestamp=utc_now()
+                )
+                await db.commit()
+                return "ended"
+
+        save, season_end = await _race(
+            _vault_write("save", world, loaded.version), end_the_season(), held
+        )
+
+        assert not isinstance(save, BaseException), save
+        assert season_end == "ended"
+        # The save's 3 personal copies and the season's 2, on one row.
+        assert await _vault_quantities(db_session.get_sessionmaker(), world.one_id) == {
+            world.card: (5, 0),
+            world.other: (1, 0),
+        }
 
     integration_loop.run_until_complete(scenario())
