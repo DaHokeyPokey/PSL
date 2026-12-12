@@ -88,6 +88,8 @@ def _normalize_mana_values(value: str | None) -> tuple[tuple[Decimal, ...], Deci
             raise _validation_error() from error
         if not mana_value.is_finite() or mana_value < 0 or mana_value > 30:
             raise _validation_error()
+        # asyncpg cannot encode an exponent like 1e-20000 or 0e300000 (#644).
+        mana_value = mana_value.quantize(Decimal("0.01"))
         if mana_value not in exact_values:
             exact_values.append(mana_value)
     return tuple(exact_values), minimum_value

@@ -530,6 +530,34 @@ def test_card_search_rejects_non_finite_mana_value(
     assert response.json()["error"]["message"] == "Request validation failed."
 
 
+@pytest.mark.parametrize("mana_value", ["1e-20000", "0e300000"])
+def test_card_search_bounds_the_exponent_of_an_in_range_mana_value(
+    monkeypatch: pytest.MonkeyPatch,
+    mana_value: str,
+) -> None:
+    # asyncpg's binary numeric encoder cannot encode these exponents, so they answered 500 (#644).
+    calls: list[dict[str, object]] = []
+
+    async def fake_search_cards(*args: object, **kwargs: object) -> CardSearchPage:
+        calls.append({"args": args, **kwargs})
+        return CardSearchPage(results=[], limit=25, offset=0, has_more=False)
+
+    monkeypatch.setattr(card_services, "search_cards", fake_search_cards)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
+    client = TestClient(app)
+
+    response = client.get("/api/v1/cards/search", params={"mana_value": mana_value})
+
+    assert response.status_code == 200
+    filters = calls[0].get("filters")
+    assert filters is not None
+    mana_values = getattr(filters, "mana_values")
+    assert mana_values == (Decimal("0"),)
+    # Both ends: 0e300000 equals 0 but its exponent is just as unencodable.
+    assert all(-2 <= int(value.as_tuple().exponent) <= 0 for value in mana_values)
+
+
 @pytest.mark.parametrize(
     ("path", "param"),
     [
