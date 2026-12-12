@@ -2077,6 +2077,37 @@ def test_vault_summary_counts_the_players_profile_decks() -> None:
     assert summary.cards_available_display == "12 (5)"
 
 
+def test_vault_summary_counts_decks_and_not_collections() -> None:
+    # A Collection is a ProfileDeck row too; "Decks Created" counts decks only (#645).
+    session = Session(_cancel_cleanup_engine())
+    _create_cancel_cleanup_sqlite_tables(
+        session, models=(vault_models.ProfileVaultEntry, ProfileDeck)
+    )
+    user_id = uuid.uuid4()
+    session.add_all(
+        [
+            *(
+                ProfileDeck(user_id=user_id, name=f"Deck {n}", minimum_legal_card_count=40)
+                for n in range(2)
+            ),
+            *(
+                ProfileDeck(user_id=user_id, name=f"Collection {n}", is_collection=True)
+                for n in range(3)
+            ),
+        ]
+    )
+    session.commit()
+
+    summary = asyncio.run(
+        profile_services._build_vault_summary(
+            cast(profile_services.ProfileDbSession, SQLiteSeasonSession(session)),
+            user_id=user_id,
+        )
+    )
+
+    assert summary.decks_created == 2
+
+
 def make_match_record(
     *,
     won: bool,

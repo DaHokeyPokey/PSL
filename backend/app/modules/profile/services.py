@@ -823,7 +823,10 @@ async def _build_vault_summary(
     total_cards = int(cards_available or 0)
     total_printings = int(unique_printings)
     deck_count = await db.execute(
-        select(func.count(ProfileDeck.id)).where(ProfileDeck.user_id == user_id)
+        # A Collection is a ProfileDeck row too; "Decks Created" counts decks only (#645).
+        select(func.count(ProfileDeck.id)).where(
+            ProfileDeck.user_id == user_id, ProfileDeck.is_collection.is_(False)
+        )
     )
     return VaultSummary(
         cards_available=total_cards,
