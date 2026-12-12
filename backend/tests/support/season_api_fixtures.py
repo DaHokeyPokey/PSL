@@ -6,7 +6,16 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
-from sqlalchemy import Boolean, Date, DateTime, Integer, create_engine, event, text
+from sqlalchemy import (
+    Boolean,
+    Date,
+    DateTime,
+    Integer,
+    UniqueConstraint,
+    create_engine,
+    event,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PostgreSQLUUID
 from sqlalchemy.engine import Engine
@@ -42,6 +51,7 @@ from app.modules.seasons.models import (
 )
 from app.modules.users.models import User, UserStatus
 from app.modules.vault.models import SeasonCardPoolEntry, SeasonCardPoolWeeklyIntakeEntry
+from app.modules.vault.profile_vault import PROFILE_VAULT_KEY_CONSTRAINT
 
 
 @compiles(PostgreSQLUUID, "sqlite")
@@ -218,7 +228,18 @@ def _create_cancel_cleanup_sqlite_tables(
                         f"({_quoted_identifier(remote_column.name)})"
                     )
 
-        definitions = ", ".join([*column_definitions, *foreign_key_definitions])
+        # The Vault's unique key too: its row inserts name it in ON CONFLICT (#639). Not every
+        # unique key: tests here seed rows the others would refuse, such as one email twice.
+        unique_definitions = [
+            f"UNIQUE ({', '.join(_quoted_identifier(column.name) for column in constraint.columns)})"
+            for constraint in table.constraints
+            if isinstance(constraint, UniqueConstraint)
+            and constraint.name == PROFILE_VAULT_KEY_CONSTRAINT
+        ]
+
+        definitions = ", ".join(
+            [*column_definitions, *unique_definitions, *foreign_key_definitions]
+        )
         session.execute(text(f"CREATE TABLE {_quoted_identifier(table.name)} ({definitions})"))
 
 def _cancel_cleanup_engine() -> Engine:

@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any, Protocol, cast
 
 from sqlalchemy import ColumnElement, delete, func, select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.core.security import utc_now
 from app.modules.audit.models import AuditOutcome
@@ -26,6 +26,7 @@ from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
 # columns are PostgreSQL INTEGERs and Vault reads add them in SQL, so it must fit one (#304).
 MAX_PROFILE_VAULT_QUANTITY = 100_000
 _IMPORT_AUDIT_ACTION = "user.profile_vault_import"
+PROFILE_VAULT_KEY_CONSTRAINT = "profile_vault_entries_user_card_finish_uq"
 
 
 class ProfileVaultDbSession(Protocol):
@@ -355,6 +356,20 @@ async def _write_profile_vault_failure_audit(
     )
 
 
+async def _flush_profile_vault_entries(db: ProfileVaultDbSession) -> None:
+    """Flush a Vault save's or import's rows.
+
+    A pool write or a season end that added a row for the same card and finish after this
+    write's read changed the Vault: the stale refusal, not a server error (#639).
+    """
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        if PROFILE_VAULT_KEY_CONSTRAINT not in str(exc.orig):
+            raise
+        raise ProfileVaultStaleError() from exc
+
+
 async def save_profile_vault(
     db: ProfileVaultDbSession,
     *,
@@ -406,6 +421,7 @@ async def save_profile_vault(
             (result.card.id, result.entry.finish): result for result in existing_results
         }
         resolved: list[ProfileVaultEntryResult] = []
+        entries_to_add: list[ProfileVaultEntry] = []
         entries_to_delete: list[ProfileVaultEntry] = []
         change_metadata: list[dict[str, object]] = []
 
@@ -461,7 +477,7 @@ async def save_profile_vault(
                 created_at=timestamp,
                 updated_at=timestamp,
             )
-            db.add(entry)
+            entries_to_add.append(entry)
             added = ProfileVaultEntryResult(entry=entry, card=card, set_record=set_record)
             resolved.append(added)
             change_metadata.append(_change_metadata(added))
@@ -482,7 +498,10 @@ async def save_profile_vault(
         if change_metadata:
             for entry in entries_to_delete:
                 await db.execute(delete(ProfileVaultEntry).where(ProfileVaultEntry.id == entry.id))
-            await db.flush()
+            # Added last, so no read or delete above flushes them before the clash check.
+            for entry in entries_to_add:
+                db.add(entry)
+            await _flush_profile_vault_entries(db)
             await write_audit_event(
                 db,
                 action="user.profile_vault_save",
@@ -662,7 +681,7 @@ async def import_profile_vault(
             else:
                 entry.personal_quantity += added[key]
                 entry.updated_at = timestamp
-        await db.flush()
+        await _flush_profile_vault_entries(db)
         vault_items = await _load_profile_vault_results(db, user_id=user.id)
         await write_audit_event(
             db,

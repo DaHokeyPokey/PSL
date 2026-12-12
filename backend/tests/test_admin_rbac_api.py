@@ -893,6 +893,8 @@ def _admin_health_with_one_failure(action: str, reason: str | None) -> Any:
         ("user.profile_vault_import", "import_invalid_quantity"),
         ("user.profile_vault_import", "import_printing_not_available"),
         ("user.profile_vault_import", "import_vault_quantity_exceeded"),
+        # A pool write added one of its rows after the import read the Vault (#639).
+        ("user.profile_vault_import", "profile_vault_stale"),
         ("deck.save", "profile_deck_not_found"),
         ("deck.save", "collection_cards_from_vault"),
         ("deck.save", "duplicate_profile_deck_selected_card"),

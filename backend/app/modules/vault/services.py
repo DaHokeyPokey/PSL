@@ -9,6 +9,7 @@ from typing import Any, Literal, Protocol, cast
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import ColumnElement, Select, and_, case, delete, exists, func, or_, select, text
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased
 
 from app.core.security import utc_now
@@ -336,6 +337,40 @@ async def _load_profile_vault_entry(
     )
     # One row at most: the unique key is (user, printing, finish).
     return cast(ProfileVaultEntry | None, result.scalars().first())
+
+
+async def _insert_profile_vault_entry(
+    db: CardPoolDbSession,
+    *,
+    owner_user_id: uuid.UUID,
+    card_printing_id: uuid.UUID,
+    finish: CardFinish,
+    personal_quantity: int,
+    season_floor_quantity: int,
+    timestamp: datetime,
+) -> bool:
+    """Insert the owner's Vault row for the card and finish; False if one is already there.
+
+    A Vault save, a pool write in another season or a season end can add the row after the
+    caller's locked read found none. ON CONFLICT DO NOTHING waits for that writer and leaves its
+    row, rather than failing on the unique key (#639); the caller then locks and updates it.
+    """
+    inserted = await db.execute(
+        insert(ProfileVaultEntry)
+        .values(
+            id=uuid.uuid4(),
+            user_id=owner_user_id,
+            card_printing_id=card_printing_id,
+            finish=finish,
+            personal_quantity=personal_quantity,
+            season_floor_quantity=season_floor_quantity,
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        .on_conflict_do_nothing(index_elements=["user_id", "card_printing_id", "finish"])
+        .returning(ProfileVaultEntry.id)
+    )
+    return inserted.scalars().first() is not None
 
 
 async def _load_card_and_set(
@@ -1287,18 +1322,24 @@ async def _sync_profile_vault_floor(
                 )
                 profile_sync_action = "deleted"
     elif profile_entry is None:
-        db.add(
-            ProfileVaultEntry(
-                id=uuid.uuid4(),
-                user_id=owner_user_id,
+        if not await _insert_profile_vault_entry(
+            db,
+            owner_user_id=owner_user_id,
+            card_printing_id=card_printing_id,
+            finish=finish,
+            personal_quantity=0,
+            season_floor_quantity=season_floor_quantity,
+            timestamp=timestamp,
+        ):
+            # Another writer added the row after the read above: lock it and sum again, now
+            # counting that writer's season copies if it was a pool write too (#639).
+            return await _sync_profile_vault_floor(
+                db,
+                owner_user_id=owner_user_id,
                 card_printing_id=card_printing_id,
                 finish=finish,
-                personal_quantity=0,
-                season_floor_quantity=season_floor_quantity,
-                created_at=timestamp,
-                updated_at=timestamp,
+                timestamp=timestamp,
             )
-        )
         profile_sync_action = "created"
         profile_total_quantity = season_floor_quantity
     else:
@@ -1354,27 +1395,27 @@ async def move_ended_season_cards_to_profile_vaults(
     )
     # shortcut: ~3 queries per (player, card, finish); switch to set-based SQL like migration 0032 if finalize/archive gets slow.
     for owner_user_id, card_printing_id, finish, quantity in season_cards:
-        entry = await _load_profile_vault_entry(
+        # A new row with the copies, or the copies added to the row there. The insert goes first:
+        # a Vault save may add the row after the lock above (#639). Tried again if a later save
+        # deletes that row before it is read here.
+        while not await _insert_profile_vault_entry(
             db,
             owner_user_id=owner_user_id,
             card_printing_id=card_printing_id,
             finish=finish,
-        )
-        if entry is None:
-            db.add(
-                ProfileVaultEntry(
-                    id=uuid.uuid4(),
-                    user_id=owner_user_id,
-                    card_printing_id=card_printing_id,
-                    finish=finish,
-                    personal_quantity=int(quantity),
-                    season_floor_quantity=0,
-                    created_at=timestamp,
-                    updated_at=timestamp,
-                )
+            personal_quantity=int(quantity),
+            season_floor_quantity=0,
+            timestamp=timestamp,
+        ):
+            entry = await _load_profile_vault_entry(
+                db,
+                owner_user_id=owner_user_id,
+                card_printing_id=card_printing_id,
+                finish=finish,
             )
-        else:
-            entry.personal_quantity += int(quantity)
+            if entry is not None:
+                entry.personal_quantity += int(quantity)
+                break
         await _sync_profile_vault_floor(
             db,
             owner_user_id=owner_user_id,
