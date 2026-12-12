@@ -803,6 +803,81 @@ describe("auth route behavior", () => {
     });
   });
 
+  it("still sends a signed-in browser from login to home", async () => {
+    const paths: string[] = [];
+    globalThis.fetch = sessionAwareFetch({ loggedIn: true });
+
+    renderAt("/login", (path) => paths.push(path));
+
+    await waitFor(() => {
+      expect(paths.at(-1)).toBe("/home");
+    });
+  });
+
+  // An invite or reset link opened in a signed-in browser keeps its token and opens its form (#643).
+  it("opens an invite signup link in a signed-in browser", async () => {
+    const paths: string[] = [];
+    const sessionFetch = sessionAwareFetch({ loggedIn: true });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === "/api/v1/auth/register"
+        ? verifiedUserResponse("Pending Player")
+        : sessionFetch(input, init)
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/signup#token=signed-in-invite", (path) => paths.push(path));
+
+    await user.type(await screen.findByLabelText("Username"), "Pending1");
+    await user.type(screen.getByLabelText("Password"), "correct horse battery staple");
+    await user.type(screen.getByLabelText("Confirm password"), "correct horse battery staple");
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+    await confirmStep(user, "Create account");
+
+    expect(await screen.findByText("Account created. You can now log in.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/auth/register",
+      expect.objectContaining({
+        body: JSON.stringify({
+          invite_token: "signed-in-invite",
+          password: "correct horse battery staple",
+          username: "Pending1"
+        }),
+        method: "POST"
+      })
+    );
+    expect(paths).not.toContain("/home");
+  });
+
+  it("opens a password reset link in a signed-in browser", async () => {
+    const paths: string[] = [];
+    const sessionFetch = sessionAwareFetch({ loggedIn: true });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === "/api/v1/auth/password-reset/confirm"
+        ? jsonResponse({ message: "Password reset." })
+        : sessionFetch(input, init)
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/reset-password#token=signed-in-reset", (path) => paths.push(path));
+
+    expect(await screen.findByRole("heading", { name: "Set new password" })).toBeTruthy();
+    await user.type(screen.getByLabelText("New password"), "Passw0rd!");
+    await user.click(screen.getByRole("button", { name: "Reset password" }));
+    await confirmStep(user, "Reset password");
+
+    expect(await screen.findByText("Password reset.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/auth/password-reset/confirm",
+      expect.objectContaining({
+        body: JSON.stringify({ password: "Passw0rd!", token: "signed-in-reset" }),
+        method: "POST"
+      })
+    );
+    expect(paths).not.toContain("/home");
+  });
+
   it("signs out when a signed-in page's data load gets a 401, and returns to that page after signing in", async () => {
     const paths: string[] = [];
     // The session was fine at startup and has ended since (expired, or a password changed elsewhere).
