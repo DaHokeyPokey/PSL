@@ -54,6 +54,11 @@ def _set_clock(db: FakeClockDb, **choice: object) -> timedelta:
     )
 
 
+def _offset_seconds_to(sandbox_now: datetime) -> int:
+    """The stored offset that puts the sandbox clock at sandbox_now while real time is fixed."""
+    return int((sandbox_now - FIXED_REAL_NOW).total_seconds())
+
+
 def _session(*, expires_at: datetime) -> UserSession:
     return UserSession(
         id=uuid.uuid4(),
@@ -202,6 +207,7 @@ def test_reading_the_clock_returns_the_stored_offset() -> None:
     assert asyncio.run(sandbox_services.read_clock_offset(db)) == timedelta(seconds=90_000)
 
 
+@pytest.mark.usefixtures("fixed_real_now")
 def test_advance_days_moves_relative_to_the_current_sandbox_time() -> None:
     db = FakeClockDb(offset_seconds=2 * DAY)
 
@@ -209,6 +215,77 @@ def test_advance_days_moves_relative_to_the_current_sandbox_time() -> None:
     assert db.offset_seconds == 9 * DAY
     assert _set_clock(db, advance_days=-10) == timedelta(days=-1)
     assert db.offset_seconds == -DAY
+
+
+@pytest.mark.usefixtures("fixed_real_now")
+@pytest.mark.parametrize(
+    ("start", "advance_days", "expected"),
+    [
+        # 14 Mar 2027 (spring forward) is 23 hours long.
+        (datetime(2027, 3, 13, 23, 30), 1, datetime(2027, 3, 14, 23, 30)),
+        (datetime(2027, 3, 14, 0, 30), 1, datetime(2027, 3, 15, 0, 30)),
+        (datetime(2027, 3, 15, 0, 30), -1, datetime(2027, 3, 14, 0, 30)),
+        # 7 Nov 2027 (fall back) is 25 hours long.
+        (datetime(2027, 11, 7, 0, 30), 1, datetime(2027, 11, 8, 0, 30)),
+        (datetime(2027, 11, 6, 23, 30), 1, datetime(2027, 11, 7, 23, 30)),
+        (datetime(2027, 11, 7, 23, 30), -1, datetime(2027, 11, 6, 23, 30)),
+        # +7 days lands on the same weekday a week later.
+        (datetime(2027, 3, 10, 23, 30), 7, datetime(2027, 3, 17, 23, 30)),
+        (datetime(2027, 11, 3, 0, 30), 7, datetime(2027, 11, 10, 0, 30)),
+    ],
+)
+def test_advance_days_moves_by_new_york_calendar_days_across_clock_changes(
+    start: datetime, advance_days: int, expected: datetime
+) -> None:
+    db = FakeClockDb(offset_seconds=_offset_seconds_to(start.replace(tzinfo=NEW_YORK)))
+
+    sandbox_now = (FIXED_REAL_NOW + _set_clock(db, advance_days=advance_days)).astimezone(NEW_YORK)
+
+    assert sandbox_now.replace(tzinfo=None) == expected
+    assert sandbox_now.weekday() == (start.weekday() + advance_days) % 7
+
+
+@pytest.mark.usefixtures("fixed_real_now")
+@pytest.mark.parametrize(
+    ("start", "advance_days"),
+    [
+        (datetime(2027, 3, 13, 2, 30, tzinfo=NEW_YORK), 1),
+        (datetime(2027, 3, 15, 2, 30, tzinfo=NEW_YORK), -1),
+        (datetime(2027, 3, 7, 2, 30, tzinfo=NEW_YORK), 7),
+    ],
+)
+def test_advance_days_into_the_skipped_hour_lands_where_the_gap_ends(
+    start: datetime, advance_days: int
+) -> None:
+    db = FakeClockDb(offset_seconds=_offset_seconds_to(start))
+
+    offset = _set_clock(db, advance_days=advance_days)
+
+    # 14 Mar 2027 02:30 New York never happens: the clock jumps from 02:00 EST to 03:00 EDT.
+    assert FIXED_REAL_NOW + offset == datetime(2027, 3, 14, 7, 0, tzinfo=UTC)
+    assert (FIXED_REAL_NOW + offset).astimezone(NEW_YORK).replace(tzinfo=None) == datetime(
+        2027, 3, 14, 3, 0
+    )
+
+
+@pytest.mark.usefixtures("fixed_real_now")
+@pytest.mark.parametrize(
+    ("start", "advance_days"),
+    [
+        (datetime(2027, 11, 6, 1, 30, tzinfo=NEW_YORK), 1),
+        (datetime(2027, 11, 8, 1, 30, tzinfo=NEW_YORK), -1),
+        (datetime(2027, 10, 31, 1, 30, tzinfo=NEW_YORK), 7),
+    ],
+)
+def test_advance_days_into_the_repeated_hour_takes_its_first_occurrence(
+    start: datetime, advance_days: int
+) -> None:
+    db = FakeClockDb(offset_seconds=_offset_seconds_to(start))
+
+    offset = _set_clock(db, advance_days=advance_days)
+
+    # 7 Nov 2027 01:30 New York happens twice: first in EDT (05:30 UTC), then in EST.
+    assert FIXED_REAL_NOW + offset == datetime(2027, 11, 7, 5, 30, tzinfo=UTC)
 
 
 @pytest.mark.usefixtures("fixed_real_now")
@@ -260,10 +337,12 @@ def test_offsets_beyond_ten_years_are_rejected_without_writing(choice: dict[str,
     assert db.commit_count == 0
 
 
+@pytest.mark.usefixtures("fixed_real_now")
 def test_ten_years_is_the_furthest_allowed_jump() -> None:
     assert _set_clock(FakeClockDb(), advance_days=3653) == timedelta(days=3653)
 
 
+@pytest.mark.usefixtures("fixed_real_now")
 def test_forward_move_extends_every_non_revoked_session_by_the_same_amount() -> None:
     sessions = [
         _session(expires_at=FIXED_REAL_NOW + timedelta(days=1)),
@@ -281,6 +360,25 @@ def test_forward_move_extends_every_non_revoked_session_by_the_same_amount() -> 
     assert "WHERE user_sessions.revoked_at IS NULL" in session_query
 
 
+@pytest.mark.usefixtures("fixed_real_now")
+@pytest.mark.parametrize(
+    ("start", "real_time_moved"),
+    [
+        (datetime(2027, 3, 13, 12, 0, tzinfo=NEW_YORK), timedelta(hours=23)),
+        (datetime(2027, 11, 6, 12, 0, tzinfo=NEW_YORK), timedelta(hours=25)),
+    ],
+)
+def test_a_day_across_a_clock_change_extends_sessions_by_the_real_time_moved(
+    start: datetime, real_time_moved: timedelta
+) -> None:
+    session = _session(expires_at=FIXED_REAL_NOW + timedelta(days=1))
+    db = FakeClockDb(offset_seconds=_offset_seconds_to(start), sessions=[session])
+
+    _set_clock(db, advance_days=1)
+
+    assert session.expires_at == FIXED_REAL_NOW + timedelta(days=1) + real_time_moved
+
+
 def test_backward_moves_and_resets_leave_sessions_alone() -> None:
     sessions = [_session(expires_at=FIXED_REAL_NOW + timedelta(days=1))]
     db = FakeClockDb(offset_seconds=5 * DAY, sessions=sessions)
@@ -292,6 +390,7 @@ def test_backward_moves_and_resets_leave_sessions_alone() -> None:
     assert not any("user_sessions" in sql for sql in db.compiled_sql())
 
 
+@pytest.mark.usefixtures("fixed_real_now")
 def test_setting_the_clock_writes_an_audit_event_with_old_and_new_offsets() -> None:
     actor_user_id = uuid.uuid4()
     db = FakeClockDb(offset_seconds=DAY)
@@ -330,6 +429,7 @@ def _transaction_step(event: str) -> str:
     return next((step for prefix, step in steps if event.startswith(prefix)), event)
 
 
+@pytest.mark.usefixtures("fixed_real_now")
 def test_a_clock_move_is_serialized_from_the_offset_read_to_one_commit() -> None:
     session = _session(expires_at=FIXED_REAL_NOW + timedelta(days=1))
     # No stored row yet: the lock must not depend on the row existing.

@@ -34,6 +34,13 @@ DAY = 24 * 60 * 60
 NEW_YORK = ZoneInfo("America/New_York")
 TARGET_DATE = date.today() + timedelta(days=30)
 TARGET_NOW = (datetime.now(UTC) + timedelta(days=30)).replace(microsecond=0)
+# A day step's length depends on the date (23 or 25 hours across a clock change): pin real time.
+FIXED_REAL_NOW = datetime(2026, 11, 24, 15, 30, tzinfo=UTC)
+
+
+@pytest.fixture
+def fixed_real_now(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sandbox_services, "real_utc_now", lambda: FIXED_REAL_NOW)
 
 
 @pytest.fixture(autouse=True)
@@ -172,6 +179,7 @@ def test_setting_the_clock_requires_authentication(
     assert clock_db.offset_seconds is None
 
 
+@pytest.mark.usefixtures("fixed_real_now")
 def test_setting_the_clock_moves_it_and_returns_the_new_time(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -200,6 +208,7 @@ def test_setting_the_clock_moves_it_and_returns_the_new_time(
     assert clock_db.commit_count == 1
 
 
+@pytest.mark.usefixtures("fixed_real_now")
 @pytest.mark.parametrize(
     ("payload", "expected_offset_seconds"),
     [

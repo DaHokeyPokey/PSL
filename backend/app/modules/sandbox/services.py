@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
@@ -99,7 +99,18 @@ def _new_offset(
     target_now: datetime | None,
 ) -> timedelta:
     if advance_days is not None:
-        return current + timedelta(days=advance_days)
+        # New York calendar days: a day across a clock change is 23 or 25 real hours.
+        real_now = real_utc_now()
+        new_york = ZoneInfo(BUSINESS_TIMEZONE)
+        local_now = (real_now + current).astimezone(new_york).replace(tzinfo=None)
+        wall_time = local_now + timedelta(days=advance_days)
+        moved = wall_time.replace(tzinfo=new_york, fold=0)  # a repeated time: its first occurrence
+        if moved.astimezone(UTC).astimezone(new_york).replace(tzinfo=None) != wall_time:
+            # A time skipped by spring forward: the hour's start in the old offset is the gap's end.
+            # shortcut: assumes the clock changes on the hour, as New York's does; look up the
+            # zone's transition instead if the business timezone ever changes.
+            moved = moved.replace(minute=0, second=0, microsecond=0)
+        return moved - real_now
     if target_date is not None:
         target_now = datetime.combine(target_date, time(12), tzinfo=ZoneInfo(BUSINESS_TIMEZONE))
     if target_now is not None:
