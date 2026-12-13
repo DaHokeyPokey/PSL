@@ -4118,8 +4118,15 @@ describe("season routes", () => {
       .mockResolvedValueOnce(
         jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope("Kept my note.")]), { status: 201 })
       )
+      // Each saved action reloads the match's season and schedule (#649).
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
       .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending", [editedEntry])))
-      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending")));
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending")))
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
@@ -4143,7 +4150,7 @@ describe("season routes", () => {
     expect(await screen.findByText("Result submitted.")).toBeTruthy();
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenLastCalledWith(
+      expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/seasons/season-1/matches/match-1/result",
         expect.objectContaining({
           body: JSON.stringify({
@@ -4180,7 +4187,7 @@ describe("season routes", () => {
     await confirmStep(user, "Save changes");
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenLastCalledWith(
+      expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/seasons/season-1/matches/match-1/result",
         expect.objectContaining({
           body: JSON.stringify({
@@ -4203,7 +4210,7 @@ describe("season routes", () => {
     await confirmStep(user, "Withdraw result");
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenLastCalledWith(
+      expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/seasons/season-1/matches/match-1/result",
         expect.objectContaining({ method: "DELETE" })
       );
@@ -4223,7 +4230,10 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
       .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending", [entry])))
       .mockResolvedValueOnce(jsonResponse(seasonDecksEnvelope()))
-      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending", [entry])));
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending", [entry])))
+      // The saved edit reloads the match's season and schedule (#649).
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
@@ -4240,7 +4250,7 @@ describe("season routes", () => {
 
     // Keeping it sends no deck, which the server reads as keeping the stored one.
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenLastCalledWith(
+      expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/seasons/season-1/matches/match-1/result",
         expect.objectContaining({
           body: JSON.stringify({
@@ -4637,7 +4647,10 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
       .mockResolvedValueOnce(resultNotFoundResponse())
       .mockResolvedValueOnce(decksResponse())
-      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending", [decklessSubmission]), { status: 201 }));
+      .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending", [decklessSubmission]), { status: 201 }))
+      // The saved result reloads the match's season and schedule (#649).
+      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
@@ -4657,7 +4670,7 @@ describe("season routes", () => {
     await confirmStep(user, "Submit result");
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenLastCalledWith(
+      expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/seasons/season-1/matches/match-1/result",
         expect.objectContaining({
           body: JSON.stringify({
@@ -6613,6 +6626,106 @@ describe("match page decks played", () => {
 
     expect(await screen.findByText("Result resolved.")).toBeTruthy();
     expect(screen.getByRole("dialog", { name: "Planeswalker's deck: Burn" })).toBe(dialog);
+  });
+
+  // The match details' Status field, beside the round start and agreed time.
+  function matchStatusShown(): string | null | undefined {
+    return within(screen.getByRole("region", { name: "Week 1" })).getByText("Status").nextElementSibling?.textContent;
+  }
+
+  // A result action changes the match's status on the server; the page shows the new one without a reload (#649).
+  it.each([
+    {
+      action: "Confirm",
+      endpoint: "confirm",
+      matchStatus: "scheduled",
+      message: "Result confirmed.",
+      newStatus: "completed",
+      result: matchResultEnvelope("pending", [memberEntry()]),
+      saved: matchResultEnvelope("confirmed", [memberEntry()]),
+      shown: "Completed",
+      step: "Confirm result"
+    },
+    {
+      action: "Reset result",
+      endpoint: "reset",
+      matchStatus: "completed",
+      message: "Result reset.",
+      newStatus: "scheduled",
+      result: matchResultEnvelope("confirmed", [burnDeck, controlDeck]),
+      saved: matchResultEnvelope("pending"),
+      shown: "Scheduled",
+      step: "Reset result"
+    },
+    {
+      action: "Cancel match",
+      endpoint: "cancel",
+      matchStatus: "completed",
+      message: "Match cancelled.",
+      newStatus: "cancelled",
+      result: matchResultEnvelope("confirmed", [burnDeck, controlDeck]),
+      saved: matchResultEnvelope("cancelled", [burnDeck, controlDeck]),
+      shown: "Cancelled",
+      step: "Cancel match"
+    }
+  ] as const)(
+    "shows the match's new status after $step (#649)",
+    async ({ action, endpoint, matchStatus, message, newStatus, result, saved, shown, step }) => {
+      const user = userEvent.setup();
+      const byManager = endpoint !== "confirm";
+      let isSaved = false;
+      renderMatchPage(result, {
+        matchStatus,
+        path: byManager ? "/seasons/season-1/matches/match-1?from=commissioner" : undefined,
+        respond: (url) => {
+          if (url.includes(`/result/${endpoint}`)) {
+            isSaved = true;
+            return Promise.resolve(jsonResponse(saved));
+          }
+          return isSaved && url.includes("/schedule")
+            ? Promise.resolve(
+                jsonResponse(buildScheduleEnvelope("published", "Planeswalker", "Member", "2026-06-07T20:00:00Z", newStatus))
+              )
+            : undefined;
+        },
+        role: byManager ? "commissioner" : "member"
+      });
+
+      await user.click(await screen.findByRole("button", { name: action }));
+      expect(matchStatusShown()).not.toBe(shown);
+      await confirmStep(user, step);
+
+      await waitFor(() => expect(matchStatusShown()).toBe(shown));
+      // The result panel keeps its own message: the page reloads the match, not the panel.
+      expect(screen.getByText(message)).toBeTruthy();
+    }
+  );
+
+  it("keeps a typed, unsaved agreed date when a result action reloads the match (#649)", async () => {
+    const user = userEvent.setup();
+    let isSaved = false;
+    renderMatchPage(matchResultEnvelope("pending", [memberEntry()]), {
+      matchStatus: "scheduled",
+      respond: (url) => {
+        if (url.includes("/result/confirm")) {
+          isSaved = true;
+          return Promise.resolve(jsonResponse(matchResultEnvelope("confirmed", [memberEntry()])));
+        }
+        return isSaved && url.includes("/schedule")
+          ? Promise.resolve(
+              jsonResponse(buildScheduleEnvelope("published", "Planeswalker", "Member", "2026-06-07T20:00:00Z", "completed"))
+            )
+          : undefined;
+      }
+    });
+
+    const agreedDateInput = (await screen.findByLabelText("Agreed match date")) as HTMLInputElement;
+    fireEvent.change(agreedDateInput, { target: { value: "2026-06-09" } });
+    await user.click(await screen.findByRole("button", { name: "Confirm" }));
+    await confirmStep(user, "Confirm result");
+
+    await waitFor(() => expect(matchStatusShown()).toBe("Completed"));
+    expect(agreedDateInput.value).toBe("2026-06-09");
   });
 });
 

@@ -1,5 +1,5 @@
 import { CalendarDays, Clock } from "lucide-react";
-import { FormEvent, useContext, useEffect, useState } from "react";
+import { FormEvent, useContext, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
@@ -117,6 +117,10 @@ export function SeasonMatchPage() {
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  // Counts result actions on this page, so the loader below fetches the match's new status (#649).
+  const [resultChanges, setResultChanges] = useState(0);
+  // The match whose agreed time the inputs show: reloading it after a result action keeps a typed, unsaved one.
+  const agreedShownFor = useRef<string | null>(null);
   const { confirmAction, confirmElements } = useConfirmAction();
   // Set while a result form below holds unsaved edits.
   const [hasUnsavedResult, setHasUnsavedResult] = useState(false);
@@ -155,7 +159,10 @@ export function SeasonMatchPage() {
         setSeason(loadedSeason);
         setSchedule(loadedSchedule);
         setMatch(loadedMatch);
-        showAgreed(loadedMatch);
+        if (agreedShownFor.current !== loadedMatch?.id) {
+          showAgreed(loadedMatch);
+        }
+        agreedShownFor.current = loadedMatch?.id ?? null;
       })
       .catch((caught) => {
         if (isMounted) {
@@ -171,7 +178,7 @@ export function SeasonMatchPage() {
     return () => {
       isMounted = false;
     };
-  }, [matchId, seasonId]);
+  }, [matchId, resultChanges, seasonId]);
 
   useEffect(() => {
     if (!season?.name) {
@@ -371,6 +378,7 @@ export function SeasonMatchPage() {
           currentUserId={currentUserId}
           isResultEntryLocked={!matchHasStarted}
           match={match}
+          onResultChanged={() => setResultChanges((count) => count + 1)}
           onUnsavedChange={setHasUnsavedResult}
           season={season}
         />
