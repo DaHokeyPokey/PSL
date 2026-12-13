@@ -6,7 +6,9 @@ turning .txt bytes into text belongs to format dispatch (#103). No card lookup,
 database or network access.
 
 A line without a quantity is a section heading when `section_from_label` knows
-it or it ends in `:`; anything else is a row issue, never a silent heading.
+it or it ends in `:`; anything else is a row issue, never a silent heading. The one
+exception is MTG Arena's `About` block (#648): its non-card lines are skipped until
+the next heading.
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ _CATEGORY_FLAG = re.compile(r"\{[^{}]*\}")
 def parse_text(text: str, *, kind: ImportKind) -> ParseResult:
     section = SourceSection.MAINBOARD if kind is ImportKind.DECK else SourceSection.COLLECTION
     section_label: str | None = None
+    in_about = False
     rows: list[ImportRow] = []
     issues: list[RowIssue] = []
     lines = (
@@ -74,10 +77,17 @@ def parse_text(text: str, *, kind: ImportKind) -> ParseResult:
             )
         else:
             heading = stripped.removesuffix(":").strip()
+            # MTG Arena's `About` block is deck metadata: skip it, keep the section (AID-590).
+            if heading.casefold() == "about":
+                in_about = True
+                continue
             known = section_from_label(heading)
             if known is not None or stripped.endswith(":"):
+                in_about = False
                 section = known or SourceSection.UNKNOWN
                 section_label = heading if section is SourceSection.UNKNOWN else None
+                continue
+            if in_about:
                 continue
             result = RowIssue(
                 line_number=line_number,
