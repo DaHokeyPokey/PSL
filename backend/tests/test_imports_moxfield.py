@@ -63,15 +63,12 @@ def test_single_slash_split_name_passes_through_as_written() -> None:
     )
 
 
-def test_copy_for_arena_maps_sections_and_keeps_the_about_block_visible() -> None:
+def test_copy_for_arena_maps_sections_and_skips_the_about_block() -> None:
     # Moxfield "Copy for Arena" deck export, verified 2026-11-24 from public sources.
     result = parse_text(_fixture("copy-for-arena.txt"), kind=ImportKind.DECK)
 
-    # The About block is neither a card nor a heading: row issues, never dropped.
-    assert [(issue.line_number, issue.code) for issue in result.issues] == [
-        (1, "import_invalid_row"),
-        (2, "import_invalid_row"),
-    ]
+    # The About block is deck metadata, not cards: skipped without row issues (#648).
+    assert result.issues == ()
     assert [(row.line_number, row.card_name, row.section) for row in result.rows] == [
         (5, "Winota, Joiner of Forces", SourceSection.COMMANDER),
         (8, "Zurzoth, Chaos Rider", MAIN),

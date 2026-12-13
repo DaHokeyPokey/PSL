@@ -81,6 +81,38 @@ def test_malformed_rows_are_line_issues_and_valid_siblings_still_parse() -> None
     ]
 
 
+@pytest.mark.parametrize("heading", ["About", "about:", "ABOUT :"])
+def test_an_arena_about_block_is_skipped(heading: str) -> None:
+    result = parse_text(
+        f"{heading}\nName My Deck\n\nDeck\n4 Lightning Bolt (M11) 149", kind=ImportKind.DECK
+    )
+
+    assert result.issues == ()
+    assert [(row.line_number, row.card_name, row.section) for row in result.rows] == [
+        (5, "Lightning Bolt", MAIN)
+    ]
+
+
+def test_a_card_line_in_an_about_block_keeps_the_current_section() -> None:
+    result = parse_text("Sideboard\nAbout\nName My Deck\n1 Opt", kind=ImportKind.DECK)
+
+    assert result.issues == ()
+    assert [(row.card_name, row.section) for row in result.rows] == [
+        ("Opt", SourceSection.SIDEBOARD)
+    ]
+
+
+@pytest.mark.parametrize("closing_heading", ["Deck", "Sideboard:", "Tokens:"])
+def test_a_name_line_outside_an_about_block_is_an_invalid_row(closing_heading: str) -> None:
+    result = parse_text(
+        f"Name Early\nAbout\nName My Deck\n{closing_heading}\nName Late\n1 Opt",
+        kind=ImportKind.DECK,
+    )
+
+    assert _issues(result) == [(1, "import_invalid_row"), (5, "import_invalid_row")]
+    assert [row.card_name for row in result.rows] == ["Opt"]
+
+
 def test_unicode_card_names_are_preserved_exactly() -> None:
     result = parse_text(_fixture("unicode-names.txt"), kind=ImportKind.DECK)
 
