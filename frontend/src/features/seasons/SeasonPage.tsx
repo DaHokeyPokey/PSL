@@ -103,7 +103,12 @@ export function SeasonPage() {
       setIsRulesOpen(true);
     }
   }
-  const [poolPlayer, setPoolPlayer] = useState<{ id: string; name: string; windowBlocked: boolean } | null>(null);
+  const [poolPlayer, setPoolPlayer] = useState<{
+    id: string;
+    name: string;
+    week: number | null;
+    windowBlocked: boolean;
+  } | null>(null);
   const [leagueTableWeekId, setLeagueTableWeekId] = useState("");
   const [matchWeekId, setMatchWeekId] = useState("");
   const [poolWeekId, setPoolWeekId] = useState("");
@@ -213,30 +218,38 @@ export function SeasonPage() {
   const matchWeek = weekById(matchWeekId);
   const poolWeek = weekById(poolWeekId);
   const currentUserId = session.status === "authenticated" ? session.user.id : null;
-  // Another player's name opens their card pool (#298); the signed-in player's own name stays plain text.
-  const renderPlayerName = (userId: string, name: string): ReactNode =>
-    userId === currentUserId ? (
-      name
-    ) : (
-      <button
-        aria-label={`View ${name}'s card pool`}
-        className="psl-season-player-name-button"
-        onClick={(event) => {
-          // Safari does not focus a clicked button; the pop-up returns focus to the focused element.
-          event.currentTarget.focus();
-          const outcome = openViewerWindow(
-            "pool",
-            `/window/seasons/${encodeURIComponent(seasonId ?? "")}/pools/${encodeURIComponent(userId)}`
-          );
-          if (outcome !== "window") {
-            setPoolPlayer({ id: userId, name, windowBlocked: outcome === "blocked" });
-          }
-        }}
-        type="button"
-      >
-        {name}
-      </button>
-    );
+  // Another player's name opens their card pool (#298) as of the table's week (#655); the signed-in
+  // player's own name stays plain text.
+  const playerNameFor =
+    (tableWeek: MatchWeekView | null): RenderPlayerName =>
+    (userId, name) => {
+      if (userId === currentUserId) {
+        return name;
+      }
+      const week = tableWeek?.roundNumber ?? null;
+      return (
+        <button
+          aria-label={`View ${name}'s card pool`}
+          className="psl-season-player-name-button"
+          onClick={(event) => {
+            // Safari does not focus a clicked button; the pop-up returns focus to the focused element.
+            event.currentTarget.focus();
+            const outcome = openViewerWindow(
+              "pool",
+              `/window/seasons/${encodeURIComponent(seasonId ?? "")}/pools/${encodeURIComponent(userId)}${
+                week === null ? "" : `?week=${week}`
+              }`
+            );
+            if (outcome !== "window") {
+              setPoolPlayer({ id: userId, name, week, windowBlocked: outcome === "blocked" });
+            }
+          }}
+          type="button"
+        >
+          {name}
+        </button>
+      );
+    };
   // Every League Table player in every Card Pool week, in League Table order (#499).
   const poolPlayers = useMemo(
     () => (isUpcomingPage || matchWeeks.length === 0 ? [] : (data?.standings ?? []).map((row) => row.member)),
@@ -605,7 +618,7 @@ export function SeasonPage() {
             <StandingsTable
               ariaLabel="Current standings"
               entries={leagueTableStandings}
-              renderPlayerName={renderPlayerName}
+              renderPlayerName={playerNameFor(leagueTableWeek)}
             />
           </div>
         </section>
@@ -630,7 +643,7 @@ export function SeasonPage() {
           </div>
           <WeeklyMatchBoard
             currentUserId={currentUserId}
-            renderPlayerName={renderPlayerName}
+            renderPlayerName={playerNameFor(matchWeek)}
             seasonId={data.season.id}
             selectedMatchWeek={matchWeek}
             standings={data.standings}
@@ -661,13 +674,13 @@ export function SeasonPage() {
             <div className="notification is-light">Select a match week to compare season pools.</div>
           ) : null}
           {poolRows ? (
-            <PoolBreakdownTable renderPlayerName={renderPlayerName} rows={poolRows} />
+            <PoolBreakdownTable renderPlayerName={playerNameFor(poolWeek)} rows={poolRows} />
           ) : isPoolLoading ? (
             <p aria-live="polite" className="notification is-light" role="status">
               Loading the card pools for this week…
             </p>
           ) : poolError ? null : (
-            <PoolBreakdownTable renderPlayerName={renderPlayerName} rows={[]} />
+            <PoolBreakdownTable renderPlayerName={playerNameFor(poolWeek)} rows={[]} />
           )}
         </section>
       </div>
@@ -681,6 +694,7 @@ export function SeasonPage() {
           ownerUserId={poolPlayer.id}
           playerName={poolPlayer.name}
           seasonId={data.season.id}
+          week={poolPlayer.week}
           windowBlocked={poolPlayer.windowBlocked}
         />
       ) : null}

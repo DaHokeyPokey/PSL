@@ -229,6 +229,8 @@ async def list_card_pool(
     owner_user_id: uuid.UUID,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+    # A round number: the pool as of that week, as the breakdown counts it. Without it, today's.
+    week: Annotated[int | None, Query(ge=1, le=MAX_WEEK_NUMBER)] = None,
     context: AuthenticatedSessionContext = Depends(require_permission("season_vault.read")),
     db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
 ) -> CardPoolResponse:
@@ -241,6 +243,7 @@ async def list_card_pool(
             actor_global_roles=context.global_roles,
             limit=limit,
             offset=offset,
+            week=week,
         )
     except card_pool_services.CardPoolServiceError as exc:
         _raise_api_error(exc)

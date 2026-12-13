@@ -13167,6 +13167,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
+                week?: number | null;
             };
             header?: never;
             path: {

@@ -4305,6 +4305,7 @@ async def _seed_sandbox_week(sessionmaker: Any) -> SimpleNamespace:
         now=now,
         commissioner_id=commissioner_id,
         season_id=season_id,
+        round_id=round_id,
         match_id=match_id,
         one_id=one_id,
         two_id=two_id,
@@ -4747,7 +4748,7 @@ def test_card_pool_breakdown_counts_each_pool_as_of_a_week_in_postgres(
     # The Season page Card Pool table's week and packs (#499) on PostgreSQL.
     sessionmaker = db_session.get_sessionmaker()
 
-    async def breakdown() -> tuple[int, dict[int | None, Any]]:
+    async def breakdown() -> tuple[int, dict[int | None, Any], dict[int | None, int]]:
         world = await _seed_sandbox_week(sessionmaker)
         card_set = ScryfallSet(
             id=uuid4(),
@@ -4793,6 +4794,18 @@ def test_card_pool_breakdown_counts_each_pool_as_of_a_week_in_postgres(
             assert season is not None
             season.selected_set_id = card_set.id
             initial_pack_count = season.initial_pack_count
+            assert season.season_start_date is not None
+            round_one = await session.get(SeasonScheduleRound, world.round_id)
+            assert round_one is not None
+            # Round 2 starts a week in (#655).
+            session.add(
+                SeasonScheduleRound(
+                    schedule_id=round_one.schedule_id,
+                    round_number=2,
+                    label="Week 2",
+                    round_start_date=season.season_start_date + timedelta(days=7),
+                )
+            )
             session.add_all([rare, common])
             await session.flush()
             # Pre-Week 1 and Week 2 add rares; Week 1 adds a common that Week 2 takes out again.
@@ -4806,6 +4819,10 @@ def test_card_pool_breakdown_counts_each_pool_as_of_a_week_in_postgres(
                 ]
             )
         rows: dict[int | None, Any] = {}
+        pool_counts: dict[int | None, int] = {}
+        # 11 days in, round 2 is the current week: Week 1 is before it, so it is as of Week 1,
+        # though the calendar's Weekly Add week is still Week 1's (#527, #655).
+        now = world.now + timedelta(days=11)
         async with sessionmaker() as session:
             for week in (1, None):
                 for row in await vault_services.list_card_pool_breakdown(
@@ -4813,17 +4830,31 @@ def test_card_pool_breakdown_counts_each_pool_as_of_a_week_in_postgres(
                     season_id=world.season_id,
                     actor_user_id=world.one_id,
                     week=week,
-                    # Four weeks in, Week 1 is before the current week, so it is as of Week 1.
-                    now=world.now + timedelta(days=28),
+                    now=now,
                 ):
                     if row.user_id == world.one_id:
                         rows[week] = row
-        return initial_pack_count, rows
+                pool = await vault_services.list_card_pool(
+                    session,
+                    season_id=world.season_id,
+                    owner_user_id=world.one_id,
+                    actor_user_id=world.two_id,
+                    limit=100,
+                    offset=0,
+                    week=week,
+                    now=now,
+                )
+                pool_counts[week] = sum(
+                    item.entry.quantity for item in pool.results if not item.included_basic_land
+                )
+        return initial_pack_count, rows, pool_counts
 
-    initial_pack_count, rows = integration_loop.run_until_complete(breakdown())
+    initial_pack_count, rows, pool_counts = integration_loop.run_until_complete(breakdown())
 
     assert [(rows[1].common, rows[1].rare, rows[1].total)] == [(1, 2, 3)]
     assert [(rows[None].common, rows[None].rare, rows[None].total)] == [(0, 3, 3)]
+    # The pool pop-up at each week counts the table's Total (#655).
+    assert pool_counts == {1: rows[1].total, None: rows[None].total}
     # No final result yet: only the initial packs.
     assert {rows[1].packs_earned, rows[None].packs_earned} == {initial_pack_count}
 

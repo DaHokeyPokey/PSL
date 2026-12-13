@@ -4,6 +4,7 @@ import {
   changeCardPoolFinish,
   loadCardPool,
   loadCardPoolBreakdown,
+  loadCompleteCardPool,
   loadWeeklySubmission,
   updateCardPoolEntry,
   upsertWeeklySubmission
@@ -149,6 +150,26 @@ describe("card pool API", () => {
       }
     });
     expect(pool.items[0]?.includedBasicLand).toBe(false);
+  });
+
+  it("loads a whole card pool as of a week (a round number), or today's without one", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(cardPoolEnvelope()));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await loadCompleteCardPool("season-1", "user-1", 2);
+    await loadCompleteCardPool("season-1", "user-1");
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/seasons/season-1/card-pools/user-1?limit=100&offset=0&week=2",
+      expect.objectContaining({ credentials: "include" })
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/seasons/season-1/card-pools/user-1?limit=100&offset=0",
+      expect.objectContaining({ credentials: "include" })
+    );
   });
 
   it("loads every readable pool's rarity counts and packs as of a week in one season request", async () => {

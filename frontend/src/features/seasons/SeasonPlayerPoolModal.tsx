@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 
 import { loadCompleteCardPool } from "../../api/vault";
 import { useAnnouncements, ViewerWindowFrame, WindowBlockedNote } from "../../app/viewerWindows";
@@ -40,6 +40,7 @@ export function SeasonPlayerPoolModal({
   ownerUserId,
   playerName,
   seasonId,
+  week = null,
   windowBlocked = false
 }: {
   // In its own window (#475): the pool alone, without the pop-up around it.
@@ -48,10 +49,12 @@ export function SeasonPlayerPoolModal({
   ownerUserId: string;
   playerName: string;
   seasonId: string;
+  // The opening table's week (a round number): the pool as of that week (#655). Without it, today's.
+  week?: number | null;
   // The pop-up stands in for a window the browser blocked.
   windowBlocked?: boolean;
 }) {
-  const title = `${playerName}'s card pool`;
+  const title = poolTitle(playerName, week);
   const filters = useVaultCardFilters();
   const [hideLands, setHideLands] = useHideLands();
   const [submittedFilters, setSubmittedFilters] = useState<VaultCardFilterSnapshot>(NO_FILTERS);
@@ -95,7 +98,7 @@ export function SeasonPlayerPoolModal({
 
   useEffect(() => {
     let isCurrent = true;
-    loadCompleteCardPool(seasonId, ownerUserId).then(
+    loadCompleteCardPool(seasonId, ownerUserId, week).then(
       (entries) => {
         if (isCurrent) {
           setCards(entries.map(ownedVaultCardFromSeasonCardPoolEntry));
@@ -110,7 +113,7 @@ export function SeasonPlayerPoolModal({
     return () => {
       isCurrent = false;
     };
-  }, [ownerUserId, reloadKey, seasonId]);
+  }, [ownerUserId, reloadKey, seasonId, week]);
 
   const poolCards = cards ?? [];
   // The included basic land copies are not part of the pool's count (#333).
@@ -375,11 +378,19 @@ export function SeasonPlayerPoolModal({
   );
 }
 
+function poolTitle(playerName: string, week: number | null): string {
+  return week === null ? `${playerName}'s card pool` : `${playerName}'s card pool, Week ${week}`;
+}
+
 // Another player's card pool in its own window (#475), as the pool pop-up shows it.
 export function SeasonPlayerPoolWindow() {
   const { seasonId, userId } = useParams();
+  const [searchParams] = useSearchParams();
+  // ?week=N from the opening table (#655); anything but a week number shows today's pool.
+  const weekParam = searchParams.get("week") ?? "";
+  const week = /^[1-9]\d*$/.test(weekParam) ? Number(weekParam) : null;
   const playerName = useSeasonPlayerName(seasonId, userId);
-  const title = playerName ? `${playerName}'s card pool` : "Card pool";
+  const title = playerName ? poolTitle(playerName, week) : "Card pool";
 
   return (
     <ViewerWindowFrame title={title}>
@@ -390,6 +401,7 @@ export function SeasonPlayerPoolWindow() {
           ownerUserId={userId}
           playerName={playerName ?? "Player"}
           seasonId={seasonId}
+          week={week}
         />
       ) : null}
     </ViewerWindowFrame>

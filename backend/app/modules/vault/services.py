@@ -43,7 +43,7 @@ from app.modules.seasons.shared import (
     PACK_SIZE,
     _business_today,
     _catch_up_current_week,
-    _weekly_add_current_week,
+    _current_round,
     agreed_match_start,
     season_pool_row_conditions,
     season_set_ids,
@@ -2413,6 +2413,152 @@ async def load_season_pool_card_names(
     )
 
 
+# Copies of one owner's printing in one finish.
+_PoolCopyKey = tuple[uuid.UUID, uuid.UUID, CardFinish]
+
+
+async def _later_weekly_add_changes(
+    db: CardPoolDbSession,
+    *,
+    season: Season,
+    owner_user_ids: Collection[uuid.UUID],
+    week: int | None,
+    now: datetime | None,
+) -> dict[_PoolCopyKey, int] | None:
+    """The Weekly Add changes after Week `week` (a round number), to take back from today's
+    pools; None from the Season page's current week on, and without a week: today's pools.
+
+    The current week is the latest round started by the league's today (#514), not the
+    calendar's Weekly Add week: a result opens the next Weekly Add before the calendar does
+    (#527, #655). From it on, today's pools keep any early bye-week adds (AID-391). The pool
+    list and the Card Pool table both read this, so a pool's count is its table Total.
+    """
+    if week is None:
+        return None
+    rounds = await db.execute(
+        select(SeasonScheduleRound)
+        .join(SeasonSchedule, SeasonScheduleRound.schedule_id == SeasonSchedule.id)
+        .where(
+            SeasonSchedule.season_id == season.id,
+            SeasonSchedule.kind == SeasonScheduleKind.REGULAR_SEASON,
+            SeasonSchedule.status == SeasonScheduleStatus.PUBLISHED,
+        )
+    )
+    current_round = _current_round(tuple(rounds.scalars().all()), now=now)
+    if current_round is None or week >= current_round.round_number:
+        return None
+    # Week N's Weekly Add is stored week N + 1 (#451). A commissioner's direct edit records no
+    # week, so it stays in every week.
+    later = await db.execute(
+        select(
+            SeasonCardPoolWeeklyIntakeEntry.user_id,
+            SeasonCardPoolWeeklyIntakeEntry.card_printing_id,
+            SeasonCardPoolWeeklyIntakeEntry.finish,
+            func.sum(SeasonCardPoolWeeklyIntakeEntry.quantity_delta),
+        )
+        .join(CardPrinting, SeasonCardPoolWeeklyIntakeEntry.card_printing_id == CardPrinting.id)
+        .where(
+            SeasonCardPoolWeeklyIntakeEntry.season_id == season.id,
+            SeasonCardPoolWeeklyIntakeEntry.user_id.in_(owner_user_ids),
+            SeasonCardPoolWeeklyIntakeEntry.week_number > week + 1,
+            CardPrinting.set_id.in_(season_set_ids(season.id)),
+        )
+        .group_by(
+            SeasonCardPoolWeeklyIntakeEntry.user_id,
+            SeasonCardPoolWeeklyIntakeEntry.card_printing_id,
+            SeasonCardPoolWeeklyIntakeEntry.finish,
+        )
+    )
+    return {(owner, printing, finish): delta for owner, printing, finish, delta in later.all()}
+
+
+def _pool_copies_as_of_week(
+    copies: Mapping[_PoolCopyKey, int], later: Mapping[_PoolCopyKey, int]
+) -> dict[_PoolCopyKey, int]:
+    """Today's copies with the later weeks' changes taken back, by printing.
+
+    A later finish change keeps a printing's total (#334, D-119), so a finish a later Weekly
+    Add named can have fewer copies now than it added: no finish goes below 0, and the copies
+    it is short come back from the printing's other finishes. A printing at 0 or below (a later
+    commissioner edit took more out than its later weeks added) is left out.
+    """
+    by_printing: defaultdict[tuple[uuid.UUID, uuid.UUID], Counter[CardFinish]] = defaultdict(
+        Counter
+    )
+    for (owner, printing, finish), quantity in copies.items():
+        by_printing[owner, printing][finish] += quantity
+    for (owner, printing, finish), delta in later.items():
+        by_printing[owner, printing][finish] -= delta
+    as_of: dict[_PoolCopyKey, int] = {}
+    for (owner, printing), finishes in by_printing.items():
+        short = -sum(quantity for quantity in finishes.values() if quantity < 0)
+        for finish in CardFinish:
+            quantity = max(finishes[finish], 0)
+            taken = min(quantity, short)
+            short -= taken
+            if quantity > taken:
+                as_of[owner, printing, finish] = quantity - taken
+    return as_of
+
+
+async def _card_pool_rows_as_of_week(
+    db: CardPoolDbSession,
+    *,
+    stored: Sequence[tuple[SeasonCardPoolEntry, CardPrinting, ScryfallSet]],
+    later: Mapping[_PoolCopyKey, int],
+    owner_membership: SeasonParticipant,
+) -> list[tuple[SeasonCardPoolEntry, CardPrinting, ScryfallSet]]:
+    """One owner's stored rows as of a week, in list_card_pool's order. Each is a transient
+    row, never added to the session, so the stored rows never change."""
+    entries = {(entry.card_printing_id, entry.finish): entry for entry, _, _ in stored}
+    copies = _pool_copies_as_of_week(
+        {
+            (owner_membership.user_id, printing, finish): entry.quantity
+            for (printing, finish), entry in entries.items()
+        },
+        later,
+    )
+    cards = {card.id: (card, set_record) for _, card, set_record in stored}
+    # A printing a later week took out has no stored row left to read its card from.
+    missing = {printing for _, printing, _ in copies} - cards.keys()
+    if missing:
+        result = await db.execute(
+            select(CardPrinting, ScryfallSet)
+            .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
+            .where(CardPrinting.id.in_(missing))
+        )
+        cards.update({card.id: (card, set_record) for card, set_record in result.all()})
+    rows: list[tuple[SeasonCardPoolEntry, CardPrinting, ScryfallSet]] = []
+    for (owner, printing, finish), quantity in copies.items():
+        stored_entry = entries.get((printing, finish))
+        entry_id = (
+            stored_entry.id
+            if stored_entry
+            else uuid.uuid5(owner_membership.season_id, f"pool-week:{owner}:{printing}:{finish}")
+        )
+        entry = SeasonCardPoolEntry(
+            id=entry_id,
+            season_id=owner_membership.season_id,
+            user_id=owner,
+            card_printing_id=printing,
+            finish=finish,
+            quantity=quantity,
+            created_at=stored_entry.created_at if stored_entry else owner_membership.joined_at,
+            updated_at=stored_entry.updated_at if stored_entry else owner_membership.joined_at,
+        )
+        rows.append((entry, *cards[printing]))
+    finishes = list(CardFinish)
+    rows.sort(
+        key=lambda row: (
+            row[1].search_name,
+            row[1].collector_number,
+            finishes.index(row[0].finish),
+            row[0].id,
+        )
+    )
+    return rows
+
+
 async def list_card_pool(
     db: CardPoolDbSession,
     *,
@@ -2422,7 +2568,11 @@ async def list_card_pool(
     actor_global_roles: tuple[GlobalRole, ...] = (),
     limit: int,
     offset: int,
+    week: int | None = None,
+    now: datetime | None = None,
 ) -> CardPoolPage:
+    """One owner's pool, a page at a time: as of Week `week` (a round number) before the
+    Season page's current week, or today from it on and without one (#655)."""
     season = await _load_season(db, season_id=season_id)
     if season is None:
         raise CardPoolNotFoundError()
@@ -2448,7 +2598,7 @@ async def list_card_pool(
         *season_pool_row_conditions(season.id),
         SeasonCardPoolEntry.user_id == owner_user_id,
     )
-    result = await db.execute(
+    stored_rows = (
         select(SeasonCardPoolEntry, CardPrinting, ScryfallSet)
         .join(CardPrinting, SeasonCardPoolEntry.card_printing_id == CardPrinting.id)
         .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
@@ -2460,10 +2610,25 @@ async def list_card_pool(
             SeasonCardPoolEntry.finish.asc(),
             SeasonCardPoolEntry.id.asc(),
         )
-        .limit(limit + 1)
-        .offset(offset)
     )
-    rows = cast(list[tuple[SeasonCardPoolEntry, CardPrinting, ScryfallSet]], result.all())
+    later = await _later_weekly_add_changes(
+        db, season=season, owner_user_ids=(owner_user_id,), week=week, now=now
+    )
+    week_row_count: int | None = None
+    if later is None:
+        result = await db.execute(stored_rows.limit(limit + 1).offset(offset))
+        rows = cast(list[tuple[SeasonCardPoolEntry, CardPrinting, ScryfallSet]], result.all())
+    else:
+        # As of a week, the whole pool is worked out, then paged.
+        result = await db.execute(stored_rows)
+        week_rows = await _card_pool_rows_as_of_week(
+            db,
+            stored=cast(list[tuple[SeasonCardPoolEntry, CardPrinting, ScryfallSet]], result.all()),
+            later=later,
+            owner_membership=owner_membership,
+        )
+        week_row_count = len(week_rows)
+        rows = week_rows[offset : offset + limit + 1]
     page_rows = rows[:limit]
     results = [
         CardPoolEntryResult(entry=entry, card=card, set_record=set_record)
@@ -2473,7 +2638,9 @@ async def list_card_pool(
     if not has_more:
         # The included basic lands follow the stored rows (#333). A page past the stored
         # rows needs their count to know where it starts in the included copies.
-        if rows or offset == 0:
+        if week_row_count is not None:
+            stored_row_count = week_row_count
+        elif rows or offset == 0:
             stored_row_count = offset + len(rows)
         else:
             count_result = await db.execute(
@@ -2525,8 +2692,8 @@ async def list_card_pool_breakdown(
     now: datetime | None = None,
 ) -> list[CardPoolBreakdownRow]:
     """Each pool's rarity counts and packs earned, for exactly the owners list_card_pool lets
-    the actor read: as of Week `week` (a round number) before the current week, or today from
-    it on and without one (#499)."""
+    the actor read: as of Week `week` (a round number) before the Season page's current week,
+    or today from it on and without one (#499, #655)."""
     season = await _load_season(db, season_id=season_id)
     if season is None:
         raise CardPoolNotFoundError()
@@ -2543,61 +2710,40 @@ async def list_card_pool_breakdown(
         .order_by(SeasonParticipant.user_id)
     )
     owner_ids = owner_result.scalars().all()
-    rarity = func.lower(CardPrinting.rarity)
     # The stored rows list_card_pool reads; the included basic lands are never counted (#333).
     pool_rows = await db.execute(
         select(
             SeasonCardPoolEntry.user_id,
             SeasonCardPoolEntry.card_printing_id,
-            rarity,
-            func.sum(SeasonCardPoolEntry.quantity),
+            SeasonCardPoolEntry.finish,
+            SeasonCardPoolEntry.quantity,
         )
         .join(CardPrinting, SeasonCardPoolEntry.card_printing_id == CardPrinting.id)
         .where(
             *season_pool_row_conditions(season.id),
             SeasonCardPoolEntry.user_id.in_(owner_ids),
         )
-        .group_by(SeasonCardPoolEntry.user_id, SeasonCardPoolEntry.card_printing_id, rarity)
     )
-    quantities: Counter[tuple[uuid.UUID, uuid.UUID]] = Counter()
-    rarities: dict[uuid.UUID, str | None] = {}
-    for owner_id, printing_id, printing_rarity, quantity in pool_rows.all():
-        quantities[owner_id, printing_id] += quantity
-        rarities[printing_id] = printing_rarity
-    # From the Weekly Add's current week (stored week W is Week W - 1, #451) on, today's pool,
-    # with any early bye-week adds (AID-391). The season detail sends the same week.
-    if week is not None and week < _weekly_add_current_week(season, _business_today(now)) - 1:
-        # Week N's Weekly Add is stored week N + 1: take back every later week's changes,
-        # by printing, as a finish change keeps a printing's total. A commissioner's direct
-        # edit records no week, so it stays in every week.
-        later_rows = await db.execute(
-            select(
-                SeasonCardPoolWeeklyIntakeEntry.user_id,
-                SeasonCardPoolWeeklyIntakeEntry.card_printing_id,
-                rarity,
-                func.sum(SeasonCardPoolWeeklyIntakeEntry.quantity_delta),
-            )
-            .join(CardPrinting, SeasonCardPoolWeeklyIntakeEntry.card_printing_id == CardPrinting.id)
-            .where(
-                SeasonCardPoolWeeklyIntakeEntry.season_id == season.id,
-                SeasonCardPoolWeeklyIntakeEntry.user_id.in_(owner_ids),
-                SeasonCardPoolWeeklyIntakeEntry.week_number > week + 1,
-                CardPrinting.set_id.in_(season_set_ids(season.id)),
-            )
-            .group_by(
-                SeasonCardPoolWeeklyIntakeEntry.user_id,
-                SeasonCardPoolWeeklyIntakeEntry.card_printing_id,
-                rarity,
-            )
+    copies = {
+        (owner, printing, finish): quantity
+        for owner, printing, finish, quantity in pool_rows.all()
+    }
+    # Before the Season page's current week, as of the week; from it on and without one, today's
+    # pools, early bye-week adds too (AID-391). list_card_pool reads the same copies for a week,
+    # so the pool pop-up's count is this Total (#655).
+    later = await _later_weekly_add_changes(
+        db, season=season, owner_user_ids=owner_ids, week=week, now=now
+    )
+    if later is not None:
+        copies = _pool_copies_as_of_week(copies, later)
+    rarity_rows = await db.execute(
+        select(CardPrinting.id, func.lower(CardPrinting.rarity)).where(
+            CardPrinting.id.in_({printing for _, printing, _ in copies})
         )
-        for owner_id, printing_id, printing_rarity, quantity_delta in later_rows.all():
-            quantities[owner_id, printing_id] -= quantity_delta
-            rarities[printing_id] = printing_rarity
+    )
+    rarities = {printing: rarity for printing, rarity in rarity_rows.all()}
     counts: dict[uuid.UUID, Counter[str]] = {owner_id: Counter() for owner_id in owner_ids}
-    for (owner_id, printing_id), quantity in quantities.items():
-        # A later commissioner edit can leave a printing below what its later weeks added.
-        if quantity <= 0:
-            continue
+    for (owner_id, printing_id, _), quantity in copies.items():
         counts[owner_id]["total"] += quantity
         if column := _BREAKDOWN_RARITIES.get(rarities[printing_id] or ""):
             counts[owner_id][column] += quantity

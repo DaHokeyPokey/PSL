@@ -1102,8 +1102,11 @@ def test_list_card_pool_route_returns_participant_visible_safe_data(
         quantity=4,
     )
 
+    weeks: list[object] = []
+
     async def fake_list_card_pool(*args: object, **kwargs: object) -> CardPoolPage:
         assert args == (fake_db,)
+        weeks.append(kwargs.pop("week"))
         assert kwargs == {
             "season_id": season.id,
             "owner_user_id": owner.id,
@@ -1147,6 +1150,9 @@ def test_list_card_pool_route_returns_participant_visible_safe_data(
     assert "owner@example.com" not in response.text
     assert "password" not in response.text
     assert "scryfall_id" not in response.text
+    # A week (a round number) reads the pool as of that week (#655).
+    assert client.get(f"/api/v1/seasons/{season.id}/card-pools/{owner.id}?week=2").status_code == 200
+    assert weeks == [None, 2]
 
 
 def test_update_card_pool_entry_creates_entry_for_owner_and_audits() -> None:
@@ -4157,24 +4163,27 @@ def test_card_pool_breakdown_lists_exactly_the_pools_the_card_pool_read_allows(
         name: getattr(world, name).id
         for name in ("owner", "viewer", "removed", "outsider", "admin")
     }
-    readable_through_card_pool_read: set[str] = set()
-    for name, owner_id in players.items():
-        try:
-            asyncio.run(
-                list_card_pool(
-                    world.db,
-                    season_id=world.season.id,
-                    owner_user_id=owner_id,
-                    actor_user_id=viewer.id,
-                    actor_global_roles=roles,
-                    limit=100,
-                    offset=0,
+    # A week never changes whose pool the card-pool read shows either (#655).
+    for pool_week in (None, 1):
+        readable_through_card_pool_read: set[str] = set()
+        for name, owner_id in players.items():
+            try:
+                asyncio.run(
+                    list_card_pool(
+                        world.db,
+                        season_id=world.season.id,
+                        owner_user_id=owner_id,
+                        actor_user_id=viewer.id,
+                        actor_global_roles=roles,
+                        limit=100,
+                        offset=0,
+                        week=pool_week,
+                    )
                 )
-            )
-        except CardPoolNotFoundError:
-            continue
-        readable_through_card_pool_read.add(name)
-    assert readable_through_card_pool_read == readable_names
+            except CardPoolNotFoundError:
+                continue
+            readable_through_card_pool_read.add(name)
+        assert readable_through_card_pool_read == readable_names
 
     # A week changes the counts, never whose pools show (#499).
     for week in (None, 1):
@@ -4194,17 +4203,25 @@ def test_card_pool_breakdown_refuses_an_unknown_season_like_the_card_pool_read()
         _read_breakdown(world, actor=world.viewer, season_id=uuid.uuid4())
 
 
-def _weekly_breakdown_world(*, early_bye_add: bool = False) -> SimpleNamespace:
+def _weekly_breakdown_world(
+    *, early_bye_add: bool = False, rare_finish: CardFinish = CardFinish.NONFOIL
+) -> SimpleNamespace:
     """_bye_world, with A's pool built over three Weekly Add weeks and one commissioner edit.
 
     Pre-Week 1 (stored week 1) adds two rares, Week 1 (stored 2) a common, and Week 2 (stored 3)
     a third rare and takes the common out again. The commissioner's direct edit added the mythic,
-    which records no week.
+    which records no week. Round N starts N - 1 weeks after the season (Jun 1, 8, 15).
 
     With early_bye_add, A also has a round 3 bye, and its week (Week 3, stored 4) opened with
     Week 2's (#451): A has added an uncommon there already.
+
+    rare_finish FOIL: after Week 2's add, A changed all three non-foil rares to foil (#334).
     """
     world = _bye_world(a_round_three_bye=early_bye_add)
+    for round_record in world.rounds:
+        round_record.round_start_date = world.season.season_start_date + timedelta(
+            weeks=round_record.round_number - 1
+        )
     a = world.players["a"]
     common = _card_record(world.card.set_id, collector_number="43", rarity="common", cmc=None)
     mythic = _card_record(world.card.set_id, collector_number="44", rarity="mythic", cmc=None)
@@ -4226,9 +4243,15 @@ def _weekly_breakdown_world(*, early_bye_add: bool = False) -> SimpleNamespace:
             created_at=datetime(2026, 6, 9, 12, 0, tzinfo=UTC),
         )
 
-    def pool_entry(card: CardPrinting, quantity: int) -> SeasonCardPoolEntry:
+    def pool_entry(
+        card: CardPrinting, quantity: int, finish: CardFinish = CardFinish.NONFOIL
+    ) -> SeasonCardPoolEntry:
         return _pool_entry(
-            season_id=world.season.id, user_id=a, card_printing_id=card.id, quantity=quantity
+            season_id=world.season.id,
+            user_id=a,
+            card_printing_id=card.id,
+            finish=finish,
+            quantity=quantity,
         )
 
     session = world.db.session
@@ -4236,7 +4259,7 @@ def _weekly_breakdown_world(*, early_bye_add: bool = False) -> SimpleNamespace:
     session.flush()
     session.add_all(
         [
-            pool_entry(world.card, 3),
+            pool_entry(world.card, 3, rare_finish),
             pool_entry(mythic, 1),
             intake(1, world.card, 2),
             intake(2, common, 1),
@@ -4254,7 +4277,8 @@ def _read_breakdown_rows(
     world: SimpleNamespace,
     *,
     week: int | None,
-    # Stored week 5 is the Weekly Add's current week: Week 4 and on count today's pool.
+    # Past every round's start: the last round is the current week, and it and later weeks count
+    # today's pool.
     now: datetime = datetime(2026, 7, 1, 16, 0, tzinfo=UTC),
 ) -> dict[str, card_pool_services.CardPoolBreakdownRow]:
     rows = asyncio.run(
@@ -4302,8 +4326,19 @@ def test_card_pool_breakdown_counts_each_pool_as_of_the_week(
     assert rows["b"].total == rows["c"].total == 0
 
 
-# Round 3's dates (Jun 15-21): the Weekly Add's current week is stored week 3, Week 2.
-_IN_ROUND_THREE = datetime(2026, 6, 16, 16, 0, tzinfo=UTC)
+# Season 4's shape (#655): 11 days in, round 2 (Jun 8-14) is the Season page's current week, and
+# Week 2's Weekly Add (stored 3) is open on A's entered results (#527), while the calendar still
+# puts the Weekly Add on stored week 2.
+_ELEVEN_DAYS_IN = datetime(2026, 6, 12, 16, 0, tzinfo=UTC)
+
+
+def test_card_pool_breakdown_leaves_out_a_weekly_add_its_result_opened_before_the_calendar() -> None:
+    world = _weekly_breakdown_world()
+
+    a_row = _read_breakdown_rows(world, week=1, now=_ELEVEN_DAYS_IN)["a"]
+
+    # Week 1 is Pre-Week 1's two rares and Week 1's common, not Week 2's rare.
+    assert (a_row.common, a_row.rare, a_row.mythic, a_row.total) == (1, 2, 1, 4)
 
 
 @pytest.mark.parametrize(
@@ -4321,7 +4356,7 @@ def test_card_pool_breakdown_counts_today_from_the_current_week_on(
 ) -> None:
     world = _weekly_breakdown_world(early_bye_add=True)
 
-    a_row = _read_breakdown_rows(world, week=week, now=_IN_ROUND_THREE)["a"]
+    a_row = _read_breakdown_rows(world, week=week, now=_ELEVEN_DAYS_IN)["a"]
 
     assert {
         "common": a_row.common,
@@ -4353,7 +4388,7 @@ def test_card_pool_breakdown_current_week_is_the_season_pool() -> None:
             season_pool[item.card.rarity or ""] += item.entry.quantity
             season_pool["total"] += item.entry.quantity
 
-    a_row = _read_breakdown_rows(world, week=2, now=_IN_ROUND_THREE)["a"]
+    a_row = _read_breakdown_rows(world, week=2, now=_ELEVEN_DAYS_IN)["a"]
 
     assert {
         "common": a_row.common,
@@ -4362,6 +4397,74 @@ def test_card_pool_breakdown_current_week_is_the_season_pool() -> None:
         "mythic": a_row.mythic,
         "total": a_row.total,
     } == {name: season_pool[name] for name in ("common", "uncommon", "rare", "mythic", "total")}
+
+
+def _read_pool_as_of(
+    world: SimpleNamespace, *, week: int | None, limit: int = 100
+) -> dict[tuple[str, str], int]:
+    """A's pool through list_card_pool, page by page: copies by card rarity and finish."""
+    copies: dict[tuple[str, str], int] = {}
+    offset, has_more = 0, True
+    while has_more:
+        page = asyncio.run(
+            list_card_pool(
+                world.db,
+                season_id=world.season.id,
+                owner_user_id=world.players["a"],
+                actor_user_id=world.players["b"],
+                actor_global_roles=(),
+                limit=limit,
+                offset=offset,
+                week=week,
+                now=_ELEVEN_DAYS_IN,
+            )
+        )
+        for item in page.results:
+            if not item.included_basic_land:
+                key = (item.card.rarity or "", item.entry.finish.value)
+                # Each printing and finish shows once, on one page.
+                assert key not in copies
+                copies[key] = item.entry.quantity
+        offset, has_more = offset + limit, page.has_more
+    # Reading never writes: the rows as of a week are never the stored ones.
+    assert not world.db.session.new and not world.db.session.dirty
+    return copies
+
+
+@pytest.mark.parametrize(
+    ("week", "expected"),
+    [
+        # Week 2's rare is not in yet, its removed common is; the early Week 3 uncommon is left out.
+        (1, {("rare", "nonfoil"): 2, ("common", "nonfoil"): 1, ("mythic", "nonfoil"): 1}),
+        # From the current week on, and without a week, today's pool (AID-391).
+        (2, {("rare", "nonfoil"): 3, ("mythic", "nonfoil"): 1, ("uncommon", "nonfoil"): 1}),
+        (None, {("rare", "nonfoil"): 3, ("mythic", "nonfoil"): 1, ("uncommon", "nonfoil"): 1}),
+    ],
+)
+@pytest.mark.parametrize("limit", [100, 1])
+def test_list_card_pool_as_of_a_week_lists_what_the_breakdown_counts(
+    week: int | None, expected: dict[tuple[str, str], int], limit: int
+) -> None:
+    world = _weekly_breakdown_world(early_bye_add=True)
+
+    copies = _read_pool_as_of(world, week=week, limit=limit)
+
+    assert copies == expected
+    # The pool pop-up's count is the Card Pool table's Total for that week (#655).
+    breakdown = _read_breakdown_rows(world, week=week, now=_ELEVEN_DAYS_IN)["a"]
+    assert sum(copies.values()) == breakdown.total
+
+
+def test_list_card_pool_as_of_a_week_keeps_a_later_finish_change_in_the_printings_total() -> None:
+    # A changed all three rares to foil after Week 2's add, which named a non-foil rare (#334).
+    world = _weekly_breakdown_world(rare_finish=CardFinish.FOIL)
+
+    copies = _read_pool_as_of(world, week=1)
+
+    # The rare keeps Week 1's two copies, taken back from the foils: no non-foil below 0.
+    assert copies == {("rare", "foil"): 2, ("common", "nonfoil"): 1, ("mythic", "nonfoil"): 1}
+    breakdown = _read_breakdown_rows(world, week=1, now=_ELEVEN_DAYS_IN)["a"]
+    assert (breakdown.rare, breakdown.total) == (2, sum(copies.values()))
 
 
 @pytest.mark.parametrize(
@@ -6213,6 +6316,16 @@ _CARD_REQUEST = {"card_printing_id": str(uuid.uuid4()), "owner_user_id": str(uui
             "list_card_pool_breakdown",
             "GET",
             "card-pool/breakdown",
+            "query",
+            "week",
+            None,
+            1_000,
+            1_001,
+        ),
+        (
+            "list_card_pool",
+            "GET",
+            f"card-pools/{uuid.uuid4()}",
             "query",
             "week",
             None,
