@@ -383,8 +383,11 @@ export function SeasonMatchPage() {
           currentUserId={currentUserId}
           isResultEntryLocked={!matchHasStarted}
           match={match}
+          // A result saved after leaving for another match on this page must not change that match.
           onResultChanged={(saved) =>
-            setMatch((current) => current && { ...current, status: MATCH_STATUS_BY_RESULT[saved.status] })
+            setMatch((current) =>
+              current?.id === saved.matchId ? { ...current, status: MATCH_STATUS_BY_RESULT[saved.status] } : current
+            )
           }
           onUnsavedChange={setHasUnsavedResult}
           season={season}
