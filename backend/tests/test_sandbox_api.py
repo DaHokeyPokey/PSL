@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -32,10 +32,11 @@ SANDBOX_STATUS_PATH = "/api/v1/sandbox/status"
 SANDBOX_CLOCK_PATH = "/api/v1/sandbox/clock"
 DAY = 24 * 60 * 60
 NEW_YORK = ZoneInfo("America/New_York")
-TARGET_DATE = date.today() + timedelta(days=30)
-TARGET_NOW = (datetime.now(UTC) + timedelta(days=30)).replace(microsecond=0)
 # A day step's length depends on the date (23 or 25 hours across a clock change): pin real time.
 FIXED_REAL_NOW = datetime(2026, 11, 24, 15, 30, tzinfo=UTC)
+# Relative to the pinned clock, so the expected offsets don't grow as real time passes.
+TARGET_DATE = FIXED_REAL_NOW.date() + timedelta(days=30)
+TARGET_NOW = FIXED_REAL_NOW + timedelta(days=30)
 
 
 @pytest.fixture
@@ -275,6 +276,7 @@ def test_setting_the_clock_requires_exactly_one_valid_choice(
     assert clock_db.commit_count == 0
 
 
+@pytest.mark.usefixtures("fixed_real_now")
 @pytest.mark.parametrize(
     "payload",
     [

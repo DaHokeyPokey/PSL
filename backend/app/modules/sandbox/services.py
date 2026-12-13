@@ -98,6 +98,8 @@ def _new_offset(
     target_date: date | None,
     target_now: datetime | None,
 ) -> timedelta:
+    if advance_days == 0:
+        return current  # rebuilding the wall time would leave a repeated hour's second occurrence
     if advance_days is not None:
         # New York calendar days: a day across a clock change is 23 or 25 real hours.
         real_now = real_utc_now()
@@ -108,8 +110,9 @@ def _new_offset(
         if moved.astimezone(UTC).astimezone(new_york).replace(tzinfo=None) != wall_time:
             # A time skipped by spring forward: the hour's start in the old offset is the gap's end.
             # shortcut: assumes the clock changes on the hour, as New York's does; look up the
-            # zone's transition instead if the business timezone ever changes.
-            moved = moved.replace(minute=0, second=0, microsecond=0)
+            # zone's transition instead if the business timezone ever changes. Microseconds stay,
+            # so the offset is whole seconds and survives being stored.
+            moved = moved.replace(minute=0, second=0)
         return moved - real_now
     if target_date is not None:
         target_now = datetime.combine(target_date, time(12), tzinfo=ZoneInfo(BUSINESS_TIMEZONE))

@@ -288,6 +288,33 @@ def test_advance_days_into_the_repeated_hour_takes_its_first_occurrence(
     assert FIXED_REAL_NOW + offset == datetime(2027, 11, 7, 5, 30, tzinfo=UTC)
 
 
+def test_a_day_into_the_skipped_hour_keeps_the_real_clock_fraction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_now = datetime(2027, 3, 13, 7, 30, 0, 500_000, tzinfo=UTC)  # 02:30:00.5 EST
+    monkeypatch.setattr(sandbox_services, "real_utc_now", lambda: real_now)
+    db = FakeClockDb(offset_seconds=0)
+
+    _set_clock(db, advance_days=1)
+
+    # The offset is stored in whole seconds: a lost fraction would read back 01:59:59.5 EST.
+    stored = asyncio.run(sandbox_services.read_clock_offset(db))
+    assert real_now + stored == datetime(2027, 3, 14, 7, 0, 0, 500_000, tzinfo=UTC)
+
+
+def test_zero_days_leaves_the_clock_in_the_second_occurrence_of_a_repeated_hour(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 06:30 UTC is the second 01:30 New York on 7 Nov 2027 (EST).
+    monkeypatch.setattr(
+        sandbox_services, "real_utc_now", lambda: datetime(2027, 11, 7, 6, 30, tzinfo=UTC)
+    )
+    db = FakeClockDb(offset_seconds=0)
+
+    assert _set_clock(db, advance_days=0) == timedelta(0)
+    assert db.offset_seconds == 0
+
+
 @pytest.mark.usefixtures("fixed_real_now")
 def test_target_date_moves_to_midday_in_new_york() -> None:
     db = FakeClockDb(offset_seconds=DAY)
