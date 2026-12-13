@@ -19,6 +19,7 @@ from app.modules.imports.xlsx_parser import SheetChoice, parse_xlsx
 
 _ZIP = b"PK\x03\x04"
 _UTF8_BOM = b"\xef\xbb\xbf"
+_UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")  # little- and big-endian
 _TEXT_SUFFIXES = (".txt", ".csv", ".tsv")
 # Content that is never a text import, whatever the file is called.
 _BINARY_SIGNATURES = (
@@ -69,9 +70,14 @@ def parse_import_source(
         if not data.startswith(_ZIP):
             raise _unsupported_format()
         return parse_xlsx(data, kind=kind, sheet_index=sheet_index)
+    if suffix not in _TEXT_SUFFIXES:
+        raise _unsupported_format()
+    # Excel's "Unicode Text" and Notepad's "UTF-16" saves: ask for UTF-8, not another type.
+    if data.startswith(_UTF16_BOMS):
+        raise _invalid_encoding()
     # The parsers accept one leading BOM, so it must not hide a binary signature.
     body = data.removeprefix(_UTF8_BOM)
-    if suffix not in _TEXT_SUFFIXES or body.startswith(_BINARY_SIGNATURES) or b"\x00" in body:
+    if body.startswith(_BINARY_SIGNATURES) or b"\x00" in body:
         raise _unsupported_format()
     try:
         decoded = data.decode("utf-8")  # keeps a BOM; the parsers strip it

@@ -228,6 +228,19 @@ def test_text_files_with_nul_bytes_are_unsupported(filename: str) -> None:
 
 
 @pytest.mark.parametrize("filename", ["deck.txt", "deck.csv", "deck.tsv"])
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be"])
+def test_utf16_text_files_with_a_byte_order_mark_get_the_utf8_message(
+    encoding: str, filename: str
+) -> None:
+    # Excel's "Unicode Text" and Notepad's "UTF-16" saves start with a byte order mark (#647).
+    data = "﻿4 Opt\r\n".encode(encoding)
+
+    assert _fatal(data=data, filename=filename) == INVALID_ENCODING
+    assert _fatal(data=data, filename="deck.pdf") == UNSUPPORTED
+    assert _fatal(data=data[2:], filename=filename) == UNSUPPORTED  # without a BOM: no guessing
+
+
+@pytest.mark.parametrize("filename", ["deck.txt", "deck.csv", "deck.tsv"])
 def test_text_files_must_be_utf8(filename: str) -> None:
     with pytest.raises(ApiError) as caught:
         parse_import_source(kind=DECK, data=b"4 \x93quote\x94 Opt\n", filename=filename)
