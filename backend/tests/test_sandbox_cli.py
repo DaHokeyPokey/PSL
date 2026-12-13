@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import TracebackType
 
 import pytest
@@ -8,9 +8,17 @@ import pytest
 from app.cli import sandbox as sandbox_cli
 from app.core.config import Settings
 from app.modules.audit.models import AuditLog
+from app.modules.sandbox import services as sandbox_services
 from tests.support.sandbox_fakes import FakeClockDb
 
 DAY = 24 * 60 * 60
+# A day step's length depends on the date (23 or 25 hours across a clock change): pin real time.
+FIXED_REAL_NOW = datetime(2026, 11, 24, 15, 30, tzinfo=UTC)
+
+
+@pytest.fixture
+def fixed_real_now(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sandbox_services, "real_utc_now", lambda: FIXED_REAL_NOW)
 
 
 class FakeSessionmaker:
@@ -89,6 +97,7 @@ def test_clock_cli_shows_the_clock_without_moving_it(
     assert clock_db.added == []
 
 
+@pytest.mark.usefixtures("fixed_real_now")
 @pytest.mark.parametrize(
     ("arguments", "expected_offset_seconds"),
     [
