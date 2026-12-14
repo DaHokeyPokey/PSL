@@ -13,7 +13,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from time import monotonic
+from time import monotonic, sleep
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 DEFAULT_RETENTION_COUNT = 0
@@ -809,15 +809,21 @@ class GHCRRegistryClient:
         request = urllib.request.Request(f"https://{self.registry_host}{path}")
         request.add_header("Accept", accept)
         request.add_header("Authorization", f"Bearer {self._bearer}")
-        try:
-            with self._open(request) as response:
-                body = json.loads(response.read().decode("utf-8"))
-                headers = {key.lower(): value for key, value in response.headers.items()}
-                return HttpJsonResponse(body, headers, int(response.status))
-        except urllib.error.HTTPError as error:
-            raise HttpRequestError(f"GHCR registry request failed ({error.code})", error.code) from None
-        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as error:
-            raise CleanupError("GHCR registry request failed") from error
+        retries = 0
+        while True:
+            try:
+                with self._open(request) as response:
+                    body = json.loads(response.read().decode("utf-8"))
+                    headers = {key.lower(): value for key, value in response.headers.items()}
+                    return HttpJsonResponse(body, headers, int(response.status))
+            except urllib.error.HTTPError as error:
+                raise HttpRequestError(f"GHCR registry request failed ({error.code})", error.code) from None
+            except (OSError, json.JSONDecodeError) as error:
+                cause = error.reason if isinstance(error, urllib.error.URLError) else error
+                if retries >= 2 or not isinstance(cause, (TimeoutError, ConnectionError)):
+                    raise CleanupError("GHCR registry request failed") from error
+                retries += 1
+                sleep(retries)
 
     def resolve_tag(self, tag: str) -> str | None:
         if not tag or "/" in tag or "\n" in tag:

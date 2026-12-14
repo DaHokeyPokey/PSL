@@ -9,6 +9,7 @@ import urllib.error
 from collections.abc import Callable, Iterable
 from email.message import Message
 from pathlib import Path
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -242,6 +243,55 @@ class SnapshotRegistry:
 
     def get_referrers(self, image_digest: str) -> list[dict[str, str]]:
         return []
+
+
+def test_ghcr_manifest_retries_transient_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    pauses: list[float] = []
+    monkeypatch.setattr("scripts.ghcr_cleanup.sleep", pauses.append, raising=False)
+    response = MagicMock(status=200, headers={})
+    response.__enter__.return_value = response
+    response.read.side_effect = [TimeoutError(), b'{"schemaVersion":2}']
+    opener = Mock(side_effect=[urllib.error.URLError(ConnectionResetError()), response, response])
+    client = GHCRRegistryClient("token", "actor", opener=opener)
+    monkeypatch.setattr(client, "_fetch_bearer", lambda: "bearer")
+
+    assert client.get_manifest(digest("retry")) == {"schemaVersion": 2}
+    assert opener.call_count == 3
+    assert pauses == [1, 2]
+
+
+def test_ghcr_manifest_stops_after_three_timeouts(monkeypatch: pytest.MonkeyPatch) -> None:
+    pauses: list[float] = []
+    monkeypatch.setattr("scripts.ghcr_cleanup.sleep", pauses.append, raising=False)
+    opener = Mock(side_effect=TimeoutError())
+    client = GHCRRegistryClient("token", "actor", opener=opener)
+    monkeypatch.setattr(client, "_fetch_bearer", lambda: "bearer")
+
+    with pytest.raises(CleanupError, match="GHCR registry request failed"):
+        client.get_manifest(digest("timeout"))
+    assert opener.call_count == 3
+    assert pauses == [1, 2]
+
+
+def test_ghcr_manifest_does_not_retry_forbidden_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    opener = Mock(side_effect=urllib.error.HTTPError("", 403, "forbidden", Message(), None))
+    client = GHCRRegistryClient("token", "actor", opener=opener)
+    monkeypatch.setattr(client, "_fetch_bearer", lambda: "bearer")
+
+    with pytest.raises(HttpRequestError) as exc:
+        client.get_manifest(digest("forbidden"))
+    assert exc.value.status == 403
+    assert opener.call_count == 1
+
+
+def test_ghcr_delete_never_retries_timeouts() -> None:
+    opener = Mock(side_effect=TimeoutError())
+    client = GitHubPackagesClient("token", opener=opener)
+
+    with pytest.raises(CleanupError, match="GitHub Packages API request failed"):
+        client.delete_version(123)
+    assert opener.call_count == 1
+    assert opener.call_args.args[0].get_method() == "DELETE"
 
 
 def test_ghcr_404_referrers_uses_referrers_tag_fallback() -> None:
