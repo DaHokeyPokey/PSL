@@ -9,12 +9,18 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
+from time import monotonic
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-DEFAULT_RETENTION_COUNT = 5
+DEFAULT_RETENTION_COUNT = 0
+_MAX_EXTRA_MANIFESTS = 1000
+_RUN_BUDGET_SECONDS = 5 * 60 * 60  # Leave time to report before the hosted runner's six-hour cutoff.
+_DEPLOYED_TAGS = ("beta", "latest")
+_CHANNEL_TAGS = ("nightly", *_DEPLOYED_TAGS)
 PACKAGE_OWNER = "dahokeypokey"
 PACKAGE_NAME = "psl"
 REGISTRY_REPOSITORY = "dahokeypokey/psl"
@@ -43,6 +49,10 @@ _ARTIFACT_MEDIA_TYPES = frozenset({"application/vnd.oci.artifact.manifest.v1+jso
 
 class CleanupError(RuntimeError):
     """Safe-to-report cleanup failure without response bodies or credentials."""
+
+
+class _GroupChanged(CleanupError):
+    """A successful safety check found that this group is no longer eligible."""
 
 
 class DecisionAction(Enum):
@@ -192,7 +202,7 @@ def _join_safety_reasons(reasons: Iterable[str]) -> str:
 
 def resolve_current_tag_digests(
     versions: Iterable[PackageVersion],
-    required_tags: Sequence[str] = ("beta", "latest"),
+    required_tags: Sequence[str] = _CHANNEL_TAGS,
 ) -> TagResolution:
     matches: dict[str, list[PackageVersion]] = {tag: [] for tag in required_tags}
     for version in versions:
@@ -248,7 +258,7 @@ def classify_versions(
 
     for version in versions:
         if version.digest in current:
-            decisions.append(Decision(version, DecisionAction.KEEP, "current beta/latest digest"))
+            decisions.append(Decision(version, DecisionAction.KEEP, "current channel digest"))
         elif version.tags and version.metadata_complete:
             tags = ", ".join(version.tags)
             decisions.append(Decision(version, DecisionAction.KEEP, f"tagged: {tags}"))
@@ -371,7 +381,7 @@ def revalidate_candidate(
         )
         return Decision(original, DecisionAction.SKIP, reason)
     if refreshed.digest in set(current_tag_digests):
-        return Decision(original, DecisionAction.SKIP, "candidate is current beta/latest digest")
+        return Decision(original, DecisionAction.SKIP, "candidate is current channel digest")
     if refreshed.digest in set(protected_digests):
         return Decision(original, DecisionAction.SKIP, "candidate became explicitly protected")
     if refreshed.digest in set(related_digests):
@@ -490,16 +500,22 @@ class OCIReport:
     missing_manifests: frozenset[str] = frozenset()
 
 
+def _check_deadline(deadline: float | None) -> None:
+    if deadline is not None and monotonic() >= deadline:
+        raise CleanupError("cleanup time budget exhausted; remaining versions left untouched")
+
+
 def _scan_oci_graph(
     registry: Any,
     roots: Iterable[str],
     *,
     max_objects: int = 1000,
+    deadline: float | None = None,
 ) -> OCIReport:
     dependencies: dict[str, set[str]] = {}
     parent_edges: dict[str, set[str]] = {}
     missing_manifests: set[str] = set()
-    queue: list[str] = []
+    queue: deque[str] = deque()
     for root in roots:
         normalized = normalize_digest(root)
         if normalized is None:
@@ -508,11 +524,12 @@ def _scan_oci_graph(
 
     visited: set[str] = set()
     while queue:
-        if len(visited) >= max_objects:
-            raise CleanupError("OCI relationship scan exceeded safety limit")
-        image_digest = queue.pop(0)
+        image_digest = queue.popleft()
         if image_digest in visited:
             continue
+        if len(visited) >= max_objects:
+            raise CleanupError("OCI relationship scan exceeded safety limit")
+        _check_deadline(deadline)
         visited.add(image_digest)
         try:
             manifest = registry.get_manifest(image_digest)
@@ -871,12 +888,22 @@ class GHCRRegistryClient:
         return manifests
 
 
+@dataclass(frozen=True)
+class _GroupCheck:
+    previous: Snapshot
+    expected_versions: frozenset[PackageVersion]
+    group: tuple[PackageVersion, ...]
+    deadline: float
+
+
 def _snapshot(
     packages: GitHubPackagesClient,
     registry: GHCRRegistryClient,
     retention_count: int,
     protected_digests: frozenset[str],
     deployed_digests: frozenset[str],
+    deadline: float | None = None,
+    check: _GroupCheck | None = None,
 ) -> Snapshot:
     versions = packages.list_versions()
     metadata_reasons = [
@@ -887,7 +914,7 @@ def _snapshot(
     resolution = resolve_current_tag_digests(versions)
     registry_tag_digests: set[str] = set()
     tag_reasons: list[str] = []
-    for tag in ("beta", "latest"):
+    for tag in _CHANNEL_TAGS:
         metadata_matches = [version for version in versions if tag in version.tags]
         try:
             registry_digest = registry.resolve_tag(tag)
@@ -919,7 +946,36 @@ def _snapshot(
     relationships_complete = True
     if scan_roots:
         try:
-            report = _scan_oci_graph(registry, scan_roots)
+            # The paginated inventory is already bounded. Limit additional graph discovery.
+            limit = len(scan_roots) + _MAX_EXTRA_MANIFESTS
+            if (
+                check is not None
+                and not metadata_reasons
+                and not tag_reasons
+                and resolution.complete
+                and frozenset(versions) == check.expected_versions
+                and protected_digests == check.previous.protected_digests
+                and deployed_digests == check.previous.deployed_digests
+                and current_tag_digests == check.previous.current_tag_digests
+                and not check.previous.oci_report.missing_manifests
+            ):
+                # Re-read mutable referrers for every kept root and the entire target group.
+                # Only unrelated, unchanged history can reuse the prior complete scan.
+                refresh = protected_roots | {item.digest for item in check.group}
+                refresh.update(item.digest for item in check.previous.plan.historical_retained)
+                live = _scan_oci_graph(registry, refresh, max_objects=limit, deadline=deadline)
+                prior = check.previous.oci_report
+                if (
+                    not live.missing_manifests
+                    and live.dependencies.items() <= prior.dependencies.items()
+                    and all(
+                        children <= prior.parent_edges.get(parent, frozenset())
+                        for parent, children in live.parent_edges.items()
+                    )
+                ):
+                    report = prior
+            if not report.scanned_manifests:
+                report = _scan_oci_graph(registry, scan_roots, max_objects=limit, deadline=deadline)
         except CleanupError as error:
             relationships_complete = False
             relationship_reasons.append(str(error))
@@ -1155,6 +1211,7 @@ def _load_protection(
 
 
 def run(args: argparse.Namespace) -> int:
+    deadline = monotonic() + _RUN_BUDGET_SECONDS
     try:
         if args.retention_count < 0:
             raise CleanupError("retention count must be non-negative")
@@ -1169,12 +1226,16 @@ def run(args: argparse.Namespace) -> int:
             packages, manual_protected, manual_deployed
         )
         if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
-            # Production pulls :latest or :beta, so the images they point at now count as
-            # deployed; keeping them with the manual digests protects them for the whole run.
-            for tag in ("beta", "latest"):
+            # Pin starting digests through every refresh. Nightly must not authorize deletion.
+            for tag in _CHANNEL_TAGS:
                 tag_digest = registry.resolve_tag(tag)
-                if tag_digest is not None:
+                if tag_digest is None:
+                    continue
+                if tag in _DEPLOYED_TAGS:
                     manual_deployed |= {tag_digest}
+                else:
+                    manual_protected |= {tag_digest}
+            protected_digests |= manual_protected
             deployed_digests |= manual_deployed
         initial = _snapshot(
             packages,
@@ -1182,6 +1243,7 @@ def run(args: argparse.Namespace) -> int:
             args.retention_count,
             protected_digests,
             deployed_digests,
+            deadline,
         )
     except (CleanupError, ValueError) as error:
         print(f"SKIP     all versions  {error}")
@@ -1217,19 +1279,25 @@ def run(args: argparse.Namespace) -> int:
     skipped_count = sum(
         decision.action is DecisionAction.SKIP for decision in initial.plan.decisions
     )
-    interrupted = False
-    if not dry_run:
+    interrupted = not initial.safety_complete
+    if interrupted:
+        print(f"SKIP     incomplete safety scan: {initial.safety_reason}")
+    if not dry_run and not interrupted:
+        previous = initial
+        expected = frozenset(initial.versions)
         try:
             groups = deletion_groups(initial)
         except CleanupError as error:
+            interrupted = True
             groups = ()
             for candidate in initial.plan.deletion_candidates:
                 print(format_decision(Decision(candidate, DecisionAction.SKIP, str(error))))
                 skipped_count += 1
         for group in groups:
             try:
+                _check_deadline(deadline)
                 ordered, preflight = _revalidate_group(
-                    group,
+                    _GroupCheck(previous, expected, group, deadline),
                     args,
                     packages,
                     registry,
@@ -1240,6 +1308,9 @@ def run(args: argparse.Namespace) -> int:
                 for member in group:
                     print(format_decision(Decision(member, DecisionAction.SKIP, str(error))))
                 skipped_count += len(group)
+                if not isinstance(error, _GroupChanged):
+                    interrupted = True
+                    break
                 continue
             for position, member in enumerate(ordered):
                 try:
@@ -1253,8 +1324,10 @@ def run(args: argparse.Namespace) -> int:
                         preflight,
                         frozenset(deleted.id for deleted in ordered[:position]),
                     )
+                    _check_deadline(deadline)
                 except CleanupError as error:
-                    # Leave the rest of this group; the next group gets its own full preflight.
+                    # A known state change skips this group. A failed check stops the run.
+                    interrupted = not isinstance(error, _GroupChanged)
                     for remaining in ordered[position:]:
                         reason = f"group stopped before deletion: {error}"
                         print(format_decision(Decision(remaining, DecisionAction.SKIP, reason)))
@@ -1277,9 +1350,18 @@ def run(args: argparse.Namespace) -> int:
                         suffix="deleted",
                     )
                 )
+            else:
+                # Only a fully deleted group can be subtracted from the verified inventory.
+                previous = preflight
+                expected = frozenset(preflight.versions).difference(ordered)
             if interrupted:
                 break
 
+    if interrupted:
+        # Include later groups that we deliberately did not start.
+        skipped_count = sum(
+            decision.action is not DecisionAction.KEEP for decision in initial.plan.decisions
+        ) - deleted_count
     _print_summary(
         initial,
         args.retention_count,
@@ -1291,7 +1373,7 @@ def run(args: argparse.Namespace) -> int:
 
 
 def _revalidate_group(
-    group: tuple[PackageVersion, ...],
+    check: _GroupCheck,
     args: argparse.Namespace,
     packages: GitHubPackagesClient,
     registry: GHCRRegistryClient,
@@ -1307,7 +1389,12 @@ def _revalidate_group(
     fresh_protected, fresh_deployed = _load_protection(packages, manual_protected, manual_deployed)
     if not _authorized_deletion(args, fresh_deployed):
         raise CleanupError("deletion no longer authorized after protection refresh")
-    fresh = _snapshot(packages, registry, args.retention_count, fresh_protected, fresh_deployed)
+    group = check.group
+    fresh = _snapshot(
+        packages, registry, args.retention_count, fresh_protected, fresh_deployed, check.deadline, check
+    )
+    if not fresh.safety_complete:
+        raise CleanupError(f"incomplete safety scan: {fresh.safety_reason}")
     refreshed_by_id = {version.id: version for version in fresh.versions}
     deletion_digests = frozenset(version.digest for version in fresh.plan.deletion_candidates)
     for member in group:
@@ -1322,12 +1409,12 @@ def _revalidate_group(
             relationship_reason=fresh.safety_reason,
         )
         if decision.action is not DecisionAction.DELETE:
-            raise CleanupError(f"deletion group skipped: {decision.reason}")
+            raise _GroupChanged(f"deletion group skipped: {decision.reason}")
     group_ids = frozenset(member.id for member in group)
     for fresh_group in deletion_groups(fresh):
         if frozenset(member.id for member in fresh_group) == group_ids:
             return fresh_group, fresh
-    raise CleanupError("deletion group changed during revalidation")
+    raise _GroupChanged("deletion group changed during revalidation")
 
 
 def _guard_member(
@@ -1343,9 +1430,9 @@ def _guard_member(
     """Check mutable safety state immediately before deleting one group member.
 
     Refreshes the protection file, the full paginated package-version list (all tags),
-    and beta/latest. Uses the group preflight's OCI report instead of rescanning: manifests are immutable,
-    so relationships among undeleted objects are unchanged, and a rescan would see the
-    partly deleted group. Any digest the preflight did not scan stops the group, and so does
+    and all moving channels. Reuses the preflight OCI report because manifests are immutable
+    and a new scan would see the partly deleted group.
+    Any digest the preflight did not scan stops the group, and so does
     any other change since preflight apart from this group's own deletions, because it could
     move the member back inside the retention window.
     Raises CleanupError naming why the member must not be deleted.
@@ -1359,31 +1446,31 @@ def _guard_member(
         raise CleanupError("package metadata became ambiguous before deletion")
     refreshed = next((version for version in versions if version.id == member.id), None)
     if refreshed is None or refreshed.digest != member.digest:
-        raise CleanupError("metadata changed before deletion")
+        raise _GroupChanged("metadata changed before deletion")
     if refreshed.tags:
-        raise CleanupError("candidate became tagged before deletion")
+        raise _GroupChanged("candidate became tagged before deletion")
     # Preflight scanned every listed version, and deleted members drop out of the list,
     # so an unscanned digest is new: its retention position and OCI references are unknown.
     if any(version.digest not in report.scanned_manifests for version in versions):
-        raise CleanupError("package version appeared after group revalidation")
-    # Every tagged version, not only beta/latest, protects its OCI closure.
+        raise _GroupChanged("package version appeared after group revalidation")
+    # Every tagged version, not only the moving channels, protects its OCI closure.
     tag_digests: set[str] = {version.digest for version in versions if version.tags and version.digest}
     moving_tag_digests: set[str] = set()
-    for tag in ("beta", "latest"):
+    for tag in _CHANNEL_TAGS:
         tag_digest = registry.resolve_tag(tag)
         if tag_digest is not None:
             moving_tag_digests.add(tag_digest)
     tag_digests |= moving_tag_digests
     if member.digest in tag_digests:
-        raise CleanupError("candidate became current beta/latest digest")
+        raise _GroupChanged("candidate became current channel digest")
     operational = fresh_protected | fresh_deployed
     if member.digest in operational:
-        raise CleanupError("candidate became explicitly protected")
+        raise _GroupChanged("candidate became explicitly protected")
     unscanned = (operational | tag_digests) - report.scanned_manifests
     if unscanned:
-        raise CleanupError("protected or tagged digest was not scanned during group revalidation")
+        raise _GroupChanged("protected or tagged digest was not scanned during group revalidation")
     if member.digest in _oci_closure(report, operational | tag_digests):
-        raise CleanupError("candidate became required by protected OCI object")
+        raise _GroupChanged("candidate became required by protected OCI object")
     # A newer retained root gaining a tag or protection, or disappearing, shifts the
     # newest-N window without touching this member, so any other change stops the group.
     expected = {version for version in preflight.versions if version.id not in deleted_ids}
@@ -1393,7 +1480,7 @@ def _guard_member(
         or fresh_deployed != preflight.deployed_digests
         or not moving_tag_digests <= preflight.current_tag_digests
     ):
-        raise CleanupError("package state changed after group revalidation")
+        raise _GroupChanged("package state changed after group revalidation")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
