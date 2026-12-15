@@ -13,8 +13,8 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from time import monotonic, sleep
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from time import monotonic, sleep, time
+from typing import Any, Callable, Iterable, Mapping, Sequence, TypeVar
 
 DEFAULT_RETENTION_COUNT = 0
 _MAX_EXTRA_MANIFESTS = 1000
@@ -669,6 +669,37 @@ def collect_protected_oci_digests(
     return _oci_closure(report, roots)
 
 
+class _RateLimited(CleanupError):
+    def __init__(self, delay: int) -> None:
+        super().__init__("GitHub Packages read rate limit reached")
+        self.delay = delay
+
+
+def _quota_delay(headers: Mapping[str, str]) -> int:
+    retry = headers.get("Retry-After", "")
+    reset = headers.get("X-RateLimit-Reset", "")
+    delay = int(retry) if re.fullmatch(r"[0-9]{1,10}", retry) else 0
+    if headers.get("X-RateLimit-Remaining") == "0" and re.fullmatch(r"[0-9]{1,10}", reset):
+        delay = max(delay, int(reset) - int(time()) + 1)
+    return delay
+
+
+_T = TypeVar("_T")
+
+
+def _quota_read(deadline: float, check: Callable[..., _T], *args: object) -> _T:
+    # Restart the entire safety check, not just the page that hit the limit.
+    try:
+        return check(*args)
+    except _RateLimited as error:
+        if monotonic() + error.delay >= deadline:
+            raise CleanupError("rate limit reset exceeds cleanup time budget") from None
+        print(f"GitHub read quota exhausted; rechecking in {error.delay}s", flush=True)
+        sleep(error.delay)
+    _check_deadline(deadline)
+    return check(*args)
+
+
 class GitHubPackagesClient:
     def __init__(
         self,
@@ -688,6 +719,7 @@ class GitHubPackagesClient:
         self.package_name = package_name
         self.repository = repository
         self.api_base = api_base.rstrip("/")
+        self._cache: dict[str, HttpJsonResponse] = {}
         self.opener = opener
         self.timeout = timeout
         encoded_name = urllib.parse.quote(package_name, safe="")
@@ -701,13 +733,34 @@ class GitHubPackagesClient:
         request.add_header("Accept", "application/vnd.github+json")
         request.add_header("Authorization", f"Bearer {self.token}")
         request.add_header("X-GitHub-Api-Version", "2022-11-28")
+        cached = self._cache.get(url) if method == "GET" else None
+        if cached is not None:
+            request.add_header("If-None-Match", cached.headers["etag"])
         try:
             with self.opener(request, timeout=self.timeout) as response:
                 body_bytes = response.read()
                 body = json.loads(body_bytes.decode("utf-8")) if body_bytes else None
                 headers = {key.lower(): value for key, value in response.headers.items()}
-                return HttpJsonResponse(body, headers, int(response.status))
+                result = HttpJsonResponse(body, headers, int(response.status))
+                if method == "GET":
+                    if result.status != 200:
+                        raise CleanupError("unexpected GitHub Packages read status")
+                    if re.fullmatch(r'(?:W/)?"[!#-~]*"', headers.get("etag", "")):
+                        self._cache[url] = result
+                    else:
+                        self._cache.pop(url, None)
+                return result
         except urllib.error.HTTPError as error:
+            error.close()
+            if error.code == 304 and cached is not None:
+                # GitHub may omit the weak prefix on a matching 304 response.
+                etag = error.headers.get("ETag", "")
+                if etag.removeprefix("W/") == cached.headers["etag"].removeprefix("W/"):
+                    return cached
+            if method == "GET" and error.code in (403, 429):
+                delay = _quota_delay(error.headers)
+                if delay:
+                    raise _RateLimited(delay) from None
             raise HttpRequestError(f"GitHub Packages API request failed ({error.code})", error.code) from None
         except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as error:
             raise CleanupError("GitHub Packages API request failed") from error
@@ -1228,8 +1281,8 @@ def run(args: argparse.Namespace) -> int:
             token, repository=os.environ.get("GITHUB_REPOSITORY", REPOSITORY)
         )
         registry = GHCRRegistryClient(token, os.environ.get("GITHUB_ACTOR", PACKAGE_OWNER))
-        protected_digests, deployed_digests = _load_protection(
-            packages, manual_protected, manual_deployed
+        protected_digests, deployed_digests = _quota_read(
+            deadline, _load_protection, packages, manual_protected, manual_deployed
         )
         if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
             # Pin starting digests through every refresh. Nightly must not authorize deletion.
@@ -1243,7 +1296,9 @@ def run(args: argparse.Namespace) -> int:
                     manual_protected |= {tag_digest}
             protected_digests |= manual_protected
             deployed_digests |= manual_deployed
-        initial = _snapshot(
+        initial = _quota_read(
+            deadline,
+            _snapshot,
             packages,
             registry,
             args.retention_count,
@@ -1293,6 +1348,9 @@ def run(args: argparse.Namespace) -> int:
         expected = frozenset(initial.versions)
         try:
             groups = deletion_groups(initial)
+            if args.retention_count == 0:
+                # Removing oldest groups first keeps newer inventory pages unchanged.
+                groups = tuple(reversed(groups))
         except CleanupError as error:
             interrupted = True
             groups = ()
@@ -1302,7 +1360,9 @@ def run(args: argparse.Namespace) -> int:
         for group in groups:
             try:
                 _check_deadline(deadline)
-                ordered, preflight = _revalidate_group(
+                ordered, preflight = _quota_read(
+                    deadline,
+                    _revalidate_group,
                     _GroupCheck(previous, expected, group, deadline),
                     args,
                     packages,
@@ -1320,7 +1380,9 @@ def run(args: argparse.Namespace) -> int:
                 continue
             for position, member in enumerate(ordered):
                 try:
-                    _guard_member(
+                    _quota_read(
+                        deadline,
+                        _guard_member,
                         member,
                         args,
                         packages,

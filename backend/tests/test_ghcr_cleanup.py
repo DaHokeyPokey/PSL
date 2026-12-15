@@ -245,6 +245,86 @@ class SnapshotRegistry:
         return []
 
 
+def package_response(body: object, etag: str) -> MagicMock:
+    response = MagicMock(status=200, headers={"ETag": etag})
+    response.__enter__.return_value = response
+    response.read.return_value = json.dumps(body).encode()
+    return response
+
+
+def package_http_error(status: int, **headers: str) -> urllib.error.HTTPError:
+    message = Message()
+    for name, value in headers.items():
+        message[name] = value
+    return urllib.error.HTTPError("", status, "test", message, None)
+
+
+def test_conditional_inventory_rechecks_every_page_and_sees_new_tags() -> None:
+    items = [
+        {
+            "id": i,
+            "name": digest(str(i)),
+            "created_at": "2026-01-01T00:00:00Z",
+            "metadata": {"container": {"tags": []}},
+        }
+        for i in range(1, 102)
+    ]
+    tagged = dict(items[-1], metadata={"container": {"tags": ["beta"]}})
+    opener = Mock(
+        side_effect=[
+            package_response(items[:100], 'W/"page1"'),
+            package_response(items[100:], '"page2"'),
+            package_http_error(304, ETag='"page1"'),
+            package_response([tagged], '"changed"'),
+        ]
+    )
+    client = GitHubPackagesClient("token", opener=opener)
+
+    before = client.list_versions()
+    after = client.list_versions()
+
+    assert len(before) == len(after) == 101
+    assert before[:-1] == after[:-1]
+    assert before[-1].tags == () and after[-1].tags == ("beta",)
+    assert [call.args[0].get_header("If-none-match") for call in opener.call_args_list] == [
+        None, None, 'W/"page1"', '"page2"',
+    ]
+
+
+def test_conditional_protection_reuses_only_a_matching_validator() -> None:
+    content = base64.b64encode(b'{"protected_digests":[],"deployed_digests":[]}').decode()
+    opener = Mock(
+        side_effect=[
+            package_response({"encoding": "base64", "content": content}, '"config"'),
+            package_http_error(304, ETag='"config"'),
+            package_http_error(304, ETag='"other"'),
+        ]
+    )
+    client = GitHubPackagesClient("token", opener=opener)
+    first = client.get_protection_config()
+    assert client.get_protection_config() == first
+    assert opener.call_args.args[0].get_header("If-none-match") == '"config"'
+    with pytest.raises(CleanupError):
+        client.get_protection_config()
+
+
+def test_conditional_never_reuses_unvalidated_inventory() -> None:
+    opener = Mock(side_effect=[package_response([], "*"), package_http_error(304, ETag="*")])
+    client = GitHubPackagesClient("token", opener=opener)
+    assert client.list_versions() == ()
+    with pytest.raises(CleanupError):
+        client.list_versions()
+    assert opener.call_args.args[0].get_header("If-none-match") is None
+
+
+def test_quota_never_retries_a_delete() -> None:
+    opener = Mock(side_effect=package_http_error(429, **{"Retry-After": "2"}))
+    with pytest.raises(HttpRequestError) as exc:
+        GitHubPackagesClient("token", opener=opener).delete_version(123)
+    assert exc.value.status == 429
+    assert opener.call_count == 1
+
+
 def test_ghcr_manifest_retries_transient_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     pauses: list[float] = []
     monkeypatch.setattr("scripts.ghcr_cleanup.sleep", pauses.append, raising=False)
@@ -972,7 +1052,7 @@ def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPa
     mutated_plan = classify_versions(
         versions,
         retention_count=0,
-        related_digests={first.digest},
+        related_digests={second.digest},
     )
     mutated = Snapshot(
         versions=versions,
@@ -980,7 +1060,7 @@ def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPa
         current_tag_digests=frozenset(),
         protected_digests=frozenset(),
         deployed_digests=frozenset(),
-        related_digests=frozenset({first.digest}),
+        related_digests=frozenset({second.digest}),
         relationships_complete=True,
         safety_complete=True,
         safety_reason="",
@@ -1032,7 +1112,7 @@ def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPa
 
     assert result == 0
     assert snapshot_calls == 3
-    assert deleted == [second.id]
+    assert deleted == [first.id]
 
 
 def test_dry_run_output_is_explicit() -> None:
@@ -1300,6 +1380,68 @@ def retention_one_args() -> argparse.Namespace:
     args = cleanup_args()
     args.retention_count = 1
     return args
+
+
+def test_zero_history_groups_oldest_first_still_delete_the_parent_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [], second_old_root=True)
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+
+    assert run(cleanup_args()) == 0
+    assert packages.deleted[:2] == [named["old_root"].id, named["old_index"].id]
+    assert packages.deleted[-1] == named["newest"].id
+    assert named["deployed"].id not in packages.deleted
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "delay"),
+    [
+        (403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1010"}, 11),
+        (429, {"Retry-After": "4"}, 4),
+    ],
+)
+def test_quota_wait_rechecks_protection_before_delete(
+    monkeypatch: pytest.MonkeyPatch, status: int, headers: dict[str, str], delay: int,
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    deployed = {named["deployed"].digest}
+    packages.protection.append(file_protection(deployed=deployed))
+    client = GitHubPackagesClient("token", opener=Mock(side_effect=package_http_error(status, **headers)))
+    pauses: list[float] = []
+
+    def wait(seconds: float) -> None:
+        pauses.append(seconds)
+        packages.protection[0] = file_protection(deployed=deployed, protected={named["old_index"].digest})
+
+    def exhaust_quota() -> None:
+        client.list_versions()
+
+    monkeypatch.setattr("scripts.ghcr_cleanup.time", lambda: 1000, raising=False)
+    monkeypatch.setattr("scripts.ghcr_cleanup.sleep", wait)
+    mutate_before_call(monkeypatch, packages, "list_versions", 3, exhaust_quota)
+    assert run(retention_one_args()) == 0
+    assert pauses == [delay]
+    assert packages.deleted == []
+
+
+@pytest.mark.parametrize("headers", [{}, {"Retry-After": "invalid"}, {"Retry-After": "20000"}])
+def test_quota_does_not_wait_on_ambiguous_or_over_budget_errors(
+    monkeypatch: pytest.MonkeyPatch, headers: dict[str, str],
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+    client = GitHubPackagesClient("token", opener=Mock(side_effect=package_http_error(403, **headers)))
+    pauses: list[float] = []
+    monkeypatch.setattr("scripts.ghcr_cleanup.sleep", pauses.append)
+
+    def fail_read() -> None:
+        client.list_versions()
+
+    mutate_before_call(monkeypatch, packages, "list_versions", 3, fail_read)
+    assert run(retention_one_args()) == 1
+    assert pauses == []
+    assert packages.deleted == []
 
 
 def test_destructive_run_deletes_whole_oci_closure_parent_first(
