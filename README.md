@@ -62,17 +62,25 @@ Backend (`pip-audit` through `scripts/check_dependency_audit.py`) and frontend (
 
 ## CI and quality gates
 
-`ci.yml` runs on pushes to `main` and `feature/**` and on manual dispatch. Its jobs: backend (dependency audit, ruff, mypy, tests with coverage, OpenAPI drift check), backend PostgreSQL integration, frontend (dependency audit, lint, typecheck, coverage, generated API type check, build), Playwright E2E, k6 smoke, the Docker migration gate, and Docker avatar-volume validation. The image job publishes only after all of them pass.
+Target feature pull requests at `nightly`, the default branch. Promote reviewed batches from `nightly` to `beta`, then from `beta` to `main`. Both promotions require owner approval. Start `hotfix/**` branches from `main` and sync approved fixes back through `beta` to `nightly`.
 
-`ci-pr.yml` runs the reusable validation suite in `ci-validation.yml` for fork pull requests and same-repository `dependabot/` branches, without GHCR login or publishing. A same-repository `feature/**` pull request relies on its branch push run instead, so check names are not duplicated. Details: [CI reproducibility and maintenance](docs/software/README.md#ci-reproducibility-and-maintenance).
+`ci.yml` validates pushes to those three permanent branches, `feature/**` and `hotfix/**`, plus manual runs. Backend and frontend tests, lint, type checks, dependency audits, API contract checks and the frontend build always run. Full validation adds PostgreSQL integration, Playwright E2E, k6 smoke and Docker migration and avatar-volume checks. Only narrowly scoped feature pushes can skip selected checks.
+
+Pull requests never publish. For a same-repository `feature/**` pull request into `nightly`, verify the push run for the exact head commit. All other pull requests get [full read-only validation](docs/software/README.md#ci-reproducibility-and-maintenance).
 
 ## Image channels and deployment
 
-- A `feature/**` branch push publishes only `ghcr.io/dahokeypokey/psl:beta`.
-- A `main` push publishes only `ghcr.io/dahokeypokey/psl:latest`.
-- A trusted manual dispatch with `publish_image` uses the same branch-to-channel mapping. Fork pull request validation builds and tests the image with `push: false`.
-- `beta` and `latest` are moving selectors, not rollback identifiers. CI prints each publication's immutable digest in its job output and Step Summary. Deploy and roll back with `PSL_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>`, running the migration sequence for that exact image; a rollback digest must run code that supports the current database revision.
-- A weekly workflow reports GHCR history it could delete and deletes only when explicitly enabled. Before relying on an old digest for rollback, protect it in `.github/ghcr-protection.json` on `main`. Runbook: [GHCR history retention and cleanup](docs/software/README.md#ghcr-history-retention-and-cleanup).
+Only these branches publish after full validation in the canonical repository:
+
+| Branch | GHCR image | Purpose |
+| --- | --- | --- |
+| `nightly` | `ghcr.io/dahokeypokey/psl:nightly` | Integration |
+| `beta` | `ghcr.io/dahokeypokey/psl:beta` | Release candidate |
+| `main` | `ghcr.io/dahokeypokey/psl:latest` | Stable release |
+
+Pushes publish automatically on these branches. Manual runs require `publish_image` to be selected. Feature and hotfix branches validate only. **Publishing does not deploy.** See the [controlled rollout checklist](docs/software/README.md#controlled-rollout).
+
+Tags move. Pin `PSL_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>` to the immutable digest in the publication summary for both migration and web startup. Before rollback, confirm schema compatibility and [protect the known-good digest](docs/software/README.md#ghcr-history-retention-and-cleanup) in `.github/ghcr-protection.json` on `main`.
 
 ### Deployment sequence
 

@@ -2,7 +2,8 @@ name: Pull request validation
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    # Retargeting a feature PR away from nightly requires full validation too.
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
@@ -25,6 +26,16 @@ jobs:
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
       startsWith(github.event.pull_request.head.ref, 'dependabot/')
+    permissions:
+      contents: read
+      packages: none
+    uses: ./.github/workflows/ci-validation.yml
+
+  trusted-validation:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !startsWith(github.head_ref, 'dependabot/') &&
+      (github.base_ref != 'nightly' || !startsWith(github.head_ref, 'feature/'))
     permissions:
       contents: read
       packages: none

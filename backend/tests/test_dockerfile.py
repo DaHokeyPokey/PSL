@@ -222,6 +222,17 @@ def _workflow_text(name: str) -> str:
     return (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
 
 
+def _workflow_job(workflow: str, name: str) -> str:
+    _, header, body = _without_comment_lines(workflow).partition(f"\n  {name}:\n")
+    assert header, f"Missing workflow job: {name}"
+    return re.split(r"\n  [\w-]+:\n", body, maxsplit=1)[0]
+
+
+def _job_needs(job: str) -> set[str]:
+    needs = job.partition("    needs: ")[2].partition("\n")[0].strip("[]")
+    return {name.strip() for name in needs.split(",") if name.strip()}
+
+
 def test_ci_controls_uv_version_and_reports_installed_version() -> None:
     pyproject = (ROOT / "backend" / "pyproject.toml").read_text(encoding="utf-8")
     workflow = _workflow_text("ci.yml")
@@ -256,22 +267,17 @@ def test_workflow_concurrency_cancels_same_branch_runs_and_queues_channel_publis
     release = _workflow_text("release.yml")
     labeler = _workflow_text("labeler.yml")
     label_sync = _workflow_text("label-sync.yml")
-    publication = ci.split("  docker-image:\n", 1)[1]
+    publication = _workflow_job(ci, "docker-image")
 
-    # A push cancels only an older run of the same branch, never another feature branch's run.
-    assert (
-        "concurrency:\n"
-        "  group: ci-${{ github.ref }}\n"
-        "  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/feature/') }}\n"
-    ) in ci
-    assert "&& 'beta' || github.ref" not in ci
-    assert "github.event.pull_request.number" not in ci
-    # Publishes to one channel queue behind each other instead of cancelling.
+    # Each publishing branch owns one channel. Beta and nightly must not share a queue.
     assert (
         "    concurrency:\n"
-        "      group: ghcr-${{ github.ref == 'refs/heads/main' && 'latest' || 'beta' }}\n"
+        "      group: ghcr-${{ github.ref_name }}\n"
         "      cancel-in-progress: false\n"
     ) in publication
+    assert "concurrency:\n  group: ci-${{ github.ref }}\n" in ci
+    assert "  cancel-in-progress: ${{ github.event_name == 'push' }}\n" in ci
+    assert "github.event.pull_request.number" not in ci
     assert ci.count("concurrency:") == 2
     assert "group: image-publication-" not in ci
     assert "group: release-${{ github.ref }}" in release
@@ -282,6 +288,13 @@ def test_workflow_concurrency_cancels_same_branch_runs_and_queues_channel_publis
     assert "cancel-in-progress: false" in label_sync
 
 
+def test_ci_validates_all_development_and_release_branch_pushes() -> None:
+    workflow = _without_comment_lines(_workflow_text("ci.yml"))
+    push = workflow.partition("  push:\n    branches:\n")[2].partition("\n\n")[0]
+    branches = {line.strip().removeprefix("- ").strip("'\"") for line in push.splitlines()}
+    assert branches == {"feature/**", "hotfix/**", "nightly", "beta", "main"}
+
+
 def test_ci_preserves_validation_permissions_and_image_gate() -> None:
     workflow = _workflow_text("ci.yml")
     validation_workflow = _workflow_text("ci-validation.yml")
@@ -289,16 +302,16 @@ def test_ci_preserves_validation_permissions_and_image_gate() -> None:
     assert "permissions:\n      contents: read" in workflow
     assert "workflow_call:" not in workflow
     assert "workflow_call:" in validation_workflow
-    assert "push:\n    branches:\n      - main\n      - 'feature/**'" in workflow
-    assert "workflow_dispatch:" in workflow
-    assert "github.event_name == 'push'" in workflow
-    assert "github.ref == 'refs/heads/main'" in workflow
-    assert "inputs.publish_image" in workflow
-    assert "needs: [backend, backend-postgres-integration, frontend, e2e, k6-smoke, docker-migration-gate]" in workflow
-    assert "needs: [backend, backend-postgres-integration, frontend, docker-migration-gate]" in validation_workflow
-    for gate in ("backend:", "backend-postgres-integration:", "frontend:", "e2e:", "k6-smoke:", "docker-migration-gate:"):
-        assert gate in workflow
-        assert gate in validation_workflow
+    dispatch = workflow.partition("  workflow_dispatch:\n")[2].partition("\n  push:")[0]
+    assert "publish_image:" in dispatch
+    assert "default: false" in dispatch
+    gates = {"backend", "backend-postgres-integration", "frontend", "docker-migration-gate"}
+    assert gates <= _job_needs(_workflow_job(validation_workflow, "docker-image-validation"))
+    gates |= {"e2e", "k6-smoke"}
+    assert gates <= _job_needs(_workflow_job(workflow, "docker-avatar-volume-validation"))
+    for gate in gates:
+        assert f"  {gate}:\n" in workflow
+        assert f"  {gate}:\n" in validation_workflow
     assert "packages: write" in workflow
     assert "packages: write" not in validation_workflow
     assert "password: ${{ github.token }}" in workflow
@@ -366,27 +379,40 @@ def test_fork_pull_request_validation_has_no_package_write_ceiling() -> None:
 def test_dependabot_pull_requests_run_reusable_validation() -> None:
     workflow = _workflow_text("ci-pr.yml")
 
-    assert "  dependabot-validation:\n" in workflow
-    assert "github.event.pull_request.head.repo.full_name == github.repository" in workflow
-    assert "startsWith(github.event.pull_request.head.ref, 'dependabot/')" in workflow
-    assert workflow.count("uses: ./.github/workflows/ci-validation.yml") == 2
+    job = _workflow_job(workflow, "dependabot-validation")
+    assert "github.event.pull_request.head.repo.full_name == github.repository" in job
+    assert "startsWith(github.event.pull_request.head.ref, 'dependabot/')" in job
+    assert "uses: ./.github/workflows/ci-validation.yml" in job
 
 
 def test_ci_deduplicates_trusted_feature_pull_requests() -> None:
     workflow = _workflow_text("ci.yml")
     pull_request_workflow = _workflow_text("ci-pr.yml")
-    validation_workflow = _workflow_text("ci-validation.yml")
 
     trigger = workflow.split("permissions:\n", 1)[0]
     assert "  pull_request:\n" not in trigger
     assert "  workflow_call:" not in trigger
     assert "  pull_request:\n" in pull_request_workflow.split("permissions:\n", 1)[0]
-    assert "  fork-validation:\n" in pull_request_workflow
-    assert "github.event.pull_request.head.repo.full_name != github.repository" in pull_request_workflow
-    assert "uses: ./.github/workflows/ci-validation.yml" in pull_request_workflow
+    fork = _workflow_job(pull_request_workflow, "fork-validation")
+    assert "github.event.pull_request.head.repo.full_name != github.repository" in fork
+    assert "uses: ./.github/workflows/ci-validation.yml" in fork
     assert "packages: none" in pull_request_workflow
     assert "packages: write" not in pull_request_workflow
 
+    # Only feature -> nightly has equivalent coverage from the feature push.
+    trusted = _workflow_job(pull_request_workflow, "trusted-validation")
+    assert "github.event.pull_request.head.repo.full_name == github.repository" in trusted
+    assert "!startsWith(github.head_ref, 'dependabot/')" in trusted
+    assert (
+        "(github.base_ref != 'nightly' || !startsWith(github.head_ref, 'feature/'))"
+        in " ".join(trusted.split())
+    )
+    assert "uses: ./.github/workflows/ci-validation.yml" in trusted
+    assert pull_request_workflow.count("uses: ./.github/workflows/ci-validation.yml") == 3
+
+
+def test_promotion_and_hotfix_prs_run_full_validation_without_publishing() -> None:
+    validation_workflow = _workflow_text("ci-validation.yml")
     for job in (
         "backend",
         "backend-postgres-integration",
@@ -395,8 +421,9 @@ def test_ci_deduplicates_trusted_feature_pull_requests() -> None:
         "k6-smoke",
         "docker-migration-gate",
     ):
-        assert f"  {job}:\n    if:" not in workflow
-        assert f"  {job}:\n    runs-on:" in validation_workflow
+        header = _workflow_job(validation_workflow, job).partition("    steps:")[0]
+        assert "    if:" not in header, job
+    assert "push: true" not in validation_workflow
 
     validation = validation_workflow.split("  docker-image-validation:\n", 1)[1]
     assert "if: >-\n      always() &&" in validation
@@ -404,19 +431,84 @@ def test_ci_deduplicates_trusted_feature_pull_requests() -> None:
     assert "contains(needs.*.result, 'skipped')" in validation
 
 
+def test_ci_keeps_baseline_checks_unconditional() -> None:
+    workflow = _workflow_text("ci.yml")
+    for name, commands in {
+        "backend": ("pytest", "ruff check", "mypy", "export_openapi.py --check", "pip-audit"),
+        "frontend": (
+            "npm run test:coverage",
+            "npm run lint",
+            "npm run typecheck",
+            "npm run api:check",
+            "npm run security:audit",
+        ),
+    }.items():
+        job = _workflow_job(workflow, name)
+        assert "    if:" not in job.partition("    steps:")[0], name
+        for command in commands:
+            assert command in job, (name, command)
+
+
+@pytest.mark.parametrize(
+    ("job", "risk_output"),
+    [
+        ("backend-postgres-integration", "postgres"),
+        ("e2e", "e2e"),
+        ("k6-smoke", "full"),
+        ("docker-migration-gate", "docker"),
+        ("docker-avatar-volume-validation", "docker"),
+    ],
+)
+def test_only_feature_pushes_can_skip_explicitly_unneeded_checks(job: str, risk_output: str) -> None:
+    workflow = _workflow_text("ci.yml")
+    header = _workflow_job(workflow, job).partition("    steps:")[0]
+    assert "risk" in _job_needs(header), job
+    # Missing outputs must not be interpreted as permission to skip a required check.
+    required = (
+        "github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/feature/') || "
+        "needs.risk.outputs.full != 'false'"
+    )
+    if risk_output != "full":
+        required += f" || needs.risk.outputs.{risk_output} != 'false'"
+    assert required in " ".join(header.split()), job
+
+
+def test_ci_publisher_is_limited_to_release_branches_and_explicit_events() -> None:
+    publication = _workflow_job(_workflow_text("ci.yml"), "docker-image")
+    condition = publication.partition("    if: >-")[2].partition("    needs:")[0]
+    assert " ".join(condition.split()) == (
+        "github.repository == 'DaHokeyPokey/PSL' && "
+        "(github.event_name == 'push' || "
+        "(github.event_name == 'workflow_dispatch' && inputs.publish_image == true)) && "
+        "(github.ref == 'refs/heads/nightly' || github.ref == 'refs/heads/beta' || "
+        "github.ref == 'refs/heads/main')"
+    )
+
+
 def test_ci_publishes_only_allowlisted_moving_channel_tags() -> None:
     workflow = _workflow_text("ci.yml")
-    publication = workflow.split("  docker-image:\n", 1)[1]
-
-    assert "push:\n    branches:\n      - main\n      - 'feature/**'" in workflow
-    assert "type=raw,value=beta,enable=${{ startsWith(github.ref, 'refs/heads/feature/') }}" in publication
-    assert "type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}" in publication
-    assert "github.repository == 'DaHokeyPokey/PSL'" in publication
-    publication_condition = publication.split("    if: >-\n", 1)[1].split("    needs:", 1)[0]
-    assert "github.event_name == 'pull_request'" not in publication_condition
+    publication = _workflow_job(workflow, "docker-image")
+    tags = publication.partition("          tags: |\n")[2].partition("\n      - ")[0]
+    assert {line.strip() for line in tags.splitlines() if line.strip()} == {
+        "type=raw,value=nightly,enable=${{ github.ref == 'refs/heads/nightly' }}",
+        "type=raw,value=beta,enable=${{ github.ref == 'refs/heads/beta' }}",
+        "type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}",
+    }
     assert "latest=false" in publication
+    assert "tags: ${{ steps.metadata.outputs.tags }}" in publication
+    assert workflow.count("push: true") == 1
+    assert "push: true" in publication
     for forbidden in ("type=raw,value=edge", "type=ref,event=branch", "type=sha"):
         assert forbidden not in workflow
+
+
+def test_ci_rechecks_branch_tip_inside_the_publication_queue() -> None:
+    publication = _workflow_job(_workflow_text("ci.yml"), "docker-image")
+    before_build, build, _ = publication.partition("uses: docker/build-push-action@")
+    assert build
+    # An older run can reach the channel queue after a newer run has published.
+    assert 'git ls-remote --exit-code origin "$GITHUB_REF"' in before_build
+    assert 'test "$current_sha" = "$GITHUB_SHA"' in before_build
 
 
 def test_image_publication_reports_digest_after_all_gates() -> None:

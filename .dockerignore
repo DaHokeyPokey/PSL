@@ -44,6 +44,7 @@ htmlcov
 .lazytrails
 .agents
 prompts
+PSL mockups/
 backend/tests
 frontend/tests
 backend/AGENTS.md
