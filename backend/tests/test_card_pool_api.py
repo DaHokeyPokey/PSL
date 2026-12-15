@@ -4455,6 +4455,24 @@ def test_list_card_pool_as_of_a_week_lists_what_the_breakdown_counts(
     assert sum(copies.values()) == breakdown.total
 
 
+@pytest.mark.parametrize("reader", ["viewer", "breakdown"])
+def test_past_week_reads_copies_and_later_changes_in_one_statement(reader: str) -> None:
+    world = _weekly_breakdown_world()
+    world.db = _RecordingSQLiteSession(world.db.session)
+    if reader == "viewer":
+        total = sum(_read_pool_as_of(world, week=1).values())
+    else:
+        total = _read_breakdown_rows(world, week=1, now=_ELEVEN_DAYS_IN)["a"].total
+    assert total == 4
+
+    # Separate statements can see different commits under PostgreSQL READ COMMITTED.
+    tables = ("season_card_pool_entries", "season_card_pool_weekly_intake_entries")
+    reads = [str(statement) for statement in world.db.statements]
+    inventory = [sql for sql in reads if any(table in sql for table in tables)]
+    assert len(inventory) == 1
+    assert all(table in inventory[0] for table in tables)
+
+
 def test_list_card_pool_as_of_a_week_keeps_a_later_finish_change_in_the_printings_total() -> None:
     # A changed all three rares to foil after Week 2's add, which named a non-foil rare (#334).
     world = _weekly_breakdown_world(rare_finish=CardFinish.FOIL)

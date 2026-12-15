@@ -8,7 +8,19 @@ from datetime import date, datetime, time, timedelta
 from typing import Any, Literal, Protocol, cast
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, Select, and_, case, delete, exists, func, or_, select, text
+from sqlalchemy import (
+    ColumnElement,
+    Select,
+    and_,
+    case,
+    delete,
+    exists,
+    func,
+    literal,
+    or_,
+    select,
+    text,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased
 
@@ -2417,16 +2429,40 @@ async def load_season_pool_card_names(
 _PoolCopyKey = tuple[uuid.UUID, uuid.UUID, CardFinish]
 
 
-async def _later_weekly_add_changes(
+def _stored_pool_quantities(
+    season_id: uuid.UUID, owner_user_ids: Collection[uuid.UUID]
+) -> Select[tuple[uuid.UUID, uuid.UUID, CardFinish, int]]:
+    # The stored rows list_card_pool reads; included basic lands never count (#333).
+    return (
+        select(
+            SeasonCardPoolEntry.user_id,
+            SeasonCardPoolEntry.card_printing_id,
+            SeasonCardPoolEntry.finish,
+            SeasonCardPoolEntry.quantity,
+        )
+        .join(CardPrinting, SeasonCardPoolEntry.card_printing_id == CardPrinting.id)
+        .where(
+            *season_pool_row_conditions(season_id),
+            SeasonCardPoolEntry.user_id.in_(owner_user_ids),
+        )
+    )
+
+
+@dataclass(frozen=True)
+class _PastWeekPool:
+    copies: dict[_PoolCopyKey, int]
+    stored: dict[_PoolCopyKey, tuple[uuid.UUID, datetime, datetime]]
+
+
+async def _past_week_pool(
     db: CardPoolDbSession,
     *,
     season: Season,
     owner_user_ids: Collection[uuid.UUID],
     week: int | None,
     now: datetime | None,
-) -> dict[_PoolCopyKey, int] | None:
-    """The Weekly Add changes after Week `week` (a round number), to take back from today's
-    pools; None from the Season page's current week on, and without a week: today's pools.
+) -> _PastWeekPool | None:
+    """Copies as of Week `week` (a round number); None for today's pools.
 
     The current week is the latest round started by the league's today (#514), not the
     calendar's Weekly Add week: a result opens the next Weekly Add before the calendar does
@@ -2447,14 +2483,15 @@ async def _later_weekly_add_changes(
     current_round = _current_round(tuple(rounds.scalars().all()), now=now)
     if current_round is None or week >= current_round.round_number:
         return None
+    stored = _stored_pool_quantities(season.id, owner_user_ids)
     # Week N's Weekly Add is stored week N + 1 (#451). A commissioner's direct edit records no
     # week, so it stays in every week.
-    later = await db.execute(
+    later = (
         select(
             SeasonCardPoolWeeklyIntakeEntry.user_id,
             SeasonCardPoolWeeklyIntakeEntry.card_printing_id,
             SeasonCardPoolWeeklyIntakeEntry.finish,
-            func.sum(SeasonCardPoolWeeklyIntakeEntry.quantity_delta),
+            -func.sum(SeasonCardPoolWeeklyIntakeEntry.quantity_delta),
         )
         .join(CardPrinting, SeasonCardPoolWeeklyIntakeEntry.card_printing_id == CardPrinting.id)
         .where(
@@ -2469,11 +2506,26 @@ async def _later_weekly_add_changes(
             SeasonCardPoolWeeklyIntakeEntry.finish,
         )
     )
-    return {(owner, printing, finish): delta for owner, printing, finish, delta in later.all()}
+    # One statement sees both sides of a Weekly Add at the same READ COMMITTED snapshot.
+    # UNION ALL also keeps changes to a printing that no longer has a stored row.
+    snapshot = await db.execute(
+        stored.add_columns(
+            SeasonCardPoolEntry.id, SeasonCardPoolEntry.created_at, SeasonCardPoolEntry.updated_at
+        ).union_all(later.add_columns(literal(None), literal(None), literal(None)))
+    )
+    by_printing: defaultdict[tuple[uuid.UUID, uuid.UUID], Counter[CardFinish]] = defaultdict(
+        Counter
+    )
+    entries = {}
+    for owner, printing, finish, quantity, entry_id, created, updated in snapshot.all():
+        by_printing[owner, printing][finish] += quantity
+        if entry_id is not None:
+            entries[owner, printing, finish] = (entry_id, created, updated)
+    return _PastWeekPool(_pool_copies_as_of_week(by_printing), entries)
 
 
 def _pool_copies_as_of_week(
-    copies: Mapping[_PoolCopyKey, int], later: Mapping[_PoolCopyKey, int]
+    by_printing: Mapping[tuple[uuid.UUID, uuid.UUID], Counter[CardFinish]],
 ) -> dict[_PoolCopyKey, int]:
     """Today's copies with the later weeks' changes taken back, by printing.
 
@@ -2482,13 +2534,6 @@ def _pool_copies_as_of_week(
     it is short come back from the printing's other finishes. A printing at 0 or below (a later
     commissioner edit took more out than its later weeks added) is left out.
     """
-    by_printing: defaultdict[tuple[uuid.UUID, uuid.UUID], Counter[CardFinish]] = defaultdict(
-        Counter
-    )
-    for (owner, printing, finish), quantity in copies.items():
-        by_printing[owner, printing][finish] += quantity
-    for (owner, printing, finish), delta in later.items():
-        by_printing[owner, printing][finish] -= delta
     as_of: dict[_PoolCopyKey, int] = {}
     for (owner, printing), finishes in by_printing.items():
         short = -sum(quantity for quantity in finishes.values() if quantity < 0)
@@ -2504,38 +2549,29 @@ def _pool_copies_as_of_week(
 async def _card_pool_rows_as_of_week(
     db: CardPoolDbSession,
     *,
-    stored: Sequence[tuple[SeasonCardPoolEntry, CardPrinting, ScryfallSet]],
-    later: Mapping[_PoolCopyKey, int],
+    pool: _PastWeekPool,
     owner_membership: SeasonParticipant,
 ) -> list[tuple[SeasonCardPoolEntry, CardPrinting, ScryfallSet]]:
     """One owner's stored rows as of a week, in list_card_pool's order. Each is a transient
     row, never added to the session, so the stored rows never change."""
-    entries = {(entry.card_printing_id, entry.finish): entry for entry, _, _ in stored}
-    copies = _pool_copies_as_of_week(
-        {
-            (owner_membership.user_id, printing, finish): entry.quantity
-            for (printing, finish), entry in entries.items()
-        },
-        later,
+    if not pool.copies:
+        return []
+    result = await db.execute(
+        select(CardPrinting, ScryfallSet)
+        .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
+        .where(CardPrinting.id.in_({printing for _, printing, _ in pool.copies}))
     )
-    cards = {card.id: (card, set_record) for _, card, set_record in stored}
-    # A printing a later week took out has no stored row left to read its card from.
-    missing = {printing for _, printing, _ in copies} - cards.keys()
-    if missing:
-        result = await db.execute(
-            select(CardPrinting, ScryfallSet)
-            .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
-            .where(CardPrinting.id.in_(missing))
-        )
-        cards.update({card.id: (card, set_record) for card, set_record in result.all()})
+    cards = {card.id: (card, set_record) for card, set_record in result.all()}
     rows: list[tuple[SeasonCardPoolEntry, CardPrinting, ScryfallSet]] = []
-    for (owner, printing, finish), quantity in copies.items():
-        stored_entry = entries.get((printing, finish))
-        entry_id = (
-            stored_entry.id
-            if stored_entry
-            else uuid.uuid5(owner_membership.season_id, f"pool-week:{owner}:{printing}:{finish}")
-        )
+    for (owner, printing, finish), quantity in pool.copies.items():
+        stored = pool.stored.get((owner, printing, finish))
+        if stored is not None:
+            entry_id, created, updated = stored
+        else:
+            entry_id = uuid.uuid5(
+                owner_membership.season_id, f"pool-week:{owner}:{printing}:{finish}"
+            )
+            created = updated = owner_membership.joined_at
         entry = SeasonCardPoolEntry(
             id=entry_id,
             season_id=owner_membership.season_id,
@@ -2543,8 +2579,8 @@ async def _card_pool_rows_as_of_week(
             card_printing_id=printing,
             finish=finish,
             quantity=quantity,
-            created_at=stored_entry.created_at if stored_entry else owner_membership.joined_at,
-            updated_at=stored_entry.updated_at if stored_entry else owner_membership.joined_at,
+            created_at=created,
+            updated_at=updated,
         )
         rows.append((entry, *cards[printing]))
     finishes = list(CardFinish)
@@ -2611,21 +2647,17 @@ async def list_card_pool(
             SeasonCardPoolEntry.id.asc(),
         )
     )
-    later = await _later_weekly_add_changes(
+    past_pool = await _past_week_pool(
         db, season=season, owner_user_ids=(owner_user_id,), week=week, now=now
     )
     week_row_count: int | None = None
-    if later is None:
+    if past_pool is None:
         result = await db.execute(stored_rows.limit(limit + 1).offset(offset))
         rows = cast(list[tuple[SeasonCardPoolEntry, CardPrinting, ScryfallSet]], result.all())
     else:
         # As of a week, the whole pool is worked out, then paged.
-        result = await db.execute(stored_rows)
         week_rows = await _card_pool_rows_as_of_week(
-            db,
-            stored=cast(list[tuple[SeasonCardPoolEntry, CardPrinting, ScryfallSet]], result.all()),
-            later=later,
-            owner_membership=owner_membership,
+            db, pool=past_pool, owner_membership=owner_membership
         )
         week_row_count = len(week_rows)
         rows = week_rows[offset : offset + limit + 1]
@@ -2710,32 +2742,17 @@ async def list_card_pool_breakdown(
         .order_by(SeasonParticipant.user_id)
     )
     owner_ids = owner_result.scalars().all()
-    # The stored rows list_card_pool reads; the included basic lands are never counted (#333).
-    pool_rows = await db.execute(
-        select(
-            SeasonCardPoolEntry.user_id,
-            SeasonCardPoolEntry.card_printing_id,
-            SeasonCardPoolEntry.finish,
-            SeasonCardPoolEntry.quantity,
-        )
-        .join(CardPrinting, SeasonCardPoolEntry.card_printing_id == CardPrinting.id)
-        .where(
-            *season_pool_row_conditions(season.id),
-            SeasonCardPoolEntry.user_id.in_(owner_ids),
-        )
-    )
-    copies = {
-        (owner, printing, finish): quantity
-        for owner, printing, finish, quantity in pool_rows.all()
-    }
-    # Before the Season page's current week, as of the week; from it on and without one, today's
-    # pools, early bye-week adds too (AID-391). list_card_pool reads the same copies for a week,
-    # so the pool pop-up's count is this Total (#655).
-    later = await _later_weekly_add_changes(
+    past_pool = await _past_week_pool(
         db, season=season, owner_user_ids=owner_ids, week=week, now=now
     )
-    if later is not None:
-        copies = _pool_copies_as_of_week(copies, later)
+    if past_pool is not None:
+        copies = past_pool.copies
+    else:
+        pool_rows = await db.execute(_stored_pool_quantities(season.id, owner_ids))
+        copies = {
+            (owner, printing, finish): quantity
+            for owner, printing, finish, quantity in pool_rows.all()
+        }
     rarity_rows = await db.execute(
         select(CardPrinting.id, func.lower(CardPrinting.rarity)).where(
             CardPrinting.id.in_({printing for _, printing, _ in copies})

@@ -386,9 +386,11 @@ function poolTitle(playerName: string, week: number | null): string {
 export function SeasonPlayerPoolWindow() {
   const { seasonId, userId } = useParams();
   const [searchParams] = useSearchParams();
-  // ?week=N from the opening table (#655); anything but a week number shows today's pool.
+  // ?week=N from the opening table (#655); anything but a week the API takes (1 to 1000) shows
+  // today's pool.
   const weekParam = searchParams.get("week") ?? "";
-  const week = /^[1-9]\d*$/.test(weekParam) ? Number(weekParam) : null;
+  const weekNumber = /^[1-9]\d*$/.test(weekParam) ? Number(weekParam) : null;
+  const week = weekNumber !== null && weekNumber <= 1000 ? weekNumber : null;
   const playerName = useSeasonPlayerName(seasonId, userId);
   const title = playerName ? poolTitle(playerName, week) : "Card pool";
 

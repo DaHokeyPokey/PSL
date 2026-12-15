@@ -409,9 +409,12 @@ describe("viewer window routes", () => {
 
   it.each([
     ["?week=2", 2, "Member's card pool, Week 2"],
+    ["?week=1000", 1000, "Member's card pool, Week 1000"],
     // Not a week: today's pool, and the title names none.
     ["?week=next", null, "Member's card pool"],
-    ["?week=0", null, "Member's card pool"]
+    ["?week=0", null, "Member's card pool"],
+    ["?week=1001", null, "Member's card pool"],
+    [`?week=${"9".repeat(400)}`, null, "Member's card pool"]
   ])("show another player's card pool as of the week in the address (%s) (#655)", async (search, week, title) => {
     vi.mocked(loadCompleteCardPool).mockResolvedValue([]);
 

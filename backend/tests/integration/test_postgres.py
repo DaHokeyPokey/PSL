@@ -4742,8 +4742,11 @@ def test_overlapping_weekly_intakes_for_one_player_cannot_share_one_allowance_in
 
 
 @pytest.mark.usefixtures("postgres_engine")
+@pytest.mark.parametrize("save_during", [None, "breakdown", "viewer"])
 def test_card_pool_breakdown_counts_each_pool_as_of_a_week_in_postgres(
     integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+    save_during: str | None,
 ) -> None:
     # The Season page Card Pool table's week and packs (#499) on PostgreSQL.
     sessionmaker = db_session.get_sessionmaker()
@@ -4809,9 +4812,10 @@ def test_card_pool_breakdown_counts_each_pool_as_of_a_week_in_postgres(
             session.add_all([rare, common])
             await session.flush()
             # Pre-Week 1 and Week 2 add rares; Week 1 adds a common that Week 2 takes out again.
+            rare_entry = _pool_entry(world.season_id, world.one_id, rare.id, CardFinish.NONFOIL, 3)
             session.add_all(
                 [
-                    _pool_entry(world.season_id, world.one_id, rare.id, CardFinish.NONFOIL, 3),
+                    rare_entry,
                     intake(1, rare, 2),
                     intake(2, common, 1),
                     intake(3, rare, 1),
@@ -4824,7 +4828,26 @@ def test_card_pool_breakdown_counts_each_pool_as_of_a_week_in_postgres(
         # though the calendar's Weekly Add week is still Week 1's (#527, #655).
         now = world.now + timedelta(days=11)
         async with sessionmaker() as session:
+            execute = session.execute
+            saved = False
+
+            async def save_after_inventory_read(statement: Any, *args: Any, **kwargs: Any) -> Any:
+                nonlocal saved
+                result = await execute(statement, *args, **kwargs)
+                # Commit a Week 2 add after the first inventory SELECT has taken its snapshot.
+                tables = ("season_card_pool_entries", "season_card_pool_weekly_intake_entries")
+                if reader == save_during and not saved and any(t in str(statement) for t in tables):
+                    async with sessionmaker.begin() as writer:
+                        entry = await writer.get(SeasonCardPoolEntry, rare_entry.id)
+                        assert entry is not None
+                        entry.quantity += 1
+                        writer.add(intake(3, rare, 1))
+                    saved = True
+                return result
+
+            monkeypatch.setattr(session, "execute", save_after_inventory_read)
             for week in (1, None):
+                reader = "breakdown"
                 for row in await vault_services.list_card_pool_breakdown(
                     session,
                     season_id=world.season_id,
@@ -4834,6 +4857,7 @@ def test_card_pool_breakdown_counts_each_pool_as_of_a_week_in_postgres(
                 ):
                     if row.user_id == world.one_id:
                         rows[week] = row
+                reader = "viewer"
                 pool = await vault_services.list_card_pool(
                     session,
                     season_id=world.season_id,
@@ -4847,12 +4871,15 @@ def test_card_pool_breakdown_counts_each_pool_as_of_a_week_in_postgres(
                 pool_counts[week] = sum(
                     item.entry.quantity for item in pool.results if not item.included_basic_land
                 )
+                if week == 1:
+                    assert saved == (save_during is not None)
         return initial_pack_count, rows, pool_counts
 
     initial_pack_count, rows, pool_counts = integration_loop.run_until_complete(breakdown())
 
     assert [(rows[1].common, rows[1].rare, rows[1].total)] == [(1, 2, 3)]
-    assert [(rows[None].common, rows[None].rare, rows[None].total)] == [(0, 3, 3)]
+    today = 4 if save_during is not None else 3
+    assert (rows[None].common, rows[None].rare, rows[None].total) == (0, today, today)
     # The pool pop-up at each week counts the table's Total (#655).
     assert pool_counts == {1: rows[1].total, None: rows[None].total}
     # No final result yet: only the initial packs.
