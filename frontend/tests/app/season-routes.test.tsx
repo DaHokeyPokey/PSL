@@ -6590,7 +6590,7 @@ describe("match page decks played", () => {
     expect(await screen.findByText("This match was cancelled with no points awarded.")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(await deckUsedLines()).toEqual(["Planeswalker: No deck submitted", "Member: No deck submitted"]);
-    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Deck used" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Deck used" })));
   });
 
   it("closes the deck pop-up and focuses Deck used when a reset leaves no submissions", async () => {
@@ -6602,7 +6602,7 @@ describe("match page decks played", () => {
       within(deckUsedPanel()).getByText("If you played a season deck, you can choose it when you submit your match result.")
     ).toBeTruthy();
     expect(within(deckUsedPanel()).queryByRole("listitem")).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Deck used" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Deck used" })));
   });
 
   it("keeps the deck pop-up open when a saved change still lists the same deck", async () => {
