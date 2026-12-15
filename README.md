@@ -48,7 +48,8 @@ flowchart LR
         play["Play your match<br/>and enter the result"]:::player
         confirm["Opponent confirms<br/>or disputes"]:::player
         add["Weekly Add:<br/>new cards join your pool"]:::player
-        play --> confirm --> add
+        play --> confirm
+        play --> add
     end
 
     playoffs["Playoff bracket seeded<br/>from the standings"]:::playoff
@@ -63,7 +64,7 @@ flowchart LR
 ```
 
 - **Season rules** on the season page show the set, dates, pack counts, deck minimum, copy limit and the commissioner's written rules.
-- **Weekly Add** opens once your result is entered and locks when your next match starts, so add that week's cards before you play again.
+- **Weekly Add** opens as soon as a result is entered, without waiting for confirmation. Check the deadline in Weekly Add. If you agreed on a date but no time for your next match, add your cards before that date begins in New York. A bye week opens and locks with the week before it.
 - **Season decks** use only cards from your Season Pool. **Export to Profile** copies a season deck into your profile Decks.
 
 ## What you can do
@@ -153,12 +154,9 @@ npm.cmd run dev -- --host 127.0.0.1 --port 5173
 Database-backed commands need `PSL_DATABASE_URL` in a user-managed `backend/.env` or the process environment. **Never commit local credentials, `.env*`, generated artifacts, or database dumps.** The real-PostgreSQL integration suite (`-m integration`) needs a throwaway database: see [Local PostgreSQL integration tests](docs/database/README.md#local-postgresql-integration-tests).
 
 <details>
-<summary><strong>All backend commands</strong> (run from <code>backend/</code>)</summary>
+<summary><strong>More backend commands</strong> (run from <code>backend/</code>)</summary>
 
 ```text
-uv sync --group dev
-uv run alembic upgrade head
-uv run uvicorn app.main:app --reload
 uv run pytest -m "not integration"
 uv run pytest -m "not integration" --cov=app --cov-branch --cov-report=term-missing
 uv run ruff check .
@@ -169,11 +167,9 @@ uv run python scripts/export_openapi.py --check
 </details>
 
 <details>
-<summary><strong>All frontend commands</strong> (run from <code>frontend/</code>)</summary>
+<summary><strong>More frontend commands</strong> (run from <code>frontend/</code>)</summary>
 
 ```text
-npm.cmd install
-npm.cmd run dev -- --host 127.0.0.1 --port 5173
 npm.cmd run lint
 npm.cmd run typecheck
 npm.cmd test
@@ -244,13 +240,15 @@ Exact commands and recovery steps: [Deployment sequence and recovery](docs/datab
 
 The included Compose file is an app-only beta runtime. PostgreSQL, the HTTPS reverse proxy, email authorization, backups, and secrets management are external.
 
+**Remote access needs a same-host HTTPS reverse proxy. Set `FORWARDED_ALLOW_IPS` to that proxy's exact Docker-visible address or network; never use `*` while the API is directly reachable.** Behind Cloudflare, the proxy must also pass the player's address on: see the Cloudflare item below.
+
 <details>
 <summary><strong>Image, proxy, throttling and sync details</strong></summary>
 
 - `Dockerfile` builds the React frontend and the FastAPI backend into one image that runs one Uvicorn worker on container port `8000` as non-root UID/GID `10001:10001`.
 - `compose.yaml` defines service/container `PSL` from `PSL_IMAGE` (default `ghcr.io/dahokeypokey/psl:latest`) on loopback-only host port `127.0.0.1:8000`, with restart policy `unless-stopped`, all capabilities dropped, and `no-new-privileges`.
 - `/healthz` is liveness only. `/readyz` checks PostgreSQL readiness and is what the image healthcheck probes.
-- Remote access needs a same-host HTTPS reverse proxy. Set `FORWARDED_ALLOW_IPS` to that proxy's exact Docker-visible address or network; never use `*` while the API is directly reachable. The app sends HSTS outside local environments; it only takes effect when the proxy serves HTTPS and keeps the header.
+- The app sends HSTS outside local environments; it only takes effect when the proxy serves HTTPS and keeps the header.
 - Behind Cloudflare, the proxy sees Cloudflare's address, not the player's. The proxy must take the client address from `CF-Connecting-IP`, trusting that header only from Cloudflare's published IP ranges, and pass it on as `X-Forwarded-For`; otherwise every player at one Cloudflare location shares one sign-in rate limit and one audit `ip_hash`. The app does not read `CF-Connecting-IP` itself. Nginx Proxy Manager snippet and the checks to run afterwards: [Client address behind Cloudflare](docs/software/README.md#client-address-behind-cloudflare).
 - Auth throttling uses PostgreSQL-backed counters. Every web worker must share the same database and stable `PSL_AUTH_RATE_LIMIT_KEY`; missing limiter configuration fails closed.
 - Audit IP/user-agent correlation uses a separate stable `PSL_AUDIT_CORRELATION_KEY` shared by every worker across restarts.
