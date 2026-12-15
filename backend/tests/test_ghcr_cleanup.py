@@ -7,8 +7,10 @@ import json
 import sys
 import urllib.error
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from email.message import Message
 from pathlib import Path
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -86,15 +88,19 @@ def test_current_beta_and_latest_digests_are_retained_even_when_untagged() -> No
     assert all("current" in plan.decision_for(item.id).reason for item in (beta, latest))
 
 
-def test_default_retention_count_is_five() -> None:
-    history = [version(index, index) for index in range(1, 7)]
+def test_default_retention_keeps_channels_but_no_extra_history() -> None:
+    channels = [
+        version(index, index, tags=(tag,))
+        for index, tag in enumerate(("nightly", "beta", "latest"), start=1)
+    ]
+    old = version(4, 4)
 
-    plan = classify_versions(history)
+    plan = classify_versions([*channels, old])
 
-    assert DEFAULT_RETENTION_COUNT == 5
-    assert len(plan.historical_retained) == 5
-    assert len(plan.deletion_candidates) == 1
-    assert plan.deletion_candidates[0].id == 1
+    assert DEFAULT_RETENTION_COUNT == 0
+    assert not plan.historical_retained
+    assert plan.deletion_candidates == (old,)
+    assert all(plan.decision_for(item.id).action is DecisionAction.KEEP for item in channels)
 
 
 def test_configurable_retention_count_keeps_newest_eligible_history() -> None:
@@ -194,14 +200,14 @@ def test_ambiguous_metadata_fails_safe() -> None:
     assert not plan.deletion_candidates
 
 
-def test_ambiguous_current_tag_resolution_blocks_deletion() -> None:
-    beta_one = version(1, 1, tags=("beta",))
-    beta_two = version(2, 2, tags=("beta",))
+@pytest.mark.parametrize("tag", ["nightly", "beta", "latest"])
+def test_ambiguous_current_tag_resolution_blocks_deletion(tag: str) -> None:
     old = version(3, 3)
-    resolution = resolve_current_tag_digests([beta_one, beta_two, old])
+    versions = [version(1, 1, tags=(tag,)), version(2, 2, tags=(tag,)), old]
+    resolution = resolve_current_tag_digests(versions)
 
     plan = classify_versions(
-        [beta_one, beta_two, old],
+        versions,
         retention_count=0,
         current_tag_digests=resolution.digests,
         safety_complete=resolution.complete,
@@ -242,6 +248,135 @@ class SnapshotRegistry:
 
     def get_referrers(self, image_digest: str) -> list[dict[str, str]]:
         return []
+
+
+def package_response(body: object, etag: str) -> MagicMock:
+    response = MagicMock(status=200, headers={"ETag": etag})
+    response.__enter__.return_value = response
+    response.read.return_value = json.dumps(body).encode()
+    return response
+
+
+def package_http_error(status: int, **headers: str) -> urllib.error.HTTPError:
+    message = Message()
+    for name, value in headers.items():
+        message[name] = value
+    return urllib.error.HTTPError("", status, "test", message, None)
+
+
+def test_conditional_inventory_rechecks_every_page_and_sees_new_tags() -> None:
+    items = [
+        {
+            "id": i,
+            "name": digest(str(i)),
+            "created_at": "2026-01-01T00:00:00Z",
+            "metadata": {"container": {"tags": []}},
+        }
+        for i in range(1, 102)
+    ]
+    tagged = dict(items[-1], metadata={"container": {"tags": ["beta"]}})
+    opener = Mock(
+        side_effect=[
+            package_response(items[:100], 'W/"page1"'),
+            package_response(items[100:], '"page2"'),
+            package_http_error(304, ETag='"page1"'),
+            package_response([tagged], '"changed"'),
+        ]
+    )
+    client = GitHubPackagesClient("token", opener=opener)
+
+    before = client.list_versions()
+    after = client.list_versions()
+
+    assert len(before) == len(after) == 101
+    assert before[:-1] == after[:-1]
+    assert before[-1].tags == () and after[-1].tags == ("beta",)
+    assert [call.args[0].get_header("If-none-match") for call in opener.call_args_list] == [
+        None, None, 'W/"page1"', '"page2"',
+    ]
+
+
+def test_conditional_protection_reuses_only_a_matching_validator() -> None:
+    content = base64.b64encode(b'{"protected_digests":[],"deployed_digests":[]}').decode()
+    opener = Mock(
+        side_effect=[
+            package_response({"encoding": "base64", "content": content}, '"config"'),
+            package_http_error(304, ETag='"config"'),
+            package_http_error(304, ETag='"other"'),
+        ]
+    )
+    client = GitHubPackagesClient("token", opener=opener)
+    first = client.get_protection_config()
+    assert client.get_protection_config() == first
+    assert opener.call_args.args[0].get_header("If-none-match") == '"config"'
+    with pytest.raises(CleanupError):
+        client.get_protection_config()
+
+
+def test_conditional_never_reuses_unvalidated_inventory() -> None:
+    opener = Mock(side_effect=[package_response([], "*"), package_http_error(304, ETag="*")])
+    client = GitHubPackagesClient("token", opener=opener)
+    assert client.list_versions() == ()
+    with pytest.raises(CleanupError):
+        client.list_versions()
+    assert opener.call_args.args[0].get_header("If-none-match") is None
+
+
+def test_quota_never_retries_a_delete() -> None:
+    opener = Mock(side_effect=package_http_error(429, **{"Retry-After": "2"}))
+    with pytest.raises(HttpRequestError) as exc:
+        GitHubPackagesClient("token", opener=opener).delete_version(123)
+    assert exc.value.status == 429
+    assert opener.call_count == 1
+
+
+def test_ghcr_manifest_retries_transient_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    pauses: list[float] = []
+    monkeypatch.setattr("scripts.ghcr_cleanup.sleep", pauses.append, raising=False)
+    response = MagicMock(status=200, headers={})
+    response.__enter__.return_value = response
+    response.read.side_effect = [TimeoutError(), b'{"schemaVersion":2}']
+    opener = Mock(side_effect=[urllib.error.URLError(ConnectionResetError()), response, response])
+    client = GHCRRegistryClient("token", "actor", opener=opener)
+    monkeypatch.setattr(client, "_fetch_bearer", lambda: "bearer")
+
+    assert client.get_manifest(digest("retry")) == {"schemaVersion": 2}
+    assert opener.call_count == 3
+    assert pauses == [1, 2]
+
+
+def test_ghcr_manifest_stops_after_three_timeouts(monkeypatch: pytest.MonkeyPatch) -> None:
+    pauses: list[float] = []
+    monkeypatch.setattr("scripts.ghcr_cleanup.sleep", pauses.append, raising=False)
+    opener = Mock(side_effect=TimeoutError())
+    client = GHCRRegistryClient("token", "actor", opener=opener)
+    monkeypatch.setattr(client, "_fetch_bearer", lambda: "bearer")
+
+    with pytest.raises(CleanupError, match="GHCR registry request failed"):
+        client.get_manifest(digest("timeout"))
+    assert opener.call_count == 3
+    assert pauses == [1, 2]
+
+
+def test_ghcr_manifest_does_not_retry_forbidden_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    opener = Mock(side_effect=urllib.error.HTTPError("", 403, "forbidden", Message(), None))
+    client = GHCRRegistryClient("token", "actor", opener=opener)
+    monkeypatch.setattr(client, "_fetch_bearer", lambda: "bearer")
+
+    with pytest.raises(HttpRequestError) as exc:
+        client.get_manifest(digest("forbidden"))
+    assert exc.value.status == 403
+    assert opener.call_count == 1
+
+
+def test_ghcr_delete_never_retries_timeouts() -> None:
+    opener = Mock(side_effect=TimeoutError())
+    client = GitHubPackagesClient("token", opener=opener)
+
+    with pytest.raises(CleanupError, match="GitHub Packages API request failed"):
+        client.delete_version(123)
+    assert opener.call_count == 1
+    assert opener.call_args.args[0].get_method() == "DELETE"
 
 
 def test_ghcr_404_referrers_uses_referrers_tag_fallback() -> None:
@@ -550,6 +685,13 @@ def test_oci_index_children_and_attestations_are_protected() -> None:
 
     assert plan.decision_for(2).action is DecisionAction.KEEP
     assert plan.decision_for(3).action is DecisionAction.KEEP
+
+
+def test_oci_limit_counts_distinct_manifests_not_duplicate_edges() -> None:
+    roots = {digest("r")}
+    assert len(collect_protected_oci_digests(FakeRegistry(), roots, max_objects=3)) == 3
+    with pytest.raises(CleanupError, match="exceeded safety limit"):
+        collect_protected_oci_digests(FakeRegistry(), roots, max_objects=2)
 
 
 def test_unknown_oci_manifest_fails_safe() -> None:
@@ -922,7 +1064,7 @@ def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPa
     mutated_plan = classify_versions(
         versions,
         retention_count=0,
-        related_digests={first.digest},
+        related_digests={second.digest},
     )
     mutated = Snapshot(
         versions=versions,
@@ -930,7 +1072,7 @@ def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPa
         current_tag_digests=frozenset(),
         protected_digests=frozenset(),
         deployed_digests=frozenset(),
-        related_digests=frozenset({first.digest}),
+        related_digests=frozenset({second.digest}),
         relationships_complete=True,
         safety_complete=True,
         safety_reason="",
@@ -982,7 +1124,7 @@ def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPa
 
     assert result == 0
     assert snapshot_calls == 3
-    assert deleted == [second.id]
+    assert deleted == [first.id]
 
 
 def test_dry_run_output_is_explicit() -> None:
@@ -1003,8 +1145,8 @@ def test_workflow_contract_is_manual_or_scheduled_dry_run_with_explicit_delete_g
 
     assert "workflow_dispatch:" in workflow
     assert 'cron: "17 3 * * 0"' in workflow
-    assert 'default: "5"' in workflow
-    assert "inputs.retention_count || '5'" in workflow
+    assert 'default: "0"' in workflow
+    assert "inputs.retention_count || '0'" in workflow
     assert "GHCR_SCHEDULED_DELETION_ENABLED: ${{ vars.GHCR_SCHEDULED_DELETION_ENABLED }}" in workflow
     # Durable protection is re-read from the committed file before each delete, not job env.
     assert "vars.GHCR_DEPLOYED_DIGESTS" not in workflow
@@ -1024,10 +1166,13 @@ def test_workflow_contract_is_manual_or_scheduled_dry_run_with_explicit_delete_g
     assert "DELETE" in workflow or "--allow-delete" in workflow
 
 
-def test_committed_protection_file_is_valid_and_empty_by_default() -> None:
+def test_committed_protection_file_is_valid() -> None:
     text = (ROOT / ".github" / "ghcr-protection.json").read_text(encoding="utf-8")
+    parse_protection_config(text)
 
-    config = parse_protection_config(text)
+
+def test_protection_config_accepts_empty_lists() -> None:
+    config = parse_protection_config('{"deployed_digests": [], "protected_digests": []}')
 
     assert config.deployed_digests == frozenset()
     assert config.protected_digests == frozenset()
@@ -1171,6 +1316,30 @@ def artifact_manifest(subject: str | None = None) -> dict[str, object]:
     return manifest
 
 
+def test_large_inventory_scans_all_versions_and_unlisted_dependencies() -> None:
+    versions = tuple(version(i, 1, image_digest=digest(str(i))) for i in range(1, 1660))
+    registry = MutableRegistry({v.digest: artifact_manifest() for v in versions}, {})
+    deployed, rollback, child = versions[:3]
+    referrer = digest("unlisted")
+    registry.referrers[deployed.digest] = [referrer]
+    registry.manifests[referrer] = {
+        "mediaType": "application/vnd.oci.image.index.v1+json",
+        "manifests": [{"digest": child.digest}],
+    }
+
+    snapshot = _snapshot(
+        FakePackages(versions),
+        registry,
+        0,
+        frozenset({rollback.digest}),
+        frozenset({deployed.digest}),
+    )
+
+    assert snapshot.safety_complete
+    assert len(snapshot.oci_report.scanned_manifests) == 1660
+    assert set(snapshot.plan.deletion_candidates) == set(versions[3:])
+
+
 def historical_closure_fixture(
     monkeypatch: pytest.MonkeyPatch,
     protection: list[ProtectionConfig | CleanupError],
@@ -1252,6 +1421,68 @@ def retention_one_args() -> argparse.Namespace:
     return args
 
 
+def test_zero_history_groups_oldest_first_still_delete_the_parent_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [], second_old_root=True)
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+
+    assert run(cleanup_args()) == 0
+    assert packages.deleted[:2] == [named["old_root"].id, named["old_index"].id]
+    assert packages.deleted[-1] == named["newest"].id
+    assert named["deployed"].id not in packages.deleted
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "delay"),
+    [
+        (403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1010"}, 11),
+        (429, {"Retry-After": "4"}, 4),
+    ],
+)
+def test_quota_wait_rechecks_protection_before_delete(
+    monkeypatch: pytest.MonkeyPatch, status: int, headers: dict[str, str], delay: int,
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    deployed = {named["deployed"].digest}
+    packages.protection.append(file_protection(deployed=deployed))
+    client = GitHubPackagesClient("token", opener=Mock(side_effect=package_http_error(status, **headers)))
+    pauses: list[float] = []
+
+    def wait(seconds: float) -> None:
+        pauses.append(seconds)
+        packages.protection[0] = file_protection(deployed=deployed, protected={named["old_index"].digest})
+
+    def exhaust_quota() -> None:
+        client.list_versions()
+
+    monkeypatch.setattr("scripts.ghcr_cleanup.time", lambda: 1000, raising=False)
+    monkeypatch.setattr("scripts.ghcr_cleanup.sleep", wait)
+    mutate_before_call(monkeypatch, packages, "list_versions", 3, exhaust_quota)
+    assert run(retention_one_args()) == 0
+    assert pauses == [delay]
+    assert packages.deleted == []
+
+
+@pytest.mark.parametrize("headers", [{}, {"Retry-After": "invalid"}, {"Retry-After": "20000"}])
+def test_quota_does_not_wait_on_ambiguous_or_over_budget_errors(
+    monkeypatch: pytest.MonkeyPatch, headers: dict[str, str],
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+    client = GitHubPackagesClient("token", opener=Mock(side_effect=package_http_error(403, **headers)))
+    pauses: list[float] = []
+    monkeypatch.setattr("scripts.ghcr_cleanup.sleep", pauses.append)
+
+    def fail_read() -> None:
+        client.list_versions()
+
+    mutate_before_call(monkeypatch, packages, "list_versions", 3, fail_read)
+    assert run(retention_one_args()) == 1
+    assert pauses == []
+    assert packages.deleted == []
+
+
 def test_destructive_run_deletes_whole_oci_closure_parent_first(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1276,6 +1507,26 @@ def test_destructive_run_deletes_whole_oci_closure_parent_first(
     assert after.safety_complete
     assert after.plan.deletion_candidates == ()
     assert {item.id for item in after.versions} == {named["newest"].id, named["deployed"].id}
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_incomplete_scan_fails_run_without_deleting(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], dry_run: bool
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [])
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+    args = cleanup_args()
+    args.dry_run = dry_run
+
+    def fail_scan(_: str) -> None:
+        raise CleanupError("OCI relationship scan exceeded safety limit")
+
+    monkeypatch.setattr(packages.registry, "get_referrers", fail_scan)
+    assert run(args) == 1
+    assert packages.deleted == []
+    output = capsys.readouterr().out
+    assert "OCI relationship scan exceeded safety limit" in output
+    assert "deleted versions: 0" in output
 
 
 def test_protection_update_after_initial_scan_prevents_deletion(
@@ -1330,7 +1581,7 @@ def test_protection_refresh_failure_prevents_deletion(
     result = run(retention_one_args())
 
     assert packages.deleted == []
-    assert result == 0
+    assert result == 1
     assert "protection file request failed" in capsys.readouterr().out
 
 
@@ -1345,6 +1596,48 @@ def test_protection_refresh_removing_deployed_digest_stops_scheduled_deletion(
     run(retention_one_args())
 
     assert packages.deleted == []
+
+
+def test_unlisted_nightly_tag_blocks_deletion(monkeypatch: pytest.MonkeyPatch) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [file_protection()])
+    packages.registry.tags["nightly"] = named["old_index"].digest
+
+    snapshot = _snapshot(packages, packages.registry, 0, frozenset(), frozenset())
+
+    assert not snapshot.safety_complete
+    assert "nightly tag metadata does not match registry digest" in snapshot.safety_reason
+    assert not snapshot.plan.deletion_candidates
+
+
+def test_nightly_alone_cannot_authorize_scheduled_deletion(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [file_protection()])
+    nightly = replace(named["old_index"], tags=("nightly",))
+    replace_version(packages, nightly)
+    packages.registry.tags["nightly"] = nightly.digest
+
+    assert run(cleanup_args()) == 0
+
+    output = capsys.readouterr().out
+    assert "execution mode: dry-run" in output
+    assert "configured deployed digests: none" in output
+    assert packages.deleted == []
+
+
+def test_scheduled_run_keeps_initial_nightly_and_its_oci_graph_when_tag_disappears(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    packages, named = historical_closure_fixture(monkeypatch, [], second_old_root=True)
+    packages.protection.append(file_protection(deployed={named["deployed"].digest}))
+    # The registry drops the tag after its first lookup, before the package snapshot.
+    packages.registry.tags["nightly"] = named["old_index"].digest
+    monkeypatch.setattr(
+        packages.registry, "resolve_tag", lambda tag: packages.registry.tags.pop(tag, None)
+    )
+
+    assert run(retention_one_args()) == 0
+    assert packages.deleted == [named["old_root"].id]
 
 
 def test_scheduled_run_with_empty_protection_file_deletes_behind_current_tags(
@@ -1574,14 +1867,17 @@ def test_ambiguous_version_between_deletions_stops_group(
     assert "ambiguous" in capsys.readouterr().out
 
 
-def test_member_becoming_latest_between_deletions_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("tag", ["nightly", "beta", "latest"])
+def test_member_gaining_a_channel_tag_between_deletions_is_kept(
+    monkeypatch: pytest.MonkeyPatch, tag: str
+) -> None:
     packages, named = historical_closure_fixture(monkeypatch, [])
     packages.protection.append(file_protection(deployed={named["deployed"].digest}))
     delete_then(
         monkeypatch,
         packages,
         named["old_index"].id,
-        lambda: packages.registry.tags.__setitem__("latest", named["child"].digest),
+        lambda: packages.registry.tags.__setitem__(tag, named["child"].digest),
     )
 
     run(retention_one_args())
@@ -1680,6 +1976,70 @@ def mutate_before_call(
         return original()
 
     monkeypatch.setattr(packages, method, mutate_then_call)
+
+
+def test_expired_cleanup_budget_stops_before_delete_and_reports_failure(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    packages, _ = retention_race_fixture(monkeypatch)
+    clock = [0]
+    monkeypatch.setattr("scripts.ghcr_cleanup.monotonic", lambda: clock[-1], raising=False)
+    # Simulate a slow final metadata refresh, with less than an hour left on the runner.
+    mutate_before_call(monkeypatch, packages, "list_versions", 3, lambda: clock.append(5 * 3600 + 1))
+
+    assert run(retention_one_args()) == 1
+    assert packages.deleted == []
+    assert "cleanup time budget" in capsys.readouterr().out
+
+
+def test_failed_oci_recheck_stops_before_deleting_any_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    packages, _ = retention_race_fixture(monkeypatch)
+
+    def fail_recheck(_: str) -> None:
+        raise CleanupError("OCI referrers unavailable")
+
+    mutate_before_call(
+        monkeypatch, packages, "list_versions", 2,
+        lambda: monkeypatch.setattr(packages.registry, "get_referrers", fail_recheck),
+    )
+    assert run(retention_one_args()) == 1
+    assert packages.deleted == []
+
+
+def test_revalidation_does_not_rescan_unrelated_history_for_each_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    packages, named = retention_race_fixture(monkeypatch)
+    history = [version(i, 4, image_digest=digest(str(i))) for i in range(5, 25)]
+    packages.versions.extend(history)
+    packages.registry.manifests.update({v.digest: artifact_manifest() for v in history})
+    reads: list[str] = []
+    get_referrers = packages.registry.get_referrers
+
+    def track_reads(image_digest: str) -> list[dict[str, str]]:
+        reads.append(image_digest)
+        return get_referrers(image_digest)
+
+    monkeypatch.setattr(packages.registry, "get_referrers", track_reads)
+    assert run(retention_one_args()) == 0
+    assert len(packages.deleted) == len(history) + 2
+    assert all(reads.count(v.digest) <= 2 for v in history)
+    assert reads.count(named["deployed"].digest) > 1
+
+
+def test_new_protected_referrer_between_groups_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    packages, named = retention_race_fixture(monkeypatch)
+    deployed = named["deployed"].digest
+    older = named["older_candidate"].digest
+    delete_then(
+        monkeypatch,
+        packages,
+        named["newer_candidate"].id,
+        lambda: packages.registry.referrers.update({deployed: [older]}),
+    )
+
+    assert run(retention_one_args()) == 0
+    assert packages.deleted == [named["newer_candidate"].id]
 
 
 def test_retained_root_tagged_after_preflight_keeps_next_candidate(

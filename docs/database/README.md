@@ -95,7 +95,9 @@ docker compose --profile ops run --name psl-migrate migrate \
 
 ### Production
 
-Resolve the selected `beta` or `latest` channel from CI, then pin `PSL_IMAGE` to the immutable digest that publication printed. `beta` and `latest` move after later successful publications, so they are not rollback identifiers:
+Publishing an image never runs a production migration or replaces the web service. Use the approved `main` (`:latest`) publication for a stable rollout, or `beta` (`:beta`) for a beta rollout. The `nightly` branch publishes `:nightly` for integration, not production.
+
+All three tags move. Copy the immutable digest from the selected CI publication summary and pin `PSL_IMAGE` before pulling:
 
 ```text
 export PSL_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>
@@ -103,7 +105,7 @@ export PSL_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>
 
 Then run the same pull, migrate, optional bootstrap, and web start chain as [Beta Compose](#beta-compose), so the migration comes from the same image as the web service. Keep bootstrap credentials in the deployment secret store. Do not pass them to the web service when bootstrap is not needed.
 
-Image channels, digest publication, and protecting a rollback digest from GHCR cleanup: [GHCR publication channels](../software/README.md#ghcr-publication-channels) and [GHCR history retention and cleanup](../software/README.md#ghcr-history-retention-and-cleanup).
+Protect the running digest in `deployed_digests` before its tag moves, and the known-good rollback digest in `protected_digests`. Cleanup reads `.github/ghcr-protection.json` from `main`, not the default branch. See [GHCR publication channels](../software/README.md#ghcr-publication-channels) and [GHCR history retention and cleanup](../software/README.md#ghcr-history-retention-and-cleanup).
 
 ### Migration failure recovery
 

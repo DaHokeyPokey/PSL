@@ -4,20 +4,84 @@ on:
   workflow_dispatch:
     inputs:
       publish_image:
-        description: Publish image to GHCR for main or feature branches
+        description: Publish the nightly, beta or main branch image to GHCR
         required: false
         default: false
         type: boolean
   push:
     branches:
-      - main
       - 'feature/**'
+      - 'hotfix/**'
+      - nightly
+      - beta
+      - main
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/feature/') }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
+  risk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      full: ${{ steps.scope.outputs.full || 'true' }}
+      postgres: ${{ steps.scope.outputs.postgres || 'true' }}
+      e2e: ${{ steps.scope.outputs.e2e || 'true' }}
+      docker: ${{ steps.scope.outputs.docker || 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/')
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select checks for the entire feature branch
+        id: scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/feature/* ]] || exit 0
+
+          # No opt-outs for missing or ambiguous history. Count both sides of renames.
+          base=$(git merge-base --all refs/remotes/origin/nightly HEAD) || exit 0
+          [[ -n "$base" && "$base" != *$'\n'* ]] || exit 0
+          paths="$RUNNER_TEMP/feature-paths"
+          git diff --name-only --no-renames -z "$base" HEAD -- > "$paths" || exit 0
+          [[ -s "$paths" ]] || exit 0
+
+          # Only a single known area can reduce coverage. Shared code and security stay full.
+          area=''
+          postgres=false
+          e2e=false
+          docker=false
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              README.md|docs/*.md) next=docs ;;
+              backend/tests/integration/test_*.py) next=postgres; postgres=true ;;
+              frontend/e2e/*.spec.ts) next=e2e; e2e=true ;;
+              frontend/src/features/*/*.css|frontend/src/features/*/*.tsx)
+                feature=${path#frontend/src/features/}
+                next=${feature%%/*}
+                case "$next" in
+                  decks|home|matches|playoffs|results|schedule|seasons|standings|vault) ;;
+                  *) exit 0 ;;
+                esac
+                e2e=true
+                docker=true
+                ;;
+              *) exit 0 ;;
+            esac
+            [[ -z "$area" || "$area" == "$next" ]] || exit 0
+            area=$next
+          done < "$paths"
+          {
+            echo 'full=false'
+            echo "postgres=$postgres"
+            echo "e2e=$e2e"
+            echo "docker=$docker"
+          } >> "$GITHUB_OUTPUT"
+
   backend:
     runs-on: ubuntu-latest
     permissions:
@@ -91,6 +155,11 @@ jobs:
       - run: uv run python -m mypy app tests
 
   backend-postgres-integration:
+    needs: risk
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/feature/') ||
+      needs.risk.outputs.full != 'false' || needs.risk.outputs.postgres != 'false')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -217,6 +286,11 @@ jobs:
       - run: npm run build
 
   e2e:
+    needs: risk
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/feature/') ||
+      needs.risk.outputs.full != 'false' || needs.risk.outputs.e2e != 'false')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -285,6 +359,11 @@ jobs:
           if-no-files-found: ignore
 
   k6-smoke:
+    needs: risk
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/feature/') ||
+      needs.risk.outputs.full != 'false')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -419,6 +498,11 @@ jobs:
           retention-days: 14
 
   docker-migration-gate:
+    needs: risk
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/feature/') ||
+      needs.risk.outputs.full != 'false' || needs.risk.outputs.docker != 'false')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -480,23 +564,27 @@ jobs:
           test "$(docker inspect -f '{{.State.ExitCode}}' psl-migrate)" = "42"
 
   docker-avatar-volume-validation:
+    # Override implicit success() so an intentional skip cannot suppress required Docker checks.
     if: >-
-      github.repository == 'DaHokeyPokey/PSL' &&
-      (
-      (github.event_name == 'push' &&
-      (github.ref == 'refs/heads/main' ||
-      startsWith(github.ref, 'refs/heads/feature/'))) ||
-      (github.event_name == 'workflow_dispatch' &&
-      inputs.publish_image == true &&
-      (github.ref == 'refs/heads/main' ||
-      startsWith(github.ref, 'refs/heads/feature/')))
-      )
-    needs: [backend, backend-postgres-integration, frontend, e2e, k6-smoke, docker-migration-gate]
+      !cancelled() &&
+      (github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/feature/') ||
+      needs.risk.outputs.full != 'false' || needs.risk.outputs.docker != 'false')
+    needs: [risk, backend, backend-postgres-integration, frontend, e2e, k6-smoke, docker-migration-gate]
     runs-on: ubuntu-latest
     permissions:
       contents: read
 
     steps:
+      - name: Reject failed or unexpectedly skipped prerequisites
+        if: >-
+          needs.risk.result != 'success' ||
+          needs.backend.result != 'success' ||
+          needs.frontend.result != 'success' ||
+          needs.docker-migration-gate.result != 'success' ||
+          needs.backend-postgres-integration.result != (needs.risk.outputs.postgres == 'false' && 'skipped' || 'success') ||
+          needs.e2e.result != (needs.risk.outputs.e2e == 'false' && 'skipped' || 'success') ||
+          needs.k6-smoke.result != (needs.risk.outputs.full == 'false' && 'skipped' || 'success')
+        run: exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
       - name: Build image without publishing
@@ -573,20 +661,15 @@ jobs:
   docker-image:
     if: >-
       github.repository == 'DaHokeyPokey/PSL' &&
-      (
-      (github.event_name == 'push' &&
-      (github.ref == 'refs/heads/main' ||
-      startsWith(github.ref, 'refs/heads/feature/'))) ||
-      (github.event_name == 'workflow_dispatch' &&
-      inputs.publish_image == true &&
-      (github.ref == 'refs/heads/main' ||
-      startsWith(github.ref, 'refs/heads/feature/')))
-      )
+      (github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_image == true)) &&
+      (github.ref == 'refs/heads/nightly' || github.ref == 'refs/heads/beta' ||
+      github.ref == 'refs/heads/main')
     needs: [backend, backend-postgres-integration, frontend, e2e, k6-smoke, docker-migration-gate, docker-avatar-volume-validation]
     runs-on: ubuntu-latest
     # One publish per channel at a time, never cancelled; at most one waits, and a newer arrival replaces (cancels) the waiting one.
     concurrency:
-      group: ghcr-${{ github.ref == 'refs/heads/main' && 'latest' || 'beta' }}
+      group: ghcr-${{ github.ref_name }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -607,8 +690,21 @@ jobs:
           flavor: |
             latest=false
           tags: |
-            type=raw,value=beta,enable=${{ startsWith(github.ref, 'refs/heads/feature/') }}
+            type=raw,value=nightly,enable=${{ github.ref == 'refs/heads/nightly' }}
+            type=raw,value=beta,enable=${{ github.ref == 'refs/heads/beta' }}
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+
+      - name: Reject stale runs inside the channel queue
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Actions compares strings case-insensitively; publishing refs must match exactly.
+          case "$GITHUB_REF" in
+            refs/heads/nightly|refs/heads/beta|refs/heads/main) ;;
+            *) exit 1 ;;
+          esac
+          current_sha=$(git ls-remote --exit-code origin "$GITHUB_REF" | awk -v ref="$GITHUB_REF" '$2 == ref {print $1}')
+          test "$current_sha" = "$GITHUB_SHA"
 
       - name: Log in to GHCR
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
