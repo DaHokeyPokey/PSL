@@ -2999,6 +2999,104 @@ def test_admins_and_non_members_see_a_started_scheduled_season_as_running() -> N
     assert outsider.state == "not_participating"
 
 
+def _next_season_world() -> SimpleNamespace:
+    """The running season, and the next one scheduled with a newcomer, me and an admin in it, and
+    a leaver whose seat in it was removed (#743)."""
+    world = _season_progress_world()
+    next_set = _set_record(code="nxt", name="Next Set")
+    newcomer, admin, leaver = (
+        _user(username=name.casefold(), email=f"{name.casefold()}@example.com", display_name=name)
+        for name in ("Newcomer", "Admin", "Leaver")
+    )
+    next_season = _season(
+        next_set.id,
+        world.me.id,
+        name="Next Season",
+        status=SeasonStatus.SCHEDULED,
+        season_start_date=date(2026, 9, 26),
+        deck_minimum_size=60,
+        participant_limit=12,
+    )
+    _store_rows(world, next_set, newcomer, admin, leaver)
+    _store_rows(world, next_season)
+    _store_rows(
+        world,
+        *(
+            SeasonParticipant(
+                id=uuid.uuid4(),
+                season_id=next_season.id,
+                user_id=user.id,
+                role=SeasonParticipantRole.MEMBER,
+                status=(
+                    SeasonParticipantStatus.REMOVED
+                    if user is leaver
+                    else SeasonParticipantStatus.ACTIVE
+                ),
+            )
+            for user in (newcomer, world.me, admin, leaver)
+        ),
+    )
+    world.next_set, world.next_season = next_set, next_season
+    world.newcomer, world.admin, world.leaver = newcomer, admin, leaver
+    return world
+
+
+_WHILE_THE_SEASON_RUNS = datetime(2026, 6, 8, 12, 0, tzinfo=UTC)
+
+
+def test_a_player_only_in_the_next_season_gets_it_as_upcoming_while_another_season_runs() -> None:
+    world = _next_season_world()
+
+    summary = _build_world_current_season(
+        world, now=_WHILE_THE_SEASON_RUNS, user_id=world.newcomer.id
+    )
+
+    assert (summary.state, summary.season_id, summary.season_name) == (
+        "upcoming",
+        world.next_season.id,
+        "Next Season",
+    )
+    assert summary.allowed_set is not None
+    assert summary.allowed_set.id == world.next_set.id
+    assert summary.start_date == date(2026, 9, 26)
+    assert (summary.deck_size, summary.participant_limit) == (60, 12)
+    assert summary.message is None
+    assert summary.current_record is None
+    assert summary.season_progress is None
+
+
+@pytest.mark.parametrize(
+    ("who", "roles", "expected"),
+    [
+        # In both seasons: the running one wins.
+        ("me", (), ("current", "running", None)),
+        # In neither, or only removed from the next one.
+        ("stranger", (), ("not_participating", None, "Not participating.")),
+        ("leaver", (), ("not_participating", None, "Not participating.")),
+        # Admins keep their access to the running season, even when they joined the next one.
+        ("admin", (GlobalRole.ADMIN,), ("current", "running", "Admin access.")),
+    ],
+)
+def test_the_running_season_still_decides_for_everyone_else_while_the_next_one_waits(
+    who: str,
+    roles: tuple[GlobalRole, ...],
+    expected: tuple[str, str | None, str | None],
+) -> None:
+    world = _next_season_world()
+    user_id = uuid.uuid4() if who == "stranger" else getattr(world, who).id
+
+    summary = _build_world_current_season(
+        world, now=_WHILE_THE_SEASON_RUNS, user_id=user_id, actor_global_roles=roles
+    )
+
+    state, season, message = expected
+    assert (summary.state, summary.season_id, summary.message) == (
+        state,
+        world.season.id if season == "running" else None,
+        message,
+    )
+
+
 # A season published on its start day is saved ACTIVE, and its start date can still move ahead.
 @pytest.mark.parametrize("status", [SeasonStatus.SCHEDULED, SeasonStatus.ACTIVE])
 def test_a_published_season_starting_tomorrow_stays_upcoming_whatever_its_saved_status(
