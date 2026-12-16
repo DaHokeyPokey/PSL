@@ -116,7 +116,8 @@ async function signIn(user: UserEvent) {
   await user.type(within(form).getByLabelText("Username or email"), "planeswalker");
   await user.type(within(form).getByLabelText("Password"), "correct horse battery");
   await user.click(within(form).getByRole("button", { name: "Log in" }));
-  await screen.findByRole("button", { name: "Open user menu" });
+  // Home, not just the signed-in shell: the shell shows before the move off /login, which closes an open user menu.
+  await screen.findByRole("navigation", { name: "League destinations" });
 }
 
 async function logOut(user: UserEvent) {

@@ -124,7 +124,7 @@ export function PlayoffBracketPage() {
         <div className="psl-season-playoff-page">
           <PlayoffSidebar
             activeView="bracket"
-            allowRegularSeason={null}
+            allowRegularSeason={false}
             playoffId={playoffId ?? ""}
             season={null}
             seasonId={seasonId ?? ""}
@@ -710,8 +710,8 @@ export function MemberPlayoffPanel({ participants, season }: PlayoffPanelProps) 
   );
 }
 
-// While the page loads (season null, allowRegularSeason null when the bracket decides it), each line and button
-// that needs the data holds its place unseen, unheard and unreachable, so the sidebar is as tall as it will be (#687).
+// While the page loads (season null) each season line, and until the bracket allows it (loading or a draft) the
+// Regular Season button, holds its place unseen, unheard and unreachable, so the sidebar's height never changes (#687).
 function PlayoffSidebar({
   activeView,
   allowRegularSeason,
@@ -720,7 +720,7 @@ function PlayoffSidebar({
   seasonId
 }: {
   activeView: "bracket" | "regular-season";
-  allowRegularSeason: boolean | null;
+  allowRegularSeason: boolean;
   playoffId: string;
   season: SeasonDetail | null;
   seasonId: string;
@@ -728,7 +728,6 @@ function PlayoffSidebar({
   const navigate = useNavigate();
   const lineHidden = season ? undefined : true;
   const lineClass = season ? "" : " psl-loading-placeholder";
-  const regularSeasonPending = allowRegularSeason === null;
 
   return (
     <aside className="box psl-playoff-leader-sidebar">
@@ -763,25 +762,21 @@ function PlayoffSidebar({
           <Trophy aria-hidden="true" size={18} />
           <span>Playoffs</span>
         </button>
-        {allowRegularSeason !== false ? (
-          <button
-            aria-hidden={regularSeasonPending || undefined}
-            aria-pressed={activeView === "regular-season"}
-            className={`button psl-profile-sidebar-item psl-playoff-action-button${
-              regularSeasonPending ? " psl-loading-placeholder" : ""
-            }`}
-            disabled={regularSeasonPending}
-            onClick={() =>
-              navigate(
-                `/seasons/${encodeURIComponent(seasonId)}/playoffs/${encodeURIComponent(playoffId)}/regular-season`
-              )
-            }
-            type="button"
-          >
-            <ExternalLink aria-hidden="true" size={18} />
-            <span>Regular Season</span>
-          </button>
-        ) : null}
+        <button
+          aria-hidden={allowRegularSeason ? undefined : true}
+          aria-pressed={activeView === "regular-season"}
+          className={`button psl-profile-sidebar-item psl-playoff-action-button${
+            allowRegularSeason ? "" : " psl-loading-placeholder"
+          }`}
+          disabled={!allowRegularSeason}
+          onClick={() =>
+            navigate(`/seasons/${encodeURIComponent(seasonId)}/playoffs/${encodeURIComponent(playoffId)}/regular-season`)
+          }
+          type="button"
+        >
+          <ExternalLink aria-hidden="true" size={18} />
+          <span>Regular Season</span>
+        </button>
       </div>
     </aside>
   );
