@@ -2,6 +2,9 @@ import { expect, test } from "@playwright/test";
 
 import { expectComputedDisplay, expectGridLayout, loginAs, users } from "./helpers";
 
+// Counts group thousands in the viewer's locale (#686), so the browser's locale is pinned.
+test.use({ locale: "en-US" });
+
 const deckName = "Issue 11 E2E Deck";
 
 test("navigates into Vault and creates, reloads, and removes a persisted profile deck", async ({ page }) => {
@@ -584,7 +587,7 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     await leftPane.getByRole("button", { name: "Open left Card Search", exact: true }).click();
     await leftPane.getByRole("button", { name: "Search", exact: true }).click();
     await expect(leftPane.getByRole("img", { name: "Row Search 1", exact: true })).toBeVisible();
-    await expect(leftPane.locator(".psl-vault-source-range")).toHaveText("1-100 out of 31245 cards");
+    await expect(leftPane.locator(".psl-vault-source-range")).toHaveText("1-100 out of 31,245 cards");
     await rightPane.getByRole("button", { name: "Open right Vault", exact: true }).click();
     await rightPane.getByRole("button", { name: "Search", exact: true }).click();
     await expect(rightPane.getByRole("img", { name: "Row Vault 1", exact: true })).toBeVisible();

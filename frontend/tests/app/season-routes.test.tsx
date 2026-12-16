@@ -3820,6 +3820,9 @@ describe("season routes", () => {
     expect(agreedDateInput.value).toBe("2026-06-07");
     expect(agreedTimeInput.value).toBe("19:30");
     expect(screen.getByText("Agreed time").nextElementSibling?.textContent?.replace(/\s/g, " ")).toBe(savedAgreed);
+    // A regular-season match keeps its Week start after the save (#686).
+    expect(screen.getByText("Week start").nextElementSibling?.textContent).toBe("Sat, Jun 6, 2026");
+    expect(screen.queryByText("Round start")).toBeNull();
   });
 
   // Berlin's clocks fall back from 03:00 to 02:00 on Sunday, Oct 31, 2027, so 02:30 happens twice.
@@ -4094,6 +4097,71 @@ describe("season routes", () => {
       expect(await screen.findByRole("button", { name: "Submit result" })).toBeTruthy();
       expect(screen.queryByText("Results unlock after the scheduled match time.")).toBeNull();
     }
+  });
+
+  it("names a playoff match's start a Round start before and after saving an agreed time (#686)", async () => {
+    vi.useFakeTimers({ now: new Date("2026-09-07T12:00:00Z"), toFake: ["Date"] });
+    // The server's version of the saved match carries the playoff round's label and date.
+    const savedMatch = {
+      match: {
+        id: "match-5",
+        round_number: 2,
+        round_label: "Playoff Round 2",
+        round_start_date: "2026-09-12",
+        status: "scheduled",
+        is_bye: false,
+        player_one: { id: "user-1", username: "commish", display_name: "Commissioner" },
+        player_two: { id: "user-2", username: "member", display_name: "Member" },
+        bye_player: null,
+        agreed_match_time_at: null,
+        agreed_match_date: "2026-09-13",
+        agreed_match_time_set_by_user_id: "user-1"
+      }
+    };
+    const responseFor = (url: string): Response => {
+      if (url.includes("/matches/match-5/agreed-time")) {
+        return jsonResponse(savedMatch);
+      }
+      if (url.includes("/matches/match-5/result")) {
+        return resultNotFoundResponse();
+      }
+      if (url.includes("/decks/")) {
+        return jsonResponse(seasonDecksEnvelope());
+      }
+      if (url.includes("/schedule")) {
+        return jsonResponse(scheduleEnvelope());
+      }
+      if (url.includes("/playoffs")) {
+        return jsonResponse(playoffBracketEnvelope("published"));
+      }
+      if (url.includes("/participants")) {
+        return jsonResponse(participantsResponse(false));
+      }
+      if (url.endsWith("/seasons/season-1")) {
+        return jsonResponse(seasonEnvelope("member", "active"));
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockImplementation((url: string) => Promise.resolve().then(() => responseFor(url)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-5");
+
+    expect(await screen.findByRole("heading", { name: "Commissioner vs Member" })).toBeTruthy();
+    expect(screen.getByText("Round start")).toBeTruthy();
+    expect(screen.queryByText("Week start")).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Agreed match date"), { target: { value: "2026-09-13" } });
+    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+    await confirmStep(user, "Save agreed time");
+
+    expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+    expect(screen.getByText("Round start").nextElementSibling?.textContent).toBe("Sat, Sep 12, 2026");
+    expect(screen.queryByText("Week start")).toBeNull();
   });
 
   it("unlocks deck entry once the sandbox clock passes the scheduled match time", async () => {

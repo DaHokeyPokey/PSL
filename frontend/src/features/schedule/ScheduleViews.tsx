@@ -288,6 +288,8 @@ export function SeasonMatchPage() {
   const backLinkTarget = backToCommissioner ? "/commissioner" : `/seasons/${encodeURIComponent(season.id)}`;
   const backLinkLabel = backToCommissioner ? "Back to Commissioner portal" : "Back to season";
   const matchHasStarted = hasMatchStarted(agreedMatchStart(match));
+  // A bracket match is not in the published regular schedule, before or after a save (#686).
+  const isRegularSeasonMatch = schedule.matches.some((item) => item.id === match.id);
   // The input takes the viewer's zone, so name the zone of the time entered (EST or EDT), or of now while empty.
   const enteredTime = agreedMoment(`${agreedDateInput}T${agreedTimeInput}`, match.agreedMatchTimeAt);
   const agreedTimeZoneName = timeZoneName(Number.isNaN(enteredTime.getTime()) ? appDate() : enteredTime);
@@ -321,7 +323,10 @@ export function SeasonMatchPage() {
           </h2>
           <div className="psl-match-detail-grid">
             <ScheduleDetail label="Status" value={formatLifecyclePhase(match.status)} />
-            <ScheduleDetail label="Week start" value={formatOptionalDate(match.roundStartDate)} />
+            <ScheduleDetail
+              label={isRegularSeasonMatch ? "Week start" : "Round start"}
+              value={formatOptionalDate(match.roundStartDate)}
+            />
             <ScheduleDetail label="Agreed time" value={formatAgreedMatchTime(match) ?? "Not set"} />
           </div>
         </section>

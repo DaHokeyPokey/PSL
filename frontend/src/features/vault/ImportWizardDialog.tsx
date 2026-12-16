@@ -21,7 +21,7 @@ import {
   ViewerWindowFrame,
   WindowBlockedNote
 } from "../../app/viewerWindows";
-import { countLabel } from "../../app/formatCount";
+import { countLabel, formatCount } from "../../app/formatCount";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { ImportPreviewReview } from "./ImportPreviewReview";
@@ -455,7 +455,7 @@ export function ImportWizardDialog(
             {summary.map(([term, value]) => (
               <div key={term}>
                 <dt>{term}</dt>
-                <dd>{value}</dd>
+                <dd>{typeof value === "number" ? formatCount(value) : value}</dd>
               </div>
             ))}
           </dl>

@@ -1547,6 +1547,31 @@ function unreadableJson(status: number): CommitResponse {
 }
 
 describe("Profile import wizard confirmation step", () => {
+  it("groups thousands in the confirmation summary of a large import (#686)", async () => {
+    switchLocale("de-DE");
+    const user = userEvent.setup();
+    const unresolved = { card_name: null, issue: { code: "card_not_found", message: "No card matches this row." } };
+    const rows = [
+      ...Array.from({ length: 1000 }, (_, index) => previewRow(index + 1, "exact", { printing: BOLT })),
+      ...Array.from({ length: 1000 }, (_, index) => previewRow(index + 1001, "unresolved", unresolved))
+    ];
+    const { dialog } = await openReviewStep(
+      user,
+      previewEnvelope({ total_rows: 2000, counts: { ...NO_COUNTS, exact: 1000, unresolved: 1000 }, rows })
+    );
+    await user.click(namedButton(dialog, "Import resolved rows only"));
+    await continueToConfirmation(user, dialog, VAULT_CONFIRM_HEADING);
+
+    expect(summaryPairs(dialog).slice(2)).toEqual([
+      ["Rows to import", "1.000"],
+      ["Total quantity", "1.000"],
+      ["Rows not imported", "1.000"],
+      ["Unresolved", "1.000"],
+      ["Unsupported", "0"]
+    ]);
+    expect(within(dialog).getByText("1.000 rows will not be imported.")).toBeTruthy();
+  });
+
   it("opens only from a ready review and summarizes an additive Vault import before anything is sent", async () => {
     const user = userEvent.setup();
     const { dialog, fetchMock } = await openReviewStep(user, VAULT_READY_PREVIEW);

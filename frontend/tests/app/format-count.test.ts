@@ -14,6 +14,12 @@ describe("formatCount", () => {
     switchLocale("de-DE");
     expect(formatCount(120278)).toBe("120.278");
   });
+
+  it("changes only the default locale: a formatter given its own locale keeps it", () => {
+    switchLocale("de-DE");
+    expect(formatCount(120278)).toBe("120.278");
+    expect(new Intl.NumberFormat("en-US").format(120278)).toBe("120,278");
+  });
 });
 
 describe("countLabel", () => {
