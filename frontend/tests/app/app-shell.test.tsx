@@ -2653,6 +2653,55 @@ describe("AppShell", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
+  it("shows the player's initials when their picture fails to load, then a new upload's picture (#683)", async () => {
+    const baseFetch = createProfileRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse({ avatarUrl: "/avatars/missing.png" });
+      }
+      if (url === "/api/v1/profile/me/avatar" && method === "PUT") {
+        return profileResponse({ avatarUrl: "/avatars/new.png" });
+      }
+      return baseFetch(input, init);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+    const userMenuButton = await screen.findByRole("button", { name: "Open user menu" });
+    const profilePicture = await waitFor(() => {
+      const picture = document.querySelector<HTMLElement>(".psl-profile-picture");
+      expect(picture?.querySelector("img")?.getAttribute("src")).toBe("/avatars/missing.png");
+      expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/missing.png");
+      return picture as HTMLElement;
+    });
+
+    fireEvent.error(userMenuButton.querySelector("img") as HTMLElement);
+    fireEvent.error(profilePicture.querySelector("img") as HTMLElement);
+
+    // The menu button's own initials, and the Profile page's initials picture, never a broken image.
+    expect(userMenuButton.querySelector("img")).toBeNull();
+    expect(userMenuButton.textContent).toBe("P");
+    const initialsPicture = profilePicture.querySelector("img")?.getAttribute("src") ?? "";
+    expect(initialsPicture).toMatch(/^data:image\/svg\+xml/);
+    expect(decodeURIComponent(initialsPicture)).toContain("PL");
+
+    await user.click(await screen.findByRole("button", { name: "Edit profile summary" }));
+    await user.click(screen.getByRole("button", { name: "Edit Profile Picture" }));
+    await user.upload(
+      screen.getByLabelText("Profile picture upload"),
+      new File(["avatar"], "avatar.png", { type: "image/png" })
+    );
+    await user.click(screen.getByRole("button", { name: "Upload profile picture" }));
+    await confirmStep(user, "Upload picture");
+
+    await waitFor(() => {
+      expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/new.png");
+    });
+    expect(document.querySelector(".psl-profile-picture img")?.getAttribute("src")).toBe("/avatars/new.png");
+  });
+
   it("updates the menu button at once after a picture upload or removal on the Profile page", async () => {
     const baseFetch = createProfileRouteFetch();
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

@@ -17,6 +17,7 @@ import { useReloadOnNewBuild } from "./reloadOnNewBuild";
 import { buildKey } from "./reloadOnPreloadError";
 import { SandboxToolbar } from "./SandboxToolbar";
 import { syncSandboxClock } from "./sandboxClock";
+import { FallbackImage } from "../components/FallbackImage";
 import { NavigationSuccessToast } from "../components/NavigationSuccessToast";
 import { useConfirmAction } from "../components/useConfirmAction";
 import { currentUnsavedChanges, leaveWarningMessage } from "../components/useUnsavedChangesWarning";
@@ -410,17 +411,16 @@ export function AppShell() {
                       onClick={() => void handleUserMenuToggle()}
                       type="button"
                     >
-                      {menuProfile?.avatarUrl ? (
-                        <img
-                          alt=""
-                          className="psl-avatar-image"
-                          src={menuProfile.avatarUrl}
-                        />
-                      ) : (
-                        <span aria-hidden="true" className="psl-avatar-initials">
-                          {avatarInitials(avatarLabel)}
-                        </span>
-                      )}
+                      <FallbackImage
+                        alt=""
+                        className="psl-avatar-image"
+                        fallback={
+                          <span aria-hidden="true" className="psl-avatar-initials">
+                            {avatarInitials(avatarLabel)}
+                          </span>
+                        }
+                        src={menuProfile?.avatarUrl ?? null}
+                      />
                     </button>
 
                     {isUserMenuOpen ? (

@@ -17,6 +17,7 @@ import {
   useState,
   type ChangeEvent,
   type DragEvent,
+  type ImgHTMLAttributes,
   type MouseEvent,
   type ReactNode
 } from "react";
@@ -37,6 +38,7 @@ import {
   type SeasonDeckSummary
 } from "../../api/decks";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
+import { FallbackImage } from "../../components/FallbackImage";
 import { MagicSymbol } from "../../components/MagicSymbol";
 import {
   VAULT_CARD_ORDER_OPTIONS,
@@ -788,7 +790,51 @@ export function VaultCardImage({
     );
   }
 
-  return <img alt={card.name} className={className} draggable={false} loading="lazy" src={imageUrl} />;
+  return (
+    <CardImage
+      alt={card.name}
+      className={className}
+      draggable={false}
+      loading="lazy"
+      manaCost={vaultCardFaceDetails(card, faceIndex).manaCost}
+      name={card.name}
+      src={imageUrl}
+    />
+  );
+}
+
+// A card picture that falls back, when it fails to load, to a framed card with the card's name and, when the
+// view has it, mana cost (#683). The frame takes the picture's class, so it fills the same box.
+export function CardImage({
+  alt,
+  className,
+  manaCost,
+  name,
+  ...imageProps
+}: Omit<ImgHTMLAttributes<HTMLImageElement>, "alt" | "className" | "onError" | "src"> & {
+  alt: string;
+  className: string;
+  manaCost?: string | null;
+  name: string;
+  src: string;
+}) {
+  // A decorative picture (alt "") stays hidden from screen readers when it falls back too.
+  const fallbackLabel = alt ? { "aria-label": alt, role: "img" } : { "aria-hidden": true };
+  return (
+    <FallbackImage
+      {...imageProps}
+      alt={alt}
+      className={className}
+      fallback={
+        <span {...fallbackLabel} className={`${className} psl-card-image-fallback`}>
+          <span className="psl-card-image-fallback-name">
+            {name}
+            {manaCost ? <ManaCost manaCost={manaCost} /> : null}
+          </span>
+        </span>
+      }
+    />
+  );
 }
 
 export function setSourceCardDragImage(event: DragEvent<HTMLElement>, card: VaultCardSummary) {

@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
 
 import type { ProfileDeckSummary, SeasonDeckStats } from "../../api/decks";
 import { MagicSymbol, type MagicSymbolClass } from "../../components/MagicSymbol";
-import { deckCardCountLabel, vaultCardArtUri } from "./VaultCardPresentation";
+import { CardImage, deckCardCountLabel, vaultCardArtUri } from "./VaultCardPresentation";
 
 export type DeckBoxContext = "profile" | "season";
 
@@ -79,9 +79,8 @@ function emptyBoxStyle(symbols: ColorIdentitySymbol[]): CSSProperties {
 }
 
 export function DeckBoxCard({ context, deck, onOpen }: DeckBoxCardProps) {
-  const imageUrl = deck.representativeCard
-    ? vaultCardArtUri(deck.representativeCard.imageUris)
-    : null;
+  const coverCard = deck.representativeCard;
+  const imageUrl = coverCard ? vaultCardArtUri(coverCard.imageUris) : null;
   const identitySymbols = deckBoxIdentitySymbols(deck.colorIdentity);
   const identityLabel = deckBoxIdentityLabel(identitySymbols);
   const contextLabel = context === "season" ? "Season" : "Profile";
@@ -94,12 +93,14 @@ export function DeckBoxCard({ context, deck, onOpen }: DeckBoxCardProps) {
     >
       <span aria-hidden="true" className="psl-deck-box-card-visual">
         <span className="psl-deck-box-card-interior">
-          {imageUrl ? (
-            <img
+          {coverCard && imageUrl ? (
+            <CardImage
               alt=""
               className="psl-deck-box-card-art"
               draggable={false}
               loading="lazy"
+              manaCost={coverCard.manaCost}
+              name={coverCard.name}
               src={imageUrl}
             />
           ) : (

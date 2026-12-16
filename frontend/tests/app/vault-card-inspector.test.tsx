@@ -169,6 +169,19 @@ describe("Vault card inspector", () => {
     expect(within(rules).queryByText("Legendary Creature - Human Avatar Ally")).toBeNull();
   });
 
+  it("shows a framed card with the card's name and mana cost when its image fails to load (#683)", () => {
+    render(<VaultCardInspector card={STANDARD_CARD} onClose={() => undefined} />);
+
+    const { image } = inspectorRegions(screen.getByRole("dialog", { name: "Serra Angel details" }));
+    fireEvent.error(within(image).getByRole("img", { name: "Serra Angel" }));
+
+    expect(image.querySelector("img")).toBeNull();
+    const fallback = within(image).getByRole("img", { name: "Serra Angel" });
+    expect(fallback.className).toContain("psl-card-modal-image psl-card-image-fallback");
+    expect(fallback.textContent).toContain("Serra Angel");
+    expect(within(fallback).getByLabelText("Mana cost 3 W W")).toBeTruthy();
+  });
+
   it("leaves out missing metadata instead of inventing it", () => {
     render(<VaultCardInspector card={SPARSE_CARD} onClose={() => undefined} />);
 

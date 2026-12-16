@@ -6,7 +6,7 @@ import { MagicSymbol } from "../../components/MagicSymbol";
 import { COLOR_LABELS, COLOR_SYMBOLS, deckBoxIdentitySymbols, type ColorIdentitySymbol } from "./DeckBoxCard";
 import { MANA_VALUE_BUCKETS } from "./deckAnalytics";
 import type { DeckLibraryColumn, DeckLibraryColumnId, DeckLibrarySortDirection, DeckLibrarySortField } from "./useDeckLibraryView";
-import { vaultCardImageUri, vaultDeckTotalCardCount } from "./VaultCardPresentation";
+import { CardImage, vaultCardImageUri, vaultDeckTotalCardCount } from "./VaultCardPresentation";
 import type { VaultDeck } from "./vaultDeckBuilderTypes";
 
 export interface DeckLibraryTableProps {
@@ -71,12 +71,14 @@ function deckCell(columnId: DeckLibraryColumnId, deck: VaultDeck): ReactNode {
           {deck.keyCards.map((card) => {
             const imageUrl = vaultCardImageUri(card.imageUris);
             return imageUrl ? (
-              <img
+              <CardImage
                 alt={card.name}
                 className="psl-deck-library-table-art psl-vault-card-table-art"
                 draggable={false}
                 key={card.id}
                 loading="lazy"
+                manaCost={card.manaCost}
+                name={card.name}
                 src={imageUrl}
                 title={card.name}
               />
@@ -174,7 +176,8 @@ export function DeckLibraryTable({
       </thead>
       <tbody>
         {decks.map((deck) => {
-          const imageUrl = deck.representativeCard ? vaultCardImageUri(deck.representativeCard.imageUris) : null;
+          const coverCard = deck.representativeCard;
+          const imageUrl = coverCard ? vaultCardImageUri(coverCard.imageUris) : null;
 
           return (
             // Each row stays a deck drop target, mirroring the grid's deck-box articles.
@@ -198,12 +201,14 @@ export function DeckLibraryTable({
                   }}
                   type="button"
                 >
-                  {imageUrl ? (
-                    <img
+                  {coverCard && imageUrl ? (
+                    <CardImage
                       alt=""
                       className="psl-deck-library-table-art"
                       draggable={false}
                       loading="lazy"
+                      manaCost={coverCard.manaCost}
+                      name={coverCard.name}
                       src={imageUrl}
                     />
                   ) : (

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
@@ -79,6 +79,17 @@ describe("DeckBoxCard", () => {
     expect(container.querySelector(".psl-deck-box-card-art")?.getAttribute("src")).toBe(
       "https://cards.example/brainstorm.jpg"
     );
+  });
+
+  it("shows the cover card's name and mana cost in a framed card when its art fails to load (#683)", () => {
+    const { container } = render(<DeckBoxCard context="profile" deck={profileDeck} onOpen={vi.fn()} />);
+
+    fireEvent.error(container.querySelector("img.psl-deck-box-card-art") as HTMLElement);
+
+    expect(container.querySelector("img")).toBeNull();
+    const fallback = container.querySelector(".psl-deck-box-card-art.psl-card-image-fallback");
+    expect(fallback?.textContent).toContain("Brainstorm");
+    expect(fallback?.querySelector('[aria-label="Mana cost U"]')).toBeTruthy();
   });
 
   it("draws an empty box tinted by color identity, or neutral, for a deck with no cover", () => {
