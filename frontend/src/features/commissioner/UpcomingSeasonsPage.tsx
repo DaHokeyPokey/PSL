@@ -2,13 +2,14 @@ import {
   CalendarPlus,
   ChevronDown,
   ChevronRight,
+  Pencil,
   RotateCcw,
   Save,
-  ScrollText,
   Search,
   Shuffle,
   Trash2,
-  Users
+  Users,
+  X
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -32,7 +33,6 @@ import {
   updateSeasonSettings
 } from "../../api/seasons";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
-import { MagicSymbol } from "../../components/MagicSymbol";
 import { ToastNotification } from "../../components/ToastNotification";
 import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
@@ -623,7 +623,7 @@ export function UpcomingSeasonsPage() {
                         }
                         type="button"
                       >
-                        <ScrollText aria-hidden="true" size={16} />
+                        <Pencil aria-hidden="true" size={16} />
                         <span>Edit rules</span>
                       </button>
                       <button
@@ -650,11 +650,7 @@ export function UpcomingSeasonsPage() {
                         }
                         type="button"
                       >
-                        <MagicSymbol
-                          className="psl-tap-action-symbol"
-                          symbolClass={isEditorOpen ? "ms-untap" : "ms-tap"}
-                          variant="glyph"
-                        />
+                        {isEditorOpen ? <X aria-hidden="true" size={20} /> : <Pencil aria-hidden="true" size={20} />}
                       </button>
                     </div>
                   </div>

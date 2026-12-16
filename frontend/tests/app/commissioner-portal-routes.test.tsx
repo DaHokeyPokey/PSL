@@ -623,6 +623,9 @@ describe("Commissioner portal routes", () => {
     const dashboardAction = within(portalSections).getByRole("button", { name: "Dashboard" });
     expect(dashboardAction.getAttribute("aria-pressed")).toBe("true");
     expect(dashboardAction.getAttribute("aria-current")).toBe("page");
+    // The navbar names the portal and the dashboard labels itself, so the sidebar repeats neither (#699).
+    expect(within(portalSections).queryByText("Commissioner")).toBeNull();
+    expect(within(portalSections).getAllByText("Dashboard")).toHaveLength(1);
     for (const actionName of ["Create a Season", "Upcoming Seasons", "Completed Seasons"]) {
       expect(within(portalSections).getByRole("button", { name: actionName }).getAttribute("aria-pressed")).toBe(
         "false"
@@ -2757,9 +2760,9 @@ describe("Commissioner portal routes", () => {
     expect(screen.getAllByText("1/8").length).toBeGreaterThanOrEqual(2);
 
     const editButton = screen.getByRole("button", { name: "Edit upcoming season settings" });
-    expect(editButton.querySelector(".ms-tap")).toBeTruthy();
+    expect(editButton.querySelector(".lucide-pencil")).toBeTruthy();
     fireEvent.click(editButton);
-    expect(screen.getByRole("button", { name: "Close upcoming season settings editor" }).querySelector(".ms-untap")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Close upcoming season settings editor" }).querySelector(".lucide-x")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
     const seasonPacksHelpId = screen.getByLabelText("Season packs").getAttribute("aria-describedby");
     expect(document.getElementById(seasonPacksHelpId ?? "")?.textContent).toBe("Include 1 pack per bye week.");
@@ -5147,7 +5150,10 @@ describe("Commissioner season rules", () => {
 
     renderAt("/commissioner");
 
-    await user.click(await screen.findByRole("button", { name: "Edit rules" }));
+    const editRules = await screen.findByRole("button", { name: "Edit rules" });
+    // Every edit action shows the pencil (#699).
+    expect(editRules.querySelector(".lucide-pencil")).toBeTruthy();
+    await user.click(editRules);
 
     expect(await screen.findByRole("heading", { name: "Friday Sealed rules" })).toBeTruthy();
     expect(screen.queryByText("Message center")).toBeNull();
@@ -5168,7 +5174,9 @@ describe("Commissioner season rules", () => {
     renderAt("/commissioner/upcoming-seasons");
 
     await user.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
-    await user.click(screen.getByRole("button", { name: "Edit rules" }));
+    const editRules = screen.getByRole("button", { name: "Edit rules" });
+    expect(editRules.querySelector(".lucide-pencil")).toBeTruthy();
+    await user.click(editRules);
 
     expect(await screen.findByRole("heading", { name: "Friday Sealed rules" })).toBeTruthy();
   });
@@ -5902,7 +5910,9 @@ describe("Commissioner Manage Season", () => {
 
     expect(await screen.findByRole("button", { name: "Save settings" })).toBeTruthy();
     const sidebar = screen.getByRole("navigation", { name: "Commissioner portal sections" });
-    expect(within(sidebar).getByText("Manage Season")).toBeTruthy();
+    // The section is named once, above its heading; the sidebar no longer repeats it (#699).
+    expect(within(sidebar).queryByText("Manage Season")).toBeNull();
+    expect(screen.getAllByText(/^manage season$/i)).toHaveLength(1);
     expect(within(sidebar).queryByRole("button", { name: "Manage Season" })).toBeNull();
     expect(screen.queryByText("Message center")).toBeNull();
   });
@@ -5955,7 +5965,8 @@ describe("Commissioner Manage Season", () => {
     expect(await screen.findByText("Archive due Sat, Sep 19, 2026")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Archive" })).toBeTruthy();
     const sidebar = screen.getByRole("navigation", { name: "Commissioner portal sections" });
-    expect(within(sidebar).getByText("Manage Season")).toBeTruthy();
+    expect(within(sidebar).queryByText("Manage Season")).toBeNull();
+    expect(screen.getAllByText(/^manage season$/i)).toHaveLength(1);
   });
 
   it("finishes catch-up for a listed season in its own dialog, then reloads the dashboard (#628)", async () => {
