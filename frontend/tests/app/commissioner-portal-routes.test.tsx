@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { confirmStep, fireConfirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
 import { MemoryDataRouter } from "../dataRouter";
+import { headingProblems } from "../headings";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
@@ -2664,6 +2665,9 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Expand members" }));
     expect(screen.getByRole("button", { name: "Collapse members" }).getAttribute("aria-expanded")).toBe("true");
     expect(await screen.findByText("embermage")).toBeTruthy();
+    // Upcoming Seasons is an h2 under the navbar's h1; the open season an h3, its parts h4s (#684).
+    expect(headingProblems()).toEqual([]);
+    expect(screen.getByRole("heading", { level: 2, name: "Upcoming Seasons" })).toBeTruthy();
 
     const collapseButton = screen.getByRole("button", { name: "Collapse upcoming season" });
     expect(collapseButton.getAttribute("aria-expanded")).toBe("true");

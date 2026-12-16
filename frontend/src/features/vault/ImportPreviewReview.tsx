@@ -114,12 +114,15 @@ function rowCount(count: number): string {
 // Review of a ready preview: filters, pages, printing choices and exclusions are local, so nothing here calls the API.
 export function ImportPreviewReview({
   destinationLabel,
+  heading: Heading = "h3",
   headingRef,
   onRowStatesChange,
   preview,
   rowStates
 }: {
   destinationLabel: string | undefined;
+  // h2 in the Import's own window, which has no pop-up title (#684).
+  heading?: "h2" | "h3";
   headingRef: Ref<HTMLHeadingElement>;
   onRowStatesChange: (next: ImportRowState[]) => void;
   preview: ImportPreview;
@@ -192,9 +195,9 @@ export function ImportPreviewReview({
 
   return (
     <div className="psl-import-wizard psl-import-review">
-      <h3 className="psl-import-step-heading" ref={headingRef} tabIndex={-1}>
+      <Heading className="psl-import-step-heading" ref={headingRef} tabIndex={-1}>
         Review import preview
-      </h3>
+      </Heading>
       <dl className="psl-import-summary">
         <div>
           <dt>Source</dt>

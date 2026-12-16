@@ -154,7 +154,6 @@ export function HomePage() {
   return (
     <section className="section psl-page-section psl-home-page">
       <div className="psl-home-hero">
-        <h1 className="is-sr-only">Progressive Sealed League</h1>
         <div className="psl-home-hero-logo-frame">
           <img
             alt="PSL league symbol"
@@ -197,11 +196,12 @@ function HomeFeatureCard({ card }: { card: HomeCard }) {
         <MagicSymbol className={`psl-home-card-symbol ${card.manaClass}`} symbolClass={card.manaIcon} />
         <span className="psl-home-card-title">{card.title}</span>
         {card.unreadBadge ? (
-          <span
-            aria-label={`${card.unreadBadge} unread notifications`}
-            className="psl-home-card-notification-badge"
-          >
-            {card.unreadBadge}
+          // A screen reader skips a plain span's aria-label, so the count is read from hidden words (#684).
+          <span className="psl-home-card-notification-badge">
+            <span aria-hidden="true">{card.unreadBadge}</span>
+            <span className="is-sr-only">
+              {`${card.unreadBadge} unread notification${card.unreadBadge === "1" ? "" : "s"}`}
+            </span>
           </span>
         ) : null}
       </span>

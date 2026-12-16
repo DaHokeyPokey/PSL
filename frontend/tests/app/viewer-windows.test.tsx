@@ -6,6 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished,
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { confirmStep } from "../confirmStep";
+import { headingProblems } from "../headings";
 
 import { loadCurrentUser, loginUser } from "../../src/api/auth";
 import {
@@ -346,6 +347,19 @@ describe("viewer window routes", () => {
     expect(loadSeason).toHaveBeenCalledWith("season-1");
   });
 
+  // The pop-up's rules headings start at h3 under its h2 title; the window keeps them under an h2 too (#684).
+  it.each([
+    ["saved rules with headings", "# League Rules\n\n## Decks\n\nPlay **nice**.", "League Rules"],
+    ["the Season 4 rules", null, "Overview"]
+  ])("keep the rules window's headings in order for %s", async (_name, rulesText, firstHeading) => {
+    vi.mocked(loadSeason).mockResolvedValue({ ...SEASON, rulesText });
+
+    renderAt("/window/seasons/season-1/rules");
+
+    expect(await screen.findByRole("heading", { level: 3, name: firstHeading })).toBeTruthy();
+    expect(headingProblems()).toEqual([]);
+  });
+
   it("leave the sandbox toolbar out of a window, while a normal page keeps it (#524)", async () => {
     // The sandbox is on. No clock offset, so the sign-in check stores nothing and reloads nothing.
     vi.mocked(loadSandboxStatus).mockResolvedValue({
@@ -461,6 +475,8 @@ describe("viewer window routes", () => {
     expect(screen.getByText("1 card")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(loadMatchResult).toHaveBeenCalledWith("season-1", "match-1");
+    // With no pop-up title, the deck's chart names sit right under the window's h1 (#684).
+    expect(headingProblems()).toEqual([]);
 
     // The browser would open a window; the card still opens in this one.
     vi.mocked(window.open).mockReturnValue({ focus: vi.fn() } as unknown as Window);
@@ -511,6 +527,8 @@ describe("viewer window routes", () => {
     const title = await screen.findByRole("heading", { level: 1, name: /^Version from Nov 20, 2026, 10:30\sAM EST$/ });
     await waitFor(() => expect(document.title).toBe(`${title.textContent} · PSL`));
     expect(screen.getByRole("heading", { name: "First rules" })).toBeTruthy();
+    // The rules' "#" heading is an h3, under the window's h2 as in the pop-up (#684).
+    expect(headingProblems()).toEqual([]);
     expect(loadSeasonRulesVersionText).toHaveBeenCalledWith("season-1", "version-1");
 
     await user.click(screen.getByRole("button", { name: "Restore" }));

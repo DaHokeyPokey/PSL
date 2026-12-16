@@ -3,6 +3,7 @@ import { describe, expect, it, onTestFinished, vi, type Mock } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { confirmStep } from "../confirmStep";
+import { headingProblems } from "../headings";
 import { MemoryRouter } from "react-router-dom";
 
 import { normalizeProfileDeckEnvelope } from "../../src/api/decks";
@@ -2219,6 +2220,8 @@ describe("Profile import wizard on the Vault page", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Import cards" })).toBeTruthy();
     await waitFor(() => expect(document.title).toBe("Import cards · PSL"));
     expect(screen.queryByRole("dialog")).toBeNull();
+    // With no pop-up title, each step's heading is an h2 under the window's h1 (#684).
+    expect(headingProblems()).toEqual([]);
     expect(opener.heard).toHaveBeenCalledWith(expect.objectContaining({ pageId: "opener-page", type: "vault-draft-query" }));
     opener.channel.postMessage({ dirty: true, from: "opener-page", pageId: "opener-page", type: "vault-draft" });
     expect(await within(panel).findByText("Save your Vault changes before importing into My Vault.")).toBeTruthy();
@@ -2227,7 +2230,8 @@ describe("Profile import wizard on the Vault page", () => {
     await waitFor(() => expect(namedButton(panel, "Add to My Vault").disabled).toBe(false));
 
     await user.click(namedButton(panel, "Add to My Vault"));
-    expect(await within(panel).findByRole("heading", { name: "Added to My Vault" })).toBeTruthy();
+    expect(await within(panel).findByRole("heading", { level: 2, name: "Added to My Vault" })).toBeTruthy();
+    expect(headingProblems()).toEqual([]);
     await waitFor(() => expect(opener.heard).toHaveBeenCalledWith(expect.objectContaining({ type: "vault-changed" })));
     await user.click(namedButton(panel, "Open Vault"));
     expect(close).toHaveBeenCalled();

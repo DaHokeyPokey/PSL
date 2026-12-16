@@ -947,7 +947,7 @@ h3,
   gap: 0.85rem;
 }
 
-.psl-profile-sidebar-panel h1 {
+.psl-profile-sidebar-panel h2 {
   line-height: 1.05;
   overflow-wrap: anywhere;
 }
@@ -3940,14 +3940,16 @@ a.button[aria-disabled="true"] {
 
 .psl-commissioner-setting-group dd,
 .psl-commissioner-setting-group dt,
-.psl-commissioner-person h4,
+.psl-commissioner-person h3,
 .psl-commissioner-person p {
   margin: 0;
 }
 
 .psl-commissioner-setting-group dd,
-.psl-commissioner-person h4 {
+.psl-commissioner-person h3 {
   color: var(--psl-text-strong);
+  /* The text font a seed card's h4 had, not the h3 heading font (#684). */
+  font-family: inherit;
   font-weight: 700;
   overflow-wrap: anywhere;
 }
@@ -4131,9 +4133,11 @@ a.button[aria-disabled="true"] {
   background: var(--psl-surface-raised);
 }
 
-.psl-result-submission h4 {
+.psl-result-submission h3 {
   margin: 0 0 0.2rem;
   color: var(--psl-text-strong);
+  /* The text font its h4 had, not the h3 heading font (#684). */
+  font-family: inherit;
   font-size: 0.95rem;
 }
 
@@ -4205,7 +4209,7 @@ a.button[aria-disabled="true"] {
 }
 
 .psl-playoff-round .title,
-.psl-playoff-match h5,
+.psl-playoff-match h4,
 .psl-playoff-match p,
 .psl-playoff-placements .title,
 .psl-playoff-placements ol {
@@ -4223,7 +4227,7 @@ a.button[aria-disabled="true"] {
   background: var(--psl-surface);
 }
 
-.psl-playoff-match h5,
+.psl-playoff-match h4,
 .psl-playoff-match-players {
   color: var(--psl-text-strong);
   font-weight: 800;
@@ -5845,6 +5849,22 @@ html.psl-document-vault {
   color: var(--accent-gold);
 }
 
+/* The current page's link, as in the approved mockups' nav (#684). */
+.psl-navbar .navbar-start .navbar-item {
+  border-bottom: 3px solid transparent;
+}
+
+.psl-navbar .navbar-start .navbar-item[aria-current="page"] {
+  border-bottom-color: var(--accent-gold);
+  color: var(--accent-gold-hover);
+}
+
+/* The light navbar is a mid tone where the golds fall under 3:1, so the current page underlines in the dark text color. */
+:root[data-psl-theme="light"] .psl-navbar .navbar-start .navbar-item[aria-current="page"] {
+  border-bottom-color: currentColor;
+  color: var(--text-primary);
+}
+
 .psl-navbar-page {
   position: relative;
   min-height: 3.25rem;
@@ -6035,7 +6055,7 @@ html.psl-document-vault {
 .psl-home-card-title,
 .login-banner-title,
 .login-psl-title,
-.psl-profile-sidebar-panel h1,
+.psl-profile-sidebar-panel h2,
 .psl-profile-section-page h2 {
   font-family: "Cinzel", "Trajan Pro", Georgia, serif;
   letter-spacing: 0;
@@ -6471,7 +6491,8 @@ html.psl-document-vault {
   padding: 0 0.38rem;
   border: 1px solid rgba(255, 248, 230, 0.9);
   border-radius: 999px;
-  background: #d43b3b;
+  /* 4.80:1 with the cream count (#684). */
+  background: #cc3535;
   color: #fff8e6;
   font-size: 0.75rem;
   font-weight: 900;
@@ -6487,6 +6508,11 @@ html.psl-document-vault {
   font-size: 0.86rem;
   line-height: 1.25;
   text-transform: none;
+}
+
+/* The purple glow takes the muted copy under 4.5:1 in both themes; the main text color keeps it over 7.5:1 (#684). */
+.psl-home-card.mana-planeswalker .psl-home-card-copy {
+  color: var(--text-primary);
 }
 
 .psl-home-card-primary {
@@ -6688,7 +6714,7 @@ html.psl-document-vault {
   opacity: 1;
 }
 
-.psl-profile-sidebar-panel h1 {
+.psl-profile-sidebar-panel h2 {
   margin: 0;
   color: var(--text-primary);
   font-family: "Cinzel", "Trajan Pro", Georgia, serif;
@@ -10373,6 +10399,25 @@ textarea,
 .button.psl-deck-home-action-button {
   min-block-size: var(--control-size);
   font-size: 0.875rem;
+}
+
+/* Checkboxes and small icon buttons reach 24×24px; in lists, the Main table checkbox and role-remove button 44px (#684). */
+input[type="checkbox"] {
+  min-inline-size: 1.5rem;
+  min-block-size: 1.5rem;
+}
+
+.psl-commissioner-main-table-checkbox,
+.psl-admin-role-pill-list button {
+  display: inline-grid;
+  min-inline-size: var(--control-size);
+  min-block-size: var(--control-size);
+  place-items: center;
+}
+
+/* The control-size list above already gives it its height. */
+.psl-admin-permission-tree-expander {
+  min-inline-size: 1.5rem;
 }
 
 button:focus-visible,

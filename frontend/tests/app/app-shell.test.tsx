@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { AppShell } from "../../src/app/AppShell";
 import { timeZoneName } from "../../src/app/formatTime";
 import { AppRoutes } from "../../src/routes/AppRoutes";
+import { headingProblems } from "../headings";
 import { switchTimeZone } from "../timeZone";
 
 // These tests cover the user menu's sign-in profile load, which tests/setup.ts leaves out.
@@ -19,6 +20,12 @@ vi.unmock("../../src/api/profile");
 
 const appStyles = readFileSync("src/styles/app.css", "utf-8");
 const normalizedAppStyles = appStyles.replace(/\r\n/g, "\n");
+
+// The last app.css rule with exactly this selector, as written, or "" when there is none.
+function cssRule(selector: string): string {
+  const rules = normalizedAppStyles.split(`\n${selector} {\n`).slice(1);
+  return rules.length === 0 ? "" : rules[rules.length - 1].split("\n}")[0];
+}
 
 const originalFetch = globalThis.fetch;
 
@@ -621,9 +628,10 @@ describe("AppShell", () => {
 
     renderProfileShell();
 
-    expect(await screen.findByRole("heading", { name: "Profile unavailable" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 2, name: "Profile unavailable" })).toBeTruthy();
     expect(screen.getByRole("alert").textContent).not.toContain("Internal profile trace");
     expect(screen.queryByRole("heading", { name: "planeswalker" })).toBeNull();
+    expect(headingProblems()).toEqual([]);
   });
 
   it("shows the demo top navbar for authenticated pages", async () => {
@@ -2391,6 +2399,31 @@ describe("AppShell", () => {
     expect(within(primaryNavigation).getByRole("link", { name: "Go to Home" })).toBeTruthy();
     expect(within(primaryNavigation).getByRole("link", { name: "Go to Profile" }).getAttribute("aria-current")).toBe("page");
     expect(within(primaryNavigation).getByRole("link", { name: "Go to Vault / Deck Builder" })).toBeTruthy();
+    // The current page shows on screen too: the mockups' gold underline, keyed to aria-current (#684).
+    expect(cssRule('.psl-navbar .navbar-start .navbar-item[aria-current="page"]')).toContain(
+      "border-bottom-color: var(--accent-gold);\n  color: var(--accent-gold-hover);"
+    );
+    expect(cssRule(".psl-navbar .navbar-start .navbar-item")).toContain("border-bottom: 3px solid transparent;");
+    // The light navbar is a mid tone where the golds fall under 3:1, so there it underlines in the dark text color.
+    expect(cssRule(':root[data-psl-theme="light"] .psl-navbar .navbar-start .navbar-item[aria-current="page"]')).toContain(
+      "border-bottom-color: currentColor;\n  color: var(--text-primary);"
+    );
+    // Profile's one h1 is the navbar's page title; the player's name is the sidebar's h2 (#684).
+    expect(headingProblems()).toEqual([]);
+    expect(screen.getByRole("heading", { level: 2, name: "planeswalker" })).toBeTruthy();
+  });
+
+  // Contrast and touch targets (#684): jsdom applies no CSS, so these read the app.css rules.
+  it("gives the unread badge and the Admin tile copy AA contrast, and checkboxes and small icon buttons room to tap", () => {
+    // #fff8e6 on #cc3535 is 4.80:1 (#d43b3b was 4.42:1); the badge is the same in both themes.
+    expect(cssRule(".psl-home-card-notification-badge")).toContain("background: #cc3535;");
+    // On the purple glow the muted copy falls to 4.24:1 (dark) and 3.81:1 (light); the main text color is 7.99:1 and 9.13:1.
+    expect(cssRule(".psl-home-card.mana-planeswalker .psl-home-card-copy")).toContain("color: var(--text-primary);");
+    expect(cssRule('input[type="checkbox"]')).toContain("min-inline-size: 1.5rem;\n  min-block-size: 1.5rem;");
+    expect(cssRule(".psl-commissioner-main-table-checkbox,\n.psl-admin-role-pill-list button")).toContain(
+      "min-inline-size: var(--control-size);\n  min-block-size: var(--control-size);"
+    );
+    expect(cssRule(".psl-admin-permission-tree-expander")).toContain("min-inline-size: 1.5rem;");
   });
 
   it("opens the user menu without waiting for avatar profile data", async () => {

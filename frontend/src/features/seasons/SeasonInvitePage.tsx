@@ -88,7 +88,7 @@ export function SeasonInvitePage() {
     <section className="section psl-page-section">
       <div className="content">
         <p className="is-size-7 has-text-weight-semibold psl-eyebrow">Season invite</p>
-        <h1>Season invite</h1>
+        <h2>Season invite</h2>
         <p>Review the invite from your email link, then accept or decline it.</p>
       </div>
 

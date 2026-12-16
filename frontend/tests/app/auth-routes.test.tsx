@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
+import { headingProblems } from "../headings";
 
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
@@ -523,9 +524,10 @@ describe("auth route behavior", () => {
 
   // Home loads one page of 25, so more unread than that shows as "25+" (#641).
   it.each([
-    [2, false, "2"],
-    [25, true, "25+"]
-  ])("shows the unread notification count on the home Profile card: %i unread, more: %s", async (count, hasMore, badge) => {
+    [1, false, "1", "1 unread notification"],
+    [2, false, "2", "2 unread notifications"],
+    [25, true, "25+", "25+ unread notifications"]
+  ])("shows the unread notification count on the home Profile card: %i unread, more: %s", async (count, hasMore, badge, label) => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
@@ -552,9 +554,12 @@ describe("auth route behavior", () => {
     renderAt("/home");
 
     const profileCard = await screen.findByRole("link", { name: /^Profile\b/i });
-    await waitFor(() => {
-      expect(within(profileCard).getByLabelText(`${badge} unread notifications`).textContent).toBe(badge);
-    });
+    // The count is read as words, from text: a screen reader skips a plain span's aria-label (#684).
+    expect(await within(profileCard).findByText(label)).toBeTruthy();
+    expect(within(profileCard).getByText(badge).getAttribute("aria-hidden")).toBe("true");
+    expect(screen.getByRole("link", { name: (name) => name.includes(label) })).toBe(profileCard);
+    // Home's one h1 is the navbar's page title (#684).
+    expect(headingProblems()).toEqual([]);
   });
 
   it("explains invite-only signup when no token is present", async () => {

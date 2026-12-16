@@ -149,9 +149,9 @@ export function PlayoffBracketPage() {
             <section className="psl-commissioner-panel" aria-labelledby="playoff-page-heading">
               <div className="psl-section-header">
                 <div>
-                  <h1 className="title is-4" id="playoff-page-heading">
+                  <h2 className="title is-4" id="playoff-page-heading">
                     Playoffs
-                  </h1>
+                  </h2>
                   <p className="subtitle is-6">Published playoff bracket and final placements.</p>
                 </div>
               </div>
@@ -307,9 +307,9 @@ export function PlayoffBracketPage() {
           <section className="psl-commissioner-panel" aria-labelledby="playoff-page-heading">
             <div className="psl-section-header">
               <div>
-                <h1 className="title is-4" id="playoff-page-heading">
+                <h2 className="title is-4" id="playoff-page-heading">
                   Playoffs
-                </h1>
+                </h2>
                 <p className="subtitle is-6">
                   {canManage
                     ? "Review the bracket, lock seeds, and close the regular season when ready."
@@ -481,9 +481,9 @@ export function RegularSeasonSnapshotPage() {
           <section className="psl-commissioner-panel" aria-labelledby="regular-season-page-heading">
             <div className="psl-section-header">
               <div>
-                <h1 className="title is-4" id="regular-season-page-heading">
+                <h2 className="title is-4" id="regular-season-page-heading">
                   Regular Season
-                </h1>
+                </h2>
                 <p className="subtitle is-6">Frozen snapshot captured {formatLogTime(snapshot.capturedAt)}</p>
               </div>
             </div>
@@ -521,11 +521,11 @@ export function RegularSeasonSnapshotPage() {
               {snapshot.leaderboard.map((seed) => (
                 <article className="psl-commissioner-person" key={`${seed.seedNumber}-${seed.userId}`}>
                   <div>
-                    <h4>{`Seed #${seed.seedNumber}`}</h4>
+                    <h3>{`Seed #${seed.seedNumber}`}</h3>
                     <p>{playerName(seed)}</p>
                   </div>
                   <div>
-                    <h4>{seed.matchRecord}</h4>
+                    <h3>{seed.matchRecord}</h3>
                     <p>{`${seed.totalPoints} points`}</p>
                   </div>
                 </article>
@@ -816,9 +816,9 @@ function PlayoffBracketSurface({
       <div className="psl-playoff-round-list">
         {groupedMatches.map(([roundNumber, matches]) => (
           <article className="psl-playoff-round" key={roundNumber}>
-            <h4 className="title is-6">
+            <h3 className="title is-6">
               {roundNumber <= playInRounds ? "Play-in" : `Round ${roundNumber - playInRounds}`}
-            </h4>
+            </h3>
             <div className="psl-playoff-match-list">
               {matches.map((match) => (
                 <PlayoffMatchCard
@@ -866,7 +866,7 @@ function PlayoffMatchCard({
   return (
     <article className="psl-playoff-match">
       <div>
-        <h5>{match.label}</h5>
+        <h4>{match.label}</h4>
         <p className="psl-playoff-match-players">{matchLabel}</p>
         <p>
           {formatLifecyclePhase(match.bracketStage)}
@@ -910,9 +910,9 @@ function FinalPlacements({
 
   return (
     <section className="psl-playoff-placements" aria-labelledby="playoff-placements-heading">
-      <h4 className="title is-6" id="playoff-placements-heading">
+      <h3 className="title is-6" id="playoff-placements-heading">
         Final placements
-      </h4>
+      </h3>
       <ol>
         {placements.map((seed) => (
           <li key={seed.id}>
