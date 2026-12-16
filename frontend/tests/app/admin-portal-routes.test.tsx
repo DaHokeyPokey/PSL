@@ -503,6 +503,7 @@ describe("Admin portal routes", () => {
       "profile_decks.write",
       "profile_vault.read",
       "profile_vault.write",
+      "season_invites.read",
       "season_vault.read",
       "season_vault.write",
       "standings.read",
@@ -575,6 +576,12 @@ describe("Admin portal routes", () => {
     fireEvent.click(within(memberRow).getByRole("button", { name: "Show permission tree" }));
     expect(within(memberRow).getByLabelText("Profile")).toBeTruthy();
     expect(within(memberRow).getByLabelText("Decks")).toBeTruthy();
+    expect(
+      within(memberRow)
+        .getByLabelText("Invites")
+        .closest(".psl-admin-permission-tree-group")
+        ?.querySelector("strong")?.textContent
+    ).toBe("Season");
     fireEvent.click(within(memberRow).getByRole("button", { name: "Show permission tree" }));
     fireEvent.change(within(memberRow).getByLabelText("Role to assign"), { target: { value: "commissioner" } });
     fireEvent.click(within(memberRow).getByRole("button", { name: "Assign Role" }));
@@ -718,6 +725,77 @@ describe("Admin portal routes", () => {
     }
     expect(within(updatedMemberRow).queryByText("commissioner")).toBeNull();
     expect(within(updatedPermissionSummary).getByText("Commissioner")).toBeTruthy();
+  });
+
+  it("shows only the invite action each split Invites node covers, checked when held", async () => {
+    const member = (id: string, username: string, displayName: string, effectivePermissions: string[]) => ({
+      id,
+      username,
+      display_name: displayName,
+      status: "active",
+      email_verified: true,
+      pending_invite: false,
+      invite_email: null,
+      last_login_at: "2026-07-04T11:00:00Z",
+      created_at: "2026-06-01T12:00:00Z",
+      roles: ["member"],
+      effective_permissions: effectivePermissions
+    });
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(verifiedUserResponse(["user_management.read", "role_management.read"]));
+      }
+      if (url.includes("/admin/rbac/roles")) {
+        return Promise.resolve(rolesResponse());
+      }
+      if (url.includes("/admin/members")) {
+        return Promise.resolve(
+          jsonResponse({
+            items: [
+              member("user-2", "inviter", "Explicit invites", ["season_invites.read", "season_invites.write"]),
+              member("user-3", "wildcard", "Wildcard invites", ["season_invites.*"])
+            ],
+            pagination: { limit: 25, offset: 0, has_more: false }
+          })
+        );
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const isChecked = (element: HTMLElement) => element instanceof HTMLInputElement && element.checked;
+    const treeGroup = (row: HTMLElement, label: string) => {
+      const group = Array.from(row.querySelectorAll<HTMLElement>(".psl-admin-permission-tree-group")).find(
+        (candidate) => candidate.querySelector("strong")?.textContent === label
+      );
+      if (!group) {
+        throw new Error(`Permission group ${label} was not rendered.`);
+      }
+      return group;
+    };
+
+    renderAt("/admin");
+
+    for (const username of ["inviter", "wildcard"]) {
+      const memberRow = (await screen.findByText(username)).closest("tr");
+      if (!(memberRow instanceof HTMLElement)) {
+        throw new Error(`Member row ${username} was not rendered.`);
+      }
+      fireEvent.click(within(memberRow).getByRole("button", { name: "Show permission tree" }));
+      for (const [groupLabel, heldAction, otherAction] of [
+        ["Season", "Read", "Write"],
+        ["Commissioner", "Write", "Read"]
+      ]) {
+        const group = treeGroup(memberRow, groupLabel);
+        const invitesNode = within(group).getByLabelText("Invites").closest(".psl-admin-permission-tree-node");
+        if (!(invitesNode instanceof HTMLElement)) {
+          throw new Error(`Invites node under ${groupLabel} was not rendered.`);
+        }
+        expect(isChecked(within(group).getByLabelText(groupLabel))).toBe(true);
+        expect(isChecked(within(invitesNode).getByLabelText("Invites"))).toBe(true);
+        expect(isChecked(within(invitesNode).getByLabelText(heldAction))).toBe(true);
+        expect(within(invitesNode).queryByLabelText(otherAction)).toBeNull();
+      }
+    }
   });
 
   it("announces RBAC loading without showing a false empty role state", async () => {

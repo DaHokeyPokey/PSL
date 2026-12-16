@@ -19,6 +19,8 @@ type PermissionAction = "read" | "write";
 interface PermissionTreeNode {
   actions: Partial<Record<PermissionAction, string>>;
   label: string;
+  // Set when the module is split by action across groups (PERMISSION_ACTION_DISPLAY): the node covers only this action.
+  onlyAction?: PermissionAction;
 }
 
 interface PermissionTreeGroup {
@@ -51,6 +53,11 @@ const PERMISSION_MODULE_DISPLAY: Record<string, { group: string; label: string }
   standings: { group: "Season", label: "Standings" },
   user_dashboard: { group: "Profile", label: "Dashboard" },
   user_management: { group: "Admin", label: "Members" }
+};
+// Per-action overrides of PERMISSION_MODULE_DISPLAY: every member reads their own season invites,
+// only sending them is a commissioner power (#689).
+const PERMISSION_ACTION_DISPLAY: Record<string, { group: string; label: string }> = {
+  "season_invites.read": { group: "Season", label: "Invites" }
 };
 const PERMISSION_GROUP_ORDER = ["Admin", "Commissioner", "Profile", "Season", "Vault", "History"];
 
@@ -429,6 +436,14 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
   );
 }
 
+function applicablePermissionActions(node: PermissionTreeNode): PermissionAction[] {
+  return node.onlyAction ? [node.onlyAction] : ["read", "write"];
+}
+
+function isPermissionNodeChecked(node: PermissionTreeNode): boolean {
+  return applicablePermissionActions(node).every((action) => Boolean(node.actions[action]));
+}
+
 function MemberPermissionTree({
   groups,
   isOpen,
@@ -464,7 +479,7 @@ function MemberPermissionTree({
       {isOpen ? (
         <div className="psl-admin-permission-tree-menu">
           {visibleGroups.map((group) => {
-            const groupChecked = group.nodes.every((node) => node.actions.read && node.actions.write);
+            const groupChecked = group.nodes.every(isPermissionNodeChecked);
             const groupCollapsed = Boolean(collapsedGroups[group.label]);
             return (
               <div className="psl-admin-permission-tree-group" key={group.label}>
@@ -491,7 +506,7 @@ function MemberPermissionTree({
                 {!groupCollapsed ? (
                   <div className="psl-admin-permission-tree-children">
                     {group.nodes.map((node) => {
-                      const nodeChecked = Boolean(node.actions.read && node.actions.write);
+                      const nodeChecked = isPermissionNodeChecked(node);
                       const nodeKey = `${group.label}-${node.label}`;
                       const nodeCollapsed = Boolean(collapsedNodes[nodeKey]);
                       return (
@@ -518,14 +533,12 @@ function MemberPermissionTree({
                           </div>
                           {!nodeCollapsed ? (
                             <div className="psl-admin-permission-tree-actions">
-                              <label>
-                                <input checked={Boolean(node.actions.read)} readOnly type="checkbox" />
-                                <span>Read</span>
-                              </label>
-                              <label>
-                                <input checked={Boolean(node.actions.write)} readOnly type="checkbox" />
-                                <span>Write</span>
-                              </label>
+                              {applicablePermissionActions(node).map((action) => (
+                                <label key={action}>
+                                  <input checked={Boolean(node.actions[action])} readOnly type="checkbox" />
+                                  <span>{action === "read" ? "Read" : "Write"}</span>
+                                </label>
+                              ))}
                             </div>
                           ) : null}
                         </div>
@@ -552,20 +565,23 @@ export function buildMemberPermissionTree(
     if (!moduleName || (action !== "read" && action !== "write" && action !== "*")) {
       return;
     }
-    const display = PERMISSION_MODULE_DISPLAY[moduleName] ?? {
-      group: "Admin",
-      label: formatModuleName(moduleName)
-    };
-    const groupNodes = groupsByLabel.get(display.group) ?? new Map<string, PermissionTreeNode>();
-    const node = groupNodes.get(display.label) ?? { actions: {}, label: display.label };
-    if (action === "*") {
-      node.actions.read = permission;
-      node.actions.write = permission;
-    } else {
-      node.actions[action] = permission;
-    }
-    groupNodes.set(display.label, node);
-    groupsByLabel.set(display.group, groupNodes);
+    const nodeActions: PermissionAction[] = action === "*" ? ["read", "write"] : [action];
+    const isSplitModule = Object.keys(PERMISSION_ACTION_DISPLAY).some((key) => key.startsWith(`${moduleName}.`));
+    nodeActions.forEach((nodeAction) => {
+      const display = PERMISSION_ACTION_DISPLAY[`${moduleName}.${nodeAction}`] ??
+        PERMISSION_MODULE_DISPLAY[moduleName] ?? {
+          group: "Admin",
+          label: formatModuleName(moduleName)
+        };
+      const groupNodes = groupsByLabel.get(display.group) ?? new Map<string, PermissionTreeNode>();
+      const node: PermissionTreeNode = groupNodes.get(display.label) ?? { actions: {}, label: display.label };
+      if (isSplitModule) {
+        node.onlyAction = nodeAction;
+      }
+      node.actions[nodeAction] = permission;
+      groupNodes.set(display.label, node);
+      groupsByLabel.set(display.group, groupNodes);
+    });
   });
 
   return PERMISSION_GROUP_ORDER.map((label) => ({
