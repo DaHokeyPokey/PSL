@@ -52,6 +52,11 @@ const PERMISSION_MODULE_DISPLAY: Record<string, { group: string; label: string }
   user_dashboard: { group: "Profile", label: "Dashboard" },
   user_management: { group: "Admin", label: "Members" }
 };
+// Per-action overrides of PERMISSION_MODULE_DISPLAY: every member reads their own season invites,
+// only sending them is a commissioner power (#689).
+const PERMISSION_ACTION_DISPLAY: Record<string, { group: string; label: string }> = {
+  "season_invites.read": { group: "Season", label: "Invites" }
+};
 const PERMISSION_GROUP_ORDER = ["Admin", "Commissioner", "Profile", "Season", "Vault", "History"];
 
 export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
@@ -552,20 +557,19 @@ export function buildMemberPermissionTree(
     if (!moduleName || (action !== "read" && action !== "write" && action !== "*")) {
       return;
     }
-    const display = PERMISSION_MODULE_DISPLAY[moduleName] ?? {
-      group: "Admin",
-      label: formatModuleName(moduleName)
-    };
-    const groupNodes = groupsByLabel.get(display.group) ?? new Map<string, PermissionTreeNode>();
-    const node = groupNodes.get(display.label) ?? { actions: {}, label: display.label };
-    if (action === "*") {
-      node.actions.read = permission;
-      node.actions.write = permission;
-    } else {
-      node.actions[action] = permission;
-    }
-    groupNodes.set(display.label, node);
-    groupsByLabel.set(display.group, groupNodes);
+    const nodeActions: PermissionAction[] = action === "*" ? ["read", "write"] : [action];
+    nodeActions.forEach((nodeAction) => {
+      const display = PERMISSION_ACTION_DISPLAY[`${moduleName}.${nodeAction}`] ??
+        PERMISSION_MODULE_DISPLAY[moduleName] ?? {
+          group: "Admin",
+          label: formatModuleName(moduleName)
+        };
+      const groupNodes = groupsByLabel.get(display.group) ?? new Map<string, PermissionTreeNode>();
+      const node = groupNodes.get(display.label) ?? { actions: {}, label: display.label };
+      node.actions[nodeAction] = permission;
+      groupNodes.set(display.label, node);
+      groupsByLabel.set(display.group, groupNodes);
+    });
   });
 
   return PERMISSION_GROUP_ORDER.map((label) => ({

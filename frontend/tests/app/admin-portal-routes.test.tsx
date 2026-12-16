@@ -503,6 +503,7 @@ describe("Admin portal routes", () => {
       "profile_decks.write",
       "profile_vault.read",
       "profile_vault.write",
+      "season_invites.read",
       "season_vault.read",
       "season_vault.write",
       "standings.read",
@@ -575,6 +576,12 @@ describe("Admin portal routes", () => {
     fireEvent.click(within(memberRow).getByRole("button", { name: "Show permission tree" }));
     expect(within(memberRow).getByLabelText("Profile")).toBeTruthy();
     expect(within(memberRow).getByLabelText("Decks")).toBeTruthy();
+    expect(
+      within(memberRow)
+        .getByLabelText("Invites")
+        .closest(".psl-admin-permission-tree-group")
+        ?.querySelector("strong")?.textContent
+    ).toBe("Season");
     fireEvent.click(within(memberRow).getByRole("button", { name: "Show permission tree" }));
     fireEvent.change(within(memberRow).getByLabelText("Role to assign"), { target: { value: "commissioner" } });
     fireEvent.click(within(memberRow).getByRole("button", { name: "Assign Role" }));
