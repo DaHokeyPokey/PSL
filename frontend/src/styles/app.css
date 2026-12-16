@@ -11090,6 +11090,12 @@ textarea.textarea:focus-visible,
   background: var(--psl-surface-raised);
 }
 
+/* A selectable tile's checkbox ends 1.81rem down and its hover delete button 2.3rem down; the name bar starts below
+   both, even while a hovered card lifts 0.16rem. Thumbnails have neither, so they keep the plain frame. */
+.psl-vault-search-card-tile-selectable .psl-card-image-fallback {
+  padding-top: 2.6rem;
+}
+
 .psl-card-image-fallback-name {
   display: flex;
   flex-wrap: wrap;

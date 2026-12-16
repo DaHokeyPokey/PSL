@@ -194,6 +194,8 @@ export function VaultSearchCardTile({
     "psl-vault-search-card-tile",
     canFlip ? "psl-vault-search-card-tile-flippable" : null,
     isDraggable ? "psl-vault-search-card-tile-draggable" : null,
+    // A tile with a checkbox (and so a hover delete button) insets a failed picture's framed name below them (#683).
+    onSelectionChange ? "psl-vault-search-card-tile-selectable" : null,
     selectionMode ? "psl-vault-search-card-tile-selection-mode" : null,
     isSelected ? "psl-vault-search-card-tile-selected" : null,
     isUnowned ? "psl-vault-card-unowned" : null
@@ -826,7 +828,7 @@ export function CardImage({
       alt={alt}
       className={className}
       fallback={
-        <span {...fallbackLabel} className={`${className} psl-card-image-fallback`}>
+        <span {...fallbackLabel} className={`${className} psl-card-image-fallback`} title={imageProps.title}>
           <span className="psl-card-image-fallback-name">
             {name}
             {manaCost ? <ManaCost manaCost={manaCost} /> : null}

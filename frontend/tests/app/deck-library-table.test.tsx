@@ -293,9 +293,16 @@ describe("Deck Library table view", () => {
     );
     expect(keyCardsCell.querySelector("img")).toBeNull();
     const keyCardFallbacks = [...keyCardsCell.querySelectorAll(".psl-card-image-fallback")];
-    expect(keyCardFallbacks.map((fallback) => [fallback.getAttribute("role"), fallback.getAttribute("aria-label")])).toEqual([
-      ["img", "Fireball"],
-      ["img", "Lightning Bolt"]
+    // The hover title names each key card, as the loaded picture's does.
+    expect(
+      keyCardFallbacks.map((fallback) => [
+        fallback.getAttribute("role"),
+        fallback.getAttribute("aria-label"),
+        fallback.getAttribute("title")
+      ])
+    ).toEqual([
+      ["img", "Fireball", "Fireball"],
+      ["img", "Lightning Bolt", "Lightning Bolt"]
     ]);
   });
 

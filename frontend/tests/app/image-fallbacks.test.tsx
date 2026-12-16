@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
+import { PlayerAvatar } from "../../src/components/PlayerAvatar";
 import { VaultCardTable } from "../../src/features/vault/VaultCardTable";
 import { VaultSearchCardTile } from "../../src/features/vault/VaultCardPresentation";
 import type { OwnedVaultCard, VaultCardSummary } from "../../src/features/vault/vaultDeckBuilderTypes";
@@ -61,6 +63,37 @@ describe("card images that fail to load (#683)", () => {
     const fallback = within(tile).getByRole("img", { name: "Serra Angel" });
     expect(fallback.className).toContain("psl-vault-search-card-image");
     expectFramedCard(fallback);
+    // A tile with no checkbox keeps the plain frame.
+    expect(tile.className).not.toContain("psl-vault-search-card-tile-selectable");
+  });
+
+  it("keeps a selectable tile's framed name below its checkbox and delete button, as on Weekly Add", () => {
+    render(
+      <VaultSearchCardTile
+        card={SERRA_ANGEL}
+        isSelected={true}
+        onDelete={vi.fn()}
+        onSelect={vi.fn()}
+        onSelectionChange={vi.fn()}
+        selectionMode={true}
+      />
+    );
+    const tile = screen.getByRole("article", { name: "Serra Angel" });
+    fireEvent.mouseEnter(tile);
+    fireEvent.error(within(tile).getByRole("img", { name: "Serra Angel" }));
+
+    expect(within(tile).getByRole("checkbox", { name: "Select Serra Angel" })).toBeTruthy();
+    expect(within(tile).getByRole("button", { name: "Delete Serra Angel" })).toBeTruthy();
+    expectFramedCard(within(tile).getByRole("img", { name: "Serra Angel" }));
+    expect(tile.className).toContain("psl-vault-search-card-tile-selectable");
+    // The delete button's bottom edge is 0.2rem + 2.1rem = 2.3rem down (the checkbox's is 1.81rem), and a hovered
+    // card lifts 0.16rem, so the frame's top inset must be more than 2.46rem.
+    const appStyles = readFileSync("src/styles/app.css", "utf-8").replace(/\r\n/g, "\n");
+    const insetRule = appStyles.match(
+      /\n\.psl-vault-search-card-tile-selectable \.psl-card-image-fallback \{([^}]*)\}/
+    )?.[1];
+    const inset = Number.parseFloat(insetRule?.match(/padding-top: ([\d.]+)rem;/)?.[1] ?? "0");
+    expect(inset).toBeGreaterThan(2.46);
   });
 
   it("shows the framed card in a Vault table row's art cell", () => {
@@ -87,5 +120,29 @@ describe("card images that fail to load (#683)", () => {
 
     expect(table.querySelector("img.psl-vault-card-table-art")).toBeNull();
     expectFramedCard(table.querySelector(".psl-vault-card-table-art") as HTMLElement);
+  });
+});
+
+describe("player avatars (#683)", () => {
+  const INITIALS_PREFIX = "data:image/svg+xml;utf8,";
+
+  it.each([
+    ["A \u{1F600}", "A\u{1F600}"],
+    ["A & B", "A&"]
+  ])("shows %s's picture and, when it fails, a valid initials picture", (name, initials) => {
+    render(<PlayerAvatar alt="Player picture" name={name} src="https://avatars.example.test/player.png" />);
+    const picture = screen.getByRole("img", { name: "Player picture" });
+    expect(picture.getAttribute("src")).toBe("https://avatars.example.test/player.png");
+
+    fireEvent.error(picture);
+
+    const source = screen.getByRole("img", { name: "Player picture" }).getAttribute("src") ?? "";
+    expect(source.startsWith(INITIALS_PREFIX)).toBe(true);
+    const svg = new DOMParser().parseFromString(
+      decodeURIComponent(source.slice(INITIALS_PREFIX.length)),
+      "image/svg+xml"
+    );
+    expect(svg.getElementsByTagName("parsererror")).toHaveLength(0);
+    expect(svg.querySelector("text")?.textContent?.trim()).toBe(initials);
   });
 });
