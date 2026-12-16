@@ -277,6 +277,35 @@ describe("Deck Library table view", () => {
     expect(deckDetailRequests(fetchMock)).toEqual([]);
   });
 
+  it("shows framed cards with names for deck and key-card art that fails to load (#683)", async () => {
+    const { library, user } = await openDeckLibrary(tableFetch());
+    await user.click(within(viewToggle(library)).getByRole("button", { name: "Table view" }));
+
+    const burnCells = within(tableRow(library, "Burn")).getAllByRole("cell");
+    const [deckCell, , keyCardsCell] = burnCells as HTMLElement[];
+    for (const image of [...deckCell.querySelectorAll("img"), ...keyCardsCell.querySelectorAll("img")]) {
+      fireEvent.error(image);
+    }
+
+    expect(deckCell.querySelector("img")).toBeNull();
+    expect(deckCell.querySelector(".psl-deck-library-table-art.psl-card-image-fallback")?.textContent).toContain(
+      "Lightning Bolt"
+    );
+    expect(keyCardsCell.querySelector("img")).toBeNull();
+    const keyCardFallbacks = [...keyCardsCell.querySelectorAll(".psl-card-image-fallback")];
+    // The hover title names each key card, as the loaded picture's does.
+    expect(
+      keyCardFallbacks.map((fallback) => [
+        fallback.getAttribute("role"),
+        fallback.getAttribute("aria-label"),
+        fallback.getAttribute("title")
+      ])
+    ).toEqual([
+      ["img", "Fireball", "Fireball"],
+      ["img", "Lightning Bolt", "Lightning Bolt"]
+    ]);
+  });
+
   it("opens a deck from a row click and from the Deck cell with the keyboard, keeping table mode on return", async () => {
     const fetchMock = tableFetch();
     const { library, user } = await openDeckLibrary(fetchMock);

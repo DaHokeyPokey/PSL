@@ -6983,7 +6983,7 @@ describe("season page player pictures", () => {
       ?.getAttribute("src") ?? null;
   }
 
-  it("shows each weekly match player's picture, or their initials without one, under the rank badge", async () => {
+  it("shows each weekly match player's picture, or their initials without one, with the rank badge beside it", async () => {
     renderSeasonPageWithPictures();
 
     const board = await screen.findByLabelText("Week 1 pairings");
@@ -6993,10 +6993,32 @@ describe("season page player pictures", () => {
     expect(pictureSource(match, "Planeswalker")).toBe(pictureUrl("user-1"));
     expect(pictureSource(match, "Member")).toMatch(/^data:image\/svg\+xml/);
     expect(pictureSource(bye, "Draft Fan")).toBe(pictureUrl("user-3"));
-    expect(
-      within(within(match).getByRole("img", { name: "Planeswalker profile picture" })).getByText("#1")
-    ).toBeTruthy();
-    expect(within(within(match).getByRole("img", { name: "Member profile picture" })).getByText("#2")).toBeTruthy();
+    // The rank sits between the picture and the name (#683): never over the picture or the name.
+    for (const [name, rank] of [["Planeswalker", "#1"], ["Member", "#2"]]) {
+      const picture = within(match).getByRole("img", { name: `${name} profile picture` });
+      expect(within(picture).queryByText(rank)).toBeNull();
+      expect(picture.nextElementSibling?.textContent).toBe(rank);
+      expect(picture.nextElementSibling?.className).toBe("psl-playoff-matchup-standing-badge");
+    }
+  });
+
+  it("shows a player's initials when their picture fails to load (#683)", async () => {
+    renderSeasonPageWithPictures();
+
+    const board = await screen.findByLabelText("Week 1 pairings");
+    const match = within(board).getByRole("article", { name: "Match 1: Planeswalker vs Member" });
+    const sidebar = document.querySelector(".psl-playoff-leader-sidebar") as HTMLElement;
+    for (const container of [match, sidebar]) {
+      fireEvent.error(
+        within(container).getByRole("img", { name: "Planeswalker profile picture" }).querySelector("img") as HTMLElement
+      );
+    }
+
+    for (const container of [match, sidebar]) {
+      const source = pictureSource(container, "Planeswalker") ?? "";
+      expect(source).toMatch(/^data:image\/svg\+xml/);
+      expect(decodeURIComponent(source)).toContain("PL");
+    }
   });
 
   it("shows the 1st-place player's picture in the sidebar", async () => {

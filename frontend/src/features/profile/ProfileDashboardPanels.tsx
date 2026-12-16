@@ -14,7 +14,7 @@ import type {
 } from "../../api/profile";
 import { ResultDeckCurrentName } from "../results/ResultDeckName";
 import { COLOR_LABELS } from "../vault/DeckBoxCard";
-import { vaultCardArtUri } from "../vault/VaultCardPresentation";
+import { CardImage, vaultCardArtUri } from "../vault/VaultCardPresentation";
 
 const NO_VALUE = "—";
 const VAULT_VALUE_NOT_AVAILABLE = "Not available";
@@ -217,20 +217,21 @@ function DeckRecordStats({ stats }: { stats: SeasonDeckStats }) {
 }
 
 export function DashboardDeckSpotlightPanel({ spotlight }: { spotlight: ProfileDeckSpotlight | null }) {
-  const imageUrl = spotlight?.representativeCard
-    ? vaultCardArtUri(spotlight.representativeCard.imageUris)
-    : null;
+  const spotlightCard = spotlight?.representativeCard ?? null;
+  const imageUrl = spotlightCard ? vaultCardArtUri(spotlightCard.imageUris) : null;
 
   return (
     <div className="psl-profile-panel-section">
       <DashboardMetricSectionHeader id="dashboard-deck-spotlight-heading" title="Deck Spotlight" />
       {spotlight ? (
         <div className="psl-profile-deck-spotlight">
-          {imageUrl ? (
-            <img
-              alt={spotlight.representativeCard?.name ?? ""}
+          {spotlightCard && imageUrl ? (
+            // The spotlight's card has no mana cost, so a failed picture shows the name alone (#683).
+            <CardImage
+              alt={spotlightCard.name}
               className="psl-profile-deck-spotlight-art"
               loading="lazy"
+              name={spotlightCard.name}
               src={imageUrl}
             />
           ) : (
