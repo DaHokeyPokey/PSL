@@ -5,6 +5,7 @@ import threading
 import time
 import uuid
 import zlib
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
@@ -3093,6 +3094,94 @@ def test_the_running_season_still_decides_for_everyone_else_while_the_next_one_w
     assert (summary.state, summary.season_id, summary.message) == (
         state,
         world.season.id if season == "running" else None,
+        message,
+    )
+
+
+# A profile or avatar save answers with the same season as a profile read (#743 review).
+@pytest.mark.parametrize("operation", ["read", "profile save", "avatar upload", "avatar removal"])
+@pytest.mark.parametrize(
+    ("who", "roles", "expected"),
+    [
+        ("admin", (GlobalRole.ADMIN,), ("current", "running", "Admin access.")),
+        ("newcomer", (), ("upcoming", "next", None)),
+    ],
+)
+def test_profile_reads_and_saves_answer_with_the_same_season_while_the_next_one_waits(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    operation: str,
+    who: str,
+    roles: tuple[GlobalRole, ...],
+    expected: tuple[str, str, str | None],
+) -> None:
+    world = _next_season_world()
+    player: User = getattr(world, who)
+    (tmp_path / "old.png").write_bytes(make_png(64, 64))
+    player.avatar_path = "old.png"
+    settings = Settings(profile_avatar_storage_dir=tmp_path)
+
+    async def load_player(*args: object, **kwargs: object) -> User:
+        del args, kwargs
+        return player
+
+    async def skip_audit(*args: object, **kwargs: object) -> None:
+        del args, kwargs
+
+    # Only the current season is real: the rest of the profile needs tables this world lacks.
+    async def build_profile_view(
+        db: object,
+        *,
+        user: User,
+        settings: Settings,
+        actor_global_roles: tuple[GlobalRole, ...] = (),
+    ) -> profile_services.ProfileView:
+        del db, settings
+        return replace(
+            make_profile_view(user),
+            current_season=await profile_services._build_current_season(
+                cast(profile_services.ProfileDbSession, world.db),
+                user_id=user.id,
+                actor_global_roles=actor_global_roles,
+                now=_WHILE_THE_SEASON_RUNS,
+            ),
+        )
+
+    monkeypatch.setattr(profile_services, "_load_user", load_player)
+    monkeypatch.setattr(profile_services, "write_audit_event", skip_audit)
+    monkeypatch.setattr(profile_services, "_build_profile_view", build_profile_view)
+    db = cast(profile_services.ProfileDbSession, FakeSession())
+    calls = {
+        "read": lambda: profile_services.get_profile(
+            db, user_id=player.id, settings=settings, actor_global_roles=roles
+        ),
+        "profile save": lambda: profile_services.update_profile(
+            db,
+            user_id=player.id,
+            settings=settings,
+            timezone="America/Chicago",
+            update_timezone=True,
+            actor_global_roles=roles,
+        ),
+        "avatar upload": lambda: profile_services.upload_avatar(
+            db,
+            user_id=player.id,
+            settings=settings,
+            data=make_png(64, 64),
+            declared_content_type="image/png",
+            actor_global_roles=roles,
+        ),
+        "avatar removal": lambda: profile_services.remove_avatar(
+            db, user_id=player.id, settings=settings, actor_global_roles=roles
+        ),
+    }
+
+    summary = asyncio.run(calls[operation]()).current_season
+
+    state, season, message = expected
+    assert (summary.state, summary.season_id, summary.message) == (
+        state,
+        world.season.id if season == "running" else world.next_season.id,
         message,
     )
 

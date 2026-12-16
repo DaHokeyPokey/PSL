@@ -1,5 +1,5 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 from pydantic import ValidationError
@@ -126,6 +126,54 @@ def test_profile_current_season_response_says_when_the_player_has_a_bye() -> Non
     body = ProfileCurrentSeasonResponse.from_summary(on_bye).model_dump(mode="json")
     assert body["has_bye"] is True
     assert ProfileCurrentSeasonResponse.from_summary(no_season).has_bye is False
+
+
+# The next season a player follows while another runs (#743).
+def test_profile_current_season_response_serializes_an_upcoming_season() -> None:
+    next_set = ScryfallSet(
+        id=uuid.uuid4(),
+        scryfall_id=uuid.uuid4(),
+        code="nxt",
+        name="Next Set",
+        set_type="expansion",
+        is_allowed_for_beta=True,
+    )
+    season_id = uuid.uuid4()
+    upcoming = profile_services.CurrentSeasonSummary(
+        state="upcoming",
+        season_id=season_id,
+        season_name="Next Season",
+        allowed_set=next_set,
+        start_date=date(2026, 9, 26),
+        deck_size=60,
+        participant_limit=12,
+    )
+
+    body = ProfileCurrentSeasonResponse.from_summary(upcoming).model_dump(mode="json")
+
+    assert (body["allowed_set"]["id"], body["allowed_set"]["code"]) == (str(next_set.id), "nxt")
+    assert {
+        key: body[key]
+        for key in (
+            "state",
+            "season_id",
+            "season_name",
+            "allowed_set_display",
+            "start_date",
+            "deck_size",
+            "participant_limit",
+            "message",
+        )
+    } == {
+        "state": "upcoming",
+        "season_id": str(season_id),
+        "season_name": "Next Season",
+        "allowed_set_display": "Next Set (NXT)",
+        "start_date": "2026-09-26",
+        "deck_size": 60,
+        "participant_limit": 12,
+        "message": None,
+    }
 
 
 def test_profile_current_season_response_serializes_the_season_progress() -> None:

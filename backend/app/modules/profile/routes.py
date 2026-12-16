@@ -126,6 +126,7 @@ async def update_profile(
             update_timezone="timezone" in payload.model_fields_set,
             price_currency=payload.price_currency,
             request_id=request_context.request_id,
+            actor_global_roles=context.global_roles,
         )
     except profile_services.ProfileServiceError as exc:
         _raise_api_error(exc)
@@ -148,6 +149,7 @@ async def upload_avatar(
             data=await _read_avatar_body(request),
             declared_content_type=request.headers.get("content-type"),
             request_id=request_context.request_id,
+            actor_global_roles=context.global_roles,
         )
     except profile_services.ProfileServiceError as exc:
         _raise_api_error(exc)
@@ -168,6 +170,7 @@ async def remove_avatar(
             user_id=context.user.id,
             settings=settings,
             request_id=request_context.request_id,
+            actor_global_roles=context.global_roles,
         )
     except profile_services.ProfileServiceError as exc:
         _raise_api_error(exc)

@@ -430,6 +430,31 @@ function renderHomeShell() {
   );
 }
 
+// Home with this profile season and no unread notifications.
+function mockHomeSeason(currentSeason: Record<string, unknown>) {
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+
+    if (url === "/api/v1/auth/me" && method === "GET") {
+      return verifiedUserResponse();
+    }
+
+    if (url === "/api/v1/profile/me" && method === "GET") {
+      return profileResponse({ currentSeason });
+    }
+
+    if (
+      url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" &&
+      method === "GET"
+    ) {
+      return jsonResponse({ items: [], pagination: { limit: 25, offset: 0, has_more: false } });
+    }
+
+    throw new Error(`Unexpected request: ${method} ${url}`);
+  }) as unknown as typeof fetch;
+}
+
 afterEach(() => {
   globalThis.fetch = originalFetch;
   window.localStorage.clear();
@@ -535,27 +560,7 @@ describe("AppShell", () => {
     ["current without an id", { state: "current", season_id: null, season_name: "League Season Alpha" }, null],
     ["none", { state: "none", season_id: null, season_name: null }, null]
   ])("links the Home season card only to a current or upcoming season with an id: %s", async (_case, currentSeason, href) => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-
-      if (url === "/api/v1/auth/me" && method === "GET") {
-        return verifiedUserResponse();
-      }
-
-      if (url === "/api/v1/profile/me" && method === "GET") {
-        return profileResponse({ currentSeason });
-      }
-
-      if (
-        url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" &&
-        method === "GET"
-      ) {
-        return jsonResponse({ items: [], pagination: { limit: 25, offset: 0, has_more: false } });
-      }
-
-      throw new Error(`Unexpected request: ${method} ${url}`);
-    }) as unknown as typeof fetch;
+    mockHomeSeason(currentSeason);
 
     renderHomeShell();
 
@@ -574,49 +579,14 @@ describe("AppShell", () => {
 
   // #743: a player who joined only the next season gets it as upcoming while another season runs.
   it("links the Home card and the top bar's Season link to the player's next season while another season runs", async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-
-      if (url === "/api/v1/auth/me" && method === "GET") {
-        return verifiedUserResponse();
-      }
-
-      if (url === "/api/v1/profile/me" && method === "GET") {
-        return profileResponse({
-          currentSeason: {
-            state: "upcoming",
-            season_id: "season-next",
-            season_name: "Next Season",
-            allowed_set: { id: "set-2", code: "nxt", name: "Next Set" },
-            allowed_set_display: "Next Set (NXT)",
-            start_date: "2026-09-26",
-            deck_size: 60,
-            participant_limit: 12,
-            message: null
-          }
-        });
-      }
-
-      if (
-        url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" &&
-        method === "GET"
-      ) {
-        return jsonResponse({ items: [], pagination: { limit: 25, offset: 0, has_more: false } });
-      }
-
-      throw new Error(`Unexpected request: ${method} ${url}`);
-    }) as unknown as typeof fetch;
+    mockHomeSeason(UPCOMING_SEASON);
 
     renderHomeShell();
 
-    const seasonLink = await screen.findByRole("link", { name: "Season: Next Season" });
-    expect(seasonLink.getAttribute("href")).toBe("/seasons/season-next");
-    const destinations = screen.getByRole("navigation", { name: "League destinations" });
-    await waitFor(() => {
-      expect(destinations.querySelector(".psl-home-card-primary")?.getAttribute("href")).toBe("/seasons/season-next");
-    });
-    expect(destinations.querySelector(".psl-home-card-primary")?.textContent ?? "").not.toContain("Not participating");
+    const homeCard = await screen.findByRole("link", { name: "Continue Friday Sealed" });
+    expect(homeCard.getAttribute("href")).toBe("/seasons/season-2");
+    const seasonLink = await screen.findByRole("link", { name: "Season: Friday Sealed" });
+    expect(seasonLink.getAttribute("href")).toBe("/seasons/season-2");
   });
 
   it("keeps profile loading semantic without painting false content", async () => {
