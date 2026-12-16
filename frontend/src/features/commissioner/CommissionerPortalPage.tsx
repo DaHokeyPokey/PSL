@@ -245,6 +245,14 @@ function CommissionerDashboard() {
     };
   }, []);
 
+  // The league date playoff prep reads, again on focus so a tab left open past midnight moves on (#679).
+  const [today, setToday] = useState(todayDateString);
+  useEffect(() => {
+    const refreshToday = () => setToday(todayDateString());
+    window.addEventListener("focus", refreshToday);
+    return () => window.removeEventListener("focus", refreshToday);
+  }, []);
+
   const focusedSeason = dashboard?.season ?? null;
   const isCurrentSeason = dashboard?.focus === "current";
   const currentSeasonId = isCurrentSeason && focusedSeason ? focusedSeason.id : "";
@@ -936,6 +944,7 @@ function CommissionerDashboard() {
           bracket={playoffBracket}
           isGenerating={isGeneratingPlayoffBracket}
           isLoadingBracket={isPlayoffLoading}
+          isScheduleLoading={isScheduleLoading}
           onGenerate={handleGeneratePlayoffBracket}
           onOpenMatch={openMatch}
           onOpenPlayoff={(playoffId) =>
@@ -947,8 +956,10 @@ function CommissionerDashboard() {
             )
           }
           schedule={schedule}
+          scheduleError={scheduleError}
           standings={standings}
           members={dashboard.members}
+          today={today}
         />
       ) : null}
       {isCurrentSeason ? (
@@ -1456,26 +1467,32 @@ function DashboardPlayoffPrepSection({
   bracket,
   isGenerating,
   isLoadingBracket,
+  isScheduleLoading,
   members,
   onGenerate,
   onOpenMatch,
   onOpenPlayoff,
   onOpenRegularSeason,
   schedule,
-  standings
+  scheduleError,
+  standings,
+  today
 }: {
   bracket: PlayoffBracket | null;
   isGenerating: boolean;
   isLoadingBracket: boolean;
+  isScheduleLoading: boolean;
   members: CommissionerDashboardResponse["members"];
   onGenerate: (again: boolean) => void;
   onOpenMatch: (matchId: string) => void;
   onOpenPlayoff: (playoffId: string) => void;
   onOpenRegularSeason: (playoffId: string) => void;
   schedule: SeasonSchedule | null;
+  scheduleError: string | null;
   standings: StandingRow[];
+  // The league date (YYYY-MM-DD) the weeks are read against.
+  today: string;
 }) {
-  const today = todayDateString();
   const matches = schedule?.matches ?? [];
   const unresolvedMatches = matches.filter((match) => dashboardMatchCloseout(match).needsAction);
   // Overdue: the match's week (start date to six days later) has closed without a result (#679).
@@ -1524,11 +1541,18 @@ function DashboardPlayoffPrepSection({
         <article className="psl-commissioner-metric">
           <p>Readiness</p>
           <p>
-            {allScheduledMatchesClosed
-              ? "Ready for approval review"
-              : overdueMatches.length > 0
-                ? "Needs match cleanup"
-                : "No overdue matches"}
+            {/* No all-clear until the published schedule has loaded. */}
+            {schedule === null
+              ? scheduleError
+                ? "Schedule unavailable"
+                : isScheduleLoading
+                  ? "Loading schedule…"
+                  : "Published schedule pending"
+              : allScheduledMatchesClosed
+                ? "Ready for approval review"
+                : overdueMatches.length > 0
+                  ? "Needs match cleanup"
+                  : "No overdue matches"}
           </p>
         </article>
         <article className="psl-commissioner-metric">
