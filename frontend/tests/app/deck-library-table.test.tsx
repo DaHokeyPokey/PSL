@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { confirmStep } from "../confirmStep";
+import { switchLocale } from "../locale";
 
 import { DeckLibraryPanel } from "../../src/features/vault/DeckLibraryPanel";
 import type { LibraryView } from "../../src/features/vault/LibraryPrimitives";
@@ -275,6 +276,25 @@ describe("Deck Library table view", () => {
     );
 
     expect(deckDetailRequests(fetchMock)).toEqual([]);
+  });
+
+  it("groups thousands in a deck's card count (#686)", async () => {
+    switchLocale("en-US");
+    const fetchMock = tableFetch([
+      deckSummary({
+        cardCount: 1500,
+        colorIdentity: [],
+        id: "deck-big",
+        minimum: 100,
+        name: "Big",
+        position: 0,
+        updatedAt: "2026-06-05T12:00:00Z"
+      })
+    ]);
+    const { library, user } = await openDeckLibrary(fetchMock, "Big");
+    await user.click(within(viewToggle(library)).getByRole("button", { name: "Table view" }));
+
+    expect(within(tableRow(library, "Big")).getAllByRole("cell")[4]?.textContent).toBe("1,500");
   });
 
   it("shows framed cards with names for deck and key-card art that fails to load (#683)", async () => {

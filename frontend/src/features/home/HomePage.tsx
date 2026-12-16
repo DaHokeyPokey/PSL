@@ -235,7 +235,7 @@ function seasonCardTitle(currentSeason: ProfileCurrentSeason): string {
 
 function seasonCardDescription(currentSeason: ProfileCurrentSeason): string {
   if (currentSeason.state === "current") {
-    return `Track rounds, standings, and the live playoff race for ${
+    return `Track weeks, standings, and the live playoff race for ${
       currentSeason.seasonName ?? "your active season"
     }.`;
   }
@@ -243,7 +243,7 @@ function seasonCardDescription(currentSeason: ProfileCurrentSeason): string {
   if (currentSeason.state === "upcoming") {
     return `Review the launch details for ${
       currentSeason.seasonName ?? "your upcoming season"
-    } before round one begins.`;
+    } before Week 1 begins.`;
   }
 
   return currentSeason.message ?? "No current or upcoming season is linked to your profile yet.";

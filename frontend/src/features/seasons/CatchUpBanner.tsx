@@ -2,7 +2,7 @@
 export function CatchUpBanner() {
   return (
     <p className="notification is-warning is-light">
-      This season is in catch-up. Enter past rounds, results and Weekly Adds, then finish catch-up.
+      This season is in catch-up. Enter past weeks, results and Weekly Adds, then finish catch-up.
     </p>
   );
 }

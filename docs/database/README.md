@@ -263,7 +263,7 @@ Migration `20261201_0034` adds nullable `scryfall_sets.group_code` and `scryfall
 Migration `20261202_0036` adds nullable `users.timezone` (`String(64)`) with no backfill. It holds the IANA zone name a player picks on the profile page; `PATCH /profile/me` accepts only names in the server's `zoneinfo.available_timezones()` and audits each change as `profile.timezone_update`. Null, every row after the migration, means times show in the browser's zone and emails show Eastern time. Only the player's own `/auth/me` and `/profile/me` responses carry it. The downgrade drops the column and the saved choices with it. In each environment:
 
 1. Run `alembic upgrade head`.
-2. On the profile page, under **Site Settings**, pick a timezone other than the browser's, save, and check that a season page's match times show that zone's name.
+2. On the profile page, under **Settings**, pick a timezone other than the browser's, save, and check that a season page's match times show that zone's name.
 
 ### Migration 0040 result entry
 

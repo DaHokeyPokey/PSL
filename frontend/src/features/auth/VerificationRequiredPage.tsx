@@ -45,14 +45,14 @@ export function VerificationRequiredPage() {
     setErrorMessage(null);
 
     if (!token.trim()) {
-      setErrorMessage("Enter the verification token from your email.");
+      setErrorMessage("Enter the verification code from your email.");
       return;
     }
 
     // Verifying confirms first and says so in a toast, on Home when it signs the player in (#361).
     confirmAction({
       confirmLabel: "Verify email",
-      message: "Verify your email with this token?",
+      message: "Verify your email with this code?",
       run: async () => {
         setIsSubmitting(true);
         try {
@@ -89,7 +89,7 @@ export function VerificationRequiredPage() {
       <form className="box psl-auth-form" onSubmit={handleSubmit}>
         <div className="field">
           <label className="label" htmlFor="verification-token">
-            Verification token
+            Verification code
           </label>
           <div className="control">
             <input
@@ -101,7 +101,7 @@ export function VerificationRequiredPage() {
               value={token}
             />
           </div>
-          <p className="help">Use the token from your local email preview or email link.</p>
+          <p className="help">Opening the link in your verification email fills this in.</p>
         </div>
 
         {errorMessage ? <p className="help is-danger">{errorMessage}</p> : null}

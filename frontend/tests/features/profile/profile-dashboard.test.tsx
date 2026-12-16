@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { MemoryDataRouter } from "../../dataRouter";
+import { switchLocale } from "../../locale";
 import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
@@ -82,7 +83,7 @@ function recentMatch(overrides: Partial<ProfileRecentMatch>): ProfileRecentMatch
     matchId: "match-1",
     seasonId: "season-1",
     seasonName: "Spring League",
-    roundLabel: "Week 3",
+    roundLabel: "Round 3",
     isPlayoff: false,
     opponentDisplayName: "Ember Mage",
     won: true,
@@ -102,7 +103,7 @@ function renderWithRouter(element: ReactNode) {
 function seasonMatch(overrides: Partial<ProfileSeasonMatch>): ProfileSeasonMatch {
   return {
     matchId: "match-1",
-    roundLabel: "Week 1",
+    roundLabel: "Round 1",
     isPlayoff: false,
     isBye: false,
     opponentDisplayName: "Ember Mage",
@@ -145,12 +146,13 @@ const WEEK_ONE_PROGRESS: ProfileSeasonProgress = {
 
 describe("profile dashboard panels", () => {
   it("shows the vault summary from the profile's vault_summary and hides an unknown value", () => {
+    switchLocale("en-US");
     const { unmount } = render(
       <DashboardVaultSummaryPanel
         summary={{
-          cardsAvailable: 127,
-          uniquePrintings: 53,
-          cardsAvailableDisplay: "127 (53)",
+          cardsAvailable: 12700,
+          uniquePrintings: 5300,
+          cardsAvailableDisplay: "12700 (5300)",
           decksCreated: 3,
           totalVaultValueDisplay: "Not available"
         }}
@@ -158,8 +160,8 @@ describe("profile dashboard panels", () => {
     );
 
     expect(screen.getByRole("heading", { name: "Vault Summary" })).toBeTruthy();
-    expect(screen.getByText("Cards Available").nextElementSibling?.textContent).toBe("127");
-    expect(screen.getByText("Unique Printings").nextElementSibling?.textContent).toBe("53");
+    expect(screen.getByText("Cards Available").nextElementSibling?.textContent).toBe("12,700");
+    expect(screen.getByText("Unique Printings").nextElementSibling?.textContent).toBe("5,300");
     expect(screen.getByText("Decks Created").nextElementSibling?.textContent).toBe("3");
     expect(screen.queryByText("Total Vault Value")).toBeNull();
     unmount();
@@ -463,7 +465,7 @@ describe("profile dashboard panels", () => {
             seasonMatch({ result: "L", gameWins: 1, gameLosses: 2 }),
             seasonMatch({
               matchId: "match-2",
-              roundLabel: "Week 2",
+              roundLabel: "Round 2",
               opponentDisplayName: "Rune Smith",
               isForfeit: true,
               gameWins: 2,
@@ -537,6 +539,7 @@ describe("profile dashboard panels", () => {
   });
 
   it("shows the season streak, the weekly win-rate trend, the current deck and pool progress", () => {
+    switchLocale("en-US");
     const { container } = renderWithRouter(
       <DashboardSeasonProgress
         progress={{
@@ -545,7 +548,7 @@ describe("profile dashboard panels", () => {
           currentStreak: 2,
           trend: [
             {
-              roundLabel: "Week 1",
+              roundLabel: "Round 1",
               isPlayoff: false,
               matchWins: 0,
               matchLosses: 1,
@@ -555,7 +558,7 @@ describe("profile dashboard panels", () => {
               isForfeit: false
             },
             {
-              roundLabel: "Week 2",
+              roundLabel: "Round 2",
               isPlayoff: false,
               matchWins: 1,
               matchLosses: 1,
@@ -576,7 +579,7 @@ describe("profile dashboard panels", () => {
             }
           ],
           currentDeck: { deckId: "deck-1", name: "Izzet Tempo", stats: SPOTLIGHT.stats },
-          poolProgress: { ownedCardNames: 120, totalCardNames: 281 }
+          poolProgress: { ownedCardNames: 1200, totalCardNames: 1281 }
         }}
         seasonId="season-1"
       />
@@ -584,7 +587,7 @@ describe("profile dashboard panels", () => {
 
     expect(screen.getByText("Season Streak").nextElementSibling?.textContent).toBe("W2");
     expect(screen.getByText("Pool Progress").nextElementSibling?.textContent).toBe(
-      "120 of 281 cards"
+      "1,200 of 1,281 cards"
     );
     // The season's match win rate after each played week, with that week's games alongside.
     expect(

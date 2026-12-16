@@ -1115,7 +1115,7 @@ def test_settings_refuse_ending_the_regular_season_before_the_schedules_last_rou
 
     assert error.value.status_code == 422
     assert error.value.code == "schedule_exceeds_regular_season"
-    assert error.value.message == "The schedule's last round starts after the regular season ends."
+    assert error.value.message == "The schedule's last week starts after the regular season ends."
     assert (season.season_start_date, season.season_end_date) == (saved_start, date(2099, 3, 1))
     assert db.commit_count == 0
 

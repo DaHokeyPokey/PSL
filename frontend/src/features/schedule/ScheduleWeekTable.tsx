@@ -23,7 +23,7 @@ export function ScheduleWeekTable({
   weeks: ScheduleWeek[];
 }) {
   if (weeks.length === 0) {
-    return <p>No schedule rounds.</p>;
+    return <p>No weeks scheduled.</p>;
   }
 
   const safePageIndex = Math.min(Math.max(pageIndex, 0), weeks.length - 1);
@@ -92,7 +92,7 @@ export function buildScheduleWeeks(schedule: SeasonSchedule | null): ScheduleWee
   }
 
   const weeks = schedule.rounds.map((round) => ({
-    label: round.label,
+    label: formatScheduleWeekLabel(round.label),
     matches: matchesByRound.get(round.roundNumber) ?? [],
     roundNumber: round.roundNumber
   }));
@@ -100,7 +100,7 @@ export function buildScheduleWeeks(schedule: SeasonSchedule | null): ScheduleWee
   for (const [roundNumber, matches] of matchesByRound.entries()) {
     if (!knownRoundNumbers.has(roundNumber)) {
       weeks.push({
-        label: matches[0]?.roundLabel ?? `Week ${roundNumber}`,
+        label: formatScheduleWeekLabel(matches[0]?.roundLabel ?? `Week ${roundNumber}`),
         matches,
         roundNumber
       });
@@ -116,4 +116,10 @@ export function formatScheduleMatch(match: ScheduleMatch): string {
     return `${slotPlayerName(match.byePlayer)} has a bye`;
   }
   return `${slotPlayerName(match.playerOne)} vs ${slotPlayerName(match.playerTwo)}`;
+}
+
+// The server labels regular-season rounds "Round 3"; players see Weeks (#686). Playoff labels
+// ("Playoff Round 1", "Final") don't start with "Round", so they pass through.
+export function formatScheduleWeekLabel(value: string): string {
+  return value.replace(/^Round\b/i, "Week");
 }

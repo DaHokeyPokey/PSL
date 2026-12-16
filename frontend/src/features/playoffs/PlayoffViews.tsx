@@ -31,9 +31,11 @@ import {
 } from "../../api/seasons";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { countLabel } from "../../app/formatCount";
 import { formatDateRange, formatLogTime } from "../../app/formatTime";
 import { winnerFirstScore } from "../../app/matchScore";
 import { playerName, slotPlayerName } from "../../app/playerName";
+import { formatScheduleWeekLabel } from "../schedule/ScheduleWeekTable";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
 import { CANNOT_UNDO, useConfirmAction, type ConfirmActionRequest } from "../../components/useConfirmAction";
 import { currentUnsavedChanges, useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
@@ -554,7 +556,7 @@ export function RegularSeasonSnapshotPage() {
                   </div>
                   <div>
                     <h3>{seed.matchRecord}</h3>
-                    <p>{`${seed.totalPoints} points`}</p>
+                    <p>{countLabel(seed.totalPoints, "point")}</p>
                   </div>
                 </article>
               ))}
@@ -607,7 +609,7 @@ export function RegularSeasonSnapshotPage() {
               {snapshot.matches.map((match) => (
                 <article className="psl-commissioner-alert" key={match.id}>
                   <div>
-                    <strong>{match.roundLabel ?? `Round ${match.roundNumber ?? "-"}`}</strong>
+                    <strong>{formatScheduleWeekLabel(match.roundLabel ?? `Week ${match.roundNumber ?? "-"}`)}</strong>
                     <p>{snapshotMatchSummary(match, snapshot.participants)}</p>
                   </div>
                 </article>

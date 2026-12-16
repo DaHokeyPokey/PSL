@@ -1,4 +1,5 @@
 import type { ProfileDeckCollection } from "../../api/decks";
+import { formatCount } from "../../app/formatCount";
 import { formatLogTime } from "../../app/formatTime";
 import { deckCardCountLabel } from "./VaultCardPresentation";
 
@@ -19,7 +20,7 @@ export function CollectionSetsPanel({ collection }: { collection: ProfileDeckCol
           <li key={set.id}>
             {cardCount === null
               ? `${set.name}: ${deckCardCountLabel(ownedPrintingCount)}`
-              : `${set.name}: ${ownedPrintingCount} out of ${cardCount}`}
+              : `${set.name}: ${formatCount(ownedPrintingCount)} out of ${formatCount(cardCount)}`}
           </li>
         ))}
       </ul>

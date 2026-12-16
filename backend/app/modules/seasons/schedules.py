@@ -1401,7 +1401,7 @@ async def publish_schedule(
                 code="schedule_publish_blocked",
                 # The error response carries only the message, so name this blocker in it.
                 message=(
-                    "The schedule's last round starts after the regular season ends."
+                    "The schedule's last week starts after the regular season ends."
                     if "schedule_exceeds_regular_season" in validation.blockers
                     else "Schedule cannot be published until it is a valid round robin."
                 ),

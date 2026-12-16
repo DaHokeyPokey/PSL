@@ -85,7 +85,7 @@ class RulesNotSavedError extends Error {
   }
 }
 const CATCH_UP_START_HELP =
-  "This date is in the past. The season opens in catch-up: you can build past rounds, and players can enter past results and Weekly Adds, until you finish catch-up.";
+  "This date is in the past. The season opens in catch-up: you can build past weeks, and players can enter past results and Weekly Adds, until you finish catch-up.";
 const DATE_INPUT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 const PARTICIPANT_LIMIT_OPTIONS = range(4, 12);
