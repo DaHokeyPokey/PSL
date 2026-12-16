@@ -2,7 +2,8 @@ name: Pull request validation
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    # Retargeting a feature PR away from nightly requires full validation too.
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
@@ -25,6 +26,42 @@ jobs:
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
       startsWith(github.event.pull_request.head.ref, 'dependabot/')
+    permissions:
+      contents: read
+      packages: none
+    uses: ./.github/workflows/ci-validation.yml
+
+  route:
+    # Expressions compare strings case-insensitively; the push filter in ci.yml does not.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      push-covered: ${{ steps.route.outputs.push-covered }}
+    steps:
+      - name: Check whether feature push CI already covers this pull request
+        id: route
+        shell: bash
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+          covered=false
+          if [[ "$HEAD_REPO" == "$GITHUB_REPOSITORY" && "$BASE_REF" == nightly && "$HEAD_REF" == feature/* ]]; then
+            covered=true
+          fi
+          echo "push-covered=$covered" >> "$GITHUB_OUTPUT"
+
+  trusted-validation:
+    needs: route
+    # Only an exact same-repo feature/** -> nightly match skips; a failed route runs full validation.
+    if: >-
+      !cancelled() &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !startsWith(github.head_ref, 'dependabot/') &&
+      needs.route.outputs.push-covered != 'true'
     permissions:
       contents: read
       packages: none
