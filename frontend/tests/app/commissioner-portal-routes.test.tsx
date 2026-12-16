@@ -757,10 +757,18 @@ describe("Commissioner portal routes", () => {
 
     const panel = await screen.findByLabelText("Playoff closeout and prep");
     expect(within(panel).getByRole("heading", { name: "Closeout & playoff prep" })).toBeTruthy();
-    expect(within(panel).getByText("Seed preview")).toBeTruthy();
-    expect(await within(panel).findByText("Seed #1")).toBeTruthy();
-    expect(await within(panel).findByText("Seed #2")).toBeTruthy();
+    // The seeds are a compact table, stacked under the checklist rather than beside it (#679).
+    const seeds = await within(panel).findByRole("table", { name: "Seed preview" });
+    expect(within(seeds).getAllByRole("rowheader").map((cell) => cell.textContent)).toEqual([
+      "Commissioner",
+      "Ember Mage"
+    ]);
+    expect(panel.querySelector(".psl-commissioner-settings-grid")).toBeNull();
+    // Week 3's window closed long ago, so its unconfirmed match is overdue.
     expect(within(panel).getByText("Needs match cleanup")).toBeTruthy();
+    expect(within(panel).getByText("1 match still need attention.")).toBeTruthy();
+    expect(within(panel).getByText("Week 3: Commissioner vs Ember Mage")).toBeTruthy();
+    expect(within(panel).getByRole("button", { name: "Open match Commissioner vs Ember Mage" })).toBeTruthy();
     expect((within(panel).getByRole("button", { name: "Generate playoff bracket" }) as HTMLButtonElement).disabled).toBe(true);
     expect(within(panel).queryByRole("heading", { name: "Unresolved matches" })).toBeNull();
 
@@ -769,6 +777,114 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(await within(schedule).findByRole("button", { name: "Next week" }));
     expect(within(schedule).getByText("Needs closeout")).toBeTruthy();
     expect(within(schedule).getByRole("button", { name: "Open match Commissioner vs Ember Mage" })).toBeTruthy();
+  });
+
+  // Weeks run Saturday to Friday on the New York calendar; Week 3 is the last regular-season week (#679).
+  function playoffPrepFetchMock(weekTwoStatus: string) {
+    const match = (id: string, round: number, start: string, status: string, players: string[]) => ({
+      id,
+      round_number: round,
+      round_label: `Week ${round}`,
+      round_start_date: start,
+      status,
+      is_bye: false,
+      is_main_table: false,
+      player_one: { id: players[0], username: players[0], display_name: players[1] },
+      player_two: { id: players[2], username: players[2], display_name: players[3] },
+      bye_player: null,
+      agreed_match_time_at: null,
+      agreed_match_date: null,
+      agreed_match_time_set_by_user_id: null
+    });
+    return vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "playoffs.write"]))
+      .mockResolvedValueOnce(
+        commissionerDashboardResponse({
+          focus: "current",
+          season: seasonDetail({ lifecycle_phase: "regular_season", name: "Current Season", status: "active" }),
+          current_week_label: "Week 2",
+          members: []
+        })
+      )
+      .mockResolvedValueOnce(
+        scheduleEnvelope({
+          rounds: [
+            { id: "round-1", round_number: 1, label: "Week 1", round_start_date: "2026-06-06" },
+            { id: "round-2", round_number: 2, label: "Week 2", round_start_date: "2026-06-13" },
+            { id: "round-3", round_number: 3, label: "Week 3", round_start_date: "2026-06-20" }
+          ],
+          matches: [
+            match("match-1", 1, "2026-06-06", "completed", ["user-1", "Commissioner", "user-2", "Ember Mage"]),
+            match("match-2", 2, "2026-06-13", weekTwoStatus, ["user-1", "Commissioner", "user-3", "Draft Fan"]),
+            match("match-3", 3, "2026-06-20", "scheduled", ["user-2", "Ember Mage", "user-3", "Draft Fan"])
+          ]
+        })
+      )
+      .mockResolvedValueOnce(standingsResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
+      );
+  }
+
+  it.each([
+    // Tuesday of Week 2: Week 2 is still open and Week 3 hasn't started.
+    { now: "2026-06-16T16:00:00Z", offsetSeconds: 0 },
+    // 11:59 PM Friday in New York, the last minute of Week 2.
+    { now: "2026-06-20T03:59:00Z", offsetSeconds: 0 }
+  ])("collapses playoff prep before the last week, with only open and future matches ($now)", async ({ now, offsetSeconds }) => {
+    // Only Date is faked, so Testing Library's polling keeps running.
+    vi.useFakeTimers({ now: new Date(now), toFake: ["Date"] });
+    window.localStorage.setItem(SANDBOX_OFFSET_STORAGE_KEY, String(offsetSeconds));
+    globalThis.fetch = playoffPrepFetchMock("scheduled") as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const panel = await screen.findByLabelText("Playoff closeout and prep");
+    expect(await within(panel).findByText("Opens in Week 3 (Sat, Jun 20, 2026). Nothing to do yet.")).toBeTruthy();
+    expect(within(panel).queryByText("Needs match cleanup")).toBeNull();
+    expect(within(panel).queryByText(/need attention/)).toBeNull();
+    expect(within(panel).queryByRole("table", { name: "Seed preview" })).toBeNull();
+  });
+
+  it.each([
+    // New York midnight: Week 3 starts and Week 2's window has closed.
+    { now: "2026-06-20T04:00:00Z", offsetSeconds: 0 },
+    // The sandbox clock runs an hour ahead, so New York midnight has already passed.
+    { now: "2026-06-20T03:00:00Z", offsetSeconds: 3600 }
+  ])("names only overdue matches from the last week on ($now, sandbox offset $offsetSeconds s)", async ({ now, offsetSeconds }) => {
+    vi.useFakeTimers({ now: new Date(now), toFake: ["Date"] });
+    window.localStorage.setItem(SANDBOX_OFFSET_STORAGE_KEY, String(offsetSeconds));
+    globalThis.fetch = playoffPrepFetchMock("scheduled") as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const panel = await screen.findByLabelText("Playoff closeout and prep");
+    expect(await within(panel).findByText("Needs match cleanup")).toBeTruthy();
+    // Week 2's unconfirmed match counts; Week 3's is still open and doesn't.
+    expect(within(panel).getByText("1 match still need attention.")).toBeTruthy();
+    expect(within(panel).getByText("Week 2: Commissioner vs Draft Fan")).toBeTruthy();
+    expect(within(panel).getAllByRole("button", { name: /^Open match / }).map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Open match Commissioner vs Draft Fan"
+    ]);
+    expect(within(panel).queryByText(/Ember Mage vs Draft Fan/)).toBeNull();
+    expect((within(panel).getByRole("button", { name: "Generate playoff bracket" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("raises no alarm in the last week while only that week's matches are open", async () => {
+    // Tuesday of Week 3.
+    vi.useFakeTimers({ now: new Date("2026-06-23T16:00:00Z"), toFake: ["Date"] });
+    globalThis.fetch = playoffPrepFetchMock("completed") as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const panel = await screen.findByLabelText("Playoff closeout and prep");
+    expect(await within(panel).findByText("No overdue matches")).toBeTruthy();
+    expect(within(panel).queryByText("Needs match cleanup")).toBeNull();
+    expect(within(panel).queryByText(/need attention/)).toBeNull();
+    expect(within(panel).queryByRole("button", { name: /^Open match / })).toBeNull();
+    // The bracket still needs every match closed.
+    expect((within(panel).getByRole("button", { name: "Generate playoff bracket" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("generates a playoff bracket from the closeout panel and opens the draft playoff route", async () => {
