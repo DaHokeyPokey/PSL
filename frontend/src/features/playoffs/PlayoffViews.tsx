@@ -32,6 +32,7 @@ import {
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { formatDateRange, formatLogTime } from "../../app/formatTime";
+import { winnerFirstScore } from "../../app/matchScore";
 import { playerName, slotPlayerName } from "../../app/playerName";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
 import { CANNOT_UNDO, useConfirmAction, type ConfirmActionRequest } from "../../components/useConfirmAction";
@@ -1060,7 +1061,12 @@ function snapshotMatchSummary(
   const playerTwo = nameOf(match.playerTwoUserId, match.playerTwoUsername, "TBD");
   const games =
     match.playerOneGameWins !== null && match.playerTwoGameWins !== null
-      ? ` ${match.playerOneGameWins}-${match.playerTwoGameWins}`
+      ? ` ${winnerFirstScore(
+          match.winnerUserId,
+          match.playerTwoUserId,
+          match.playerOneGameWins,
+          match.playerTwoGameWins
+        )}`
       : "";
   if (match.winnerUsername) {
     // The loser is picked by user id: two players can share a display name.
