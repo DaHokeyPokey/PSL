@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       retention_count:
-        description: Number of newest eligible untagged history versions to retain
+        description: Extra untagged image roots to retain beyond channels and protected images
         required: false
-        default: "5"
+        default: "0"
         type: string
       dry_run:
         description: Report DELETE candidates without deleting versions
@@ -54,7 +54,7 @@ jobs:
       packages: write
     env:
       GITHUB_TOKEN: ${{ github.token }}
-      GHCR_HISTORY_RETENTION_COUNT: ${{ inputs.retention_count || '5' }}
+      GHCR_HISTORY_RETENTION_COUNT: ${{ inputs.retention_count || '0' }}
       GHCR_DRY_RUN_INPUT: ${{ inputs.dry_run }}
       GHCR_DELETE_CONFIRMATION: ${{ inputs.confirm_deletion }}
       GHCR_PROTECTED_DIGESTS: ${{ inputs.protected_digests }}
