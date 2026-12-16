@@ -476,7 +476,7 @@ export function UpcomingSeasonsPage() {
               <div className="psl-upcoming-season-finder-head">
                 <div className="psl-upcoming-season-finder-copy">
                   <p className="heading">Season queue</p>
-                  <h3 className="title is-5">Upcoming Seasons</h3>
+                  <h2 className="title is-5">Upcoming Seasons</h2>
                   <p>Find the next league, check readiness, then open only the season that needs work.</p>
                 </div>
               </div>

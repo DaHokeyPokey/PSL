@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode } from "react";
 
 type RulesBlock =
-  | { kind: "heading"; level: 3 | 4; text: string }
+  | { kind: "heading"; isSubheading: boolean; level: 3 | 4; text: string }
   | { kind: "list"; items: string[] }
   | { kind: "paragraph"; lines: string[] };
 
@@ -19,6 +19,8 @@ export function hasSavedRules(rulesText: string | null): rulesText is string {
 function parseRulesBlocks(text: string): RulesBlock[] {
   const blocks: RulesBlock[] = [];
   let current: RulesBlock | null = null;
+  // "##" is an h3 until a "#" heading has come, so rules that start at "##" skip no level (#684).
+  let hasTopHeading = false;
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim();
     const heading = /^(#{1,2})\s+(.*)$/.exec(line);
@@ -26,7 +28,9 @@ function parseRulesBlocks(text: string): RulesBlock[] {
     if (line === "") {
       current = null;
     } else if (heading) {
-      blocks.push({ kind: "heading", level: heading[1].length === 1 ? 3 : 4, text: heading[2] });
+      const isSubheading = heading[1].length === 2;
+      hasTopHeading ||= !isSubheading;
+      blocks.push({ kind: "heading", isSubheading, level: isSubheading && hasTopHeading ? 4 : 3, text: heading[2] });
       current = null;
     } else if (bullet) {
       if (current?.kind !== "list") {
@@ -48,7 +52,13 @@ function parseRulesBlocks(text: string): RulesBlock[] {
 function renderBlock(block: RulesBlock, index: number): ReactNode {
   if (block.kind === "heading") {
     const Heading = block.level === 3 ? "h3" : "h4";
-    return <Heading key={index}>{renderInline(block.text)}</Heading>;
+    // A "##" that is an h3 keeps the h4 look.
+    const className = block.level === 3 && block.isSubheading ? "psl-rules-subheading" : undefined;
+    return (
+      <Heading className={className} key={index}>
+        {renderInline(block.text)}
+      </Heading>
+    );
   }
   if (block.kind === "list") {
     return (

@@ -215,7 +215,11 @@ describe("Vault card table view", () => {
     await user.click(within(viewGroup).getByRole("button", { name: "Table view" }));
     const table = within(vaultPanel).getByRole("table", { name: "Vault cards" });
     expect(within(table).getByRole("checkbox", { name: "Select Lightning Bolt" })).toHaveProperty("checked", true);
-    await user.click(within(table).getByRole("checkbox", { name: "Select Serra Angel" }));
+    // The 24px box sits in a 44px label, and a click on the label toggles it too (#684).
+    const serraBox = within(table).getByRole("checkbox", { name: "Select Serra Angel" });
+    expect(serraBox.parentElement?.className).toBe("psl-row-checkbox");
+    await user.click(serraBox.parentElement as HTMLElement);
+    expect(serraBox).toHaveProperty("checked", true);
 
     const transformArt = tableRow(table, TRANSFORM_CARD_NAME).querySelector("img");
     expect(transformArt?.getAttribute("src")).toBe("https://cards.scryfall.io/normal/front/aang.jpg");

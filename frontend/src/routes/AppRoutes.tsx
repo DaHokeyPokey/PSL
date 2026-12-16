@@ -2,7 +2,7 @@ import { lazy } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { useAuthSession } from "../app/AuthSessionContext";
-import { AppShell } from "../app/AppShell";
+import { AppShell, getNavbarPageConfig } from "../app/AppShell";
 import { ADMIN_PORTAL_PERMISSIONS, COMMISSIONER_PORTAL_PERMISSIONS } from "../auth/permissions";
 import { LoginPage } from "../features/auth/LoginPage";
 import { ResetPasswordPage } from "../features/auth/ResetPasswordPage";
@@ -226,10 +226,13 @@ function AuthStateNotFound() {
     navigate(-1);
   }
 
+  // Under a section's page title, the navbar's h1, this is an h2 (#684).
+  const Heading = getNavbarPageConfig(location.pathname) ? "h2" : "h1";
+
   return (
     <section className="section psl-page-section">
       <div className="box content">
-        <h1>Page not found</h1>
+        <Heading>Page not found</Heading>
         <p>Requested page does not exist.</p>
         <button className="button is-primary" onClick={handleBack} type="button">
           Back

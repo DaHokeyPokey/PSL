@@ -632,7 +632,7 @@ export function ProfilePage() {
       <section aria-label="Profile" className="section psl-page-section psl-profile-page">
         <div className="psl-profile-workspace">
           <section className="psl-profile-section-page">
-            <h1>Profile unavailable</h1>
+            <h2>Profile unavailable</h2>
             <p role="alert">{error ?? "We could not load your profile."}</p>
           </section>
         </div>
@@ -729,7 +729,7 @@ export function ProfilePage() {
             </form>
           ) : (
             <>
-              <h1>{profile.username}</h1>
+              <h2>{profile.username}</h2>
               <p
                 className={
                   profile.selectedTitle

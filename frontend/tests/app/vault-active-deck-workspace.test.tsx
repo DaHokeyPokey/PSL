@@ -661,7 +661,13 @@ describe("Active deck workspace", () => {
       expect(within(deckStatus(deckPanel)).getByText("3 / 60 cards")).toBeTruthy();
     });
 
-    await user.click(within(deckListRow(deckPanel, "Counterspell")).getByRole("checkbox", { name: "Select Counterspell" }));
+    // The 24px box sits in a 44px label, and a click on the label toggles it too (#684).
+    const counterspellBox = within(deckListRow(deckPanel, "Counterspell")).getByRole("checkbox", {
+      name: "Select Counterspell"
+    });
+    expect(counterspellBox.parentElement?.className).toBe("psl-row-checkbox");
+    await user.click(counterspellBox.parentElement as HTMLElement);
+    expect(counterspellBox).toHaveProperty("checked", true);
     await user.click(within(deckPanel).getByRole("button", { name: "Delete selected deck cards" }));
     await user.click(
       within(screen.getByRole("dialog", { name: "Delete selected deck cards" })).getByRole("button", { name: "Delete card" })

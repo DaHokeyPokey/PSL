@@ -483,7 +483,7 @@ export function SeasonPage() {
               <PlayerAvatar name={data.season.name} src={null} />
             </div>
             <div className="psl-playoff-leader-copy">
-              <h3 className="title is-4">{data.season.name}</h3>
+              <h2 className="title is-4">{data.season.name}</h2>
               <p className="psl-playoff-leader-title">Upcoming season</p>
               <p className="psl-playoff-leader-record">
                 Accepted: {data.season.activeParticipantCount} of {data.season.participantLimit}
@@ -522,7 +522,7 @@ export function SeasonPage() {
               <div className="psl-section-header">
                 <div>
                   <p className="psl-section-kicker">Upcoming season</p>
-                  <h1 className="title is-4">{data.season.name}</h1>
+                  <h2 className="title is-4">{data.season.name}</h2>
                 </div>
               </div>
               <SeasonInfoGrid season={data.season} />
@@ -574,7 +574,7 @@ export function SeasonPage() {
             <PlayerAvatar name={leaderName} src={leader?.member.avatarUrl ?? null} />
           </div>
           <div className="psl-playoff-leader-copy">
-            <h3 className="title is-4">{leaderName}</h3>
+            <h2 className="title is-4">{leaderName}</h2>
             <p className="psl-playoff-leader-record">W-L: {leaderRecord}</p>
           </div>
           <div className="psl-playoff-actions">
@@ -605,7 +605,7 @@ export function SeasonPage() {
 
         <section className="box psl-tool-panel psl-playoff-standings-panel" id="season-league-table">
           <div className="psl-section-header psl-season-match-header">
-            <h1 className="psl-playoff-week-heading">League Table</h1>
+            <h2 className="psl-playoff-week-heading">League Table</h2>
             {leagueTableWeek ? (
               <SeasonWeekPicker
                 label="League Table week"
@@ -1171,6 +1171,8 @@ export function SeasonRulesWindow() {
     >
       {season ? (
         <section className="box psl-playoff-rules-content">
+          {/* The rules' headings start at h3, under the pop-up's h2 title; here this h2 takes its place (#684). */}
+          <h2 className="is-sr-only">Season rules</h2>
           <SeasonRulesContent season={season} />
         </section>
       ) : null}

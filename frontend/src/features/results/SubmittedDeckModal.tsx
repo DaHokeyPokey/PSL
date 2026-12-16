@@ -253,7 +253,7 @@ export function SubmittedDeckModal({
 
       <VaultCardResultSurface
         // The whole deck, not the filtered page the cards below show.
-        beforeContent={<DeckAnalyticsPanel stacks={stacks} />}
+        beforeContent={<DeckAnalyticsPanel heading={inWindow ? "h2" : "h3"} stacks={stacks} />}
         className="psl-vault-card-scroll-area psl-vault-card-density-small"
         fallback={
           <p className="psl-vault-empty-state">

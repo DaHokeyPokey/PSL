@@ -255,7 +255,7 @@ export function SeasonMatchPage() {
           <div className="psl-section-header">
             <div>
               <p className="is-size-7 has-text-weight-semibold psl-eyebrow">Match</p>
-              <h1 className="title is-3">Match details</h1>
+              <h2 className="title is-3">Match details</h2>
             </div>
           </div>
           <section className="box psl-tool-panel" />
@@ -303,7 +303,7 @@ export function SeasonMatchPage() {
         <div className="psl-section-header">
           <div>
             <p className="is-size-7 has-text-weight-semibold psl-eyebrow">Match</p>
-            <h1 className="title is-3">{matchTitle}</h1>
+            <h2 className="title is-3">{matchTitle}</h2>
             <p className="subtitle is-6">{season.name}</p>
           </div>
           <Link className="button is-light" state={{ seasonName: season.name }} to={backLinkTarget}>
