@@ -29,6 +29,7 @@ from app.modules.profile import dashboard as profile_dashboard
 from app.modules.profile import services as profile_services
 from app.modules.profile.models import Title
 from app.modules.seasons import dashboard as seasons_dashboard
+from app.modules.seasons import shared as seasons_shared
 from app.modules.seasons import snapshots as seasons_snapshots
 from app.modules.seasons.models import (
     Season,
@@ -584,8 +585,9 @@ def test_current_round_changes_at_new_york_midnight() -> None:
     before_midnight = datetime(2026, 6, 13, 3, 59, tzinfo=UTC)
     midnight = datetime(2026, 6, 13, 4, 0, tzinfo=UTC)
 
-    assert profile_services._current_round(rounds, now=before_midnight) is week_one
-    assert profile_services._current_round(rounds, now=midnight) is week_two
+    # The profile's, the Card Pool table's and the pool pop-up's current week (#655).
+    assert seasons_shared._current_round(rounds, now=before_midnight) is week_one
+    assert seasons_shared._current_round(rounds, now=midnight) is week_two
 
 
 def test_admin_profile_current_season_links_active_season_without_participation() -> None:
@@ -3498,8 +3500,9 @@ def test_one_season_pool_reads_the_same_on_every_page() -> None:
                     season_id=world.season.id,
                     actor_user_id=me.id,
                     week=week,
-                    # Round 3's dates: the Weekly Add's current week is Week 2 (stored 3).
-                    now=datetime(2026, 6, 20, 12, 0, tzinfo=UTC),
+                    # Round 2's dates, 9 days in: Week 2 is the Season page's current week,
+                    # while the calendar still puts the Weekly Add on stored week 2 (#655).
+                    now=datetime(2026, 6, 15, 12, 0, tzinfo=UTC),
                 )
             )
             if row.user_id == me.id
@@ -3533,6 +3536,26 @@ def test_one_season_pool_reads_the_same_on_every_page() -> None:
     # The Card Pool table's current week, Week 2, is the Season Pool; Week 1 leaves out Week 2's
     # foil.
     assert week_totals == {1: pool_copies - 1, 2: pool_copies}
+    # So does the pool pop-up as of each week (#655).
+    assert {
+        week: sum(
+            item.entry.quantity
+            for item in asyncio.run(
+                vault_services.list_card_pool(
+                    db,
+                    season_id=world.season.id,
+                    owner_user_id=me.id,
+                    actor_user_id=me.id,
+                    limit=100,
+                    offset=0,
+                    week=week,
+                    now=datetime(2026, 6, 15, 12, 0, tzinfo=UTC),
+                )
+            ).results
+            if not item.included_basic_land
+        )
+        for week in (1, 2)
+    } == week_totals
     assert dashboard_counts[me.id] == pool_copies
     assert sorted(
         (card.name, entry.finish.value, entry.quantity)

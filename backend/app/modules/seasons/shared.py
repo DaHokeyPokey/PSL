@@ -447,6 +447,25 @@ def _business_today(now: datetime | None = None) -> date:
     timestamp = now or utc_now()
     return timestamp.astimezone(ZoneInfo(BUSINESS_TIMEZONE)).date()
 
+def _current_round(
+    rounds: tuple[SeasonScheduleRound, ...],
+    *,
+    now: datetime | None = None,
+) -> SeasonScheduleRound | None:
+    """The current week: the latest round started by the league's today, else the first (#514)."""
+    if not rounds:
+        return None
+    today = _business_today(now)
+    active = [round_record for round_record in rounds if round_record.round_start_date is not None]
+    started_rounds = [
+        round_record
+        for round_record in active
+        if round_record.round_start_date is not None and round_record.round_start_date <= today
+    ]
+    if started_rounds:
+        return max(started_rounds, key=lambda round_record: round_record.round_number)
+    return min(rounds, key=lambda round_record: round_record.round_number)
+
 def _week_day_index(week_day: WeekDay) -> int:
     return {
         WeekDay.MONDAY: 0,

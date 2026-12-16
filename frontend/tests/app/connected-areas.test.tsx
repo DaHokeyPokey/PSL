@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -415,7 +415,7 @@ describe("Season Pool Hide lands: the same lands hidden in every Season Pool lis
 
     const board = await screen.findByLabelText("Week 1 pairings");
     await user.click(within(board).getByRole("button", { name: "View Ember Mage's card pool" }));
-    const dialog = await screen.findByRole("dialog", { name: "Ember Mage's card pool" });
+    const dialog = await screen.findByRole("dialog", { name: "Ember Mage's card pool, Week 1" });
     await within(dialog).findByRole("article", { name: "Helpful Hunter" });
     expect(within(dialog).getByRole("checkbox", { name: "Hide lands" })).toHaveProperty("checked", true);
     expect(within(dialog).getAllByRole("article").map((card) => card.getAttribute("aria-label"))).toEqual(shownCards);
@@ -453,8 +453,11 @@ describe("Card Pool table weeks and packs: the Weekly Add's weeks, every League 
     const players = [walker, ember, draftFan];
     // During Week 2 the Weekly Add is still on stored week 2, Week 1's (#451).
     const weeklyAddCurrentWeek = 2;
+    // Week 1's Total is Ember Mage's pool as of Week 1 (landPool, 6 copies besides the included land).
+    const weekOneTotal = 6;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = new URL(String(input), "http://localhost").pathname;
+      const url = new URL(String(input), "http://localhost");
+      const path = url.pathname;
       if (path === "/api/v1/seasons/season-1") {
         return jsonResponse({
           season: { ...season("regular_season"), weekly_add_current_week: weeklyAddCurrentWeek }
@@ -476,14 +479,15 @@ describe("Card Pool table weeks and packs: the Weekly Add's weeks, every League 
         });
       }
       if (path === "/api/v1/seasons/season-1/card-pool/breakdown") {
+        const total = url.searchParams.get("week") === "1" ? weekOneTotal : 84;
         return jsonResponse({
           players: players.map((user) => ({
             user_id: user.id,
-            common: 84,
+            common: total,
             uncommon: 0,
             rare: 0,
             mythic: 0,
-            total: 84,
+            total,
             packs_earned: 6,
             season_pack_count: 15
           }))
@@ -509,6 +513,20 @@ describe("Card Pool table weeks and packs: the Weekly Add's weeks, every League 
     for (const name of ["Planeswalker", "Ember Mage", "Draft Fan"]) {
       expect(within(within(table).getByRole("row", { name: new RegExp(name) })).getByText("6 / 15")).toBeTruthy();
     }
+
+    // A name opens that player's pool as of the table's week, and its count is the week's Total (#655).
+    const user = userEvent.setup();
+    await user.selectOptions(week, "round-1");
+    const emberTotal = () =>
+      within(poolRegion).getByRole("row", { name: /Ember Mage/ }).lastElementChild?.textContent;
+    await waitFor(() => expect(emberTotal()).toBe(String(weekOneTotal)));
+    await user.click(within(poolRegion).getByRole("button", { name: "View Ember Mage's card pool" }));
+    const dialog = await screen.findByRole("dialog", { name: "Ember Mage's card pool, Week 1" });
+    expect(await within(dialog).findByText(`${weekOneTotal} cards`)).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/card-pools/user-2?limit=100&offset=0&week=1",
+      expect.objectContaining({ credentials: "include" })
+    );
   });
 });
 

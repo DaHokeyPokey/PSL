@@ -4305,6 +4305,7 @@ async def _seed_sandbox_week(sessionmaker: Any) -> SimpleNamespace:
         now=now,
         commissioner_id=commissioner_id,
         season_id=season_id,
+        round_id=round_id,
         match_id=match_id,
         one_id=one_id,
         two_id=two_id,
@@ -4741,13 +4742,16 @@ def test_overlapping_weekly_intakes_for_one_player_cannot_share_one_allowance_in
 
 
 @pytest.mark.usefixtures("postgres_engine")
+@pytest.mark.parametrize("save_during", [None, "breakdown", "viewer"])
 def test_card_pool_breakdown_counts_each_pool_as_of_a_week_in_postgres(
     integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+    save_during: str | None,
 ) -> None:
     # The Season page Card Pool table's week and packs (#499) on PostgreSQL.
     sessionmaker = db_session.get_sessionmaker()
 
-    async def breakdown() -> tuple[int, dict[int | None, Any]]:
+    async def breakdown() -> tuple[int, dict[int | None, Any], dict[int | None, int]]:
         world = await _seed_sandbox_week(sessionmaker)
         card_set = ScryfallSet(
             id=uuid4(),
@@ -4793,12 +4797,25 @@ def test_card_pool_breakdown_counts_each_pool_as_of_a_week_in_postgres(
             assert season is not None
             season.selected_set_id = card_set.id
             initial_pack_count = season.initial_pack_count
+            assert season.season_start_date is not None
+            round_one = await session.get(SeasonScheduleRound, world.round_id)
+            assert round_one is not None
+            # Round 2 starts a week in (#655).
+            session.add(
+                SeasonScheduleRound(
+                    schedule_id=round_one.schedule_id,
+                    round_number=2,
+                    label="Week 2",
+                    round_start_date=season.season_start_date + timedelta(days=7),
+                )
+            )
             session.add_all([rare, common])
             await session.flush()
             # Pre-Week 1 and Week 2 add rares; Week 1 adds a common that Week 2 takes out again.
+            rare_entry = _pool_entry(world.season_id, world.one_id, rare.id, CardFinish.NONFOIL, 3)
             session.add_all(
                 [
-                    _pool_entry(world.season_id, world.one_id, rare.id, CardFinish.NONFOIL, 3),
+                    rare_entry,
                     intake(1, rare, 2),
                     intake(2, common, 1),
                     intake(3, rare, 1),
@@ -4806,24 +4823,65 @@ def test_card_pool_breakdown_counts_each_pool_as_of_a_week_in_postgres(
                 ]
             )
         rows: dict[int | None, Any] = {}
+        pool_counts: dict[int | None, int] = {}
+        # 11 days in, round 2 is the current week: Week 1 is before it, so it is as of Week 1,
+        # though the calendar's Weekly Add week is still Week 1's (#527, #655).
+        now = world.now + timedelta(days=11)
         async with sessionmaker() as session:
+            execute = session.execute
+            saved = False
+
+            async def save_after_inventory_read(statement: Any, *args: Any, **kwargs: Any) -> Any:
+                nonlocal saved
+                result = await execute(statement, *args, **kwargs)
+                # Commit a Week 2 add after the first inventory SELECT has taken its snapshot.
+                tables = ("season_card_pool_entries", "season_card_pool_weekly_intake_entries")
+                if reader == save_during and not saved and any(t in str(statement) for t in tables):
+                    async with sessionmaker.begin() as writer:
+                        entry = await writer.get(SeasonCardPoolEntry, rare_entry.id)
+                        assert entry is not None
+                        entry.quantity += 1
+                        writer.add(intake(3, rare, 1))
+                    saved = True
+                return result
+
+            monkeypatch.setattr(session, "execute", save_after_inventory_read)
             for week in (1, None):
+                reader = "breakdown"
                 for row in await vault_services.list_card_pool_breakdown(
                     session,
                     season_id=world.season_id,
                     actor_user_id=world.one_id,
                     week=week,
-                    # Four weeks in, Week 1 is before the current week, so it is as of Week 1.
-                    now=world.now + timedelta(days=28),
+                    now=now,
                 ):
                     if row.user_id == world.one_id:
                         rows[week] = row
-        return initial_pack_count, rows
+                reader = "viewer"
+                pool = await vault_services.list_card_pool(
+                    session,
+                    season_id=world.season_id,
+                    owner_user_id=world.one_id,
+                    actor_user_id=world.two_id,
+                    limit=100,
+                    offset=0,
+                    week=week,
+                    now=now,
+                )
+                pool_counts[week] = sum(
+                    item.entry.quantity for item in pool.results if not item.included_basic_land
+                )
+                if week == 1:
+                    assert saved == (save_during is not None)
+        return initial_pack_count, rows, pool_counts
 
-    initial_pack_count, rows = integration_loop.run_until_complete(breakdown())
+    initial_pack_count, rows, pool_counts = integration_loop.run_until_complete(breakdown())
 
     assert [(rows[1].common, rows[1].rare, rows[1].total)] == [(1, 2, 3)]
-    assert [(rows[None].common, rows[None].rare, rows[None].total)] == [(0, 3, 3)]
+    today = 4 if save_during is not None else 3
+    assert (rows[None].common, rows[None].rare, rows[None].total) == (0, today, today)
+    # The pool pop-up at each week counts the table's Total (#655).
+    assert pool_counts == {1: rows[1].total, None: rows[None].total}
     # No final result yet: only the initial packs.
     assert {rows[1].packs_earned, rows[None].packs_earned} == {initial_pack_count}
 

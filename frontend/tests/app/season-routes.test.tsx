@@ -4854,7 +4854,7 @@ describe("season page player card pool pop-up", () => {
     const standings = await screen.findByRole("table", { name: "Current standings" });
     const nameButton = within(standings).getByRole("button", { name: "View Member's card pool" });
     await user.click(nameButton);
-    const dialog = await screen.findByRole("dialog", { name: "Member's card pool" });
+    const dialog = await screen.findByRole("dialog", { name: "Member's card pool, Week 1" });
     return { dialog, nameButton };
   }
 
@@ -4879,7 +4879,7 @@ describe("season page player card pool pop-up", () => {
       expect(nameButton.textContent).toBe("Member");
       await user.click(nameButton);
 
-      const dialog = await screen.findByRole("dialog", { name: "Member's card pool" });
+      const dialog = await screen.findByRole("dialog", { name: "Member's card pool, Week 1" });
       expect(await within(dialog).findByText(memberPoolTotal)).toBeTruthy();
       await user.click(within(dialog).getByRole("button", { name: "Close" }));
       expect(screen.queryByRole("dialog")).toBeNull();
@@ -4888,13 +4888,49 @@ describe("season page player card pool pop-up", () => {
 
     // Draft Fan, on the League Table, is in the pool breakdown too.
     await user.click(within(poolRegion).getByRole("button", { name: "View Draft Fan's card pool" }));
-    expect(await screen.findByRole("dialog", { name: "Draft Fan's card pool" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Draft Fan's card pool, Week 1" })).toBeTruthy();
 
     // Each opening loads the pool afresh; the pool breakdown loads no whole pool.
     const poolRequests = (ownerId: string) =>
       fetchMock.mock.calls.filter(([url]) => (url as string).includes(`/card-pools/${ownerId}?`));
     await waitFor(() => expect(poolRequests("user-3")).toHaveLength(1));
     expect(poolRequests("user-2")).toHaveLength(3);
+  });
+
+  it("opens a player's pool as of the week each table shows, and a newly picked week's pool", async () => {
+    const user = userEvent.setup();
+    const fetchMock = renderSeasonPage();
+    const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
+    const matchRegion = screen.getByRole("region", { name: "Weekly Matches" });
+    const standings = screen.getByRole("table", { name: "Current standings" });
+    const memberPoolWeeks = () =>
+      fetchMock.mock.calls
+        .map(([url]) => url as string)
+        .filter((url) => url.includes("/card-pools/user-2?"))
+        .map((url) => new URL(url, "http://localhost").searchParams.get("week"));
+
+    async function openMemberPoolFrom(surface: HTMLElement, week: number) {
+      await user.click(await within(surface).findByRole("button", { name: "View Member's card pool" }));
+      const dialog = await screen.findByRole("dialog", { name: `Member's card pool, Week ${week}` });
+      expect(within(dialog).getByRole("heading", { name: `Member's card pool, Week ${week}` })).toBeTruthy();
+      expect(await within(dialog).findByText(memberPoolTotal)).toBeTruthy();
+      await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    }
+
+    // Every table opens on the current week, Week 1.
+    await openMemberPoolFrom(standings, 1);
+    await openMemberPoolFrom(matchRegion, 1);
+    await openMemberPoolFrom(poolRegion, 1);
+    expect(memberPoolWeeks()).toEqual(["1", "1", "1"]);
+
+    // Each table's own week: Week 2 for the League Table, Member's bye in Week 2's matches, Week 3's pools.
+    await user.selectOptions(screen.getByRole("combobox", { name: "League Table week" }), "round-2");
+    await openMemberPoolFrom(standings, 2);
+    await user.selectOptions(within(matchRegion).getByRole("combobox", { name: "Weekly Matches week" }), "round-2");
+    await openMemberPoolFrom(matchRegion, 2);
+    await user.selectOptions(within(poolRegion).getByRole("combobox", { name: "Card Pool week" }), "round-3");
+    await openMemberPoolFrom(poolRegion, 3);
+    expect(memberPoolWeeks()).toEqual(["1", "1", "1", "2", "2", "3"]);
   });
 
   it("opens another player's card pool in its own window, or in-page when the window is blocked or the screen narrow", async () => {
@@ -4906,8 +4942,9 @@ describe("season page player card pool pop-up", () => {
     const nameButton = within(standings).getByRole("button", { name: "View Member's card pool" });
 
     await user.click(nameButton);
+    // The window shows the pool as of the table's week (#655).
     expect(window.open).toHaveBeenCalledWith(
-      "/window/seasons/season-1/pools/user-2",
+      "/window/seasons/season-1/pools/user-2?week=1",
       "psl-pool",
       "popup,width=1200,height=850"
     );
@@ -4916,7 +4953,7 @@ describe("season page player card pool pop-up", () => {
 
     vi.mocked(window.open).mockReturnValue(null);
     await user.click(nameButton);
-    const blockedDialog = await screen.findByRole("dialog", { name: "Member's card pool" });
+    const blockedDialog = await screen.findByRole("dialog", { name: "Member's card pool, Week 1" });
     expect(within(blockedDialog).getByText("Your browser blocked the window, so it's shown here.")).toBeTruthy();
     await user.click(within(blockedDialog).getByRole("button", { name: "Close" }));
 
@@ -4926,7 +4963,7 @@ describe("season page player card pool pop-up", () => {
     });
     vi.mocked(window.open).mockClear();
     await user.click(nameButton);
-    const narrowDialog = await screen.findByRole("dialog", { name: "Member's card pool" });
+    const narrowDialog = await screen.findByRole("dialog", { name: "Member's card pool, Week 1" });
     expect(within(narrowDialog).queryByText(/blocked the window/)).toBeNull();
     expect(window.open).not.toHaveBeenCalled();
   });
@@ -4995,7 +5032,7 @@ describe("season page player card pool pop-up", () => {
     expect(within(bye).queryByRole("link")).toBeNull();
 
     await user.click(within(bye).getByRole("button", { name: "View Draft Fan's card pool" }));
-    expect(await screen.findByRole("dialog", { name: "Draft Fan's card pool" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Draft Fan's card pool, Week 1" })).toBeTruthy();
   });
 
   it("shows a week's lone bye, and the empty message only for a week with neither matches nor a bye", async () => {
@@ -5023,7 +5060,7 @@ describe("season page player card pool pop-up", () => {
 
     const { dialog } = await openMemberPool(user);
 
-    expect(within(dialog).getByRole("heading", { name: "Member's card pool" })).toBeTruthy();
+    expect(within(dialog).getByRole("heading", { name: "Member's card pool, Week 1" })).toBeTruthy();
     expect(await within(dialog).findByText(memberPoolTotal)).toBeTruthy();
     expect(within(dialog).getByText("1-30 out of 30 cards")).toBeTruthy();
     const firstCard = within(dialog).getByRole("article", { name: "Pool Card 01" });
@@ -5419,7 +5456,7 @@ describe("season page player card pool pop-up", () => {
     // The pool route refuses, for example for a player who is no longer active.
     memberPoolResponse = () => Promise.resolve(jsonResponse({ code: "forbidden" }, { status: 403 }));
     await user.click(opened.nameButton);
-    dialog = await screen.findByRole("dialog", { name: "Member's card pool" });
+    dialog = await screen.findByRole("dialog", { name: "Member's card pool, Week 1" });
     expect(await within(dialog).findByText("We could not load this card pool.")).toBeTruthy();
     expect(within(dialog).queryByText("0 cards")).toBeNull();
   });
@@ -5463,8 +5500,9 @@ describe("season page player card pool pop-up", () => {
     expect(
       fetchMock.mock.calls.map(([url]) => url as string).filter((url) => url.includes("/card-pools/user-2?"))
     ).toEqual([
-      "/api/v1/seasons/season-1/card-pools/user-2?limit=100&offset=0",
-      "/api/v1/seasons/season-1/card-pools/user-2?limit=100&offset=100"
+      // As of the League Table's week, the current Week 1 (#655).
+      "/api/v1/seasons/season-1/card-pools/user-2?limit=100&offset=0&week=1",
+      "/api/v1/seasons/season-1/card-pools/user-2?limit=100&offset=100&week=1"
     ]);
 
     // Cards 101-130 come from the second request.
@@ -5490,7 +5528,7 @@ describe("season page player card pool pop-up", () => {
     await user.click(within(memberDialog).getByRole("button", { name: "Close" }));
     const standings = screen.getByRole("table", { name: "Current standings" });
     await user.click(within(standings).getByRole("button", { name: "View Draft Fan's card pool" }));
-    const dialog = await screen.findByRole("dialog", { name: "Draft Fan's card pool" });
+    const dialog = await screen.findByRole("dialog", { name: "Draft Fan's card pool, Week 1" });
     expect(await within(dialog).findByRole("article", { name: "Helpful Hunter" })).toBeTruthy();
 
     await act(async () => {
@@ -5509,7 +5547,7 @@ describe("season page player card pool pop-up", () => {
     renderSeasonPage();
 
     const { nameButton } = await openMemberPool(user);
-    let dialog = screen.getByRole("dialog", { name: "Member's card pool" });
+    let dialog = screen.getByRole("dialog", { name: "Member's card pool, Week 1" });
     expect(await within(dialog).findByText("1-30 out of 30 cards")).toBeTruthy();
     expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close" }));
 
@@ -5524,13 +5562,13 @@ describe("season page player card pool pop-up", () => {
     expect(document.activeElement).toBe(nameButton);
 
     await user.click(nameButton);
-    dialog = await screen.findByRole("dialog", { name: "Member's card pool" });
+    dialog = await screen.findByRole("dialog", { name: "Member's card pool, Week 1" });
     expect(await within(dialog).findByText("1-30 out of 30 cards")).toBeTruthy();
     expect((within(dialog).getByLabelText("Cards per page") as HTMLSelectElement).value).toBe("100");
     expect((within(dialog).getByLabelText("Card search") as HTMLInputElement).value).toBe("");
     expect((within(dialog).getByLabelText("Card pool page") as HTMLSelectElement).value).toBe("1");
 
-    await user.click(screen.getByRole("button", { name: "Close Member's card pool" }));
+    await user.click(screen.getByRole("button", { name: "Close Member's card pool, Week 1" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(nameButton);
   });
@@ -5544,7 +5582,7 @@ describe("season page player card pool pop-up", () => {
     // Safari on macOS does not focus a button on click; fireEvent.click, unlike userEvent, leaves focus where it was.
     within(poolRegion).getByRole("button", { name: "View Draft Fan's card pool" }).focus();
     fireEvent.click(nameButton);
-    const dialog = await screen.findByRole("dialog", { name: "Member's card pool" });
+    const dialog = await screen.findByRole("dialog", { name: "Member's card pool, Week 1" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
 
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -5600,7 +5638,7 @@ describe("season page player card pool pop-up", () => {
 
     await user.click(within(cardDialog).getByRole("button", { name: "Close card details" }));
     expect(screen.queryByRole("dialog", { name: "Pool Card 01 details" })).toBeNull();
-    expect(screen.getByRole("dialog", { name: "Member's card pool" })).toBe(dialog);
+    expect(screen.getByRole("dialog", { name: "Member's card pool, Week 1" })).toBe(dialog);
 
     // A click anywhere on a table row opens its card.
     await user.click(within(dialog).getByRole("button", { name: "Table view" }));
@@ -5637,7 +5675,7 @@ describe("season page player card pool pop-up", () => {
 
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Pool Card 27 details" })).toBeNull();
-    expect(screen.getByRole("dialog", { name: "Member's card pool" })).toBe(dialog);
+    expect(screen.getByRole("dialog", { name: "Member's card pool, Week 1" })).toBe(dialog);
     expect(document.activeElement).toBe(tileButton);
     expect(within(dialog).getByText("26-30 out of 30 cards")).toBeTruthy();
     expect((within(dialog).getByLabelText("Card search") as HTMLInputElement).value).toBe("Pool Card");

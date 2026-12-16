@@ -67,6 +67,8 @@ export interface LoadCardPoolRequest {
   ownerUserId: string;
   limit?: number;
   offset?: number;
+  // A round number: the pool as of that week, as the Card Pool table counts it (#655). Without it, today's.
+  week?: number | null;
 }
 
 export interface UpdateCardPoolEntryRequest {
@@ -184,9 +186,13 @@ export async function loadCardPool({
   ownerUserId,
   seasonId,
   limit = 25,
-  offset = 0
+  offset = 0,
+  week = null
 }: LoadCardPoolRequest): Promise<CardPoolDetail> {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (week !== null) {
+    params.set("week", String(week));
+  }
   const response = await apiFetch<unknown>(
     `/seasons/${encodeURIComponent(readSeasonId(seasonId))}/card-pools/${encodeURIComponent(
       ownerUserId
@@ -198,14 +204,15 @@ export async function loadCardPool({
 // The card pool route caps limit at 100.
 export async function loadCompleteCardPool(
   seasonId: string,
-  ownerUserId: string
+  ownerUserId: string,
+  week: number | null = null
 ): Promise<CardPoolEntry[]> {
   const entries: CardPoolEntry[] = [];
   let offset = 0;
   let hasMore = true;
 
   while (hasMore) {
-    const pool = await loadCardPool({ limit: 100, offset, ownerUserId, seasonId });
+    const pool = await loadCardPool({ limit: 100, offset, ownerUserId, seasonId, week });
     entries.push(...pool.items);
     hasMore = pool.pagination.hasMore;
     offset += pool.pagination.limit || 100;

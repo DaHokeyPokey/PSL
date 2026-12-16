@@ -392,7 +392,8 @@ describe("viewer window routes", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Member's card pool" })).toBeTruthy();
     await waitFor(() => expect(document.title).toBe("Member's card pool · PSL"));
     expect(await screen.findByText("3 cards")).toBeTruthy();
-    expect(loadCompleteCardPool).toHaveBeenCalledWith("season-1", "user-2");
+    // Without ?week=, today's pool.
+    expect(loadCompleteCardPool).toHaveBeenCalledWith("season-1", "user-2", null);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("navigation", { name: "main navigation" })).toBeNull();
 
@@ -404,6 +405,24 @@ describe("viewer window routes", () => {
     expect(within(card).queryByRole("group", { name: "Card use" })).toBeNull();
     expect(within(card).queryByText(/You own/)).toBeNull();
     expect(within(card).queryByText(/blocked the window/)).toBeNull();
+  });
+
+  it.each([
+    ["?week=2", 2, "Member's card pool, Week 2"],
+    ["?week=1000", 1000, "Member's card pool, Week 1000"],
+    // Not a week: today's pool, and the title names none.
+    ["?week=next", null, "Member's card pool"],
+    ["?week=0", null, "Member's card pool"],
+    ["?week=1001", null, "Member's card pool"],
+    [`?week=${"9".repeat(400)}`, null, "Member's card pool"]
+  ])("show another player's card pool as of the week in the address (%s) (#655)", async (search, week, title) => {
+    vi.mocked(loadCompleteCardPool).mockResolvedValue([]);
+
+    renderAt(`/window/seasons/season-1/pools/user-2${search}`);
+
+    expect(await screen.findByRole("heading", { level: 1, name: title })).toBeTruthy();
+    await waitFor(() => expect(document.title).toBe(`${title} · PSL`));
+    expect(loadCompleteCardPool).toHaveBeenCalledWith("season-1", "user-2", week);
   });
 
   it("load the card pool again when this season's pool changes elsewhere, not another season's", async () => {
