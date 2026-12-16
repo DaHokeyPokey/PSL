@@ -2414,11 +2414,18 @@ describe("AppShell", () => {
   });
 
   // Contrast and touch targets (#684): jsdom applies no CSS, so these read the app.css rules.
-  it("gives the unread badge and the Admin tile copy AA contrast, and checkboxes and small icon buttons room to tap", () => {
+  it("gives the unread badge and every Home tile's text AA contrast, and checkboxes and small icon buttons room to tap", () => {
     // #fff8e6 on #cc3535 is 4.80:1 (#d43b3b was 4.42:1); the badge is the same in both themes.
     expect(cssRule(".psl-home-card-notification-badge")).toContain("background: #cc3535;");
-    // On the purple glow the muted copy falls to 4.24:1 (dark) and 3.81:1 (light); the main text color is 7.99:1 and 9.13:1.
-    expect(cssRule(".psl-home-card.mana-planeswalker .psl-home-card-copy")).toContain("color: var(--text-primary);");
+    // At each tile's strongest glow the muted copy fell to 3.15:1 (Profile, dark); the main text color is 5.92:1 or more.
+    expect(cssRule(".psl-home-card-copy")).toContain("color: var(--text-primary);");
+    expect(cssRule(".psl-home-card.mana-planeswalker .psl-home-card-copy")).toBe("");
+    // The Season tile stays dark in the light theme, where the light theme's dark text was 1.85:1 or less on it.
+    expect(cssRule(':root[data-psl-theme="light"] .psl-home-card-primary')).toContain(
+      "--text-primary: #f4e6c8;\n  --accent-gold: #c9a35f;\n  --accent-gold-hover: #dfbd79;"
+    );
+    // Its eyebrow sits on the blue glow's peak, where the gold is 4.34:1; the lighter gold is 5.71:1.
+    expect(cssRule(".psl-home-card-primary .psl-home-card-eyebrow")).toContain("color: var(--accent-gold-hover);");
     expect(cssRule('input[type="checkbox"]')).toContain("min-inline-size: 1.5rem;\n  min-block-size: 1.5rem;");
     expect(cssRule(".psl-commissioner-main-table-checkbox,\n.psl-admin-role-pill-list button")).toContain(
       "min-inline-size: var(--control-size);\n  min-block-size: var(--control-size);"
@@ -3050,7 +3057,7 @@ describe("AppShell", () => {
       ".league-subtitle,\n.psl-profile-heading .subtitle {\n  color: var(--text-secondary);\n  font-family: \"Cormorant Garamond\", Georgia, serif;\n  font-size: 1.25rem;\n  text-transform: none;\n}"
     );
     expect(normalizedAppStyles).toContain(
-      ".psl-home-card-copy {\n  max-width: 170px;\n  margin-top: 0.35rem;\n  color: var(--text-secondary);\n  font-family: \"Cormorant Garamond\", Georgia, serif;\n  font-size: 0.86rem;\n  line-height: 1.25;\n  text-transform: none;\n}"
+      ".psl-home-card-copy {\n  max-width: 170px;\n  margin-top: 0.35rem;\n  color: var(--text-primary);\n  font-family: \"Cormorant Garamond\", Georgia, serif;\n  font-size: 0.86rem;\n  line-height: 1.25;\n  text-transform: none;\n}"
     );
   });
 

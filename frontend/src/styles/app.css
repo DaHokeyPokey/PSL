@@ -6489,19 +6489,15 @@ html.psl-document-vault {
   box-shadow: 0 0 16px rgba(212, 59, 59, 0.5);
 }
 
+/* The tiles' glows take the muted text color under 4.5:1; the main one keeps every tile over 5.9:1 (#684). */
 .psl-home-card-copy {
   max-width: 170px;
   margin-top: 0.35rem;
-  color: var(--text-secondary);
+  color: var(--text-primary);
   font-family: "Cormorant Garamond", Georgia, serif;
   font-size: 0.86rem;
   line-height: 1.25;
   text-transform: none;
-}
-
-/* The purple glow takes the muted copy under 4.5:1 in both themes; the main text color keeps it over 7.5:1 (#684). */
-.psl-home-card.mana-planeswalker .psl-home-card-copy {
-  color: var(--text-primary);
 }
 
 .psl-home-card-primary {
@@ -6512,6 +6508,13 @@ html.psl-document-vault {
   box-shadow:
     0 0 0 1px rgba(201, 163, 95, 0.12),
     0 1.5rem 4rem rgba(0, 0, 0, 0.38);
+}
+
+/* The Season tile stays dark in the light theme, so its text keeps the dark theme's colors (#684). */
+:root[data-psl-theme="light"] .psl-home-card-primary {
+  --text-primary: #f4e6c8;
+  --accent-gold: #c9a35f;
+  --accent-gold-hover: #dfbd79;
 }
 
 .psl-home-card-primary .psl-home-card-heading {
@@ -6543,6 +6546,11 @@ html.psl-document-vault {
 .psl-home-card-action {
   margin-top: auto;
   padding-top: 0.65rem;
+}
+
+/* The eyebrow sits on the blue glow's peak, where the gold falls under 4.5:1 (#684). */
+.psl-home-card-primary .psl-home-card-eyebrow {
+  color: var(--accent-gold-hover);
 }
 
 @media screen and (max-width: 480px) {

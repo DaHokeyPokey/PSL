@@ -351,7 +351,11 @@ describe("auth route behavior", () => {
     expect(screen.queryByText("raw-reset-token")).toBeNull();
   });
 
-  it("shows not found to authenticated users and safely falls back home", async () => {
+  // One h1 per page (#684): the navbar's page title where the section has one, else "Page not found".
+  it.each([
+    ["a top-level path", "/missing", 1],
+    ["a titled section's sub-path", "/vault/missing", 2]
+  ])("shows not found to authenticated users on %s and safely falls back home", async (_place, path, level) => {
     const paths: string[] = [];
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -376,9 +380,10 @@ describe("auth route behavior", () => {
     }) as unknown as typeof fetch;
     const user = userEvent.setup();
 
-    renderAt("/missing", (path) => paths.push(path));
+    renderAt(path, (nextPath) => paths.push(nextPath));
 
-    expect(await screen.findByRole("heading", { name: "Page not found" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level, name: "Page not found" })).toBeTruthy();
+    expect(headingProblems()).toEqual([]);
     await user.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() => {
       expect(paths.at(-1)).toBe("/home");

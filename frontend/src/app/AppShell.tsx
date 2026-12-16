@@ -498,7 +498,7 @@ function routeSeasonNameFromState(state: unknown): string | null {
   return typeof seasonName === "string" && seasonName.trim() ? seasonName : null;
 }
 
-function getNavbarPageConfig(pathname: string): NavbarPageConfig | null {
+export function getNavbarPageConfig(pathname: string): NavbarPageConfig | null {
   if (pathname === "/home") {
     return {
       iconClass: "ms-w",
