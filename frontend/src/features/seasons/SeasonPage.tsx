@@ -27,6 +27,7 @@ import {
   formatLocalDate,
   formatShortDate
 } from "../../app/formatTime";
+import { winnerFirstScore } from "../../app/matchScore";
 import { playerName, slotPlayerName } from "../../app/playerName";
 import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
 import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
@@ -1435,7 +1436,12 @@ function renderMatchResult(match: ScheduleMatch) {
       match.resultSummary.winnerUserId === match.playerOne?.id
         ? slotPlayerName(match.playerOne)
         : slotPlayerName(match.playerTwo);
-    const score = `${match.resultSummary.playerOneGameWins}-${match.resultSummary.playerTwoGameWins}`;
+    const score = winnerFirstScore(
+      match.resultSummary.winnerUserId,
+      match.playerTwo?.id,
+      match.resultSummary.playerOneGameWins,
+      match.resultSummary.playerTwoGameWins
+    );
     return (
       <>
         <span>{winnerName}</span>

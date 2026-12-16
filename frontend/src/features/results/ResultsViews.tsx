@@ -38,6 +38,7 @@ import {
 } from "../../api/seasons";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { formatMatchTime } from "../../app/formatTime";
+import { winnerFirstScore } from "../../app/matchScore";
 import { openViewerWindow } from "../../app/viewerWindows";
 import { playerName } from "../../app/playerName";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
@@ -1364,8 +1365,8 @@ function formatResultScore(match: ScheduleMatch, result: MatchResult): string {
     return "Pending";
   }
   return `${playerNameById(match, result.winnerUserId)} wins ${winnerFirstScore(
-    match,
     result.winnerUserId,
+    match.playerTwo?.id,
     result.playerOneGameWins,
     result.playerTwoGameWins
   )}`;
@@ -1378,7 +1379,7 @@ function submissionScore(match: ScheduleMatch, submission: ResultSubmission): { 
     return null;
   }
   return {
-    score: winnerFirstScore(match, winnerUserId, playerOneGameWins, playerTwoGameWins),
+    score: winnerFirstScore(winnerUserId, match.playerTwo?.id, playerOneGameWins, playerTwoGameWins),
     winner: playerNameById(match, winnerUserId)
   };
 }
@@ -1408,17 +1409,6 @@ function entryScoreChoice(entry: ResultSubmission): ScoreChoice {
 function opponentName(match: ScheduleMatch, userId: string): string {
   const opponent = match.playerOne?.id === userId ? match.playerTwo : match.playerOne;
   return opponent ? playerName(opponent) : "your opponent";
-}
-
-function winnerFirstScore(
-  match: ScheduleMatch,
-  winnerUserId: string,
-  playerOneGameWins: number,
-  playerTwoGameWins: number
-): string {
-  return winnerUserId === match.playerTwo?.id
-    ? `${playerTwoGameWins}-${playerOneGameWins}`
-    : `${playerOneGameWins}-${playerTwoGameWins}`;
 }
 
 function submissionOwnerName(match: ScheduleMatch, submission: ResultSubmission): string {

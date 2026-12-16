@@ -3261,6 +3261,15 @@ describe("season routes", () => {
       player_two_game_wins: null,
       resolution_source: null
     });
+    // The second seat wins 2-0: the winner's games come first (#676).
+    snapshot.regular_season_snapshot.matches.push({
+      ...snapshot.regular_season_snapshot.matches[0],
+      id: "match-second-seat-win",
+      winner_user_id: "user-2",
+      winner_username: "member",
+      player_one_game_wins: 0,
+      player_two_game_wins: 2
+    });
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
@@ -3282,6 +3291,7 @@ describe("season routes", () => {
     expect(screen.queryByText(/\d{4}-\d{2}-\d{2}/)).toBeNull();
     expect(screen.getByText("Seed #1")).toBeTruthy();
     expect(screen.getByText("commish defeated member 2-1.")).toBeTruthy();
+    expect(screen.getByText("member defeated commish 2-0.")).toBeTruthy();
     // Past weeks keep the past tense.
     expect(screen.getByText("draft-fan had a bye.")).toBeTruthy();
   });
@@ -3349,7 +3359,7 @@ describe("season routes", () => {
     expect(await screen.findByText("Commissioner defeated member 2-1.")).toBeTruthy();
     expect(screen.getByText("Commissioner vs Draft Fan remained Scheduled.")).toBeTruthy();
     expect(screen.getByText("Draft Fan had a bye.")).toBeTruthy();
-    expect(screen.getByText("Twin defeated Twin 0-2.")).toBeTruthy();
+    expect(screen.getByText("Twin defeated Twin 2-0.")).toBeTruthy();
     expect(screen.getByText("Commissioner vs former-member remained Scheduled.")).toBeTruthy();
   });
 
@@ -5779,6 +5789,17 @@ describe("season page weekly board match details", () => {
           // A match still to play reads "tbd"; an entered result waits for confirmation (#498).
           boardMatch("match-pending", 1, ["Gus", "Hal"], "scheduled", "entered"),
           boardMatch("match-disputed", 1, ["Ivy", "Jon"], "scheduled", "dispute"),
+          // The second seat wins 2-0 (#676).
+          {
+            ...boardMatch("match-second-seat-win", 1, ["Lee", "Max"], "completed", "confirmed"),
+            result_summary: {
+              status: "confirmed",
+              winner_user_id: boardPlayer("Max").id,
+              player_one_game_wins: 0,
+              player_two_game_wins: 2,
+              display_text: "TBD"
+            }
+          },
           byeMatchFixture("match-bye", boardPlayer("Kim")),
           boardMatch("match-own-disputed", 2, ["Member", "Planeswalker"], "scheduled", "dispute"),
           boardMatch("match-week-2-confirmed", 2, ["Cal", "Ana"], "completed", "confirmed"),
@@ -5859,6 +5880,17 @@ describe("season page weekly board match details", () => {
     expect(within(entered).getByText("Awaiting confirmation")).toBeTruthy();
     const open = within(board).getByRole("article", { name: /: Planeswalker vs Member$/ });
     expect(within(open).queryByText("Awaiting confirmation")).toBeNull();
+  });
+
+  it("puts the winner's games first beside the winner's name, whichever seat won (#676)", async () => {
+    renderBoard();
+
+    const board = await screen.findByLabelText("Week 1 pairings");
+    const resultOf = (pairing: string) =>
+      within(within(board).getByRole("article", { name: new RegExp(`: ${pairing}$`) })).getByText("Result")
+        .nextElementSibling?.textContent;
+    expect(resultOf("Lee vs Max")).toBe("Max2-0");
+    expect(resultOf("Ana vs Ben")).toBe("Ana2-1");
   });
 
   it("applies the same rule to every week in the week picker", async () => {
