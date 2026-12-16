@@ -1025,8 +1025,9 @@ def test_enabled_scheduled_run_treats_current_beta_and_latest_as_deployed(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # Production pulls :latest or :beta, so an empty protection file still lets the weekly run delete.
-    latest = version(1, 1, image_digest=digest("l"))
-    beta = version(2, 2, image_digest=digest("b"))
+    # The package list carries the tags too, as the real snapshot requires.
+    latest = version(1, 1, tags=("latest",), image_digest=digest("l"))
+    beta = version(2, 2, tags=("beta",), image_digest=digest("b"))
     old = version(3, 3)
     deleted: list[int] = []
     scheduled_environment(monkeypatch, enabled="true")
@@ -1665,6 +1666,42 @@ def test_scheduled_run_with_empty_protection_file_deletes_behind_current_tags(
     group_ids = {named["old_index"].id, named["child"].id, named["attestation"].id}
     assert set(packages.deleted) == group_ids
     assert {item.id for item in packages.versions} == {named["newest"].id, named["deployed"].id}
+
+
+@pytest.mark.parametrize(
+    "registry_change",
+    [
+        pytest.param({"nightly": None}, id="nightly-lookup-404-while-listed"),
+        pytest.param({"nightly": "newest"}, id="two-tags-on-one-unexpected-digest"),
+        pytest.param({"nightly": "newest", "latest": "deployed"}, id="channels-swapped"),
+    ],
+)
+def test_member_guard_stops_when_a_channel_lookup_disagrees_with_its_listed_version(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    registry_change: dict[str, str | None],
+) -> None:
+    # Preflight and the package list agree on nightly -> deployed and latest -> newest.
+    packages, named = historical_closure_fixture(monkeypatch, [file_protection()])
+    for tag, name in (("latest", "newest"), ("nightly", "deployed")):
+        replace_version(packages, replace(named[name], tags=(tag,)))
+        packages.registry.tags[tag] = named[name].digest
+
+    def change_registry_only() -> None:
+        for tag, name in registry_change.items():
+            if name is None:
+                packages.registry.tags.pop(tag)
+            else:
+                packages.registry.tags[tag] = named[name].digest
+
+    # Only the member guard sees the registry disagree with the unchanged package list.
+    mutate_before_call(monkeypatch, packages, "list_versions", 3, change_registry_only)
+
+    result = run(cleanup_args())
+
+    assert result == 1
+    assert packages.deleted == []
+    assert "tag metadata does not match registry digest" in capsys.readouterr().out
 
 
 def test_failed_delete_inside_group_stops_the_run(

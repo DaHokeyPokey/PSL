@@ -1,4 +1,7 @@
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -275,8 +278,16 @@ def test_workflow_concurrency_cancels_same_branch_runs_and_queues_channel_publis
         "      group: ghcr-${{ github.ref_name }}\n"
         "      cancel-in-progress: false\n"
     ) in publication
-    assert "concurrency:\n  group: ci-${{ github.ref }}\n" in ci
-    assert "  cancel-in-progress: ${{ github.event_name == 'push' }}\n" in ci
+    # Only feature and hotfix pushes share a per-ref group and cancel a superseded run. Every
+    # other run (each nightly, beta or main push, a rerun, a dispatch) gets its own group, so a
+    # successor or a stale rerun can neither cancel a running publish nor replace a waiting run.
+    assert (
+        "concurrency:\n"
+        "  group: ${{ github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/feature/') || "
+        "startsWith(github.ref, 'refs/heads/hotfix/')) && format('ci-{0}', github.ref) || "
+        "format('ci-{0}-{1}', github.ref, github.run_id) }}\n"
+        "  cancel-in-progress: true\n"
+    ) in _without_comment_lines(ci)
     assert "github.event.pull_request.number" not in ci
     assert ci.count("concurrency:") == 2
     assert "group: image-publication-" not in ci
@@ -344,6 +355,29 @@ def test_deploy_docs_define_channels_and_digest_rollback() -> None:
         assert expected in docs
 
 
+def test_release_docs_keep_acceptance_off_production_and_gate_redesigns_on_references() -> None:
+    database_docs = (ROOT / "docs" / "database" / "README.md").read_text(encoding="utf-8")
+    software_docs = (ROOT / "docs" / "software" / "README.md").read_text(encoding="utf-8")
+    production = database_docs.partition("### Production\n")[2].partition("\n### ")[0]
+
+    # PSL_IMAGE picks the image only; PSL_DATABASE_URL picks the database the chain migrates.
+    target_check = "url.hostname, url.port, url.path.lstrip('/'), os.environ['PSL_DATABASE_SCHEMA']"
+    assert "docker compose --profile ops run --rm migrate python -c" in production
+    assert target_check in production
+    assert "isolated non-production database" in production
+    assert "must never use the production database" in production
+    assert production.index(target_check) < production.index("[Beta Compose](#beta-compose)")
+
+    # CI cannot compare a redesign with the approved references; the operator records it.
+    for expected in (
+        "approved desktop and mobile references",
+        "documented amendments",
+        "exact head commit",
+        "Do not commit or upload",
+    ):
+        assert expected in software_docs
+
+
 def test_dependabot_schedules_github_action_maintenance() -> None:
     config = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
 
@@ -399,16 +433,64 @@ def test_ci_deduplicates_trusted_feature_pull_requests() -> None:
     assert "packages: none" in pull_request_workflow
     assert "packages: write" not in pull_request_workflow
 
-    # Only feature -> nightly has equivalent coverage from the feature push.
+    # Only feature -> nightly has equivalent coverage from the feature push. Expressions compare
+    # case-insensitively, so a bash step decides; a failed or silent route runs full validation.
     trusted = _workflow_job(pull_request_workflow, "trusted-validation")
-    assert "github.event.pull_request.head.repo.full_name == github.repository" in trusted
-    assert "!startsWith(github.head_ref, 'dependabot/')" in trusted
-    assert (
-        "(github.base_ref != 'nightly' || !startsWith(github.head_ref, 'feature/'))"
-        in " ".join(trusted.split())
+    assert _job_needs(trusted) == {"route"}
+    assert " ".join(trusted.partition("    if: >-")[2].partition("    permissions:")[0].split()) == (
+        "!cancelled() && "
+        "github.event.pull_request.head.repo.full_name == github.repository && "
+        "!startsWith(github.head_ref, 'dependabot/') && "
+        "needs.route.outputs.push-covered != 'true'"
     )
+    assert "base_ref" not in _without_comment_lines(pull_request_workflow)
     assert "uses: ./.github/workflows/ci-validation.yml" in trusted
     assert pull_request_workflow.count("uses: ./.github/workflows/ci-validation.yml") == 3
+
+
+@pytest.mark.parametrize(
+    ("head_repo", "head_ref", "base_ref", "covered"),
+    [
+        ("DaHokeyPokey/PSL", "feature/x", "nightly", "true"),
+        ("DaHokeyPokey/PSL", "feature/a/b", "nightly", "true"),
+        ("DaHokeyPokey/PSL", "Feature/x", "nightly", "false"),
+        ("DaHokeyPokey/PSL", "feature/x", "Nightly", "false"),
+        ("DaHokeyPokey/PSL", "feature/x", "nightly-old", "false"),
+        ("DaHokeyPokey/PSL", "feature/x", "main", "false"),
+        ("DaHokeyPokey/PSL", "hotfix/x", "nightly", "false"),
+        ("someone/PSL", "feature/x", "nightly", "false"),
+    ],
+)
+def test_pull_request_route_matches_feature_push_ci_case_sensitively(
+    tmp_path: Path, head_repo: str, head_ref: str, base_ref: str, covered: str
+) -> None:
+    route = _workflow_job(_workflow_text("ci-pr.yml"), "route")
+    assert "permissions:\n      contents: read" in route
+    assert "HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}" in route
+    assert "HEAD_REF: ${{ github.event.pull_request.head.ref }}" in route
+    assert "BASE_REF: ${{ github.event.pull_request.base.ref }}" in route
+    assert "push-covered: ${{ steps.route.outputs.push-covered }}" in route
+    script = "\n".join(
+        line.removeprefix("          ") for line in route.partition("        run: |\n")[2].splitlines()
+    )
+    bash = shutil.which("bash")
+    assert bash, "bash runs the routing step in CI"
+    output = tmp_path / "github-output"
+
+    subprocess.run(
+        [bash, "-c", script],
+        check=True,
+        env={
+            "PATH": os.environ["PATH"],
+            "GITHUB_REPOSITORY": "DaHokeyPokey/PSL",
+            "GITHUB_OUTPUT": output.as_posix(),
+            "HEAD_REPO": head_repo,
+            "HEAD_REF": head_ref,
+            "BASE_REF": base_ref,
+        },
+    )
+
+    assert output.read_text(encoding="utf-8") == f"push-covered={covered}\n"
 
 
 def test_promotion_and_hotfix_prs_run_full_validation_without_publishing() -> None:
@@ -473,6 +555,20 @@ def test_only_feature_pushes_can_skip_explicitly_unneeded_checks(job: str, risk_
     assert required in " ".join(header.split()), job
 
 
+def test_ci_risk_job_runs_the_tested_selector_and_defaults_to_full() -> None:
+    risk = _workflow_job(_workflow_text("ci.yml"), "risk")
+    header, _, steps = risk.partition("    steps:")
+    # A failed, skipped or silent selector leaves no outputs; each flag then reads as "run it".
+    for name in ("full", "postgres", "e2e", "docker"):
+        assert f"      {name}: ${{{{ steps.scope.outputs.{name} || 'true' }}}}\n" in header
+    assert "fetch-depth: 0" in steps
+    assert "    if:" not in steps
+    assert "run: python scripts/select_ci_checks.py" in steps
+    # The selection logic lives only in the tested script.
+    assert "case " not in steps
+    assert "merge-base" not in steps
+
+
 def test_ci_publisher_is_limited_to_release_branches_and_explicit_events() -> None:
     publication = _workflow_job(_workflow_text("ci.yml"), "docker-image")
     condition = publication.partition("    if: >-")[2].partition("    needs:")[0]
@@ -511,11 +607,34 @@ def test_ci_rechecks_branch_tip_inside_the_publication_queue() -> None:
     assert 'test "$current_sha" = "$GITHUB_SHA"' in before_build
 
 
+def test_ci_rejects_a_stale_run_before_it_joins_the_channel_queue() -> None:
+    workflow = _workflow_text("ci.yml")
+    publication = _workflow_job(workflow, "docker-image")
+    tip = _workflow_job(workflow, "channel-tip")
+    tip_header, _, tip_steps = tip.partition("    steps:")
+
+    # A queued run replaces the run waiting in its group. A stale rerun that reached the queue
+    # would replace the newest tip's waiting publish and then fail its own tip check, leaving
+    # the newest tip unpublished. So the tip is checked before the queue as well as inside it.
+    assert "channel-tip" in _job_needs(publication)
+    assert "docker-avatar-volume-validation" in _job_needs(tip_header)
+    assert "concurrency:" not in tip
+    assert "packages: write" not in tip
+    assert " ".join(tip_header.partition("    if: >-")[2].partition("    needs:")[0].split()) == (
+        " ".join(publication.partition("    if: >-")[2].partition("    needs:")[0].split())
+    )
+    assert 'git ls-remote --exit-code origin "$GITHUB_REF"' in tip_steps
+    assert 'test "$current_sha" = "$GITHUB_SHA"' in tip_steps
+    # A failing successor publishes nothing: the publisher keeps the implicit success() gate.
+    assert "always()" not in publication
+    assert "cancelled()" not in publication
+
+
 def test_image_publication_reports_digest_after_all_gates() -> None:
     workflow = _workflow_text("ci.yml")
     publication = workflow.split("  docker-image:\n", 1)[1]
 
-    assert "needs: [backend, backend-postgres-integration, frontend, e2e, k6-smoke, docker-migration-gate, docker-avatar-volume-validation]" in publication
+    assert "needs: [backend, backend-postgres-integration, frontend, e2e, k6-smoke, docker-migration-gate, docker-avatar-volume-validation, channel-tip]" in publication
     assert "id: build" in publication
     assert "IMAGE_DIGEST: ${{ steps.build.outputs.digest }}" in publication
     assert "GITHUB_STEP_SUMMARY" in publication
@@ -703,6 +822,27 @@ def test_ci_verifies_named_avatar_volume_survives_compose_recreation() -> None:
     workflow = _workflow_text("ci.yml")
     assert "  docker-avatar-volume-validation:\n" in workflow
     assert "docker-avatar-volume-validation" in workflow.split("  docker-image:\n", 1)[1]
+
+
+def test_push_ci_runs_the_production_csp_spec_against_the_built_image() -> None:
+    # Plain E2E skips this spec without PSL_E2E_BASE_URL; feature -> nightly PRs skip ci-validation.
+    steps = _workflow_job(_workflow_text("ci.yml"), "docker-avatar-volume-validation").partition(
+        "    steps:"
+    )[2]
+    for expected in (
+        "node-version-file: frontend/.nvmrc",
+        "path: ~/.cache/ms-playwright",
+        "key: ${{ runner.os }}-playwright-${{ hashFiles('frontend/package-lock.json') }}",
+        "run: npm ci",
+        "run: npx playwright install chromium",
+        "path: frontend/test-results",
+    ):
+        assert expected in steps
+    run_spec = "PSL_E2E_BASE_URL=http://127.0.0.1:18082 npx playwright test e2e/production-csp.spec.ts"
+    assert steps.count(run_spec) == 1
+    # It runs against the recreated web container before the step's cleanup removes it.
+    assert steps.index("docker compose up -d --force-recreate PSL") < steps.index(run_spec)
+    assert steps.index("trap cleanup EXIT") < steps.index(run_spec)
 
 
 def _without_comment_lines(text: str) -> str:

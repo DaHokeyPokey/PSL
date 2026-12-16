@@ -52,24 +52,27 @@ uv run python scripts/export_openapi.py --check
 - CI and production image use the exact uv version declared in `backend/pyproject.toml` under `[tool.uv].required-version`; CI reports the installed version before dependency sync.
 - Every GitHub Action is pinned to a full commit SHA with a trailing release-version comment. Dependabot opens weekly GitHub Actions update pull requests.
 - Maintainers review the uv pin monthly or after a uv security/reproducibility release, then run focused CI contract tests before updating it.
-- Push CI cancels superseded runs per ref. Pull request CI cancels superseded runs per pull request. Label synchronization and release publishing remain separate.
+- Push CI cancels a superseded run only on `feature/**` and `hotfix/**`, which never publish. Each `nightly`, `beta` and `main` run, rerun or manual run has its own concurrency group, so nothing cancels it or replaces it while it waits. Pull request CI cancels superseded runs per pull request. Label synchronization and release publishing remain separate.
 - Coverage is a regression signal, not a pass/fail threshold. Review changed line/branch coverage against the CI coverage summaries before introducing any threshold; coverage does not replace PostgreSQL, Playwright, or k6 validation.
 
-[Push CI](../../.github/workflows/ci.yml) always runs backend and frontend unit tests with coverage, lint, type checks, dependency audits, API contract checks and the frontend build. Full validation adds PostgreSQL integration, Playwright E2E, k6 smoke, Docker migration failure checks and avatar-volume validation. Pushes to `nightly`, `beta`, `main` and `hotfix/**`, plus all manual runs, require full validation.
+[Push CI](../../.github/workflows/ci.yml) always runs backend and frontend unit tests with coverage, lint, type checks, dependency audits, API contract checks and the frontend build. Full validation adds PostgreSQL integration, Playwright E2E, k6 smoke, Docker migration failure checks, and the built-image avatar-volume and production CSP browser checks. Pushes to `nightly`, `beta`, `main` and `hotfix/**`, plus all manual runs, require full validation.
 
-Only `feature/**` pushes can omit checks. CI compares the entire branch with its merge base on `nightly`, counting both paths of a rename. The change must fit one row:
+Only `feature/**` pushes can omit checks. [`scripts/select_ci_checks.py`](../../scripts/select_ci_checks.py) compares the entire branch with its single merge base on `nightly`, counting both paths of a rename. The change must fit one row:
 
 | Entire change | Checks in addition to the baseline |
 | --- | --- |
 | Root README or Markdown under `docs/` | None |
 | PostgreSQL integration test files only | PostgreSQL integration |
-| Playwright spec files only | Playwright E2E |
-| CSS or TSX in one feature allowed by the `risk` job | Playwright E2E and both Docker checks |
+| `frontend/e2e/production-csp.spec.ts` only | Both Docker checks, which run that spec against the built image |
+| Other Playwright spec files only | Playwright E2E |
+| CSS or TSX in one feature listed in the selector | Playwright E2E and both Docker checks |
 | Mixed, shared, unrecognized or uncertain changes | Full validation |
 
-Missing risk outputs never authorize a skip. When Docker validation is required, its prerequisites must pass unless the risk job explicitly omitted them.
+Missing risk outputs never authorize a skip. When Docker validation is required, its prerequisites must pass unless the risk job explicitly omitted them. The run summary names the selected area, or the reason for full validation, and the checks that ran.
 
-[Pull request CI](../../.github/workflows/ci-pr.yml) calls [read-only validation](../../.github/workflows/ci-validation.yml) for forks, Dependabot, promotions, hotfixes and other pull requests. The sole exception is a same-repository `feature/**` branch targeting `nightly`: check the push run for that head commit instead. A skipped pull request job is not proof that the push passed. No pull request logs in to GHCR, receives package-write permission or publishes an image.
+A frontend redesign also needs an operator check that CI cannot run. Compare the changed pages at desktop and mobile widths with the approved desktop and mobile references, including their documented amendments. Record the outcome, with any differences and the amendments that allow them, in the pull request against the exact head commit; repeat it after every new push. Do not commit or upload local mockups, screenshots or other comparison artifacts.
+
+[Pull request CI](../../.github/workflows/ci-pr.yml) calls [read-only validation](../../.github/workflows/ci-validation.yml) for forks, Dependabot, promotions, hotfixes and other pull requests. The sole exception is a same-repository `feature/**` branch targeting `nightly`, matched exactly and case-sensitively like the push filter: check the push run for that head commit instead. Any other name, or a failed routing job, gets full validation. A skipped pull request job is not proof that the push passed. No pull request logs in to GHCR, receives package-write permission or publishes an image.
 
 ### GHCR publication channels
 
@@ -81,7 +84,7 @@ Only `DaHokeyPokey/PSL` publishes. After full validation, a push updates one mov
 | `beta` | `ghcr.io/dahokeypokey/psl:beta` | `ghcr-beta` |
 | `main` | `ghcr.io/dahokeypokey/psl:latest` | `ghcr-main` |
 
-Feature and hotfix branches never publish. Only the `docker-image` job in CI has `packages: write`. Each queue uses `cancel-in-progress: false`; a new arrival can replace a pending job. Inside the queue, the job checks the remote branch tip against the run's commit before logging in. A stale run fails rather than moving the tag backward.
+Feature and hotfix branches never publish. Only the `docker-image` job in CI has `packages: write`. Each queue uses `cancel-in-progress: false`; a new arrival replaces a pending job. So the `channel-tip` job rejects a stale run, such as a rerun of a superseded push, before it joins the queue, where it would displace the newest tip's pending publish. A failing successor publishes nothing, and the earlier run's publish still completes, so the tag keeps the last image that passed. Inside the queue, the job checks the remote branch tip against the run's commit before logging in. A stale run fails rather than moving the tag backward. Do not re-run only the failed jobs of a stale run: that skips `channel-tip`. If a newest-tip publish ended as cancelled, re-run that run instead.
 
 CI records the immutable digest in its output and step summary. It does not publish extra SHA, branch or release aliases. Publishing an image does not deploy it, run production migrations, create a GitHub release or delete history.
 

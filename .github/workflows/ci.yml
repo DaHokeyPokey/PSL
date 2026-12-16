@@ -17,8 +17,11 @@ on:
       - main
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  # Feature and hotfix pushes never publish, so a newer push cancels the older run. Every other
+  # run (each nightly, beta or main push, a rerun, a dispatch) gets its own group: nothing can
+  # cancel a running publish or replace a waiting one. Publishing queues per channel below.
+  group: ${{ github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/feature/') || startsWith(github.ref, 'refs/heads/hotfix/')) && format('ci-{0}', github.ref) || format('ci-{0}-{1}', github.ref, github.run_id) }}
+  cancel-in-progress: true
 
 jobs:
   risk:
@@ -31,56 +34,15 @@ jobs:
       e2e: ${{ steps.scope.outputs.e2e || 'true' }}
       docker: ${{ steps.scope.outputs.docker || 'true' }}
     steps:
+      # Full history so a feature push can compare its whole branch with origin/nightly.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/')
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Select checks for the entire feature branch
         id: scope
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/feature/* ]] || exit 0
-
-          # No opt-outs for missing or ambiguous history. Count both sides of renames.
-          base=$(git merge-base --all refs/remotes/origin/nightly HEAD) || exit 0
-          [[ -n "$base" && "$base" != *$'\n'* ]] || exit 0
-          paths="$RUNNER_TEMP/feature-paths"
-          git diff --name-only --no-renames -z "$base" HEAD -- > "$paths" || exit 0
-          [[ -s "$paths" ]] || exit 0
-
-          # Only a single known area can reduce coverage. Shared code and security stay full.
-          area=''
-          postgres=false
-          e2e=false
-          docker=false
-          while IFS= read -r -d '' path; do
-            case "$path" in
-              README.md|docs/*.md) next=docs ;;
-              backend/tests/integration/test_*.py) next=postgres; postgres=true ;;
-              frontend/e2e/*.spec.ts) next=e2e; e2e=true ;;
-              frontend/src/features/*/*.css|frontend/src/features/*/*.tsx)
-                feature=${path#frontend/src/features/}
-                next=${feature%%/*}
-                case "$next" in
-                  decks|home|matches|playoffs|results|schedule|seasons|standings|vault) ;;
-                  *) exit 0 ;;
-                esac
-                e2e=true
-                docker=true
-                ;;
-              *) exit 0 ;;
-            esac
-            [[ -z "$area" || "$area" == "$next" ]] || exit 0
-            area=$next
-          done < "$paths"
-          {
-            echo 'full=false'
-            echo "postgres=$postgres"
-            echo "e2e=$e2e"
-            echo "docker=$docker"
-          } >> "$GITHUB_OUTPUT"
+        # Only one known area reduces coverage; see backend/tests/test_select_ci_checks.py.
+        run: python scripts/select_ci_checks.py
 
   backend:
     runs-on: ubuntu-latest
@@ -586,6 +548,22 @@ jobs:
           needs.k6-smoke.result != (needs.risk.outputs.full == 'false' && 'skipped' || 'success')
         run: exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('frontend/package-lock.json') }}
+      - name: Install production browser test dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Install Chromium
+        working-directory: frontend
+        run: npx playwright install chromium
       - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
       - name: Build image without publishing
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
@@ -595,7 +573,7 @@ jobs:
           push: false
           tags: psl-runtime-validation:avatar
 
-      - name: Verify named avatar volume survives container recreation
+      - name: Verify named avatar volume and production CSP on the built image
         shell: bash
         env:
           IMAGE_TAG: psl-runtime-validation:avatar
@@ -658,6 +636,48 @@ jobs:
           wait_healthz
           docker compose exec -T PSL python -c 'from pathlib import Path; path=Path("/app/data/avatars/avatar-recreation.txt"); assert path.read_text() == "before-recreation"; path.write_text("after-recreation"); assert path.read_text() == "after-recreation"'
 
+          # Plain E2E skips this spec; it needs the built image's FastAPI server and CSP.
+          (
+            cd "${GITHUB_WORKSPACE}/frontend"
+            PSL_E2E_BASE_URL=http://127.0.0.1:18082 npx playwright test e2e/production-csp.spec.ts
+          )
+
+      - name: Upload production browser failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: production-browser-failure-artifacts
+          path: frontend/test-results
+          if-no-files-found: ignore
+
+  channel-tip:
+    # A run joining the channel queue replaces the run waiting there. An older run (a rerun of
+    # a superseded push) stops here instead, so it cannot displace the newest tip's publish.
+    if: >-
+      github.repository == 'DaHokeyPokey/PSL' &&
+      (github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_image == true)) &&
+      (github.ref == 'refs/heads/nightly' || github.ref == 'refs/heads/beta' ||
+      github.ref == 'refs/heads/main')
+    needs: [docker-avatar-volume-validation]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Reject stale runs before the channel queue
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Actions compares strings case-insensitively; publishing refs must match exactly.
+          case "$GITHUB_REF" in
+            refs/heads/nightly|refs/heads/beta|refs/heads/main) ;;
+            *) exit 1 ;;
+          esac
+          current_sha=$(git ls-remote --exit-code origin "$GITHUB_REF" | awk -v ref="$GITHUB_REF" '$2 == ref {print $1}')
+          test "$current_sha" = "$GITHUB_SHA"
+
   docker-image:
     if: >-
       github.repository == 'DaHokeyPokey/PSL' &&
@@ -665,7 +685,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.publish_image == true)) &&
       (github.ref == 'refs/heads/nightly' || github.ref == 'refs/heads/beta' ||
       github.ref == 'refs/heads/main')
-    needs: [backend, backend-postgres-integration, frontend, e2e, k6-smoke, docker-migration-gate, docker-avatar-volume-validation]
+    needs: [backend, backend-postgres-integration, frontend, e2e, k6-smoke, docker-migration-gate, docker-avatar-volume-validation, channel-tip]
     runs-on: ubuntu-latest
     # One publish per channel at a time, never cancelled; at most one waits, and a newer arrival replaces (cancels) the waiting one.
     concurrency:

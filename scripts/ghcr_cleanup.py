@@ -1523,12 +1523,14 @@ def _guard_member(
         raise _GroupChanged("package version appeared after group revalidation")
     # Every tagged version, not only the moving channels, protects its OCI closure.
     tag_digests: set[str] = {version.digest for version in versions if version.tags and version.digest}
-    moving_tag_digests: set[str] = set()
     for tag in _CHANNEL_TAGS:
         tag_digest = registry.resolve_tag(tag)
-        if tag_digest is not None:
-            moving_tag_digests.add(tag_digest)
-    tag_digests |= moving_tag_digests
+        listed = [version.digest for version in versions if tag in version.tags]
+        # Compare each channel on its own, as _snapshot does: a set comparison misses a dropped
+        # or swapped tag. Absent on both sides is a channel that was never published. The list
+        # itself must still equal preflight's (checked below), so each channel is unchanged too.
+        if listed != ([] if tag_digest is None else [tag_digest]):
+            raise CleanupError(f"current {tag} tag metadata does not match registry digest")
     if member.digest in tag_digests:
         raise _GroupChanged("candidate became current channel digest")
     operational = fresh_protected | fresh_deployed
@@ -1546,7 +1548,6 @@ def _guard_member(
         set(versions) != expected
         or fresh_protected != preflight.protected_digests
         or fresh_deployed != preflight.deployed_digests
-        or not moving_tag_digests <= preflight.current_tag_digests
     ):
         raise _GroupChanged("package state changed after group revalidation")
 

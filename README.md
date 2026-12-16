@@ -64,7 +64,7 @@ Backend (`pip-audit` through `scripts/check_dependency_audit.py`) and frontend (
 
 Target feature pull requests at `nightly`, the default branch. Promote reviewed batches from `nightly` to `beta`, then from `beta` to `main`. Both promotions require owner approval. Start `hotfix/**` branches from `main` and sync approved fixes back through `beta` to `nightly`.
 
-`ci.yml` validates pushes to those three permanent branches, `feature/**` and `hotfix/**`, plus manual runs. Backend and frontend tests, lint, type checks, dependency audits, API contract checks and the frontend build always run. Full validation adds PostgreSQL integration, Playwright E2E, k6 smoke and Docker migration and avatar-volume checks. Only narrowly scoped feature pushes can skip selected checks.
+`ci.yml` validates pushes to those three permanent branches, `feature/**` and `hotfix/**`, plus manual runs. Backend and frontend tests, lint, type checks, dependency audits, API contract checks and the frontend build always run. Full validation adds PostgreSQL integration, Playwright E2E, k6 smoke, the Docker migration check and the built-image avatar-volume and production CSP browser checks. Only narrowly scoped feature pushes can skip selected checks.
 
 Pull requests never publish. For a same-repository `feature/**` pull request into `nightly`, verify the push run for the exact head commit. All other pull requests get [full read-only validation](docs/software/README.md#ci-reproducibility-and-maintenance).
 
