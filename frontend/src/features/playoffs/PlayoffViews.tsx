@@ -115,11 +115,25 @@ export function PlayoffBracketPage() {
     return () => setNavbarTitle(null);
   }, [season?.name, setNavbarTitle]);
 
+  // Loading keeps the loaded layout's sidebar box and heading, so the heading comes with the page and stays put (#687).
   if (!season && !error) {
     return (
       <section aria-busy={isLoading} className="section psl-page-section">
-        <div className="psl-playoff-page-shell">
-          <section className="box psl-tool-panel" />
+        <div className="psl-season-playoff-page">
+          <aside className="box psl-playoff-leader-sidebar" />
+          <div className="psl-playoff-main-column">
+            {/* The loaded page's error slot comes first, so the heading stays the same element. */}
+            {null}
+            <section className="psl-commissioner-panel" aria-labelledby="playoff-page-heading">
+              <div className="psl-section-header">
+                <div>
+                  <h2 className="title is-4" id="playoff-page-heading">
+                    Playoffs
+                  </h2>
+                </div>
+              </div>
+            </section>
+          </div>
         </div>
       </section>
     );
@@ -454,10 +468,24 @@ export function RegularSeasonSnapshotPage() {
     return () => setNavbarTitle(null);
   }, [season?.name, setNavbarTitle]);
 
+  // Loading keeps the loaded layout's sidebar box and heading, so the heading comes with the page and stays put (#687).
   if (!season && !error) {
     return (
       <section aria-busy={isLoading} className="section psl-page-section">
-        <div className="box psl-tool-panel" />
+        <div className="psl-season-playoff-page">
+          <aside className="box psl-playoff-leader-sidebar" />
+          <div className="psl-playoff-main-column">
+            <section className="psl-commissioner-panel" aria-labelledby="regular-season-page-heading">
+              <div className="psl-section-header">
+                <div>
+                  <h2 className="title is-4" id="regular-season-page-heading">
+                    Regular Season
+                  </h2>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
       </section>
     );
   }

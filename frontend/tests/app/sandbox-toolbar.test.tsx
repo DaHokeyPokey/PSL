@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 
 import type { SandboxStatus } from "../../src/api/sandbox";
 import { SandboxToolbar } from "../../src/app/SandboxToolbar";
-import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
+import { SANDBOX_OFFSET_STORAGE_KEY, SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY } from "../../src/app/sandboxClock";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
 vi.unmock("../../src/api/sandbox");
@@ -162,6 +162,7 @@ afterEach(() => {
   localStorage.removeItem(SANDBOX_OFFSET_STORAGE_KEY);
   localStorage.removeItem(COLLAPSED_KEY);
   localStorage.removeItem(SEASON_KEY);
+  localStorage.removeItem(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -497,6 +498,21 @@ describe("SandboxToolbar", () => {
     expect(localStorage.getItem(COLLAPSED_KEY)).toBe("false");
   });
 
+  it("keeps its height when it shows and on each collapse or expand, for the next page load to hold (#687)", async () => {
+    // jsdom has no layout: the open bar is 180px tall, the collapsed one 40px.
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.querySelector("#psl-sandbox-tools") ? 180 : 40;
+    });
+    const user = userEvent.setup();
+    renderToolbar();
+
+    expect(localStorage.getItem(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY)).toBe("180");
+    await user.click(screen.getByRole("button", { name: "Hide sandbox tools" }));
+    expect(localStorage.getItem(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY)).toBe("40");
+    await user.click(screen.getByRole("button", { name: "Show sandbox tools" }));
+    expect(localStorage.getItem(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY)).toBe("180");
+  });
+
   it("keeps working when storage is blocked", async () => {
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new Error("Storage blocked");
@@ -625,6 +641,13 @@ describe("sandbox toolbar in the app shell", () => {
     expect(appStyles).toContain(
       ".psl-app.psl-app-vault:has(> .psl-sandbox-toolbar) {\n  grid-template-rows: auto auto minmax(0, 1fr);\n}"
     );
+  });
+
+  it("keeps the space held for the bar unseen (#687)", () => {
+    const appStyles = readFileSync("src/styles/app.css", "utf-8").replace(/\r\n/g, "\n");
+
+    // The held space carries the bar's class, so the vault layout's toolbar row rule above applies to it too.
+    expect(appStyles).toContain(".psl-sandbox-toolbar-placeholder {\n  visibility: hidden;\n}");
   });
 
   it("lets the toolbar's groups and selects shrink so a long option label cannot widen the page", () => {

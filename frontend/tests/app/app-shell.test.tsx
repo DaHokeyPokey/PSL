@@ -484,6 +484,11 @@ describe("AppShell", () => {
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
   });
 
+  it("fits the page to a phone's visible screen: 100dvh after the 100vh fallback (#687)", () => {
+    // 100vh is the screen without the address bar, so a page that tall overflowed by the bar while it showed.
+    expect(cssRule(".psl-app")).toContain("  min-height: 100vh;\n  min-height: 100dvh;\n");
+  });
+
   it("pins Bulma's dark color scheme in index.html before the app loads", () => {
     const indexHtml = readFileSync("index.html", "utf-8");
 
@@ -3398,6 +3403,74 @@ describe("Season link and the user menu's Season entry", () => {
     expect(screen.queryByRole("link", { name: /Season/ })).toBeNull();
     await user.click(userMenuButton);
     expect(menuLabels()).toEqual(["Home", "Profile", "Vault / Deck Builder", "Logout"]);
+  });
+
+  it.each([
+    ["a current season", { state: "current", season_id: "season-1", season_name: "League Season Alpha" }, true],
+    ["no season", NO_SEASON, false]
+  ])("holds the Season link's slot while the menu's profile loads, with %s after it (#687)", async (_name, currentSeason, hasLink) => {
+    let answerProfile: (response: Response) => void = () => undefined;
+    const baseFetch = createProfileRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === "/api/v1/profile/me" && (init?.method ?? "GET") === "GET"
+        ? new Promise<Response>((resolve) => {
+            answerProfile = resolve;
+          })
+        : baseFetch(input, init)
+    ) as unknown as typeof fetch;
+
+    renderShellAt("/profile");
+
+    const primaryNavigation = await screen.findByRole("navigation", { name: "Primary destinations" });
+    const items = () => Array.from(primaryNavigation.children) as HTMLElement[];
+    // The slot has the link's class and text, so the same box, but no one can see, reach or hear it.
+    expect(items().map((item) => item.textContent)).toEqual(["Home", "Profile", "Season", "Vault / Deck Builder"]);
+    const slot = items()[2];
+    expect(slot.tagName).toBe("SPAN");
+    expect(slot.className).toBe("navbar-item psl-navbar-item-placeholder");
+    expect(slot.getAttribute("aria-hidden")).toBe("true");
+    expect(within(primaryNavigation).queryByRole("link", { name: /Season/ })).toBeNull();
+    expect(cssRule(".psl-navbar-item-placeholder")).toContain("visibility: hidden;");
+
+    answerProfile(profileResponse({ currentSeason }));
+
+    await waitFor(() => {
+      expect(slot.isConnected).toBe(false);
+    });
+    expect(primaryNavigation.querySelector("[aria-hidden]")).toBeNull();
+    expect(items().map((item) => item.textContent)).toEqual(
+      hasLink ? ["Home", "Profile", "Season", "Vault / Deck Builder"] : ["Home", "Profile", "Vault / Deck Builder"]
+    );
+    expect(within(primaryNavigation).queryByRole("link", { name: "Season: League Season Alpha" }) !== null).toBe(hasLink);
+  });
+
+  it("drops the Season link's slot when the menu's first profile load fails (#687)", async () => {
+    let failProfile: (response: Response) => void = () => undefined;
+    const baseFetch = createProfileRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === "/api/v1/profile/me" && (init?.method ?? "GET") === "GET"
+        ? new Promise<Response>((resolve) => {
+            failProfile = resolve;
+          })
+        : baseFetch(input, init)
+    ) as unknown as typeof fetch;
+
+    renderShellAt("/profile");
+
+    const primaryNavigation = await screen.findByRole("navigation", { name: "Primary destinations" });
+    const slot = primaryNavigation.querySelector(".psl-navbar-item-placeholder");
+    expect(slot).not.toBeNull();
+
+    failProfile(jsonResponse({ error: { code: "server_error", message: "Server error" } }, { status: 500 }));
+
+    await waitFor(() => {
+      expect(slot?.isConnected).toBe(false);
+    });
+    expect(Array.from(primaryNavigation.children, (item) => item.textContent)).toEqual([
+      "Home",
+      "Profile",
+      "Vault / Deck Builder"
+    ]);
   });
 
   it("lists the Season entry on the first open, without waiting for the menu's profile load", async () => {

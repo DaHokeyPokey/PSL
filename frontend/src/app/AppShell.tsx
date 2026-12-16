@@ -15,7 +15,7 @@ import { setViewerTimeZone } from "./formatTime";
 import { playerName } from "./playerName";
 import { useReloadOnNewBuild } from "./reloadOnNewBuild";
 import { buildKey } from "./reloadOnPreloadError";
-import { SandboxToolbar } from "./SandboxToolbar";
+import { SandboxToolbar, SandboxToolbarPlaceholder } from "./SandboxToolbar";
 import { syncSandboxClock } from "./sandboxClock";
 import { FallbackImage } from "../components/FallbackImage";
 import { NavigationSuccessToast } from "../components/NavigationSuccessToast";
@@ -44,11 +44,14 @@ export function AppShell() {
   }, [session, showSuccess]);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [menuProfile, setMenuProfile] = useState<MenuProfile | null>(null);
+  // Set when this signed-in period's latest menu profile load failed; it ends the Season link's held slot (#687).
+  const [menuProfileFailed, setMenuProfileFailed] = useState(false);
   const [navbarTitleOverride, setNavbarTitleOverride] = useState<{
     pathname: string;
     title: string;
   } | null>(null);
-  const [sandboxStatus, setSandboxStatus] = useState<SandboxStatus | null>(null);
+  // undefined until this signed-in period's status check answers; null when the sandbox is off or the check failed.
+  const [sandboxStatus, setSandboxStatus] = useState<SandboxStatus | null | undefined>(undefined);
   const location = useLocation();
   const navigate = useNavigate();
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
@@ -77,6 +80,7 @@ export function AppShell() {
       menuLoadRef.current += 1;
       sessionPeriodRef.current += 1;
       setMenuProfile(null);
+      setMenuProfileFailed(false);
     }
     setSessionState(nextSession);
   }, []);
@@ -112,6 +116,9 @@ export function AppShell() {
       }
     } catch {
       // Keep the last loaded profile; a failed first load leaves the menu without one.
+      if (menuLoadRef.current === loadId) {
+        setMenuProfileFailed(true);
+      }
     }
   }, []);
 
@@ -184,7 +191,7 @@ export function AppShell() {
   useEffect(() => {
     if (session.status !== "authenticated") {
       setIsUserMenuOpen(false);
-      setSandboxStatus(null);
+      setSandboxStatus(undefined);
     }
   }, [session.status]);
 
@@ -386,6 +393,11 @@ export function AppShell() {
                     >
                       Season
                     </Link>
+                  ) : menuProfile === null && !menuProfileFailed ? (
+                    // Holds the link's place until the profile says if there is a season, so nothing moves (#687).
+                    <span aria-hidden="true" className="navbar-item psl-navbar-item-placeholder">
+                      Season
+                    </span>
                   ) : null}
                   <Link
                     // The current season's workspace marks the Season link instead.
@@ -457,6 +469,9 @@ export function AppShell() {
         ) : null}
         {!isViewerWindow && session.status === "authenticated" && sandboxStatus ? (
           <SandboxToolbar status={sandboxStatus} />
+        ) : null}
+        {!isViewerWindow && session.status === "authenticated" && sandboxStatus === undefined ? (
+          <SandboxToolbarPlaceholder />
         ) : null}
         <main className={mainClassName}>
           <div className="container">
