@@ -4707,35 +4707,39 @@ describe("season routes", () => {
     expect(within(screen.getByRole("region", { name: "Result" })).queryByText("No deck submitted")).toBeNull();
   });
 
-  it("lets invitees accept season invite links without putting the token in backend URLs", async () => {
-    const paths: string[] = [];
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse(inviteEnvelope("accepted")));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const user = userEvent.setup();
+  // The router matches a trailing slash too, and so does the navbar's page title (#684).
+  it.each(["/season-invites", "/season-invites/"])(
+    "lets invitees accept season invite links at %s without putting the token in backend URLs",
+    async (invitePath) => {
+      const paths: string[] = [];
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(verifiedUserResponse())
+        .mockResolvedValueOnce(jsonResponse(inviteEnvelope("accepted")));
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
 
-    renderAt("/season-invites#token=raw-token", (path) => paths.push(path));
+      renderAt(`${invitePath}#token=raw-token`, (path) => paths.push(path));
 
-    const accept = await screen.findByRole("button", { name: "Accept invite" });
-    // The navbar's "Season Invite" is the page's one h1 (#684).
-    expect(headingProblems()).toEqual([]);
-    await user.click(accept);
-    await confirmStep(user, "Accept invite");
+      const accept = await screen.findByRole("button", { name: "Accept invite" });
+      // The navbar's "Season Invite" is the page's one h1 (#684).
+      expect(headingProblems()).toEqual([]);
+      await user.click(accept);
+      await confirmStep(user, "Accept invite");
 
-    await waitFor(() => {
-      expect(paths.at(-1)).toBe("/season-invites");
-    });
-    expect(fetchMock).toHaveBeenLastCalledWith(
-      "/api/v1/seasons/invites/accept",
-      expect.objectContaining({
-        body: JSON.stringify({ token: "raw-token" }),
-        method: "POST"
-      })
-    );
-    expect(await screen.findByText("Invite accepted.")).toBeTruthy();
-  });
+      await waitFor(() => {
+        expect(paths.at(-1)).toBe(invitePath);
+      });
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/v1/seasons/invites/accept",
+        expect.objectContaining({
+          body: JSON.stringify({ token: "raw-token" }),
+          method: "POST"
+        })
+      );
+      expect(await screen.findByText("Invite accepted.")).toBeTruthy();
+    }
+  );
 
 });
 
@@ -5207,6 +5211,18 @@ describe("season page player card pool pop-up", () => {
     expect(text.indexOf(leagueInformation.textContent ?? "")).toBeLessThan(text.indexOf("League Rules"));
     expectSeasonInfoValue(leagueInformation, "Deck minimum", "40 cards");
     expect(within(dialog).queryByText("Configured season settings:")).toBeNull();
+  });
+
+  // Rules that start at "##" keep that heading an h3 under the pop-up's h2 title, with the h4 look (#684).
+  it('keeps saved rules that start at "##" in heading order', async () => {
+    const user = userEvent.setup();
+    renderSeasonPage(defaultPool, undefined, seasonWithRules({ rules_text: "## Decks\n- Forty cards" }));
+
+    await user.click(await screen.findByRole("button", { name: "Season rules" }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("heading", { level: 3, name: "Decks" }).className).toBe("psl-rules-subheading");
+    expect(headingProblems()).toEqual([]);
   });
 
   // The league facts the retired /details overview and summary showed (#521).

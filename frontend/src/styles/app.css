@@ -215,6 +215,14 @@ h3,
   letter-spacing: 0;
 }
 
+/* A rules "##" heading that is an h3, with no "#" heading before it, keeps Bulma's .content h4 look (#684). */
+.content h3.psl-rules-subheading {
+  margin-top: 0;
+  margin-bottom: 0.8em;
+  font-family: inherit;
+  font-size: 1.25em;
+}
+
 .content p,
 .help,
 .subtitle {
@@ -1308,7 +1316,8 @@ h3,
 .button.psl-filter-clear-option {
   justify-content: flex-start;
   width: 100%;
-  min-height: 2rem;
+  /* A 44px target, like every other control in the menu (#684). */
+  min-height: var(--control-size);
   margin-bottom: 0.4rem;
   padding: 0 0 0.5rem;
   border: 0;
@@ -1350,7 +1359,7 @@ h3,
 
 .psl-set-filter-group-header {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 2rem;
+  grid-template-columns: minmax(0, 1fr) var(--control-size);
   align-items: center;
   gap: 0.35rem;
 }
@@ -1374,9 +1383,10 @@ h3,
   cursor: not-allowed;
 }
 
+/* A 44px target (#684). */
 .psl-set-filter-expand {
-  width: 2rem;
-  height: 2rem;
+  width: var(--control-size);
+  height: var(--control-size);
   justify-content: center;
   padding: 0;
   border-color: transparent;
@@ -1410,7 +1420,6 @@ h3,
   display: flex;
   align-items: center;
   gap: 0.45rem;
-  min-height: 2rem;
   color: var(--psl-text);
   cursor: pointer;
 }
@@ -10405,16 +10414,30 @@ input[type="checkbox"] {
 }
 
 .psl-commissioner-main-table-checkbox,
-.psl-admin-role-pill-list button {
+.psl-admin-role-pill-list button,
+.psl-row-checkbox {
   display: inline-grid;
   min-inline-size: var(--control-size);
   min-block-size: var(--control-size);
   place-items: center;
 }
 
-/* The control-size list above already gives it its height. */
+/* The label is the row checkbox's padding, so its cell keeps rows that are already 44px from growing. */
+td:has(> .psl-row-checkbox) {
+  padding-block: 0;
+}
+
+/* The control-size list above already gives it its height; the label beside it doesn't open it. */
 .psl-admin-permission-tree-expander {
-  min-inline-size: 1.5rem;
+  min-inline-size: var(--control-size);
+}
+
+/* A checkbox's label in a list is its tap target (#684); align-content centers the column chooser's block labels. */
+.psl-filter-option,
+.psl-deck-library-columns-menu .checkbox,
+.psl-upcoming-candidate-select {
+  min-block-size: var(--control-size);
+  align-content: center;
 }
 
 button:focus-visible,
@@ -10750,6 +10773,9 @@ textarea.textarea:focus-visible,
   display: grid;
   gap: 0.35rem;
   min-width: 10rem;
+  /* Its 44px rows scroll, as the filter menus' do (#684). */
+  max-height: 18rem;
+  overflow: auto;
   padding: 0.6rem 0.75rem;
   border: 1px solid rgba(184, 134, 47, 0.42);
   border-radius: 8px;

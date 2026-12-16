@@ -278,13 +278,16 @@ export function VaultCardTable({
                   onMouseDown={isUnowned ? undefined : (event) => onMouseDown(event, card)}
                 >
                   <td>
-                    <input
-                      aria-label={`Select ${card.name}`}
-                      checked={selected}
-                      disabled={isUnowned}
-                      onChange={(event) => onSelectionChange(card, event.currentTarget.checked)}
-                      type="checkbox"
-                    />
+                    {/* The label is the box's 44px target (#684). */}
+                    <label className="psl-row-checkbox">
+                      <input
+                        aria-label={`Select ${card.name}`}
+                        checked={selected}
+                        disabled={isUnowned}
+                        onChange={(event) => onSelectionChange(card, event.currentTarget.checked)}
+                        type="checkbox"
+                      />
+                    </label>
                   </td>
                   {columns.map((column) => (
                     <td

@@ -4806,6 +4806,15 @@ describe("Commissioner season rules", () => {
     expect(screen.getByText("Last updated Nov 30, 2026 by Commissioner")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Save rules" }) as HTMLButtonElement).disabled).toBe(true);
 
+    // Rules that start at "##" keep that heading an h3 in the preview, with the h4 look (#684).
+    fireEvent.change(editor, { target: { value: "## Decks\n\n- Forty cards" } });
+    const previewHeading = within(screen.getByRole("region", { name: "Rules preview" })).getByRole("heading", {
+      level: 3,
+      name: "Decks"
+    });
+    expect(previewHeading.className).toBe("psl-rules-subheading");
+    expect(headingProblems()).toEqual([]);
+
     const newRules = "# New rules\n\nPlay **fair**.\n\n- No proxies";
     fireEvent.change(editor, { target: { value: newRules } });
     const preview = screen.getByRole("region", { name: "Rules preview" });

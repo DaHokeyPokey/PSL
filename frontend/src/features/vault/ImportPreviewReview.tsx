@@ -316,13 +316,16 @@ export function ImportPreviewReview({
                       </td>
                       <td>
                         {/* An unsupported section never imports, so it stays excluded; its reason is in this row. */}
-                        <input
-                          aria-label={`Include ${label}`}
-                          checked={!state.excluded}
-                          disabled={row.status === "unsupported" || sectionReason !== null}
-                          onChange={(event) => setIncluded(event, position)}
-                          type="checkbox"
-                        />
+                        {/* The label is the box's 44px target (#684). */}
+                        <label className="psl-row-checkbox">
+                          <input
+                            aria-label={`Include ${label}`}
+                            checked={!state.excluded}
+                            disabled={row.status === "unsupported" || sectionReason !== null}
+                            onChange={(event) => setIncluded(event, position)}
+                            type="checkbox"
+                          />
+                        </label>
                         {state.excluded ? <span className="psl-import-excluded">Excluded</span> : null}
                       </td>
                     </tr>

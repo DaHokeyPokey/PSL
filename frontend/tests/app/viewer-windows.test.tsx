@@ -328,6 +328,15 @@ describe("viewer window routes", () => {
     expect(await screen.findByRole("heading", { name: "Page not found" })).toBeTruthy();
   });
 
+  // The router matches "/window/" in any case, and so does the shell's navbar check (#684).
+  it("show a window without the navbar at an upper-case /WINDOW/ path", async () => {
+    renderAt("/WINDOW/seasons/season-1/rules");
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Season rules · Friday Sealed" })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "main navigation" })).toBeNull();
+    expect(headingProblems()).toEqual([]);
+  });
+
   it("show the season rules alone, with the window's title and no navbar or Open PSL link (#524)", async () => {
     renderAt("/window/seasons/season-1/rules");
 
@@ -349,14 +358,21 @@ describe("viewer window routes", () => {
 
   // The pop-up's rules headings start at h3 under its h2 title; the window keeps them under an h2 too (#684).
   it.each([
-    ["saved rules with headings", "# League Rules\n\n## Decks\n\nPlay **nice**.", "League Rules"],
-    ["the Season 4 rules", null, "Overview"]
-  ])("keep the rules window's headings in order for %s", async (_name, rulesText, firstHeading) => {
+    ["saved rules with headings", "# League Rules\n\n## Decks\n\nPlay **nice**.", "League Rules", 4],
+    ['saved rules that start at "##"', "## Decks\n\nPlay **nice**.", "Decks", 3],
+    ["the Season 4 rules", null, "Overview", null]
+  ])("keep the rules window's headings in order for %s", async (_name, rulesText, firstHeading, decksLevel) => {
     vi.mocked(loadSeason).mockResolvedValue({ ...SEASON, rulesText });
 
     renderAt("/window/seasons/season-1/rules");
 
     expect(await screen.findByRole("heading", { level: 3, name: firstHeading })).toBeTruthy();
+    if (decksLevel !== null) {
+      // "##" is an h3 until a "#" heading has come, then an h4; as an h3 it keeps the h4 look.
+      expect(screen.getByRole("heading", { level: decksLevel, name: "Decks" }).className).toBe(
+        decksLevel === 3 ? "psl-rules-subheading" : ""
+      );
+    }
     expect(headingProblems()).toEqual([]);
   });
 
@@ -579,6 +595,20 @@ describe("viewer window routes", () => {
     );
     expect(close).not.toHaveBeenCalled();
     expect(screen.getByRole("heading", { name: "First rules" })).toBeTruthy();
+  });
+
+  // A version whose rules start at "##" keeps that heading an h3, under the window's h2 (#684).
+  it('keep a rules version that starts at "##" in heading order', async () => {
+    vi.mocked(loadCurrentUser).mockResolvedValue({ status: "authenticated", user: { ...PLAYER, roles: ["admin"] } });
+    vi.mocked(listSeasonRulesVersions).mockResolvedValue([
+      { createdAt: "2026-11-20T15:30:00Z", createdByName: "Admin Helper", id: "version-1" }
+    ]);
+    vi.mocked(loadSeasonRulesVersionText).mockResolvedValue("## Decks\n\n- Forty cards");
+
+    renderAt("/window/seasons/season-1/rules/versions/version-1?opener=opener-page");
+
+    expect((await screen.findByRole("heading", { level: 3, name: "Decks" })).className).toBe("psl-rules-subheading");
+    expect(headingProblems()).toEqual([]);
   });
 
   it("keep a saved rules version from a player without the commissioner portal", async () => {
