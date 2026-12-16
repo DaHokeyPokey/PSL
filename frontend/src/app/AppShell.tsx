@@ -1,5 +1,5 @@
 import { createContext, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, matchPath, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { loadCurrentUser, logoutUser } from "../api/auth";
 import { setUnauthenticatedHandler } from "../api/client";
@@ -60,7 +60,8 @@ export function AppShell() {
   // change of signed-in user, signing out and in again included, so a late 401 ends only its own period (#589).
   const isSignedInRef = useRef(false);
   const sessionPeriodRef = useRef(0);
-  const isHomePage = location.pathname === "/home";
+  // Paths match as the router matches them: in any case, with or without a trailing slash (#684).
+  const isHomePage = matchPath("/home", location.pathname) !== null;
   const isVaultPage = isVaultPath(location.pathname) || isSeasonVaultPath(location.pathname);
   useReloadOnNewBuild(buildKey);
 
@@ -234,7 +235,7 @@ export function AppShell() {
     [menuCurrentSeason, refreshMenuProfile, refreshSession, session, setSession, syncMenuProfile]
   );
   // A viewer's own window (#475) has its slim header instead of the navbar, and no sandbox toolbar (#524).
-  const isViewerWindow = location.pathname.startsWith("/window/");
+  const isViewerWindow = matchPath({ path: "/window", end: false }, location.pathname) !== null;
   const showNavbar = !isViewerWindow && (session.status === "authenticated" || session.status === "unverified");
   const navbarPage = getNavbarPageConfig(location.pathname);
   const routeSeasonName = routeSeasonNameFromState(location.state);
@@ -321,7 +322,7 @@ export function AppShell() {
   const seasonState = menuProfile ? currentSeasonState(menuProfile.currentSeason) : undefined;
   const seasonLinkLabel = seasonState?.seasonName ? `Season: ${seasonState.seasonName}` : "Season";
   const isOnCurrentSeason =
-    seasonPath !== null && (location.pathname === seasonPath || location.pathname.startsWith(`${seasonPath}/`));
+    seasonPath !== null && matchPath({ path: seasonPath, end: false }, location.pathname) !== null;
   const menuItems =
     session.status === "authenticated"
       ? buildUserMenuItems({
@@ -359,7 +360,7 @@ export function AppShell() {
               {session.status === "authenticated" ? (
                 <div aria-label="Primary destinations" className="navbar-start" role="navigation">
                   <Link
-                    aria-current={location.pathname === "/home" ? "page" : undefined}
+                    aria-current={isHomePage ? "page" : undefined}
                     aria-label="Go to Home"
                     className="navbar-item"
                     to="/home"
@@ -367,7 +368,7 @@ export function AppShell() {
                     Home
                   </Link>
                   <Link
-                    aria-current={location.pathname === "/profile" ? "page" : undefined}
+                    aria-current={matchPath("/profile", location.pathname) ? "page" : undefined}
                     aria-label="Go to Profile"
                     className="navbar-item"
                     to="/profile"
@@ -498,8 +499,8 @@ function routeSeasonNameFromState(state: unknown): string | null {
   return typeof seasonName === "string" && seasonName.trim() ? seasonName : null;
 }
 
-function getNavbarPageConfig(pathname: string): NavbarPageConfig | null {
-  if (pathname === "/home") {
+export function getNavbarPageConfig(pathname: string): NavbarPageConfig | null {
+  if (matchPath("/home", pathname)) {
     return {
       iconClass: "ms-w",
       manaClass: "mana-white",
@@ -507,7 +508,7 @@ function getNavbarPageConfig(pathname: string): NavbarPageConfig | null {
     };
   }
 
-  if (pathname === "/profile") {
+  if (matchPath("/profile", pathname)) {
     return {
       iconClass: "ms-w",
       manaClass: "mana-white",
@@ -539,7 +540,7 @@ function getNavbarPageConfig(pathname: string): NavbarPageConfig | null {
     };
   }
 
-  if (pathname === "/season-invites") {
+  if (matchPath("/season-invites", pathname)) {
     return {
       iconClass: "ms-w",
       manaClass: "mana-white",
@@ -567,31 +568,31 @@ function getNavbarPageConfig(pathname: string): NavbarPageConfig | null {
 }
 
 function isVaultPath(pathname: string): boolean {
-  return pathname === "/vault" || pathname.startsWith("/vault/");
+  return matchPath({ path: "/vault", end: false }, pathname) !== null;
 }
 
 function isSeasonVaultPath(pathname: string): boolean {
-  return /^\/seasons\/[^/]+\/season-vault-deck-builder(?:\/|$)/.test(pathname);
+  return /^\/seasons\/[^/]+\/season-vault-deck-builder(?:\/|$)/i.test(pathname);
 }
 
 function isSeasonRoutePath(pathname: string): boolean {
-  return /^\/seasons\/[^/]+(?:\/|$)/.test(pathname);
+  return /^\/seasons\/[^/]+(?:\/|$)/i.test(pathname);
 }
 
 function isCommissionerPath(pathname: string): boolean {
-  return pathname === "/commissioner" || pathname.startsWith("/commissioner/");
+  return matchPath({ path: "/commissioner", end: false }, pathname) !== null;
 }
 
 function isAdminPath(pathname: string): boolean {
-  return pathname === "/admin" || pathname.startsWith("/admin/");
+  return matchPath({ path: "/admin", end: false }, pathname) !== null;
 }
 
 function currentMenuSection(pathname: string): "home" | "profile" | "season" | "vault" | null {
-  if (pathname === "/home") {
+  if (matchPath("/home", pathname)) {
     return "home";
   }
 
-  if (pathname === "/profile") {
+  if (matchPath("/profile", pathname)) {
     return "profile";
   }
 

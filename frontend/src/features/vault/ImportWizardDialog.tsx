@@ -129,6 +129,8 @@ export function ImportWizardDialog(
   const [commitError, setCommitError] = useState<CommitError | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
   const stepHeadingRef = useRef<HTMLHeadingElement>(null);
+  // In the window there is no pop-up h2 title, so each step's heading is the h2 under the window's h1 (#684).
+  const StepHeading = props.inWindow ? "h2" : "h3";
   const fileInputRef = useRef<HTMLInputElement>(null);
   const commitAlertRef = useRef<HTMLDivElement>(null);
 
@@ -332,9 +334,9 @@ export function ImportWizardDialog(
     );
     content = (
       <div className="psl-import-wizard">
-        <h3 className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
+        <StepHeading className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
           {result.destination === "profile_vault" ? "Added to My Vault" : "Profile Deck created"}
-        </h3>
+        </StepHeading>
       </div>
     );
   } else if (preview?.status === "worksheet_required") {
@@ -357,9 +359,9 @@ export function ImportWizardDialog(
       <form className="psl-import-worksheet-step" id="import-worksheet-form" onSubmit={(event) => void handlePreview(event)}>
         {/* Frozen while pending, like the source step. */}
         <fieldset className="psl-import-wizard" disabled={isPending}>
-          <h3 className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
+          <StepHeading className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
             Choose a worksheet
-          </h3>
+          </StepHeading>
           <p>Workbook: {file?.name}</p>
           <fieldset className="psl-import-worksheet-list" role="radiogroup">
             <legend className="label">Worksheet</legend>
@@ -440,13 +442,13 @@ export function ImportWizardDialog(
       <form id="import-confirm-form" onSubmit={(event) => void handleCommit(event)}>
         {/* Frozen while pending, and for good once the outcome is unknown, so nothing can resend the import. */}
         <fieldset className="psl-import-wizard" disabled={isPending || commitError?.outcomeUnknown}>
-          <h3 className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
+          <StepHeading className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
             {weeklyAdd
               ? "Add these quantities to Weekly Add"
               : isVaultImport
                 ? "Add these quantities to My Vault"
                 : "Create a Profile Deck"}
-          </h3>
+          </StepHeading>
           {isVaultImport ? <p>These quantities are added to the cards already in My Vault.</p> : null}
           {weeklyAdd ? (
             <p>These quantities are added to your Weekly Add picks. Save Weekly Add to keep them.</p>
@@ -540,6 +542,7 @@ export function ImportWizardDialog(
       <>
         <ImportPreviewReview
           destinationLabel={destinationLabel}
+          heading={StepHeading}
           headingRef={stepHeadingRef}
           onRowStatesChange={setRowStates}
           preview={preview}
@@ -573,9 +576,9 @@ export function ImportWizardDialog(
       <form id="import-source-form" onSubmit={(event) => void handlePreview(event)}>
         {/* Frozen while pending: the request in flight was built from these inputs. */}
         <fieldset className="psl-import-wizard" disabled={isPending}>
-          <h3 className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
+          <StepHeading className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
             {weeklyAdd ? "Choose a source" : "Choose a source and destination"}
-          </h3>
+          </StepHeading>
           <fieldset className="psl-import-fieldset" role="radiogroup">
             <legend className="label">Source</legend>
             <label className="radio">

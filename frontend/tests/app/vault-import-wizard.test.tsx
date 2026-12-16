@@ -3,6 +3,7 @@ import { describe, expect, it, onTestFinished, vi, type Mock } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { confirmStep } from "../confirmStep";
+import { headingProblems } from "../headings";
 import { switchLocale } from "../locale";
 import { MemoryRouter } from "react-router-dom";
 
@@ -1283,7 +1284,11 @@ describe("Profile import wizard row reconciliation", () => {
     await user.click(includeBox(dialog, "Forest, line 3"));
     expect(forestRow.classList.contains("psl-import-row-excluded")).toBe(true);
     expect(within(forestRow).getByText("Excluded")).toBeTruthy();
-    await user.click(includeBox(dialog, "Forest, line 3"));
+    // The 24px box sits in a 44px label, and a click on the label toggles it too (#684).
+    const forestBox = includeBox(dialog, "Forest, line 3");
+    expect(forestBox.parentElement?.className).toBe("psl-row-checkbox");
+    await user.click(forestBox.parentElement as HTMLElement);
+    expect(forestBox.checked).toBe(true);
     expect(forestRow.classList.contains("psl-import-row-excluded")).toBe(false);
     expect(within(forestRow).queryByText("Excluded")).toBeNull();
     expect(selectedPrinting(forest)).toBe(ALPHA_FOREST);
@@ -2250,6 +2255,8 @@ describe("Profile import wizard on the Vault page", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Import cards" })).toBeTruthy();
     await waitFor(() => expect(document.title).toBe("Import cards · PSL"));
     expect(screen.queryByRole("dialog")).toBeNull();
+    // With no pop-up title, each step's heading is an h2 under the window's h1 (#684).
+    expect(headingProblems()).toEqual([]);
     expect(opener.heard).toHaveBeenCalledWith(expect.objectContaining({ pageId: "opener-page", type: "vault-draft-query" }));
     opener.channel.postMessage({ dirty: true, from: "opener-page", pageId: "opener-page", type: "vault-draft" });
     expect(await within(panel).findByText("Save your Vault changes before importing into My Vault.")).toBeTruthy();
@@ -2258,7 +2265,8 @@ describe("Profile import wizard on the Vault page", () => {
     await waitFor(() => expect(namedButton(panel, "Add to My Vault").disabled).toBe(false));
 
     await user.click(namedButton(panel, "Add to My Vault"));
-    expect(await within(panel).findByRole("heading", { name: "Added to My Vault" })).toBeTruthy();
+    expect(await within(panel).findByRole("heading", { level: 2, name: "Added to My Vault" })).toBeTruthy();
+    expect(headingProblems()).toEqual([]);
     await waitFor(() => expect(opener.heard).toHaveBeenCalledWith(expect.objectContaining({ type: "vault-changed" })));
     await user.click(namedButton(panel, "Open Vault"));
     expect(close).toHaveBeenCalled();

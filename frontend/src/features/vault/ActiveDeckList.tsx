@@ -74,12 +74,15 @@ export function ActiveDeckList({
                         >
                           <GripVertical size={14} />
                         </span>
-                        <input
-                          aria-label={`Select ${card.name}`}
-                          checked={isSelected(stack)}
-                          onChange={(event) => onSelectionChange(stack, event.currentTarget.checked)}
-                          type="checkbox"
-                        />
+                        {/* The label is the box's 44px target (#684). */}
+                        <label className="psl-row-checkbox">
+                          <input
+                            aria-label={`Select ${card.name}`}
+                            checked={isSelected(stack)}
+                            onChange={(event) => onSelectionChange(stack, event.currentTarget.checked)}
+                            type="checkbox"
+                          />
+                        </label>
                       </>
                     )}
                     <span className="psl-active-deck-list-quantity">{stack.quantity}</span>

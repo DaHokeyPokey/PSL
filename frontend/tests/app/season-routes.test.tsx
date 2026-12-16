@@ -9,6 +9,7 @@ import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
 
 import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
 import { AppRoutes } from "../../src/routes/AppRoutes";
+import { headingProblems } from "../headings";
 import { switchTimeZone } from "../timeZone";
 
 const originalFetch = globalThis.fetch;
@@ -1053,6 +1054,9 @@ describe("season routes", () => {
     expect(await screen.findByRole("heading", { name: "League Table" })).toBeTruthy();
     expect(await screen.findByRole("region", { name: "Weekly Matches" })).toBeTruthy();
     expect(await screen.findByRole("region", { name: "Card Pool" })).toBeTruthy();
+    // The navbar's season title is the page's one h1; League Table sits beside Weekly Matches and Card Pool (#684).
+    expect(headingProblems()).toEqual([]);
+    expect(screen.getByRole("heading", { level: 2, name: "League Table" })).toBeTruthy();
   });
 
   it("loads the week's pool breakdown in one request, and no participants or whole pools", async () => {
@@ -3315,6 +3319,9 @@ describe("season routes", () => {
     expect(screen.getByText("member defeated commish 2-0.")).toBeTruthy();
     // Past weeks keep the past tense.
     expect(screen.getByText("draft-fan had a bye.")).toBeTruthy();
+    // One h1, the navbar's; each seed's card heads with an h3 under Seed preview (#684).
+    expect(headingProblems()).toEqual([]);
+    expect(screen.getByRole("heading", { level: 3, name: "Seed #1" })).toBeTruthy();
   });
 
   it("names frozen match players by display name, looked up by user id in the snapshot's participants", async () => {
@@ -3472,6 +3479,8 @@ describe("season routes", () => {
     expect(screen.getByRole("button", { name: "Season Decks" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Season Vault / Decks" })).toBeNull();
     expect(screen.getByRole("button", { name: "Season rules" })).toBeTruthy();
+    // The navbar's season title is the page's one h1; the sidebar and panel names are h2s (#684).
+    expect(headingProblems()).toEqual([]);
 
     const info = screen.getByRole("region", { name: "Upcoming season information" });
     expectSeasonInfoValue(info, "Status", "Scheduled");
@@ -3497,6 +3506,7 @@ describe("season routes", () => {
     for (const heading of ["Overview", "League Format", "Gameplay Rules", "Prizes", "Misc. Rules"]) {
       expect(within(rulesDialog).getByRole("heading", { name: heading })).toBeTruthy();
     }
+    expect(headingProblems()).toEqual([]);
     expect(
       within(rulesDialog).getByText(/^Welcome to the Progressive Sealed League Season 4: Star Trek!/)
     ).toBeTruthy();
@@ -3653,12 +3663,14 @@ describe("season routes", () => {
     const roundList = document.querySelector(".psl-playoff-round-list") as HTMLElement;
     expect(
       within(roundList)
-        .getAllByRole("heading", { level: 4 })
+        .getAllByRole("heading", { level: 3 })
         .map((heading) => heading.textContent)
     ).toEqual(["Play-in", "Round 1", "Round 2", "Round 3"]);
     expect(within(roundList).getByText("Loser earns 7th place.")).toBeTruthy();
     // Seed 7 (Member) won the play-in and took seed 6's slot against seed 3 (Commissioner).
     expect(within(roundList).getByText("Commissioner vs Member")).toBeTruthy();
+    // One h1, the navbar's: Playoffs and Bracket are h2s, rounds h3s, matches h4s (#684).
+    expect(headingProblems()).toEqual([]);
   });
 
   it.each([
@@ -3682,12 +3694,12 @@ describe("season routes", () => {
 
     renderAt("/seasons/season-1/playoffs/bracket-1");
 
-    const card = (await screen.findByRole("heading", { name: "Quarterfinal 1", level: 5 })).closest(
+    const card = (await screen.findByRole("heading", { name: "Quarterfinal 1", level: 4 })).closest(
       "article"
     ) as HTMLElement;
     expect(within(card).getByText(new RegExp(` - ${shown}$`))).toBeTruthy();
     // A match with a winner still shows the winner.
-    const playInCard = screen.getByRole("heading", { name: "Play-in", level: 5 }).closest("article") as HTMLElement;
+    const playInCard = screen.getByRole("heading", { name: "Play-in", level: 4 }).closest("article") as HTMLElement;
     expect(within(playInCard).getByText(/ - Winner: Member$/)).toBeTruthy();
   });
 
@@ -3711,6 +3723,8 @@ describe("season routes", () => {
     expect(screen.getByText("Commissioner vs Member")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Generate playoff bracket" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Finalize season" })).toBeNull();
+    // Final placements is an h3 under Bracket (#684).
+    expect(headingProblems()).toEqual([]);
   });
 
   it.each([
@@ -4782,32 +4796,39 @@ describe("season routes", () => {
     expect(within(screen.getByRole("region", { name: "Result" })).queryByText("No deck submitted")).toBeNull();
   });
 
-  it("lets invitees accept season invite links without putting the token in backend URLs", async () => {
-    const paths: string[] = [];
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse(inviteEnvelope("accepted")));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const user = userEvent.setup();
+  // The router matches a trailing slash too, and so does the navbar's page title (#684).
+  it.each(["/season-invites", "/season-invites/"])(
+    "lets invitees accept season invite links at %s without putting the token in backend URLs",
+    async (invitePath) => {
+      const paths: string[] = [];
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(verifiedUserResponse())
+        .mockResolvedValueOnce(jsonResponse(inviteEnvelope("accepted")));
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
 
-    renderAt("/season-invites#token=raw-token", (path) => paths.push(path));
+      renderAt(`${invitePath}#token=raw-token`, (path) => paths.push(path));
 
-    await user.click(await screen.findByRole("button", { name: "Accept invite" }));
-    await confirmStep(user, "Accept invite");
+      const accept = await screen.findByRole("button", { name: "Accept invite" });
+      // The navbar's "Season Invite" is the page's one h1 (#684).
+      expect(headingProblems()).toEqual([]);
+      await user.click(accept);
+      await confirmStep(user, "Accept invite");
 
-    await waitFor(() => {
-      expect(paths.at(-1)).toBe("/season-invites");
-    });
-    expect(fetchMock).toHaveBeenLastCalledWith(
-      "/api/v1/seasons/invites/accept",
-      expect.objectContaining({
-        body: JSON.stringify({ token: "raw-token" }),
-        method: "POST"
-      })
-    );
-    expect(await screen.findByText("Invite accepted.")).toBeTruthy();
-  });
+      await waitFor(() => {
+        expect(paths.at(-1)).toBe(invitePath);
+      });
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/v1/seasons/invites/accept",
+        expect.objectContaining({
+          body: JSON.stringify({ token: "raw-token" }),
+          method: "POST"
+        })
+      );
+      expect(await screen.findByText("Invite accepted.")).toBeTruthy();
+    }
+  );
 
 });
 
@@ -5279,6 +5300,18 @@ describe("season page player card pool pop-up", () => {
     expect(text.indexOf(leagueInformation.textContent ?? "")).toBeLessThan(text.indexOf("League Rules"));
     expectSeasonInfoValue(leagueInformation, "Deck minimum", "40 cards");
     expect(within(dialog).queryByText("Configured season settings:")).toBeNull();
+  });
+
+  // Rules that start at "##" keep that heading an h3 under the pop-up's h2 title, with the h4 look (#684).
+  it('keeps saved rules that start at "##" in heading order', async () => {
+    const user = userEvent.setup();
+    renderSeasonPage(defaultPool, undefined, seasonWithRules({ rules_text: "## Decks\n- Forty cards" }));
+
+    await user.click(await screen.findByRole("button", { name: "Season rules" }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("heading", { level: 3, name: "Decks" }).className).toBe("psl-rules-subheading");
+    expect(headingProblems()).toEqual([]);
   });
 
   // The league facts the retired /details overview and summary showed (#521).
@@ -6469,6 +6502,9 @@ describe("match page decks played", () => {
     expect(within(disputeCard).getByText("Disputed")).toBeTruthy();
     expect(within(disputeCard).getByText("He conceded game three.")).toBeTruthy();
     expectNoDeckLinesInResult();
+    // The navbar's title is the page's one h1; the match is an h2, each submission an h3 under Match result (#684).
+    expect(headingProblems()).toEqual([]);
+    expect(within(disputeCard).getByRole("heading", { level: 3, name: "Member" })).toBeTruthy();
   });
 
   it("shows a player their own deck and holds back the opponent's chosen deck in a dispute", async () => {

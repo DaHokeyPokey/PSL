@@ -111,12 +111,15 @@ export function RowPager({
 // Review of a ready preview: filters, pages, printing choices and exclusions are local, so nothing here calls the API.
 export function ImportPreviewReview({
   destinationLabel,
+  heading: Heading = "h3",
   headingRef,
   onRowStatesChange,
   preview,
   rowStates
 }: {
   destinationLabel: string | undefined;
+  // h2 in the Import's own window, which has no pop-up title (#684).
+  heading?: "h2" | "h3";
   headingRef: Ref<HTMLHeadingElement>;
   onRowStatesChange: (next: ImportRowState[]) => void;
   preview: ImportPreview;
@@ -189,9 +192,9 @@ export function ImportPreviewReview({
 
   return (
     <div className="psl-import-wizard psl-import-review">
-      <h3 className="psl-import-step-heading" ref={headingRef} tabIndex={-1}>
+      <Heading className="psl-import-step-heading" ref={headingRef} tabIndex={-1}>
         Review import preview
-      </h3>
+      </Heading>
       <dl className="psl-import-summary">
         <div>
           <dt>Source</dt>
@@ -310,13 +313,16 @@ export function ImportPreviewReview({
                       </td>
                       <td>
                         {/* An unsupported section never imports, so it stays excluded; its reason is in this row. */}
-                        <input
-                          aria-label={`Include ${label}`}
-                          checked={!state.excluded}
-                          disabled={row.status === "unsupported" || sectionReason !== null}
-                          onChange={(event) => setIncluded(event, position)}
-                          type="checkbox"
-                        />
+                        {/* The label is the box's 44px target (#684). */}
+                        <label className="psl-row-checkbox">
+                          <input
+                            aria-label={`Include ${label}`}
+                            checked={!state.excluded}
+                            disabled={row.status === "unsupported" || sectionReason !== null}
+                            onChange={(event) => setIncluded(event, position)}
+                            type="checkbox"
+                          />
+                        </label>
                         {state.excluded ? <span className="psl-import-excluded">Excluded</span> : null}
                       </td>
                     </tr>

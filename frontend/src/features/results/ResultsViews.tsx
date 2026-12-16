@@ -1233,9 +1233,9 @@ function SubmissionList({
         return (
           <article className="psl-result-submission" key={submission.id}>
             <div>
-              <h4>
+              <h3>
                 {isEntry ? (isOwn ? "Your submitted result" : `${ownerName} submitted`) : isOwn ? "You" : ownerName}
-              </h4>
+              </h3>
               <p>
                 {isEntry
                   ? formatSubmissionScore(match, submission)

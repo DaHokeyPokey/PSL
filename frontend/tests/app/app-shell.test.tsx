@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { AppShell } from "../../src/app/AppShell";
 import { timeZoneName } from "../../src/app/formatTime";
 import { AppRoutes } from "../../src/routes/AppRoutes";
+import { headingProblems } from "../headings";
 import { switchTimeZone } from "../timeZone";
 
 // These tests cover the user menu's sign-in profile load, which tests/setup.ts leaves out.
@@ -19,6 +20,12 @@ vi.unmock("../../src/api/profile");
 
 const appStyles = readFileSync("src/styles/app.css", "utf-8");
 const normalizedAppStyles = appStyles.replace(/\r\n/g, "\n");
+
+// The last app.css rule with exactly this selector, as written, or "" when there is none.
+function cssRule(selector: string): string {
+  const rules = normalizedAppStyles.split(`\n${selector} {\n`).slice(1);
+  return rules.length === 0 ? "" : rules[rules.length - 1].split("\n}")[0];
+}
 
 const originalFetch = globalThis.fetch;
 
@@ -623,9 +630,10 @@ describe("AppShell", () => {
 
     renderProfileShell();
 
-    expect(await screen.findByRole("heading", { name: "Profile unavailable" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 2, name: "Profile unavailable" })).toBeTruthy();
     expect(screen.getByRole("alert").textContent).not.toContain("Internal profile trace");
     expect(screen.queryByRole("heading", { name: "planeswalker" })).toBeNull();
+    expect(headingProblems()).toEqual([]);
   });
 
   it("shows the demo top navbar for authenticated pages", async () => {
@@ -2394,6 +2402,86 @@ describe("AppShell", () => {
     expect(within(primaryNavigation).getByRole("link", { name: "Go to Home" })).toBeTruthy();
     expect(within(primaryNavigation).getByRole("link", { name: "Go to Profile" }).getAttribute("aria-current")).toBe("page");
     expect(within(primaryNavigation).getByRole("link", { name: "Go to Vault / Deck Builder" })).toBeTruthy();
+    // The current page shows on screen too: the mockups' gold underline, keyed to aria-current (#684).
+    expect(cssRule('.psl-navbar .navbar-start .navbar-item[aria-current="page"]')).toContain(
+      "border-bottom-color: var(--accent-gold);\n  color: var(--accent-gold-hover);"
+    );
+    expect(cssRule(".psl-navbar .navbar-start .navbar-item")).toContain("border-bottom: 3px solid transparent;");
+    // The light navbar is a mid tone where the golds fall under 3:1, so there it underlines in the dark text color.
+    expect(cssRule(':root[data-psl-theme="light"] .psl-navbar .navbar-start .navbar-item[aria-current="page"]')).toContain(
+      "border-bottom-color: currentColor;\n  color: var(--text-primary);"
+    );
+    // Profile's one h1 is the navbar's page title; the player's name is the sidebar's h2 (#684).
+    expect(headingProblems()).toEqual([]);
+    expect(screen.getByRole("heading", { level: 2, name: "planeswalker" })).toBeTruthy();
+  });
+
+  // The router matches any case and a trailing slash, so the navbar's page title and current link do too (#684).
+  it.each([
+    ["/home/", "Go to Home", "Progressive Sealed League", null],
+    ["/HOME", "Go to Home", "Progressive Sealed League", null],
+    ["/profile/", "Go to Profile", "Profile", "planeswalker"]
+  ])("keeps the navbar's page title and current link at %s", async (path, currentLink, title, pageHeading) => {
+    const baseFetch = createProfileRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).startsWith("/api/v1/seasons/notifications?")
+        ? jsonResponse({ items: [], pagination: { limit: 25, offset: 0, has_more: false } })
+        : baseFetch(input, init)
+    ) as unknown as typeof fetch;
+
+    render(
+      <MemoryDataRouter initialEntries={[path]}>
+        <AppRoutes />
+      </MemoryDataRouter>
+    );
+
+    expect(await screen.findByRole("heading", { level: 1, name: title })).toBeTruthy();
+    if (pageHeading) {
+      expect(await screen.findByRole("heading", { level: 2, name: pageHeading })).toBeTruthy();
+    }
+    expect(headingProblems()).toEqual([]);
+    const primaryNavigation = screen.getByRole("navigation", { name: "Primary destinations" });
+    // The active style is keyed to aria-current="page".
+    expect(
+      within(primaryNavigation)
+        .getAllByRole("link")
+        .filter((link) => link.getAttribute("aria-current") === "page")
+        .map((link) => link.getAttribute("aria-label"))
+    ).toEqual([currentLink]);
+  });
+
+  // Contrast and touch targets (#684): jsdom applies no CSS, so these read the app.css rules.
+  it("gives the unread badge and every Home tile's text AA contrast, and checkboxes and small icon buttons room to tap", () => {
+    // #fff8e6 on #cc3535 is 4.80:1 (#d43b3b was 4.42:1); the badge is the same in both themes.
+    expect(cssRule(".psl-home-card-notification-badge")).toContain("background: #cc3535;");
+    // At each tile's strongest glow the muted copy fell to 3.15:1 (Profile, dark); the main text color is 5.92:1 or more.
+    expect(cssRule(".psl-home-card-copy")).toContain("color: var(--text-primary);");
+    expect(cssRule(".psl-home-card.mana-planeswalker .psl-home-card-copy")).toBe("");
+    // The Season tile stays dark in the light theme, where the light theme's dark text was 1.85:1 or less on it.
+    expect(cssRule(':root[data-psl-theme="light"] .psl-home-card-primary')).toContain(
+      "--text-primary: #f4e6c8;\n  --accent-gold: #c9a35f;\n  --accent-gold-hover: #dfbd79;"
+    );
+    // Its eyebrow sits on the blue glow's peak, where the gold is 4.34:1; the lighter gold is 5.71:1.
+    expect(cssRule(".psl-home-card-primary .psl-home-card-eyebrow")).toContain("color: var(--accent-gold-hover);");
+    expect(cssRule('input[type="checkbox"]')).toContain("min-inline-size: 1.5rem;\n  min-block-size: 1.5rem;");
+    // The permission tree's expander is 44px wide too: the label beside it doesn't open it.
+    expect(cssRule(".psl-admin-permission-tree-expander")).toContain("min-inline-size: var(--control-size);");
+    // A checkbox's label in a list is its 44px target; the menus holding them scroll past 18rem.
+    expect(
+      cssRule(".psl-filter-option,\n.psl-deck-library-columns-menu .checkbox,\n.psl-upcoming-candidate-select")
+    ).toContain("min-block-size: var(--control-size);");
+    expect(cssRule(".psl-filter-option")).not.toContain("min-height");
+    expect(cssRule(".psl-filter-dropdown-menu")).toContain("max-height: 18rem;\n  padding: 0.5rem;\n  overflow: auto;");
+    expect(cssRule(".psl-deck-library-columns-menu")).toContain("max-height: 18rem;\n  overflow: auto;");
+    // A row checkbox with no label text gets a 44px label around its 24px box; its cell drops its vertical padding.
+    expect(
+      cssRule(".psl-commissioner-main-table-checkbox,\n.psl-admin-role-pill-list button,\n.psl-row-checkbox")
+    ).toContain("min-inline-size: var(--control-size);\n  min-block-size: var(--control-size);");
+    expect(cssRule("td:has(> .psl-row-checkbox)")).toContain("padding-block: 0;");
+    // The filter menus' Clear button and the set group's expand button are 44px too.
+    expect(cssRule(".button.psl-filter-clear-option")).toContain("min-height: var(--control-size);");
+    expect(cssRule(".psl-set-filter-expand")).toContain("width: var(--control-size);\n  height: var(--control-size);");
+    expect(cssRule(".psl-set-filter-group-header")).toContain("grid-template-columns: minmax(0, 1fr) var(--control-size);");
   });
 
   it("opens the user menu without waiting for avatar profile data", async () => {
@@ -3015,12 +3103,19 @@ describe("AppShell", () => {
     );
   });
 
+  // A rules "##" heading that is an h3, with no "#" heading before it, keeps Bulma's .content h4 look (#684).
+  it("keeps a rules subheading at the h4 look when it is an h3", () => {
+    expect(cssRule(".content h3.psl-rules-subheading")).toContain(
+      "margin-top: 0;\n  margin-bottom: 0.8em;\n  font-family: inherit;\n  font-size: 1.25em;"
+    );
+  });
+
   it("keeps home slogan and card descriptions in normal case", () => {
     expect(normalizedAppStyles).toContain(
       ".league-subtitle,\n.psl-profile-heading .subtitle {\n  color: var(--text-secondary);\n  font-family: \"Cormorant Garamond\", Georgia, serif;\n  font-size: 1.25rem;\n  text-transform: none;\n}"
     );
     expect(normalizedAppStyles).toContain(
-      ".psl-home-card-copy {\n  max-width: 170px;\n  margin-top: 0.35rem;\n  color: var(--text-secondary);\n  font-family: \"Cormorant Garamond\", Georgia, serif;\n  font-size: 0.86rem;\n  line-height: 1.25;\n  text-transform: none;\n}"
+      ".psl-home-card-copy {\n  max-width: 170px;\n  margin-top: 0.35rem;\n  color: var(--text-primary);\n  font-family: \"Cormorant Garamond\", Georgia, serif;\n  font-size: 0.86rem;\n  line-height: 1.25;\n  text-transform: none;\n}"
     );
   });
 

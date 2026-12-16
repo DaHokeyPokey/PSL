@@ -356,6 +356,8 @@ export function SeasonRulesVersionWindow() {
     >
       {viewed ? (
         <section className="box psl-playoff-rules-content">
+          {/* The rules' headings start at h3, under the pop-up's h2 title; here this h2 takes its place (#684). */}
+          <h2 className="is-sr-only">Season rules</h2>
           <RulesVersionText rulesText={viewed.rulesText} />
           <div className="buttons">
             {/* Restore fills the editor that opened this window, so it needs one. */}

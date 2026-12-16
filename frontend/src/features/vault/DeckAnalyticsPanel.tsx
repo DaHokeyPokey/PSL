@@ -8,11 +8,19 @@ interface ChartRow {
   label: string;
 }
 
-function AnalyticsChart({ rows, title }: { rows: readonly ChartRow[]; title: string }) {
+function AnalyticsChart({
+  heading: Heading,
+  rows,
+  title
+}: {
+  heading: "h2" | "h3";
+  rows: readonly ChartRow[];
+  title: string;
+}) {
   const largest = Math.max(1, ...rows.map((row) => row.count));
   return (
     <div className="psl-deck-analytics-chart">
-      <h3 className="psl-deck-analytics-title">{title}</h3>
+      <Heading className="psl-deck-analytics-title">{title}</Heading>
       <ul aria-label={title} className="psl-deck-analytics-rows" role="list">
         {rows.map((row) => (
           <li className="psl-deck-analytics-row" key={row.label}>
@@ -29,7 +37,14 @@ function AnalyticsChart({ rows, title }: { rows: readonly ChartRow[]; title: str
   );
 }
 
-export function DeckAnalyticsPanel({ stacks }: { stacks: readonly DeckCardStack[] }) {
+// The chart names are h3s under a deck's or pop-up's h2; h2s in a deck's own window, under its h1 (#684).
+export function DeckAnalyticsPanel({
+  heading = "h3",
+  stacks
+}: {
+  heading?: "h2" | "h3";
+  stacks: readonly DeckCardStack[];
+}) {
   if (stacks.length === 0) {
     return null;
   }
@@ -38,9 +53,13 @@ export function DeckAnalyticsPanel({ stacks }: { stacks: readonly DeckCardStack[
     <details className="psl-deck-analytics" open>
       <summary className="psl-deck-analytics-summary">Deck composition</summary>
       <div className="psl-deck-analytics-charts">
-        <AnalyticsChart rows={colors.map((row) => ({ ...row, label: COLOR_NAMES[row.label] }))} title="Colors" />
-        <AnalyticsChart rows={manaValues} title="Mana value curve" />
-        <AnalyticsChart rows={types} title="Card types" />
+        <AnalyticsChart
+          heading={heading}
+          rows={colors.map((row) => ({ ...row, label: COLOR_NAMES[row.label] }))}
+          title="Colors"
+        />
+        <AnalyticsChart heading={heading} rows={manaValues} title="Mana value curve" />
+        <AnalyticsChart heading={heading} rows={types} title="Card types" />
       </div>
     </details>
   );

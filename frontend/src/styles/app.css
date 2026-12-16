@@ -215,6 +215,14 @@ h3,
   letter-spacing: 0;
 }
 
+/* A rules "##" heading that is an h3, with no "#" heading before it, keeps Bulma's .content h4 look (#684). */
+.content h3.psl-rules-subheading {
+  margin-top: 0;
+  margin-bottom: 0.8em;
+  font-family: inherit;
+  font-size: 1.25em;
+}
+
 .content p,
 .help,
 .subtitle {
@@ -947,7 +955,7 @@ h3,
   gap: 0.85rem;
 }
 
-.psl-profile-sidebar-panel h1 {
+.psl-profile-sidebar-panel h2 {
   line-height: 1.05;
   overflow-wrap: anywhere;
 }
@@ -1308,7 +1316,8 @@ h3,
 .button.psl-filter-clear-option {
   justify-content: flex-start;
   width: 100%;
-  min-height: 2rem;
+  /* A 44px target, like every other control in the menu (#684). */
+  min-height: var(--control-size);
   margin-bottom: 0.4rem;
   padding: 0 0 0.5rem;
   border: 0;
@@ -1350,7 +1359,7 @@ h3,
 
 .psl-set-filter-group-header {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 2rem;
+  grid-template-columns: minmax(0, 1fr) var(--control-size);
   align-items: center;
   gap: 0.35rem;
 }
@@ -1374,9 +1383,10 @@ h3,
   cursor: not-allowed;
 }
 
+/* A 44px target (#684). */
 .psl-set-filter-expand {
-  width: 2rem;
-  height: 2rem;
+  width: var(--control-size);
+  height: var(--control-size);
   justify-content: center;
   padding: 0;
   border-color: transparent;
@@ -1410,7 +1420,6 @@ h3,
   display: flex;
   align-items: center;
   gap: 0.45rem;
-  min-height: 2rem;
   color: var(--psl-text);
   cursor: pointer;
 }
@@ -3940,14 +3949,16 @@ a.button[aria-disabled="true"] {
 
 .psl-commissioner-setting-group dd,
 .psl-commissioner-setting-group dt,
-.psl-commissioner-person h4,
+.psl-commissioner-person h3,
 .psl-commissioner-person p {
   margin: 0;
 }
 
 .psl-commissioner-setting-group dd,
-.psl-commissioner-person h4 {
+.psl-commissioner-person h3 {
   color: var(--psl-text-strong);
+  /* The text font a seed card's h4 had, not the h3 heading font (#684). */
+  font-family: inherit;
   font-weight: 700;
   overflow-wrap: anywhere;
 }
@@ -4131,9 +4142,11 @@ a.button[aria-disabled="true"] {
   background: var(--psl-surface-raised);
 }
 
-.psl-result-submission h4 {
+.psl-result-submission h3 {
   margin: 0 0 0.2rem;
   color: var(--psl-text-strong);
+  /* The text font its h4 had, not the h3 heading font (#684). */
+  font-family: inherit;
   font-size: 0.95rem;
 }
 
@@ -4205,7 +4218,7 @@ a.button[aria-disabled="true"] {
 }
 
 .psl-playoff-round .title,
-.psl-playoff-match h5,
+.psl-playoff-match h4,
 .psl-playoff-match p,
 .psl-playoff-placements .title,
 .psl-playoff-placements ol {
@@ -4223,7 +4236,7 @@ a.button[aria-disabled="true"] {
   background: var(--psl-surface);
 }
 
-.psl-playoff-match h5,
+.psl-playoff-match h4,
 .psl-playoff-match-players {
   color: var(--psl-text-strong);
   font-weight: 800;
@@ -5834,6 +5847,22 @@ html.psl-document-vault {
   color: var(--accent-gold);
 }
 
+/* The current page's link, as in the approved mockups' nav (#684). */
+.psl-navbar .navbar-start .navbar-item {
+  border-bottom: 3px solid transparent;
+}
+
+.psl-navbar .navbar-start .navbar-item[aria-current="page"] {
+  border-bottom-color: var(--accent-gold);
+  color: var(--accent-gold-hover);
+}
+
+/* The light navbar is a mid tone where the golds fall under 3:1, so the current page underlines in the dark text color. */
+:root[data-psl-theme="light"] .psl-navbar .navbar-start .navbar-item[aria-current="page"] {
+  border-bottom-color: currentColor;
+  color: var(--text-primary);
+}
+
 .psl-navbar-page {
   position: relative;
   min-height: 3.25rem;
@@ -6024,7 +6053,7 @@ html.psl-document-vault {
 .psl-home-card-title,
 .login-banner-title,
 .login-psl-title,
-.psl-profile-sidebar-panel h1,
+.psl-profile-sidebar-panel h2,
 .psl-profile-section-page h2 {
   font-family: "Cinzel", "Trajan Pro", Georgia, serif;
   letter-spacing: 0;
@@ -6460,7 +6489,8 @@ html.psl-document-vault {
   padding: 0 0.38rem;
   border: 1px solid rgba(255, 248, 230, 0.9);
   border-radius: 999px;
-  background: #d43b3b;
+  /* 4.80:1 with the cream count (#684). */
+  background: #cc3535;
   color: #fff8e6;
   font-size: 0.75rem;
   font-weight: 900;
@@ -6468,10 +6498,11 @@ html.psl-document-vault {
   box-shadow: 0 0 16px rgba(212, 59, 59, 0.5);
 }
 
+/* The tiles' glows take the muted text color under 4.5:1; the main one keeps every tile over 5.9:1 (#684). */
 .psl-home-card-copy {
   max-width: 170px;
   margin-top: 0.35rem;
-  color: var(--text-secondary);
+  color: var(--text-primary);
   font-family: "Cormorant Garamond", Georgia, serif;
   font-size: 0.86rem;
   line-height: 1.25;
@@ -6486,6 +6517,13 @@ html.psl-document-vault {
   box-shadow:
     0 0 0 1px rgba(201, 163, 95, 0.12),
     0 1.5rem 4rem rgba(0, 0, 0, 0.38);
+}
+
+/* The Season tile stays dark in the light theme, so its text keeps the dark theme's colors (#684). */
+:root[data-psl-theme="light"] .psl-home-card-primary {
+  --text-primary: #f4e6c8;
+  --accent-gold: #c9a35f;
+  --accent-gold-hover: #dfbd79;
 }
 
 .psl-home-card-primary .psl-home-card-heading {
@@ -6517,6 +6555,11 @@ html.psl-document-vault {
 .psl-home-card-action {
   margin-top: auto;
   padding-top: 0.65rem;
+}
+
+/* The eyebrow sits on the blue glow's peak, where the gold falls under 4.5:1 (#684). */
+.psl-home-card-primary .psl-home-card-eyebrow {
+  color: var(--accent-gold-hover);
 }
 
 @media screen and (max-width: 480px) {
@@ -6677,7 +6720,7 @@ html.psl-document-vault {
   opacity: 1;
 }
 
-.psl-profile-sidebar-panel h1 {
+.psl-profile-sidebar-panel h2 {
   margin: 0;
   color: var(--text-primary);
   font-family: "Cinzel", "Trajan Pro", Georgia, serif;
@@ -10364,6 +10407,39 @@ textarea,
   font-size: 0.875rem;
 }
 
+/* Checkboxes and small icon buttons reach 24×24px; in lists, the Main table checkbox and role-remove button 44px (#684). */
+input[type="checkbox"] {
+  min-inline-size: 1.5rem;
+  min-block-size: 1.5rem;
+}
+
+.psl-commissioner-main-table-checkbox,
+.psl-admin-role-pill-list button,
+.psl-row-checkbox {
+  display: inline-grid;
+  min-inline-size: var(--control-size);
+  min-block-size: var(--control-size);
+  place-items: center;
+}
+
+/* The label is the row checkbox's padding, so its cell keeps rows that are already 44px from growing. */
+td:has(> .psl-row-checkbox) {
+  padding-block: 0;
+}
+
+/* The control-size list above already gives it its height; the label beside it doesn't open it. */
+.psl-admin-permission-tree-expander {
+  min-inline-size: var(--control-size);
+}
+
+/* A checkbox's label in a list is its tap target (#684); align-content centers the column chooser's block labels. */
+.psl-filter-option,
+.psl-deck-library-columns-menu .checkbox,
+.psl-upcoming-candidate-select {
+  min-block-size: var(--control-size);
+  align-content: center;
+}
+
 button:focus-visible,
 button.button:focus-visible,
 a:focus-visible,
@@ -10697,6 +10773,9 @@ textarea.textarea:focus-visible,
   display: grid;
   gap: 0.35rem;
   min-width: 10rem;
+  /* Its 44px rows scroll, as the filter menus' do (#684). */
+  max-height: 18rem;
+  overflow: auto;
   padding: 0.6rem 0.75rem;
   border: 1px solid rgba(184, 134, 47, 0.42);
   border-radius: 8px;
