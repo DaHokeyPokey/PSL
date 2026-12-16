@@ -31,6 +31,7 @@ import {
   updateProfile
 } from "../../api/profile";
 import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionContext";
+import { countLabel } from "../../app/formatCount";
 import { formatOptionalDate } from "../../app/formatTime";
 import { playerName } from "../../app/playerName";
 import { MagicSymbol } from "../../components/MagicSymbol";
@@ -235,7 +236,7 @@ export function ProfilePage() {
     setError(null);
   }
 
-  // Leaving Site Settings drops the timezone form and its unsaved zone, so that asks first, like leaving the page (#361).
+  // Leaving Settings drops the timezone form and its unsaved zone, so that asks first, like leaving the page (#361).
   // The password fields and the profile summary are kept by the page, so they survive the switch.
   function leaveSettings(next: () => void) {
     if (!isTimezoneUnsaved) {
@@ -762,7 +763,7 @@ export function ProfilePage() {
                   onClick={showSettings}
                   type="button"
                 >
-                  Site Settings
+                  Settings
                 </button>
               </nav>
             </>
@@ -982,7 +983,7 @@ function AccountSettingsPanel({
     <section aria-labelledby="account-settings-heading" className="psl-profile-section-page">
       <div className="psl-profile-notifications-header">
         <div className="psl-profile-notifications-title">
-          <h2 id="account-settings-heading">Account settings</h2>
+          <h2 id="account-settings-heading">Settings</h2>
         </div>
         <button className="button psl-vault-action-button" onClick={onBack} type="button">
           Dashboard
@@ -1360,7 +1361,7 @@ function DashboardLeagueStatsPanel({
         />
         <div className="psl-profile-dashboard-metric-layout psl-profile-league-stats">
           <div
-            aria-label={`Career win rate ${leagueStats.careerWinRate} with ${leagueStats.careerWins} wins and ${leagueStats.careerLosses} losses`}
+            aria-label={`Career win rate ${leagueStats.careerWinRate} with ${countLabel(leagueStats.careerWins, "win")} and ${countLabel(leagueStats.careerLosses, "loss", "losses")}`}
             className="psl-profile-win-rate-ring"
             role="img"
             style={winRateRingStyle(leagueStats.careerWinRate)}

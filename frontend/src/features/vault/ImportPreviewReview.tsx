@@ -2,6 +2,7 @@ import { useRef, useState, type ChangeEvent, type Ref } from "react";
 import { flushSync } from "react-dom";
 
 import type { ImportPreview } from "../../api/imports";
+import { countLabel, formatCount } from "../../app/formatCount";
 import {
   importReadiness,
   rowBlocksImport,
@@ -24,7 +25,7 @@ const STATUSES: Record<RowStatus, { count: keyof ImportPreview["counts"]; symbol
   unresolved: { count: "unresolved", symbol: "✕", label: "Not found", filter: "Unresolved" },
   // This filter also lists every row the user excluded.
   unsupported: { count: "unsupported", symbol: "⊘", label: "Unsupported section", filter: "Excluded/Unsupported" },
-  parse_error: { count: "parseError", symbol: "✕", label: "Parse error", filter: "Errors" }
+  parse_error: { count: "parseError", symbol: "✕", label: "Unreadable", filter: "Errors" }
 };
 const STATUS_ORDER = Object.keys(STATUSES) as RowStatus[];
 
@@ -81,7 +82,7 @@ export function RowPager({
   const first = page * pageSize;
   return (
     <div className="psl-import-pager">
-      <p aria-live="polite">{`Showing ${first + 1}–${Math.min(first + pageSize, total)} of ${total}`}</p>
+      <p aria-live="polite">{`Showing ${formatCount(first + 1)}–${formatCount(Math.min(first + pageSize, total))} of ${formatCount(total)}`}</p>
       {/* aria-disabled, not disabled, so focus stays on the button at the first or last page. */}
       {pageCount > 1 ? (
         <>
@@ -105,10 +106,6 @@ export function RowPager({
       ) : null}
     </div>
   );
-}
-
-function rowCount(count: number): string {
-  return `${count} ${count === 1 ? "row" : "rows"}`;
 }
 
 // Review of a ready preview: filters, pages, printing choices and exclusions are local, so nothing here calls the API.
@@ -157,11 +154,11 @@ export function ImportPreviewReview({
     }))
   ];
   const readiness = importReadiness(preview, rowStates);
-  let readinessText = `Ready: ${rowCount(readiness.included)} to import.`;
+  let readinessText = `Ready: ${countLabel(readiness.included, "row")} to import.`;
   if (readiness.included === 0) {
     readinessText = "Not ready: include at least one row.";
   } else if (!readiness.ready) {
-    readinessText = `Not ready: ${rowCount(readiness.blocking)} to resolve. Choose a printing or exclude each one.`;
+    readinessText = `Not ready: ${countLabel(readiness.blocking, "row")} to resolve. Choose a printing or exclude each one.`;
   }
 
   function chooseFilter(next: RowStatus | "all") {
@@ -190,7 +187,7 @@ export function ImportPreviewReview({
     );
     const count = next.filter((state, position) => state !== rowStates[position]).length;
     onRowStatesChange(next);
-    setBulkMessage(`Excluded ${rowCount(count)} that could not be imported yet. Use the Include checkbox to restore a row.`);
+    setBulkMessage(`Excluded ${countLabel(count, "row")} that could not be imported yet. Use the Include checkbox to restore a row.`);
   }
 
   return (
@@ -225,14 +222,14 @@ export function ImportPreviewReview({
         </div>
         <div>
           <dt>Total rows</dt>
-          <dd>{preview.totalRows}</dd>
+          <dd>{formatCount(preview.totalRows)}</dd>
         </div>
         {STATUS_ORDER.map((status) => (
           <div key={status}>
             <dt>
               <StatusLabel status={status} />
             </dt>
-            <dd>{preview.counts[STATUSES[status].count]}</dd>
+            <dd>{formatCount(preview.counts[STATUSES[status].count])}</dd>
           </div>
         ))}
       </dl>
@@ -246,7 +243,7 @@ export function ImportPreviewReview({
             ref={filter === option.value ? activeFilterRef : undefined}
             type="button"
           >
-            {`${option.label} (${option.count})`}
+            {`${option.label} (${formatCount(option.count)})`}
           </button>
         ))}
       </div>

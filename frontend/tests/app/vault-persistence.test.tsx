@@ -2749,7 +2749,7 @@ describe("Vault and season persistence", () => {
   });
 
   // Pre-Week 1 locks when round 1 ends, not when a next match starts (#527).
-  it("opens a locked Pre-Week 1 read-only in its window, saying round 1 is over", async () => {
+  it("opens a locked Pre-Week 1 read-only in its window, saying Week 1 is over", async () => {
     const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = requestUrl(input);
@@ -2777,7 +2777,7 @@ describe("Vault and season persistence", () => {
       </MemoryDataRouter>
     );
 
-    expect(await screen.findByText("Pre-Week 1 is locked: round 1 is over.")).toBeTruthy();
+    expect(await screen.findByText("Pre-Week 1 is locked: Week 1 is over.")).toBeTruthy();
     expect(screen.getByText("2 × Lightning Bolt (foil)")).toBeTruthy();
     expect(screen.queryByText(/your next match has started/)).toBeNull();
     expect(screen.queryByRole("checkbox", { name: "Select Lightning Bolt" })).toBeNull();

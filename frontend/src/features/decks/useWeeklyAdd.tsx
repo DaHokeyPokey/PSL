@@ -475,8 +475,8 @@ export function useWeeklyAdd(
             {isLockedWeek ? (
               <p>
                 {weeklyAddWeekLabel(allowance.weekNumber)} is locked:{" "}
-                {/* Pre-Week 1 locks when round 1 ends; every other week when the next match starts. */}
-                {allowance.weekNumber === 1 ? "round 1 is over." : "your next match has started."}
+                {/* Pre-Week 1 locks when Week 1 ends; every other week when the next match starts. */}
+                {allowance.weekNumber === 1 ? "Week 1 is over." : "your next match has started."}
               </p>
             ) : null}
             <p>

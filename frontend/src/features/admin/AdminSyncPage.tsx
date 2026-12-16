@@ -9,6 +9,7 @@ import {
 } from "../../api/admin";
 import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { countLabel } from "../../app/formatCount";
 import { formatLogTime } from "../../app/formatTime";
 import { hasPermission } from "../../auth/permissions";
 import { useConfirmAction } from "../../components/useConfirmAction";
@@ -228,12 +229,12 @@ function SyncRunDetails({ run }: { run: ScryfallSyncRunSummary | null }) {
         ) : null}
       </div>
       <div className="psl-sync-metrics">
-        <span>{run.setsSeenCount} sets seen</span>
-        <span>{run.setsUpsertedCount} sets upserted</span>
-        <span>{run.setsFailedCount} sets failed</span>
-        <span>{run.cardsSeenCount} cards seen</span>
-        <span>{run.cardsUpsertedCount} cards upserted</span>
-        <span>{run.cardsFailedCount} cards failed</span>
+        <span>{`${countLabel(run.setsSeenCount, "set")} seen`}</span>
+        <span>{`${countLabel(run.setsUpsertedCount, "set")} updated`}</span>
+        <span>{`${countLabel(run.setsFailedCount, "set")} failed`}</span>
+        <span>{`${countLabel(run.cardsSeenCount, "card")} seen`}</span>
+        <span>{`${countLabel(run.cardsUpsertedCount, "card")} updated`}</span>
+        <span>{`${countLabel(run.cardsFailedCount, "card")} failed`}</span>
       </div>
     </article>
   );

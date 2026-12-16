@@ -15,6 +15,7 @@ import { useNavigate } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { countLabel } from "../../app/formatCount";
 import { formatDateRange, formatOptionalDate } from "../../app/formatTime";
 import { hasPermission } from "../../auth/permissions";
 import {
@@ -552,7 +553,7 @@ export function UpcomingSeasonsPage() {
               <div className="psl-upcoming-collapse-cell">
                 <span>Participants</span>
                 <strong>{participantFraction(selectedSeason)}</strong>
-                <small>{selectedSeason.pendingInviteCount} pending invites</small>
+                <small>{countLabel(selectedSeason.pendingInviteCount, "pending invite")}</small>
               </div>
               <div className="psl-upcoming-collapse-cell psl-upcoming-collapse-phase">
                 <span>Status</span>
@@ -746,16 +747,16 @@ export function UpcomingSeasonsPage() {
                       />
                       <ReadonlyField
                         label="Initial pack count"
-                        value={`${selectedSeason.initialPackCount} packs`}
+                        value={countLabel(selectedSeason.initialPackCount, "pack")}
                       />
                       <ReadonlyField
                         label="Season packs"
-                        value={`${selectedSeason.seasonPackCount} packs`}
+                        value={countLabel(selectedSeason.seasonPackCount, "pack")}
                       />
                       {selectedSeason.additionalSelectedSets.length > 0 ? (
                         <ReadonlyField
                           label="Additional set packs"
-                          value={`${selectedSeason.secondarySeasonPackCount} packs`}
+                          value={countLabel(selectedSeason.secondarySeasonPackCount, "pack")}
                         />
                       ) : null}
                       <ReadonlyField

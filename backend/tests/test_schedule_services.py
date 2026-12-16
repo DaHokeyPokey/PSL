@@ -729,7 +729,7 @@ def test_publish_schedule_refuses_rounds_that_start_after_the_regular_season() -
 
     assert error.value.blockers == ("schedule_exceeds_regular_season",)
     assert error.value.code == "schedule_publish_blocked"
-    assert error.value.message == "The schedule's last round starts after the regular season ends."
+    assert error.value.message == "The schedule's last week starts after the regular season ends."
     assert draft.status is SeasonScheduleStatus.DRAFT
 
 

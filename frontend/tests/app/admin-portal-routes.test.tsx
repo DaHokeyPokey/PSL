@@ -1,5 +1,6 @@
 import { MemoryDataRouter } from "../dataRouter";
 import { findStepDialog, fireConfirmStep } from "../confirmStep";
+import { switchLocale } from "../locale";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
@@ -82,9 +83,21 @@ function rolesResponse(): Response {
   });
 }
 
-function permissionsResponse(): Response {
+function permissionsResponse(withWebsiteLogs = false): Response {
+  const websiteLogs = {
+    id: "permission-3",
+    module_name: "audit",
+    action: "read",
+    permission_key: "audit.read",
+    display_name: "Audit Read",
+    description: "View website logs.",
+    is_wildcard: false,
+    is_admin_only: true,
+    is_assignable: true
+  };
   return jsonResponse({
     permissions: [
+      ...(withWebsiteLogs ? [websiteLogs] : []),
       {
         id: "permission-1",
         module_name: "role_management",
@@ -120,11 +133,11 @@ function syncStatusResponse(syncMode = "manual"): Response {
       status: "succeeded",
       started_at: "2026-05-25T12:00:00Z",
       finished_at: "2026-05-25T12:02:00Z",
-      sets_seen_count: 2,
-      sets_upserted_count: 2,
+      sets_seen_count: 1070,
+      sets_upserted_count: 1,
       sets_failed_count: 0,
-      cards_seen_count: 5,
-      cards_upserted_count: 5,
+      cards_seen_count: 120278,
+      cards_upserted_count: 80781,
       cards_failed_count: 0,
       safe_error_summary: null
     }
@@ -277,6 +290,8 @@ describe("Admin portal routes", () => {
     renderAt("/admin");
 
     expect(await screen.findByRole("heading", { name: "Members" })).toBeTruthy();
+    // One member, not "1 members" (#686).
+    expect(await screen.findByText("Page 1 of 1 · 1 member")).toBeTruthy();
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledTimes(3);
     });
@@ -809,7 +824,7 @@ describe("Admin portal routes", () => {
     const deleteDialog = await findStepDialog("Delete role");
     expect(
       within(deleteDialog).getByText(
-        "Delete the custom role Scorekeeper? This removes the role from future assignment and is recorded by the backend audit flow. This can't be undone in the app."
+        "Delete the custom role Scorekeeper? This removes the role from future assignment and is recorded in the website logs. This can't be undone in the app."
       )
     ).toBeTruthy();
     expect(within(deleteDialog).getByRole("button", { name: "Delete role" }).className).toContain("is-danger");
@@ -827,7 +842,7 @@ describe("Admin portal routes", () => {
         return Promise.resolve(rolesResponse());
       }
       if (url.includes("/admin/rbac/permissions")) {
-        return Promise.resolve(permissionsResponse());
+        return Promise.resolve(permissionsResponse(true));
       }
       return Promise.resolve(jsonResponse({}));
     });
@@ -836,6 +851,11 @@ describe("Admin portal routes", () => {
     renderAt("/admin/roles-permissions");
 
     expect(await screen.findByRole("heading", { name: "Roles & Permissions" })).toBeTruthy();
+    // The audit module is "Website logs", and each module's count agrees in number (#686).
+    expect(await screen.findByRole("heading", { name: "Website logs" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Website logs" })).toBeTruthy();
+    expect(screen.queryByText("Audit")).toBeNull();
+    expect(screen.getAllByText("1 permission")).toHaveLength(3);
     expect(await screen.findByText("role_management.read")).toBeTruthy();
     expect(screen.getAllByText("Admin").length).toBeGreaterThan(0);
     expect(screen.getAllByText("scryfall_sync.write").length).toBeGreaterThan(0);
@@ -860,6 +880,7 @@ describe("Admin portal routes", () => {
     ["manual", "Mode: Manual (Sync button only)"],
     ["worker", "Mode: Worker (syncs at startup and every 6 hours)"]
   ])("reuses the Scryfall sync surface inside the Admin portal shell in %s mode", async (syncMode, modeText) => {
+    switchLocale("en-US");
     const fetchMock = vi.fn((url: string) => {
       if (url.includes("/auth/me")) {
         return Promise.resolve(verifiedUserResponse(["scryfall_sync.write"]));
@@ -878,6 +899,17 @@ describe("Admin portal routes", () => {
     expect(await screen.findAllByText("Succeeded")).toHaveLength(2);
     expect(screen.getByText(modeText)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Run sync" })).toBeTruthy();
+    // Counts agree in number and group thousands; "updated", not "upserted" (#686).
+    expect(
+      Array.from(document.querySelectorAll(".psl-sync-metrics span"), (metric) => metric.textContent)
+    ).toEqual([
+      "1,070 sets seen",
+      "1 set updated",
+      "0 sets failed",
+      "120,278 cards seen",
+      "80,781 cards updated",
+      "0 cards failed"
+    ]);
   });
 
   it("loads database health without exposing backend internals", async () => {
@@ -924,7 +956,10 @@ describe("Admin portal routes", () => {
     expect(await screen.findByText("role.user_role_grant")).toBeTruthy();
     expect(screen.getByText("Jul 4, 2026, 8:00 AM EDT")).toBeTruthy();
     expect(screen.queryByText(/T\d{2}:\d{2}:\d{2}Z/)).toBeNull();
-    expect(screen.getByText("succeeded")).toBeTruthy();
+    expect(screen.queryByText("succeeded")).toBeNull();
+    expect(screen.getByText("Succeeded", { selector: ".psl-admin-status-badge" })).toBeTruthy();
+    expect(screen.getByText("Search website log entries.")).toBeTruthy();
+    expect(screen.queryByText(/audit|debugging/i)).toBeNull();
     expect(screen.getByText('"role": "scorekeeper"')).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Log search"), { target: { value: "role" } });
     fireEvent.change(screen.getByLabelText("Outcome"), { target: { value: "succeeded" } });

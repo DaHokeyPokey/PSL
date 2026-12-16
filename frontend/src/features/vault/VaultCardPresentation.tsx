@@ -29,6 +29,7 @@ import {
   type SetSearchItem
 } from "../../api/cards";
 import { ApiClientError } from "../../api/client";
+import { countLabel, formatCount } from "../../app/formatCount";
 import {
   type DeckCardSummary,
   type ProfileDeckCollection,
@@ -1721,12 +1722,12 @@ export function vaultDeckTotalCardCount(deck: VaultDeck): number {
 }
 
 export function totalCardCountLabel(totalCardCount: number): string {
-  return `${totalCardCount} total card${totalCardCount === 1 ? "" : "s"}`;
+  return countLabel(totalCardCount, "total card");
 }
 
 // A Collection's count, with no size target (#283): "1 card", "4 cards".
 export function deckCardCountLabel(cardCount: number): string {
-  return `${cardCount} card${cardCount === 1 ? "" : "s"}`;
+  return countLabel(cardCount, "card");
 }
 
 export function deckCardSummaryFromVaultCard(card: VaultCardSummary): DeckCardSummary {
@@ -2043,8 +2044,8 @@ export function vaultCardTotalsLabel(
 ): string {
   const printings = new Set(ownedCards.map((card) => card.cardId)).size;
   const copies = ownedCards.reduce((total, card) => total + card.quantity, 0);
-  const counts = `${printings} printing${printings === 1 ? "" : "s"} · ${copies} cop${copies === 1 ? "y" : "ies"}`;
-  return completion ? `${completion.owned} / ${completion.total} owned · ${counts}` : counts;
+  const counts = `${countLabel(printings, "printing")} · ${countLabel(copies, "copy", "copies")}`;
+  return completion ? `${formatCount(completion.owned)} / ${formatCount(completion.total)} owned · ${counts}` : counts;
 }
 
 export function ownedVaultCardFromProfileVaultEntry(entry: ProfileVaultEntry): OwnedVaultCard {
@@ -2231,12 +2232,17 @@ export function vaultPagination(
   const currentPage = Math.min(totalPages, Math.max(1, requestedPage));
   const startIndex = totalCount === 0 ? 0 : (currentPage - 1) * pageSize;
   const endIndex = Math.min(startIndex + pageSize, totalCount);
-  const range = totalCount === 0 ? "0" : startIndex + 1 === endIndex ? String(endIndex) : `${startIndex + 1}-${endIndex}`;
+  const range =
+    totalCount === 0
+      ? "0"
+      : startIndex + 1 === endIndex
+        ? formatCount(endIndex)
+        : `${formatCount(startIndex + 1)}-${formatCount(endIndex)}`;
 
   return {
     currentPage,
     endIndex,
-    rangeText: `${range} out of ${totalCount} ${noun}${totalCount === 1 ? "" : "s"}`,
+    rangeText: `${range} out of ${countLabel(totalCount, noun)}`,
     startIndex,
     totalPages
   };
@@ -2278,13 +2284,13 @@ export function vaultSearchPagination(
     totalCount === 0
       ? "0"
       : startIndex + 1 === endIndex
-        ? String(endIndex)
-        : `${startIndex + 1}-${endIndex}`;
+        ? formatCount(endIndex)
+        : `${formatCount(startIndex + 1)}-${formatCount(endIndex)}`;
 
   return {
     currentPage,
     endIndex,
-    rangeText: `${range} out of ${totalCount} card${totalCount === 1 ? "" : "s"}`,
+    rangeText: `${range} out of ${countLabel(totalCount, "card")}`,
     startIndex,
     totalPages
   };

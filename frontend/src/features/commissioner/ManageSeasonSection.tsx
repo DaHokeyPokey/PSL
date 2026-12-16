@@ -49,6 +49,8 @@ const PACK_ERROR_FIELDS: Partial<Record<string, PackField>> = {
 
 interface SeasonSettingsForm {
   selectedSetId: string;
+  // Shown in place of the set's ID (#686); never sent.
+  selectedSetLabel: string;
   seasonStartDate: string;
   weekStartDay: WeekDay;
   businessTimezone: string;
@@ -247,8 +249,9 @@ export function ManageSeasonSection({ seasonId }: { seasonId: string }) {
   }
 
   function handleSelectSet(set: SetSearchItem) {
-    setSettingsForm((current) => (current ? { ...current, selectedSetId: set.id } : current));
-    setSetSearchQuery(`${set.name} (${set.code.toUpperCase()})`);
+    const label = `${set.name} (${set.code.toUpperCase()})`;
+    setSettingsForm((current) => (current ? { ...current, selectedSetId: set.id, selectedSetLabel: label } : current));
+    setSetSearchQuery(label);
     setSetSearchResults(null);
   }
 
@@ -665,8 +668,8 @@ function SeasonParticipants({
                 return (
                   <tr key={participant.id}>
                     <td>{participantLabel}</td>
-                    <td>{participant.role}</td>
-                    <td>{participant.status}</td>
+                    <td>{formatLifecyclePhase(participant.role)}</td>
+                    <td>{formatLifecyclePhase(participant.status)}</td>
                     <td>
                       {canRemove ? (
                         <button
@@ -763,7 +766,7 @@ function SeasonSettingsFields({
               </button>
             </div>
           </div>
-          <p className="help">Selected set: {form.selectedSetId || "None"}</p>
+          <p className="help">Selected set: {form.selectedSetLabel || "None"}</p>
           {setSearchResults ? (
             <div className="buttons mt-2">
               {setSearchResults.items.map((set) => (
@@ -829,7 +832,7 @@ function SeasonSettingsFields({
       <div className="columns">
         <div className="column">
           <label className="label" htmlFor="business-timezone">
-            Business timezone
+            Rules timezone
           </label>
           <input
             className="input"
@@ -984,6 +987,7 @@ function formFromSeason(season: SeasonDetail): SeasonSettingsForm {
     seasonPackCount: String(season.seasonPackCount),
     seasonStartDate: season.seasonStartDate ?? "",
     selectedSetId: season.selectedSetId ?? "",
+    selectedSetLabel: setSearchLabel(season),
     weekStartDay: season.weekStartDay
   };
 }
