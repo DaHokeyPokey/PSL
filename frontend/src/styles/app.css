@@ -3091,13 +3091,22 @@ a.button[aria-disabled="true"] {
   font-weight: 800;
 }
 
+/* The app's success and danger text colours: the dark theme's own green and red fall under 3:1 on their tint. */
 .psl-create-season-publish-checklist .is-done .psl-create-season-check-icon {
   background: var(--psl-green-soft);
-  color: var(--psl-green);
+  color: #86df9f;
 }
 
 .psl-create-season-publish-checklist .is-needed .psl-create-season-check-icon {
   background: var(--psl-red-soft);
+  color: #ff8d8d;
+}
+
+:root[data-psl-theme="light"] .psl-create-season-publish-checklist .is-done .psl-create-season-check-icon {
+  color: var(--psl-green);
+}
+
+:root[data-psl-theme="light"] .psl-create-season-publish-checklist .is-needed .psl-create-season-check-icon {
   color: var(--psl-red);
 }
 
@@ -3105,6 +3114,7 @@ a.button[aria-disabled="true"] {
   color: var(--psl-text-muted);
 }
 
+.psl-create-season-publish-checklist .is-kept .psl-create-season-check-icon,
 .psl-create-season-publish-checklist .is-rule .psl-create-season-check-icon {
   background: var(--psl-blue-soft);
   color: var(--psl-blue);

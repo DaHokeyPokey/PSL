@@ -118,6 +118,7 @@ const PUBLISH_CHECKLIST: Array<{ check: PublishCheck; field: string; kind?: "ifU
 ];
 const CHECK_STATUS = {
   done: { icon: "✓", text: "Done: " },
+  kept: { icon: "i", text: "Allowed: " },
   needed: { icon: "!", text: "Needed: " },
   rule: { icon: "i", text: "Rule: " }
 };
@@ -586,6 +587,8 @@ export function CreateSeasonForm() {
           const savedSeason = await persistDraft(draftId);
           draftId = savedSeason.id;
           setDrafts((current) => upsertDraft(current, savedSeason));
+          // The ref too, so deleting this draft after a failed publish starts the form over (#688).
+          activeDraftIdRef.current = savedSeason.id;
           setActiveDraftId(savedSeason.id);
           setActiveDraftName(savedSeason.name);
           const publishedSeason = await publishSeason(savedSeason.id);
@@ -705,7 +708,13 @@ export function CreateSeasonForm() {
               </div>
             </div>
 
-            <PublishChecklist canPublish={canPublishSeason} id={publishChecklistId} unmetChecks={unmetPublishChecks} />
+            <PublishChecklist
+              canPublish={canPublishSeason}
+              id={publishChecklistId}
+              onGo={() => setOpenSetPicker(null)}
+              unmetChecks={unmetPublishChecks}
+              weekDay={seasonStartWeekDay(form, activeDraft)}
+            />
 
             <div className="psl-create-season-publish-panel">
               <p className="heading">Draft status</p>
@@ -925,11 +934,16 @@ export function CreateSeasonForm() {
 function PublishChecklist({
   canPublish,
   id,
-  unmetChecks
+  onGo,
+  unmetChecks,
+  weekDay
 }: {
   canPublish: boolean;
   id: string;
+  // Runs before Go moves focus, so nothing open covers the field.
+  onGo: () => void;
   unmetChecks: PublishCheck[];
+  weekDay: ReturnType<typeof seasonStartWeekDay>;
 }) {
   const headingId = useId();
   const rows = PUBLISH_CHECKLIST.filter((row) => row.kind !== "ifUnmet" || unmetChecks.includes(row.check));
@@ -951,22 +965,23 @@ function PublishChecklist({
         <ul>
           {rows.map((row) => {
             const isUnmet = unmetChecks.includes(row.check);
-            const status = isUnmet ? "needed" : row.kind === "rule" ? "rule" : "done";
+            const status = checklistRowStatus(row, isUnmet, weekDay);
             return (
               <li className={`is-${status}`} key={row.check}>
                 <span aria-hidden="true" className="psl-create-season-check-icon">
                   {CHECK_STATUS[status].icon}
                 </span>
                 <span className="is-sr-only">{CHECK_STATUS[status].text}</span>
-                <span>{row.label}</span>
+                <span>{status === "kept" ? "Starts off its week start day, kept as saved" : row.label}</span>
                 {isUnmet ? (
                   <button
                     aria-label={`Go to ${row.field}`}
                     className="button psl-create-season-check-go"
-                    // Every field's control carries its label as aria-label.
-                    onClick={(event) =>
-                      event.currentTarget.form?.querySelector<HTMLElement>(`[aria-label="${row.field}"]`)?.focus()
-                    }
+                    onClick={(event) => {
+                      onGo();
+                      // Every field's control carries its label as aria-label.
+                      event.currentTarget.form?.querySelector<HTMLElement>(`[aria-label="${row.field}"]`)?.focus();
+                    }}
                     type="button"
                   >
                     Go <span aria-hidden="true">›</span>
@@ -981,6 +996,21 @@ function PublishChecklist({
       )}
     </section>
   );
+}
+
+// The week-day rule checks nothing without a start date, and lets a saved draft keep its stored pair (#600).
+function checklistRowStatus(
+  row: (typeof PUBLISH_CHECKLIST)[number],
+  isUnmet: boolean,
+  weekDay: ReturnType<typeof seasonStartWeekDay>
+): keyof typeof CHECK_STATUS {
+  if (isUnmet) {
+    return "needed";
+  }
+  if (row.check === "weekDay" && weekDay === "kept") {
+    return "kept";
+  }
+  return row.kind === "rule" || (row.check === "weekDay" && weekDay === "blank") ? "rule" : "done";
 }
 
 function DateField({
@@ -1386,15 +1416,23 @@ function RequiredLabel({ children, required = false }: { children: ReactNode; re
 
 // As the server: a start date off the week start day is refused, unless a saved draft keeps both as stored (#600).
 function seasonStartWeekDayError(form: CreateSeasonFormState, stored?: SeasonDetail): string | null {
+  return seasonStartWeekDay(form, stored) === "off" ? SEASON_START_WEEK_DAY_ERROR : null;
+}
+
+// Where the start date falls against the week start day: "kept" is a saved draft's stored off-day pair (#600, #688).
+function seasonStartWeekDay(form: CreateSeasonFormState, stored?: SeasonDetail): "blank" | "kept" | "off" | "on" {
   if (!form.seasonStartDate) {
-    return null;
+    return "blank";
   }
   const startDay = new Date(`${form.seasonStartDate}T00:00:00Z`)
     .toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long" })
     .toLowerCase();
+  if (startDay === form.weekStartDay) {
+    return "on";
+  }
   const keepsStored =
     stored?.seasonStartDate === form.seasonStartDate && stored.weekStartDay === form.weekStartDay;
-  return startDay === form.weekStartDay || keepsStored ? null : SEASON_START_WEEK_DAY_ERROR;
+  return keepsStored ? "kept" : "off";
 }
 
 function draftFormProblems(form: CreateSeasonFormState, stored?: SeasonDetail): FormProblem[] {
