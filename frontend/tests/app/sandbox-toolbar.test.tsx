@@ -9,8 +9,12 @@ import { confirmStep, findStepDialog } from "../confirmStep";
 import { readFileSync } from "node:fs";
 
 import type { SandboxStatus } from "../../src/api/sandbox";
-import { SandboxToolbar } from "../../src/app/SandboxToolbar";
-import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
+import { SandboxToolbar, SandboxToolbarPlaceholder } from "../../src/app/SandboxToolbar";
+import {
+  SANDBOX_OFFSET_STORAGE_KEY,
+  SANDBOX_TOOLBAR_COLLAPSED_HEIGHT_STORAGE_KEY,
+  SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY
+} from "../../src/app/sandboxClock";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
 vi.unmock("../../src/api/sandbox");
@@ -162,6 +166,8 @@ afterEach(() => {
   localStorage.removeItem(SANDBOX_OFFSET_STORAGE_KEY);
   localStorage.removeItem(COLLAPSED_KEY);
   localStorage.removeItem(SEASON_KEY);
+  localStorage.removeItem(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY);
+  localStorage.removeItem(SANDBOX_TOOLBAR_COLLAPSED_HEIGHT_STORAGE_KEY);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -497,6 +503,45 @@ describe("SandboxToolbar", () => {
     expect(localStorage.getItem(COLLAPSED_KEY)).toBe("false");
   });
 
+  it("keeps its open height without a week's summary, and its collapsed height, for the next page load to hold (#687)", async () => {
+    // jsdom has no layout: the open bar is 180px tall, 260px with a week's summary, and 40px collapsed.
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+      if (!this.querySelector("#psl-sandbox-tools")) {
+        return 40;
+      }
+      return this.querySelector(".psl-sandbox-toolbar-summary") ? 260 : 180;
+    });
+    stubReload();
+    mockFetch(() => jsonResponse(weekSummaryBody()));
+    const user = userEvent.setup();
+    const toolbar = renderToolbar();
+    const openHeight = () => localStorage.getItem(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY);
+    const collapsedHeight = () => localStorage.getItem(SANDBOX_TOOLBAR_COLLAPSED_HEIGHT_STORAGE_KEY);
+
+    expect(openHeight()).toBe("180");
+    expect(collapsedHeight()).toBeNull();
+
+    // A week's summary leaves with the next reload, so the bar is never kept at its height.
+    await user.click(within(toolbar).getByRole("button", { name: "Complete this week" }));
+    await confirmStep(user, "Complete week");
+    await within(toolbar).findByRole("region", { name: "Week summary" });
+    expect(openHeight()).toBe("180");
+    await user.click(within(toolbar).getByRole("button", { name: "Hide sandbox tools" }));
+    expect(collapsedHeight()).toBe("40");
+    expect(openHeight()).toBe("180");
+    await user.click(within(toolbar).getByRole("button", { name: "Show sandbox tools" }));
+    expect(within(toolbar).getByRole("region", { name: "Week summary" })).toBeTruthy();
+    expect(openHeight()).toBe("180");
+    expect(collapsedHeight()).toBe("40");
+
+    // The next page load holds the open height, or the collapsed one when the bar was left collapsed.
+    const open = render(<SandboxToolbarPlaceholder />);
+    expect((open.container.firstElementChild as HTMLElement).style.height).toBe("180px");
+    await user.click(within(toolbar).getByRole("button", { name: "Hide sandbox tools" }));
+    const collapsed = render(<SandboxToolbarPlaceholder />);
+    expect((collapsed.container.firstElementChild as HTMLElement).style.height).toBe("40px");
+  });
+
   it("keeps working when storage is blocked", async () => {
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new Error("Storage blocked");
@@ -625,6 +670,13 @@ describe("sandbox toolbar in the app shell", () => {
     expect(appStyles).toContain(
       ".psl-app.psl-app-vault:has(> .psl-sandbox-toolbar) {\n  grid-template-rows: auto auto minmax(0, 1fr);\n}"
     );
+  });
+
+  it("keeps the space held for the bar unseen (#687)", () => {
+    const appStyles = readFileSync("src/styles/app.css", "utf-8").replace(/\r\n/g, "\n");
+
+    // The held space carries the bar's class, so the vault layout's toolbar row rule above applies to it too.
+    expect(appStyles).toContain(".psl-sandbox-toolbar-placeholder {\n  visibility: hidden;\n}");
   });
 
   it("lets the toolbar's groups and selects shrink so a long option label cannot widen the page", () => {

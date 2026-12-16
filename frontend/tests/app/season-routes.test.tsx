@@ -983,7 +983,179 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+// One rule's body in app.css, from its selector line to its closing brace.
+function seasonPageCssRule(selector: string): string {
+  const styles = readFileSync("src/styles/app.css", "utf-8").replace(/\r\n/g, "\n");
+  return styles.split(`\n${selector} {\n`)[1]?.split("\n}")[0] ?? "";
+}
+
 describe("season routes", () => {
+  it("titles the season page from its route while the season loads, then fills in its name in place (#687)", async () => {
+    let answerSeason: () => void = () => undefined;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/seasons/season-1")) {
+        await new Promise<void>((resolve) => {
+          answerSeason = resolve;
+        });
+      }
+      return seasonPageResponse(url);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    const mainNavigation = await screen.findByRole("navigation", { name: "main navigation" });
+    const title = within(mainNavigation).getByRole("heading", { level: 1 });
+    expect(title.textContent).toBe("Season / Playoffs");
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith("/api/v1/seasons/season-1", expect.anything());
+    });
+    expect(title.textContent).toBe("Season / Playoffs");
+
+    answerSeason();
+
+    await waitFor(() => {
+      expect(title.textContent).toBe("Friday Sealed");
+    });
+    expect(within(mainNavigation).getAllByRole("heading", { level: 1 })).toEqual([title]);
+    // One line, cut short with an ellipsis: a long season name cannot change the title's height.
+    const titleRule = readFileSync("src/styles/app.css", "utf-8").replace(/\r\n/g, "\n").split("\n.psl-navbar-page-title {\n")[1];
+    expect(titleRule.split("\n}")[0]).toContain("white-space: nowrap;");
+  });
+
+  it.each([
+    ["/seasons/season-1/playoffs/bracket-1", "member", "published", "Playoffs"],
+    ["/seasons/season-1/playoffs/bracket-1", "commissioner", "draft", "Playoffs"],
+    ["/seasons/season-1/playoffs/bracket-1", "member", "draft", "Playoffs"],
+    ["/seasons/season-1/playoffs/bracket-1/regular-season", "member", "published", "Regular Season"]
+  ] as const)(
+    "shows %s's own heading in place while its data loads, and keeps it once loaded, for a %s with a %s bracket (#687)",
+    async (path, role, bracketStatus, name) => {
+      let answerData: () => void = () => undefined;
+      const dataHeld = new Promise<void>((resolve) => {
+        answerData = resolve;
+      });
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/auth/me")) {
+          return role === "commissioner" ? verifiedUserResponse(["playoffs.write"]) : verifiedUserResponse();
+        }
+        await dataHeld;
+        if (url.endsWith("/seasons/season-1")) {
+          return jsonResponse(seasonEnvelope(role, "active"));
+        }
+        if (url.includes("/seasons/season-1/participants")) {
+          return jsonResponse(participantsResponse(role === "commissioner"));
+        }
+        if (url.endsWith("/playoffs/bracket-1/regular-season")) {
+          return jsonResponse(regularSeasonSnapshotEnvelope());
+        }
+        if (url.endsWith("/playoffs/bracket-1")) {
+          return jsonResponse(playoffBracketEnvelope(bracketStatus));
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }) as unknown as typeof fetch;
+
+      renderAt(path);
+
+      const heading = await screen.findByRole("heading", { level: 2, name });
+      expect(headingProblems()).toEqual([]);
+      // The loaded layout's places: the sidebar's box, then the main column that holds the heading.
+      const mainColumn = heading.closest(".psl-playoff-main-column");
+      const sidebar = mainColumn?.previousElementSibling as HTMLElement;
+      expect(sidebar.className).toBe("box psl-playoff-leader-sidebar");
+      // The sidebar already has its loaded rows and controls, so it is as tall as it will be: the route's own buttons
+      // work, and the season's lines and the buttons its data decides hold their places unseen, unheard and unreachable.
+      const rows = Array.from(sidebar.querySelectorAll<HTMLElement>("h2, p, button"));
+      const rowShape = () =>
+        Array.from(sidebar.querySelectorAll("h2, p, button"), (row) =>
+          `${row.tagName} ${row.className.replace(" psl-loading-placeholder", "")} ${row.querySelector("svg")?.getAttribute("class") ?? ""}`
+        );
+      const loadingShape = rowShape();
+      const placeholders = Array.from(sidebar.querySelectorAll<HTMLElement>(".psl-loading-placeholder"));
+      expect(placeholders.map((placeholder) => placeholder.tagName)).toEqual(
+        name === "Playoffs" ? ["H2", "P", "P", "BUTTON"] : ["H2", "P", "P"]
+      );
+      for (const placeholder of placeholders) {
+        expect(placeholder.getAttribute("aria-hidden")).toBe("true");
+        placeholder.focus();
+        expect(document.activeElement).not.toBe(placeholder);
+      }
+      expect(seasonPageCssRule(".psl-loading-placeholder")).toContain("visibility: hidden;");
+      expect(
+        within(sidebar)
+          .getAllByRole("button")
+          .map((button) => button.textContent)
+      ).toEqual(name === "Playoffs" ? ["Season overview", "Playoffs"] : ["Season overview", "Playoffs", "Regular Season"]);
+
+      answerData();
+
+      // The season's lines fill in. A draft has no Regular Season yet: its row keeps its place, unseen, unheard and
+      // unreachable, so the sidebar's height and the heading below it stay put (jsdom has no layout: rows, not pixels).
+      expect(await within(sidebar).findByRole("heading", { level: 2, name: "Friday Sealed" })).toBe(rows[0]);
+      const stillHeld = Array.from(sidebar.querySelectorAll<HTMLElement>(".psl-loading-placeholder"));
+      expect(stillHeld.map((row) => row.textContent)).toEqual(bracketStatus === "draft" ? ["Regular Season"] : []);
+      for (const row of stillHeld) {
+        expect(row.getAttribute("aria-hidden")).toBe("true");
+        row.focus();
+        expect(document.activeElement).not.toBe(row);
+      }
+      expect(rowShape()).toEqual(loadingShape);
+      expect(Array.from(sidebar.querySelectorAll("h2, p, button"))).toSatisfy((loaded: Element[]) =>
+        loaded.every((row, index) => row === rows[index])
+      );
+      expect(
+        within(sidebar)
+          .getAllByRole("button")
+          .map((button) => button.textContent)
+      ).toEqual(
+        bracketStatus === "draft" ? ["Season overview", "Playoffs"] : ["Season overview", "Playoffs", "Regular Season"]
+      );
+      expect(mainColumn?.previousElementSibling).toBe(sidebar);
+      expect(screen.getByRole("heading", { level: 2, name })).toBe(heading);
+      expect(heading.closest(".psl-playoff-main-column")).toBe(mainColumn);
+      expect(headingProblems()).toEqual([]);
+    }
+  );
+
+  it("shows the match page's heading while the match loads, then fills in the players in place (#687)", async () => {
+    let answerData: () => void = () => undefined;
+    const dataHeld = new Promise<void>((resolve) => {
+      answerData = resolve;
+    });
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/auth/me")) {
+        return verifiedUserResponse();
+      }
+      await dataHeld;
+      if (url.endsWith("/seasons/season-1")) {
+        return jsonResponse(seasonEnvelope("member", "active"));
+      }
+      if (url.includes("/seasons/season-1/schedule")) {
+        return jsonResponse(scheduleEnvelope());
+      }
+      // The result panel's own requests do not matter here.
+      return resultNotFoundResponse();
+    }) as unknown as typeof fetch;
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    // The route's part of the title first: the players' names fill the same heading once the match loads.
+    const heading = await screen.findByRole("heading", { level: 2, name: "Match details" });
+    expect(heading.closest(".psl-section-header")?.parentElement?.className).toBe("psl-match-shell");
+    expect(headingProblems()).toEqual([]);
+
+    answerData();
+
+    await waitFor(() => {
+      expect(heading.textContent).toBe("Planeswalker vs Member");
+    });
+    expect(screen.getByRole("heading", { level: 2, name: "Planeswalker vs Member" })).toBe(heading);
+    expect(headingProblems()).toEqual([]);
+  });
+
   it("redirects the removed season search route to the home page", async () => {
     const paths: string[] = [];
     const fetchMock = vi

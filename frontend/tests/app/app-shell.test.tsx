@@ -9,7 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
 import { readFileSync } from "node:fs";
 
-import { AppShell } from "../../src/app/AppShell";
+import { AppShell, SEASON_LINK_STORAGE_KEY } from "../../src/app/AppShell";
 import { timeZoneName } from "../../src/app/formatTime";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 import { headingProblems } from "../headings";
@@ -482,6 +482,11 @@ describe("AppShell", () => {
 
     expect(document.documentElement.getAttribute("data-psl-theme")).toBe("dark");
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+  });
+
+  it("fits the page to a phone's visible screen: 100dvh after the 100vh fallback (#687)", () => {
+    // 100vh is the screen without the address bar, so a page that tall overflowed by the bar while it showed.
+    expect(cssRule(".psl-app")).toContain("  min-height: 100vh;\n  min-height: 100dvh;\n");
   });
 
   it("pins Bulma's dark color scheme in index.html before the app loads", () => {
@@ -3402,6 +3407,70 @@ describe("Season link and the user menu's Season entry", () => {
     await user.click(userMenuButton);
     expect(menuLabels()).toEqual(["Home", "Profile", "Vault / Deck Builder", "Logout"]);
   });
+
+  const ALPHA_SEASON = { state: "current", season_id: "season-1", season_name: "League Season Alpha" };
+  const WITH_SEASON = ["Home", "Profile", "Season", "Vault / Deck Builder"];
+  const WITHOUT_SEASON = ["Home", "Profile", "Vault / Deck Builder"];
+
+  // The slot is held only when this browser's last profile answer had a season, so a seasonless player's nav never moves.
+  it.each([
+    ["the last answer had a season, and so does this one", "true", ALPHA_SEASON, true, WITH_SEASON, "true"],
+    ["the last answer had a season, and the season has ended", "true", NO_SEASON, true, WITHOUT_SEASON, "false"],
+    ["the last answer had no season, and neither does this one", "false", NO_SEASON, false, WITHOUT_SEASON, "false"],
+    ["there is no last answer, and this one has a season", null, ALPHA_SEASON, false, WITH_SEASON, "true"],
+    ["the last answer had a season, and this load fails", "true", "error", true, WITHOUT_SEASON, "true"],
+    ["there is no last answer, and this load fails", null, "error", false, WITHOUT_SEASON, null]
+  ] as const)(
+    "holds the Season link's slot while the profile loads only if the last answer had a season: %s (#687)",
+    async (_name, storedBefore, answer, holdsSlot, itemsAfter, storedAfter) => {
+      if (storedBefore !== null) {
+        localStorage.setItem(SEASON_LINK_STORAGE_KEY, storedBefore);
+      }
+      let answerProfile: (response: Response) => void = () => undefined;
+      const baseFetch = createProfileRouteFetch();
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input) === "/api/v1/profile/me" && (init?.method ?? "GET") === "GET"
+          ? new Promise<Response>((resolve) => {
+              answerProfile = resolve;
+            })
+          : baseFetch(input, init)
+      ) as unknown as typeof fetch;
+
+      renderShellAt("/profile");
+
+      const primaryNavigation = await screen.findByRole("navigation", { name: "Primary destinations" });
+      const itemTexts = () => Array.from(primaryNavigation.children, (item) => item.textContent);
+      const slot = primaryNavigation.querySelector<HTMLElement>(".psl-navbar-item-placeholder");
+      expect(within(primaryNavigation).queryByRole("link", { name: /Season/ })).toBeNull();
+      if (holdsSlot) {
+        // The slot has the link's class and text, so the same box, but no one can see, reach or hear it.
+        expect(itemTexts()).toEqual(WITH_SEASON);
+        expect(primaryNavigation.children[2]).toBe(slot);
+        expect(slot?.tagName).toBe("SPAN");
+        expect(slot?.className).toBe("navbar-item psl-navbar-item-placeholder");
+        expect(slot?.getAttribute("aria-hidden")).toBe("true");
+        expect(cssRule(".psl-navbar-item-placeholder")).toContain("visibility: hidden;");
+      } else {
+        expect(slot).toBeNull();
+        expect(itemTexts()).toEqual(WITHOUT_SEASON);
+      }
+
+      answerProfile(
+        answer === "error"
+          ? jsonResponse({ error: { code: "server_error", message: "Server error" } }, { status: 500 })
+          : profileResponse({ avatarUrl: "/avatars/player.png", currentSeason: answer })
+      );
+      if (answer !== "error") {
+        await waitForShellProfile();
+      }
+      await waitFor(() => {
+        expect(itemTexts()).toEqual(itemsAfter);
+      });
+
+      expect(primaryNavigation.querySelector(".psl-navbar-item-placeholder")).toBeNull();
+      expect(localStorage.getItem(SEASON_LINK_STORAGE_KEY)).toBe(storedAfter);
+    }
+  );
 
   it("lists the Season entry on the first open, without waiting for the menu's profile load", async () => {
     let holdProfiles = false;

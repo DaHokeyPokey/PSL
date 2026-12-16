@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import { MemoryDataRouter } from "../dataRouter";
@@ -10,6 +11,13 @@ import { headingProblems } from "../headings";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
 const originalFetch = globalThis.fetch;
+const appStyles = readFileSync("src/styles/app.css", "utf-8").replace(/\r\n/g, "\n");
+
+// The last app.css rule with exactly this selector, as written, or "" when there is none.
+function cssRule(selector: string): string {
+  const rules = appStyles.split(`\n${selector} {\n`).slice(1);
+  return rules.length === 0 ? "" : rules[rules.length - 1].split("\n}")[0];
+}
 
 function jsonResponse(body: unknown, init?: ResponseInit): Response {
   return new Response(JSON.stringify(body), {
@@ -167,6 +175,48 @@ function leaveWarns(): boolean {
 }
 
 describe("auth route behavior", () => {
+  it.each([
+    ["/login", false],
+    ["/signup", false],
+    ["/reset-password", false],
+    ["/verify-email", false],
+    ["/verification-required", true]
+  ])(
+    "fits %s to the space under the navbar, if any, so it scrolls only when its content is taller (#687)",
+    async (path, isUnverified) => {
+      globalThis.fetch = vi.fn(async () =>
+        isUnverified
+          ? unverifiedUserResponse()
+          : jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
+      ) as unknown as typeof fetch;
+
+      renderAt(path);
+
+      const page = await waitFor(() => {
+        const section = document.querySelector(".psl-auth-page");
+        expect(section).not.toBeNull();
+        return section as HTMLElement;
+      });
+      // The rules below follow the page up through the shell: .container, main, .psl-app.
+      const main = page.parentElement?.parentElement;
+      expect(page.parentElement?.className).toBe("container");
+      expect(main?.className).toBe("psl-main");
+      expect(main?.parentElement?.className).toBe("psl-app");
+      // A signed-in, unverified player has the navbar above the page.
+      expect(main?.previousElementSibling?.tagName ?? null).toBe(isUnverified ? "NAV" : null);
+      // The shell is a column that the page fills under the navbar: no viewport-tall min-height and no bottom
+      // padding under it, so the page plus the navbar is the viewport's height. Taller content still grows and scrolls.
+      expect(cssRule(".psl-app:has(.psl-auth-page)")).toBe("  display: flex;\n  flex-direction: column;");
+      expect(cssRule(".psl-main:has(.psl-auth-page)")).toBe(
+        "  display: flex;\n  flex: 1 0 auto;\n  flex-direction: column;\n  min-height: 0;\n  padding-bottom: 0;"
+      );
+      expect(cssRule(".psl-main:has(.psl-auth-page) > .container")).toBe(
+        "  display: flex;\n  flex: 1 0 auto;\n  flex-direction: column;"
+      );
+      expect(cssRule(".psl-auth-page")).toBe("  flex: 1 0 auto;\n  width: 100%;\n  justify-content: center;\n  max-width: 42rem;");
+    }
+  );
+
   it("uses login as the unauthenticated landing route", async () => {
     globalThis.fetch = vi.fn(async () =>
       jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })

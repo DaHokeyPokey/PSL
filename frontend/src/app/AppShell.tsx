@@ -15,7 +15,7 @@ import { setViewerTimeZone } from "./formatTime";
 import { playerName } from "./playerName";
 import { useReloadOnNewBuild } from "./reloadOnNewBuild";
 import { buildKey } from "./reloadOnPreloadError";
-import { SandboxToolbar } from "./SandboxToolbar";
+import { SandboxToolbar, SandboxToolbarPlaceholder } from "./SandboxToolbar";
 import { syncSandboxClock } from "./sandboxClock";
 import { FallbackImage } from "../components/FallbackImage";
 import { NavigationSuccessToast } from "../components/NavigationSuccessToast";
@@ -29,6 +29,9 @@ type NavbarPageConfig = {
 };
 
 export const NavbarTitleContext = createContext<(title: string | null) => void>(() => undefined);
+// "true" when this browser's last profile answer had a current or upcoming season, else "false": only then does the
+// nav hold the Season link's place while the profile loads, so a seasonless player's nav never moves (#687).
+export const SEASON_LINK_STORAGE_KEY = "psl.nav.lastProfileHadSeason";
 
 export function AppShell() {
   const [session, setSessionState] = useState<AuthSessionState>({ status: "loading" });
@@ -44,11 +47,14 @@ export function AppShell() {
   }, [session, showSuccess]);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [menuProfile, setMenuProfile] = useState<MenuProfile | null>(null);
+  // Set when this signed-in period's latest menu profile load failed; it ends the Season link's held slot (#687).
+  const [menuProfileFailed, setMenuProfileFailed] = useState(false);
   const [navbarTitleOverride, setNavbarTitleOverride] = useState<{
     pathname: string;
     title: string;
   } | null>(null);
-  const [sandboxStatus, setSandboxStatus] = useState<SandboxStatus | null>(null);
+  // undefined until this signed-in period's status check answers; null when the sandbox is off or the check failed.
+  const [sandboxStatus, setSandboxStatus] = useState<SandboxStatus | null | undefined>(undefined);
   const location = useLocation();
   const navigate = useNavigate();
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
@@ -77,6 +83,7 @@ export function AppShell() {
       menuLoadRef.current += 1;
       sessionPeriodRef.current += 1;
       setMenuProfile(null);
+      setMenuProfileFailed(false);
     }
     setSessionState(nextSession);
   }, []);
@@ -112,6 +119,9 @@ export function AppShell() {
       }
     } catch {
       // Keep the last loaded profile; a failed first load leaves the menu without one.
+      if (menuLoadRef.current === loadId) {
+        setMenuProfileFailed(true);
+      }
     }
   }, []);
 
@@ -134,6 +144,13 @@ export function AppShell() {
       void loadMenuProfile(loadSignInProfile);
     }
   }, [authenticatedUserId, loadMenuProfile]);
+
+  // Each profile answer says whether the next page load holds the Season link's place.
+  useEffect(() => {
+    if (menuProfile) {
+      storeProfileHadSeason(currentSeasonPath(menuProfile.currentSeason) !== null);
+    }
+  }, [menuProfile]);
 
   useEffect(() => {
     let isMounted = true;
@@ -184,7 +201,7 @@ export function AppShell() {
   useEffect(() => {
     if (session.status !== "authenticated") {
       setIsUserMenuOpen(false);
-      setSandboxStatus(null);
+      setSandboxStatus(undefined);
     }
   }, [session.status]);
 
@@ -386,6 +403,11 @@ export function AppShell() {
                     >
                       Season
                     </Link>
+                  ) : menuProfile === null && !menuProfileFailed && lastProfileHadSeason() ? (
+                    // Holds the link's place until the profile says if there is a season, so nothing moves (#687).
+                    <span aria-hidden="true" className="navbar-item psl-navbar-item-placeholder">
+                      Season
+                    </span>
                   ) : null}
                   <Link
                     // The current season's workspace marks the Season link instead.
@@ -457,6 +479,9 @@ export function AppShell() {
         ) : null}
         {!isViewerWindow && session.status === "authenticated" && sandboxStatus ? (
           <SandboxToolbar status={sandboxStatus} />
+        ) : null}
+        {!isViewerWindow && session.status === "authenticated" && sandboxStatus === undefined ? (
+          <SandboxToolbarPlaceholder />
         ) : null}
         <main className={mainClassName}>
           <div className="container">
@@ -610,6 +635,23 @@ function currentMenuSection(pathname: string): "home" | "profile" | "season" | "
 function currentSeasonPath(currentSeason: ProfileCurrentSeason): string | null {
   const season = currentOrUpcomingSeason(currentSeason);
   return season ? `/seasons/${season.seasonId}` : null;
+}
+
+// Blocked storage only means the Season link's place is not held while the profile loads.
+function lastProfileHadSeason(): boolean {
+  try {
+    return window.localStorage.getItem(SEASON_LINK_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function storeProfileHadSeason(hadSeason: boolean): void {
+  try {
+    window.localStorage.setItem(SEASON_LINK_STORAGE_KEY, String(hadSeason));
+  } catch {
+    // Nothing to do: see lastProfileHadSeason.
+  }
 }
 
 function currentSeasonState(currentSeason: ProfileCurrentSeason): { seasonName: string | null } {

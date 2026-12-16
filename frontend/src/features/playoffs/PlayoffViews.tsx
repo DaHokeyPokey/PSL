@@ -117,11 +117,30 @@ export function PlayoffBracketPage() {
     return () => setNavbarTitle(null);
   }, [season?.name, setNavbarTitle]);
 
+  // Loading has the loaded layout's sidebar and heading, so neither moves when the data comes (#687).
   if (!season && !error) {
     return (
       <section aria-busy={isLoading} className="section psl-page-section">
-        <div className="psl-playoff-page-shell">
-          <section className="box psl-tool-panel" />
+        <div className="psl-season-playoff-page">
+          <PlayoffSidebar
+            activeView="bracket"
+            allowRegularSeason={false}
+            playoffId={playoffId ?? ""}
+            season={null}
+            seasonId={seasonId ?? ""}
+          />
+          <div className="psl-playoff-main-column">
+            {/* Keyed, so the heading stays the same element whatever comes before it once loaded. */}
+            <section className="psl-commissioner-panel" aria-labelledby="playoff-page-heading" key="page-heading">
+              <div className="psl-section-header">
+                <div>
+                  <h2 className="title is-4" id="playoff-page-heading">
+                    Playoffs
+                  </h2>
+                </div>
+              </div>
+            </section>
+          </div>
         </div>
       </section>
     );
@@ -145,10 +164,16 @@ export function PlayoffBracketPage() {
     return (
       <section className="section psl-page-section">
         <div className="psl-season-playoff-page">
-          <PlayoffSidebar activeView="bracket" allowRegularSeason={false} playoffId={bracket.id} season={season} />
+          <PlayoffSidebar
+            activeView="bracket"
+            allowRegularSeason={false}
+            playoffId={bracket.id}
+            season={season}
+            seasonId={season.id}
+          />
 
           <div className="psl-playoff-main-column">
-            <section className="psl-commissioner-panel" aria-labelledby="playoff-page-heading">
+            <section className="psl-commissioner-panel" aria-labelledby="playoff-page-heading" key="page-heading">
               <div className="psl-section-header">
                 <div>
                   <h2 className="title is-4" id="playoff-page-heading">
@@ -301,12 +326,13 @@ export function PlayoffBracketPage() {
           allowRegularSeason={bracket.status !== "draft"}
           playoffId={bracket.id}
           season={season}
+          seasonId={season.id}
         />
 
         <div className="psl-playoff-main-column">
           {error ? <div className="notification is-warning is-light">{error}</div> : null}
 
-          <section className="psl-commissioner-panel" aria-labelledby="playoff-page-heading">
+          <section className="psl-commissioner-panel" aria-labelledby="playoff-page-heading" key="page-heading">
             <div className="psl-section-header">
               <div>
                 <h2 className="title is-4" id="playoff-page-heading">
@@ -456,10 +482,30 @@ export function RegularSeasonSnapshotPage() {
     return () => setNavbarTitle(null);
   }, [season?.name, setNavbarTitle]);
 
+  // Loading has the loaded layout's sidebar and heading, so neither moves when the data comes (#687).
   if (!season && !error) {
     return (
       <section aria-busy={isLoading} className="section psl-page-section">
-        <div className="box psl-tool-panel" />
+        <div className="psl-season-playoff-page">
+          <PlayoffSidebar
+            activeView="regular-season"
+            allowRegularSeason
+            playoffId={playoffId ?? ""}
+            season={null}
+            seasonId={seasonId ?? ""}
+          />
+          <div className="psl-playoff-main-column">
+            <section className="psl-commissioner-panel" aria-labelledby="regular-season-page-heading">
+              <div className="psl-section-header">
+                <div>
+                  <h2 className="title is-4" id="regular-season-page-heading">
+                    Regular Season
+                  </h2>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
       </section>
     );
   }
@@ -477,7 +523,13 @@ export function RegularSeasonSnapshotPage() {
   return (
     <section className="section psl-page-section">
       <div className="psl-season-playoff-page">
-        <PlayoffSidebar activeView="regular-season" allowRegularSeason playoffId={playoffId ?? ""} season={season} />
+        <PlayoffSidebar
+          activeView="regular-season"
+          allowRegularSeason
+          playoffId={playoffId ?? ""}
+          season={season}
+          seasonId={season.id}
+        />
 
         <div className="psl-playoff-main-column">
           <section className="psl-commissioner-panel" aria-labelledby="regular-season-page-heading">
@@ -658,30 +710,42 @@ export function MemberPlayoffPanel({ participants, season }: PlayoffPanelProps) 
   );
 }
 
+// While the page loads (season null) each season line, and until the bracket allows it (loading or a draft) the
+// Regular Season button, holds its place unseen, unheard and unreachable, so the sidebar's height never changes (#687).
 function PlayoffSidebar({
   activeView,
   allowRegularSeason,
   playoffId,
-  season
+  season,
+  seasonId
 }: {
   activeView: "bracket" | "regular-season";
   allowRegularSeason: boolean;
   playoffId: string;
-  season: SeasonDetail;
+  season: SeasonDetail | null;
+  seasonId: string;
 }) {
   const navigate = useNavigate();
+  const lineHidden = season ? undefined : true;
+  const lineClass = season ? "" : " psl-loading-placeholder";
 
   return (
     <aside className="box psl-playoff-leader-sidebar">
       <div className="psl-playoff-leader-copy">
-        <h2 className="title is-4">{season.name}</h2>
-        <p className="psl-playoff-leader-title">{formatLifecyclePhase(season.lifecyclePhase)}</p>
-        <p className="psl-playoff-leader-record">{formatLifecyclePhase(season.status)}</p>
+        <h2 aria-hidden={lineHidden} className={`title is-4${lineClass}`}>
+          {season?.name ?? "\u00a0"}
+        </h2>
+        <p aria-hidden={lineHidden} className={`psl-playoff-leader-title${lineClass}`}>
+          {season ? formatLifecyclePhase(season.lifecyclePhase) : "\u00a0"}
+        </p>
+        <p aria-hidden={lineHidden} className={`psl-playoff-leader-record${lineClass}`}>
+          {season ? formatLifecyclePhase(season.status) : "\u00a0"}
+        </p>
       </div>
       <div className="psl-playoff-actions">
         <button
           className="button psl-profile-sidebar-item psl-playoff-action-button"
-          onClick={() => navigate(`/seasons/${encodeURIComponent(season.id)}`)}
+          onClick={() => navigate(`/seasons/${encodeURIComponent(seasonId)}`)}
           type="button"
         >
           <ArrowLeft aria-hidden="true" size={18} />
@@ -691,28 +755,28 @@ function PlayoffSidebar({
           aria-pressed={activeView === "bracket"}
           className="button psl-profile-sidebar-item psl-playoff-action-button"
           onClick={() =>
-            navigate(`/seasons/${encodeURIComponent(season.id)}/playoffs/${encodeURIComponent(playoffId)}`)
+            navigate(`/seasons/${encodeURIComponent(seasonId)}/playoffs/${encodeURIComponent(playoffId)}`)
           }
           type="button"
         >
           <Trophy aria-hidden="true" size={18} />
           <span>Playoffs</span>
         </button>
-        {allowRegularSeason ? (
-          <button
-            aria-pressed={activeView === "regular-season"}
-            className="button psl-profile-sidebar-item psl-playoff-action-button"
-            onClick={() =>
-              navigate(
-                `/seasons/${encodeURIComponent(season.id)}/playoffs/${encodeURIComponent(playoffId)}/regular-season`
-              )
-            }
-            type="button"
-          >
-            <ExternalLink aria-hidden="true" size={18} />
-            <span>Regular Season</span>
-          </button>
-        ) : null}
+        <button
+          aria-hidden={allowRegularSeason ? undefined : true}
+          aria-pressed={activeView === "regular-season"}
+          className={`button psl-profile-sidebar-item psl-playoff-action-button${
+            allowRegularSeason ? "" : " psl-loading-placeholder"
+          }`}
+          disabled={!allowRegularSeason}
+          onClick={() =>
+            navigate(`/seasons/${encodeURIComponent(seasonId)}/playoffs/${encodeURIComponent(playoffId)}/regular-season`)
+          }
+          type="button"
+        >
+          <ExternalLink aria-hidden="true" size={18} />
+          <span>Regular Season</span>
+        </button>
       </div>
     </aside>
   );

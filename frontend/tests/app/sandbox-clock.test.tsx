@@ -5,7 +5,14 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { confirmStep } from "../confirmStep";
 
-import { appDate, appNow, SANDBOX_OFFSET_STORAGE_KEY, syncSandboxClock } from "../../src/app/sandboxClock";
+import {
+  appDate,
+  appNow,
+  SANDBOX_OFFSET_STORAGE_KEY,
+  SANDBOX_TOOLBAR_COLLAPSED_HEIGHT_STORAGE_KEY,
+  SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY,
+  syncSandboxClock
+} from "../../src/app/sandboxClock";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
 vi.unmock("../../src/api/sandbox");
@@ -109,7 +116,8 @@ async function signIn(user: UserEvent) {
   await user.type(within(form).getByLabelText("Username or email"), "planeswalker");
   await user.type(within(form).getByLabelText("Password"), "correct horse battery");
   await user.click(within(form).getByRole("button", { name: "Log in" }));
-  await screen.findByRole("button", { name: "Open user menu" });
+  // Home, not just the signed-in shell: the shell shows before the move off /login, which closes an open user menu.
+  await screen.findByRole("navigation", { name: "League destinations" });
 }
 
 async function logOut(user: UserEvent) {
@@ -122,6 +130,8 @@ async function logOut(user: UserEvent) {
 afterEach(() => {
   globalThis.fetch = originalFetch;
   localStorage.removeItem(SANDBOX_OFFSET_STORAGE_KEY);
+  localStorage.removeItem(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY);
+  localStorage.removeItem(SANDBOX_TOOLBAR_COLLAPSED_HEIGHT_STORAGE_KEY);
   vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -221,6 +231,29 @@ describe("syncSandboxClock", () => {
     }
   );
 
+  // The bar's last height is the stored "on" answer: an "off" answer forgets it, nothing else does (#687).
+  it.each([
+    ["off (404)", async () => sandboxOffResponse(), null],
+    ["on", async () => sandboxStatusResponse(0), "120"],
+    [
+      "unreachable",
+      async () => {
+        throw new TypeError("Failed to fetch");
+      },
+      "120"
+    ]
+  ])("keeps the sandbox bar's stored heights only while the answer is not off: %s", async (_name, answer, stored) => {
+    stubReload();
+    localStorage.setItem(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY, "120");
+    localStorage.setItem(SANDBOX_TOOLBAR_COLLAPSED_HEIGHT_STORAGE_KEY, "120");
+    globalThis.fetch = vi.fn(answer) as unknown as typeof fetch;
+
+    await syncSandboxClock();
+
+    expect(localStorage.getItem(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY)).toBe(stored);
+    expect(localStorage.getItem(SANDBOX_TOOLBAR_COLLAPSED_HEIGHT_STORAGE_KEY)).toBe(stored);
+  });
+
   it("keeps the stored offset when the status request fails for another reason", async () => {
     const reload = stubReload();
     localStorage.setItem(SANDBOX_OFFSET_STORAGE_KEY, "3600");
@@ -268,6 +301,95 @@ describe("sandbox detection in the app shell", () => {
     });
     expect(statusCallCount(fetchMock)).toBe(2);
     expect(reload).not.toHaveBeenCalled();
+  });
+
+  function sandboxSlot(): HTMLElement | null {
+    const element = screen.getByRole("navigation", { name: "main navigation" }).nextElementSibling;
+    return element instanceof HTMLElement && element.classList.contains("psl-sandbox-toolbar-placeholder")
+      ? element
+      : null;
+  }
+
+  it("holds the bar's last height below the navbar while the status loads, then the bar takes it (#687)", async () => {
+    stubReload();
+    localStorage.setItem(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY, "120");
+    // The bar measures itself once it shows; jsdom has no layout.
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(96);
+    let answerStatus: (response: Response) => void = () => undefined;
+    globalThis.fetch = createAppFetch(
+      () =>
+        new Promise<Response>((resolve) => {
+          answerStatus = resolve;
+        })
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAppAtLogin();
+    await signIn(user);
+
+    const slot = sandboxSlot();
+    expect(slot?.className).toBe("psl-sandbox-toolbar psl-sandbox-toolbar-placeholder");
+    expect(slot?.getAttribute("aria-hidden")).toBe("true");
+    expect(slot?.style.height).toBe("120px");
+    expect(slot?.childElementCount).toBe(0);
+
+    answerStatus(sandboxStatusResponse(0));
+
+    const toolbar = await screen.findByRole("region", { name: "Sandbox tools" });
+    expect(screen.getByRole("navigation", { name: "main navigation" }).nextElementSibling).toBe(toolbar);
+    expect(slot?.isConnected).toBe(false);
+    // The new answer's bar is the height the next page load holds.
+    expect(localStorage.getItem(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY)).toBe("96");
+  });
+
+  it("holds nothing while the status loads once the last answer was off, or with no answer yet (#687)", async () => {
+    stubReload();
+    localStorage.setItem(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY, "120");
+    const answers: Array<(response: Response) => void> = [];
+    const fetchMock = createAppFetch(
+      () =>
+        new Promise<Response>((resolve) => {
+          answers.push(resolve);
+        })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAppAtLogin();
+    await signIn(user);
+    expect(sandboxSlot()).not.toBeNull();
+
+    answers[0]?.(sandboxOffResponse());
+    await waitFor(() => {
+      expect(sandboxSlot()).toBeNull();
+    });
+    expect(localStorage.getItem(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY)).toBeNull();
+    expect(screen.queryByRole("region", { name: "Sandbox tools" })).toBeNull();
+
+    // Signed in again: the last answer was off, and the status is still loading.
+    await logOut(user);
+    await signIn(user);
+    await waitFor(() => {
+      expect(statusCallCount(fetchMock)).toBe(2);
+    });
+    expect(sandboxSlot()).toBeNull();
+    answers[1]?.(sandboxOffResponse());
+  });
+
+  it("holds nothing while the status loads when this browser has no answer yet (#687)", async () => {
+    stubReload();
+    const fetchMock = createAppFetch(() => new Promise<Response>(() => undefined));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAppAtLogin();
+    await signIn(user);
+    await waitFor(() => {
+      expect(statusCallCount(fetchMock)).toBe(1);
+    });
+
+    expect(sandboxSlot()).toBeNull();
+    expect(screen.getByRole("navigation", { name: "main navigation" }).nextElementSibling?.tagName).toBe("MAIN");
   });
 
   it("ignores a status answer that arrives after the user signed out", async () => {

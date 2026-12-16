@@ -2,6 +2,10 @@ import { isValidSandboxOffsetSeconds, loadSandboxStatus, type SandboxStatus } fr
 
 // The one place allowed to read the browser clock (see eslint.config.js); everything else calls appNow().
 export const SANDBOX_OFFSET_STORAGE_KEY = "psl.sandbox.clockOffsetSeconds";
+// The bar's last open (without a week's summary) and collapsed heights, kept while the last answer says the sandbox
+// is on: the next page load holds the one for how the bar was left (#687).
+export const SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY = "psl.sandbox.toolbarHeight";
+export const SANDBOX_TOOLBAR_COLLAPSED_HEIGHT_STORAGE_KEY = "psl.sandbox.toolbarCollapsedHeight";
 
 export function appNow(): number {
   return Date.now() + readStoredOffsetSeconds() * 1000;
@@ -35,6 +39,12 @@ export async function syncSandboxClock(isCurrent: () => boolean = () => true): P
   }
   if (status === null) {
     writeStoredOffset(null);
+    try {
+      window.localStorage.removeItem(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY);
+      window.localStorage.removeItem(SANDBOX_TOOLBAR_COLLAPSED_HEIGHT_STORAGE_KEY);
+    } catch {
+      // Blocked storage keeps nothing to forget.
+    }
     return null;
   }
   const offsetSeconds = status.clock?.offsetSeconds ?? 0;
