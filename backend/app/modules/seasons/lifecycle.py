@@ -956,7 +956,7 @@ async def update_season_settings(
             if last_regular_round_start is not None and season_end_date < last_regular_round_start:
                 raise SeasonValidationError(
                     code="schedule_exceeds_regular_season",
-                    message="The schedule's last round starts after the regular season ends.",
+                    message="The schedule's last week starts after the regular season ends.",
                 )
         if (
             include_commissioner_as_member != season.include_commissioner_as_member

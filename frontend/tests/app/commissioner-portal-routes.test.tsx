@@ -2028,7 +2028,7 @@ describe("Commissioner portal routes", () => {
   });
 
   it("keeps the publish step open with the server's reason when publishing is refused (#538)", async () => {
-    const reason = "The schedule's last round starts after the regular season ends.";
+    const reason = "The schedule's last week starts after the regular season ends.";
     globalThis.fetch = unpublishedScheduleFetchMock([], undefined, () =>
       jsonResponse({ error: { code: "schedule_publish_blocked", message: reason } }, { status: 422 })
     ) as unknown as typeof fetch;
@@ -2100,7 +2100,7 @@ describe("Commissioner portal routes", () => {
   });
 
   it("keeps the generate step open with the server's reason when publishing is refused (#538)", async () => {
-    const reason = "The schedule's last round starts after the regular season ends.";
+    const reason = "The schedule's last week starts after the regular season ends.";
     const baseFetch = unpublishedScheduleFetchMock(null, undefined, () =>
       jsonResponse({ error: { code: "schedule_publish_blocked", message: reason } }, { status: 422 })
     );
@@ -5994,12 +5994,12 @@ describe("Commissioner Manage Season", () => {
 
   it("shows the server's reason when the regular season would end before the schedule's last round (#587)", async () => {
     const setup = { lifecycle_phase: "scheduled", status: "scheduled" };
-    const beforeLastRound = "The schedule's last round starts after the regular season ends.";
+    const beforeLastWeek = "The schedule's last week starts after the regular season ends.";
     const fetchMock = manageFetchMock({
       season: setup,
       extra: (method, path) =>
         method === "PUT" && path === "/api/v1/seasons/season-1/settings"
-          ? jsonResponse({ error: { code: "schedule_exceeds_regular_season", message: beforeLastRound } }, { status: 422 })
+          ? jsonResponse({ error: { code: "schedule_exceeds_regular_season", message: beforeLastWeek } }, { status: 422 })
           : undefined
     });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -6014,7 +6014,7 @@ describe("Commissioner Manage Season", () => {
 
     const refused = await findStepDialog("Save settings");
     await waitFor(() => {
-      expect(within(refused).getByRole("alert").textContent).toBe(beforeLastRound);
+      expect(within(refused).getByRole("alert").textContent).toBe(beforeLastWeek);
     });
     expect(requestBodies(fetchMock, "PUT", "/settings").at(-1)).toMatchObject({ season_end_date: "2026-07-11" });
     expect(screen.queryByText("Season settings saved.")).toBeNull();
