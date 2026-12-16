@@ -31,6 +31,7 @@ import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFor
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { formatLifecyclePhase, numberField, SEASON_SETTING_DEFAULTS } from "../seasons/seasonSettings";
 import { SelectedSetQuantityControls } from "../vault/CardPoolPanel";
+import { CardImage } from "../vault/VaultCardPresentation";
 
 type PackField = "initialPackCount" | "seasonPackCount";
 
@@ -596,7 +597,14 @@ function SelectedSetCard({
   return (
     <article className="psl-card-result">
       {imageUrl ? (
-        <img alt="" className="psl-card-thumb" loading="lazy" src={imageUrl} />
+        <CardImage
+          alt=""
+          className="psl-card-thumb"
+          loading="lazy"
+          manaCost={card.manaCost}
+          name={card.name}
+          src={imageUrl}
+        />
       ) : (
         <div className="psl-card-thumb psl-card-thumb-empty" aria-hidden="true" />
       )}

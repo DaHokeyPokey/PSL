@@ -4846,21 +4846,10 @@ a.button[aria-disabled="true"] {
   background: var(--psl-surface-raised);
 }
 
+/* The rank sits beside the picture, as in the season page mockup (#683), never over the picture or the name. */
 .psl-playoff-matchup-standing-badge {
-  position: absolute;
-  top: 0.15rem;
-  left: -0.95rem;
-  width: 2.5rem;
-  padding: 0.08rem 0;
-  transform: rotate(-45deg);
-  border: 1px solid rgb(255 214 132 / 45%);
-  background: rgb(43 31 16 / 82%);
-  color: #f8d07f;
-  font-size: 0.6rem;
-  font-weight: 800;
-  line-height: 1;
-  text-align: center;
-  letter-spacing: 0.02em;
+  flex: 0 0 auto;
+  margin-right: -0.25rem;
 }
 
 .psl-playoff-matchup-avatar img {
@@ -8179,14 +8168,15 @@ a.button.psl-vault-toolbar-button[aria-disabled="true"] {
   position: relative;
 }
 
+/* The quantity badge sits off the card's bottom-right corner, as in the Card Search mockup (#674, #683), so it never
+   covers the card's name; on hover its - and + buttons stack above it, inside the card's edge. */
 .psl-vault-card-quantity-controls {
   position: absolute;
   z-index: 5;
-  top: 0.48rem;
-  left: 50%;
+  right: -6px;
+  bottom: -8px;
   display: inline-grid;
   place-items: center;
-  transform: translateX(-50%);
 }
 
 .psl-vault-card-quantity-controls > .psl-deck-card-stack-count {
@@ -8217,9 +8207,8 @@ a.button.psl-vault-toolbar-button[aria-disabled="true"] {
 .psl-vault-search-card-frame > .psl-deck-card-stack-count {
   position: absolute;
   z-index: 5;
-  top: 1.25rem;
-  left: 50%;
-  transform: translate(-50%, -100%);
+  right: -6px;
+  bottom: -8px;
 }
 
 /* A Season Pool's included basic land copy (#333). */
@@ -8238,7 +8227,7 @@ td > .psl-included-tag {
 
 .psl-vault-card-quantity-button {
   position: absolute;
-  top: 50%;
+  left: 50%;
   width: 1.9rem;
   height: 1.9rem;
   padding: 0;
@@ -8249,15 +8238,15 @@ td > .psl-included-tag {
   box-shadow:
     0 0.55rem 1.1rem rgba(0, 0, 0, 0.46),
     0 0 0 1px rgba(255, 248, 230, 0.08) inset;
-  transform: translateY(-50%);
+  transform: translateX(-50%);
 }
 
 .psl-vault-card-quantity-controls > .psl-vault-card-quantity-button:first-child {
-  right: calc(100% + 0.3rem);
+  bottom: calc(100% + 0.3rem);
 }
 
 .psl-vault-card-quantity-controls > .psl-vault-card-quantity-button:last-child {
-  left: calc(100% + 0.3rem);
+  bottom: calc(100% + 2.5rem);
 }
 
 .psl-vault-card-quantity-button:hover,
@@ -10984,7 +10973,7 @@ textarea.textarea:focus-visible,
   border-color: var(--accent-gold);
 }
 
-.psl-deck-cover-option img {
+.psl-deck-cover-option-art {
   display: block;
   width: 100%;
   aspect-ratio: 4 / 3;
@@ -11088,4 +11077,39 @@ textarea.textarea:focus-visible,
 .psl-viewer-window-header .title {
   flex: 1;
   margin-bottom: 0;
+}
+
+/* A card picture that failed to load (#683): a framed card with its name bar and mana cost, in the picture's own
+   box. Last in the file so its layout wins over the picture class it shares. */
+.psl-card-image-fallback {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 0.3rem;
+  background: var(--psl-surface-raised);
+}
+
+/* A selectable tile's checkbox ends 1.81rem down and its hover delete button 2.3rem down; the name bar starts below
+   both, even while a hovered card lifts 0.16rem. Thumbnails have neither, so they keep the plain frame. */
+.psl-vault-search-card-tile-selectable .psl-card-image-fallback {
+  padding-top: 2.6rem;
+}
+
+.psl-card-image-fallback-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.2rem;
+  padding: 0.15rem 0.35rem;
+  border-radius: 3px;
+  background: var(--psl-surface-soft);
+  color: var(--psl-text-strong);
+  font-family: "Cinzel", "Trajan Pro", Georgia, serif;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+  text-align: left;
 }

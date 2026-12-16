@@ -29,6 +29,7 @@ import {
 } from "../../app/formatTime";
 import { winnerFirstScore } from "../../app/matchScore";
 import { playerName, slotPlayerName } from "../../app/playerName";
+import { PlayerAvatar } from "../../components/PlayerAvatar";
 import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
 import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
 import { CatchUpBanner } from "./CatchUpBanner";
@@ -479,7 +480,7 @@ export function SeasonPage() {
               className="psl-playoff-leader-avatar"
               role="img"
             >
-              <img alt="" src={buildProfileAvatar(data.season.name)} />
+              <PlayerAvatar name={data.season.name} src={null} />
             </div>
             <div className="psl-playoff-leader-copy">
               <h3 className="title is-4">{data.season.name}</h3>
@@ -570,7 +571,7 @@ export function SeasonPage() {
             className="psl-playoff-leader-avatar"
             role="img"
           >
-            <img alt="" src={leader?.member.avatarUrl ?? buildProfileAvatar(leaderName)} />
+            <PlayerAvatar name={leaderName} src={leader?.member.avatarUrl ?? null} />
           </div>
           <div className="psl-playoff-leader-copy">
             <h3 className="title is-4">{leaderName}</h3>
@@ -960,7 +961,7 @@ function WeeklyMatchPlayer({
     return (
       <div className="psl-season-week-player">
         <div className="psl-playoff-matchup-avatar" role="img" aria-label="TBD profile picture">
-          <img alt="" src={buildProfileAvatar("TBD")} />
+          <PlayerAvatar name="TBD" src={null} />
         </div>
         <div>
           <strong>TBD</strong>
@@ -981,9 +982,10 @@ function WeeklyMatchPlayer({
         className="psl-playoff-matchup-avatar"
         role="img"
       >
-        {standing ? <span className="psl-playoff-matchup-standing-badge">#{standing.rank}</span> : null}
-        <img alt="" src={player.avatarUrl ?? buildProfileAvatar(username)} />
+        <PlayerAvatar name={username} src={player.avatarUrl} />
       </div>
+      {/* Beside the picture, as the season page mockup shows it (#683): never over the picture or the name. */}
+      {standing ? <span className="psl-playoff-matchup-standing-badge">#{standing.rank}</span> : null}
       <div>
         <strong>
           {renderPlayerName(player.id, username)} <span className="psl-season-week-record">{recordLabel}</span>
@@ -1486,41 +1488,4 @@ function routeSeasonNameFromState(state: unknown): string | null {
 
 function isUpcomingScheduledSeason(season: SeasonDetail): boolean {
   return season.lifecyclePhase === "scheduled";
-}
-
-function buildProfileAvatar(label: string): string {
-  const initials = initialsFor(label);
-  return `data:image/svg+xml;utf8,${encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
-      <defs>
-        <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stop-color="#f5d59a"/>
-          <stop offset="1" stop-color="#8fb8c9"/>
-        </linearGradient>
-      </defs>
-      <rect width="160" height="160" rx="80" fill="url(#bg)"/>
-      <text
-        x="80"
-        y="96"
-        text-anchor="middle"
-        font-family="Cinzel, Trajan Pro, Georgia, serif"
-        font-size="58"
-        font-weight="700"
-        fill="#1f1407"
-      >
-        ${initials}
-      </text>
-    </svg>`
-  )}`;
-}
-
-function initialsFor(label: string): string {
-  const words = label.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) {
-    return "?";
-  }
-  if (words.length === 1) {
-    return words[0].slice(0, 2).toUpperCase();
-  }
-  return `${words[0][0]}${words[1][0]}`.toUpperCase();
 }

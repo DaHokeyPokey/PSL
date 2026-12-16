@@ -352,14 +352,24 @@ describe("Vault drag and drop", () => {
 
     await screen.findByRole("group", { name: "Workspace panes" });
 
-    expect(normalizedAppStyles).toContain(".psl-vault-card-quantity-controls {\n  position: absolute;");
-    expect(normalizedAppStyles).toContain("top: 0.48rem;");
-    expect(normalizedAppStyles).toContain("transform: translateX(-50%);");
+    // The quantity badge sits off the card's bottom-right corner (mockup #674, #683), never over the card's name;
+    // its hover buttons stack above it, inside the card's edge.
+    expect(normalizedAppStyles).toContain(
+      ".psl-vault-card-quantity-controls {\n  position: absolute;\n  z-index: 5;\n  right: -6px;\n  bottom: -8px;\n"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-vault-card-quantity-controls > .psl-vault-card-quantity-button:first-child {\n  bottom: calc(100% + 0.3rem);\n}"
+    );
+    expect(normalizedAppStyles).toContain(
+      ".psl-vault-card-quantity-controls > .psl-vault-card-quantity-button:last-child {\n  bottom: calc(100% + 2.5rem);\n}"
+    );
     expect(normalizedAppStyles).toContain("pointer-events: none;");
     expect(normalizedAppStyles).not.toContain(".psl-vault-search-card-tile:focus-within .psl-vault-card-quantity-button,");
-    expect(normalizedAppStyles).toContain(".psl-vault-search-card-frame > .psl-deck-card-stack-count {");
-    expect(normalizedAppStyles).toContain("top: 1.25rem;\n  left: 50%;");
-    expect(normalizedAppStyles).toContain("transform: translate(-50%, -100%);");
+    expect(normalizedAppStyles).toContain(
+      ".psl-vault-search-card-frame > .psl-deck-card-stack-count {\n  position: absolute;\n  z-index: 5;\n  right: -6px;\n  bottom: -8px;\n}"
+    );
+    expect(normalizedAppStyles).not.toContain("top: 1.25rem;\n  left: 50%;");
+    expect(normalizedAppStyles).not.toContain("top: 0.48rem;");
     expect(normalizedAppStyles).toContain(".psl-vault-card-delete-button");
 
     const searchPanel = await openSourceFromHome(user, "Card Search");

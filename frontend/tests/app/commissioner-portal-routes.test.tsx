@@ -5968,6 +5968,23 @@ describe("Commissioner Manage Season", () => {
     expect(screen.queryByText("Season settings saved.")).toBeNull();
   });
 
+  it("shows a framed card with the card's name and mana cost when a selected-set card image fails to load (#683)", async () => {
+    globalThis.fetch = manageFetchMock() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    await user.click(await screen.findByRole("button", { name: "Browse set" }));
+    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
+    const result = document.querySelector(".psl-card-result") as HTMLElement;
+    fireEvent.error(result.querySelector("img.psl-card-thumb") as HTMLElement);
+
+    expect(result.querySelector("img")).toBeNull();
+    const fallback = result.querySelector(".psl-card-thumb.psl-card-image-fallback");
+    expect(fallback?.textContent).toContain("Helpful Hunter");
+    expect(fallback?.querySelector('[aria-label="Mana cost 1 W"]')).toBeTruthy();
+  });
+
   it("lets commissioners correct another participant's pool, but not their own", async () => {
     const entryResponses = [
       jsonResponse({ error: { code: "pool_locked", message: "The season pool is locked." } }, { status: 409 }),

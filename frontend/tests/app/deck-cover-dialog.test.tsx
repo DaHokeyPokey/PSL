@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -118,6 +118,18 @@ describe("DeckCoverDialog", () => {
     ]);
     // The cover showing now.
     expect(options.map((option) => option.getAttribute("aria-pressed"))).toEqual(["true", "false", "false", "false"]);
+  });
+
+  it("shows a framed card with the card's name when its art fails to load (#683)", () => {
+    render(<DeckCoverDialog deck={deck} loadError={null} onChoose={vi.fn()} onClose={vi.fn()} onRetry={vi.fn()} />);
+
+    const zapOption = coverOptions(screen.getByRole("dialog", { name: "Change cover" }))[0] as HTMLElement;
+    fireEvent.error(zapOption.querySelector("img") as HTMLElement);
+
+    expect(zapOption.querySelector("img")).toBeNull();
+    const fallback = zapOption.querySelector(".psl-deck-cover-option-art.psl-card-image-fallback");
+    expect(fallback?.textContent).toContain("Zap");
+    expect(fallback?.querySelector('[aria-label="Mana cost R"]')).toBeTruthy();
   });
 
   it("offers Use default while no chosen cover shows, so a chosen card that left the deck can be cleared", async () => {

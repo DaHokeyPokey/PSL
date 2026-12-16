@@ -5,6 +5,7 @@ import { formatDate } from "../../app/formatTime";
 import { LibraryColumnChooser } from "./LibraryPrimitives";
 import { useStoredHiddenColumns } from "./useDeckLibraryView";
 import {
+  CardImage,
   CardTypeIcon,
   ManaCost,
   RarityTag,
@@ -134,11 +135,13 @@ export function VaultCardTable({
         // Front face only; inspect opens the full card, including transform backs.
         const imageUrl = vaultCardFaceImageUri(card, 0);
         return imageUrl ? (
-          <img
+          <CardImage
             alt=""
             className="psl-deck-library-table-art psl-vault-card-table-art"
             draggable={false}
             loading="lazy"
+            manaCost={card.manaCost}
+            name={card.name}
             src={imageUrl}
           />
         ) : (

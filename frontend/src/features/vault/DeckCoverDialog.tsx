@@ -1,7 +1,7 @@
 import { useId } from "react";
 
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
-import { vaultCardArtUri } from "./VaultCardPresentation";
+import { CardImage, vaultCardArtUri } from "./VaultCardPresentation";
 import type { VaultCardSummary, VaultDeck } from "./vaultDeckBuilderTypes";
 
 export type DeckCoverDialogDeck = Pick<
@@ -92,7 +92,17 @@ export function DeckCoverDialog({ deck, loadError, onChoose, onClose, onRetry }:
                   onClick={() => onChoose(card)}
                   type="button"
                 >
-                  {artUrl ? <img alt="" draggable={false} loading="lazy" src={artUrl} /> : null}
+                  {artUrl ? (
+                    <CardImage
+                      alt=""
+                      className="psl-deck-cover-option-art"
+                      draggable={false}
+                      loading="lazy"
+                      manaCost={card.manaCost}
+                      name={card.name}
+                      src={artUrl}
+                    />
+                  ) : null}
                   <span className="psl-deck-cover-option-name">{card.name}</span>
                 </button>
               </li>

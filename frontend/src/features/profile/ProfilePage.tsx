@@ -34,6 +34,7 @@ import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionCont
 import { formatOptionalDate } from "../../app/formatTime";
 import { playerName } from "../../app/playerName";
 import { MagicSymbol } from "../../components/MagicSymbol";
+import { PlayerAvatar } from "../../components/PlayerAvatar";
 import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
 import { leaveWarningMessage, useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import {
@@ -944,8 +945,9 @@ function ProfilePictureContent({
 }) {
   if (avatarUrl) {
     return (
-      <img
+      <PlayerAvatar
         alt={`${username} profile picture`}
+        name={username}
         src={avatarUrl}
         style={{ borderRadius: "999px", height: "100%", objectFit: "cover", width: "100%" }}
       />

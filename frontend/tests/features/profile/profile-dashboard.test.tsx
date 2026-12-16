@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { MemoryDataRouter } from "../../dataRouter";
 import { describe, expect, it } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 
 import type {
@@ -348,6 +348,18 @@ describe("profile dashboard panels", () => {
     );
 
     expect(screen.getByRole("img", { name: "Counterspell" }).getAttribute("src")).toBe(normal);
+  });
+
+  it("shows the spotlight card's name in a framed card when its art fails to load (#683)", () => {
+    render(<DashboardDeckSpotlightPanel spotlight={SPOTLIGHT} />);
+
+    fireEvent.error(screen.getByRole("img", { name: "Counterspell" }));
+
+    const fallback = screen.getByRole("img", { name: "Counterspell" });
+    expect(fallback.tagName).not.toBe("IMG");
+    expect(fallback.className).toContain("psl-profile-deck-spotlight-art psl-card-image-fallback");
+    // The spotlight's card has no mana cost, so the frame shows the name alone.
+    expect(fallback.textContent).toBe("Counterspell");
   });
 
   it("shows no deck spotlight for a new player", () => {
