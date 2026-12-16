@@ -40,7 +40,7 @@ import {
   type SeasonSchedule,
   type StandingRow
 } from "../../api/seasons";
-import { formatOptionalDate } from "../../app/formatTime";
+import { addDays, formatDate, formatOptionalDate } from "../../app/formatTime";
 import { playerName } from "../../app/playerName";
 import { GENERATE_PLAYOFFS_AGAIN_STEP } from "../playoffs/playoffFormat";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
@@ -243,6 +243,14 @@ function CommissionerDashboard() {
     return () => {
       isMounted = false;
     };
+  }, []);
+
+  // The league date playoff prep reads, again on focus so a tab left open past midnight moves on (#679).
+  const [today, setToday] = useState(todayDateString);
+  useEffect(() => {
+    const refreshToday = () => setToday(todayDateString());
+    window.addEventListener("focus", refreshToday);
+    return () => window.removeEventListener("focus", refreshToday);
   }, []);
 
   const focusedSeason = dashboard?.season ?? null;
@@ -781,6 +789,8 @@ function CommissionerDashboard() {
   }
 
   const activeSeason = dashboard.season;
+  const openMatch = (matchId: string) =>
+    navigate(`/seasons/${encodeURIComponent(activeSeason.id)}/matches/${encodeURIComponent(matchId)}?from=commissioner`);
 
   return (
     <section className="psl-commissioner-dashboard" aria-labelledby="commissioner-dashboard-heading">
@@ -934,7 +944,9 @@ function CommissionerDashboard() {
           bracket={playoffBracket}
           isGenerating={isGeneratingPlayoffBracket}
           isLoadingBracket={isPlayoffLoading}
+          isScheduleLoading={isScheduleLoading}
           onGenerate={handleGeneratePlayoffBracket}
+          onOpenMatch={openMatch}
           onOpenPlayoff={(playoffId) =>
             navigate(`/seasons/${encodeURIComponent(activeSeason.id)}/playoffs/${encodeURIComponent(playoffId)}`)
           }
@@ -944,8 +956,10 @@ function CommissionerDashboard() {
             )
           }
           schedule={schedule}
+          scheduleError={scheduleError}
           standings={standings}
           members={dashboard.members}
+          today={today}
         />
       ) : null}
       {isCurrentSeason ? (
@@ -970,11 +984,7 @@ function CommissionerDashboard() {
           onCancelEdit={cancelEditingMatch}
           onEdit={startEditingMatch}
           onGenerate={() => generateSchedule(false)}
-          onOpenMatch={(matchId) =>
-            navigate(
-              `/seasons/${encodeURIComponent(activeSeason.id)}/matches/${encodeURIComponent(matchId)}?from=commissioner`
-            )
-          }
+          onOpenMatch={openMatch}
           onMainTableChange={(match, isMainTable) => setMainTableMatch(match, isMainTable)}
           onPageChange={setSchedulePageIndex}
           onPublish={publishSchedule}
@@ -1457,25 +1467,38 @@ function DashboardPlayoffPrepSection({
   bracket,
   isGenerating,
   isLoadingBracket,
+  isScheduleLoading,
   members,
   onGenerate,
+  onOpenMatch,
   onOpenPlayoff,
   onOpenRegularSeason,
   schedule,
-  standings
+  scheduleError,
+  standings,
+  today
 }: {
   bracket: PlayoffBracket | null;
   isGenerating: boolean;
   isLoadingBracket: boolean;
+  isScheduleLoading: boolean;
   members: CommissionerDashboardResponse["members"];
   onGenerate: (again: boolean) => void;
+  onOpenMatch: (matchId: string) => void;
   onOpenPlayoff: (playoffId: string) => void;
   onOpenRegularSeason: (playoffId: string) => void;
   schedule: SeasonSchedule | null;
+  scheduleError: string | null;
   standings: StandingRow[];
+  // The league date (YYYY-MM-DD) the weeks are read against.
+  today: string;
 }) {
   const matches = schedule?.matches ?? [];
   const unresolvedMatches = matches.filter((match) => dashboardMatchCloseout(match).needsAction);
+  // Overdue: the match's week (start date to six days later) has closed without a result (#679).
+  const overdueMatches = unresolvedMatches.filter(
+    (match) => match.roundStartDate !== null && addDays(match.roundStartDate, 6) < today
+  );
   const finalMatchCount = matches.length - unresolvedMatches.length;
   const submittedPoolCount = members.filter((member) => member.totalCardPoolCount > 0).length;
   // Every player makes the playoffs, seeded by the standings.
@@ -1485,6 +1508,21 @@ function DashboardPlayoffPrepSection({
   const generateTitle = canGeneratePlayoffBracket
     ? undefined
     : "Complete match closeout and standings readiness before generating playoffs.";
+  const lastRound = [...(schedule?.rounds ?? [])].sort((first, second) => first.roundNumber - second.roundNumber).at(-1);
+
+  // Before the last week starts there is nothing to prepare, unless a bracket exists or could be generated.
+  if (!bracket && !allScheduledMatchesClosed && lastRound?.roundStartDate && today < lastRound.roundStartDate) {
+    return (
+      <section className="psl-commissioner-panel" aria-label="Playoff closeout and prep">
+        <div className="psl-section-header">
+          <h3 className="title is-5">Closeout & playoff prep</h3>
+          <p className="psl-commissioner-empty-copy">
+            {`Opens in ${formatScheduleWeekLabel(lastRound.label)} (${formatDate(lastRound.roundStartDate)}). Nothing to do yet.`}
+          </p>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="psl-commissioner-panel" aria-label="Playoff closeout and prep">
@@ -1502,7 +1540,20 @@ function DashboardPlayoffPrepSection({
       <div className="psl-commissioner-metrics">
         <article className="psl-commissioner-metric">
           <p>Readiness</p>
-          <p>{allScheduledMatchesClosed ? "Ready for approval review" : "Needs match cleanup"}</p>
+          <p>
+            {/* No all-clear until the published schedule has loaded. */}
+            {schedule === null
+              ? scheduleError
+                ? "Schedule unavailable"
+                : isScheduleLoading
+                  ? "Loading schedule…"
+                  : "Published schedule pending"
+              : allScheduledMatchesClosed
+                ? "Ready for approval review"
+                : overdueMatches.length > 0
+                  ? "Needs match cleanup"
+                  : "No overdue matches"}
+          </p>
         </article>
         <article className="psl-commissioner-metric">
           <p>Schedule status</p>
@@ -1514,53 +1565,75 @@ function DashboardPlayoffPrepSection({
         </article>
       </div>
 
-      <div className="psl-commissioner-settings-grid">
-        <article className="psl-commissioner-setting-group">
-          <h4 className="title is-6">Checklist</h4>
-          <div className="psl-commissioner-checklist">
-            <div className={`psl-commissioner-check${schedule ? " is-complete" : " is-incomplete"}`}>
-              <span>{schedule ? "✓" : "!"}</span>
-              <span>{schedule ? "Published regular-season schedule loaded." : "Published schedule still missing."}</span>
-            </div>
-            <div
-              className={`psl-commissioner-check${allScheduledMatchesClosed ? " is-complete" : " is-incomplete"}`}
-            >
-              <span>{allScheduledMatchesClosed ? "✓" : "!"}</span>
-              <span>
-                {allScheduledMatchesClosed
-                  ? "Every visible regular-season match is closed."
-                  : `${unresolvedMatches.length} match${unresolvedMatches.length === 1 ? "" : "es"} still need attention.`}
-              </span>
-            </div>
-            <div className="psl-commissioner-check is-incomplete">
-              <span>i</span>
-              <span>Card-pool compliance is informational only and will not block approval.</span>
-            </div>
+      <article className="psl-commissioner-setting-group mt-3">
+        <h4 className="title is-6">Checklist</h4>
+        <div className="psl-commissioner-checklist">
+          <div className={`psl-commissioner-check${schedule ? " is-complete" : " is-incomplete"}`}>
+            <span>{schedule ? "✓" : "!"}</span>
+            <span>{schedule ? "Published regular-season schedule loaded." : "Published schedule still missing."}</span>
           </div>
-        </article>
-
-        <article className="psl-commissioner-setting-group">
-          <h4 className="title is-6">Seed preview</h4>
-          {seedPreview.length > 0 ? (
-            <div className="psl-commissioner-person-list">
-              {seedPreview.map((row) => (
-                <article className="psl-commissioner-person" key={row.member.id}>
-                  <div>
-                    <h4>{`Seed #${row.rank}`}</h4>
-                    <p>{playerName(row.member)}</p>
-                  </div>
-                  <div>
-                    <h4>{row.matchRecord}</h4>
-                    <p>{`${row.totalPoints} points`}</p>
-                  </div>
-                </article>
-              ))}
+          {allScheduledMatchesClosed ? (
+            <div className="psl-commissioner-check is-complete">
+              <span>✓</span>
+              <span>Every visible regular-season match is closed.</span>
             </div>
-          ) : (
-            <p className="psl-commissioner-empty-copy">Seed preview will appear after standings populate.</p>
-          )}
-        </article>
-      </div>
+          ) : null}
+          {overdueMatches.length > 0 ? (
+            <div className="psl-commissioner-check is-incomplete">
+              <span>!</span>
+              <span>{`${overdueMatches.length} match${overdueMatches.length === 1 ? "" : "es"} still need attention.`}</span>
+            </div>
+          ) : null}
+          {overdueMatches.map((match) => (
+            <div className="psl-commissioner-check is-incomplete" key={match.id}>
+              <span>!</span>
+              <span>{`${formatScheduleWeekLabel(match.roundLabel)}: ${formatScheduleMatch(match)}`}</span>
+              <button
+                aria-label={`Open match ${formatScheduleMatch(match)}`}
+                className="button is-light is-small"
+                onClick={() => onOpenMatch(match.id)}
+                type="button"
+              >
+                Open match
+              </button>
+            </div>
+          ))}
+          <div className="psl-commissioner-check is-incomplete">
+            <span>i</span>
+            <span>Card-pool compliance is informational only and will not block approval.</span>
+          </div>
+        </div>
+      </article>
+
+      <article className="psl-commissioner-setting-group mt-3">
+        <h4 className="title is-6">Seed preview</h4>
+        {seedPreview.length > 0 ? (
+          <div className="psl-commissioner-table-wrap">
+            <table aria-label="Seed preview" className="table is-fullwidth psl-commissioner-standings-table">
+              <thead>
+                <tr>
+                  <th>Seed</th>
+                  <th>Player</th>
+                  <th>Record</th>
+                  <th>Points</th>
+                </tr>
+              </thead>
+              <tbody>
+                {seedPreview.map((row) => (
+                  <tr key={row.member.id}>
+                    <td>{row.rank}</td>
+                    <th scope="row">{playerName(row.member)}</th>
+                    <td>{row.matchRecord}</td>
+                    <td>{`${row.totalPoints} points`}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="psl-commissioner-empty-copy">Seed preview will appear after standings populate.</p>
+        )}
+      </article>
 
       <p className="psl-commissioner-footnote">
         Resolve scheduled matches from the Schedule table. Completed-match disputes are still enforced by backend
