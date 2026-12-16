@@ -77,6 +77,51 @@ const DEFAULT_FORM: CreateSeasonFormState = {
 };
 const PLAYOFF_DATE_ORDER_ERROR = "Playoff start date must be after regular season end date.";
 const SEASON_START_WEEK_DAY_ERROR = "The season must start on its week start day.";
+const INITIAL_PACKS_ERROR = "Initial pack count cannot exceed season packs.";
+const ADDITIONAL_PACKS_ERROR = "Additional set packs require an additional set.";
+
+type PublishCheck =
+  | "name"
+  | "initialPacks"
+  | "additionalPacks"
+  | "weekDay"
+  | "primarySet"
+  | "seasonStartDate"
+  | "seasonEndDate"
+  | "playoffStartDate"
+  | "playoffEndDate"
+  | "playoffOrder";
+
+interface FormProblem {
+  check: PublishCheck;
+  message: string;
+}
+
+// Before you can publish (#688): a row per check publishFormProblems runs; Go moves to the field labelled `field`.
+// The rule row is the playoff date order; an ifUnmet row is a pack setting, listed only while the form refuses it.
+const PUBLISH_CHECKLIST: Array<{ check: PublishCheck; field: string; kind?: "ifUnmet" | "rule"; label: string }> = [
+  { check: "name", field: "Season name", label: "Season name" },
+  { check: "primarySet", field: "Primary deck set", label: "Primary deck set" },
+  { check: "seasonStartDate", field: "Season start date", label: "Season start date" },
+  { check: "weekDay", field: "Season start date", label: "Season starts on its week start day" },
+  { check: "seasonEndDate", field: "Regular season end date", label: "Regular season end date" },
+  { check: "playoffStartDate", field: "Playoff start date", label: "Playoff start date" },
+  { check: "playoffEndDate", field: "Playoff end date", label: "Playoff end date" },
+  { check: "initialPacks", field: "Initial pack count", kind: "ifUnmet", label: INITIAL_PACKS_ERROR },
+  { check: "additionalPacks", field: "Additional sets", kind: "ifUnmet", label: ADDITIONAL_PACKS_ERROR },
+  {
+    check: "playoffOrder",
+    field: "Playoff start date",
+    kind: "rule",
+    label: "Playoffs start after the regular season ends."
+  }
+];
+const CHECK_STATUS = {
+  done: { icon: "✓", text: "Done: " },
+  kept: { icon: "i", text: "Allowed: " },
+  needed: { icon: "!", text: "Needed: " },
+  rule: { icon: "i", text: "Rule: " }
+};
 
 // A draft whose settings saved but whose rules did not: the save failed, with its own safe message (#361).
 class RulesNotSavedError extends Error {
@@ -151,6 +196,7 @@ export function CreateSeasonForm() {
   const [error, setError] = useState<string | null>(null);
   const [publishedPath, setPublishedPath] = useState<string | null>(null);
   const { confirmAction, confirmElements } = useConfirmAction();
+  const publishChecklistId = useId();
   const activeDraft = drafts.find((draft) => draft.id === activeDraftId);
   // The form differs from the loaded draft, or from a new form; leaving with edits warns (#361).
   const isFormDirty =
@@ -161,6 +207,7 @@ export function CreateSeasonForm() {
     session.status === "authenticated" &&
     hasPermission(session.user.permissions, "season_lifecycle.write");
   const publishValidationError = validatePublishForm(form, activeDraft);
+  const unmetPublishChecks = publishFormProblems(form, activeDraft).map((problem) => problem.check);
   const isFormReadyToPublish = publishValidationError === null;
   const publishReadinessError =
     seasonStartWeekDayError(form, activeDraft) ??
@@ -540,6 +587,8 @@ export function CreateSeasonForm() {
           const savedSeason = await persistDraft(draftId);
           draftId = savedSeason.id;
           setDrafts((current) => upsertDraft(current, savedSeason));
+          // The ref too, so deleting this draft after a failed publish starts the form over (#688).
+          activeDraftIdRef.current = savedSeason.id;
           setActiveDraftId(savedSeason.id);
           setActiveDraftName(savedSeason.name);
           const publishedSeason = await publishSeason(savedSeason.id);
@@ -589,6 +638,7 @@ export function CreateSeasonForm() {
               <span>{isSaving ? "Saving" : "Save draft"}</span>
             </button>
             <button
+              aria-describedby={publishChecklistId}
               className="button psl-vault-action-button"
               disabled={isBusy || !canPublishSeason || !isFormReadyToPublish}
               onClick={handleSaveAndPublish}
@@ -657,6 +707,14 @@ export function CreateSeasonForm() {
                 {draftError ? <p className="help is-danger">{draftError}</p> : null}
               </div>
             </div>
+
+            <PublishChecklist
+              canPublish={canPublishSeason}
+              id={publishChecklistId}
+              onGo={() => setOpenSetPicker(null)}
+              unmetChecks={unmetPublishChecks}
+              weekDay={seasonStartWeekDay(form, activeDraft)}
+            />
 
             <div className="psl-create-season-publish-panel">
               <p className="heading">Draft status</p>
@@ -873,6 +931,88 @@ export function CreateSeasonForm() {
   );
 }
 
+function PublishChecklist({
+  canPublish,
+  id,
+  onGo,
+  unmetChecks,
+  weekDay
+}: {
+  canPublish: boolean;
+  id: string;
+  // Runs before Go moves focus, so nothing open covers the field.
+  onGo: () => void;
+  unmetChecks: PublishCheck[];
+  weekDay: ReturnType<typeof seasonStartWeekDay>;
+}) {
+  const headingId = useId();
+  const rows = PUBLISH_CHECKLIST.filter((row) => row.kind !== "ifUnmet" || unmetChecks.includes(row.check));
+  const left = rows.filter((row) => unmetChecks.includes(row.check)).length;
+
+  return (
+    <section
+      aria-labelledby={headingId}
+      className="psl-create-season-publish-panel psl-create-season-publish-checklist"
+      id={id}
+    >
+      <div className="psl-create-season-publish-checklist-head">
+        <p className="heading" id={headingId}>
+          Before you can publish
+        </p>
+        {canPublish ? <small>{left} left</small> : null}
+      </div>
+      {canPublish ? (
+        <ul>
+          {rows.map((row) => {
+            const isUnmet = unmetChecks.includes(row.check);
+            const status = checklistRowStatus(row, isUnmet, weekDay);
+            return (
+              <li className={`is-${status}`} key={row.check}>
+                <span aria-hidden="true" className="psl-create-season-check-icon">
+                  {CHECK_STATUS[status].icon}
+                </span>
+                <span className="is-sr-only">{CHECK_STATUS[status].text}</span>
+                <span>{status === "kept" ? "Starts off its week start day, kept as saved" : row.label}</span>
+                {isUnmet ? (
+                  <button
+                    aria-label={`Go to ${row.field}`}
+                    className="button psl-create-season-check-go"
+                    onClick={(event) => {
+                      onGo();
+                      // Every field's control carries its label as aria-label.
+                      event.currentTarget.form?.querySelector<HTMLElement>(`[aria-label="${row.field}"]`)?.focus();
+                    }}
+                    type="button"
+                  >
+                    Go <span aria-hidden="true">›</span>
+                  </button>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p>You need the Season lifecycle permission to publish.</p>
+      )}
+    </section>
+  );
+}
+
+// The week-day rule checks nothing without a start date, and lets a saved draft keep its stored pair (#600).
+function checklistRowStatus(
+  row: (typeof PUBLISH_CHECKLIST)[number],
+  isUnmet: boolean,
+  weekDay: ReturnType<typeof seasonStartWeekDay>
+): keyof typeof CHECK_STATUS {
+  if (isUnmet) {
+    return "needed";
+  }
+  if (row.check === "weekDay" && weekDay === "kept") {
+    return "kept";
+  }
+  return row.kind === "rule" || (row.check === "weekDay" && weekDay === "blank") ? "rule" : "done";
+}
+
 function DateField({
   className = "",
   help,
@@ -1005,78 +1145,86 @@ function SetPicker({
   const visibleSets = results?.items ?? [];
   const setFilterItems = groupCreateSeasonSetFilterItems(visibleSets);
   const selectionLabel = selectedLabel || "Select set";
+  const modeTagId = useId();
 
   return (
-    <div className={`field psl-create-season-field psl-filter-dropdown psl-create-season-set-picker ${className}`.trim()}>
+    <div className={`field psl-create-season-field psl-create-season-set-picker ${className}`.trim()}>
       <div className="psl-create-season-set-picker-label">
         <RequiredLabel required={required}>{label}</RequiredLabel>
-        <span>{mode === "single" ? "Single-select" : "Multi-select"}</span>
       </div>
-      <button
-        aria-expanded={isOpen}
-        aria-label={label}
-        className={`button psl-filter-dropdown-trigger psl-create-season-set-trigger${selectedLabel ? " has-selection" : ""}`}
-        onClick={onToggle}
-        type="button"
-      >
-        <span>{selectionLabel}</span>
-        <ChevronDown aria-hidden="true" size={14} />
-      </button>
-      {isOpen ? (
-        <div className="psl-filter-dropdown-menu psl-create-season-set-menu">
-          <div className="control psl-set-filter-search">
-            <input
-              aria-label={`Filter ${label.toLowerCase()} sets`}
-              className="input"
-              onChange={(event) => onQueryChange(event.target.value)}
-              onKeyDown={(event) => {
-                // Enter only filters here; left alone it submits the form and saves the draft.
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                }
-              }}
-              placeholder="Filter sets"
-              type="search"
-              value={query}
-            />
-          </div>
-          {onClear && selectedLabel ? (
-            <button className="button psl-filter-clear-option" onClick={onClear} type="button">
-              Clear selected
-            </button>
-          ) : null}
-          <div className="psl-filter-option-list psl-create-season-set-option-list">
-            {isSearching ? <p className="psl-filter-empty">Loading sets...</p> : null}
-            {!isSearching && visibleSets.length === 0 ? (
-              <p className="psl-filter-empty">No sets found.</p>
+      {/* The menu opens from the picker alone, above the mode tag. */}
+      <div className="psl-filter-dropdown">
+        <button
+          aria-describedby={modeTagId}
+          aria-expanded={isOpen}
+          aria-label={label}
+          className={`button psl-filter-dropdown-trigger psl-create-season-set-trigger${selectedLabel ? " has-selection" : ""}`}
+          onClick={onToggle}
+          type="button"
+        >
+          <span>{selectionLabel}</span>
+          <ChevronDown aria-hidden="true" size={14} />
+        </button>
+        {isOpen ? (
+          <div className="psl-filter-dropdown-menu psl-create-season-set-menu">
+            <div className="control psl-set-filter-search">
+              <input
+                aria-label={`Filter ${label.toLowerCase()} sets`}
+                className="input"
+                onChange={(event) => onQueryChange(event.target.value)}
+                onKeyDown={(event) => {
+                  // Enter only filters here; left alone it submits the form and saves the draft.
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                  }
+                }}
+                placeholder="Filter sets"
+                type="search"
+                value={query}
+              />
+            </div>
+            {onClear && selectedLabel ? (
+              <button className="button psl-filter-clear-option" onClick={onClear} type="button">
+                Clear selected
+              </button>
             ) : null}
-            {!isSearching
-              ? setFilterItems.map((item) =>
-                  item.kind === "group" ? (
-                    <CreateSeasonSetFilterGroup
-                      expanded={expandedGroups.includes(item.groupName)}
-                      groupName={item.groupName}
-                      key={item.groupName}
-                      mode={mode}
-                      onToggleExpanded={() => onToggleExpandedGroup(item.groupName)}
-                      onToggleGroup={mode === "multiple" && onToggleGroup ? () => onToggleGroup(item.sets) : undefined}
-                      onToggleSet={onSelect}
-                      selectedIds={selectedIds}
-                      sets={item.sets}
-                    />
-                  ) : (
-                    <CreateSeasonSetFilterOption
-                      key={item.set.id}
-                      onToggle={() => onSelect(item.set)}
-                      selected={selectedIds.includes(item.set.id)}
-                      set={item.set}
-                    />
+            <div className="psl-filter-option-list psl-create-season-set-option-list">
+              {isSearching ? <p className="psl-filter-empty">Loading sets...</p> : null}
+              {!isSearching && visibleSets.length === 0 ? (
+                <p className="psl-filter-empty">No sets found.</p>
+              ) : null}
+              {!isSearching
+                ? setFilterItems.map((item) =>
+                    item.kind === "group" ? (
+                      <CreateSeasonSetFilterGroup
+                        expanded={expandedGroups.includes(item.groupName)}
+                        groupName={item.groupName}
+                        key={item.groupName}
+                        mode={mode}
+                        onToggleExpanded={() => onToggleExpandedGroup(item.groupName)}
+                        onToggleGroup={mode === "multiple" && onToggleGroup ? () => onToggleGroup(item.sets) : undefined}
+                        onToggleSet={onSelect}
+                        selectedIds={selectedIds}
+                        sets={item.sets}
+                      />
+                    ) : (
+                      <CreateSeasonSetFilterOption
+                        key={item.set.id}
+                        onToggle={() => onSelect(item.set)}
+                        selected={selectedIds.includes(item.set.id)}
+                        set={item.set}
+                      />
+                    )
                   )
-                )
-              : null}
+                : null}
+            </div>
           </div>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
+      {/* Under the picker, apart from its name and the stage number (#688). */}
+      <span className="help" id={modeTagId}>
+        {mode === "single" ? "Pick one" : "Pick any"}
+      </span>
     </div>
   );
 }
@@ -1268,56 +1416,75 @@ function RequiredLabel({ children, required = false }: { children: ReactNode; re
 
 // As the server: a start date off the week start day is refused, unless a saved draft keeps both as stored (#600).
 function seasonStartWeekDayError(form: CreateSeasonFormState, stored?: SeasonDetail): string | null {
+  return seasonStartWeekDay(form, stored) === "off" ? SEASON_START_WEEK_DAY_ERROR : null;
+}
+
+// Where the start date falls against the week start day: "kept" is a saved draft's stored off-day pair (#600, #688).
+function seasonStartWeekDay(form: CreateSeasonFormState, stored?: SeasonDetail): "blank" | "kept" | "off" | "on" {
   if (!form.seasonStartDate) {
-    return null;
+    return "blank";
   }
   const startDay = new Date(`${form.seasonStartDate}T00:00:00Z`)
     .toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long" })
     .toLowerCase();
+  if (startDay === form.weekStartDay) {
+    return "on";
+  }
   const keepsStored =
     stored?.seasonStartDate === form.seasonStartDate && stored.weekStartDay === form.weekStartDay;
-  return startDay === form.weekStartDay || keepsStored ? null : SEASON_START_WEEK_DAY_ERROR;
+  return keepsStored ? "kept" : "off";
 }
 
-function validateDraftForm(form: CreateSeasonFormState, stored?: SeasonDetail): string | null {
+function draftFormProblems(form: CreateSeasonFormState, stored?: SeasonDetail): FormProblem[] {
+  const problems: FormProblem[] = [];
   if (!form.name.trim()) {
-    return "Season name is required.";
+    problems.push({ check: "name", message: "Season name is required." });
   }
   const initialPackCount = numberField(form.initialPackCount, SEASON_SETTING_DEFAULTS.initialPackCount, 0);
   const seasonPackCount = numberField(form.seasonPackCount, SEASON_SETTING_DEFAULTS.seasonPackCount, 0);
   if (initialPackCount > seasonPackCount) {
-    return "Initial pack count cannot exceed season packs.";
+    problems.push({ check: "initialPacks", message: INITIAL_PACKS_ERROR });
   }
   if (form.secondarySelectedSetIds.length === 0 && numberField(form.secondarySeasonPackCount, 0, 0) !== 0) {
-    return "Additional set packs require an additional set.";
+    problems.push({ check: "additionalPacks", message: ADDITIONAL_PACKS_ERROR });
   }
-  return seasonStartWeekDayError(form, stored);
+  const weekDayError = seasonStartWeekDayError(form, stored);
+  if (weekDayError) {
+    problems.push({ check: "weekDay", message: weekDayError });
+  }
+  return problems;
+}
+
+// Every check publishing needs, in the order validatePublishForm reports them; Before you can publish lists them all (#688).
+function publishFormProblems(form: CreateSeasonFormState, stored?: SeasonDetail): FormProblem[] {
+  const problems = draftFormProblems(form, stored);
+  if (!form.selectedSetId) {
+    problems.push({ check: "primarySet", message: "Primary deck set is required before publishing." });
+  }
+  if (!form.seasonStartDate) {
+    problems.push({ check: "seasonStartDate", message: "Season start date is required before publishing." });
+  }
+  if (!form.seasonEndDate) {
+    problems.push({ check: "seasonEndDate", message: "Regular season end date is required before publishing." });
+  }
+  if (!form.playoffStartDate) {
+    problems.push({ check: "playoffStartDate", message: "Playoff start date is required before publishing." });
+  }
+  if (!form.playoffEndDate) {
+    problems.push({ check: "playoffEndDate", message: "Playoff end date is required before publishing." });
+  }
+  if (form.seasonEndDate && form.playoffStartDate && form.playoffStartDate <= form.seasonEndDate) {
+    problems.push({ check: "playoffOrder", message: PLAYOFF_DATE_ORDER_ERROR });
+  }
+  return problems;
+}
+
+function validateDraftForm(form: CreateSeasonFormState, stored?: SeasonDetail): string | null {
+  return draftFormProblems(form, stored)[0]?.message ?? null;
 }
 
 function validatePublishForm(form: CreateSeasonFormState, stored?: SeasonDetail): string | null {
-  const draftValidationError = validateDraftForm(form, stored);
-  if (draftValidationError) {
-    return draftValidationError;
-  }
-  if (!form.selectedSetId) {
-    return "Primary deck set is required before publishing.";
-  }
-  if (!form.seasonStartDate) {
-    return "Season start date is required before publishing.";
-  }
-  if (!form.seasonEndDate) {
-    return "Regular season end date is required before publishing.";
-  }
-  if (!form.playoffStartDate) {
-    return "Playoff start date is required before publishing.";
-  }
-  if (!form.playoffEndDate) {
-    return "Playoff end date is required before publishing.";
-  }
-  if (form.playoffStartDate <= form.seasonEndDate) {
-    return PLAYOFF_DATE_ORDER_ERROR;
-  }
-  return null;
+  return publishFormProblems(form, stored)[0]?.message ?? null;
 }
 
 function setLabel(season: SeasonDetail): string {

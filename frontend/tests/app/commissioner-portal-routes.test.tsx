@@ -514,6 +514,27 @@ function renderAt(path: string) {
   );
 }
 
+// Each Before you can publish row as a screen reader reads it: its status, then its words (#688).
+function publishChecklistRows(checklist: HTMLElement): string[] {
+  return within(checklist)
+    .getAllByRole("listitem")
+    .map((row) => {
+      const copy = row.cloneNode(true) as HTMLElement;
+      copy.querySelectorAll("[aria-hidden='true'], button").forEach((node) => node.remove());
+      return copy.textContent ?? "";
+    });
+}
+
+// The body of the app.css rule with exactly this selector, or "".
+function cssRuleBody(selector: string): string {
+  const start = normalizedAppStyles.indexOf(`\n${selector} {\n`);
+  if (start < 0) {
+    return "";
+  }
+  const bodyStart = start + selector.length + 4;
+  return normalizedAppStyles.slice(bodyStart, normalizedAppStyles.indexOf("\n}", bodyStart));
+}
+
 afterEach(() => {
   globalThis.fetch = originalFetch;
   window.localStorage.clear();
@@ -4662,6 +4683,322 @@ describe("Commissioner portal routes", () => {
       expect(within(refused).getByRole("alert").textContent).toBe(offWeekStartDay);
     });
     expect(screen.queryByText("Draft saved.")).toBeNull();
+  });
+
+  it("lists what Save and publish still needs, with a Go to each field (#688)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_lifecycle.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
+      .mockResolvedValueOnce(draftListResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    const seasonStartDate = (await screen.findByLabelText("Season start date")) as HTMLInputElement;
+    await waitFor(() => {
+      expect(seasonStartDate.value).toBe("2026-09-26");
+    });
+    const saveAndPublish = screen.getByRole("button", { name: "Save and publish" }) as HTMLButtonElement;
+    expect(saveAndPublish.disabled).toBe(true);
+    const checklist = screen.getByRole("region", { name: "Before you can publish" });
+    expect(saveAndPublish.getAttribute("aria-describedby")).toBe(checklist.id);
+    expect(within(checklist).getByText("5 left")).toBeTruthy();
+    expect(publishChecklistRows(checklist)).toEqual([
+      "Needed: Season name",
+      "Needed: Primary deck set",
+      "Done: Season start date",
+      "Done: Season starts on its week start day",
+      "Needed: Regular season end date",
+      "Needed: Playoff start date",
+      "Needed: Playoff end date",
+      "Rule: Playoffs start after the regular season ends."
+    ]);
+
+    fireEvent.click(within(checklist).getByRole("button", { name: "Go to Regular season end date" }));
+    expect(document.activeElement).toBe(screen.getByLabelText("Regular season end date"));
+    fireEvent.click(within(checklist).getByRole("button", { name: "Go to Primary deck set" }));
+    expect(document.activeElement).toBe(screen.getByLabelText("Primary deck set"));
+
+    // The list follows the form; the regular season end fills in the playoff start.
+    fireEvent.change(screen.getByLabelText("Season name"), { target: { value: "Friday Sealed" } });
+    fireEvent.change(screen.getByLabelText("Regular season end date"), { target: { value: "2026-12-05" } });
+    expect(within(checklist).getByText("2 left")).toBeTruthy();
+    // Wednesday 2026-09-30 with Saturday weeks, and playoffs starting on the last regular season day.
+    fireEvent.change(seasonStartDate, { target: { value: "2026-09-30" } });
+    fireEvent.change(screen.getByLabelText("Playoff start date"), { target: { value: "2026-12-05" } });
+    expect(within(checklist).getByText("4 left")).toBeTruthy();
+    expect(publishChecklistRows(checklist)).toEqual([
+      "Done: Season name",
+      "Needed: Primary deck set",
+      "Done: Season start date",
+      "Needed: Season starts on its week start day",
+      "Done: Regular season end date",
+      "Done: Playoff start date",
+      "Needed: Playoff end date",
+      "Needed: Playoffs start after the regular season ends."
+    ]);
+    fireEvent.click(within(checklist).getByRole("button", { name: "Go to Season start date" }));
+    expect(document.activeElement).toBe(seasonStartDate);
+
+    // A pack count the form refuses is listed too, so the list never says less than the button.
+    fireEvent.change(screen.getByLabelText("Season packs"), { target: { value: "3" } });
+    expect(within(checklist).getByText("5 left")).toBeTruthy();
+    expect(publishChecklistRows(checklist)).toContain("Needed: Initial pack count cannot exceed season packs.");
+    fireEvent.click(within(checklist).getByRole("button", { name: "Go to Initial pack count" }));
+    expect(document.activeElement).toBe(screen.getByLabelText("Initial pack count"));
+    expect(saveAndPublish.disabled).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    const goStyles =
+      normalizedAppStyles.match(/\.button\.psl-create-season-check-go \{\n(?<body>[\s\S]*?)\n\}/)?.groups?.body ?? "";
+    expect(goStyles).toContain("min-block-size: var(--control-size);");
+    // The symbols keep 3:1 on their tint in both themes: the dark theme's own red and green are too dark for it.
+    const icon = ".psl-create-season-publish-checklist .is-needed .psl-create-season-check-icon";
+    const doneIcon = ".psl-create-season-publish-checklist .is-done .psl-create-season-check-icon";
+    expect(cssRuleBody(icon)).toContain("color: #ff8d8d;");
+    expect(cssRuleBody(doneIcon)).toContain("color: #86df9f;");
+    expect(cssRuleBody(`:root[data-psl-theme="light"] ${icon}`)).toContain("color: var(--psl-red);");
+    expect(cssRuleBody(`:root[data-psl-theme="light"] ${doneIcon}`)).toContain("color: var(--psl-green);");
+  });
+
+  it("says publishing needs the Season lifecycle permission instead of listing fields (#688)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
+      .mockResolvedValueOnce(draftListResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    const checklist = await screen.findByRole("region", { name: "Before you can publish" });
+    expect(within(checklist).getByText("You need the Season lifecycle permission to publish.")).toBeTruthy();
+    expect(within(checklist).queryAllByRole("listitem")).toEqual([]);
+    const saveAndPublish = screen.getByRole("button", { name: "Save and publish" }) as HTMLButtonElement;
+    expect(saveAndPublish.disabled).toBe(true);
+    expect(saveAndPublish.getAttribute("aria-describedby")).toBe(checklist.id);
+  });
+
+  it("tags the set pickers Pick one and Pick any under each picker, apart from its name (#688)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
+      .mockResolvedValueOnce(draftListResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    const primarySetPicker = await screen.findByLabelText("Primary deck set");
+    const pickers: Array<[HTMLElement, string]> = [
+      [primarySetPicker, "Pick one"],
+      [screen.getByLabelText("Additional sets"), "Pick any"]
+    ];
+    for (const [picker, modeTag] of pickers) {
+      const tag = document.getElementById(picker.getAttribute("aria-describedby") ?? "");
+      expect(tag?.textContent).toBe(modeTag);
+      expect(tag?.closest(".psl-create-season-set-picker-label")).toBeNull();
+      // The set menu opens from a wrapper around the picker alone, so the tag sits below it.
+      expect(picker.parentElement?.classList.contains("psl-filter-dropdown")).toBe(true);
+      expect(tag?.closest(".psl-filter-dropdown")).toBeNull();
+    }
+    expect(screen.queryByText("Single-select")).toBeNull();
+    expect(screen.queryByText("Multi-select")).toBeNull();
+    // The label row holds only the label now, so no rule may restyle its last span.
+    expect(normalizedAppStyles).not.toContain(".psl-create-season-set-picker-label > span:last-child");
+  });
+
+  it("keeps Load and Delete off until a saved draft is chosen (#688)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
+      .mockResolvedValueOnce(
+        draftListResponse([seasonDetail(), seasonDetail({ id: "season-2", name: "Sunday Sealed" })])
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(savedDrafts.disabled).toBe(false);
+    });
+    const load = screen.getByRole("button", { name: "Load" }) as HTMLButtonElement;
+    const remove = screen.getByRole("button", { name: "Delete" }) as HTMLButtonElement;
+    expect([load.disabled, remove.disabled]).toEqual([true, true]);
+
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    expect([load.disabled, remove.disabled]).toEqual([false, false]);
+    fireEvent.change(savedDrafts, { target: { value: "" } });
+    expect([load.disabled, remove.disabled]).toEqual([true, true]);
+
+    // Loading a draft, and deleting one, each clear the choice.
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    fireEvent.click(load);
+    await fireConfirmStep("Load draft");
+    expect(savedDrafts.value).toBe("");
+    expect([load.disabled, remove.disabled]).toEqual([true, true]);
+
+    fireEvent.change(savedDrafts, { target: { value: "season-2" } });
+    fireEvent.click(remove);
+    const deleteDialog = screen.getByRole("dialog", { name: "Delete Sunday Sealed" });
+    fireEvent.click(within(deleteDialog).getByRole("button", { name: "Delete draft" }));
+    expect(await screen.findByText("Draft deleted.")).toBeTruthy();
+    expect(savedDrafts.value).toBe("");
+    expect(screen.queryByRole("option", { name: "Sunday Sealed" })).toBeNull();
+    expect([load.disabled, remove.disabled]).toEqual([true, true]);
+  });
+
+  it("words the week-day row by the start date: kept as saved, off the day, on it, or blank (#688)", async () => {
+    // Monday 2026-06-01 with Saturday weeks, saved before the rule; the server checks only a changed pair (#600).
+    const storedOffWeekStartDay = seasonDetail({ season_start_date: "2026-06-01" });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_lifecycle.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
+      .mockResolvedValueOnce(draftListResponse([storedOffWeekStartDay]));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(savedDrafts.disabled).toBe(false);
+    });
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    await fireConfirmStep("Load draft");
+
+    const checklist = screen.getByRole("region", { name: "Before you can publish" });
+    const saveAndPublish = screen.getByRole("button", { name: "Save and publish" }) as HTMLButtonElement;
+    const seasonStartDate = screen.getByLabelText("Season start date");
+    const weekDayRow = () => ({
+      row: publishChecklistRows(checklist).find((row) => row.includes("week start day")),
+      left: within(checklist).getByText(/ left$/).textContent,
+      canPublish: !saveAndPublish.disabled
+    });
+
+    expect(weekDayRow()).toEqual({
+      row: "Allowed: Starts off its week start day, kept as saved",
+      left: "0 left",
+      canPublish: true
+    });
+    // Tuesday 2026-06-02: a changed pair meets the rule.
+    fireEvent.change(seasonStartDate, { target: { value: "2026-06-02" } });
+    expect(weekDayRow()).toEqual({ row: "Needed: Season starts on its week start day", left: "1 left", canPublish: false });
+    fireEvent.change(seasonStartDate, { target: { value: "2026-06-06" } });
+    expect(weekDayRow()).toEqual({ row: "Done: Season starts on its week start day", left: "0 left", canPublish: true });
+    // With no start date the rule has nothing to check yet; the start date row is the one needed.
+    fireEvent.change(seasonStartDate, { target: { value: "" } });
+    expect(weekDayRow()).toEqual({ row: "Rule: Season starts on its week start day", left: "1 left", canPublish: false });
+    expect(publishChecklistRows(checklist)).toContain("Needed: Season start date");
+  });
+
+  it("closes an open set picker before Go moves to a field (#688)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_lifecycle.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
+      .mockResolvedValueOnce(draftListResponse())
+      .mockImplementation((path: string) =>
+        Promise.resolve(setSearchResponse(new URL(path, "http://localhost").searchParams.get("q") ?? ""))
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    const seasonStartDate = (await screen.findByLabelText("Season start date")) as HTMLInputElement;
+    await waitFor(() => {
+      expect(seasonStartDate.value).toBe("2026-09-26");
+    });
+    fireEvent.change(seasonStartDate, { target: { value: "" } });
+    const primarySetPicker = screen.getByLabelText("Primary deck set");
+    fireEvent.click(primarySetPicker);
+    await screen.findByRole("button", { name: "Expand Foundations sets" });
+    expect(primarySetPicker.getAttribute("aria-expanded")).toBe("true");
+
+    const checklist = screen.getByRole("region", { name: "Before you can publish" });
+    fireEvent.click(within(checklist).getByRole("button", { name: "Go to Season start date" }));
+
+    expect(primarySetPicker.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByLabelText("Filter primary deck set sets")).toBeNull();
+    expect(document.activeElement).toBe(seasonStartDate);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method && init.method !== "GET")).toEqual([]);
+  });
+
+  it("starts the form over when the season a failed publish saved is deleted as a draft (#688)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_lifecycle.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
+      .mockResolvedValueOnce(draftListResponse())
+      .mockImplementation((path: string, init?: RequestInit) => {
+        if (path.startsWith("/api/v1/cards/sets/search")) {
+          return Promise.resolve(setSearchResponse(new URL(path, "http://localhost").searchParams.get("q") ?? ""));
+        }
+        if (path === "/api/v1/seasons/season-1/publish") {
+          return Promise.resolve(jsonResponse({ detail: "Server error" }, { status: 500 }));
+        }
+        if (init?.method === "DELETE") {
+          return Promise.resolve(new Response(null, { status: 204 }));
+        }
+        return Promise.resolve(seasonEnvelope());
+      });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/create-season");
+
+    fireEvent.change(await screen.findByLabelText("Season name"), { target: { value: "Friday Sealed" } });
+    await user.click(screen.getByLabelText("Primary deck set"));
+    await user.click(await screen.findByLabelText("Aetherdrift (DFT)"));
+    fireEvent.change(screen.getByLabelText("Regular season end date"), { target: { value: "2026-12-05" } });
+    fireEvent.change(screen.getByLabelText("Playoff end date"), { target: { value: "2026-12-19" } });
+    await user.click(screen.getByRole("button", { name: "Save and publish" }));
+    await fireConfirmStep("Save and publish");
+    // The create saved the season as a draft before the publish failed (#636).
+    const refused = await findStepDialog("Save and publish");
+    await waitFor(() => {
+      expect(within(refused).getByRole("alert")).toBeTruthy();
+    });
+    fireEvent.click(within(refused).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("Editing draft: Friday Sealed")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Saved drafts"), { target: { value: "season-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await fireConfirmStep("Delete draft");
+
+    expect(await screen.findByText("Draft deleted.")).toBeTruthy();
+    // The deleted draft was the one in the form, so later saves can't go to a season that is gone.
+    expect(screen.queryByText("Editing draft: Friday Sealed")).toBeNull();
+    expect((screen.getByLabelText("Season name") as HTMLInputElement).value).toBe("");
+  });
+
+  it("keeps Save and publish off for a complete draft without the Season lifecycle permission (#688)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(createSeasonDefaultsResponse())
+      .mockResolvedValueOnce(draftListResponse([seasonDetail()]));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/create-season");
+
+    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(savedDrafts.disabled).toBe(false);
+    });
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    await fireConfirmStep("Load draft");
+
+    const checklist = screen.getByRole("region", { name: "Before you can publish" });
+    expect(within(checklist).getByText("You need the Season lifecycle permission to publish.")).toBeTruthy();
+    expect(within(checklist).queryAllByRole("listitem")).toEqual([]);
+    expect((screen.getByRole("button", { name: "Save and publish" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
 

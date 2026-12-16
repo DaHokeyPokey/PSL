@@ -157,8 +157,10 @@ test.describe("season journeys", () => {
     await loginAs(page, users.commissioner);
     await page.goto("/commissioner/create-season");
 
-    await expect(page.getByLabel("Season name")).toBeVisible();
-    await page.getByLabel("Season name").fill(draftName);
+    // Exact, by role: the Before you can publish list's "Go to Season name" button also holds the words (#688).
+    const seasonName = page.getByRole("textbox", { name: "Season name", exact: true });
+    await expect(seasonName).toBeVisible();
+    await seasonName.fill(draftName);
     await page.getByRole("button", { name: "Save draft" }).click();
     // Saving and deleting a draft confirm first (#361).
     await page.getByRole("dialog", { name: "Save draft" }).getByRole("button", { name: "Save draft" }).click();
