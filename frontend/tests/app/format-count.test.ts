@@ -1,0 +1,33 @@
+import { describe, expect, it } from "vitest";
+
+import { countLabel, formatCount } from "../../src/app/formatCount";
+import { switchLocale } from "../locale";
+
+describe("formatCount", () => {
+  it("groups thousands in the viewer's locale", () => {
+    switchLocale("en-US");
+    expect(formatCount(120278)).toBe("120,278");
+    expect(formatCount(7)).toBe("7");
+  });
+
+  it("follows another locale's separators", () => {
+    switchLocale("de-DE");
+    expect(formatCount(120278)).toBe("120.278");
+  });
+});
+
+describe("countLabel", () => {
+  it("agrees in number: 1 point, 0 points, 2 points", () => {
+    switchLocale("en-US");
+    expect(countLabel(1, "point")).toBe("1 point");
+    expect(countLabel(0, "point")).toBe("0 points");
+    expect(countLabel(2, "point")).toBe("2 points");
+  });
+
+  it("takes an irregular plural and formats the count", () => {
+    switchLocale("en-US");
+    expect(countLabel(1, "loss", "losses")).toBe("1 loss");
+    expect(countLabel(3, "loss", "losses")).toBe("3 losses");
+    expect(countLabel(80781, "card")).toBe("80,781 cards");
+  });
+});

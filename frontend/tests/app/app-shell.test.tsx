@@ -101,8 +101,8 @@ function profileResponse({
           message: null
         },
       league_stats: {
-        career_wins: 42,
-        career_losses: 28,
+        career_wins: 1,
+        career_losses: 1,
         career_win_rate: "60%",
         most_wins_in_a_season: 9,
         best_regular_season_finish: "1st of 12",
@@ -554,6 +554,8 @@ describe("AppShell", () => {
     const seasonCard = destinations.querySelector(".psl-home-card-primary");
     // Loaded, not the error card.
     expect(seasonCard?.getAttribute("role") ?? null).toBeNull();
+    // Regular-season periods are Weeks, not Rounds (#686).
+    expect(seasonCard?.textContent ?? "").not.toMatch(/round/i);
     expect(seasonCard?.getAttribute("href") ?? null).toBe(href);
     expect(seasonCard?.getAttribute("aria-disabled") ?? null).toBe(href === null ? "true" : null);
   });
@@ -647,6 +649,7 @@ describe("AppShell", () => {
         name: "Current season win rate 78% with record 7-2"
       })
     ).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Career win rate 60% with 1 win and 1 loss" })).toBeTruthy();
     expect(screen.getByText("Current Season")).toBeTruthy();
     expect(screen.getByText("League Season Alpha")).toBeTruthy();
     expect(screen.getByText("Foundations (FDN)")).toBeTruthy();
@@ -701,7 +704,7 @@ describe("AppShell", () => {
     expect(screen.getByText("League Insights")).toBeTruthy();
     expect(screen.queryByText("Insights coming soon.")).toBeNull();
     expect(screen.getByText("Insights appear after your first counted matches.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Site Settings" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.getByRole("button", { name: "Settings" }).hasAttribute("disabled")).toBe(false);
     expect(screen.queryByRole("button", { name: "Request a Feature" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Report a Bug" })).toBeNull();
     expect(screen.queryByText("Friday Night Sealed")).toBeNull();
@@ -842,7 +845,7 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    await user.click(screen.getByRole("button", { name: "Settings" }));
     await user.type(screen.getByLabelText("Current password"), "Current1!");
 
     // Unsaved changes: Sign out asks the leave warning instead of "Sign out?" (#361).
@@ -913,8 +916,8 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Site Settings" }));
-    expect(screen.getByRole("heading", { name: "Account settings" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
     expect(
       screen.getByText("Use 8 to 128 characters. Avoid common, repeated, sequential, or account-related passwords.")
     ).toBeTruthy();
@@ -1150,7 +1153,7 @@ describe("AppShell", () => {
 
     renderProfileShell();
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    await user.click(screen.getByRole("button", { name: "Settings" }));
     await user.selectOptions(screen.getByLabelText("Timezone"), "America/Los_Angeles");
 
     // Switching views would drop the selection, so it asks first (#361); Stay keeps the exact zone.
@@ -1167,7 +1170,7 @@ describe("AppShell", () => {
     await user.click(screen.getByRole("button", { name: "Dashboard" }));
     await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Leave without saving" }));
     await waitFor(() => expect(screen.queryByLabelText("Timezone")).toBeNull());
-    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    await user.click(screen.getByRole("button", { name: "Settings" }));
     expect((screen.getByLabelText("Timezone") as HTMLSelectElement).value).toBe("");
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
   });
@@ -1184,7 +1187,7 @@ describe("AppShell", () => {
 
     renderProfileShell();
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    await user.click(screen.getByRole("button", { name: "Settings" }));
     const select = screen.getByLabelText("Timezone") as HTMLSelectElement;
     expect(leaveWarns()).toBe(false);
     await user.selectOptions(select, "America/Los_Angeles");
@@ -1213,7 +1216,7 @@ describe("AppShell", () => {
     await waitFor(() => expect(leaveWarns()).toBe(false));
   });
 
-  it("saves a profile timezone from Site Settings and shows every time in it at once", async () => {
+  it("saves a profile timezone from Settings and shows every time in it at once", async () => {
     const fetchMock = timezoneFetchMock(null, () => profileResponse({ timezone: "America/Los_Angeles" }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -1221,7 +1224,7 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    await user.click(screen.getByRole("button", { name: "Settings" }));
     const select = screen.getByLabelText("Timezone") as HTMLSelectElement;
     expect(select.value).toBe("");
     expect(screen.getByText("Saved: your browser's time zone (America/New_York right now)")).toBeTruthy();
@@ -1275,7 +1278,7 @@ describe("AppShell", () => {
 
     await screen.findByRole("heading", { name: "planeswalker" });
     expect(timeZoneName(WINTER)).toBe("PST");
-    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    await user.click(screen.getByRole("button", { name: "Settings" }));
     const select = screen.getByLabelText("Timezone") as HTMLSelectElement;
     expect(select.value).toBe("America/Los_Angeles");
 
@@ -1301,7 +1304,7 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    await user.click(screen.getByRole("button", { name: "Settings" }));
     await user.selectOptions(screen.getByLabelText("Timezone"), "Europe/Berlin");
     await user.click(screen.getByRole("button", { name: "Save timezone" }));
     await confirmStep(user, "Save timezone");
@@ -1321,7 +1324,7 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    await user.click(screen.getByRole("button", { name: "Settings" }));
     const select = screen.getByLabelText("Timezone") as HTMLSelectElement;
     const saveButton = screen.getByRole("button", { name: "Save timezone" }) as HTMLButtonElement;
     expect(select.value).toBe("America/New_York");
@@ -1349,7 +1352,7 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    await user.click(screen.getByRole("button", { name: "Settings" }));
     const select = screen.getByLabelText("Timezone") as HTMLSelectElement;
     expect(select.value).toBe("");
     expect(select.options[0].textContent).toBe("Use my browser's time zone (America/Chicago)");
@@ -1367,7 +1370,7 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    await user.click(screen.getByRole("button", { name: "Settings" }));
     const select = screen.getByLabelText("Timezone") as HTMLSelectElement;
     expect(select.value).toBe("Asia/Kolkata");
     expect(select.selectedOptions[0]?.textContent).toBe("Asia/Kolkata");
@@ -1385,7 +1388,7 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Site Settings" }));
+    await user.click(screen.getByRole("button", { name: "Settings" }));
     const select = screen.getByLabelText("Timezone") as HTMLSelectElement;
     expect(select.value).toBe("");
 

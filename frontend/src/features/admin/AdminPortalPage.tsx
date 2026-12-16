@@ -29,6 +29,7 @@ import {
 } from "../../api/admin";
 import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { countLabel } from "../../app/formatCount";
 import { formatLogTime } from "../../app/formatTime";
 import { hasPermission } from "../../auth/permissions";
 import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
@@ -342,7 +343,7 @@ function RolesPermissionsSection() {
     confirmAction({
       confirmLabel: "Delete role",
       danger: true,
-      message: `Delete the custom role ${role.displayName}? This removes the role from future assignment and is recorded by the backend audit flow. ${CANNOT_UNDO}`,
+      message: `Delete the custom role ${role.displayName}? This removes the role from future assignment and is recorded in the website logs. ${CANNOT_UNDO}`,
       run: () =>
         mutate(async () => {
           await deleteAdminRbacRole(role.slug);
@@ -617,7 +618,7 @@ function RoleDetail({
           <section className="psl-admin-permission-module" key={moduleName}>
             <div className="psl-admin-permission-module-heading">
               <h4>{formatModuleName(moduleName)}</h4>
-              <span>{modulePermissions.length} permissions</span>
+              <span>{countLabel(modulePermissions.length, "permission")}</span>
             </div>
             <div className="psl-admin-permission-list">
               {modulePermissions.map((permission) => {
@@ -769,7 +770,7 @@ function AuditSection() {
         <div className="psl-admin-panel-header">
           <div>
             <h3 className="title is-5">Log feed</h3>
-            <p className="subtitle is-6">Search safe audit entries for operational debugging.</p>
+            <p className="subtitle is-6">Search website log entries.</p>
           </div>
           <ClipboardList aria-hidden="true" size={22} />
         </div>
@@ -815,7 +816,7 @@ function AuditSection() {
                 <span>{formatLogTime(auditLog.createdAt)}</span>
               </div>
               <span className={`psl-admin-status-badge ${auditLog.outcome === "succeeded" ? "is-success" : "is-warning"}`}>
-                {auditLog.outcome}
+                {formatStatusLabel(auditLog.outcome)}
               </span>
               <div className="psl-admin-audit-metadata">
                 {Object.entries(auditLog.metadata).map(([key, value]) => (
@@ -942,6 +943,10 @@ function formatStatusLabel(value: string): string {
 }
 
 function formatModuleName(moduleName: string): string {
+  // The audit module is the Website logs section (#686).
+  if (moduleName === "audit") {
+    return "Website logs";
+  }
   return moduleName
     .split("_")
     .map((part) => `${part.slice(0, 1).toUpperCase()}${part.slice(1)}`)

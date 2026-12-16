@@ -3,6 +3,7 @@ import { describe, expect, it, onTestFinished, vi, type Mock } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { confirmStep } from "../confirmStep";
+import { switchLocale } from "../locale";
 import { MemoryRouter } from "react-router-dom";
 
 import { normalizeProfileDeckEnvelope } from "../../src/api/decks";
@@ -963,7 +964,7 @@ describe("Profile import wizard review step", () => {
       ["⚠ Needs review", "4"],
       ["✕ Not found", "3"],
       ["⊘ Unsupported section", "2"],
-      ["✕ Parse error", "1"]
+      ["✕ Unreadable", "1"]
     ]);
     // The symbols are decoration; the text label carries the meaning.
     expect(Array.from(dialog.querySelectorAll("dt [aria-hidden='true']"), (node) => node.textContent)).toEqual([
@@ -1018,7 +1019,7 @@ describe("Profile import wizard review step", () => {
       ["3", "1", "Forest", "mainboard", "⚠ Needs review", "12 printings match", ""],
       ["4", "1", "1 ??? (ZZZ) 999", "", "✕ Not found", "No card matches this row.", ""],
       ["5", "1", "Sol Ring", "maybeboard", "⊘ Unsupported section", "Maybeboard cards are not imported.", "Excluded"],
-      ["6", "", "", "", "✕ Parse error", "Line 6 has no valid quantity.", ""]
+      ["6", "", "", "", "✕ Unreadable", "Line 6 has no valid quantity.", ""]
     ]);
 
     // Each status has its own class, and an unsupported section is styled apart from a card that was not found.
@@ -1145,15 +1146,20 @@ describe("Profile import wizard review step", () => {
   });
 
   it("keeps a 10,000-row preview usable by rendering one page at a time", async () => {
+    switchLocale("en-US");
     const user = userEvent.setup();
     const { dialog, fetchMock } = await openReviewStep(
       user,
       previewOf({ exact: 9000, ambiguous: 500, unresolved: 300, parse_error: 200 })
     );
 
-    expect(summaryPairs(dialog)).toContainEqual(["Total rows", "10000"]);
+    // Counts group thousands in the viewer's locale (#686).
+    expect(summaryPairs(dialog)).toContainEqual(["Total rows", "10,000"]);
+    expect(summaryPairs(dialog)).toContainEqual(["✓ Exact", "9,000"]);
+    expect(filterButton(dialog, "All (10,000)")).toBeTruthy();
+    expect(readinessText(dialog)).toBe("Not ready: 10,000 rows to resolve. Choose a printing or exclude each one.");
     expect(lineNumbers(dialog)).toHaveLength(100);
-    expect(rangeText(dialog)).toBe("Showing 1–100 of 10000");
+    expect(rangeText(dialog)).toBe("Showing 1–100 of 10,000");
     await user.click(within(dialog).getByRole("button", { name: "Next" }));
     expect(lineNumbers(dialog)[0]).toBe("101");
 

@@ -111,7 +111,7 @@ function commissionerDashboardResponse(
   });
 }
 
-function standingsResponse(): Response {
+function standingsResponse(emberMagePoints = 5): Response {
   return jsonResponse({
     standings: [
       {
@@ -127,7 +127,7 @@ function standingsResponse(): Response {
         member: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
         match_record: "1-1",
         game_wins: 3,
-        total_points: 5,
+        total_points: emberMagePoints,
         power_ranking: "-"
       }
     ]
@@ -749,7 +749,7 @@ describe("Commissioner portal routes", () => {
           ]
         })
       )
-      .mockResolvedValueOnce(standingsResponse())
+      .mockResolvedValueOnce(standingsResponse(1))
       .mockResolvedValueOnce(
         jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
       );
@@ -765,6 +765,17 @@ describe("Commissioner portal routes", () => {
       "Commissioner",
       "Ember Mage"
     ]);
+    // Singular and plural agree (#686).
+    expect(within(seeds).getByText("10 points")).toBeTruthy();
+    expect(within(seeds).getByText("1 point")).toBeTruthy();
+    // Plain words, not "route" or "backend" (#686).
+    expect(within(panel).getByText("Review readiness now, then approve the season on the playoff page.")).toBeTruthy();
+    expect(
+      within(panel).getByText(
+        "Resolve scheduled matches from the Schedule table. Approval on the playoff page still checks completed matches for disputes."
+      )
+    ).toBeTruthy();
+    expect(within(panel).queryByText(/route|backend/i)).toBeNull();
     expect(panel.querySelector(".psl-commissioner-settings-grid")).toBeNull();
     // Week 3's window has closed, so its unconfirmed match is overdue.
     expect(within(panel).getByText("Needs match cleanup")).toBeTruthy();
@@ -1242,6 +1253,31 @@ describe("Commissioner portal routes", () => {
     expect(await screen.findByText("Upcoming season canceled.")).toBeTruthy();
   });
 
+  it("says a published schedule with no weeks has none (#686)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "schedule.write"]))
+      .mockResolvedValueOnce(
+        commissionerDashboardResponse({
+          focus: "current",
+          season: seasonDetail({ lifecycle_phase: "regular_season", name: "Current Season", status: "active" }),
+          current_week_label: "Week 1",
+          members: []
+        })
+      )
+      .mockResolvedValueOnce(scheduleEnvelope({ matches: [], rounds: [] }))
+      .mockResolvedValueOnce(standingsResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
+      );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const schedule = await screen.findByLabelText("Current season schedule");
+    expect(await within(schedule).findByText("No weeks scheduled.")).toBeTruthy();
+  });
+
   it("renders a current-season schedule as a weekly table and edits an upcoming match", async () => {
     const fetchMock = vi
       .fn()
@@ -1486,7 +1522,7 @@ describe("Commissioner portal routes", () => {
   }
 
   const catchUpBanner =
-    "This season is in catch-up. Enter past rounds, results and Weekly Adds, then finish catch-up.";
+    "This season is in catch-up. Enter past weeks, results and Weekly Adds, then finish catch-up.";
 
   it("edits a past round's match in catch-up and finishes catch-up after listing what is missing", async () => {
     const fetchMock = catchUpDashboardFetch(
@@ -1527,6 +1563,8 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Finish catch-up" }));
     const dialog = await screen.findByRole("dialog", { name: "Finish catch-up" });
     expect(fetchMock).toHaveBeenNthCalledWith(6, "/api/v1/seasons/season-1/catch-up", expect.anything());
+    // Regular-season periods are Weeks (#686).
+    expect(within(dialog).getByText(/started weeks can't be edited and past weeks close again/)).toBeTruthy();
     expect(await within(dialog).findByText("Week 2: Commissioner vs Ember Mage")).toBeTruthy();
     // Stored week 1 is Pre-Week 1 and stored week 3 is Week 2 (#451).
     expect(within(dialog).getByText("Ember Mage: Pre-Week 1, Week 2")).toBeTruthy();
@@ -1945,7 +1983,7 @@ describe("Commissioner portal routes", () => {
   });
 
   it.each([
-    [["schedule_exceeds_regular_season"], /last round starts after the regular season ends/i],
+    [["schedule_exceeds_regular_season"], /last week starts after the regular season ends/i],
     // The player-list problem comes first: regenerating fixes it and rechecks the season length.
     [["schedule_exceeds_regular_season", "schedule_membership_changed"], /player list changed/i]
   ])("explains why a draft with blockers %j isn't published", async (blockers, message) => {
@@ -2603,7 +2641,18 @@ describe("Commissioner portal routes", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write"]))
-      .mockResolvedValueOnce(upcomingListResponse())
+      .mockResolvedValueOnce(
+        upcomingListResponse([
+          seasonDetail({
+            active_participant_count: 1,
+            lifecycle_phase: "scheduled",
+            name: "Upcoming Season",
+            pending_invite_count: 1,
+            season_pack_count: 1,
+            status: "scheduled"
+          })
+        ])
+      )
       .mockResolvedValueOnce(inviteSearchResponse())
       .mockResolvedValueOnce(jsonResponse({ error: { code: "season_locked", message: "Settings are locked." } }, { status: 409 }))
       .mockResolvedValueOnce(
@@ -2658,6 +2707,10 @@ describe("Commissioner portal routes", () => {
     expect(screen.queryByLabelText("Participant limit")).toBeNull();
     expect(screen.queryByText("Playoff slots")).toBeNull();
     expect(screen.getByText("All players make the playoffs. With 8 players: an 8-player bracket.")).toBeTruthy();
+    // Singular and plural agree (#686).
+    expect(screen.getByText("1 pending invite")).toBeTruthy();
+    expect(screen.getByText("Initial pack count").nextElementSibling?.textContent).toBe("6 packs");
+    expect(screen.getByText("Season packs").nextElementSibling?.textContent).toBe("1 pack");
     expect(screen.getByRole("button", { name: "Expand members" }).getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByLabelText("Search members")).toBeNull();
 
@@ -4058,7 +4111,7 @@ describe("Commissioner portal routes", () => {
     expect(savedDrafts.value).toBe("");
     expect(screen.getByText("Editing draft: Friday Sealed")).toBeTruthy();
     expect((screen.getByLabelText("Season name") as HTMLInputElement).value).toBe("Friday Sealed");
-    expect(screen.queryByLabelText("Business timezone")).toBeNull();
+    expect(screen.queryByLabelText("Rules timezone")).toBeNull();
 
     const participantLimit = screen.getByLabelText("Participant limit") as HTMLSelectElement;
     expect(participantLimit.tagName).toBe("SELECT");
@@ -4481,7 +4534,7 @@ describe("Commissioner portal routes", () => {
       .mockResolvedValueOnce(draftListResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const catchUpHelp =
-      "This date is in the past. The season opens in catch-up: you can build past rounds, and players can enter past results and Weekly Adds, until you finish catch-up.";
+      "This date is in the past. The season opens in catch-up: you can build past weeks, and players can enter past results and Weekly Adds, until you finish catch-up.";
 
     renderAt("/commissioner/create-season");
 
@@ -5742,6 +5795,19 @@ describe("Commissioner Manage Season", () => {
     const settingsForm = (await screen.findByRole("button", { name: "Save settings" })).closest("form") as HTMLElement;
     expect(within(settingsForm).queryByLabelText("Playoff slots")).toBeNull();
     expect(within(settingsForm).getByText("All players make the playoffs. With 8 players: an 8-player bracket.")).toBeTruthy();
+    // One name for the season's timezone, and roles and statuses by their display names (#686).
+    expect((within(settingsForm).getByLabelText("Rules timezone") as HTMLInputElement).value).toBe("America/New_York");
+    expect(within(settingsForm).queryByLabelText("Business timezone")).toBeNull();
+    const participants = screen.getByRole("region", { name: "Participants" });
+    expect(
+      within(participants)
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => Array.from(row.querySelectorAll("td"), (cell) => cell.textContent).slice(1, 3))
+    ).toEqual([
+      ["Commissioner", "Active"],
+      ["Member", "Active"]
+    ]);
     const seasonPacksHelpId = within(settingsForm).getByLabelText("Season packs").getAttribute("aria-describedby");
     expect(document.getElementById(seasonPacksHelpId ?? "")?.textContent).toBe("Include 1 pack per bye week.");
     await user.clear(screen.getByLabelText("Participant limit"));
@@ -5779,6 +5845,23 @@ describe("Commissioner Manage Season", () => {
     expect(await screen.findByText("Participant removed.")).toBeTruthy();
     expect(requestBodies(fetchMock, "DELETE", "/participants/user-2")).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Remove Member" })).toBeNull();
+  });
+
+  it("names the selected set, not its ID, before and after a new pick (#686)", async () => {
+    globalThis.fetch = manageFetchMock({
+      season: { lifecycle_phase: "scheduled", status: "scheduled" },
+      extra: (_method, path) => (path.startsWith("/api/v1/cards/sets/search") ? setSearchResponse("aether") : undefined)
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    const settingsForm = (await screen.findByRole("button", { name: "Save settings" })).closest("form") as HTMLElement;
+    expect(within(settingsForm).getByText("Selected set: Foundations (FDN)")).toBeTruthy();
+    expect(within(settingsForm).queryByText(/set-1/)).toBeNull();
+    await user.click(within(settingsForm).getByRole("button", { name: "Search" }));
+    await user.click(await within(settingsForm).findByRole("button", { name: "Aetherdrift (DFT)" }));
+    expect(within(settingsForm).getByText("Selected set: Aetherdrift (DFT)")).toBeTruthy();
   });
 
   it("saves the shared default for a cleared pack box in Manage Season", async () => {

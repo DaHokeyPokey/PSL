@@ -37,6 +37,7 @@ import { useConfirmAction } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { MatchResultPanel } from "../results/ResultsViews";
 import { safeSeasonError } from "../seasons/seasonErrors";
+import { formatScheduleWeekLabel } from "./ScheduleWeekTable";
 
 export function MemberSchedulePanel({
   currentUserId,
@@ -147,7 +148,7 @@ export function SeasonMatchPage() {
 
   useEffect(() => {
     if (!seasonId || !matchId) {
-      setError("Match route is missing required context.");
+      setError("This match link is incomplete.");
       setIsLoading(false);
       return;
     }
@@ -316,11 +317,11 @@ export function SeasonMatchPage() {
 
         <section className="box psl-tool-panel" aria-labelledby="match-details-heading">
           <h2 className="title is-5" id="match-details-heading">
-            {match.roundLabel}
+            {formatScheduleWeekLabel(match.roundLabel)}
           </h2>
           <div className="psl-match-detail-grid">
             <ScheduleDetail label="Status" value={formatLifecyclePhase(match.status)} />
-            <ScheduleDetail label="Round start" value={formatOptionalDate(match.roundStartDate)} />
+            <ScheduleDetail label="Week start" value={formatOptionalDate(match.roundStartDate)} />
             <ScheduleDetail label="Agreed time" value={formatAgreedMatchTime(match) ?? "Not set"} />
           </div>
         </section>
@@ -411,7 +412,7 @@ function ScheduleTable({
     <div className="psl-schedule-round-list">
       {groupedMatches.map(([roundNumber, matches]) => (
         <article className="psl-schedule-round" key={roundNumber}>
-          <h4 className="title is-6">{matches[0]?.roundLabel ?? `Round ${roundNumber}`}</h4>
+          <h4 className="title is-6">{formatScheduleWeekLabel(matches[0]?.roundLabel ?? `Week ${roundNumber}`)}</h4>
           <div className="psl-schedule-match-list">
             {matches.map((match) => (
               <ScheduleMatchRow

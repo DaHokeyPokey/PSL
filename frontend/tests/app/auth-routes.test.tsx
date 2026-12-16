@@ -697,10 +697,13 @@ describe("auth route behavior", () => {
 
     renderAt("/verify-email");
 
-    await user.type(await screen.findByLabelText("Verification token"), "typed-token");
+    await user.type(await screen.findByLabelText("Verification code"), "typed-token");
+    // Plain words: no "token" or "local email preview" (#686).
+    expect(screen.getByText("Opening the link in your verification email fills this in.")).toBeTruthy();
+    expect(screen.queryByText(/token|email preview/i)).toBeNull();
     await user.click(screen.getByRole("button", { name: "Verify email" }));
     const dialog = await findStepDialog("Verify email");
-    expect(within(dialog).getByText("Verify your email with this token?")).toBeTruthy();
+    expect(within(dialog).getByText("Verify your email with this code?")).toBeTruthy();
     expect(fetchMock).not.toHaveBeenCalledWith("/api/v1/auth/verify-email", expect.anything());
     await confirmStep(user, "Verify email");
 

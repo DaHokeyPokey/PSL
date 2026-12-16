@@ -40,11 +40,12 @@ import {
   type SeasonSchedule,
   type StandingRow
 } from "../../api/seasons";
+import { countLabel } from "../../app/formatCount";
 import { addDays, formatDate, formatOptionalDate } from "../../app/formatTime";
 import { playerName } from "../../app/playerName";
 import { GENERATE_PLAYOFFS_AGAIN_STEP } from "../playoffs/playoffFormat";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
-import { formatScheduleMatch } from "../schedule/ScheduleWeekTable";
+import { formatScheduleMatch, formatScheduleWeekLabel } from "../schedule/ScheduleWeekTable";
 import { todayDateString } from "../../app/sandboxClock";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
@@ -1236,7 +1237,7 @@ function DashboardScheduleSection({
           <p>
             {draftProblem === "roster_changed"
               ? "The player list changed after this draft was made, so it can't be published."
-              : "The schedule's last round starts after the regular season ends. Move the regular season end date or reduce the roster, then regenerate the schedule."}
+              : "The schedule's last week starts after the regular season ends. Move the regular season end date or reduce the roster, then regenerate the schedule."}
           </p>
           <button
             className="button psl-vault-action-button"
@@ -1275,7 +1276,7 @@ function DashboardScheduleSection({
         </div>
       ) : null}
       {!isLoading && schedule && weeks.length === 0 ? (
-        <p className="psl-commissioner-empty-copy">No schedule rounds.</p>
+        <p className="psl-commissioner-empty-copy">No weeks scheduled.</p>
       ) : null}
       {weeks.length > 0 ? (
         <div className="psl-upcoming-schedule-table-wrap psl-commissioner-schedule-table-wrap">
@@ -1531,7 +1532,7 @@ function DashboardPlayoffPrepSection({
           <p className="heading">Current season</p>
           <h3 className="title is-5">Closeout & playoff prep</h3>
           <p className="psl-commissioner-empty-copy">
-            Review readiness now, then approve the season from the dedicated playoff route.
+            Review readiness now, then approve the season on the playoff page.
           </p>
         </div>
         {isLoadingBracket ? <span className="tag is-light">Checking bracket…</span> : null}
@@ -1624,7 +1625,7 @@ function DashboardPlayoffPrepSection({
                     <td>{row.rank}</td>
                     <th scope="row">{playerName(row.member)}</th>
                     <td>{row.matchRecord}</td>
-                    <td>{`${row.totalPoints} points`}</td>
+                    <td>{countLabel(row.totalPoints, "point")}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1636,8 +1637,8 @@ function DashboardPlayoffPrepSection({
       </article>
 
       <p className="psl-commissioner-footnote">
-        Resolve scheduled matches from the Schedule table. Completed-match disputes are still enforced by backend
-        approval checks on the playoff review route.
+        Resolve scheduled matches from the Schedule table. Approval on the playoff page still checks completed matches
+        for disputes.
       </p>
 
       <div className="psl-commissioner-dashboard-actions">
@@ -1766,7 +1767,7 @@ function DashboardFinishCatchUpDialog({
       title="Finish catch-up"
     >
       <p>
-        This can't be undone. Afterwards, dates lock settings, started rounds can't be edited and past weeks close
+        This can't be undone. Afterwards, dates lock settings, started weeks can't be edited and past weeks close
         again.
       </p>
       {error ? <p className="help is-danger" role="alert">{error}</p> : null}
@@ -1923,10 +1924,6 @@ function dashboardMatchCloseout(match: ScheduleMatch): { label: string; needsAct
     return { label: "Needs closeout", needsAction: true, tone: "is-warning is-light" };
   }
   return { label: "Final", needsAction: false, tone: "is-success is-light" };
-}
-
-function formatScheduleWeekLabel(value: string): string {
-  return value.replace(/^Round\b/i, "Week");
 }
 
 async function findDraftScheduleProblem(

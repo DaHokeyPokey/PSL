@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, Copy, Pencil, Trash2 } from "lucide-react";
 import type { DragEvent, MouseEvent, ReactNode } from "react";
 
+import { formatCount } from "../../app/formatCount";
 import { formatLocalDate } from "../../app/formatTime";
 import { MagicSymbol } from "../../components/MagicSymbol";
 import { COLOR_LABELS, COLOR_SYMBOLS, deckBoxIdentitySymbols, type ColorIdentitySymbol } from "./DeckBoxCard";
@@ -97,7 +98,7 @@ function deckCell(columnId: DeckLibraryColumnId, deck: VaultDeck): ReactNode {
     case "curve":
       return <ManaCurve curve={deck.manaCurve} />;
     case "cards":
-      return vaultDeckTotalCardCount(deck);
+      return formatCount(vaultDeckTotalCardCount(deck));
     case "minimum":
       return deck.deckSize ?? "Collection";
     case "updated":

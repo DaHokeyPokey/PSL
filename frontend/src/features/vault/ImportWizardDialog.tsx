@@ -21,6 +21,7 @@ import {
   ViewerWindowFrame,
   WindowBlockedNote
 } from "../../app/viewerWindows";
+import { countLabel } from "../../app/formatCount";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { ImportPreviewReview } from "./ImportPreviewReview";
@@ -76,10 +77,6 @@ function commitFailure(error: unknown): CommitError {
       : [];
   const lineMessages = lines.length > 0 ? [`Affected lines: ${lines.join(", ")}.`] : [];
   return { messages: [NOTHING_CHANGED, message || error.userMessage, ...lineMessages], outcomeUnknown: false };
-}
-
-function countOf(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
 type ProfileImport = {
@@ -391,7 +388,7 @@ export function ImportWizardDialog(
         sectionCounts.set(row.section, (sectionCounts.get(row.section) ?? 0) + 1);
       }
     });
-    const sectionList = Array.from(sectionCounts, ([section, count]) => `${section} (${countOf(count, "row")})`).join(", ");
+    const sectionList = Array.from(sectionCounts, ([section, count]) => `${section} (${countLabel(count, "row")})`).join(", ");
     const summary = [
       ["Destination", destinationLabel],
       ["Source", preview.filename ?? "Pasted text"],
@@ -464,7 +461,7 @@ export function ImportWizardDialog(
           </dl>
           {notImported.length > 0 ? (
             <div className="notification is-warning is-light">
-              <p>{`${countOf(notImported.length, "row")} will not be imported.`}</p>
+              <p>{`${countLabel(notImported.length, "row")} will not be imported.`}</p>
               {isDeckImport && sectionList ? <p>{`Not imported by section: ${sectionList}.`}</p> : null}
             </div>
           ) : null}
@@ -550,7 +547,7 @@ export function ImportWizardDialog(
         />
         {weeklyAdd ? (
           <div aria-live="polite" className="psl-weekly-add-allowance">
-            <p>{`Import total: ${countOf(importTotal, "card")}. ${weeklyAdd.cardsLeftThisWeek} left this week, ${weeklyAdd.cardsLeftThisSeason} left this season.`}</p>
+            <p>{`Import total: ${countLabel(importTotal, "card")}. ${weeklyAdd.cardsLeftThisWeek} left this week, ${weeklyAdd.cardsLeftThisSeason} left this season.`}</p>
             {weeklyAddOverage ? <p className="help is-danger">{weeklyAddOverage}</p> : null}
           </div>
         ) : null}
@@ -686,8 +683,8 @@ export function ImportWizardDialog(
       {result && props.weeklyAdd === undefined ? (
         <ToastNotification tone="success">
           {result.destination === "profile_vault"
-            ? `Added ${countOf(result.rows, "row")}, ${countOf(result.quantity, "card")} in total, to My Vault.`
-            : `Created ${result.deck.name} with ${countOf(result.deck.cardCount, "card")}.`}
+            ? `Added ${countLabel(result.rows, "row")}, ${countLabel(result.quantity, "card")} in total, to My Vault.`
+            : `Created ${result.deck.name} with ${countLabel(result.deck.cardCount, "card")}.`}
         </ToastNotification>
       ) : null}
     </>

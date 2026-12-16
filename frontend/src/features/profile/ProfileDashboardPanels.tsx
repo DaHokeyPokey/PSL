@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 
 import type { SeasonDeckStats } from "../../api/decks";
+import { countLabel, formatCount } from "../../app/formatCount";
 import type {
   ProfileDeckSpotlight,
   ProfileLeagueInsights,
@@ -13,6 +14,7 @@ import type {
   ProfileVaultSummary
 } from "../../api/profile";
 import { ResultDeckCurrentName } from "../results/ResultDeckName";
+import { formatScheduleWeekLabel } from "../schedule/ScheduleWeekTable";
 import { COLOR_LABELS } from "../vault/DeckBoxCard";
 import { CardImage, vaultCardArtUri } from "../vault/VaultCardPresentation";
 
@@ -50,9 +52,9 @@ export function DashboardVaultSummaryPanel({ summary }: { summary: ProfileVaultS
         <DashboardEmpty>Your Vault has no cards or decks yet.</DashboardEmpty>
       ) : (
         <dl className="psl-profile-league-stat-list psl-profile-dashboard-tile-list">
-          <LeagueStat label="Cards Available" value={String(summary.cardsAvailable)} />
-          <LeagueStat label="Unique Printings" value={String(summary.uniquePrintings)} />
-          <LeagueStat label="Decks Created" value={String(summary.decksCreated)} />
+          <LeagueStat label="Cards Available" value={formatCount(summary.cardsAvailable)} />
+          <LeagueStat label="Unique Printings" value={formatCount(summary.uniquePrintings)} />
+          <LeagueStat label="Decks Created" value={formatCount(summary.decksCreated)} />
           {/* The backend does not price cards yet. */}
           {summary.totalVaultValueDisplay !== VAULT_VALUE_NOT_AVAILABLE ? (
             <LeagueStat label="Total Vault Value" value={summary.totalVaultValueDisplay} />
@@ -116,7 +118,7 @@ export function DashboardRecentMatchesPanel({ matches }: { matches: ProfileRecen
                 to={`/seasons/${match.seasonId}/matches/${match.matchId}`}
               >
                 <span className="psl-profile-recent-match-round">
-                  {match.seasonName} · {match.roundLabel}
+                  {match.seasonName} · {formatScheduleWeekLabel(match.roundLabel)}
                 </span>
                 <span className="psl-profile-recent-match-opponent">
                   vs {match.opponentDisplayName}
@@ -385,7 +387,7 @@ export function DashboardSeasonProgress({
             {progress.matches.map((match) => {
               const row = (
                 <>
-                  <span className="psl-profile-recent-match-round">{match.roundLabel}</span>
+                  <span className="psl-profile-recent-match-round">{formatScheduleWeekLabel(match.roundLabel)}</span>
                   <span className="psl-profile-recent-match-opponent">
                     {match.isBye ? "Bye" : `vs ${match.opponentDisplayName}`}
                   </span>
@@ -432,7 +434,7 @@ export function DashboardSeasonProgress({
           />
           <LeagueStat
             label="Pool Progress"
-            value={pool ? `${pool.ownedCardNames} of ${pool.totalCardNames} cards` : NO_VALUE}
+            value={pool ? `${formatCount(pool.ownedCardNames)} of ${countLabel(pool.totalCardNames, "card")}` : NO_VALUE}
           />
         </dl>
         {progress.trend.length === 0 ? (
@@ -440,13 +442,13 @@ export function DashboardSeasonProgress({
         ) : (
           <WinRateChart
             label={`Match win rate by week, oldest first: ${progress.trend
-              .map((point) => `${point.roundLabel} ${point.matchWinRate} (${weekScore(point)})`)
+              .map((point) => `${formatScheduleWeekLabel(point.roundLabel)} ${point.matchWinRate} (${weekScore(point)})`)
               .join(", ")}`}
             points={progress.trend.map((point) => ({
               key: `${point.isPlayoff ? "playoff" : "regular"}-${point.roundLabel}`,
               matchWins: point.matchWins,
               matchLosses: point.matchLosses,
-              title: `${point.roundLabel}: ${point.matchWinRate} · ${weekScore(point)}`
+              title: `${formatScheduleWeekLabel(point.roundLabel)}: ${point.matchWinRate} · ${weekScore(point)}`
             }))}
           />
         )}

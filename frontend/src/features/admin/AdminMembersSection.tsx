@@ -11,6 +11,7 @@ import {
   type AdminMemberSummary,
   type AdminRole
 } from "../../api/admin";
+import { countLabel } from "../../app/formatCount";
 import { useConfirmAction } from "../../components/useConfirmAction";
 
 type PermissionAction = "read" | "write";
@@ -410,7 +411,7 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
                 Previous
               </button>
               <span>
-                Page {currentMemberPage} of {totalMemberPages} · {members.length} members
+                Page {currentMemberPage} of {totalMemberPages} · {countLabel(members.length, "member")}
               </span>
               <button
                 className="button"

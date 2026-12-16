@@ -31,7 +31,7 @@ import { winnerFirstScore } from "../../app/matchScore";
 import { playerName, slotPlayerName } from "../../app/playerName";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
 import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
-import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
+import { ScheduleWeekTable, buildScheduleWeeks, formatScheduleWeekLabel } from "../schedule/ScheduleWeekTable";
 import { CatchUpBanner } from "./CatchUpBanner";
 import { safeSeasonError } from "./seasonErrors";
 import { SeasonPlayerPoolModal } from "./SeasonPlayerPoolModal";
@@ -1382,7 +1382,7 @@ function buildMatchWeeks(schedule: SeasonSchedule | null): MatchWeekView[] {
   for (const round of schedule.rounds) {
     rounds.set(round.roundNumber, {
       id: `round-${round.roundNumber}`,
-      label: round.label || `Week ${round.roundNumber}`,
+      label: formatScheduleWeekLabel(round.label || `Week ${round.roundNumber}`),
       matches: [],
       roundNumber: round.roundNumber,
       roundStartDate: round.roundStartDate
@@ -1394,7 +1394,7 @@ function buildMatchWeeks(schedule: SeasonSchedule | null): MatchWeekView[] {
       rounds.get(match.roundNumber) ??
       ({
         id: `round-${match.roundNumber}`,
-        label: match.roundLabel || `Week ${match.roundNumber}`,
+        label: formatScheduleWeekLabel(match.roundLabel || `Week ${match.roundNumber}`),
         matches: [],
         roundNumber: match.roundNumber,
         roundStartDate: match.roundStartDate
