@@ -568,6 +568,18 @@ def _packs_remaining(allowance: SeasonCardAllowance, *, season_pack_count: int) 
     )
 
 
+async def _upcoming_season_summary(db: ProfileDbSession, season: Season) -> CurrentSeasonSummary:
+    return CurrentSeasonSummary(
+        state="upcoming",
+        season_id=season.id,
+        season_name=season.name,
+        allowed_set=await _load_selected_set(db, set_id=season.selected_set_id),
+        start_date=season.season_start_date,
+        deck_size=season.deck_minimum_size,
+        participant_limit=season.participant_limit,
+    )
+
+
 async def _build_current_season(
     db: ProfileDbSession,
     *,
@@ -589,15 +601,7 @@ async def _build_current_season(
         )
         if upcoming is None:
             return CurrentSeasonSummary(state="none", message="No active season")
-        return CurrentSeasonSummary(
-            state="upcoming",
-            season_id=upcoming.id,
-            season_name=upcoming.name,
-            allowed_set=await _load_selected_set(db, set_id=upcoming.selected_set_id),
-            start_date=upcoming.season_start_date,
-            deck_size=upcoming.deck_minimum_size,
-            participant_limit=upcoming.participant_limit,
-        )
+        return await _upcoming_season_summary(db, upcoming)
 
     participant = await _load_active_participant(db, season_id=season.id, user_id=user_id)
     if participant is None:
@@ -612,6 +616,10 @@ async def _build_current_season(
                 participant_limit=season.participant_limit,
                 message="Admin access.",
             )
+        # A player who joined only the next season follows it while this one runs (#743).
+        upcoming = await _load_upcoming_season_for_user(db, user_id=user_id, today=today)
+        if upcoming is not None:
+            return await _upcoming_season_summary(db, upcoming)
         return CurrentSeasonSummary(state="not_participating", message="Not participating.")
 
     schedule = await _load_regular_schedule(db, season_id=season.id)
@@ -945,6 +953,7 @@ async def update_profile(
     update_timezone: bool = False,
     price_currency: PriceCurrency | None = None,
     request_id: str | None = None,
+    actor_global_roles: tuple[GlobalRole, ...] = (),
 ) -> ProfileView:
     try:
         user = await _load_user(db, user_id=user_id)
@@ -1046,7 +1055,9 @@ async def update_profile(
                 )
             await db.commit()
 
-        return await _build_profile_view(db, user=user, settings=settings)
+        return await _build_profile_view(
+            db, user=user, settings=settings, actor_global_roles=actor_global_roles
+        )
     except ProfileServiceError:
         await db.rollback()
         raise
@@ -1070,6 +1081,7 @@ async def upload_avatar(
     data: bytes,
     declared_content_type: str | None,
     request_id: str | None = None,
+    actor_global_roles: tuple[GlobalRole, ...] = (),
 ) -> ProfileView:
     inspection, normalized_data = await _normalize_avatar_upload_for_request(
         data=data,
@@ -1108,7 +1120,9 @@ async def upload_avatar(
         # Committed: the database now points at the new file, so a later failure must not delete it.
         new_avatar_path = None
         avatars.delete_avatar_file(settings=settings, avatar_path=previous_avatar_path)
-        return await _build_profile_view(db, user=user, settings=settings)
+        return await _build_profile_view(
+            db, user=user, settings=settings, actor_global_roles=actor_global_roles
+        )
     except ProfileServiceError:
         if new_avatar_path is not None:
             new_avatar_path.unlink(missing_ok=True)
@@ -1127,6 +1141,7 @@ async def remove_avatar(
     user_id: uuid.UUID,
     settings: Settings,
     request_id: str | None = None,
+    actor_global_roles: tuple[GlobalRole, ...] = (),
 ) -> ProfileView:
     try:
         user = await _load_user(db, user_id=user_id)
@@ -1150,7 +1165,9 @@ async def remove_avatar(
         )
         await db.commit()
         avatars.delete_avatar_file(settings=settings, avatar_path=previous_avatar_path)
-        return await _build_profile_view(db, user=user, settings=settings)
+        return await _build_profile_view(
+            db, user=user, settings=settings, actor_global_roles=actor_global_roles
+        )
     except ProfileServiceError:
         await db.rollback()
         raise

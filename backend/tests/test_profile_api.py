@@ -6,6 +6,7 @@ from collections.abc import Generator
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -184,17 +185,43 @@ def test_get_profile_returns_current_user_profile(monkeypatch: pytest.MonkeyPatc
     assert response.json()["profile"]["avatar_url"] is None
 
 
-def test_get_profile_passes_admin_roles_to_profile_service(monkeypatch: pytest.MonkeyPatch) -> None:
+# Saves answer with the profile too, so they pick the season the same way as a read (#743 review).
+@pytest.mark.parametrize(
+    ("method", "path", "service", "request_kwargs"),
+    [
+        ("GET", "/api/v1/profile/me", "get_profile", {}),
+        (
+            "PATCH",
+            "/api/v1/profile/me",
+            "update_profile",
+            {"json": {"timezone": "America/Chicago"}},
+        ),
+        (
+            "PUT",
+            "/api/v1/profile/me/avatar",
+            "upload_avatar",
+            {"content": b"\x89PNG\r\n\x1a\n", "headers": {"content-type": "image/png"}},
+        ),
+        ("DELETE", "/api/v1/profile/me/avatar", "remove_avatar", {}),
+    ],
+)
+def test_profile_reads_and_saves_pass_admin_roles_to_profile_service(
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    path: str,
+    service: str,
+    request_kwargs: dict[str, Any],
+) -> None:
     fake_db = FakeDb()
     user = make_user()
     seen: dict[str, object] = {}
 
-    async def fake_get_profile(*args: object, **kwargs: object) -> profile_services.ProfileView:
+    async def fake_service(*args: object, **kwargs: object) -> profile_services.ProfileView:
         assert args == (fake_db,)
         seen.update(kwargs)
         return make_profile_view(user)
 
-    monkeypatch.setattr(profile_services, "get_profile", fake_get_profile)
+    monkeypatch.setattr(profile_services, service, fake_service)
     app.dependency_overrides[get_db_session] = lambda: fake_db
     app.dependency_overrides[get_settings] = lambda: Settings()
     app.dependency_overrides[require_verified_user] = lambda: make_context(
@@ -204,7 +231,7 @@ def test_get_profile_passes_admin_roles_to_profile_service(monkeypatch: pytest.M
     )
     client = TestClient(app)
 
-    response = client.get("/api/v1/profile/me")
+    response = client.request(method, path, **request_kwargs)
 
     assert response.status_code == 200
     assert seen["user_id"] == user.id
