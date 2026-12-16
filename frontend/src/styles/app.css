@@ -4653,6 +4653,11 @@ a.button[aria-disabled="true"] {
   letter-spacing: 0.03em;
 }
 
+/* A loading stand-in keeps its line's or button's place, unseen, until the data comes (#687). */
+.psl-loading-placeholder {
+  visibility: hidden;
+}
+
 .psl-playoff-actions {
   margin-top: 0.45rem;
   display: grid;

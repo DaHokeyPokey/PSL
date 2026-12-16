@@ -9,8 +9,12 @@ import { confirmStep, findStepDialog } from "../confirmStep";
 import { readFileSync } from "node:fs";
 
 import type { SandboxStatus } from "../../src/api/sandbox";
-import { SandboxToolbar } from "../../src/app/SandboxToolbar";
-import { SANDBOX_OFFSET_STORAGE_KEY, SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY } from "../../src/app/sandboxClock";
+import { SandboxToolbar, SandboxToolbarPlaceholder } from "../../src/app/SandboxToolbar";
+import {
+  SANDBOX_OFFSET_STORAGE_KEY,
+  SANDBOX_TOOLBAR_COLLAPSED_HEIGHT_STORAGE_KEY,
+  SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY
+} from "../../src/app/sandboxClock";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
 vi.unmock("../../src/api/sandbox");
@@ -163,6 +167,7 @@ afterEach(() => {
   localStorage.removeItem(COLLAPSED_KEY);
   localStorage.removeItem(SEASON_KEY);
   localStorage.removeItem(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY);
+  localStorage.removeItem(SANDBOX_TOOLBAR_COLLAPSED_HEIGHT_STORAGE_KEY);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -498,19 +503,43 @@ describe("SandboxToolbar", () => {
     expect(localStorage.getItem(COLLAPSED_KEY)).toBe("false");
   });
 
-  it("keeps its height when it shows and on each collapse or expand, for the next page load to hold (#687)", async () => {
-    // jsdom has no layout: the open bar is 180px tall, the collapsed one 40px.
+  it("keeps its open height without a week's summary, and its collapsed height, for the next page load to hold (#687)", async () => {
+    // jsdom has no layout: the open bar is 180px tall, 260px with a week's summary, and 40px collapsed.
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
-      return this.querySelector("#psl-sandbox-tools") ? 180 : 40;
+      if (!this.querySelector("#psl-sandbox-tools")) {
+        return 40;
+      }
+      return this.querySelector(".psl-sandbox-toolbar-summary") ? 260 : 180;
     });
+    stubReload();
+    mockFetch(() => jsonResponse(weekSummaryBody()));
     const user = userEvent.setup();
-    renderToolbar();
+    const toolbar = renderToolbar();
+    const openHeight = () => localStorage.getItem(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY);
+    const collapsedHeight = () => localStorage.getItem(SANDBOX_TOOLBAR_COLLAPSED_HEIGHT_STORAGE_KEY);
 
-    expect(localStorage.getItem(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY)).toBe("180");
-    await user.click(screen.getByRole("button", { name: "Hide sandbox tools" }));
-    expect(localStorage.getItem(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY)).toBe("40");
-    await user.click(screen.getByRole("button", { name: "Show sandbox tools" }));
-    expect(localStorage.getItem(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY)).toBe("180");
+    expect(openHeight()).toBe("180");
+    expect(collapsedHeight()).toBeNull();
+
+    // A week's summary leaves with the next reload, so the bar is never kept at its height.
+    await user.click(within(toolbar).getByRole("button", { name: "Complete this week" }));
+    await confirmStep(user, "Complete week");
+    await within(toolbar).findByRole("region", { name: "Week summary" });
+    expect(openHeight()).toBe("180");
+    await user.click(within(toolbar).getByRole("button", { name: "Hide sandbox tools" }));
+    expect(collapsedHeight()).toBe("40");
+    expect(openHeight()).toBe("180");
+    await user.click(within(toolbar).getByRole("button", { name: "Show sandbox tools" }));
+    expect(within(toolbar).getByRole("region", { name: "Week summary" })).toBeTruthy();
+    expect(openHeight()).toBe("180");
+    expect(collapsedHeight()).toBe("40");
+
+    // The next page load holds the open height, or the collapsed one when the bar was left collapsed.
+    const open = render(<SandboxToolbarPlaceholder />);
+    expect((open.container.firstElementChild as HTMLElement).style.height).toBe("180px");
+    await user.click(within(toolbar).getByRole("button", { name: "Hide sandbox tools" }));
+    const collapsed = render(<SandboxToolbarPlaceholder />);
+    expect((collapsed.container.firstElementChild as HTMLElement).style.height).toBe("40px");
   });
 
   it("keeps working when storage is blocked", async () => {

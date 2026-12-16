@@ -9,6 +9,7 @@ import {
   appDate,
   appNow,
   SANDBOX_OFFSET_STORAGE_KEY,
+  SANDBOX_TOOLBAR_COLLAPSED_HEIGHT_STORAGE_KEY,
   SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY,
   syncSandboxClock
 } from "../../src/app/sandboxClock";
@@ -129,6 +130,7 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
   localStorage.removeItem(SANDBOX_OFFSET_STORAGE_KEY);
   localStorage.removeItem(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY);
+  localStorage.removeItem(SANDBOX_TOOLBAR_COLLAPSED_HEIGHT_STORAGE_KEY);
   vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -239,14 +241,16 @@ describe("syncSandboxClock", () => {
       },
       "120"
     ]
-  ])("keeps the sandbox bar's stored height only while the answer is not off: %s", async (_name, answer, stored) => {
+  ])("keeps the sandbox bar's stored heights only while the answer is not off: %s", async (_name, answer, stored) => {
     stubReload();
     localStorage.setItem(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY, "120");
+    localStorage.setItem(SANDBOX_TOOLBAR_COLLAPSED_HEIGHT_STORAGE_KEY, "120");
     globalThis.fetch = vi.fn(answer) as unknown as typeof fetch;
 
     await syncSandboxClock();
 
     expect(localStorage.getItem(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY)).toBe(stored);
+    expect(localStorage.getItem(SANDBOX_TOOLBAR_COLLAPSED_HEIGHT_STORAGE_KEY)).toBe(stored);
   });
 
   it("keeps the stored offset when the status request fails for another reason", async () => {

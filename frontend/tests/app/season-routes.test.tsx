@@ -983,6 +983,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+// One rule's body in app.css, from its selector line to its closing brace.
+function seasonPageCssRule(selector: string): string {
+  const styles = readFileSync("src/styles/app.css", "utf-8").replace(/\r\n/g, "\n");
+  return styles.split(`\n${selector} {\n`)[1]?.split("\n}")[0] ?? "";
+}
+
 describe("season routes", () => {
   it("titles the season page from its route while the season loads, then fills in its name in place (#687)", async () => {
     let answerSeason: () => void = () => undefined;
@@ -1053,12 +1059,48 @@ describe("season routes", () => {
     expect(headingProblems()).toEqual([]);
     // The loaded layout's places: the sidebar's box, then the main column that holds the heading.
     const mainColumn = heading.closest(".psl-playoff-main-column");
-    expect(mainColumn?.previousElementSibling?.className).toBe("box psl-playoff-leader-sidebar");
-    expect(screen.queryByRole("button", { name: "Season overview" })).toBeNull();
+    const sidebar = mainColumn?.previousElementSibling as HTMLElement;
+    expect(sidebar.className).toBe("box psl-playoff-leader-sidebar");
+    // The sidebar already has its loaded rows and controls, so it is as tall as it will be: the route's own buttons
+    // work, and the season's lines and the buttons its data decides hold their places unseen, unheard and unreachable.
+    const rows = Array.from(sidebar.querySelectorAll<HTMLElement>("h2, p, button"));
+    const rowShape = () =>
+      Array.from(sidebar.querySelectorAll("h2, p, button"), (row) =>
+        `${row.tagName} ${row.className.replace(" psl-loading-placeholder", "")} ${row.querySelector("svg")?.getAttribute("class") ?? ""}`
+      );
+    const loadingShape = rowShape();
+    const placeholders = Array.from(sidebar.querySelectorAll<HTMLElement>(".psl-loading-placeholder"));
+    expect(placeholders.map((placeholder) => placeholder.tagName)).toEqual(
+      name === "Playoffs" ? ["H2", "P", "P", "BUTTON"] : ["H2", "P", "P"]
+    );
+    for (const placeholder of placeholders) {
+      expect(placeholder.getAttribute("aria-hidden")).toBe("true");
+      placeholder.focus();
+      expect(document.activeElement).not.toBe(placeholder);
+    }
+    expect(seasonPageCssRule(".psl-loading-placeholder")).toContain("visibility: hidden;");
+    expect(
+      within(sidebar)
+        .getAllByRole("button")
+        .map((button) => button.textContent)
+    ).toEqual(name === "Playoffs" ? ["Season overview", "Playoffs"] : ["Season overview", "Playoffs", "Regular Season"]);
 
     answerData();
 
-    expect(await screen.findByRole("button", { name: "Season overview" })).toBeTruthy();
+    await waitFor(() => {
+      expect(sidebar.querySelector(".psl-loading-placeholder")).toBeNull();
+    });
+    expect(within(sidebar).getByRole("heading", { level: 2, name: "Friday Sealed" })).toBe(rows[0]);
+    expect(rowShape()).toEqual(loadingShape);
+    expect(Array.from(sidebar.querySelectorAll("h2, p, button"))).toSatisfy((loaded: Element[]) =>
+      loaded.every((row, index) => row === rows[index])
+    );
+    expect(
+      within(sidebar)
+        .getAllByRole("button")
+        .map((button) => button.textContent)
+    ).toEqual(["Season overview", "Playoffs", "Regular Season"]);
+    expect(mainColumn?.previousElementSibling).toBe(sidebar);
     expect(screen.getByRole("heading", { level: 2, name })).toBe(heading);
     expect(heading.closest(".psl-playoff-main-column")).toBe(mainColumn);
     expect(headingProblems()).toEqual([]);

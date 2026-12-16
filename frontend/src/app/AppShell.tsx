@@ -29,6 +29,9 @@ type NavbarPageConfig = {
 };
 
 export const NavbarTitleContext = createContext<(title: string | null) => void>(() => undefined);
+// "true" when this browser's last profile answer had a current or upcoming season, else "false": only then does the
+// nav hold the Season link's place while the profile loads, so a seasonless player's nav never moves (#687).
+export const SEASON_LINK_STORAGE_KEY = "psl.nav.lastProfileHadSeason";
 
 export function AppShell() {
   const [session, setSessionState] = useState<AuthSessionState>({ status: "loading" });
@@ -141,6 +144,13 @@ export function AppShell() {
       void loadMenuProfile(loadSignInProfile);
     }
   }, [authenticatedUserId, loadMenuProfile]);
+
+  // Each profile answer says whether the next page load holds the Season link's place.
+  useEffect(() => {
+    if (menuProfile) {
+      storeProfileHadSeason(currentSeasonPath(menuProfile.currentSeason) !== null);
+    }
+  }, [menuProfile]);
 
   useEffect(() => {
     let isMounted = true;
@@ -393,7 +403,7 @@ export function AppShell() {
                     >
                       Season
                     </Link>
-                  ) : menuProfile === null && !menuProfileFailed ? (
+                  ) : menuProfile === null && !menuProfileFailed && lastProfileHadSeason() ? (
                     // Holds the link's place until the profile says if there is a season, so nothing moves (#687).
                     <span aria-hidden="true" className="navbar-item psl-navbar-item-placeholder">
                       Season
@@ -625,6 +635,23 @@ function currentMenuSection(pathname: string): "home" | "profile" | "season" | "
 function currentSeasonPath(currentSeason: ProfileCurrentSeason): string | null {
   const season = currentOrUpcomingSeason(currentSeason);
   return season ? `/seasons/${season.seasonId}` : null;
+}
+
+// Blocked storage only means the Season link's place is not held while the profile loads.
+function lastProfileHadSeason(): boolean {
+  try {
+    return window.localStorage.getItem(SEASON_LINK_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function storeProfileHadSeason(hadSeason: boolean): void {
+  try {
+    window.localStorage.setItem(SEASON_LINK_STORAGE_KEY, String(hadSeason));
+  } catch {
+    // Nothing to do: see lastProfileHadSeason.
+  }
 }
 
 function currentSeasonState(currentSeason: ProfileCurrentSeason): { seasonName: string | null } {

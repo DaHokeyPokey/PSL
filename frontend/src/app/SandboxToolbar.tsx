@@ -16,7 +16,11 @@ import {
 import { ToastNotification } from "../components/ToastNotification";
 import { CANNOT_UNDO, useConfirmAction } from "../components/useConfirmAction";
 import { safeSeasonError } from "../features/seasons/seasonErrors";
-import { reloadWithSandboxOffset, SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY } from "./sandboxClock";
+import {
+  reloadWithSandboxOffset,
+  SANDBOX_TOOLBAR_COLLAPSED_HEIGHT_STORAGE_KEY,
+  SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY
+} from "./sandboxClock";
 
 const COLLAPSED_STORAGE_KEY = "psl.sandbox.toolbarCollapsed";
 const SEASON_STORAGE_KEY = "psl.sandbox.selectedSeasonId";
@@ -41,10 +45,16 @@ export function SandboxToolbar({ status }: { status: SandboxStatus }) {
   const season = status.seasons.find((item) => item.id === seasonId) ?? null;
   const toolbarRef = useRef<HTMLElement>(null);
 
-  // Measured when the bar shows and on each collapse or expand, not with a week's summary, which a reload drops.
+  // Measured when the bar shows and on each collapse or expand. The open bar is never measured with a week's
+  // summary, which a reload drops, so its last height without one stays kept.
   useLayoutEffect(() => {
-    writeStored(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY, String(toolbarRef.current?.offsetHeight ?? 0));
-  }, [isCollapsed]);
+    if (isCollapsed || weekResult === null) {
+      writeStored(
+        isCollapsed ? SANDBOX_TOOLBAR_COLLAPSED_HEIGHT_STORAGE_KEY : SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY,
+        String(toolbarRef.current?.offsetHeight ?? 0)
+      );
+    }
+  }, [isCollapsed, weekResult]);
 
   // Requests that end in a reload keep the buttons disabled until the page goes.
   async function runRequest(request: () => Promise<void>, fallback: string) {
@@ -389,10 +399,16 @@ function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
-// Holds the bar's last height while the sign-in status check runs, so the page does not move when the bar
-// arrives (#687). Nothing is held when the last answer was "off" or there is none.
+// Holds the bar's last height, open or collapsed as it was left, while the sign-in status check runs, so the page
+// does not move when the bar arrives (#687). Nothing is held when the last answer was "off" or there is none.
 export function SandboxToolbarPlaceholder() {
-  const height = Number(readStored(SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY));
+  const height = Number(
+    readStored(
+      readStored(COLLAPSED_STORAGE_KEY) === "true"
+        ? SANDBOX_TOOLBAR_COLLAPSED_HEIGHT_STORAGE_KEY
+        : SANDBOX_TOOLBAR_HEIGHT_STORAGE_KEY
+    )
+  );
   return height > 0 ? (
     <div aria-hidden="true" className="psl-sandbox-toolbar psl-sandbox-toolbar-placeholder" style={{ height }} />
   ) : null;
