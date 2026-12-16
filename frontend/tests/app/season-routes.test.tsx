@@ -454,13 +454,14 @@ const ENTRY_VERSION = "2026-06-07T20:30:00.123456Z";
 
 function matchResultEnvelope(
   status: "cancelled" | "confirmed" | "disputed" | "forfeit" | "pending",
-  submissions: unknown[] = []
+  submissions: unknown[] = [],
+  matchId = "match-1"
 ): unknown {
   const hasFinal = status === "confirmed" || status === "forfeit";
   return {
     result: {
       id: "result-1",
-      match_id: "match-1",
+      match_id: matchId,
       status,
       winner_user_id: hasFinal ? "user-1" : null,
       player_one_game_wins: hasFinal ? 2 : null,
@@ -6589,7 +6590,7 @@ describe("match page decks played", () => {
     expect(await screen.findByText("This match was cancelled with no points awarded.")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(await deckUsedLines()).toEqual(["Planeswalker: No deck submitted", "Member: No deck submitted"]);
-    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Deck used" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Deck used" })));
   });
 
   it("closes the deck pop-up and focuses Deck used when a reset leaves no submissions", async () => {
@@ -6601,7 +6602,7 @@ describe("match page decks played", () => {
       within(deckUsedPanel()).getByText("If you played a season deck, you can choose it when you submit your match result.")
     ).toBeTruthy();
     expect(within(deckUsedPanel()).queryByRole("listitem")).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Deck used" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Deck used" })));
   });
 
   it("keeps the deck pop-up open when a saved change still lists the same deck", async () => {
@@ -6613,6 +6614,214 @@ describe("match page decks played", () => {
 
     expect(await screen.findByText("Result resolved.")).toBeTruthy();
     expect(screen.getByRole("dialog", { name: "Planeswalker's deck: Burn" })).toBe(dialog);
+  });
+
+  // The match details' Status field, beside the round start and agreed time.
+  function matchStatusShown(round = "Week 1"): string | null | undefined {
+    return within(screen.getByRole("region", { name: round })).getByText("Status").nextElementSibling?.textContent;
+  }
+
+  // A result action changes the match's status on the server; the page shows the one the saved result
+  // implies, with no reload (#649).
+  it.each([
+    {
+      action: "Confirm",
+      endpoint: "confirm",
+      matchStatus: "scheduled",
+      message: "Result confirmed.",
+      result: matchResultEnvelope("pending", [memberEntry()]),
+      saved: matchResultEnvelope("confirmed", [memberEntry()]),
+      shown: "Completed",
+      step: "Confirm result"
+    },
+    {
+      action: "Record forfeit",
+      endpoint: "forfeit",
+      matchStatus: "completed",
+      message: "Forfeit recorded.",
+      result: matchResultEnvelope("confirmed", [burnDeck, controlDeck]),
+      saved: matchResultEnvelope("forfeit"),
+      shown: "Forfeit",
+      step: "Record forfeit"
+    },
+    {
+      action: "Reset result",
+      endpoint: "reset",
+      matchStatus: "completed",
+      message: "Result reset.",
+      result: matchResultEnvelope("confirmed", [burnDeck, controlDeck]),
+      saved: matchResultEnvelope("pending"),
+      shown: "Scheduled",
+      step: "Reset result"
+    },
+    {
+      action: "Cancel match",
+      endpoint: "cancel",
+      matchStatus: "completed",
+      message: "Match cancelled.",
+      result: matchResultEnvelope("confirmed", [burnDeck, controlDeck]),
+      saved: matchResultEnvelope("cancelled", [burnDeck, controlDeck]),
+      shown: "Cancelled",
+      step: "Cancel match"
+    }
+  ] as const)(
+    "shows the match's new status after $step (#649)",
+    async ({ action, endpoint, matchStatus, message, result, saved, shown, step }) => {
+      const user = userEvent.setup();
+      const byManager = endpoint !== "confirm";
+      renderMatchPage(result, {
+        matchStatus,
+        path: byManager ? "/seasons/season-1/matches/match-1?from=commissioner" : undefined,
+        respond: (url) => (url.includes(`/result/${endpoint}`) ? Promise.resolve(jsonResponse(saved)) : undefined),
+        role: byManager ? "commissioner" : "member"
+      });
+
+      await user.click(await screen.findByRole("button", { name: action }));
+      expect(matchStatusShown()).not.toBe(shown);
+      await confirmStep(user, step);
+
+      await waitFor(() => expect(matchStatusShown()).toBe(shown));
+      expect(screen.getByText(message)).toBeTruthy();
+    }
+  );
+
+  // A linked playoff match is not in the regular schedule; the page builds it from the bracket (#649).
+  it.each([
+    {
+      action: "Record forfeit",
+      endpoint: "forfeit",
+      message: "Forfeit recorded.",
+      saved: matchResultEnvelope("forfeit", [], "match-5"),
+      shown: "Forfeit"
+    },
+    {
+      action: "Cancel match",
+      endpoint: "cancel",
+      message: "Match cancelled.",
+      saved: matchResultEnvelope("cancelled", [], "match-5"),
+      shown: "Cancelled"
+    }
+  ] as const)("shows a playoff match's new status after $action (#649)", async ({ action, endpoint, message, saved, shown }) => {
+    const user = userEvent.setup();
+    renderMatchPage(null, {
+      path: "/seasons/season-1/matches/match-5?from=commissioner",
+      respond: (url) => {
+        if (url.includes(`/matches/match-5/result/${endpoint}`)) {
+          return Promise.resolve(jsonResponse(saved));
+        }
+        if (url.includes("/matches/match-5/result")) {
+          return Promise.resolve(resultNotFoundResponse());
+        }
+        if (url.includes("/playoffs")) {
+          return Promise.resolve(jsonResponse(playoffBracketEnvelope("published")));
+        }
+        return url.includes("/participants") ? Promise.resolve(jsonResponse(participantsResponse(false))) : undefined;
+      },
+      role: "commissioner"
+    });
+
+    await user.click(await screen.findByRole("button", { name: action }));
+    expect(matchStatusShown("Championship")).toBe("Scheduled");
+    await confirmStep(user, action);
+
+    await waitFor(() => expect(matchStatusShown("Championship")).toBe(shown));
+    expect(screen.getByText(message)).toBeTruthy();
+  });
+
+  it("keeps a typed, unsaved agreed date through a result action (#649)", async () => {
+    const user = userEvent.setup();
+    renderMatchPage(matchResultEnvelope("pending", [memberEntry()]), {
+      matchStatus: "scheduled",
+      respond: (url) =>
+        url.includes("/result/confirm")
+          ? Promise.resolve(jsonResponse(matchResultEnvelope("confirmed", [memberEntry()])))
+          : undefined
+    });
+
+    fireEvent.change(await screen.findByLabelText("Agreed match date"), { target: { value: "2026-06-09" } });
+    await user.click(await screen.findByRole("button", { name: "Confirm" }));
+    await confirmStep(user, "Confirm result");
+
+    await waitFor(() => expect(matchStatusShown()).toBe("Completed"));
+    // Queried again, so only the input on the page now counts.
+    expect((screen.getByLabelText("Agreed match date") as HTMLInputElement).value).toBe("2026-06-09");
+  });
+
+  it("keeps the next match's status when the last match's result saves after leaving it (#649)", async () => {
+    const user = userEvent.setup();
+    let goTo: (path: string) => void = () => undefined;
+    function NavigationHandle() {
+      const navigate = useNavigate();
+      goTo = (path) => void navigate(path);
+      return null;
+    }
+    let releaseConfirm: () => void = () => undefined;
+    const confirmHeld = new Promise<void>((resolve) => {
+      releaseConfirm = resolve;
+    });
+    // The late confirm's body read is its last step that isn't a microtask, so the test can wait for it.
+    const lateConfirm = jsonResponse(matchResultEnvelope("confirmed", [memberEntry()]));
+    const readLateConfirm = lateConfirm.json.bind(lateConfirm);
+    let markLateConfirmRead: () => void = () => undefined;
+    const lateConfirmRead = new Promise<void>((resolve) => {
+      markLateConfirmRead = resolve;
+    });
+    lateConfirm.json = () =>
+      readLateConfirm().then((body: unknown) => {
+        markLateConfirmRead();
+        return body;
+      });
+    // Match 2 has started too, so its participant can enter a result.
+    const schedule = twoWeekScheduleEnvelope() as { schedule: { matches: Record<string, unknown>[] } };
+    schedule.schedule.matches[1].agreed_match_time_at = "2026-06-07T21:00:00Z";
+    const responseFor = (url: string): Response | Promise<Response> => {
+      if (url.includes("/matches/match-1/result/confirm")) {
+        return confirmHeld.then(() => lateConfirm);
+      }
+      if (url.includes("/matches/match-1/result")) {
+        return jsonResponse(matchResultEnvelope("pending", [memberEntry()]));
+      }
+      if (url.includes("/matches/match-2/result")) {
+        return resultNotFoundResponse();
+      }
+      if (url.includes("/decks/")) {
+        return jsonResponse(seasonDecksEnvelope());
+      }
+      if (url.includes("/schedule")) {
+        return jsonResponse(schedule);
+      }
+      if (url.endsWith("/seasons/season-1")) {
+        return jsonResponse(seasonEnvelope("member", "active"));
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    };
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse())
+      .mockImplementation((url: string) => Promise.resolve().then(() => responseFor(url))) as unknown as typeof fetch;
+
+    render(
+      <MemoryDataRouter initialEntries={["/seasons/season-1/matches/match-1"]}>
+        <NavigationHandle />
+        <AppRoutes />
+      </MemoryDataRouter>
+    );
+    await user.click(await screen.findByRole("button", { name: "Confirm" }));
+    await confirmStep(user, "Confirm result");
+
+    act(() => goTo("/seasons/season-1/matches/match-2"));
+    expect(await screen.findByRole("button", { name: "Submit result" })).toBeTruthy();
+    expect(matchStatusShown("Week 2")).toBe("Scheduled");
+
+    // Match 1's confirm finishes only now, under match 2.
+    await act(async () => {
+      releaseConfirm();
+      await lateConfirmRead;
+      // The rest of the save (normalizing, the panel's callback) is microtasks, all done before this timer runs.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(matchStatusShown("Week 2")).toBe("Scheduled");
+    expect(screen.getByRole("button", { name: "Submit result" })).toBeTruthy();
   });
 });
 

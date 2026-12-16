@@ -6,6 +6,8 @@ import { ApiClientError } from "../../api/client";
 import {
   PlayoffMatch,
   SeasonDetail,
+  SeasonMatchResultStatus,
+  SeasonMatchStatus,
   SeasonParticipant,
   SeasonSchedule,
   ScheduleMatch,
@@ -100,6 +102,16 @@ export function MemberSchedulePanel({
     </section>
   );
 }
+
+// The match status the server sets along with each result status (backend seasons/results.py): a result
+// action shows its new status without reloading the match (#649).
+const MATCH_STATUS_BY_RESULT: Record<SeasonMatchResultStatus, SeasonMatchStatus> = {
+  cancelled: "cancelled",
+  confirmed: "completed",
+  disputed: "scheduled",
+  forfeit: "forfeit",
+  pending: "scheduled"
+};
 
 export function SeasonMatchPage() {
   const { matchId, seasonId } = useParams();
@@ -371,6 +383,12 @@ export function SeasonMatchPage() {
           currentUserId={currentUserId}
           isResultEntryLocked={!matchHasStarted}
           match={match}
+          // A result saved after leaving for another match on this page must not change that match.
+          onResultChanged={(saved) =>
+            setMatch((current) =>
+              current?.id === saved.matchId ? { ...current, status: MATCH_STATUS_BY_RESULT[saved.status] } : current
+            )
+          }
           onUnsavedChange={setHasUnsavedResult}
           season={season}
         />

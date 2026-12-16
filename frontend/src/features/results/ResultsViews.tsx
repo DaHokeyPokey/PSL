@@ -60,6 +60,8 @@ interface MatchResultPanelProps {
   currentUserId: string | null;
   isResultEntryLocked?: boolean;
   match: ScheduleMatch;
+  // Gets the saved result after a result action succeeds; the server sets the match's status from it (#649).
+  onResultChanged?: (saved: MatchResult) => void;
   // Whether a result form here holds unsaved edits, for the page's one leave warning (#361).
   onUnsavedChange?: (hasUnsavedChanges: boolean) => void;
   season: SeasonDetail;
@@ -81,6 +83,7 @@ export function MatchResultPanel({
   currentUserId,
   isResultEntryLocked = false,
   match,
+  onResultChanged,
   onUnsavedChange,
   season
 }: MatchResultPanelProps) {
@@ -194,6 +197,7 @@ export function MatchResultPanel({
           const saved = await action();
           setResult(saved);
           onSaved?.();
+          onResultChanged?.(saved);
           return typeof message === "string" ? message : message(saved);
         } catch (caught) {
           const reloadMessage = caught instanceof ApiClientError ? RELOAD_MESSAGES[caught.code ?? ""] : undefined;
