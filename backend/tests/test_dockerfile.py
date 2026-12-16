@@ -358,15 +358,28 @@ def test_deploy_docs_define_channels_and_digest_rollback() -> None:
 def test_release_docs_keep_acceptance_off_production_and_gate_redesigns_on_references() -> None:
     database_docs = (ROOT / "docs" / "database" / "README.md").read_text(encoding="utf-8")
     software_docs = (ROOT / "docs" / "software" / "README.md").read_text(encoding="utf-8")
+    beta = database_docs.partition("### Beta Compose\n")[2].partition("\n### ")[0]
     production = database_docs.partition("### Production\n")[2].partition("\n### ")[0]
+    root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    sequence = root_readme.partition("### Deployment sequence\n")[2].partition("\n## ")[0]
 
     # PSL_IMAGE picks the image only; PSL_DATABASE_URL picks the database the chain migrates.
+    # Anyone following the steps meets the isolation rule before the pull and the stop before
+    # either migration chain, in the database docs and in the root checklist.
     target_check = "url.hostname, url.port, url.path.lstrip('/'), os.environ['PSL_DATABASE_SCHEMA']"
-    assert "docker compose --profile ops run --rm migrate python -c" in production
-    assert target_check in production
-    assert "isolated non-production database" in production
+    pull = "docker compose --profile ops pull"
+    first_migration = "docker compose --profile ops run --name psl-migrate migrate"
+    assert database_docs.count(target_check) == 1
+    assert "docker compose --profile ops run --rm migrate python -c" in beta
+    assert beta.index("isolated non-production database") < beta.index(pull)
+    assert beta.index(pull) < beta.index(target_check) < beta.index("Stop unless")
+    assert database_docs.index(target_check) < database_docs.index(first_migration)
+    assert database_docs.index("Stop unless") < database_docs.index(first_migration)
     assert "must never use the production database" in production
-    assert production.index(target_check) < production.index("[Beta Compose](#beta-compose)")
+    assert "[Beta Compose](#beta-compose)" in production
+    assert sequence.index(pull) < sequence.index("Check the migration target")
+    assert sequence.index("Check the migration target") < sequence.index("Run `migrate`")
+    assert "stop unless" in sequence.partition("Check the migration target")[2].partition("\n")[0]
 
     # CI cannot compare a redesign with the approved references; the operator records it.
     for expected in (
@@ -376,6 +389,9 @@ def test_release_docs_keep_acceptance_off_production_and_gate_redesigns_on_refer
         "Do not commit or upload",
     ):
         assert expected in software_docs
+    # The selector runs before any check; job statuses, not its summary, show what ran.
+    assert "the checks it selected" in software_docs
+    assert "checks that ran" not in software_docs
 
 
 def test_dependabot_schedules_github_action_maintenance() -> None:

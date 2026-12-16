@@ -74,28 +74,44 @@ The integration suite uses SQLAlchemy's async engine with `asyncpg`, validates t
 
 ### Beta Compose
 
-Pull or build one image, then run the profiled one-shot services before web startup. Keep migration container so failed output remains available:
+Pull or build one image, then run the profiled one-shot services before web startup. Keep the migration container so failed output remains available.
 
-```text
-docker compose --profile ops pull
+Before you start, load the target environment's own settings. `PSL_IMAGE` selects only the image: `compose.yaml` passes the same `PSL_DATABASE_URL` to the web, `migrate` and `bootstrap-admin` services, so the loaded settings, not the image tag, decide which database gets migrated. Outside the approved [production rollout](#production), `PSL_DATABASE_URL` must point to that environment's own isolated non-production database. Never keep production settings loaded for a development or acceptance rollout.
 
-# Existing Admin:
-docker compose --profile ops run --name psl-migrate migrate \
-  && docker rm psl-migrate \
-  && docker compose up -d PSL
+1. Pull the image:
 
-# Initial Admin: run this chain instead:
-docker compose --profile ops run --name psl-migrate migrate \
-  && docker compose --profile ops run --rm bootstrap-admin \
-  && docker rm psl-migrate \
-  && docker compose up -d PSL
-```
+   ```text
+   docker compose --profile ops pull
+   ```
+
+2. Check the migration target without printing credentials. This prints only the host, port, database name and schema that the `migrate` service would use:
+
+   ```text
+   docker compose --profile ops run --rm migrate python -c "import os, urllib.parse; url = urllib.parse.urlsplit(os.environ['PSL_DATABASE_URL']); print(url.hostname, url.port, url.path.lstrip('/'), os.environ['PSL_DATABASE_SCHEMA'])"
+   ```
+
+   Stop unless all four match the intended database. Outside the approved production rollout, that is the environment's own isolated non-production database. A non-production database can share a host with production, so compare the port and database name too.
+
+3. Run one migration chain. Each starts the web service only after the migration (and optional bootstrap) succeeds:
+
+   ```text
+   # Existing Admin:
+   docker compose --profile ops run --name psl-migrate migrate \
+     && docker rm psl-migrate \
+     && docker compose up -d PSL
+
+   # Initial Admin: run this chain instead:
+   docker compose --profile ops run --name psl-migrate migrate \
+     && docker compose --profile ops run --rm bootstrap-admin \
+     && docker rm psl-migrate \
+     && docker compose up -d PSL
+   ```
 
 `docker rm psl-migrate` runs only after migration (and optional bootstrap) succeeds. A failed migration leaves `psl-migrate` available for `docker logs psl-migrate`; remove it after capturing output and before retrying. `migrate` and `bootstrap-admin` are not started by default `docker compose up`.
 
 ### Production
 
-Publishing an image never runs a production migration or replaces the web service. Use the approved `main` (`:latest`) publication for a stable production rollout. `beta` (`:beta`) is the release candidate for acceptance testing and `nightly` (`:nightly`) is for integration. Development and acceptance environments must never use the production database.
+Publishing an image never runs a production migration or replaces the web service. Use the approved `main` (`:latest`) publication for a stable production rollout. `beta` (`:beta`) is the release candidate for acceptance testing and `nightly` (`:nightly`) is for integration. Development and acceptance environments must never use the production database; reserve the production connection for the approved production rollout.
 
 All three tags move. Copy the immutable digest from the selected CI publication summary and pin `PSL_IMAGE` before pulling:
 
@@ -103,20 +119,7 @@ All three tags move. Copy the immutable digest from the selected CI publication 
 export PSL_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>
 ```
 
-`PSL_IMAGE` selects only the image. `compose.yaml` passes the same `PSL_DATABASE_URL` to the web, `migrate` and `bootstrap-admin` services, so the environment's settings, not the tag, decide which database gets migrated. For every rollout other than the approved production rollout:
-
-1. Load that environment's own settings, with `PSL_DATABASE_URL` pointing to its isolated non-production database. Never keep production settings selected for a development or acceptance rollout.
-2. After pulling, check the target without printing credentials. This prints only the host, port, database name and schema that the `migrate` service would use:
-
-   ```text
-   docker compose --profile ops run --rm migrate python -c "import os, urllib.parse; url = urllib.parse.urlsplit(os.environ['PSL_DATABASE_URL']); print(url.hostname, url.port, url.path.lstrip('/'), os.environ['PSL_DATABASE_SCHEMA'])"
-   ```
-
-3. Stop unless all four match the intended non-production database. A non-production database can share a host with production, so compare the port and database name too.
-
-Reserve the production connection for the approved production rollout.
-
-In every environment, run the pull, migrate, optional bootstrap, and web start chain from [Beta Compose](#beta-compose), with the target check between the pull and the migration outside production, so the migration comes from the same image as the web service. Keep bootstrap credentials in the deployment secret store. Do not pass them to the web service when bootstrap is not needed.
+With the production settings loaded, follow the [Beta Compose](#beta-compose) steps, so the migration comes from the same image as the web service. In step 2, the four values must be the production database you intend to migrate. Keep bootstrap credentials in the deployment secret store. Do not pass them to the web service when bootstrap is not needed.
 
 Protect the running digest in `deployed_digests` before its tag moves, and the known-good rollback digest in `protected_digests`. Cleanup reads `.github/ghcr-protection.json` from `main`, not the default branch. See [GHCR publication channels](../software/README.md#ghcr-publication-channels) and [GHCR history retention and cleanup](../software/README.md#ghcr-history-retention-and-cleanup).
 

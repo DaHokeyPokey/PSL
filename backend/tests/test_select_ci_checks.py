@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -131,7 +132,7 @@ def test_one_known_area_runs_the_baseline_and_only_its_checks(
 
     assert outputs == {"full": "false", "postgres": "false", "e2e": "false", "docker": "false"} | checks
     assert f"reduced to the `{area}` area" in summary
-    assert "backend, frontend" in summary
+    assert "- Selected checks: backend, frontend" in summary
 
 
 def test_earlier_risky_commit_followed_by_docs_runs_full(
@@ -282,3 +283,41 @@ def test_only_feature_pushes_can_reduce_checks(
 
     assert outputs == FULL
     assert "not a feature branch push" in summary
+
+
+def assert_escaped_reason(summary: str, name: str) -> None:
+    lines = summary.splitlines()
+    assert len(lines) == 4
+    escaped = json.dumps(name).replace("`", "\\u0060")
+    assert lines[2] == f"- Selection: full suite (path outside the reduced areas: `{escaped}`)"
+    assert lines[2].count("`") == 2
+
+
+def test_summary_escapes_a_backtick_in_a_path_without_changing_outputs(
+    repo: Repo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo.commit({"backend/a`b.py": "x\n"})
+
+    outputs, summary = select(tmp_path, monkeypatch)
+
+    assert outputs == FULL
+    assert_escaped_reason(summary, "backend/a`b.py")
+
+
+def test_summary_escapes_a_newline_in_a_path_without_changing_outputs(
+    repo: Repo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The Windows build of git drops such a name from the index, so stub the diff output.
+    name = "backend/a\n## b.py"
+    repo.commit({"docs/a.md": "x\n"})
+    real_git = select_ci_checks._git
+
+    def git_with_odd_name(*args: str) -> str | None:
+        return f"{name}\0" if args[0] == "diff" else real_git(*args)
+
+    monkeypatch.setattr(select_ci_checks, "_git", git_with_odd_name)
+
+    outputs, summary = select(tmp_path, monkeypatch)
+
+    assert outputs == FULL
+    assert_escaped_reason(summary, name)

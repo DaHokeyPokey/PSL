@@ -86,10 +86,11 @@ Tags move. Pin `PSL_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>` to the
 
 The web image starts Uvicorn only. `migrate` and `bootstrap-admin` are explicit one-shot services under Compose's `ops` profile, and ordinary `docker compose up` does not run them:
 
-1. Pull the pinned image (`docker compose --profile ops pull`).
-2. Run `migrate` and confirm it succeeded. If it fails, do not start the web service.
-3. Run `bootstrap-admin` only when an initial Admin is needed. It skips user changes when an active Admin already exists.
-4. Start the web service (`docker compose up -d PSL`).
+1. Pull the pinned image (`docker compose --profile ops pull`), with the target environment's own settings loaded.
+2. Check the migration target with the [non-secret target check](docs/database/README.md#beta-compose) and stop unless it shows the intended database. Development and acceptance environments must never use the production database.
+3. Run `migrate` and confirm it succeeded. If it fails, do not start the web service.
+4. Run `bootstrap-admin` only when an initial Admin is needed. It skips user changes when an active Admin already exists.
+5. Start the web service (`docker compose up -d PSL`).
 
 Exact commands and recovery steps: [Deployment sequence and recovery](docs/database/README.md#deployment-sequence-and-recovery) and [Migration failure recovery](docs/database/README.md#migration-failure-recovery).
 

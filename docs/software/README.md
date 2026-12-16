@@ -68,7 +68,7 @@ Only `feature/**` pushes can omit checks. [`scripts/select_ci_checks.py`](../../
 | CSS or TSX in one feature listed in the selector | Playwright E2E and both Docker checks |
 | Mixed, shared, unrecognized or uncertain changes | Full validation |
 
-Missing risk outputs never authorize a skip. When Docker validation is required, its prerequisites must pass unless the risk job explicitly omitted them. The run summary names the selected area, or the reason for full validation, and the checks that ran.
+Missing risk outputs never authorize a skip. When Docker validation is required, its prerequisites must pass unless the risk job explicitly omitted them. The run summary names the selected area, or the reason for full validation, and the checks it selected; job statuses show which checks ran and passed.
 
 A frontend redesign also needs an operator check that CI cannot run. Compare the changed pages at desktop and mobile widths with the approved desktop and mobile references, including their documented amendments. Record the outcome, with any differences and the amendments that allow them, in the pull request against the exact head commit; repeat it after every new push. Do not commit or upload local mockups, screenshots or other comparison artifacts.
 

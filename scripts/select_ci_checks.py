@@ -9,6 +9,7 @@ one area) selects the full suite. Writes the step outputs ``full``, ``postgres``
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -58,6 +59,15 @@ def _git(*args: str) -> str | None:
     return result.stdout if result.returncode == 0 else None
 
 
+def _code(text: str) -> str:
+    """Render a file name as one Markdown code span on one line.
+
+    JSON escapes newlines and other control characters, so a name can neither break the
+    summary nor start a workflow command in the log; the backtick escape keeps the span whole.
+    """
+    return "`" + json.dumps(text).replace("`", "\\u0060") + "`"
+
+
 def _area(path: str) -> tuple[str, tuple[str, ...]] | None:
     for pattern, area, checks in _AREAS:
         if fnmatchcase(path, pattern):
@@ -89,7 +99,7 @@ def select(event_name: str, ref: str) -> Selection:
     for path in paths:
         match = _area(path)
         if match is None:
-            return Selection(reason=f"path outside the reduced areas: `{path}`")
+            return Selection(reason=f"path outside the reduced areas: {_code(path)}")
         if area and match[0] != area:
             return Selection(reason=f"branch spans more than one area: `{area}`, `{match[0]}`")
         area = match[0]
@@ -123,7 +133,7 @@ def main() -> int:
     summary = (
         "## Push CI check selection\n\n"
         f"- Selection: {result}\n"
-        f"- Checks: {'; '.join(checks)}\n"
+        f"- Selected checks: {'; '.join(checks)}\n"
     )
     print(summary)
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
