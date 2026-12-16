@@ -68,26 +68,31 @@ describe("Admin member section helpers", () => {
     expect(groupNodes(DEFAULT_MEMBER_PERMISSIONS, "Commissioner")).toEqual([]);
     expect(groupNodes(DEFAULT_MEMBER_PERMISSIONS, "Season")).toContainEqual({
       actions: { read: "season_invites.read" },
-      label: "Invites"
+      label: "Invites",
+      onlyAction: "read"
     });
   });
 
   it("keeps a commissioner in the Commissioner group with invite write there", () => {
     const commissioner = groupNodes([...DEFAULT_MEMBER_PERMISSIONS, ...COMMISSIONER_PERMISSIONS], "Commissioner");
 
-    expect(commissioner).toContainEqual({ actions: { write: "season_invites.write" }, label: "Invites" });
+    expect(commissioner).toContainEqual({
+      actions: { write: "season_invites.write" },
+      label: "Invites",
+      onlyAction: "write"
+    });
     expect(commissioner?.map((node) => node.label)).toEqual(["Invites", "Lifecycle", "Settings"]);
     expect(groupNodes(["season_invites.write"], "Commissioner")).toEqual([
-      { actions: { write: "season_invites.write" }, label: "Invites" }
+      { actions: { write: "season_invites.write" }, label: "Invites", onlyAction: "write" }
     ]);
   });
 
   it("splits season invites by action: read under Season, write under Commissioner", () => {
     expect(groupNodes(["season_invites.*"], "Season")).toEqual([
-      { actions: { read: "season_invites.*" }, label: "Invites" }
+      { actions: { read: "season_invites.*" }, label: "Invites", onlyAction: "read" }
     ]);
     expect(groupNodes(["season_invites.*"], "Commissioner")).toEqual([
-      { actions: { write: "season_invites.*" }, label: "Invites" }
+      { actions: { write: "season_invites.*" }, label: "Invites", onlyAction: "write" }
     ]);
   });
 
