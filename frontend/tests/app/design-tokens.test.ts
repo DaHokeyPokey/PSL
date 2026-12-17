@@ -419,7 +419,6 @@ describe("mockup fonts and buttons (#784)", () => {
       [".psl-profile-current-season-heading h3", "700", "1.55rem"],
       [".psl-profile-win-rate-center strong", "700", "1.75rem"],
       [".psl-profile-streak-chip", "700", undefined],
-      [".psl-deck-card-stack-count", "700", "0.82rem"],
       [".psl-vault-search-card-image-empty", "700", "0.71875rem"],
       [".psl-card-inspector .psl-card-inspector-name", "700", "1.35rem"],
       [".psl-source-home-card,\n.psl-deck-home-card", "700", undefined],

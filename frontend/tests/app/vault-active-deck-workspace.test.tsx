@@ -617,10 +617,12 @@ describe("Active deck workspace", () => {
     expect(within(deckList(deckPanel)).getByRole("region", { name: "Instants" }).contains(row)).toBe(true);
     expect(within(row).getByText("3")).toBeTruthy();
     expect(within(row).getByLabelText(/^Mana cost/)).toBeTruthy();
-    // Warnings are told apart by visible text, not by hover; Safari needs the explicit list role.
-    expect((await within(row).findByText("Copy limit")).closest(".is-sr-only")).toBeNull();
+    // A warning is its icon only (AID-698): the title and hidden text name it. Safari needs the explicit list role.
+    expect((await within(row).findByTitle("Copy limit warning")).querySelector(".is-sr-only")?.textContent).toBe(
+      "Copy limit warning"
+    );
     expect(row.textContent).toContain("Copy limit warning");
-    expect(within(row).queryByText("Ownership")).toBeNull();
+    expect(within(row).queryByTitle("Ownership warning")).toBeNull();
     expect(row.closest("ul")?.getAttribute("role")).toBe("list");
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
 
@@ -647,8 +649,8 @@ describe("Active deck workspace", () => {
 
     expect(deckListGroupNames(deckPanel)).toEqual(["Creatures", "Instants"]);
     // The test Vault owns Lightning Bolt only.
-    expect(await within(deckListRow(deckPanel, "Counterspell")).findByText("Ownership")).toBeTruthy();
-    expect(within(deckListRow(deckPanel, "Lightning Bolt")).queryByText("Ownership")).toBeNull();
+    expect(await within(deckListRow(deckPanel, "Counterspell")).findByTitle("Ownership warning")).toBeTruthy();
+    expect(within(deckListRow(deckPanel, "Lightning Bolt")).queryByTitle("Ownership warning")).toBeNull();
 
     await user.click(within(deckListRow(deckPanel, "Serra Angel")).getByRole("button", { name: "View details for Serra Angel" }));
     expect(await screen.findByRole("dialog", { name: "Serra Angel details" })).toBeTruthy();
@@ -670,12 +672,12 @@ describe("Active deck workspace", () => {
       expect(within(deckStatus(deckPanel)).getByText(deckCount("3 of 60 cards"))).toBeTruthy();
     });
 
-    // The 24px box sits in a 36px label, and a click on the label toggles it too (#684).
+    // The 14px box sits on its 24px target with no label around it, so the row keeps the mockup's height (#684, #788).
     const counterspellBox = within(deckListRow(deckPanel, "Counterspell")).getByRole("checkbox", {
       name: "Select Counterspell"
     });
-    expect(counterspellBox.parentElement?.className).toBe("psl-row-checkbox");
-    await user.click(counterspellBox.parentElement as HTMLElement);
+    expect(counterspellBox.parentElement?.tagName).toBe("LI");
+    await user.click(counterspellBox);
     expect(counterspellBox).toHaveProperty("checked", true);
     await user.click(within(deckPanel).getByRole("button", { name: "Delete selected deck cards" }));
     await user.click(
@@ -1368,7 +1370,7 @@ describe("Season Pool ownership", () => {
     await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
     const plainsRow = deckListRow(deckPanel, "Plains");
     expect(within(plainsRow).getByText("3")).toBeTruthy();
-    expect(within(plainsRow).queryByText("Ownership")).toBeNull();
+    expect(within(plainsRow).queryByTitle("Ownership warning")).toBeNull();
     expect(plainsRow.textContent).not.toContain("Copy limit");
   });
 
@@ -1387,7 +1389,7 @@ describe("Season Pool ownership", () => {
     await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
     const plainsRow = deckListRow(deckPanel, "Plains");
     expect(within(plainsRow).getByText("6")).toBeTruthy();
-    expect(within(plainsRow).queryByText("Ownership")).toBeNull();
+    expect(within(plainsRow).queryByTitle("Ownership warning")).toBeNull();
     expect(plainsRow.textContent).not.toContain("Copy limit");
     // The included copy stays in the pool, unselected, still one copy.
     const keptPlains = within(poolPanel).getByRole("article", { name: "Plains" });
@@ -1925,9 +1927,9 @@ describe("Ownership tags from the server's check (#495)", () => {
     await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
 
     await waitFor(() => {
-      expect(within(deckListRow(deckPanel, "Counterspell")).getByText("Ownership")).toBeTruthy();
+      expect(within(deckListRow(deckPanel, "Counterspell")).getByTitle("Ownership warning")).toBeTruthy();
     });
-    expect(within(deckListRow(deckPanel, "Lightning Bolt")).queryByText("Ownership")).toBeNull();
+    expect(within(deckListRow(deckPanel, "Lightning Bolt")).queryByTitle("Ownership warning")).toBeNull();
     expect(within(deckStatus(deckPanel)).getByText("Ownership warning")).toBeTruthy();
     const checks = fetchMock.mock.calls.filter(([input]) => requestUrl(input).pathname.endsWith(CHECK_PATH));
     expect(ownershipCheckDraft(checks.at(-1)?.[1])).toEqual(
@@ -1968,7 +1970,7 @@ describe("Ownership tags from the server's check (#495)", () => {
     expect(await within(deckStatus(deckPanel)).findByText("Ownership check failed")).toBeTruthy();
     expect(within(deckStatus(deckPanel)).queryByText("Ownership warning")).toBeNull();
     await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
-    expect(within(deckListRow(deckPanel, "Counterspell")).queryByText("Ownership")).toBeNull();
+    expect(within(deckListRow(deckPanel, "Counterspell")).queryByTitle("Ownership warning")).toBeNull();
   });
 
   it("never lets an older answer replace a newer draft's answer", async () => {
@@ -2000,7 +2002,7 @@ describe("Ownership tags from the server's check (#495)", () => {
     });
     expect(within(deckStatus(deckPanel)).queryByText("Ownership warning")).toBeNull();
     await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
-    expect(within(deckListRow(deckPanel, "Counterspell")).queryByText("Ownership")).toBeNull();
+    expect(within(deckListRow(deckPanel, "Counterspell")).queryByTitle("Ownership warning")).toBeNull();
   });
 
   it("takes a season deck's copy-limit and ownership tags from the season check", async () => {
@@ -2023,9 +2025,9 @@ describe("Ownership tags from the server's check (#495)", () => {
     await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
 
     await waitFor(() => {
-      expect(within(deckListRow(deckPanel, "Lightning Bolt")).getByText("Ownership")).toBeTruthy();
+      expect(within(deckListRow(deckPanel, "Lightning Bolt")).getByTitle("Ownership warning")).toBeTruthy();
     });
-    expect(within(deckListRow(deckPanel, "Lightning Bolt")).getByText("Copy limit")).toBeTruthy();
+    expect(within(deckListRow(deckPanel, "Lightning Bolt")).getByTitle("Copy limit warning")).toBeTruthy();
     expect(within(deckStatus(deckPanel)).getByText("Ownership warning")).toBeTruthy();
     expect(within(deckStatus(deckPanel)).getByText("Copy-limit warning")).toBeTruthy();
     const check = fetchMock.mock.calls.find(([input]) =>

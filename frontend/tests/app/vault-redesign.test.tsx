@@ -7,6 +7,7 @@ import { ActiveDeckHeader, type ActiveDeckHeaderProps } from "../../src/features
 import { ActiveDeckList } from "../../src/features/vault/ActiveDeckList";
 import { CollectionSetsPanel } from "../../src/features/vault/CollectionSetsPanel";
 import { DeckAnalyticsPanel } from "../../src/features/vault/DeckAnalyticsPanel";
+import { VaultSearchCardTile } from "../../src/features/vault/VaultCardPresentation";
 import type { DeckCardStack } from "../../src/features/vault/vaultDeckBuilderTypes";
 import { cascadedValue, cssRules, declarations } from "../cssCascade";
 
@@ -27,6 +28,7 @@ import {
   profileVaultEnvelope,
   renderVaultRoute,
   requestUrl,
+  resultsCount,
   searchPaneCards,
   vaultRouteFetch
 } from "./vault-test-support";
@@ -305,7 +307,7 @@ describe("Vault / Deck Builder panes (#674, #682)", () => {
 
     expect(within(tile).getByLabelText("2 selected Lightning Bolt cards").textContent).toBe("2");
     expect(within(tile).getByRole("button", { name: "Remove one Lightning Bolt" })).toBeTruthy();
-    expect(tile.querySelector(".psl-vault-search-card-frame > .psl-deck-card-stack-count")?.textContent).toBe("x2");
+    expect(tile.querySelector(".psl-vault-search-card-frame > .psl-deck-card-stack-count")?.textContent).toBe("×2");
     expect(within(pane("left")).getByRole("group", { name: "Selection" }).textContent).toContain("2 copies");
   });
 
@@ -419,7 +421,7 @@ describe("Vault / Deck Builder panes (#674, #682)", () => {
       "Last updated"
     ]);
     expect(within(library).queryByText(/^Sorted by/)).toBeNull();
-    expect(within(library).getByText("1 deck")).toBeTruthy();
+    expect(within(library).getByText(resultsCount("1 deck"))).toBeTruthy();
     expect(within(library).getByText("Drop cards on a deck to add them")).toBeTruthy();
 
     await user.click(within(box).getByRole("button", { name: "Export Burn" }));
@@ -484,7 +486,7 @@ describe("Vault / Deck Builder drawn as its mockup (#788)", () => {
       expect(cascadedValue(tab, ["height", "block-size"])).toBe("1.875rem");
       expect(cascadedValue(tab, ["min-height", "min-block-size"])).toBe("1.875rem");
       expect(cascadedValue(tab, "padding")).toBe("0 0.6875rem");
-      expect(cascadedValue(tab, "gap")).toBe("0.375rem");
+      expect(cascadedValue(tab, "gap")).toBe("0.3125rem");
       expect(cascadedValue(tab, "font-family")).toBe("var(--psl-font-ui)");
       expect(cascadedValue(tab, "font-size")).toBe("0.84375rem");
       expect(cascadedValue(tab, "font-weight")).toBe("400");
@@ -638,6 +640,8 @@ describe("Vault / Deck Builder drawn as its mockup (#788)", () => {
     const tile = await findNamedCardTile(pane("left"), BASE_LIGHTNING_BOLT_CARD);
     const meta = tile.querySelector(".psl-vault-card-meta") as HTMLElement;
     expect([...meta.children].map((part) => part.textContent)).toEqual(["Common", "M10 146"]);
+    // The rarity · finish part can end in an ellipsis, so its full text is its title.
+    expect(meta.children[0].getAttribute("title")).toBe("Common");
     expect(cascadedValue(meta, "justify-content")).toBe("space-between");
     expect(cascadedValue(meta, "font-size")).toBe("0.75rem");
 
@@ -699,15 +703,14 @@ describe("Vault / Deck Builder drawn as its mockup (#788)", () => {
     expect(cascadedValue(remove, "font-weight")).toBe("600");
   });
 
-  it("makes Columns a small icon button between the view and size toggles (item 23)", async () => {
+  it("makes Columns a small icon button beside the view toggle, in the size toggle's place in table view (item 23, AID-705)", async () => {
     const user = userEvent.setup();
     await renderPanes(user, "Vault", "Decks");
     await user.click(within(pane("left")).getByRole("button", { name: "Table view" }));
     const tools = pane("left").querySelector(".psl-vault-pane-head-tools") as HTMLElement;
     expect([...tools.children].map((child) => child.getAttribute("aria-label") ?? child.className)).toEqual([
       "Vault card view",
-      "psl-deck-library-columns",
-      "Library density"
+      "psl-deck-library-columns"
     ]);
     const summary = tools.querySelector("summary") as HTMLElement;
     expect(summary.getAttribute("aria-label")).toBe("Columns");
@@ -866,7 +869,7 @@ describe("Deck editor, deck library and Season page drawn as the mockup (#788)",
     expect(cascadedValue(name, "font-size")).toBe("1rem");
     expect(cascadedValue(name, "font-weight")).toBe("700");
     const deleteItem = screen.getByRole("button", { name: "Delete deck" });
-    expect(cascadedValue(deleteItem, ["min-block-size", "min-height"])).toBe("1.875rem");
+    expect(cascadedValue(deleteItem, ["min-block-size", "min-height"])).toBe("2rem");
     expect(cascadedValue(deleteItem, "padding")).toBe("0.4375rem 0.5rem");
     expect(cascadedValue(deleteItem, "font-size")).toBe("0.84375rem");
     expect(cascadedValue(deleteItem, "color")).toBe("var(--danger-text)");
@@ -1022,6 +1025,468 @@ describe("Deck editor, deck library and Season page drawn as the mockup (#788)",
     for (const name of ["Import", "Export", "Save Vault"]) {
       expect(within(row).getByRole("button", { name }).className).toContain("is-small");
     }
+  });
+
+  // The side-by-side check of #788 at 1440 x 900 (D-215), round 2. jsdom draws nothing, so each test pins the rules
+  // that give the mockup's measured sizes; the decisions are AID-698, AID-699, AID-701 and AID-702.
+  describe("Vault / Deck Builder after the side-by-side check (#788, round 2)", () => {
+    function rule(selector: string): string {
+      return cssRules().filter((candidate) => candidate.selector === selector).pop()?.body ?? "";
+    }
+
+    function deckStack(name: string, typeLine: string, overrides: Partial<DeckCardStack> = {}): DeckCardStack {
+      return {
+        card: {
+          cardId: name,
+          collectorNumber: "1",
+          colors: ["R"],
+          finishes: ["Nonfoil"],
+          imageUris: null,
+          keywords: [],
+          layout: null,
+          manaCost: "{1}{R}",
+          manaValue: "2",
+          name,
+          rarity: "common",
+          setCode: "m10",
+          setName: "Magic 2010",
+          typeLine
+        } as unknown as DeckCardStack["card"],
+        excessQuantity: 0,
+        hasCopyLimitWarning: false,
+        hasOwnershipWarning: false,
+        quantity: 2,
+        stackKey: name,
+        uncoveredQuantity: 0,
+        ...overrides
+      };
+    }
+
+    function renderList(stacks: DeckCardStack[], selected: string[] = []) {
+      render(
+        <ActiveDeckList
+          isSelected={(stack) => selected.includes(stack.card.name)}
+          onDelete={vi.fn()}
+          onDragEnd={vi.fn()}
+          onDragStart={vi.fn()}
+          onMouseDown={vi.fn()}
+          onSelect={vi.fn()}
+          onSelectionChange={vi.fn()}
+          selectedQuantity={() => 1}
+          stacks={stacks}
+        />
+      );
+    }
+
+    it("fits five tabs and the view buttons in one row: 14px tab icons 5px from the name, 10px before the tools (item 1, AID-701)", async () => {
+      const user = userEvent.setup();
+      await renderPanes(user, "Card search", "Decks");
+      const head = pane("left").querySelector(".psl-vault-pane-head") as HTMLElement;
+      expect(cascadedValue(head, "gap")).toBe("0.625rem");
+      for (const tab of tabs("left")) {
+        expect(cascadedValue(tab, "gap")).toBe("0.3125rem");
+        expect(cascadedValue(tab, "padding")).toBe("0 0.6875rem");
+        expect(cascadedValue(tab, "font-size")).toBe("0.84375rem");
+        expect(cascadedValue(tab.querySelector("svg") as Element, "--psl-vault-icon-size")).toBe("0.875rem");
+      }
+    });
+
+    it("counts the deck library's decks as the results bars do: a bold number, then regular muted text (item 2)", async () => {
+      const user = userEvent.setup();
+      await renderPanes(user, "Card search", "Decks");
+      await createDeckFromHome(user, "Burn");
+      await user.click(screen.getByRole("button", { name: "Back to Decks" }));
+      const library = await screen.findByRole("region", { name: "Decks" });
+      const count = within(library).getByText(resultsCount("1 deck"));
+      expect(count.querySelector("b")?.textContent).toBe("1");
+      expect(library.querySelector(".psl-deck-builder-subheading")).toBeNull();
+      expect(rule(".psl-deck-builder-subheading")).toBe("");
+    });
+
+    it("draws deck boxes 155px wide in a grid with the mockup's 14px padding, one-line counts and 16px color symbols (item 3)", async () => {
+      const user = userEvent.setup();
+      await renderPanes(user, "Card search", "Decks");
+      await createDeckFromHome(user, "Burn");
+      await user.click(screen.getByRole("button", { name: "Back to Decks" }));
+      const library = await screen.findByRole("region", { name: "Decks" });
+      const grid = library.querySelector(".psl-deck-home-grid") as HTMLElement;
+      // The grid reaches 14px from the pane's edges and keeps no scrollbar gutter, so four boxes are 155px wide.
+      expect(cascadedValue(grid, "margin-inline")).toBe("-0.875rem");
+      expect(cascadedValue(grid, "padding")).toBe("0.875rem");
+      expect(cascadedValue(grid, "scrollbar-gutter")).toBe("auto");
+      expect(cascadedValue(grid, "gap")).toBe("1rem 0.875rem");
+      const box = within(library).getByRole("article", { name: "Burn deck" });
+      const sub = box.querySelector(".psl-deck-box-card-sub") as HTMLElement;
+      expect(cascadedValue(sub, "font-weight")).toBe("400");
+      expect(cascadedValue(box.querySelector(".psl-deck-box-card-count") as HTMLElement, "white-space")).toBe("nowrap");
+      expect(cascadedValue(box.querySelector(".psl-deck-box-card-name") as HTMLElement, "line-height")).toBe("normal");
+      expect(cascadedValue(within(box).getByRole("button", { name: "Delete Burn" }), "color")).toBe("#d98a72");
+
+      document.body.innerHTML =
+        `<div class="psl-deck-home-existing-card"><span class="psl-mana-token psl-deck-box-card-identity-pip">` +
+        `<i class="ms ms-r ms-cost psl-mana-token-icon" id="pip"></i></span></div>`;
+      const pip = document.getElementById("pip") as HTMLElement;
+      expect(cascadedValue(pip, "width")).toBe("1rem");
+      expect(cascadedValue(pip, "height")).toBe("1rem");
+    });
+
+    it("draws 22 short as the mockup's badge and the status chips as its chips, warnings red and Unsaved changes gold (items 4, 5)", () => {
+      render(<ActiveDeckHeader {...headerProps({ hasCopyLimitWarning: true, ownershipCheckStatus: "checking" })} />);
+      const status = screen.getByRole("list", { name: "Deck status" });
+      const short = within(status).getByText("2 short");
+      expect(cascadedValue(short, "height")).toBe("1.75rem");
+      expect(cascadedValue(short, "padding")).toBe("0 0.625rem");
+      expect(cascadedValue(short, ["border", "border-color"])).toBe("var(--border-color-strong)");
+      expect(cascadedValue(short, "border-radius")).toBe("14px");
+      expect(cascadedValue(short, "background")).toBe("var(--bg-secondary)");
+      expect(cascadedValue(short, "color")).toBe("var(--text-primary)");
+      expect(cascadedValue(short, "font-size")).toBe("0.8125rem");
+      expect(cascadedValue(short, "font-weight")).toBe("400");
+
+      for (const name of ["Unsaved changes", "Copy-limit warning", "Ownership warning", "Checking ownership"]) {
+        const chip = within(status).getByText(name);
+        expect(cascadedValue(chip, "height")).toBe("1.625rem");
+        expect(cascadedValue(chip, "padding")).toBe("0 0.625rem");
+        expect(cascadedValue(chip, "border-radius")).toBe("13px");
+        expect(cascadedValue(chip, "font-size")).toBe("0.78125rem");
+        expect(cascadedValue(chip, "font-weight")).toBe("400");
+      }
+      const unsaved = within(status).getByText("Unsaved changes");
+      expect(cascadedValue(unsaved, ["border", "border-color"])).toBe("var(--accent-gold)");
+      expect(cascadedValue(unsaved, "background")).toBe("rgba(201, 163, 95, 0.16)");
+      expect(cascadedValue(unsaved, "color")).toBe("var(--accent-gold-hover)");
+      for (const name of ["Copy-limit warning", "Ownership warning"]) {
+        const chip = within(status).getByText(name);
+        expect(cascadedValue(chip, ["border", "border-color"])).toBe("rgba(210, 106, 75, 0.6)");
+        expect(cascadedValue(chip, "background")).toBe("rgba(135, 59, 44, 0.25)");
+        const icon = chip.querySelector("svg") as Element;
+        expect(cascadedValue(icon, "width")).toBe("1rem");
+        expect(cascadedValue(icon, "height")).toBe("0.8125rem");
+      }
+      const checking = within(status).getByText("Checking ownership");
+      expect(cascadedValue(checking, "background")).toBe("rgba(201, 163, 95, 0.16)");
+      expect(cascadedValue(checking, "color")).toBe("var(--text-primary)");
+    });
+
+    it("keeps Deck composition's type rows 16px tall with the name across the row, and its color symbols 16px (item 6, AID-702)", () => {
+      render(<DeckAnalyticsPanel stacks={[deckStack("Shock", "Instant")]} />);
+      const row = within(screen.getByRole("list", { name: "Card types" })).getByRole("listitem");
+      expect(cascadedValue(row, "line-height")).toBe("normal");
+      expect(cascadedValue(row.firstElementChild as HTMLElement, "flex")).toBe("1 1 auto");
+      const icon = screen.getByRole("list", { name: "Colors" }).querySelector(".psl-mana-token-icon") as HTMLElement;
+      expect(cascadedValue(icon, "width")).toBe("1rem");
+      expect(cascadedValue(icon, "height")).toBe("1rem");
+    });
+
+    it("draws the list's and the table's boxes at 14px on their 24px targets, with no label growing the row (item 7)", () => {
+      renderList([deckStack("Shock", "Instant")]);
+      const box = screen.getByRole("checkbox", { name: "Select Shock" });
+      expect(box.parentElement?.tagName).toBe("LI");
+      expect(cascadedValue(box, "margin")).toBe("-0.3125rem");
+      const small = rule(".psl-active-deck-list-row > .psl-checkbox::before,\n.psl-vault-card-table td > .psl-checkbox::before");
+      expect(declarations(small, "inline-size")).toEqual(["0.875rem"]);
+      expect(declarations(small, "block-size")).toEqual(["0.875rem"]);
+      expect(declarations(small, "border-width")).toEqual(["1px"]);
+      // A card's own checkbox stays the mockup's 22px .cb.
+      expect(declarations(rule(".psl-vault-card-select-checkbox::before"), "inline-size")).toEqual(["1.375rem"]);
+      expect(declarations(rule(".psl-vault-card-select-checkbox::before"), "border-radius")).toEqual(["5px"]);
+    });
+
+    it("shows each list row's name in full: warnings as icons only, 14px mana symbols and 18px controls (items 8, 9, AID-698, AID-702)", () => {
+      renderList(
+        [
+          deckStack("Bridge Commander", "Creature — Human", { hasOwnershipWarning: true }),
+          deckStack("Tactical Officer", "Creature — Human", { hasCopyLimitWarning: true })
+        ],
+        ["Tactical Officer"]
+      );
+      const row = screen.getByRole("button", { name: "View details for Bridge Commander" }).closest("li") as HTMLElement;
+      expect(cascadedValue(row, "line-height")).toBe("normal");
+      const warning = row.querySelector(".psl-active-deck-list-warning") as HTMLElement;
+      expect(warning.getAttribute("title")).toBe("Ownership warning");
+      // Icon only: the name is the hover title and screen-reader text.
+      expect([...warning.childNodes].filter((node) => !(node as Element).classList?.contains("is-sr-only")).map((node) => node.nodeName)).toEqual(["svg"]);
+      expect(warning.textContent).toBe("Ownership warning");
+      const cost = row.querySelector(".psl-card-modal-mana-cost > .ms-cost") as HTMLElement;
+      expect(cascadedValue(cost, "width")).toBe("0.875rem");
+      expect(cascadedValue(cost, "height")).toBe("0.875rem");
+      const name = within(row).getByRole("button", { name: "View details for Bridge Commander" });
+      expect(cascadedValue(name, ["min-block-size", "min-height"])).toBe("1.5rem");
+      expect(cascadedValue(name, "margin-block")).toBe("-0.1875rem");
+      expect(cascadedValue(within(row).getByRole("button", { name: "Delete Bridge Commander" }), "margin-block")).toBe("-0.3125rem");
+
+      // A selected row is only filled; the count of its selected copies is for screen readers.
+      const selected = screen.getByRole("button", { name: "View details for Tactical Officer" }).closest("li") as HTMLElement;
+      expect(selected.className).toContain("is-selected");
+      const count = within(selected).getByText("1 selected");
+      expect(count.className).toBe("is-sr-only");
+    });
+
+    it("keeps the selection bar 32px tall: a normal line and 24px links that don't grow it (item 10)", () => {
+      document.body.innerHTML =
+        `<div class="psl-vault-selection-bar" id="bar"><strong>1 selected</strong>` +
+        `<button class="psl-vault-selection-link" id="link">Select all</button></div>`;
+      const bar = document.getElementById("bar") as HTMLElement;
+      expect(cascadedValue(bar, "padding")).toBe("0.4375rem 0.875rem");
+      expect(cascadedValue(bar, "line-height")).toBe("normal");
+      const link = document.getElementById("link") as HTMLElement;
+      expect(cascadedValue(link, ["min-block-size", "min-height"])).toBe("1.5rem");
+      expect(cascadedValue(link, "margin-block")).toBe("-0.21875rem");
+    });
+
+    // Five tabs fit beside the tools in every view only without it (AID-705); it shows again in grid and list views.
+    it("hides the Small/Large toggle in table views, where it does nothing, and shows it in grid views (AID-701, AID-705)", async () => {
+      const user = userEvent.setup();
+      await renderPanes(user, "Vault", "Decks");
+      const vaultView = within(pane("left")).getByRole("group", { name: "Vault card view" });
+      expect(within(pane("left")).getByRole("group", { name: "Library density" })).toBeTruthy();
+      await user.click(within(vaultView).getByRole("button", { name: "Table view" }));
+      expect(within(pane("left")).queryByRole("group", { name: "Library density" })).toBeNull();
+      expect(pane("left").querySelector(".psl-vault-pane-head summary")?.getAttribute("aria-label")).toBe("Columns");
+      await user.click(within(vaultView).getByRole("button", { name: "Grid view" }));
+      expect(within(pane("left")).getByRole("group", { name: "Library density" })).toBeTruthy();
+
+      const libraryView = within(pane("right")).getByRole("group", { name: "Deck library view" });
+      expect(within(pane("right")).getByRole("group", { name: "Deck library density" })).toBeTruthy();
+      await user.click(within(libraryView).getByRole("button", { name: "Table view" }));
+      expect(within(pane("right")).queryByRole("group", { name: "Deck library density" })).toBeNull();
+      await user.click(within(libraryView).getByRole("button", { name: "Grid view" }));
+      expect(within(pane("right")).getByRole("group", { name: "Deck library density" })).toBeTruthy();
+    });
+
+    it("draws the list's headings on a normal line, 6px above their rows (item 11)", () => {
+      renderList([deckStack("Shock", "Instant")]);
+      const heading = screen.getByRole("heading", { name: "Instants · 2" });
+      expect(cascadedValue(heading, "line-height")).toBe("normal");
+      expect(cascadedValue(heading, "margin")).toBe("0 0 0.375rem");
+    });
+
+    it("lets the panes' card grids, list and table reach 14px from the pane's edges with no scrollbar gutter (items 12, 14)", async () => {
+      const user = userEvent.setup();
+      await renderPanes(user, "Card search", "Decks");
+      await createDeckFromHome(user, "Burn");
+      await addSearchCardToDeck(user, pane("left"), screen.getByRole("region", { name: "Burn" }), BASE_LIGHTNING_BOLT_CARD);
+      for (const area of [pane("left"), pane("right")].map((side) => side.querySelector(".psl-vault-card-scroll-area") as HTMLElement)) {
+        expect(cascadedValue(area, "margin-inline")).toBe("-0.875rem");
+        // The pane's padding beats the shared scroll area's 16px right padding.
+        expect(cascadedValue(area, ["padding", "padding-inline", "padding-right"])).toBe("0.875rem");
+        expect(cascadedValue(area, "overflow-y")).toBe("auto");
+        expect(cascadedValue(area, "scrollbar-gutter")).toBe("auto");
+      }
+    });
+
+    // Round 3: a pane tile's checkbox sits 8px above its card, as the mockup's .cb sits 7px above, so the scroll area
+    // needs the mockup's 14px .grid padding on top too, or the first row's boxes are cut off where it clips.
+    it("pads the panes' card grids 14px on every side, so the first row's checkboxes show in full (round 3)", async () => {
+      const user = userEvent.setup();
+      await renderPanes(user, "Card search", "Decks");
+      await createDeckFromHome(user, "Burn");
+      await addSearchCardToDeck(user, pane("left"), screen.getByRole("region", { name: "Burn" }), BASE_LIGHTNING_BOLT_CARD);
+      for (const side of [pane("left"), pane("right")]) {
+        // The pane frame adds nothing on top, so the first row starts 14px under the bar, as the mockup's .grid.
+        const frame = side.querySelector(".psl-vault-card-list, .psl-deck-builder-surface") as HTMLElement;
+        expect(cascadedValue(frame, ["padding", "padding-top"])).toBe("0");
+        const area = side.querySelector(".psl-vault-card-scroll-area") as HTMLElement;
+        expect(cascadedValue(area, ["padding", "padding-top"])).toBe("0.875rem");
+        expect(cascadedValue(area, ["padding", "padding-bottom"])).toBe("0.875rem");
+        expect(cascadedValue(area, ["padding", "padding-inline", "padding-right"])).toBe("0.875rem");
+        const hotspot = side.querySelector(".psl-vault-card-selection-hotspot") as HTMLElement;
+        const offset = -Number.parseFloat(cascadedValue(hotspot, "top") ?? "0");
+        expect(offset).toBe(0.5);
+        expect(offset).toBeLessThan(0.875);
+      }
+    });
+
+    // The 14px is the mockup's .grid padding only: its table (.tblwrap) starts right under the bar and its deck list
+    // (.decklist) keeps 10px on top and 12px at the bottom, so those two take the difference back.
+    it("keeps the table flush under the bar and the deck list 10px under it inside the 14px padding (round 3)", () => {
+      document.body.innerHTML =
+        `<div class="psl-vault-card-list"><div class="psl-vault-card-scroll-area">` +
+        `<div class="psl-deck-library-table-scroll psl-vault-card-table-scroll" id="table"></div></div></div>` +
+        `<div class="psl-deck-builder-surface"><div class="psl-vault-card-scroll-area">` +
+        `<section class="psl-active-deck-list" id="list"></section></div></div>`;
+      const table = document.getElementById("table") as HTMLElement;
+      expect(cascadedValue(table, ["margin", "margin-block"])).toBe("-0.875rem");
+      expect(cascadedValue(document.getElementById("list") as HTMLElement, ["margin", "margin-block"])).toBe(
+        "-0.25rem -0.125rem"
+      );
+      // The table's own -6px sides still win across.
+      expect(cascadedValue(table, ["margin", "margin-inline"])).toBe("-0.375rem");
+    });
+
+    it("draws the deck's ⋯ menu 210px wide in #1b1410 with 32px rows (item 13)", () => {
+      render(<ActiveDeckHeader {...headerProps()} />);
+      const item = screen.getByRole("button", { name: "Delete deck" });
+      expect(cascadedValue(item, "box-sizing")).toBe("border-box");
+      expect(cascadedValue(item, ["min-block-size", "min-height"])).toBe("2rem");
+      expect(cascadedValue(item, "line-height")).toBe("normal");
+      const list = item.parentElement as HTMLElement;
+      expect(cascadedValue(list, "box-sizing")).toBe("border-box");
+      expect(cascadedValue(list, "width")).toBe("13.125rem");
+      expect(cascadedValue(list, "background")).toBe("#1b1410");
+    });
+
+    it("puts each card's rarity and set on a normal 16px line, 5px under the card (item 15)", () => {
+      document.body.innerHTML = `<div class="psl-vault-card-meta" id="meta"><span>Mythic</span><span>V11 2</span></div>`;
+      const meta = document.getElementById("meta") as HTMLElement;
+      expect(cascadedValue(meta, "line-height")).toBe("normal");
+      expect(cascadedValue(meta, "margin-top")).toBe("0.3125rem");
+    });
+
+    // A long rarity · finish line ("Uncommon · Nonfoil" is 164px) must not widen its tile: the tile's one column stays
+    // the grid column's width, so the card image does too, and the rarity · finish part ends in an ellipsis while the
+    // set number stays whole.
+    it("keeps a long rarity · finish line inside its tile, cut with an ellipsis (round 3)", () => {
+      document.body.innerHTML =
+        `<article class="psl-vault-search-card-tile psl-vault-search-card-tile-actions-visible" id="tile">` +
+        `<div class="psl-vault-card-meta" id="meta"><span id="left">Uncommon<span class="psl-vault-card-finish">Nonfoil</span></span>` +
+        `<span id="right">TRK 276</span></div></article>`;
+      const byId = (id: string) => document.getElementById(id) as HTMLElement;
+      expect(cascadedValue(byId("tile"), "grid-template-columns")).toBe("minmax(0, 1fr)");
+      expect(cascadedValue(byId("meta"), "min-width")).toBe("0");
+      expect(cascadedValue(byId("left"), "min-width")).toBe("0");
+      expect(cascadedValue(byId("left"), "overflow")).toBe("hidden");
+      expect(cascadedValue(byId("left"), "text-overflow")).toBe("ellipsis");
+      expect(cascadedValue(byId("right"), ["flex", "flex-shrink"])).toBe("none");
+    });
+
+    // AID-707: a grid tile names its finish only when it isn't the default Nonfoil, so "Uncommon · Nonfoil" stops
+    // filling the tile; the title keeps the full rarity · finish.
+    it("shows a tile's finish only when it isn't Nonfoil, with the full rarity · finish as its title (AID-707)", () => {
+      const card = { ...stack("Mire Lord", "Creature", ["B"], "3", 1).card, imageUris: {}, rarity: "uncommon" };
+      const leftPart = (finishLabel: string) => {
+        const { container, unmount } = render(
+          <VaultSearchCardTile
+            card={card}
+            finishLabel={finishLabel}
+            isSelected={false}
+            onSelect={() => undefined}
+            onSelectionChange={() => undefined}
+            selectionMode={false}
+            showActions
+          />
+        );
+        const left = container.querySelector(".psl-vault-card-meta > span") as HTMLElement;
+        const shown = [left.textContent, left.querySelector(".psl-vault-card-finish")?.textContent ?? null];
+        const result = [...shown, left.getAttribute("title")];
+        unmount();
+        return result;
+      };
+      expect(leftPart("Nonfoil")).toEqual(["Uncommon", null, "Uncommon · Nonfoil"]);
+      expect(leftPart("Foil")).toEqual(["UncommonFoil", "Foil", "Uncommon · Foil"]);
+    });
+
+    it("draws the quantity badge as the mockup's .qty: ×2 in small gold text on the panel color (item 16)", async () => {
+      const user = userEvent.setup();
+      await renderPanes(user, "Card search", "Decks");
+      await searchPaneCards(user, pane("left"), "Lightning");
+      const tile = await findNamedCardTile(pane("left"), BASE_LIGHTNING_BOLT_CARD);
+      await user.click(within(tile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+      const badge = tile.querySelector(".psl-deck-card-stack-count") as HTMLElement;
+      expect(badge.textContent).toBe("×1");
+      expect(cascadedValue(badge, "font-family")).toBe("var(--psl-font-ui)");
+      expect(cascadedValue(badge, "font-size")).toBe("0.75rem");
+      expect(cascadedValue(badge, "font-weight")).toBe("700");
+      expect(cascadedValue(badge, "color")).toBe("var(--accent-gold-hover)");
+      expect(cascadedValue(badge, "border")).toBe("1px solid var(--accent-gold)");
+      expect(cascadedValue(badge, "background")).toBe("var(--bg-secondary)");
+      expect(cascadedValue(badge, "height")).toBe("1.5rem");
+      expect(cascadedValue(badge, "min-width")).toBe("1.875rem");
+      expect(cascadedValue(badge, "padding")).toBe("0 0.4375rem");
+      expect(cascadedValue(badge, "border-radius")).toBe("12px");
+      expect(cascadedValue(badge, "box-shadow")).toBe("none");
+    });
+
+    it("fits the Vault table in its pane: an unframed wrapper 8px from the edges, short names, 35px headers (items 17, 18, 19)", async () => {
+      const user = userEvent.setup();
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        requestUrl(input).pathname.endsWith("/profile/me/vault")
+          ? jsonResponse(profileVaultEnvelope({ items: [{ card: profileVaultCardFixture(generatedSearchCards("eoe", "Edge of Eternities", "EOE Fixture Card")[0]!), personalQuantity: 2, seasonFloorQuantity: 0 }] }))
+          : vaultRouteFetch()(input, init)
+      ) as unknown as typeof fetch;
+      renderVaultRoute();
+      await screen.findByRole("group", { name: "Workspace panes" });
+      await openTile(user, "left", "Vault");
+      await user.click(within(pane("left")).getByRole("button", { name: "Table view" }));
+      const table = await within(pane("left")).findByRole("table", { name: "Vault cards" });
+      const wrapper = table.parentElement as HTMLElement;
+      expect(wrapper.className).toBe("psl-deck-library-table-scroll psl-vault-card-table-scroll");
+      expect(cascadedValue(wrapper, "margin-inline")).toBe("-0.375rem");
+      expect(cascadedValue(wrapper, "border")).toBe("0");
+      expect(cascadedValue(wrapper, "border-radius")).toBe("0");
+      // The shared wrapper keeps its frame for the deck library's table and the pop-ups' tables.
+      expect(declarations(rule(".psl-deck-library-table-scroll"), "border")).toEqual(["1px solid rgba(184, 134, 47, 0.42)"]);
+
+      const header = within(table).getAllByRole("columnheader")[1] as HTMLElement;
+      expect(cascadedValue(header, "vertical-align")).toBe("middle");
+      expect(cascadedValue(header, "line-height")).toBe("normal");
+      const sort = within(header).getByRole("button");
+      expect(cascadedValue(sort, ["min-block-size", "min-height"])).toBe("1.5rem");
+      expect(cascadedValue(sort, "margin-block")).toBe("-0.1875rem");
+
+      const row = within(table).getAllByRole("row")[1] as HTMLElement;
+      const box = within(row).getByRole("checkbox");
+      expect(box.parentElement?.tagName).toBe("TD");
+      const open = within(row).getByRole("button", { name: /^View details for / });
+      expect(open.getAttribute("title")).toBe(open.textContent);
+      expect(cascadedValue(open, "max-width")).toBe("8.625rem");
+      expect(cascadedValue(open, "text-overflow")).toBe("ellipsis");
+      expect(cascadedValue(open, "overflow")).toBe("hidden");
+    });
+
+    it("closes a filter menu with Escape from its button or its rows, and puts focus back on the button (item 20)", async () => {
+      const user = userEvent.setup();
+      await renderPanes(user, "Card search", "Decks");
+      const left = pane("left");
+      for (const name of ["Colors", "Rarity"]) {
+        const trigger = within(left).getByRole("button", { name });
+        await user.click(trigger);
+        expect(trigger.getAttribute("aria-expanded")).toBe("true");
+        await user.keyboard("{Escape}");
+        expect(trigger.getAttribute("aria-expanded")).toBe("false");
+        expect(document.activeElement).toBe(trigger);
+
+        await user.click(trigger);
+        (within(left.querySelector(".psl-filter-dropdown-menu") as HTMLElement).getAllByRole("checkbox")[0] as HTMLElement).focus();
+        await user.keyboard("{Escape}");
+        expect(left.querySelector(".psl-filter-dropdown-menu")).toBeNull();
+        expect(document.activeElement).toBe(trigger);
+      }
+      // The deck's ⋯ menu closes from ⋯ itself too.
+      render(<ActiveDeckHeader {...headerProps()} />);
+      const menu = document.querySelector(".psl-active-deck-header .psl-active-deck-menu") as HTMLDetailsElement;
+      const summary = menu.querySelector("summary") as HTMLElement;
+      await user.click(summary);
+      expect(menu.open).toBe(true);
+      summary.focus();
+      await user.keyboard("{Escape}");
+      expect(menu.open).toBe(false);
+      expect(document.activeElement).toBe(summary);
+    });
+
+    it("names the last price sync with the time in its title, and draws the filter menus' rows 28px tall (AID-699)", () => {
+      const collection = {
+        priceCurrency: "usd",
+        pricesSyncedAt: "2026-12-08T03:00:00Z",
+        sets: [
+          { cardCount: 290, ownedPrintingCount: 212, set: { code: "trk", id: "set-1", name: "Star Trek" } },
+          { cardCount: 120, ownedPrintingCount: 31, set: { code: "trc", id: "set-2", name: "Star Trek Commander" } }
+        ],
+        unpricedCardCount: 14,
+        value: "412.5"
+      } as unknown as ProfileDeckCollection;
+      render(<CollectionSetsPanel collection={collection} />);
+      const sync = screen.getByText("Prices from the last Scryfall sync");
+      expect(sync.getAttribute("title")).toBe("Dec 7, 2026, 10:00 PM EST");
+      // Frame 3's set rows: one column of names and counts over their bars, on normal 12.5px lines.
+      const list = screen.getByRole("list", { name: "Set completion" });
+      expect(cascadedValue(list, "grid-template-columns")).toBe("1fr");
+      expect(cascadedValue(list, "line-height")).toBe("normal");
+      expect(cascadedValue(list, "font-size")).toBe("0.78125rem");
+
+      document.body.innerHTML = `<div class="psl-filter-field"><label class="psl-filter-option" id="row">W</label></div>`;
+      expect(cascadedValue(document.getElementById("row") as HTMLElement, ["min-block-size", "min-height"])).toBe("1.75rem");
+    });
   });
 });
 

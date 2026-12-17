@@ -484,8 +484,12 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
               {!isSearchModule ? (
                 <LibraryViewToggle ariaLabel={`${sourceNoun} card view`} onChange={setVaultCardView} value={vaultCardView} />
               ) : null}
-              {showVaultCardTable ? <VaultCardColumnChooser columnChoice={vaultColumnChoice} /> : null}
-              <LibraryDensityToggle disabled={showVaultCardTable} onChange={setLibraryDensity} value={libraryDensity} />
+              {/* Density only sizes grid tiles, so a table has Columns in its place and five tabs fit (AID-705). */}
+              {showVaultCardTable ? (
+                <VaultCardColumnChooser columnChoice={vaultColumnChoice} />
+              ) : (
+                <LibraryDensityToggle onChange={setLibraryDensity} value={libraryDensity} />
+              )}
             </>
           )}
 

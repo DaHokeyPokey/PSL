@@ -290,7 +290,7 @@ export function ActiveDeckHeader({
             </li>
           )}
           {shortBy > 0 ? <li className="psl-active-deck-short">{shortBy} short</li> : null}
-          {isDirty ? <li className="psl-active-deck-chip">Unsaved changes</li> : null}
+          {isDirty ? <li className="psl-active-deck-chip psl-active-deck-chip-gold">Unsaved changes</li> : null}
           {hasCopyLimitWarning ? (
             <li className="psl-active-deck-chip psl-active-deck-chip-warning">
               <AlertTriangle aria-hidden="true" className="psl-vault-icon" size={13} />

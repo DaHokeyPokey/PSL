@@ -780,8 +780,8 @@ describe("Deck contents and ownership: the server's answer on every page", () =>
       const row = within(deckPanel)
         .getByRole("button", { name: `View details for ${group.name}` })
         .closest("li") as HTMLElement;
-      expect([group.name, within(row).queryByText("Ownership") !== null]).toEqual([group.name, group.has_ownership_warning]);
-      expect([group.name, within(row).queryByText("Copy limit") !== null]).toEqual([group.name, group.has_copy_limit_warning]);
+      expect([group.name, within(row).queryByTitle("Ownership warning") !== null]).toEqual([group.name, group.has_ownership_warning]);
+      expect([group.name, within(row).queryByTitle("Copy limit warning") !== null]).toEqual([group.name, group.has_copy_limit_warning]);
     }
     // The builder asked about exactly the saved deck.
     expect(checks.at(-1)).toEqual({

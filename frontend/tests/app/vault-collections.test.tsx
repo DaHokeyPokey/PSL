@@ -241,7 +241,8 @@ describe("Collections (#283)", () => {
     expect(within(panel).getByText(setCompletionRow("Secret Lair Promo: 0 cards"))).toBeTruthy();
     expect(within(panel).getByText("Value $7.25")).toBeTruthy();
     expect(within(panel).getByText("1 card has no price")).toBeTruthy();
-    expect(within(panel).getByText("Prices from the last Scryfall sync, Dec 7, 2026, 10:00 PM EST.")).toBeTruthy();
+    // The mockup's line, with the sync's time as its title (AID-699).
+    expect(within(panel).getByText("Prices from the last Scryfall sync").getAttribute("title")).toBe("Dec 7, 2026, 10:00 PM EST");
     expect(within(panel).queryByText("Deck composition")).toBeNull();
     expect(within(panel).getByRole("list", { name: "Deck status" }).textContent).toBe("4 cards");
     for (const name of ["Save Deck", "Discard Deck", "Change cover"]) {
@@ -251,7 +252,7 @@ describe("Collections (#283)", () => {
 
     // Every Vault card from its sets, personal and season-held copies; none from other sets.
     const bolt = within(panel).getByRole("article", { name: "Lightning Bolt" });
-    expect(within(bolt).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("x3");
+    expect(within(bolt).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("×3");
     const ornithopter = within(panel).getByRole("article", { name: "Ornithopter" });
     expect(within(ornithopter).getByText("Foil")).toBeTruthy();
     expect(within(panel).queryByRole("article", { name: "Serra Angel" })).toBeNull();

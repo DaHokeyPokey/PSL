@@ -20,14 +20,12 @@ interface ActiveDeckListProps {
   stacks: readonly DeckCardStack[];
 }
 
-// The mockup's ⚠ mark (#788). Visible text still tells the two warnings apart without hover; the hidden suffix
-// completes the spoken name.
+// The mockup's ⚠ mark (#788), icon only (AID-698): its title and hidden text name the warning.
 function DeckListWarning({ label }: { label: string }) {
   return (
     <span className="psl-active-deck-list-warning" title={`${label} warning`}>
       <AlertTriangle aria-hidden="true" size={14} />
-      <span>{label}</span>
-      <span className="is-sr-only"> warning</span>
+      <span className="is-sr-only">{`${label} warning`}</span>
     </span>
   );
 }
@@ -87,16 +85,14 @@ export function ActiveDeckList({
                         >
                           <GripVertical size={14} />
                         </span>
-                        {/* The label is the box's 36px target (#684). */}
-                        <label className="psl-row-checkbox">
-                          <input
-                            aria-label={`Select ${card.name}`}
-                            checked={isSelected(stack)}
-                            className="psl-checkbox"
-                            onChange={(event) => onSelectionChange(stack, event.currentTarget.checked)}
-                            type="checkbox"
-                          />
-                        </label>
+                        {/* The mockup's 14px box on its 24px target (#684, #788), with no label to make the row taller. */}
+                        <input
+                          aria-label={`Select ${card.name}`}
+                          checked={isSelected(stack)}
+                          className="psl-checkbox"
+                          onChange={(event) => onSelectionChange(stack, event.currentTarget.checked)}
+                          type="checkbox"
+                        />
                       </>
                     )}
                     <span className="psl-active-deck-list-quantity">{stack.quantity}</span>
@@ -115,11 +111,8 @@ export function ActiveDeckList({
                     {stack.hasCopyLimitWarning ? <DeckListWarning label="Copy limit" /> : null}
                     {stack.hasOwnershipWarning ? <DeckListWarning label="Ownership" /> : null}
                     <ManaCost manaCost={card.manaCost} />
-                    {selectedCopies > 0 ? (
-                      <span aria-label={`${selectedCopies} selected ${card.name} card${selectedCopies === 1 ? "" : "s"}`}>
-                        {selectedCopies} selected
-                      </span>
-                    ) : null}
+                    {/* A selected row is only filled (#788); how many copies a drag moves is for screen readers. */}
+                    {selectedCopies > 0 ? <span className="is-sr-only">{`${selectedCopies} selected`}</span> : null}
                     {readOnly ? null : (
                       <button
                         aria-label={`Delete ${card.name}`}

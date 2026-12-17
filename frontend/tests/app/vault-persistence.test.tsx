@@ -6187,14 +6187,19 @@ describe("Vault finishes (#577)", () => {
   function tileFinishes(vaultPanel: HTMLElement): string[] {
     return within(vaultPanel)
       .getAllByRole("article", { name: "Lightning Bolt" })
-      .map((tile) => tile.querySelector(".psl-vault-card-finish")?.textContent ?? "")
+      .map(tileFinish)
       .sort();
+  }
+
+  // A tile shows only a finish other than Nonfoil (AID-707); its rarity · finish title names every finish.
+  function tileFinish(tile: HTMLElement): string {
+    return tile.querySelector(".psl-vault-card-meta > span")?.getAttribute("title")?.split(" · ")[1] ?? "";
   }
 
   function finishTile(vaultPanel: HTMLElement, finish: string): HTMLElement {
     const tile = within(vaultPanel)
       .getAllByRole("article", { name: "Lightning Bolt" })
-      .find((article) => article.querySelector(".psl-vault-card-finish")?.textContent === finish);
+      .find((article) => tileFinish(article) === finish);
     expect(tile).toBeTruthy();
     return tile as HTMLElement;
   }

@@ -44,7 +44,8 @@ export function CollectionSetsPanel({ collection }: { collection: ProfileDeckCol
           {unpricedCardCount > 0 ? (
             <p>{`${deckCardCountLabel(unpricedCardCount)} ${unpricedCardCount === 1 ? "has" : "have"} no price`}</p>
           ) : null}
-          {pricesSyncedAt ? <p>{`Prices from the last Scryfall sync, ${formatLogTime(pricesSyncedAt)}.`}</p> : null}
+          {/* The mockup's line (AID-699); the sync's time is its title. */}
+          {pricesSyncedAt ? <p title={formatLogTime(pricesSyncedAt)}>Prices from the last Scryfall sync</p> : null}
         </div>
       </div>
     </details>

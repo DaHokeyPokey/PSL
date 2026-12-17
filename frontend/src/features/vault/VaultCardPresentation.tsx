@@ -258,18 +258,18 @@ export function VaultSearchCardTile({
         </button>
         {isUnowned ? (
           <span aria-label={`${card.name} not owned`} className="psl-deck-card-stack-count">
-            x0
+            ×0
           </span>
         ) : showActions ? (
           <>
             {isSelected && onDelete ? <VaultCardDeleteButton cardName={card.name} onDelete={onDelete} /> : null}
             {showsStepper ? (
               <span aria-hidden="true" className="psl-deck-card-stack-count">
-                x{selectedQuantity}
+                ×{selectedQuantity}
               </span>
             ) : typeof stackCount === "number" && stackCount > 1 ? (
               <span aria-label={`${stackCount} cards in ${card.name} stack`} className="psl-deck-card-stack-count">
-                x{stackCount}
+                ×{stackCount}
               </span>
             ) : null}
           </>
@@ -306,11 +306,13 @@ export function VaultSearchCardTile({
         />
       ) : showActions ? (
         // The mockup's row under a card (#788): rarity on the left, set and number on the right; a Vault card's
-        // finish follows its rarity (#577).
+        // finish follows its rarity (#577), unless it is the default Nonfoil (AID-707). The title keeps both.
         <div className="psl-vault-card-meta">
-          <span>
+          <span title={[formatDisplayLabel(card.rarity), finishLabel].filter(Boolean).join(" · ")}>
             {formatDisplayLabel(card.rarity)}
-            {finishLabel ? <span className="psl-vault-card-finish">{finishLabel}</span> : null}
+            {finishLabel && finishLabel !== "Nonfoil" ? (
+              <span className="psl-vault-card-finish">{finishLabel}</span>
+            ) : null}
           </span>
           <span>{`${card.setCode.toUpperCase()} ${card.collectorNumber}`}</span>
         </div>
@@ -485,7 +487,7 @@ export function VaultSelectedCardOverlay({
             aria-label={`${selectedQuantity} selected ${cardName} card${selectedQuantity === 1 ? "" : "s"}`}
             className="psl-deck-card-stack-count"
           >
-            x{selectedQuantity}
+            ×{selectedQuantity}
           </span>
           {isVisible ? (
             <button
@@ -510,7 +512,7 @@ export function VaultSelectedCardOverlay({
           aria-label={`${stackCount} cards in ${cardName} stack`}
           className="psl-deck-card-stack-count"
         >
-          x{stackCount}
+          ×{stackCount}
         </span>
       ) : null}
     </>
@@ -1372,6 +1374,7 @@ export function VaultFilterDropdown({
   summary: string;
 }) {
   const closeTimerRef = useRef<number | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     return () => {
@@ -1397,6 +1400,15 @@ export function VaultFilterDropdown({
   return (
     <div
       className={["field psl-filter-dropdown", fieldLayout ? "psl-filter-field" : null, className].filter(Boolean).join(" ")}
+      // Escape closes the open menu from its button or any of its rows, and focus goes back to the button (#788).
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && isOpen) {
+          event.stopPropagation();
+          clearCloseTimer();
+          onClose();
+          triggerRef.current?.focus();
+        }
+      }}
       onMouseEnter={clearCloseTimer}
       onMouseLeave={scheduleClose}
       onPointerEnter={clearCloseTimer}
@@ -1411,6 +1423,7 @@ export function VaultFilterDropdown({
           clearCloseTimer();
           onToggle();
         }}
+        ref={triggerRef}
         type="button"
       >
         {fieldLayout ? (

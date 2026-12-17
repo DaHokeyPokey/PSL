@@ -187,6 +187,8 @@ export function VaultCardTable({
                 event.currentTarget.focus();
                 onSelect(card);
               }}
+              // A long name ends in an ellipsis so the table fits its pane (#788); the title shows all of it.
+              title={card.name}
               type="button"
             >
               {card.name}
@@ -259,7 +261,7 @@ export function VaultCardTable({
           <VaultCardColumnChooser columnChoice={ownColumnChoice} />
         </div>
       )}
-      <div className="psl-deck-library-table-scroll">
+      <div className="psl-deck-library-table-scroll psl-vault-card-table-scroll">
         <table aria-label={ariaLabel} className="psl-deck-library-table psl-vault-card-table">
           <thead>
             <tr>
@@ -293,17 +295,15 @@ export function VaultCardTable({
                   onMouseDown={isUnowned ? undefined : (event) => onMouseDown(event, card)}
                 >
                   <td>
-                    {/* The label is the box's 36px target (#684). */}
-                    <label className="psl-row-checkbox">
-                      <input
-                        aria-label={`Select ${card.name}`}
-                        checked={selected}
-                        className="psl-checkbox"
-                        disabled={isUnowned}
-                        onChange={(event) => onSelectionChange(card, event.currentTarget.checked)}
-                        type="checkbox"
-                      />
-                    </label>
+                    {/* The mockup's 14px box on its 24px target (#684, #788), with no label to make the row taller. */}
+                    <input
+                      aria-label={`Select ${card.name}`}
+                      checked={selected}
+                      className="psl-checkbox"
+                      disabled={isUnowned}
+                      onChange={(event) => onSelectionChange(card, event.currentTarget.checked)}
+                      type="checkbox"
+                    />
                   </td>
                   {columns.map((column) => (
                     <td

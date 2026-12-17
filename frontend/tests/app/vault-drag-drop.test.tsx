@@ -284,7 +284,7 @@ describe("Vault drag and drop", () => {
     await addSearchCardToDeck(user, searchPanel, deckPanel, SERRA_ANGEL_CARD);
 
     expect(within(deckPanel).getAllByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toHaveLength(1);
-    expect(within(deckPanel).getByLabelText("4 cards in Lightning Bolt stack").textContent).toBe("x4");
+    expect(within(deckPanel).getByLabelText("4 cards in Lightning Bolt stack").textContent).toBe("×4");
     expect(within(deckPanel).getByText(resultsCount("2 cards · 5 copies"))).toBeTruthy();
 
     await searchPaneCards(user, searchPanel, PROMO_LIGHTNING_BOLT_CARD.query);
@@ -295,7 +295,7 @@ describe("Vault drag and drop", () => {
     await addSearchCardToDeck(user, searchPanel, deckPanel, PROMO_LIGHTNING_BOLT_CARD);
 
     await waitFor(() => {
-      expect(within(deckPanel).getByLabelText("5 cards in Lightning Bolt stack").textContent).toBe("x5");
+      expect(within(deckPanel).getByLabelText("5 cards in Lightning Bolt stack").textContent).toBe("×5");
     });
     expect(within(deckPanel).getAllByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toHaveLength(1);
     expect(within(deckPanel).getByText(resultsCount("2 cards · 6 copies"))).toBeTruthy();
@@ -404,7 +404,7 @@ describe("Vault drag and drop", () => {
     await addSearchCardToDeck(user, searchPanel, deckPanel, SERRA_ANGEL_CARD);
     const getDeckPanel = () => screen.getByRole("region", { name: "Deck 1" });
     let deckLightningTile = within(deckPanel).getByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name });
-    expect(within(deckLightningTile).getByLabelText("4 cards in Lightning Bolt stack").textContent).toBe("x4");
+    expect(within(deckLightningTile).getByLabelText("4 cards in Lightning Bolt stack").textContent).toBe("×4");
     expect(within(deckLightningTile).queryByRole("button", { name: "Delete Lightning Bolt" })).toBeNull();
 
     await user.click(within(deckLightningTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));

@@ -1004,7 +1004,7 @@ describe("Vault ordering, totals, and unowned cards", () => {
     expect(unownedTile.querySelector("img.psl-vault-search-card-image")).toBeTruthy();
     expect(unownedTile.getAttribute("draggable")).toBeNull();
     expect(within(unownedTile).getByRole("checkbox", { name: "Select Ornithopter" })).toHaveProperty("disabled", true);
-    expect(within(unownedTile).getByLabelText("Ornithopter not owned").textContent).toBe("x0");
+    expect(within(unownedTile).getByLabelText("Ornithopter not owned").textContent).toBe("×0");
     await user.hover(unownedTile);
     expect(within(unownedTile).queryByRole("button", { name: "Delete Ornithopter" })).toBeNull();
     expect(within(poolPanel).queryByRole("button", { name: "Save Vault" })).toBeNull();

@@ -154,7 +154,7 @@ describe("Vault navigation and home", () => {
     expect(normalizedAppStyles).toContain(".psl-vault-card-scroll-area {\n  --psl-vault-search-card-gap: 1rem;\n  --psl-vault-search-card-min: 13.5rem;");
     expect(normalizedAppStyles).toContain("align-content: start;");
     expect(normalizedAppStyles).toContain(
-      ".psl-vault-card-list > .psl-vault-card-scroll-area,\n.psl-deck-builder-surface > .psl-vault-card-scroll-area {\n  height: 100%;\n  max-height: none;\n  overflow-y: scroll;",
+      ".psl-vault-card-list > .psl-vault-card-scroll-area,\n.psl-deck-builder-surface > .psl-vault-card-scroll-area {\n  height: 100%;\n  max-height: none;\n  margin-inline: -0.875rem;\n  padding: 0.875rem;\n  overflow-y: auto;",
     );
     expect(normalizedAppStyles).toContain(".psl-vault-search-panel > .psl-vault-source-result-controls {\n  grid-column: 1 / -1;");
     expect(document.querySelector(".psl-vault-page .psl-mana-row")).toBeNull();
@@ -303,7 +303,7 @@ describe("Vault navigation and home", () => {
     await openPaneModule(user, "right", "Decks");
     await screen.findByText("Loading decks.");
 
-    expect(screen.queryByText("0 decks", { selector: ".psl-deck-builder-subheading" })).toBeNull();
+    expect(screen.queryByText(resultsCount("0 decks"))).toBeNull();
   });
 
   it("renders season deck home with deck-box cards and count", async () => {
@@ -339,7 +339,7 @@ describe("Vault navigation and home", () => {
     await screen.findByRole("group", { name: "Workspace panes" });
     await openPaneModule(user, "right", "Decks");
 
-    expect(screen.getByText("1 deck", { selector: ".psl-deck-builder-subheading" })).toBeTruthy();
+    expect(screen.getByText(resultsCount("1 deck"))).toBeTruthy();
     const deckName = screen.getByText("Season Deck", { selector: ".psl-deck-box-card-name" });
     expect(deckName.closest(".psl-deck-box-card")?.className).toContain("psl-deck-box-card-season");
     expect(screen.getByText("12 / 40 cards")).toBeTruthy();
@@ -367,7 +367,7 @@ describe("Vault navigation and home", () => {
     expect(within(deckPanel).queryByRole("button", { name: "Move Later" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: /^Back to (Season )?decks$/i }));
-    expect(screen.getByText("1 deck", { selector: ".psl-deck-builder-subheading" })).toBeTruthy();
+    expect(screen.getByText(resultsCount("1 deck"))).toBeTruthy();
     expect(screen.getByText("Deck 1", { selector: ".psl-deck-box-card-name" })).toBeTruthy();
     const deckOneCard = screen.getByText("Deck 1", { selector: ".psl-deck-box-card-name" }).closest(".psl-deck-home-card");
     expect(deckOneCard).toBeTruthy();

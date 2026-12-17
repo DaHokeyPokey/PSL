@@ -74,14 +74,15 @@ describe("Vault card table view", () => {
     expect(within(viewGroup).getByRole("button", { name: "Grid view" }).getAttribute("aria-pressed")).toBe("true");
     const rangeText = paneContent(vaultPanel).querySelector(".psl-vault-source-range")?.textContent;
     const requestCount = fetchMock.mock.calls.length;
-    const densityButtons = within(
-      within(vaultPanel).getByRole("group", { name: "Library density" })
-    ).getAllByRole("button") as HTMLButtonElement[];
-    expect(densityButtons.map((button) => button.disabled)).toEqual([false, false]);
+    const densityButtons = () =>
+      within(within(vaultPanel).getByRole("group", { name: "Library density" })).getAllByRole(
+        "button"
+      ) as HTMLButtonElement[];
+    expect(densityButtons().map((button) => button.disabled)).toEqual([false, false]);
 
     await user.click(within(viewGroup).getByRole("button", { name: "Table view" }));
-    // Density only sizes grid tiles, so table view disables it.
-    expect(densityButtons.map((button) => button.disabled)).toEqual([true, true]);
+    // Density only sizes grid tiles, so table view hides it (AID-705).
+    expect(within(vaultPanel).queryByRole("group", { name: "Library density" })).toBeNull();
 
     const table = within(vaultPanel).getByRole("table", { name: "Vault cards" });
     // The mockup's nine columns (#788); the Columns chooser keeps Mana value, Type and Release date.
@@ -110,7 +111,7 @@ describe("Vault card table view", () => {
     await user.click(within(viewGroup).getByRole("button", { name: "Grid view" }));
     expect(await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
     expect(within(vaultPanel).queryByRole("table", { name: "Vault cards" })).toBeNull();
-    expect(densityButtons.map((button) => button.disabled)).toEqual([false, false]);
+    expect(densityButtons().map((button) => button.disabled)).toEqual([false, false]);
 
     await searchPaneCards(user, vaultPanel, "Serra");
     await user.click(within(viewGroup).getByRole("button", { name: "Table view" }));
@@ -203,10 +204,10 @@ describe("Vault card table view", () => {
     await user.click(within(viewGroup).getByRole("button", { name: "Table view" }));
     const table = within(vaultPanel).getByRole("table", { name: "Vault cards" });
     expect(within(table).getByRole("checkbox", { name: "Select Lightning Bolt" })).toHaveProperty("checked", true);
-    // The 24px box sits in a 36px label, and a click on the label toggles it too (#684).
+    // The 14px box sits on its 24px target with no label around it, so the row keeps the mockup's height (#684, #788).
     const serraBox = within(table).getByRole("checkbox", { name: "Select Serra Angel" });
-    expect(serraBox.parentElement?.className).toBe("psl-row-checkbox");
-    await user.click(serraBox.parentElement as HTMLElement);
+    expect(serraBox.parentElement?.tagName).toBe("TD");
+    await user.click(serraBox);
     expect(serraBox).toHaveProperty("checked", true);
 
     const transformArt = tableRow(table, TRANSFORM_CARD_NAME).querySelector("img");
@@ -261,7 +262,7 @@ describe("Vault card table view", () => {
 
     dragSelectedTileToTarget(tableRow(returnedTable, "Lightning Bolt"), deckPanel);
     await waitFor(() => {
-      expect(within(deckPanel).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("x3");
+      expect(within(deckPanel).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("×3");
     });
   });
 
