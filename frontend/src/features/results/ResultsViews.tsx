@@ -61,6 +61,16 @@ const RELOAD_MESSAGES: Record<string, string> = {
 // How often the server confirms due entries: RESULT_AUTO_CONFIRM_INTERVAL_SECONDS in backend/app/jobs/result_auto_confirm.py.
 const AUTO_CONFIRM_JOB_INTERVAL_MS = 5 * 60 * 1000;
 
+// Why an open confirm step closed without running: what its action would send changed elsewhere (#735).
+const ENTRY_CHANGED_ELSEWHERE = "This entry changed in another window. Review it and try again.";
+const DECK_GONE_ELSEWHERE = "The deck you chose is no longer available. Review your choice and try again.";
+
+// The deck a form shows and sends: a choice that a loaded deck list doesn't have (deleted elsewhere) is no deck
+// (#735). Without a loaded list (null: still loading, or it failed) the choice stands.
+function listedDeckId(seasonDeckId: string, seasonDecks: SeasonDeckSummary[] | null): string {
+  return seasonDecks && !seasonDecks.some((deck) => deck.id === seasonDeckId) ? "" : seasonDeckId;
+}
+
 interface MatchResultPanelProps {
   allowManagerControls?: boolean;
   currentUserId: string | null;
@@ -124,10 +134,11 @@ export function MatchResultPanel({
   // A result action's warning, and apart from it the result's load error, which a refresh that loads drops (#735).
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const { confirmAction, confirmElements } = useConfirmAction();
+  const { cancelAction, confirmAction, confirmElements, isAwaitingConfirm } = useConfirmAction();
   const [isLoading, setIsLoading] = useState(!match.isBye);
   const [isMutating, setIsMutating] = useState(false);
-  const [seasonDecks, setSeasonDecks] = useState<SeasonDeckSummary[]>([]);
+  // The last deck list that loaded; null until one has (#735).
+  const [seasonDecks, setSeasonDecks] = useState<SeasonDeckSummary[] | null>(null);
   const [deckLoadError, setDeckLoadError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -211,7 +222,7 @@ export function MatchResultPanel({
 
   useEffect(() => {
     if (!currentUserId || isResultEntryLocked || match.isBye) {
-      setSeasonDecks([]);
+      setSeasonDecks(null);
       setDeckLoadError(null);
       return;
     }
@@ -237,19 +248,40 @@ export function MatchResultPanel({
     // deckChanges and refreshKey reload the decks in place (#735).
   }, [currentUserId, deckChanges, isResultEntryLocked, match.isBye, refreshKey, season.id]);
 
+  // The season deck the open confirm step's action would send, if any.
+  const queuedDeckId = useRef<string | null>(null);
+  // An open confirm step's action holds what the player saw when they clicked. When a refresh brings a newer entry
+  // or result, or a loaded deck list drops the deck it would send, the step closes without running and says why
+  // (#735). Nothing else is sent in its place.
+  const entry = pendingEntry(result);
+  const resultRevision = `${result?.status}:${entry?.id}:${entry?.updatedAt}`;
+  const shownRevision = useRef(resultRevision);
+  useEffect(() => {
+    const isResultNewer = resultRevision !== shownRevision.current;
+    shownRevision.current = resultRevision;
+    const isDeckGone = queuedDeckId.current !== null && listedDeckId(queuedDeckId.current, seasonDecks) === "";
+    if (isAwaitingConfirm && (isResultNewer || isDeckGone)) {
+      cancelAction();
+      setError(isResultNewer ? ENTRY_CHANGED_ELSEWHERE : DECK_GONE_ELSEWHERE);
+    }
+  }, [cancelAction, isAwaitingConfirm, resultRevision, seasonDecks]);
+
   const canManageResults = allowManagerControls && canManageSeasonResults(session, season);
 
   // Every result action confirms first and says when it worked (#361); a refused one keeps the step open
   // with the reason, and a stale one closes it and reloads as before. A stale one whose reload fails
   // keeps the step open with both reasons, and the form keeps its edits for a retry.
   // onSaved runs only once the confirmed change succeeded, so a form can stay open with its edits until then.
-  // message may read the saved result, for an outcome the server chose (#638).
+  // message may read the saved result, for an outcome the server chose (#638). sentDeckId is the season deck the
+  // action sends, so the step closes if that deck goes away first (#735).
   function mutateResult(
     step: Omit<ConfirmActionRequest, "run" | "success">,
     action: () => Promise<MatchResult>,
     message: string | ((saved: MatchResult) => string),
-    onSaved?: () => void
+    onSaved?: () => void,
+    sentDeckId: string | null = null
   ) {
+    queuedDeckId.current = sentDeckId;
     confirmAction({
       ...step,
       run: async () => {
@@ -401,7 +433,9 @@ export function MatchResultPanel({
                   title: "Submit result"
                 },
                 () => submitMatchResult(season.id, match.id, payload),
-                "Result submitted."
+                "Result submitted.",
+                undefined,
+                payload.seasonDeckId
               )
             }
             onEdit={(payload, onSaved) =>
@@ -413,7 +447,8 @@ export function MatchResultPanel({
                 },
                 () => editMatchResult(season.id, match.id, payload),
                 "Result updated.",
-                onSaved
+                onSaved,
+                payload.seasonDeckId
               )
             }
             onWithdraw={() =>
@@ -432,7 +467,9 @@ export function MatchResultPanel({
               mutateResult(
                 { confirmLabel: "Confirm result", message: "Confirm this result? It becomes final.", title: "Confirm result" },
                 () => confirmMatchResult(season.id, match.id, payload),
-                "Result confirmed."
+                "Result confirmed.",
+                undefined,
+                payload.seasonDeckId
               )
             }
             onDispute={(payload) =>
@@ -447,7 +484,9 @@ export function MatchResultPanel({
                 (saved) =>
                   saved.status === "confirmed"
                     ? "The deadline to dispute had passed, so the result was confirmed automatically."
-                    : "Dispute submitted."
+                    : "Dispute submitted.",
+                undefined,
+                payload.seasonDeckId
               )
             }
             reportDirty={reportDirty}
@@ -675,7 +714,7 @@ function ResultBody({
   onWithdraw: () => void;
   reportDirty: ReportDirty;
   result: MatchResult | null;
-  seasonDecks: SeasonDeckSummary[];
+  seasonDecks: SeasonDeckSummary[] | null;
   showManagerControls: boolean;
 }) {
   const isParticipant = isMatchParticipant(match, currentUserId);
@@ -866,7 +905,7 @@ function OwnEntry({
   onEdit: (payload: ResultScorePayload, onSaved: () => void) => void;
   onWithdraw: () => void;
   reportDirty: ReportDirty;
-  seasonDecks: SeasonDeckSummary[];
+  seasonDecks: SeasonDeckSummary[] | null;
 }) {
   const [isEditing, setIsEditing] = useState(false);
 
@@ -927,9 +966,10 @@ function EntryAnswer({
   onConfirm: (payload: AnswerMatchResultPayload) => void;
   onDispute: (payload: DisputeMatchResultPayload) => void;
   reportDirty: ReportDirty;
-  seasonDecks: SeasonDeckSummary[];
+  seasonDecks: SeasonDeckSummary[] | null;
 }) {
-  const [seasonDeckId, setSeasonDeckId] = useState("");
+  const [chosenDeckId, setSeasonDeckId] = useState("");
+  const seasonDeckId = listedDeckId(chosenDeckId, seasonDecks);
   const [isDisputing, setIsDisputing] = useState(false);
   const [note, setNote] = useState("");
   // A chosen deck, or a dispute note while disputing, is an unsaved answer.
@@ -1002,20 +1042,9 @@ function DeckPlayedField({
   deletedDeckName?: string | null;
   matchId: string;
   onChange: (seasonDeckId: string) => void;
-  seasonDecks: SeasonDeckSummary[];
+  seasonDecks: SeasonDeckSummary[] | null;
   value: string;
 }) {
-  // A chosen deck that a refresh no longer lists (deleted elsewhere) goes back to no deck, so what is sent is what
-  // shows (#735). A deck not listed yet, while the list loads or when it failed, is left alone.
-  const listedDeckIds = useRef<string[]>([]);
-  useEffect(() => {
-    const wasListed = listedDeckIds.current.includes(value);
-    listedDeckIds.current = seasonDecks.map((deck) => deck.id);
-    if (value && wasListed && !listedDeckIds.current.includes(value)) {
-      onChange("");
-    }
-  }, [onChange, seasonDecks, value]);
-
   return (
     <div className="field">
       <label className="label" htmlFor={`result-deck-${matchId}`}>
@@ -1024,7 +1053,7 @@ function DeckPlayedField({
       <div className="select is-fullwidth">
         <select id={`result-deck-${matchId}`} onChange={(event) => onChange(event.target.value)} value={value}>
           <option value="">{deletedDeckName === null ? "No deck" : `${deletedDeckName} (deleted)`}</option>
-          {seasonDecks.map((deck) => (
+          {(seasonDecks ?? []).map((deck) => (
             <option key={deck.id} value={deck.id}>
               {deck.name}
             </option>
@@ -1051,21 +1080,25 @@ function ResultSubmissionForm({
   onCancel?: () => void;
   onSubmit: (payload: ResultScorePayload) => void;
   reportDirty: ReportDirty;
-  seasonDecks: SeasonDeckSummary[];
+  seasonDecks: SeasonDeckSummary[] | null;
 }) {
   const defaultWinner = entry?.winnerUserId ?? match.playerOne?.id ?? "";
   const defaultScore: ScoreChoice = entry ? entryScoreChoice(entry) : "2-0";
   const [winnerUserId, setWinnerUserId] = useState(defaultWinner);
   const [score, setScore] = useState<ScoreChoice>(defaultScore);
   const [note, setNote] = useState(entry?.note ?? "");
-  const [seasonDeckId, setSeasonDeckId] = useState(entry?.seasonDeckId ?? "");
+  const [chosenDeckId, setSeasonDeckId] = useState(entry?.seasonDeckId ?? "");
+  // The deck shown and sent, and the entry's own, follow one rule, so a deck gone elsewhere never makes an untouched
+  // form unsaved (#735).
+  const seasonDeckId = listedDeckId(chosenDeckId, seasonDecks);
+  const entryDeckId = listedDeckId(entry?.seasonDeckId ?? "", seasonDecks);
   useReportDirty(
     reportDirty,
     "entry",
     winnerUserId !== defaultWinner ||
       score !== defaultScore ||
       note !== (entry?.note ?? "") ||
-      seasonDeckId !== (entry?.seasonDeckId ?? "")
+      seasonDeckId !== entryDeckId
   );
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -1089,7 +1122,7 @@ function ResultSubmissionForm({
   return (
     <form className="psl-result-form" onSubmit={handleSubmit}>
       <DeckPlayedField
-        deletedDeckName={entry && entry.seasonDeckId === null ? entry.seasonDeckName : null}
+        deletedDeckName={entry && entryDeckId === "" ? entry.seasonDeckName : null}
         matchId={match.id}
         onChange={setSeasonDeckId}
         seasonDecks={seasonDecks}

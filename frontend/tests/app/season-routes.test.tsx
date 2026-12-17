@@ -9,6 +9,7 @@ import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
 
 import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
 import { useTimerAt } from "../../src/components/useTimerAt";
+import { currentUnsavedChanges } from "../../src/components/useUnsavedChangesWarning";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 import { headingProblems } from "../headings";
 import { switchTimeZone } from "../timeZone";
@@ -5275,45 +5276,200 @@ describe("season routes", () => {
       expect(agreedTimeInput.value).toBe("18:30");
     });
 
-    it("shows an untouched Edit form the entry as another window changed it, and saves that version", async () => {
-      const server = liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope()])) });
-      const fetchMock = renderLiveMatch(server, (method, url) =>
-        method === "PATCH" && url.endsWith("/matches/match-1/result")
-          ? jsonResponse(
+    it.each([
+      ["the deck list", "the result"],
+      ["the result", "the deck list"]
+    ])(
+      "keeps an untouched Edit form clean and saves the entry another window changed, when %s answers before %s",
+      async (first, second) => {
+        const server = liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope()])) });
+        const held = new Map<string, () => void>();
+        let isHolding = false;
+        const fetchMock = renderLiveMatch(server, (method, url) => {
+          if (method === "PATCH") {
+            return jsonResponse(
               matchResultEnvelope("pending", [
                 resultSubmissionEnvelope("Close games. Rematch soon.", {
                   player_two_game_wins: 1,
+                  season_deck_id: null,
+                  season_deck_name: null,
                   updated_at: "2026-06-07T22:00:00Z"
                 })
               ])
-            )
-          : undefined
-      );
+            );
+          }
+          const name = url.includes("/decks/") ? "the deck list" : url.endsWith("/matches/match-1/result") ? "the result" : null;
+          if (!isHolding || name === null) {
+            return undefined;
+          }
+          const answer = name === "the deck list" ? jsonResponse(server.decks) : server.result();
+          return new Promise<Response>((resolve) => held.set(name, () => resolve(answer)));
+        });
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole("button", { name: "Edit" }));
+        await waitFor(() => expect((screen.getByLabelText("Deck played (optional)") as HTMLSelectElement).value).toBe("deck-1"));
+        expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-0");
+
+        // In another window the player saves 2-1 with no deck, then deletes Week One Tempo.
+        server.result = () =>
+          jsonResponse(
+            matchResultEnvelope("pending", [
+              resultSubmissionEnvelope("Close games.", {
+                player_two_game_wins: 1,
+                season_deck_id: null,
+                season_deck_name: null,
+                updated_at: "2026-06-07T21:00:00Z"
+              })
+            ])
+          );
+        server.decks = { decks: [] };
+        isHolding = true;
+        focusTab();
+        await waitFor(() => expect(held.size).toBe(2));
+        isHolding = false;
+
+        act(() => {
+          held.get(first)?.();
+        });
+        await settle();
+        expect(currentUnsavedChanges()).toBeNull();
+        act(() => {
+          held.get(second)?.();
+        });
+
+        await waitFor(() => expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-1"));
+        expect((screen.getByLabelText("Deck played (optional)") as HTMLSelectElement).value).toBe("");
+        expect(currentUnsavedChanges()).toBeNull();
+        await user.type(screen.getByLabelText("Result note"), " Rematch soon.");
+        await user.click(screen.getByRole("button", { name: "Save changes" }));
+        await confirmStep(user, "Save changes");
+
+        expect(await screen.findByText("Result updated.")).toBeTruthy();
+        expect(lastBody(fetchMock, "PATCH", "/matches/match-1/result")).toEqual({
+          note: "Close games. Rematch soon.",
+          player_one_game_wins: 2,
+          player_two_game_wins: 1,
+          season_deck_id: null,
+          winner_user_id: "user-1"
+        });
+      }
+    );
+
+    it.each([
+      ["is slow", () => new Promise<Response>(() => undefined)],
+      ["fails", unavailable]
+    ])(
+      "sends no deck from an Edit once a loaded list no longer has the entry's deck, when the first list %s",
+      async (_, firstDeckList) => {
+        const server = liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope()])) });
+        let deckLoads = 0;
+        const fetchMock = renderLiveMatch(server, (method, url) => {
+          if (method === "PATCH") {
+            return jsonResponse(
+              matchResultEnvelope("pending", [
+                resultSubmissionEnvelope("Close games. Fixed.", { season_deck_id: null, updated_at: "2026-06-07T22:00:00Z" })
+              ])
+            );
+          }
+          return url.includes("/decks/") && ++deckLoads === 1 ? firstDeckList() : undefined;
+        });
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole("button", { name: "Edit" }));
+        await user.type(screen.getByLabelText("Result note"), " Fixed.");
+
+        // Week One Tempo is deleted in another window; the list that loads on return no longer has it.
+        server.decks = { decks: [] };
+        focusTab();
+        await waitFor(() => expect(deckLoads).toBe(2));
+
+        const deckField = screen.getByLabelText("Deck played (optional)") as HTMLSelectElement;
+        // The entry's deck shows as deleted, as for any entry whose deck is gone (#511), and is not sent.
+        await waitFor(() => expect(deckField.selectedOptions[0]?.textContent).toBe("Week One Tempo (deleted)"));
+        expect(deckField.value).toBe("");
+        expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-0");
+        expect((screen.getByLabelText("Result note") as HTMLTextAreaElement).value).toBe("Close games. Fixed.");
+        await user.click(screen.getByRole("button", { name: "Save changes" }));
+        await confirmStep(user, "Save changes");
+
+        expect(await screen.findByText("Result updated.")).toBeTruthy();
+        expect(lastBody(fetchMock, "PATCH", "/matches/match-1/result")).toEqual({
+          note: "Close games. Fixed.",
+          player_one_game_wins: 2,
+          player_two_game_wins: 0,
+          season_deck_id: null,
+          winner_user_id: "user-1"
+        });
+      }
+    );
+
+    it.each([
+      ["still loading", () => new Promise<Response>(() => undefined)],
+      ["failed", unavailable]
+    ])("keeps an Edit's saved deck while the deck list has %s", async (_, deckList) => {
+      const server = liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope()])) });
+      const fetchMock = renderLiveMatch(server, (method, url) => {
+        if (method === "PATCH") {
+          return jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope("Close games. Fixed.")]));
+        }
+        return url.includes("/decks/") ? deckList() : undefined;
+      });
       const user = userEvent.setup();
       await user.click(await screen.findByRole("button", { name: "Edit" }));
-      expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-0");
-
-      // In another window the player changes the entry to 2-1.
-      server.result = () =>
-        jsonResponse(
-          matchResultEnvelope("pending", [
-            resultSubmissionEnvelope("Close games.", { player_two_game_wins: 1, updated_at: "2026-06-07T21:00:00Z" })
-          ])
-        );
-      focusTab();
-
-      await waitFor(() => expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-1"));
-      await user.type(screen.getByLabelText("Result note"), " Rematch soon.");
+      await user.type(screen.getByLabelText("Result note"), " Fixed.");
       await user.click(screen.getByRole("button", { name: "Save changes" }));
       await confirmStep(user, "Save changes");
 
       expect(await screen.findByText("Result updated.")).toBeTruthy();
-      expect(lastBody(fetchMock, "PATCH", "/matches/match-1/result")).toMatchObject({
-        note: "Close games. Rematch soon.",
-        player_one_game_wins: 2,
-        player_two_game_wins: 1
-      });
+      expect(lastBody(fetchMock, "PATCH", "/matches/match-1/result")).toMatchObject({ season_deck_id: "deck-1" });
     });
+
+    it("closes an open Save step unrun when another window changes the entry, and says so", async () => {
+      const server = liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope()])) });
+      const fetchMock = renderLiveMatch(server);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      await findStepDialog("Save changes");
+
+      // In another window the player changes only the note.
+      server.result = () =>
+        jsonResponse(
+          matchResultEnvelope("pending", [
+            resultSubmissionEnvelope("Changed elsewhere.", { updated_at: "2026-06-07T21:00:00Z" })
+          ])
+        );
+      focusTab();
+
+      expect(await screen.findByText("This entry changed in another window. Review it and try again.")).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect((screen.getByLabelText("Result note") as HTMLTextAreaElement).value).toBe("Changed elsewhere.");
+      expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "PATCH")).toBe(false);
+    });
+
+    it.each([
+      ["Submit result", "Submit result", resultNotFoundResponse],
+      ["Confirm", "Confirm result", () => jsonResponse(matchResultEnvelope("pending", [memberEntry()]))]
+    ])(
+      "closes an open %s step unrun when its chosen deck is deleted in another window, and says so",
+      async (button, step, result) => {
+        const server = liveServer({ result });
+        const fetchMock = renderLiveMatch(server);
+        const user = userEvent.setup();
+        expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
+        await user.selectOptions(screen.getByLabelText("Deck played (optional)"), "deck-1");
+        await user.click(screen.getByRole("button", { name: button }));
+        await findStepDialog(step);
+
+        server.decks = { decks: [] };
+        focusTab();
+
+        expect(
+          await screen.findByText("The deck you chose is no longer available. Review your choice and try again.")
+        ).toBeTruthy();
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "POST")).toBe(false);
+      }
+    );
 
     it("keeps an Edit draft through a refresh", async () => {
       const server = liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope()])) });
