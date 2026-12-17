@@ -1,4 +1,4 @@
-import { AlertTriangle, CalendarDays, Info } from "lucide-react";
+import { AlertCircle, CalendarDays, Info } from "lucide-react";
 import { ReactNode, useCallback, useContext, useEffect, useReducer, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 
@@ -341,7 +341,7 @@ export function SeasonMatchPage() {
       <MatchShell title="Match details">
         <div className="box psl-match-panel">
           <p className="psl-match-inline is-error">
-            <AlertTriangle aria-hidden="true" size={16} />
+            <AlertCircle aria-hidden="true" size={16} />
             <span>{error?.message ?? LOAD_ERROR}</span>
             {error?.isSeasonGone || !seasonId || !matchId ? null : (
               <button className="button is-small" onClick={() => setLoadAttempt((attempt) => attempt + 1)} type="button">

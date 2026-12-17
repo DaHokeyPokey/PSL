@@ -7,7 +7,17 @@ import { describe, expect, it, vi } from "vitest";
 import { RowPager } from "../../src/features/vault/ImportPreviewReview";
 import { SourceResultControls } from "../../src/features/vault/VaultCardPresentation";
 import { VAULT_DEFAULT_CARD_ORDER, VAULT_DEFAULT_PAGE_SIZE } from "../../src/features/vault/vaultDeckBuilderTypes";
-import { appStyles, browserCascadedValue, cascadedValue, cssRules, declarations } from "../cssCascade";
+import {
+  appStyles,
+  browserCascadedValue,
+  cascadedValue,
+  cssRules,
+  declarations,
+  DESKTOP_VIEWPORT,
+  mediaMatches,
+  PHONE_VIEWPORT,
+  type Viewport
+} from "../cssCascade";
 
 const DARK_THEME = ':root,\n:root[data-psl-theme="dark"]';
 const LIGHT_THEME = ':root[data-psl-theme="light"]';
@@ -740,22 +750,35 @@ describe("mockup fonts and buttons (#784)", () => {
     }
     expect(differences).toEqual([]);
 
+    // The set group's disclosure arrow is a bare 36px target: no padding from the shared style, said outright (D-222).
+    const arrow = renderButtons(`<button class="button psl-set-filter-expand" id="expand">▸</button>`)("expand");
+    expect(browserCascadedValue(arrow, ["padding", "padding-left", "padding-inline"])).toBe("0");
+
     // The navbar avatar with a photo, as AppShell draws it in its navbar item: no padding and no navbar image cap, so the
-    // square photo fills the round 40px button inside its border (38×38) instead of a 10×28 strip or a 38×28 oval.
+    // square photo fills the 40px button inside its border (38×38) instead of a 10×28 strip or a 38×28 oval. Its
+    // corners follow the button's 8px ones (#790). In both themes, as a light-theme rule could undo it (D-222).
     const byId = renderButtons(`
       <div class="navbar-item"><div class="psl-profile-menu"><button class="button psl-avatar-button" id="avatar">
         <img alt="" class="psl-avatar-image" id="photo" src="/api/profile/avatar.png" />
       </button></div></div>`);
-    expect(browserCascadedValue(byId("avatar"), ["padding", "padding-left", "padding-inline"])).toBe("0");
-    expect(browserCascadedValue(byId("avatar"), "box-sizing")).toBe("border-box");
-    expect(browserCascadedValue(byId("avatar"), ["width", "inline-size"])).toBe("2.5rem");
-    expect(browserCascadedValue(byId("avatar"), ["height", "block-size"])).toBe("2.5rem");
-    expect(browserCascadedValue(byId("avatar"), "border-radius")).toBe("999px");
-    expect(browserCascadedValue(byId("photo"), ["width", "inline-size"])).toBe("100%");
-    expect(browserCascadedValue(byId("photo"), ["height", "block-size"])).toBe("100%");
-    expect(browserCascadedValue(byId("photo"), "object-fit")).toBe("cover");
-    // Bulma caps a navbar item's images at 1.75rem.
-    expect(browserCascadedValue(byId("photo"), ["max-height", "max-block-size"])).toBe("none");
+    try {
+      for (const theme of ["dark", "light"]) {
+        document.documentElement.setAttribute("data-psl-theme", theme);
+        expect(browserCascadedValue(byId("avatar"), ["padding", "padding-left", "padding-inline"]), theme).toBe("0");
+        expect(browserCascadedValue(byId("avatar"), "box-sizing"), theme).toBe("border-box");
+        expect(browserCascadedValue(byId("avatar"), ["width", "inline-size"]), theme).toBe("2.5rem");
+        expect(browserCascadedValue(byId("avatar"), ["height", "block-size"]), theme).toBe("2.5rem");
+        expect(browserCascadedValue(byId("avatar"), "border-radius"), theme).toBe("8px");
+        expect(browserCascadedValue(byId("photo"), ["width", "inline-size"]), theme).toBe("100%");
+        expect(browserCascadedValue(byId("photo"), ["height", "block-size"]), theme).toBe("100%");
+        expect(browserCascadedValue(byId("photo"), "object-fit"), theme).toBe("cover");
+        expect(browserCascadedValue(byId("photo"), "border-radius"), theme).toBe("7px");
+        // Bulma caps a navbar item's images at 1.75rem.
+        expect(browserCascadedValue(byId("photo"), ["max-height", "max-block-size"]), theme).toBe("none");
+      }
+    } finally {
+      document.documentElement.removeAttribute("data-psl-theme");
+    }
   });
 
   it("keeps the Home band's buttons readable in the light theme, where the band stays dark", () => {
@@ -830,5 +853,295 @@ describe("mockup fonts and buttons (#784)", () => {
       return pageButtons.length > 0 && set.length > 0 ? [`${pageButtons.join(", ")}: ${set.join(", ")}`] : [];
     });
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("app header, phone menu and shared pieces (#790)", () => {
+  // AppShell's top bar for a signed-in player on Home, with its menu open, and the page frame under it.
+  const shell = `
+    <nav class="navbar league-navbar psl-navbar psl-navbar-page" id="nav">
+      <div class="navbar-brand">
+        <a class="navbar-item psl-navbar-brand-link" href="/home" id="logo-link">
+          <img alt="PSL league symbol" class="psl-navbar-brand-image" id="logo" src="/psl-symbol.png" />
+        </a>
+        <button class="button psl-navbar-burger" id="burger" type="button"><span>☰</span></button>
+      </div>
+      <h1 class="psl-navbar-page-title league-title" id="title">
+        <span class="psl-navbar-title-long" id="title-long">Progressive Sealed League</span>
+        <span class="psl-navbar-title-short" id="title-short">PSL</span>
+      </h1>
+      <div class="navbar-menu is-active" id="menu">
+        <div class="navbar-start is-open" id="links">
+          <a aria-current="page" class="navbar-item" href="/home" id="current">Home</a>
+          <a class="navbar-item" href="/profile" id="link">Profile</a>
+        </div>
+        <div class="navbar-end" id="end"><div class="navbar-item" id="avatar-item"><div class="psl-profile-menu">
+          <button class="button psl-avatar-button" id="avatar"><span class="psl-avatar-initials">D</span></button>
+        </div></div></div>
+      </div>
+    </nav>
+    <main class="psl-main" id="main"><div class="container is-fluid" id="frame">
+      <section class="section psl-page-section" id="section"></section>
+    </div></main>`;
+
+  function look(markup: string, viewport: Viewport) {
+    document.body.innerHTML = markup;
+    return (id: string, property: string | string[], states: string[] = []) =>
+      browserCascadedValue(document.getElementById(id)!, property, states, viewport);
+  }
+
+  // Each [element, property, value] the element doesn't show. A border color may come from a 1px solid border.
+  function differences(
+    markup: string,
+    viewport: Viewport,
+    expected: Array<[string, string | string[], string | undefined]>
+  ): string[] {
+    const value = look(markup, viewport);
+    return expected.flatMap(([id, property, want]) => {
+      const cascaded = value(id, property);
+      const actual = property[0] === "border-color" ? cascaded?.replace(/^1px solid /, "") : cascaded;
+      return actual === want ? [] : [`${id} ${String(property)}: ${actual}, wants ${want}`];
+    });
+  }
+
+  it("counts a @media rule only at the widths it names, so a phone rule never wins on the desktop (D-222)", () => {
+    expect(mediaMatches("@media screen and (max-width: 768px)", PHONE_VIEWPORT)).toBe(true);
+    expect(mediaMatches("@media screen and (max-width: 768px)", DESKTOP_VIEWPORT)).toBe(false);
+    expect(mediaMatches("@media print,screen and (min-width:769px)", PHONE_VIEWPORT)).toBe(false);
+    expect(mediaMatches("@media print,screen and (min-width:769px)", DESKTOP_VIEWPORT)).toBe(true);
+    // Either query of a list will do: a 390px phone is under 480px wide, a 1440×900 desktop under neither.
+    expect(mediaMatches("@media screen and (max-width: 480px), screen and (max-height: 480px)", PHONE_VIEWPORT)).toBe(
+      true
+    );
+    expect(mediaMatches("@media screen and (max-width: 480px), screen and (max-height: 480px)", DESKTOP_VIEWPORT)).toBe(
+      false
+    );
+    expect(mediaMatches("@media screen and (min-width:1024px) and (max-width:1215px)", DESKTOP_VIEWPORT)).toBe(false);
+    expect(mediaMatches("@media (prefers-reduced-motion: reduce)", DESKTOP_VIEWPORT)).toBe(false);
+    expect(() => mediaMatches("@media (orientation: portrait)", DESKTOP_VIEWPORT)).toThrow(/orientation/);
+    // The phone's menu button rule sits later in app.css than the rule that hides it on wider screens.
+    const value = look(`<nav class="psl-navbar"><button class="button psl-navbar-burger" id="burger"></button></nav>`, DESKTOP_VIEWPORT);
+    expect(value("burger", "display")).toBe("none");
+    expect(browserCascadedValue(document.getElementById("burger")!, "display", [], PHONE_VIEWPORT)).toBe("inline-flex");
+  });
+
+  it("draws the desktop top bar as the mockups' 60px header: 38px logo, 15px links, square-cornered avatar", () => {
+    expect(
+      differences(shell, DESKTOP_VIEWPORT, [
+        ["nav", ["min-height"], "var(--psl-header-height)"],
+        ["nav", ["padding"], "0 1rem"],
+        ["nav", ["background", "background-color"], "var(--psl-header-bg)"],
+        ["nav", ["backdrop-filter"], undefined],
+        ["nav", ["column-gap", "gap"], "1.375rem"],
+        ["logo-link", ["padding"], "0"],
+        ["logo-link", ["min-width"], undefined],
+        ["logo", ["width"], "2.375rem"],
+        ["logo", ["height"], "2.375rem"],
+        ["burger", "display", "none"],
+        ["title", "letter-spacing", "0.03em"],
+        ["title", "text-shadow", "none"],
+        ["title-short", "display", "none"],
+        ["links", ["column-gap", "gap"], "1.375rem"],
+        ["link", ["padding"], "1.1875rem 0 1.0625rem"],
+        ["link", ["font-size", "font"], "0.9375rem"],
+        ["current", "border-bottom-color", "var(--accent-gold)"],
+        ["avatar-item", ["padding"], "0"],
+        ["avatar", ["width"], "2.5rem"],
+        ["avatar", "border-radius", "8px"],
+        ["avatar", ["border-color", "border"], "var(--border-color-strong)"],
+        ["avatar", ["background", "background-color"], "transparent"],
+        ["avatar", "color", "var(--text-primary)"],
+        ["avatar", ["font-family", "font"], "var(--psl-font-display)"],
+        ["avatar", ["font-size", "font"], "1rem"],
+        ["avatar", ["font-weight", "font"], "700"]
+      ])
+    ).toEqual([]);
+    // No unread badge on the Profile link (#697's count stays on Home and the Profile page).
+    expect(appStyles).not.toContain(".psl-navbar .navbar-item .psl-home-badge");
+  });
+
+  it("frames every page 24px from the sides and 18px under the header, the full width (12px on phones)", () => {
+    const desktop = look(shell, DESKTOP_VIEWPORT);
+    // Bulma's .is-fluid lifts every width cap; nothing else pads the frame.
+    expect(desktop("frame", "max-width")).toMatch(/^none\s*!important$/);
+    expect(desktop("frame", ["padding", "padding-left", "padding-inline"])).toBe("0");
+    expect(desktop("main", ["padding"])).toBe("0 1.5rem 3rem");
+    expect(desktop("section", ["padding", "padding-top"])).toBe("1.125rem");
+    const phone = look(shell, PHONE_VIEWPORT);
+    expect(phone("main", ["padding", "padding-left"])).toBe("0.75rem");
+    expect(phone("main", ["padding", "padding-right"])).toBe("0.75rem");
+    expect(phone("section", ["padding", "padding-top"])).toBe("0.75rem");
+    // Home keeps its own page under the same frame, no longer capped at 72rem.
+    const home = `<section class="section psl-home-page" id="home"></section>`;
+    expect(look(home, DESKTOP_VIEWPORT)("home", "max-width")).toBeUndefined();
+    expect(look(home, DESKTOP_VIEWPORT)("home", ["padding", "padding-top"])).toBe("1.125rem 0 2rem");
+    expect(look(home, PHONE_VIEWPORT)("home", ["padding", "padding-top"])).toBe("0.75rem");
+  });
+
+  it("puts the burger, the short title and the avatar in one 60px phone row, and opens the menu over the page", () => {
+    expect(
+      differences(shell, PHONE_VIEWPORT, [
+        ["nav", "display", "grid"],
+        ["nav", "grid-template-columns", "auto minmax(0, 1fr) auto"],
+        ["nav", ["padding"], "0 1rem"],
+        ["nav", ["column-gap", "gap"], "0.625rem"],
+        ["logo-link", "display", "none"],
+        ["burger", "display", "inline-flex"],
+        ["burger", ["width"], "2.375rem"],
+        ["burger", ["height"], "2.375rem"],
+        ["burger", ["padding"], "0"],
+        ["burger", "border-radius", "8px"],
+        ["burger", ["border-color", "border"], "var(--border-color-strong)"],
+        ["burger", ["background", "background-color"], "transparent"],
+        ["burger", "color", "var(--text-secondary)"],
+        ["title", "position", "static"],
+        ["title", "transform", "none"],
+        ["title", ["font-size", "font"], "0.9375rem"],
+        ["title-long", "position", "absolute"],
+        ["title-short", "display", "inline"],
+        ["menu", "grid-column", "3"],
+        ["menu", ["padding"], "0"],
+        ["menu", "box-shadow", "none"],
+        ["links", "position", "absolute"],
+        ["links", "top", "calc(100% + 0.75rem)"],
+        ["links", "left", "0.75rem"],
+        ["links", "right", "0.75rem"],
+        ["links", ["padding"], "0.375rem"],
+        ["links", ["border"], "1px solid var(--border-color-strong)"],
+        ["links", "border-radius", "var(--radius-panel)"],
+        ["links", ["background", "background-color"], "var(--psl-panel-bg)"],
+        ["link", "display", "block"],
+        ["link", ["padding"], "0.625rem"],
+        ["link", "border-radius", "var(--radius-panel)"],
+        ["link", ["font-family", "font"], "var(--psl-font-display)"],
+        ["link", ["font-size", "font"], "1rem"],
+        ["link", ["font-weight", "font"], "700"],
+        ["link", "letter-spacing", "0.03em"],
+        ["current", ["border-bottom", "border-bottom-color"], "0"],
+        ["current", "color", "var(--text-primary)"],
+        ["end", "display", "flex"],
+        ["avatar-item", ["padding"], "0"],
+        ["avatar", ["width"], "2.5rem"]
+      ])
+    ).toEqual([]);
+  });
+
+  it("draws the chips, bands, cards, links, info box and panel heads as the mockups do", () => {
+    const markup = `
+      <span class="psl-season-status is-done" id="done">Final</span>
+      <span class="psl-season-status is-wait" id="wait">Time not set</span>
+      <span class="psl-season-status is-bad" id="bad">Disputed</span>
+      <span class="psl-season-status" id="muted">TBD</span>
+      <span class="psl-home-week-chip" id="week-chip">Week 3</span>
+      <ol class="psl-match-steps"><li class="is-done"><i id="step">✓</i></li></ol>
+      <section class="box psl-season-band" id="band"></section>
+      <section class="box psl-match-band" id="match-band"></section>
+      <article class="psl-season-card" id="card"></article>
+      <div class="psl-home-week-card" id="week-card"></div>
+      <a class="psl-match-back" href="/seasons/season-1" id="back">Season</a>
+      <a class="psl-season-match-link" href="/seasons/season-1/matches/match-1" id="details">Match details</a>
+      <button class="psl-match-link" id="match-link" type="button">How results work</button>
+      <span class="psl-season-leader" id="leader">Leader</span>
+      <table class="psl-season-table"><tr><td class="psl-season-rank-cell is-leader" id="rank">1</td>
+        <td class="psl-season-number-cell is-key" id="points">6</td></tr></table>
+      <div class="psl-match-player is-winner"><span class="psl-match-player-name"><b id="winner">Data</b></span></div>
+      <section class="section psl-page-section">
+        <p class="psl-match-inline is-info" id="info">Your opponent entered the result.</p>
+        <p class="psl-match-inline is-error" id="error">We couldn't load this match.</p>
+      </section>
+      <section class="box psl-season-panel"><div class="psl-season-panel-head" id="season-head"></div></section>
+      <section class="box psl-match-panel"><div class="psl-match-panel-head" id="match-head"></div></section>
+      <section class="box psl-match-panel is-next"><div class="psl-match-panel-head" id="next-head"></div></section>`;
+    const green = (id: string): Array<[string, string | string[], string]> => [
+      [id, ["background", "background-color"], "var(--psl-chip-green-bg)"],
+      [id, ["border-color", "border"], "var(--psl-chip-green-border)"],
+      [id, "color", "var(--psl-chip-green-text)"]
+    ];
+    const panel = (id: string, radius: string): Array<[string, string | string[], string]> => [
+      [id, ["border-color", "border"], "var(--border-color-strong)"],
+      [id, "border-radius", radius],
+      [id, ["background", "background-color"], "var(--psl-panel-bg)"]
+    ];
+    const head = (id: string): Array<[string, string | string[], string | undefined]> => [
+      [id, ["border-bottom"], "1px solid var(--border-color)"],
+      [id, ["padding"], "0.75rem 1rem"]
+    ];
+    expect(
+      differences(markup, DESKTOP_VIEWPORT, [
+        // 15, 16: the green, gold, red and muted chips, 12px corners and the strong border.
+        ...green("done"),
+        ["done", "border-radius", "12px"],
+        ["wait", ["border-color", "border"], "var(--border-color-strong)"],
+        ["wait", ["background", "background-color"], "var(--psl-chip-gold-bg)"],
+        ["wait", "color", "var(--accent-gold-hover)"],
+        ["wait", "border-radius", "12px"],
+        ["bad", ["border-color", "border"], "var(--danger-border)"],
+        ["bad", "color", "var(--psl-error-text)"],
+        ["muted", ["border-color", "border"], "var(--border-color-strong)"],
+        ["muted", "border-radius", "12px"],
+        ["week-chip", ["border-color", "border"], "var(--border-color-strong)"],
+        ["week-chip", ["background", "background-color"], "var(--psl-chip-gold-bg)"],
+        ["week-chip", "border-radius", "12px"],
+        ["step", ["background", "background-color"], "var(--psl-step-done-bg)"],
+        ["step", ["border-color", "border"], "var(--psl-step-done-border)"],
+        ["step", "color", "var(--psl-chip-green-text)"],
+        // 17: bands and panels at 14px, cards at 12px, all on the see-through panel fill.
+        ...panel("band", "var(--radius-panel)"),
+        ...panel("match-band", "var(--radius-panel)"),
+        ...panel("card", "12px"),
+        ["week-card", ["background", "background-color"], "var(--psl-panel-bg)"],
+        // 18: links and highlights in the lighter gold.
+        ["back", "color", "var(--accent-gold-hover)"],
+        ["details", "color", "var(--accent-gold-hover)"],
+        ["match-link", "color", "var(--accent-gold-hover)"],
+        ["leader", "color", "var(--accent-gold-hover)"],
+        ["rank", "color", "var(--accent-gold-hover)"],
+        ["points", "color", "var(--accent-gold-hover)"],
+        ["winner", "color", "var(--accent-gold-hover)"],
+        // 19 and the error box beside it: their own text color over the section's muted paragraphs.
+        ["info", ["background", "background-color"], "var(--psl-info-bg)"],
+        ["info", ["border-color", "border"], "var(--psl-info-border)"],
+        ["info", "color", "var(--psl-info-text)"],
+        ["error", ["background", "background-color"], "var(--psl-red-soft)"],
+        ["error", ["border-color", "border"], "var(--danger-border)"],
+        ["error", "color", "var(--psl-error-text)"],
+        ["error", ["padding"], "0.625rem 0.75rem"],
+        ["error", ["font-size", "font"], "0.84375rem"],
+        // 21: a divider under each panel's title; the next step's panel keeps its open head.
+        ...head("season-head"),
+        ...head("match-head"),
+        ["next-head", ["border-bottom"], undefined]
+      ])
+    ).toEqual([]);
+  });
+
+  it("takes the mockups' colors for the new tokens in the dark theme, and sets each one for the light theme", () => {
+    const [[, dark], [, light]] = themes();
+    const mockup: Record<string, string> = {
+      "--psl-header-height": "3.75rem",
+      "--psl-header-bg": "rgba(13, 11, 10, 0.85)",
+      "--psl-panel-bg": "rgba(24, 18, 15, 0.92)",
+      "--psl-chip-green-bg": "rgba(80, 125, 88, 0.22)",
+      "--psl-chip-green-border": "rgba(108, 156, 114, 0.55)",
+      "--psl-chip-green-text": "#cfe6d2",
+      "--psl-chip-gold-bg": "rgba(201, 163, 95, 0.12)",
+      "--psl-step-done-bg": "rgba(80, 125, 88, 0.35)",
+      "--psl-step-done-border": "rgba(108, 156, 114, 0.7)",
+      "--psl-error-text": "#f3cdbf",
+      "--psl-info-bg": "rgba(77, 143, 201, 0.14)",
+      "--psl-info-border": "rgba(91, 155, 213, 0.5)",
+      "--psl-info-text": "#d3e6f7"
+    };
+    for (const [token, value] of Object.entries(mockup)) {
+      expect(dark.get(token), token).toBe(value);
+    }
+    const lightOwn = themeVariables(LIGHT_THEME);
+    for (const token of Object.keys(mockup).filter((name) => /-(bg|border|text)$/.test(name))) {
+      expect(lightOwn.has(token), token).toBe(true);
+    }
+    // The light theme's text tokens read on its cream panels.
+    for (const token of ["--psl-chip-green-text", "--psl-error-text", "--psl-info-text"]) {
+      expect(contrast(resolveColor(`var(${token})`, light), "#fff8e6"), token).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });

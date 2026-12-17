@@ -11,7 +11,7 @@ import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
 import { useTimerAt } from "../../src/components/useTimerAt";
 import { currentUnsavedChanges } from "../../src/components/useUnsavedChangesWarning";
 import { AppRoutes } from "../../src/routes/AppRoutes";
-import { browserCascadedValue, cascadedValue, cssRules } from "../cssCascade";
+import { browserCascadedValue, cascadedValue, cssRules, PHONE_VIEWPORT } from "../cssCascade";
 import { headingProblems } from "../headings";
 import { switchTimeZone } from "../timeZone";
 
@@ -2754,7 +2754,7 @@ describe("season routes", () => {
     expect(within(matchTableRegion).getByText("Sun, Jun 7, 4:00 PM EDT")).toBeTruthy();
     expect(within(matchTableRegion).queryByText("(EST)")).toBeNull();
     // The winner's games first (#676).
-    expect(within(matchTableRegion).getByText("Planeswalker won 2-1")).toBeTruthy();
+    expect(within(matchTableRegion).getByText("Planeswalker won 2–1")).toBeTruthy();
     expect(within(matchTableRegion).queryByText("Match record 1-0")).toBeNull();
     const standingsTable = within(players).getByRole("table", { name: "Current standings" });
     expect(within(standingsTable).getByText("Games won")).toBeTruthy();
@@ -3829,8 +3829,8 @@ describe("season routes", () => {
     expect(screen.getByText("1 point")).toBeTruthy();
     expect(screen.getAllByText("Week 1")).toHaveLength(3);
     expect(screen.queryByText("Round 1")).toBeNull();
-    expect(screen.getByText("commish defeated member 2-1.")).toBeTruthy();
-    expect(screen.getByText("member defeated commish 2-0.")).toBeTruthy();
+    expect(screen.getByText("commish defeated member 2–1.")).toBeTruthy();
+    expect(screen.getByText("member defeated commish 2–0.")).toBeTruthy();
     // Past weeks keep the past tense.
     expect(screen.getByText("draft-fan had a bye.")).toBeTruthy();
     // One h1, the navbar's; each seed's card heads with an h3 under Seed preview (#684).
@@ -3898,10 +3898,10 @@ describe("season routes", () => {
 
     renderAt("/seasons/season-1/playoffs/bracket-1/regular-season");
 
-    expect(await screen.findByText("Commissioner defeated member 2-1.")).toBeTruthy();
+    expect(await screen.findByText("Commissioner defeated member 2–1.")).toBeTruthy();
     expect(screen.getByText("Commissioner vs Draft Fan remained Scheduled.")).toBeTruthy();
     expect(screen.getByText("Draft Fan had a bye.")).toBeTruthy();
-    expect(screen.getByText("Twin defeated Twin 2-0.")).toBeTruthy();
+    expect(screen.getByText("Twin defeated Twin 2–0.")).toBeTruthy();
     expect(screen.getByText("Commissioner vs former-member remained Scheduled.")).toBeTruthy();
   });
 
@@ -4851,12 +4851,12 @@ describe("season routes", () => {
     expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
     await user.selectOptions(screen.getByLabelText("Deck played (optional)"), "deck-1");
     await user.click(screen.getByRole("radio", { name: /^Planeswalker/ }));
-    await user.click(screen.getByRole("radio", { name: "2-0" }));
+    await user.click(screen.getByRole("radio", { name: "2–0" }));
     await user.type(screen.getByLabelText("Note (optional)"), "Kept my note.");
     await user.click(screen.getByRole("button", { name: "Submit result" }));
     // Submit result asks first; Cancel keeps the form as it was (#361).
     const submitDialog = await findStepDialog("Submit result");
-    expect(within(submitDialog).getByText("Submit this result: Planeswalker won 2-0?")).toBeTruthy();
+    expect(within(submitDialog).getByText("Submit this result: Planeswalker won 2–0?")).toBeTruthy();
     await user.click(within(submitDialog).getByRole("button", { name: "Cancel" }));
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
     expect((screen.getByLabelText("Note (optional)") as HTMLTextAreaElement).value).toBe("Kept my note.");
@@ -4879,7 +4879,7 @@ describe("season routes", () => {
         })
       );
     });
-    expect(await findOwnEntry("Planeswalker won 2-0")).toBeTruthy();
+    expect(await findOwnEntry("Planeswalker won 2–0")).toBeTruthy();
     expect(screen.getByText("Kept my note.")).toBeTruthy();
     expect(
       screen.getByText(
@@ -4896,9 +4896,9 @@ describe("season routes", () => {
     expect(pickedWinner()).toBe("user-1");
     expect(pickedScore()).toBe("2-0");
     expect((screen.getByLabelText("Note (optional)") as HTMLTextAreaElement).value).toBe("Kept my note.");
-    await user.click(screen.getByRole("radio", { name: "2-1" }));
+    await user.click(screen.getByRole("radio", { name: "2–1" }));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
-    expect(within(await findStepDialog("Save changes")).getByText("Save your changed result: Planeswalker won 2-1?")).toBeTruthy();
+    expect(within(await findStepDialog("Save changes")).getByText("Save your changed result: Planeswalker won 2–1?")).toBeTruthy();
     await confirmStep(user, "Save changes");
 
     await waitFor(() => {
@@ -4916,7 +4916,7 @@ describe("season routes", () => {
         })
       );
     });
-    expect(await findOwnEntry("Planeswalker won 2-1")).toBeTruthy();
+    expect(await findOwnEntry("Planeswalker won 2–1")).toBeTruthy();
     expect(screen.getByText("Result updated.")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Withdraw" }));
@@ -4958,7 +4958,7 @@ describe("season routes", () => {
     expect(within(deckSelect).getByRole<HTMLOptionElement>("option", { name: "Old Tempo (deleted)" }).selected).toBe(true);
     expect(within(deckSelect).queryByRole("option", { name: "No deck" })).toBeNull();
     expect(within(deckSelect).getByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
-    await user.click(screen.getByRole("radio", { name: "2-1" }));
+    await user.click(screen.getByRole("radio", { name: "2–1" }));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await confirmStep(user, "Save changes");
 
@@ -5011,7 +5011,7 @@ describe("season routes", () => {
       </MemoryDataRouter>
     );
     await user.click(await screen.findByRole("button", { name: "Edit result" }));
-    await user.click(screen.getByRole("radio", { name: "2-1" }));
+    await user.click(screen.getByRole("radio", { name: "2–1" }));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await findStepDialog("Save changes");
 
@@ -5040,7 +5040,7 @@ describe("season routes", () => {
 
     renderAt("/seasons/season-1/matches/match-1");
     await user.click(await screen.findByRole("button", { name: "Edit result" }));
-    await user.click(screen.getByRole("radio", { name: "2-1" }));
+    await user.click(screen.getByRole("radio", { name: "2–1" }));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await confirmStep(user, "Save changes");
 
@@ -5080,7 +5080,7 @@ describe("season routes", () => {
     renderAt("/seasons/season-1/matches/match-1");
     await user.click(await screen.findByRole("button", { name: "Edit result" }));
     expect(leaveWarns()).toBe(false);
-    await user.click(screen.getByRole("radio", { name: "2-1" }));
+    await user.click(screen.getByRole("radio", { name: "2–1" }));
     await user.type(screen.getByLabelText("Note (optional)"), " Changed.");
     await user.selectOptions(screen.getByLabelText("Deck played (optional)"), "");
 
@@ -5155,7 +5155,7 @@ describe("season routes", () => {
     it("shows the entered result with Confirm and Dispute instead of the form", async () => {
       renderEntryAnswer(() => undefined);
 
-      expect(await findEntry("Member", "Planeswalker won 2-0")).toBeTruthy();
+      expect(await findEntry("Member", "Planeswalker won 2–0")).toBeTruthy();
       expect(screen.getByText("GG.")).toBeTruthy();
       expect(
         paragraph(
@@ -5200,7 +5200,7 @@ describe("season routes", () => {
       // The confirmation shows in how it was decided, not as a score.
       const trail = screen.getByRole("list", { name: "How it was decided" });
       expect(within(trail).getAllByRole("listitem").map((line) => line.textContent)).toEqual([
-        "Member entered Planeswalker won 2-0Sun, Jun 7, 4:30 PM EDT",
+        "Member entered Planeswalker won 2–0Sun, Jun 7, 4:30 PM EDT",
         "GG.",
         "Planeswalker confirmed itSun, Jun 7, 4:30 PM EDT"
       ]);
@@ -5291,7 +5291,7 @@ describe("season routes", () => {
       await confirmStep(user, "Confirm result");
 
       expect(await screen.findByText("The result was changed. Check it again.")).toBeTruthy();
-      expect(await findEntry("Member", "Planeswalker won 2-1")).toBeTruthy();
+      expect(await findEntry("Member", "Planeswalker won 2–1")).toBeTruthy();
       expect(screen.getByRole("button", { name: "Confirm result" })).toBeTruthy();
     });
 
@@ -5313,12 +5313,12 @@ describe("season routes", () => {
       const user = userEvent.setup();
 
       await user.click(await screen.findByRole("radio", { name: /^Planeswalker/ }));
-      await user.click(screen.getByRole("radio", { name: "2-0" }));
+      await user.click(screen.getByRole("radio", { name: "2–0" }));
       await user.click(screen.getByRole("button", { name: "Submit result" }));
       await confirmStep(user, "Submit result");
 
       expect(await screen.findByText("The result was already entered. Confirm or dispute it.")).toBeTruthy();
-      expect(await findEntry("Member", "Planeswalker won 2-0")).toBeTruthy();
+      expect(await findEntry("Member", "Planeswalker won 2–0")).toBeTruthy();
       expect(screen.getByRole("button", { name: "Confirm result" })).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Submit result" })).toBeNull();
     });
@@ -5457,7 +5457,7 @@ describe("season routes", () => {
       expect(screen.getByRole("button", { name: "Submit result" })).toBeTruthy();
       await act(async () => answerReload());
 
-      expect(await findEntry("Member", "Planeswalker won 2-0")).toBeTruthy();
+      expect(await findEntry("Member", "Planeswalker won 2–0")).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Submit result" })).toBeNull();
       expect(agreedTimeShown()).toBe("Sun, Jun 7, 5:00 PM EDT");
       // With a result entered, the time is fixed (#737).
@@ -5483,7 +5483,7 @@ describe("season routes", () => {
 
       channel.postMessage({ from: "other-window", matchId: "match-1", seasonId: "season-1", type: "match-result-changed" });
 
-      expect(await findEntry("Member", "Planeswalker won 2-0")).toBeTruthy();
+      expect(await findEntry("Member", "Planeswalker won 2–0")).toBeTruthy();
       expect(loadCount(fetchMock, "/schedule")).toBe(2);
     });
 
@@ -5580,7 +5580,7 @@ describe("season routes", () => {
       await waitFor(() => expect(heard).toEqual([changed]));
 
       await user.click(screen.getByRole("radio", { name: /^Planeswalker/ }));
-      await user.click(screen.getByRole("radio", { name: "2-0" }));
+      await user.click(screen.getByRole("radio", { name: "2–0" }));
       await user.click(screen.getByRole("button", { name: "Submit result" }));
       await confirmStep(user, "Submit result");
       expect(await screen.findByText("Result submitted.")).toBeTruthy();
@@ -5722,7 +5722,7 @@ describe("season routes", () => {
       await settle();
 
       expect(await screen.findByRole("button", { name: "Confirm result" })).toBeTruthy();
-      expect(entryShown("Member", "Planeswalker won 2-0")).toBeTruthy();
+      expect(entryShown("Member", "Planeswalker won 2–0")).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Submit result" })).toBeNull();
       // The entry fixed the time, so the time being typed is gone and leaving doesn't warn about it.
       expect(screen.queryByLabelText(/^Time optional/)).toBeNull();
@@ -6198,7 +6198,7 @@ describe("season routes", () => {
         await user.selectOptions(screen.getByLabelText(deckLabel), "deck-1");
         if (step === "Submit result") {
           await user.click(screen.getByRole("radio", { name: /^Planeswalker/ }));
-          await user.click(screen.getByRole("radio", { name: "2-0" }));
+          await user.click(screen.getByRole("radio", { name: "2–0" }));
         }
         await user.click(screen.getByRole("button", { name: step }));
         await findStepDialog(step);
@@ -6245,7 +6245,7 @@ describe("season routes", () => {
       expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
       await user.selectOptions(screen.getByLabelText("Deck played (optional)"), "deck-1");
       await user.click(screen.getByRole("radio", { name: /^Planeswalker/ }));
-      await user.click(screen.getByRole("radio", { name: "2-1" }));
+      await user.click(screen.getByRole("radio", { name: "2–1" }));
       await user.type(screen.getByLabelText("Note (optional)"), "Close one.");
 
       // The player's only season deck is deleted in another window.
@@ -6305,7 +6305,7 @@ describe("season routes", () => {
       server.result = () => jsonResponse(matchResultEnvelope("pending", [memberEntry()]));
       focusTab();
 
-      expect(await findEntry("Member", "Planeswalker won 2-0")).toBeTruthy();
+      expect(await findEntry("Member", "Planeswalker won 2–0")).toBeTruthy();
       expect(screen.queryByText("We couldn't load this match result.")).toBeNull();
     });
 
@@ -6323,7 +6323,7 @@ describe("season routes", () => {
       await settle();
 
       expect(screen.getByRole("heading", { name: "Planeswalker vs Member" })).toBeTruthy();
-      expect(entryShown("Member", "Planeswalker won 2-0")).toBeTruthy();
+      expect(entryShown("Member", "Planeswalker won 2–0")).toBeTruthy();
       expect(screen.getByRole("button", { name: "Confirm result" })).toBeTruthy();
       expect(screen.queryByText(/We could not load/)).toBeNull();
     });
@@ -6427,7 +6427,7 @@ describe("season routes", () => {
       expect(await screen.findByText(warning)).toBeTruthy();
     }
     await user.click(screen.getByRole("radio", { name: /^Planeswalker/ }));
-    await user.click(screen.getByRole("radio", { name: "2-0" }));
+    await user.click(screen.getByRole("radio", { name: "2–0" }));
     await user.click(screen.getByRole("button", { name: "Submit result" }));
     await confirmStep(user, "Submit result");
 
@@ -6450,7 +6450,7 @@ describe("season routes", () => {
     // The entered result reaches the Decks card too; the entry itself carries no deck line (#490).
     expect(deckNote("Planeswalker")).toBe("No deck submitted");
     expect(deckNote("Member")).toBe("Not submitted yet");
-    expect(ownEntryShown("Planeswalker won 2-0")).toBeTruthy();
+    expect(ownEntryShown("Planeswalker won 2–0")).toBeTruthy();
     expect(within(screen.getByRole("region", { name: "Result" })).queryByText("No deck submitted")).toBeNull();
   });
 
@@ -7673,8 +7673,8 @@ describe("season page weekly board match details", () => {
       within(board)
         .getByRole("article", { name: new RegExp(`: ${pairing}$`) })
         .querySelector(".psl-season-status")?.textContent;
-    expect(resultOf("Lee vs Max")).toBe("Max won 2-0");
-    expect(resultOf("Ana vs Ben")).toBe("Ana won 2-1");
+    expect(resultOf("Lee vs Max")).toBe("Max won 2–0");
+    expect(resultOf("Ana vs Ben")).toBe("Ana won 2–1");
   });
 
   it("applies the same rule to every week in the week picker", async () => {
@@ -7907,8 +7907,8 @@ describe("match page decks played", () => {
 
     expect(within(deckUsedPanel()).getByText("Open in the deck viewer")).toBeTruthy();
     expect(trailLines()).toEqual([
-      "Planeswalker entered Planeswalker won 2-1Sun, Jun 7, 4:30 PM EDT",
-      "Member entered Planeswalker won 2-1Sun, Jun 7, 4:30 PM EDT"
+      "Planeswalker entered Planeswalker won 2–1Sun, Jun 7, 4:30 PM EDT",
+      "Member entered Planeswalker won 2–1Sun, Jun 7, 4:30 PM EDT"
     ]);
     expectNoDeckLinesInResult();
   });
@@ -8135,7 +8135,7 @@ describe("match page decks played", () => {
     expect(within(deckUsedPanel()).getByRole("button", { name: "Burn" })).toBeTruthy();
     expect(screen.queryByText(/^Member entered/)).toBeNull();
     expect(screen.queryByText("Control")).toBeNull();
-    expect(await findOwnEntry("Planeswalker won 2-1")).toBeTruthy();
+    expect(await findOwnEntry("Planeswalker won 2–1")).toBeTruthy();
     // The own entry names its deck, as drawn (#733).
     expect(within(resultPanel()).getByRole("button", { name: "Burn" })).toBeTruthy();
   });
@@ -8145,7 +8145,7 @@ describe("match page decks played", () => {
 
     expect(await deckUsedLines()).toEqual(["Planeswalker: Burn", "Member: Control"]);
     expect(trailLines()).toEqual([
-      "Planeswalker entered Planeswalker won 2-1Sun, Jun 7, 4:30 PM EDT",
+      "Planeswalker entered Planeswalker won 2–1Sun, Jun 7, 4:30 PM EDT",
       "Member confirmed itSun, Jun 7, 4:30 PM EDT"
     ]);
     expectNoDeckLinesInResult();
@@ -8267,7 +8267,7 @@ describe("match page decks played", () => {
   ])("says a forfeit has no decks, %s, and shows no Decks card", async (_, submissions) => {
     renderMatchPage(matchResultEnvelope("forfeit", submissions), { matchStatus: "forfeit" });
 
-    expect(await screen.findByText("Recorded as a 2-0 win. No decks for a forfeit.")).toBeTruthy();
+    expect(await screen.findByText("Recorded as a 2–0 win. No decks for a forfeit.")).toBeTruthy();
     expect(within(resultPanel()).getByText(/wins by forfeit$/)).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Decks" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Burn" })).toBeNull();
@@ -8434,7 +8434,7 @@ describe("match page decks played", () => {
     if (action === "Save corrected result") {
       const winner = await screen.findByRole("group", { name: "Correction winner" });
       await user.click(within(winner).getByRole("radio", { name: /^Planeswalker/ }));
-      await user.click(within(screen.getByRole("group", { name: "Correction score" })).getByRole("radio", { name: "2-0" }));
+      await user.click(within(screen.getByRole("group", { name: "Correction score" })).getByRole("radio", { name: "2–0" }));
     }
     await user.click(await screen.findByRole("button", { name: action }));
     await confirmStep(user, confirmLabel);
@@ -9306,7 +9306,7 @@ describe("season page redesign (#704)", () => {
     expect(within(band).getByText("Jun 6 – Sep 12 · 2 players")).toBeTruthy();
     const champion = screen.getByRole("region", { name: "Champion" });
     expect(within(champion).getByText("Planeswalker")).toBeTruthy();
-    expect(within(champion).getByText("1-0 in the regular season")).toBeTruthy();
+    expect(within(champion).getByText("1–0 in the regular season")).toBeTruthy();
     expect(within(champion).getByRole("link", { name: "Open playoff page" }).getAttribute("href")).toBe(
       "/seasons/season-1/playoffs/bracket-1"
     );
@@ -9335,11 +9335,11 @@ describe("season page redesign (#704)", () => {
     const row = within(matches).getByRole("article", { name: "Match 1: Planeswalker vs Member" });
     // On phones the status and Match details take the row's second line, under the players.
     const result = within(row).getByText("Not played").parentElement as HTMLElement;
-    expect(cascadedValue(result, "grid-column")).toBe("2 / -1");
+    expect(cascadedValue(result, "grid-column", [], PHONE_VIEWPORT)).toBe("2 / -1");
     const standings = screen.getByRole("table", { name: "Current standings" });
     const playerCell = within(standings).getAllByRole("row")[2].querySelector(".psl-season-player-cell") as HTMLElement;
-    expect(cascadedValue(playerCell, "position")).toBe("sticky");
-    expect(cascadedValue(playerCell, "left")).toBe("0");
+    expect(cascadedValue(playerCell, "position", [], PHONE_VIEWPORT)).toBe("sticky");
+    expect(cascadedValue(playerCell, "left", [], PHONE_VIEWPORT)).toBe("0");
     const fade = cssRules().find((rule) => rule.selector === ".psl-season-table-wrap::after")?.body ?? "";
     expect(fade).toContain("linear-gradient(90deg, transparent, var(--psl-surface))");
     expect(fade).toContain("pointer-events: none;");
@@ -9560,11 +9560,11 @@ describe("match page redesign (#733)", () => {
 
     await user.click(within(winner).getByRole("radio", { name: "Member" }));
     expect(submit.disabled).toBe(true);
-    await user.click(within(score).getByRole("radio", { name: "2-1" }));
+    await user.click(within(score).getByRole("radio", { name: "2–1" }));
     expect(submit.disabled).toBe(false);
     expect(screen.queryByText("Pick a winner and a score.")).toBeNull();
     await user.click(submit);
-    expect(within(await findStepDialog("Submit result")).getByText("Submit this result: Member won 2-1?")).toBeTruthy();
+    expect(within(await findStepDialog("Submit result")).getByText("Submit this result: Member won 2–1?")).toBeTruthy();
     await confirmStep(user, "Submit result");
 
     expect(await screen.findByText("Result submitted.")).toBeTruthy();
@@ -9606,7 +9606,7 @@ describe("match page redesign (#733)", () => {
     expect(screen.getByText("Borg Tempo has 0 of 40 cards. Enter it anyway, or pick No deck.")).toBeTruthy();
 
     await user.click(screen.getByRole("radio", { name: /^Planeswalker/ }));
-    await user.click(screen.getByRole("radio", { name: "2-0" }));
+    await user.click(screen.getByRole("radio", { name: "2–0" }));
     await user.click(screen.getByRole("button", { name: "Submit result" }));
     await confirmStep(user, "Submit result");
 
@@ -9621,7 +9621,7 @@ describe("match page redesign (#733)", () => {
     renderAt("/seasons/season-1/matches/match-1");
 
     const result = await screen.findByRole("region", { name: "Result" });
-    expect(await within(result).findByText("Planeswalker won 2-0")).toBeTruthy();
+    expect(await within(result).findByText("Planeswalker won 2–0")).toBeTruthy();
     expect(within(result).getByText("You entered · Sun, Jun 7, 4:30 PM EDT")).toBeTruthy();
     expect(within(result).getByText("Close games.")).toBeTruthy();
     expect(
@@ -9643,13 +9643,13 @@ describe("match page redesign (#733)", () => {
 
     await user.click(within(result).getByRole("button", { name: "Edit result" }));
     expect((screen.getByRole("radio", { name: /^Planeswalker/ }) as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByRole("radio", { name: "2-0" }) as HTMLInputElement).checked).toBe(true);
-    await user.click(screen.getByRole("radio", { name: "2-1" }));
+    expect((screen.getByRole("radio", { name: "2–0" }) as HTMLInputElement).checked).toBe(true);
+    await user.click(screen.getByRole("radio", { name: "2–1" }));
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     const leave = await findLeaveDialog();
     expect(within(leave).getByText("You have an unsaved result. Leave without saving?")).toBeTruthy();
     await user.click(within(leave).getByRole("button", { name: "Stay" }));
-    expect((screen.getByRole("radio", { name: "2-1" }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("radio", { name: "2–1" }) as HTMLInputElement).checked).toBe(true);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Leave without saving" }));
     expect(await screen.findByRole("button", { name: "Edit result" })).toBeTruthy();
@@ -9713,13 +9713,14 @@ describe("match page redesign (#733)", () => {
     renderAt("/seasons/season-1/matches/match-1");
 
     const band = await findBand();
-    expect(await within(band).findByText("2-1")).toBeTruthy();
-    expect(within(band).getByText("Final")).toBeTruthy();
+    // Scores read with an en dash, and the Final chip carries the mockups' check (#790).
+    expect(await within(band).findByText("2–1")).toBeTruthy();
+    expect(within(band).getByText("Final").querySelector("svg.lucide-circle-check")).toBeTruthy();
     expect(within(band).getByText("WINNER").closest(".psl-match-player")?.textContent).toContain("Member");
     expect(within(band).getByText("Sun, Jun 7, 4:00 PM EDT").parentElement?.textContent).toBe("Played Sun, Jun 7, 4:00 PM EDT");
     const trail = screen.getByRole("list", { name: "How it was decided" });
     expect(within(trail).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      "Member entered Member won 2-1Sun, Jun 7, 4:30 PM EDT",
+      "Member entered Member won 2–1Sun, Jun 7, 4:30 PM EDT",
       "GG.",
       "Planeswalker confirmed itMon, Jun 8, 9:00 AM EDT"
     ]);
@@ -9729,7 +9730,7 @@ describe("match page redesign (#733)", () => {
 
   it.each([
     ["deadline_confirm", null, "Confirmed automatically: Member didn't answer"],
-    ["submission_chosen", "user-9", "A commissioner settled it: Planeswalker won 2-0"]
+    ["submission_chosen", "user-9", "A commissioner settled it: Planeswalker won 2–0"]
   ])("says how a %s result was decided (#733)", async (source, resolvedBy, line) => {
     answerMatchPage({
       result: withResult(matchResultEnvelope("confirmed", [resultSubmissionEnvelope(null)]), {
@@ -9747,7 +9748,7 @@ describe("match page redesign (#733)", () => {
   });
 
   it.each([
-    ["forfeit", "Forfeit", "Planeswalker wins by forfeit", "Recorded as a 2-0 win. No decks for a forfeit."],
+    ["forfeit", "Forfeit", "Planeswalker wins by forfeit", "Recorded as a 2–0 win. No decks for a forfeit."],
     ["cancelled", "Cancelled", "This match was cancelled with no points awarded.", null]
   ])("shows a %s result in the Result panel and the band chip (#733)", async (status, chip, text, note) => {
     answerMatchPage({ result: withResult(matchResultEnvelope(status as "forfeit")) });
@@ -9892,7 +9893,7 @@ describe("match page redesign (#733)", () => {
 
     const panel = await screen.findByRole("region", { name: "Commissioner" });
     expect(within(await findBand()).getByRole("link", { name: "Back to season" })).toBeTruthy();
-    expect(await within(panel).findByText("Planeswalker won 2-0")).toBeTruthy();
+    expect(await within(panel).findByText("Planeswalker won 2–0")).toBeTruthy();
     for (const radio of within(panel).getAllByRole("radio")) {
       expect((radio as HTMLInputElement).checked).toBe(false);
     }
@@ -9909,7 +9910,7 @@ describe("match page redesign (#733)", () => {
     await user.click(within(panel).getByRole("button", { name: "Resolve with Planeswalker's entry" }));
     expect(
       within(await findStepDialog("Resolve result")).getByText(
-        "Resolve this match with Planeswalker's entry: Planeswalker won 2-0?"
+        "Resolve this match with Planeswalker's entry: Planeswalker won 2–0?"
       )
     ).toBeTruthy();
     await confirmStep(user, "Resolve result");
@@ -9928,10 +9929,10 @@ describe("match page redesign (#733)", () => {
 
     const panel = await screen.findByRole("region", { name: "Commissioner" });
     await user.click(within(await within(panel).findByRole("group", { name: "Correction winner" })).getByRole("radio", { name: "Member" }));
-    await user.click(within(within(panel).getByRole("group", { name: "Correction score" })).getByRole("radio", { name: "2-0" }));
+    await user.click(within(within(panel).getByRole("group", { name: "Correction score" })).getByRole("radio", { name: "2–0" }));
     await user.click(within(panel).getByRole("button", { name: "Save corrected result" }));
     const dialog = await findStepDialog("Replace result");
-    expect(within(dialog).getByText("Replace the final result (Planeswalker won 2-1) with Member won 2-0?")).toBeTruthy();
+    expect(within(dialog).getByText("Replace the final result (Planeswalker won 2–1) with Member won 2–0?")).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: "Replace result" }).className).toMatch(/is-danger/);
   });
 
@@ -10173,7 +10174,10 @@ describe("match page redesign (#733)", () => {
     renderAt("/seasons/season-1/matches/match-1");
 
     expect(await screen.findByText("Loading match…")).toBeTruthy();
-    expect(await screen.findByText("We couldn't load this match.")).toBeTruthy();
+    const failed = await screen.findByText("We couldn't load this match.");
+    // The mockups' error icon is a circled "!" (#790).
+    expect(failed.closest(".psl-match-inline")?.querySelector("svg.lucide-circle-alert")).toBeTruthy();
+    expect(failed.closest(".psl-match-inline")?.querySelector("svg.lucide-triangle-alert")).toBeNull();
     expect(screen.getByRole("link", { name: "Back to season" }).getAttribute("href")).toBe("/seasons/season-1");
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await findBand()).toBeTruthy();
@@ -10283,10 +10287,10 @@ describe("match page redesign (#733)", () => {
     expect(await within(await findBand()).findByText("Final")).toBeTruthy();
     const panel = screen.getByRole("region", { name: "Commissioner" });
     await user.click(within(within(panel).getByRole("group", { name: "Correction winner" })).getByRole("radio", { name: "Member" }));
-    await user.click(within(within(panel).getByRole("group", { name: "Correction score" })).getByRole("radio", { name: "2-0" }));
+    await user.click(within(within(panel).getByRole("group", { name: "Correction score" })).getByRole("radio", { name: "2–0" }));
     await user.click(within(panel).getByRole("button", { name: "Save corrected result" }));
     expect(
-      within(await findStepDialog("Replace result")).getByText("Replace the final result (Planeswalker won 2-1) with Member won 2-0?")
+      within(await findStepDialog("Replace result")).getByText("Replace the final result (Planeswalker won 2–1) with Member won 2–0?")
     ).toBeTruthy();
     expect(sentRequests(fetchMock, "POST")).toEqual([]);
   });
@@ -10342,16 +10346,16 @@ describe("match page redesign (#733)", () => {
     renderAt("/seasons/season-1/matches/match-1");
 
     await user.click(await screen.findByRole("radio", { name: /^Planeswalker/ }));
-    await user.click(screen.getByRole("radio", { name: "2-0" }));
+    await user.click(screen.getByRole("radio", { name: "2–0" }));
     await user.click(screen.getByRole("button", { name: "Submit result" }));
     await confirmStep(user, "Submit result");
     expect(await screen.findByText("Result submitted.")).toBeTruthy();
 
     await user.click(await screen.findByRole("button", { name: "Edit result" }));
-    await user.click(screen.getByRole("radio", { name: "2-1" }));
+    await user.click(screen.getByRole("radio", { name: "2–1" }));
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Stay" }));
-    expect((screen.getByRole("radio", { name: "2-1" }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("radio", { name: "2–1" }) as HTMLInputElement).checked).toBe(true);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Leave without saving" }));
     expect(await screen.findByRole("button", { name: "Edit result" })).toBeTruthy();

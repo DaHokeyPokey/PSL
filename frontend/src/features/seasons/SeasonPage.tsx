@@ -30,7 +30,7 @@ import {
   formatLocalDate,
   formatShortDate
 } from "../../app/formatTime";
-import { winnerFirstScore } from "../../app/matchScore";
+import { scoreText, winnerFirstScore } from "../../app/matchScore";
 import { playerName, slotPlayerName } from "../../app/playerName";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
@@ -810,7 +810,7 @@ function ChampionBanner({ bracket, champion }: { bracket: PlayoffBracket; champi
           Champion
         </h2>
         <strong className="psl-season-champion-name">{name}</strong>
-        <span className="psl-season-champion-record">{`${champion.matchRecord} in the regular season`}</span>
+        <span className="psl-season-champion-record">{`${scoreText(champion.matchRecord)} in the regular season`}</span>
       </div>
       <Link className="button psl-season-panel-action" to={playoffPagePath(bracket)}>
         Open playoff page

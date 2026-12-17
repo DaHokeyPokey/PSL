@@ -1,4 +1,4 @@
-// The unread count on Home's Profile tile and Notifications card and on the top bar's Profile link (#697).
+// The unread count on Home's Profile tile and Notifications card (#697).
 
 // Only the first page of unread notifications is loaded, so more than that shows as "25+" (#641); "" when none.
 export function unreadBadgeCount(items: readonly unknown[], hasMore: boolean): string {

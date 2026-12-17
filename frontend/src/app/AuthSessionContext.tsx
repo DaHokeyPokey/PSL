@@ -18,14 +18,11 @@ export interface AuthSessionContextValue {
   syncMenuProfile: (profile: MenuProfile) => void;
   // Joining or leaving a season changes the top bar's Season link and the user menu's Season entry.
   refreshMenuProfile: () => void;
-  // Marking a notification read changes the top bar's Profile count (#697).
-  refreshUnreadCount: () => void;
 }
 
 export const AuthSessionContext = createContext<AuthSessionContextValue>({
   currentSeason: null,
   refreshMenuProfile: () => undefined,
-  refreshUnreadCount: () => undefined,
   refreshSession: async () => ({ status: "loading" }),
   session: { status: "loading" },
   setSession: () => undefined,
@@ -38,11 +35,10 @@ export function useAuthSession(): AuthSessionState {
 
 export function useAuthSessionActions(): Pick<
   AuthSessionContextValue,
-  "refreshMenuProfile" | "refreshSession" | "refreshUnreadCount" | "setSession" | "syncMenuProfile"
+  "refreshMenuProfile" | "refreshSession" | "setSession" | "syncMenuProfile"
 > {
-  const { refreshMenuProfile, refreshSession, refreshUnreadCount, setSession, syncMenuProfile } =
-    useContext(AuthSessionContext);
-  return { refreshMenuProfile, refreshSession, refreshUnreadCount, setSession, syncMenuProfile };
+  const { refreshMenuProfile, refreshSession, setSession, syncMenuProfile } = useContext(AuthSessionContext);
+  return { refreshMenuProfile, refreshSession, setSession, syncMenuProfile };
 }
 
 // A current or upcoming season with an id; any other state has no season to open.
