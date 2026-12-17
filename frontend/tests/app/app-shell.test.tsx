@@ -3,7 +3,7 @@
 import { lazy, useEffect, type ReactNode } from "react";
 import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { MemoryDataRouter } from "../dataRouter";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
@@ -41,7 +41,8 @@ function verifiedUserResponse(
   displayName = "Planeswalker",
   permissions: string[] = [],
   titles: string[] = [],
-  timezone: string | null = null
+  timezone: string | null = null,
+  roles: string[] = ["member"]
 ): Response {
   return jsonResponse({
     user: {
@@ -51,7 +52,7 @@ function verifiedUserResponse(
       display_name: displayName,
       email_verified: true,
       disabled: false,
-      roles: ["member"],
+      roles,
       permissions,
       titles,
       timezone
@@ -302,9 +303,9 @@ function createProfileRouteFetch({
   });
 }
 
-function renderProfileShell() {
+function renderProfileShell(path = "/profile") {
   return render(
-    <MemoryDataRouter initialEntries={["/profile"]}>
+    <MemoryDataRouter initialEntries={[path]}>
       <AppRoutes />
     </MemoryDataRouter>
   );
@@ -433,27 +434,361 @@ function renderHomeShell() {
 
 // Home with this profile season and no unread notifications.
 function mockHomeSeason(currentSeason: Record<string, unknown>) {
-  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+  mockHome({ currentSeason });
+}
+
+// Home's week (#742): a Season 4 player in Week 3 of 9, which runs Sun, Dec 13 to Sat, Dec 19.
+const HOME_NOW = new Date("2026-12-15T17:00:00Z");
+const HOME_WEEK_STARTS = [
+  "2026-11-29",
+  "2026-12-06",
+  "2026-12-13",
+  "2026-12-20",
+  "2026-12-27",
+  "2027-01-03",
+  "2027-01-10",
+  "2027-01-17",
+  "2027-01-24"
+];
+const HOME_PLAYER_SEASON = {
+  state: "current",
+  season_id: "season-1",
+  season_name: "Season 4",
+  allowed_set: { id: "set-1", code: "trk", name: "Star Trek" },
+  allowed_set_display: "Star Trek (TRK)",
+  start_date: "2026-11-29",
+  deck_size: 40,
+  participant_limit: 9,
+  current_record: "3-1",
+  current_standing: "3rd of 9",
+  current_win_rate: "75%",
+  packs_remaining: "2 packs (30 cards) left of 15",
+  opponent: null,
+  has_bye: false,
+  message: null
+};
+
+function homeSchedulePlayer(id: string, name: string): Record<string, unknown> {
+  return { id, username: name.toLowerCase(), display_name: name, avatar_url: null };
+}
+
+// Nine weeks; in Week 3 the signed-in player (user-1) plays Troi unless the test changes that match.
+function homeScheduleResponse(
+  weekThreeMatch: Record<string, unknown> = {},
+  participants: Array<Record<string, unknown>> = []
+): Response {
+  return jsonResponse({
+    schedule: {
+      id: "schedule-1",
+      season_id: "season-1",
+      status: "published",
+      version: 1,
+      published_at: "2026-11-20T12:00:00Z",
+      rounds: HOME_WEEK_STARTS.map((start, index) => ({
+        id: `round-${index + 1}`,
+        round_number: index + 1,
+        label: `Round ${index + 1}`,
+        round_start_date: start
+      })),
+      matches: [
+        {
+          id: "match-2",
+          round_number: 2,
+          round_label: "Round 2",
+          round_start_date: "2026-12-06",
+          status: "completed",
+          is_bye: false,
+          is_main_table: false,
+          player_one: homeSchedulePlayer("user-1", "Planeswalker"),
+          player_two: homeSchedulePlayer("user-3", "Worf"),
+          bye_player: null,
+          agreed_match_time_at: null,
+          agreed_match_date: null,
+          agreed_match_time_set_by_user_id: null,
+          result_summary: null
+        },
+        {
+          id: "match-3",
+          round_number: 3,
+          round_label: "Round 3",
+          round_start_date: "2026-12-13",
+          status: "scheduled",
+          is_bye: false,
+          is_main_table: false,
+          player_one: homeSchedulePlayer("user-1", "Planeswalker"),
+          player_two: homeSchedulePlayer("user-2", "Troi"),
+          bye_player: null,
+          agreed_match_time_at: null,
+          agreed_match_date: null,
+          agreed_match_time_set_by_user_id: null,
+          result_summary: null,
+          ...weekThreeMatch
+        }
+      ],
+      validation: { is_valid: true, blockers: [], expected_rounds: 9, expected_pairings: 1 },
+      warnings: [],
+      participants
+    }
+  });
+}
+
+// The schedule's word that a result was entered and waits for an answer; it doesn't say who entered it.
+const HOME_ENTERED_SUMMARY = {
+  result_summary: {
+    status: "entered",
+    winner_user_id: null,
+    player_one_game_wins: null,
+    player_two_game_wins: null,
+    display_text: "Awaiting confirmation"
+  }
+};
+
+// Week 3's result as the match page reads it: an entry by this player, waiting for an answer, unless overridden.
+function homeMatchResultResponse(entrantId: string, overrides: Record<string, unknown> = {}): Response {
+  return jsonResponse({
+    result: {
+      id: "result-3",
+      match_id: "match-3",
+      status: "pending",
+      winner_user_id: null,
+      player_one_game_wins: null,
+      player_two_game_wins: null,
+      attempt_number: 1,
+      auto_confirm_at: "2026-12-17T17:00:00Z",
+      submissions: [
+        {
+          id: "submission-1",
+          user_id: entrantId,
+          kind: "entry",
+          winner_user_id: "user-1",
+          player_one_game_wins: 2,
+          player_two_game_wins: 1,
+          note: null,
+          season_deck_id: null,
+          season_deck_name: null,
+          has_deck: false,
+          submitted_deck: null,
+          submitted_at: "2026-12-15T15:00:00Z",
+          updated_at: "2026-12-15T15:00:00Z"
+        }
+      ],
+      ...overrides
+    }
+  });
+}
+
+// A published four-player bracket with these matches.
+function homePlayoffBracket(matches: Array<Record<string, unknown>>): Record<string, unknown> {
+  return {
+    id: "bracket-1",
+    season_id: "season-1",
+    status: "published",
+    size: 4,
+    schedule: {
+      id: "playoff-schedule-1",
+      season_id: "season-1",
+      kind: "playoff",
+      status: "published",
+      version: 1,
+      published_at: "2026-12-14T12:00:00Z"
+    },
+    generated_at: "2026-12-13T12:00:00Z",
+    generated_by_user_id: "user-9",
+    published_at: "2026-12-14T12:00:00Z",
+    published_by_user_id: "user-9",
+    finalized_at: null,
+    finalized_by_user_id: null,
+    reopened_at: null,
+    reopened_by_user_id: null,
+    champion_user_id: null,
+    seeds: [],
+    matches,
+    warnings: []
+  };
+}
+
+function homePlayoffMatch(fields: Record<string, unknown>): Record<string, unknown> {
+  return {
+    id: `playoff-${String(fields.match_id ?? fields.label)}`,
+    round_number: 1,
+    match_number: 1,
+    label: "Semifinal 1",
+    bracket_stage: "semifinal",
+    match_id: null,
+    player_one_seed_number: 1,
+    player_one_user_id: null,
+    player_two_seed_number: 4,
+    player_two_user_id: null,
+    winner_user_id: null,
+    loser_user_id: null,
+    winner_place: null,
+    loser_place: null,
+    agreed_match_time_at: null,
+    agreed_match_date: null,
+    agreed_match_time_set_by_user_id: null,
+    result_status: "tbd",
+    ...fields
+  };
+}
+
+function homeNotification(id: number, title: string, createdAt: string): Record<string, unknown> {
+  return {
+    id: `notification-${id}`,
+    season_id: "season-1",
+    actor_user_id: "user-2",
+    type: "match_time_updated",
+    status: "unread",
+    title,
+    body: null,
+    resource_type: "season_match",
+    resource_id: "match-3",
+    invite_actionable: null,
+    season_name: "Season 4",
+    actor_name: "Troi",
+    metadata: {},
+    read_at: null,
+    archived_at: null,
+    created_at: createdAt
+  };
+}
+
+// The Weekly Add the season workspace's button reads (#742): the season, then each week's allowance.
+function homeWeeklySubmissionResponse(weekNumber: number, openWeeks: number[]): Response {
+  return jsonResponse(homeWeeklySubmissionBody(weekNumber, openWeeks));
+}
+
+function homeWeeklySubmissionBody(weekNumber: number, openWeeks: number[]): Record<string, unknown> {
+  return {
+    submission: {
+      week_number: weekNumber,
+      items: [],
+      allowance: {
+        week_number: weekNumber,
+        allowance_cards: 15,
+        submitted_cards: 0,
+        remaining_cards: 15,
+        season_card_cap: 84,
+        season_submitted_cards: 54,
+        season_remaining_cards: 30,
+        eligible: openWeeks.includes(weekNumber),
+        bye_cards: 0,
+        open_weeks: openWeeks.map((week) => ({
+          week_number: week,
+          closes_at: null,
+          closes_with: "round_end",
+          eligible: true,
+          submitted_cards: 0
+        })),
+        locked_weeks: []
+      }
+    }
+  };
+}
+
+// Home with this profile season, the signed-in player's permissions, unread notifications, and the season's
+// schedule and Weekly Add. Pins today to Tue, Dec 15 (Week 3) unless pinToday is false.
+function mockHome({
+  bracket = null,
+  currentSeason,
+  matchResult,
+  notifications = [],
+  openWeeks = [3],
+  permissions = [],
+  phase = "regular_season",
+  pinToday = false,
+  profile,
+  roles,
+  schedule = () => homeScheduleResponse()
+}: {
+  // The published bracket; none answers playoff_not_found.
+  bracket?: Record<string, unknown> | null;
+  currentSeason?: Record<string, unknown>;
+  // Week 3's result, read when the schedule says one was entered.
+  matchResult?: () => Response | Promise<Response>;
+  // Unread notifications, or "error" when they fail to load.
+  notifications?: Array<Record<string, unknown>> | "error";
+  openWeeks?: number[];
+  permissions?: string[];
+  // The season's lifecycle phase.
+  phase?: string;
+  // true for HOME_NOW, or the moment to pin Date to.
+  pinToday?: boolean | Date;
+  profile?: () => Response | Promise<Response>;
+  roles?: string[];
+  schedule?: () => Response;
+} = {}) {
+  if (pinToday) {
+    vi.useFakeTimers({ now: pinToday === true ? HOME_NOW : pinToday, toFake: ["Date"] });
+  }
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? "GET";
 
     if (url === "/api/v1/auth/me" && method === "GET") {
-      return verifiedUserResponse();
+      return verifiedUserResponse("Planeswalker", permissions, [], null, roles);
     }
 
     if (url === "/api/v1/profile/me" && method === "GET") {
-      return profileResponse({ currentSeason });
+      return profile ? profile() : profileResponse({ currentSeason });
     }
 
     if (
       url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" &&
       method === "GET"
     ) {
-      return jsonResponse({ items: [], pagination: { limit: 25, offset: 0, has_more: false } });
+      return notifications === "error"
+        ? jsonResponse({ detail: "Internal notification trace" }, { status: 500 })
+        : jsonResponse({ items: notifications, pagination: { limit: 25, offset: 0, has_more: false } });
+    }
+
+    if (url === "/api/v1/seasons/season-1/schedule?view=published" && method === "GET") {
+      return schedule();
+    }
+
+    if (url === "/api/v1/seasons/season-1/playoffs" && method === "GET") {
+      return bracket
+        ? jsonResponse({ playoff_bracket: bracket })
+        : jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 });
+    }
+
+    if (url === "/api/v1/seasons/season-1/matches/match-3/result" && method === "GET" && matchResult) {
+      return matchResult();
+    }
+
+    if (url === "/api/v1/seasons/season-1/card-pool/weekly-submission" && method === "PUT") {
+      return jsonResponse({ ...homeWeeklySubmissionBody(3, openWeeks), deck_changes: [] });
+    }
+
+    if (url === "/api/v1/seasons/season-1" && method === "GET") {
+      const envelope = seasonDetailsEnvelope() as { season: Record<string, unknown> };
+      return jsonResponse({
+        season: {
+          ...envelope.season,
+          name: "Season 4",
+          status: "active",
+          season_start_date: "2026-11-29",
+          current_user_role: "member",
+          lifecycle_phase: phase,
+          weekly_add_current_week: 3
+        }
+      });
+    }
+
+    const week = /^\/api\/v1\/seasons\/season-1\/card-pool\/weekly-submission\?week_number=(\d+)$/.exec(url)?.[1];
+    if (week && method === "GET") {
+      return homeWeeklySubmissionResponse(Number(week), openWeeks);
     }
 
     throw new Error(`Unexpected request: ${method} ${url}`);
-  }) as unknown as typeof fetch;
+  });
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  return fetchMock;
+}
+
+// The Go to tiles' titles, in order.
+function homeTileTitles(): string[] {
+  const destinations = screen.getByRole("navigation", { name: "League destinations" });
+  return Array.from(destinations.querySelectorAll(".psl-home-tile-title"), (title) => title.textContent ?? "");
 }
 
 afterEach(() => {
@@ -546,12 +881,13 @@ describe("AppShell", () => {
 
     renderHomeShell();
 
-    const seasonLink = await screen.findByRole("link", {
-      name: /Continue League Season Alpha/i
-    });
+    // A real button, named once (#691): the band's heading names the season.
+    const seasonLink = await screen.findByRole("link", { name: "Continue season" });
 
-    expect(seasonLink.className).toContain("psl-home-card-primary");
+    expect(seasonLink.className).toContain("button is-primary");
     expect(seasonLink.getAttribute("href")).toBe("/seasons/season-1");
+    expect(seasonLink.closest("section")?.getAttribute("aria-labelledby")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "League Season Alpha" })).toBe(seasonLink.closest("section"));
     expect(screen.getByRole("navigation", { name: "League destinations" })).toBeTruthy();
   });
 
@@ -565,17 +901,18 @@ describe("AppShell", () => {
 
     renderHomeShell();
 
-    const destinations = await screen.findByRole("navigation", { name: "League destinations" });
+    await screen.findByRole("navigation", { name: "League destinations" });
     await waitFor(() => {
-      expect(destinations.querySelector(".psl-home-card-primary")?.getAttribute("role")).not.toBe("status");
+      expect(document.querySelector(".psl-home-season")).not.toBeNull();
     });
-    const seasonCard = destinations.querySelector(".psl-home-card-primary");
-    // Loaded, not the error card.
-    expect(seasonCard?.getAttribute("role") ?? null).toBeNull();
+    const season = document.querySelector(".psl-home-season");
+    // Loaded, not the loading or error band.
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText("Loading your season…")).toBeNull();
     // Regular-season periods are Weeks, not Rounds (#686).
-    expect(seasonCard?.textContent ?? "").not.toMatch(/round/i);
-    expect(seasonCard?.getAttribute("href") ?? null).toBe(href);
-    expect(seasonCard?.getAttribute("aria-disabled") ?? null).toBe(href === null ? "true" : null);
+    expect(season?.textContent ?? "").not.toMatch(/round/i);
+    const links = Array.from(season?.querySelectorAll("a") ?? []);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(href === null ? [] : [href]);
   });
 
   // #743: a player who joined only the next season gets it as upcoming while another season runs.
@@ -584,7 +921,7 @@ describe("AppShell", () => {
 
     renderHomeShell();
 
-    const homeCard = await screen.findByRole("link", { name: "Continue Friday Sealed" });
+    const homeCard = await screen.findByRole("link", { name: "View season" });
     expect(homeCard.getAttribute("href")).toBe("/seasons/season-2");
     const seasonLink = await screen.findByRole("link", { name: "Season: Friday Sealed" });
     expect(seasonLink.getAttribute("href")).toBe("/seasons/season-2");
@@ -1518,6 +1855,31 @@ describe("AppShell", () => {
     expect(readCalls()).toBe(1);
     expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
+  });
+
+  // Home's All notifications asks for the Notifications view (#742); plain /profile stays on the dashboard.
+  it.each([
+    ["/profile", false],
+    ["/profile?view=notifications", true]
+  ])("opens %s on the Notifications view only when asked", async (path, opensNotifications) => {
+    const server = unreadNotificationServer(3);
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+
+    renderProfileShell(path);
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    const notificationsButton = screen.getByRole("button", { name: "Notifications" });
+    if (opensNotifications) {
+      const panel = await screen.findByRole("region", { name: "Notifications" });
+      expect(await within(panel).findAllByRole("button", { name: /^Season \d+ – / })).toHaveLength(3);
+      expect(notificationsButton.getAttribute("aria-pressed")).toBe("true");
+    } else {
+      await act(async () => {
+        await new Promise((resolve) => window.setTimeout(resolve, 50));
+      });
+      expect(screen.queryByRole("region", { name: "Notifications" })).toBeNull();
+      expect(notificationsButton.getAttribute("aria-pressed")).toBe("false");
+    }
   });
 
   it("pages through every unread notification with Load more, and reads ones from a later page (#641)", async () => {
@@ -2480,16 +2842,17 @@ describe("AppShell", () => {
   // Contrast and touch targets (#684): jsdom applies no CSS, so these read the app.css rules.
   it("gives the unread badge and every Home tile's text AA contrast, and checkboxes and small icon buttons room to tap", () => {
     // #fff8e6 on #cc3535 is 4.80:1 (#d43b3b was 4.42:1); the badge is the same in both themes.
-    expect(cssRule(".psl-home-card-notification-badge")).toContain("background: #cc3535;");
-    // At each tile's strongest glow the muted copy fell to 3.15:1 (Profile, dark); the main text color is 5.92:1 or more.
-    expect(cssRule(".psl-home-card-copy")).toContain("color: var(--text-primary);");
-    expect(cssRule(".psl-home-card.mana-planeswalker .psl-home-card-copy")).toBe("");
-    // The Season tile stays dark in the light theme, where the light theme's dark text was 1.85:1 or less on it.
-    expect(cssRule(':root[data-psl-theme="light"] .psl-home-card-primary')).toContain(
-      "--text-primary: #f4e6c8;\n  --accent-gold: #c9a35f;\n  --accent-gold-hover: #dfbd79;"
+    expect(cssRule(".psl-home-badge")).toContain("background: #cc3535;\n  color: #fff8e6;");
+    // At a tile's strongest glow the muted copy fell to 3.15:1 (Profile, dark); the main text color is 5.92:1 or more.
+    expect(cssRule(".psl-home-tile-copy")).toContain("color: var(--text-primary);");
+    // The tiles' glows are the mockup's, about half the mana glow, under the main text color (#742).
+    expect(cssRule(".psl-home-tile")).toContain("color-mix(in srgb, var(--mana-glow) 55%, transparent)");
+    // The season band stays dark in the light theme, where the light theme's dark text was 1.85:1 or less on it.
+    expect(cssRule(':root[data-psl-theme="light"] .psl-home-band')).toContain(
+      "--text-primary: #f4e6c8;\n  --text-secondary: #bfa77a;\n  --accent-gold: #c9a35f;\n  --accent-gold-hover: #dfbd79;"
     );
     // Its eyebrow sits on the blue glow's peak, where the gold is 4.34:1; the lighter gold is 5.71:1.
-    expect(cssRule(".psl-home-card-primary .psl-home-card-eyebrow")).toContain("color: var(--accent-gold-hover);");
+    expect(cssRule(".psl-home-band-eyebrow")).toContain("color: var(--accent-gold-hover);");
     expect(cssRule('input[type="checkbox"]')).toContain("min-inline-size: 1.5rem;\n  min-block-size: 1.5rem;");
     // The permission tree's expander is 44px wide too: the label beside it doesn't open it.
     expect(cssRule(".psl-admin-permission-tree-expander")).toContain("min-inline-size: var(--control-size);");
@@ -3112,7 +3475,7 @@ describe("AppShell", () => {
     expect(appStyles.match(/--control-size:/g)).toHaveLength(1);
     expect(appStyles).toContain(':root[data-psl-theme="light"]');
     expect(appStyles).not.toContain("Example theme alignment");
-    expect(appStyles).toContain(".psl-home-card-row");
+    expect(appStyles).toContain(".psl-home-tiles");
   });
 
   it("uses the demo navbar and text button styling", () => {
@@ -3128,18 +3491,13 @@ describe("AppShell", () => {
     expect(normalizedAppStyles).toContain(
       ".psl-navbar-brand-link .psl-navbar-brand-image,\n.psl-navbar-brand-static .psl-navbar-brand-image {\n  display: block;\n  width: 3.15rem;\n  height: 3.15rem;\n  max-height: none;\n  object-fit: contain;\n  filter: drop-shadow(0 0 14px rgba(214, 168, 73, 0.22));\n}"
     );
-    expect(normalizedAppStyles).toContain(".psl-home-page {");
-    expect(normalizedAppStyles).toContain("  min-height: calc(100vh - 4.5rem);");
-    expect(normalizedAppStyles).toContain("  grid-template-rows: auto auto;");
-    expect(normalizedAppStyles).toContain("  justify-content: center;");
-    expect(normalizedAppStyles).toContain("  align-content: center;");
-    expect(normalizedAppStyles).toContain("  justify-items: center;");
-    expect(normalizedAppStyles).toContain("  padding: clamp(2rem, 5vh, 4rem) 0;");
-    expect(normalizedAppStyles).toContain(".psl-home-card-primary {");
-    expect(normalizedAppStyles).toContain("  width: min(100%, 34rem);");
-    expect(normalizedAppStyles).toContain("@media screen and (max-width: 480px) {");
+    // Home is a start page for the week (#742): the season band, Your week and the tiles fit 1440×900.
+    expect(cssRule(".psl-home-page")).toContain("max-width: 72rem;");
+    expect(cssRule(".psl-home-hero-logo")).toContain("width: 84px;\n  height: 84px;");
+    // One row of tiles, two by two on phones.
+    expect(cssRule(".psl-home-tiles")).toContain("grid-auto-flow: column;\n  grid-auto-columns: minmax(0, 1fr);");
     expect(normalizedAppStyles).toContain(
-      ".psl-home-hero {\n  display: grid;\n  justify-items: center;\n  width: 100%;\n  gap: 0.45rem;\n  padding: 0;\n  position: relative;\n  z-index: 1;\n  pointer-events: none;\n  text-align: center;\n}"
+      "@media screen and (max-width: 768px) {\n  .psl-home-tiles {\n    grid-auto-flow: row;\n    grid-template-columns: repeat(2, minmax(0, 1fr));\n  }"
     );
     expect(normalizedAppStyles).toContain(
       ".psl-avatar-button {\n  width: 2.5rem;\n  height: 2.5rem;\n  justify-content: center;\n  padding: 0;\n  border-color: rgba(214, 168, 73, 0.4);\n  border-radius: 999px;\n  background: rgba(18, 14, 12, 0.82);\n  color: #fff8e6;\n  font-size: 0.8rem;\n  font-weight: 700;\n}"
@@ -3161,7 +3519,7 @@ describe("AppShell", () => {
       ".league-subtitle,\n.psl-profile-heading .subtitle {\n  color: var(--text-secondary);\n  font-family: var(--psl-font-body);\n  font-size: 1.25rem;\n  text-transform: none;\n}"
     );
     expect(normalizedAppStyles).toContain(
-      ".psl-home-card-copy {\n  max-width: 170px;\n  margin-top: 0.35rem;\n  color: var(--text-primary);\n  font-family: var(--psl-font-body);\n  font-size: 0.86rem;\n  line-height: 1.25;\n  text-transform: none;\n}"
+      ".psl-home-tile-copy {\n  color: var(--text-primary);\n  font-family: var(--psl-font-body);\n  font-size: 1rem;\n  line-height: 1.3;\n  text-transform: none;\n}"
     );
   });
 
@@ -3777,5 +4135,652 @@ describe("Season link and the user menu's Season entry", () => {
     await waitFor(() => {
       expect(screen.queryByRole("link", { name: "Season: Friday Sealed" })).toBeNull();
     });
+  });
+});
+
+describe("Home page (#742, #744)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("shows a player's season band, Your week and two tiles at a glance", async () => {
+    mockHome({
+      currentSeason: HOME_PLAYER_SEASON,
+      notifications: [
+        homeNotification(4, "Troi set your Week 3 match time", "2026-12-15T15:00:00Z"),
+        homeNotification(3, "Season 4 rules were updated", "2026-12-12T15:00:00Z"),
+        homeNotification(2, "Worf confirmed your Week 2 result", "2026-12-11T15:00:00Z"),
+        homeNotification(1, "Season 4 settings changed", "2026-12-10T15:00:00Z")
+      ],
+      pinToday: true
+    });
+
+    renderHomeShell();
+
+    // The header: an 84px logo beside the name and the tagline, "deck" in lower case.
+    // The navbar's symbol and Home's own.
+    expect(await screen.findAllByRole("img", { name: "PSL league symbol" })).toHaveLength(2);
+    expect(document.querySelector(".psl-home-hero-logo")?.getAttribute("width")).toBe("84");
+    expect(screen.getByText("Progressive Sealed League", { selector: ".psl-home-hero-name" })).toBeTruthy();
+    expect(screen.getByText("Build your deck. Battle each season. Become a legend.")).toBeTruthy();
+
+    // The season band: the eyebrow, the name once, the stage, the week and its dates, and Continue season.
+    const season = await screen.findByRole("region", { name: "Season 4" });
+    expect(within(season).getByText("Current season")).toBeTruthy();
+    expect(await within(season).findByText("Regular season · Week 3 of 9 · Dec 13 – Dec 19")).toBeTruthy();
+    expect(within(season).getByText("Active")).toBeTruthy();
+    expect(within(season).getAllByText("Season 4")).toHaveLength(1);
+    expect(within(season).getByRole("link", { name: "Continue season" }).getAttribute("href")).toBe("/seasons/season-1");
+
+    // Your week: this week's match from the schedule, the standing, the Weekly Add and what's new.
+    const week = screen.getByRole("region", { name: "Your week" });
+    const match = within(week).getByRole("article", { name: "Your match" });
+    expect(await within(match).findByText("vs Troi")).toBeTruthy();
+    expect(within(match).getByText("Week 3")).toBeTruthy();
+    expect(within(match).getByText("Time not set")).toBeTruthy();
+    expect(within(match).getByRole("link", { name: "Agree a time" }).getAttribute("href")).toBe(
+      "/seasons/season-1/matches/match-3"
+    );
+
+    const standing = within(week).getByRole("article", { name: "Standing" });
+    expect(within(standing).getByText("3rd")).toBeTruthy();
+    expect(within(standing).getByText("of 9")).toBeTruthy();
+    expect(within(standing).getByText("3-1 · 75% win rate")).toBeTruthy();
+    expect(within(standing).getByRole("link", { name: "League table" }).getAttribute("href")).toBe("/seasons/season-1");
+
+    const weeklyAdd = within(week).getByRole("article", { name: "Weekly Add" });
+    expect(within(weeklyAdd).getByText("2 packs left")).toBeTruthy();
+    expect(within(weeklyAdd).getByText("For this season")).toBeTruthy();
+    expect(await within(weeklyAdd).findByRole("button", { name: "Weekly Add" })).toBeTruthy();
+
+    // The latest three of the unread notifications Home loads for the badge.
+    const notifications = within(week).getByRole("article", { name: "Notifications" });
+    expect(await within(notifications).findByText("4 unread notifications")).toBeTruthy();
+    expect(
+      within(notifications)
+        .getAllByRole("listitem")
+        .map((item) => item.querySelector(".psl-home-notification-title")?.textContent)
+    ).toEqual(["Troi set your Week 3 match time", "Season 4 rules were updated", "Worf confirmed your Week 2 result"]);
+
+    // Go to: a player gets Profile, with the unread badge, and Vault / Deck Builder.
+    expect(homeTileTitles()).toEqual(["Profile", "Vault / Deck Builder"]);
+    const profileTile = within(screen.getByRole("navigation", { name: "League destinations" })).getByRole("link", {
+      name: /^Profile\b/
+    });
+    expect(profileTile.getAttribute("href")).toBe("/profile");
+    expect(within(profileTile).getByText("4 unread notifications")).toBeTruthy();
+    // The navbar's title stays the page's one h1 (#684).
+    expect(headingProblems()).toEqual([]);
+  });
+
+  it.each([
+    ["a player", [], ["Profile", "Vault / Deck Builder"]],
+    ["a commissioner", ["season_settings.write"], ["Profile", "Vault / Deck Builder", "Commissioner"]],
+    ["an admin", ["user_management.read"], ["Profile", "Vault / Deck Builder", "Commissioner", "Admin"]]
+  ])("gives %s their tiles in one row, by today's permission rules", async (_who, permissions, titles) => {
+    mockHome({ currentSeason: NO_SEASON, permissions });
+
+    renderHomeShell();
+
+    await screen.findByRole("region", { name: "You're not in a season right now" });
+    expect(homeTileTitles()).toEqual(titles);
+    const tiles = document.querySelector(".psl-home-tiles");
+    expect(tiles?.children).toHaveLength(titles.length);
+    expect(
+      Array.from(tiles?.querySelectorAll("a") ?? [], (tile) => tile.getAttribute("href"))
+    ).toEqual(["/profile", "/vault", "/commissioner", "/admin"].slice(0, titles.length));
+  });
+
+  it("opens Weekly Add for this week in its own window, with the season workspace's rules", async () => {
+    mockHome({ currentSeason: HOME_PLAYER_SEASON, pinToday: true });
+    vi.mocked(window.open).mockReturnValue({ focus: vi.fn() } as unknown as Window);
+    const user = userEvent.setup();
+
+    renderHomeShell();
+
+    const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
+    const button = await within(weeklyAdd).findByRole("button", { name: "Weekly Add" });
+    await waitFor(() => {
+      expect(button.getAttribute("aria-disabled")).toBe("false");
+    });
+    await user.click(button);
+
+    expect(window.open).toHaveBeenCalledWith(
+      "/window/seasons/season-1/weekly-add?week=3",
+      "psl-weekly-add",
+      expect.any(String)
+    );
+  });
+
+  it("keeps Weekly Add shut and says why when no week is open, as the season workspace does", async () => {
+    mockHome({ currentSeason: HOME_PLAYER_SEASON, openWeeks: [], pinToday: true });
+    const user = userEvent.setup();
+
+    renderHomeShell();
+
+    const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
+    expect(await within(weeklyAdd).findByText(/^No Weekly Add is open\./)).toBeTruthy();
+    const button = within(weeklyAdd).getByRole("button", { name: "Weekly Add" });
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    await user.click(button);
+    expect(window.open).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "a disputed result",
+      {
+        result_summary: {
+          status: "dispute",
+          winner_user_id: null,
+          player_one_game_wins: null,
+          player_two_game_wins: null,
+          display_text: "Dispute"
+        }
+      },
+      "Disputed",
+      "Open match"
+    ],
+    [
+      "a win",
+      {
+        status: "completed",
+        result_summary: {
+          status: "confirmed",
+          winner_user_id: "user-1",
+          player_one_game_wins: 2,
+          player_two_game_wins: 1,
+          display_text: "Planeswalker wins 2-1"
+        }
+      },
+      "You won 2-1",
+      "Open match"
+    ],
+    [
+      "a loss",
+      {
+        status: "completed",
+        result_summary: {
+          status: "confirmed",
+          winner_user_id: "user-2",
+          player_one_game_wins: 0,
+          player_two_game_wins: 2,
+          display_text: "Troi wins 0-2"
+        }
+      },
+      "Troi won 2-0",
+      "Open match"
+    ]
+  ])("shows this week's match with %s and its next step", async (_case, weekThreeMatch, status, step) => {
+    mockHome({ currentSeason: HOME_PLAYER_SEASON, pinToday: true, schedule: () => homeScheduleResponse(weekThreeMatch) });
+
+    renderHomeShell();
+
+    const match = await screen.findByRole("article", { name: "Your match" });
+    expect(await within(match).findByText("vs Troi")).toBeTruthy();
+    expect(within(match).getByText(status)).toBeTruthy();
+    expect(within(match).getByRole("link", { name: step }).getAttribute("href")).toBe(
+      "/seasons/season-1/matches/match-3"
+    );
+  });
+
+  // R1: a result can be entered only once the agreed start has passed, as on the match page (#735).
+  it.each([
+    ["later this week", "2026-12-18T01:00:00Z", "2026-12-17", "Thu, Dec 17, 8:00 PM EST", "Open match", false],
+    ["at its start", "2026-12-15T17:00:00Z", "2026-12-15", "Tue, Dec 15, 12:00 PM EST", "Enter the result", true],
+    ["already past", "2026-12-14T01:00:00Z", "2026-12-13", "Sun, Dec 13, 8:00 PM EST", "Enter the result", true]
+  ])(
+    "shows a match agreed for %s with its time, and Enter the result only from its start",
+    async (_when, agreedAt, agreedDate, status, step, isDue) => {
+      mockHome({
+        currentSeason: HOME_PLAYER_SEASON,
+        pinToday: true,
+        schedule: () => homeScheduleResponse({ agreed_match_time_at: agreedAt, agreed_match_date: agreedDate })
+      });
+
+      renderHomeShell();
+
+      const match = await screen.findByRole("article", { name: "Your match" });
+      expect(await within(match).findByText(status)).toBeTruthy();
+      expect(within(match).getByRole("link", { name: step }).getAttribute("href")).toBe(
+        "/seasons/season-1/matches/match-3"
+      );
+      expect(within(match).queryByRole("link", { name: step === "Open match" ? "Enter the result" : "Open match" })).toBeNull();
+      expect(match.classList.contains("psl-home-week-card-hot")).toBe(isDue);
+    }
+  );
+
+  it("offers Enter the result once a date agreed without a time begins, at New York midnight, without a reload", async () => {
+    // Half a second before Wed, Dec 16 begins in New York.
+    mockHome({
+      currentSeason: HOME_PLAYER_SEASON,
+      pinToday: new Date("2026-12-16T04:59:59.500Z"),
+      schedule: () => homeScheduleResponse({ agreed_match_date: "2026-12-16" })
+    });
+
+    renderHomeShell();
+
+    const match = await screen.findByRole("article", { name: "Your match" });
+    expect(await within(match).findByText(/^Wed, Dec 16\b/)).toBeTruthy();
+    expect(within(match).getByRole("link", { name: "Open match" })).toBeTruthy();
+    expect(within(match).queryByRole("link", { name: "Enter the result" })).toBeNull();
+
+    vi.setSystemTime(new Date("2026-12-16T05:00:00.000Z"));
+
+    expect(await within(match).findByRole("link", { name: "Enter the result" }, { timeout: 2000 })).toBeTruthy();
+    expect(screen.getByRole("article", { name: "Your match" })).toBe(match);
+  });
+
+  // R2: the schedule doesn't say who entered a result; the result the match page reads does (#741 frame 3).
+  it.each([
+    ["the player who entered it", "user-1", "Waiting for Troi", "Open match", false],
+    ["the player who answers it", "user-2", "Troi entered a result", "Confirm or dispute", true]
+  ])("shows an entered result to %s with their next step", async (_who, entrantId, status, step, isDue) => {
+    const fetchMock = mockHome({
+      currentSeason: HOME_PLAYER_SEASON,
+      matchResult: () => homeMatchResultResponse(entrantId),
+      pinToday: true,
+      schedule: () => homeScheduleResponse(HOME_ENTERED_SUMMARY)
+    });
+
+    renderHomeShell();
+
+    const match = await screen.findByRole("article", { name: "Your match" });
+    expect(await within(match).findByText(status)).toBeTruthy();
+    expect(within(match).getByRole("link", { name: step }).getAttribute("href")).toBe(
+      "/seasons/season-1/matches/match-3"
+    );
+    expect(match.classList.contains("psl-home-week-card-hot")).toBe(isDue);
+    // Only this week's entered match is read.
+    expect(fetchMock.mock.calls.filter(([input]) => String(input).endsWith("/result")).map(([input]) => String(input))).toEqual([
+      "/api/v1/seasons/season-1/matches/match-3/result"
+    ]);
+  });
+
+  it("keeps a neutral Awaiting confirmation when the entered result can't be read", async () => {
+    mockHome({
+      currentSeason: HOME_PLAYER_SEASON,
+      matchResult: () => jsonResponse({ detail: "Internal result trace" }, { status: 500 }),
+      pinToday: true,
+      schedule: () => homeScheduleResponse(HOME_ENTERED_SUMMARY)
+    });
+
+    renderHomeShell();
+
+    const match = await screen.findByRole("article", { name: "Your match" });
+    expect(await within(match).findByText("Awaiting confirmation")).toBeTruthy();
+    expect(within(match).getByRole("link", { name: "Open match" })).toBeTruthy();
+    expect(match.classList.contains("psl-home-week-card-hot")).toBe(false);
+    expect(match.textContent).not.toContain("Internal result trace");
+  });
+
+  it("shows the settled result when the entry is confirmed while Home reads it", async () => {
+    mockHome({
+      currentSeason: HOME_PLAYER_SEASON,
+      matchResult: () =>
+        homeMatchResultResponse("user-2", {
+          status: "confirmed",
+          winner_user_id: "user-1",
+          player_one_game_wins: 2,
+          player_two_game_wins: 1,
+          auto_confirm_at: null
+        }),
+      pinToday: true,
+      schedule: () => homeScheduleResponse(HOME_ENTERED_SUMMARY)
+    });
+
+    renderHomeShell();
+
+    const match = await screen.findByRole("article", { name: "Your match" });
+    expect(await within(match).findByText("You won 2-1")).toBeTruthy();
+    expect(within(match).getByRole("link", { name: "Open match" })).toBeTruthy();
+    expect(within(match).queryByText("Troi entered a result")).toBeNull();
+    expect(within(match).queryByRole("link", { name: "Confirm or dispute" })).toBeNull();
+  });
+
+  // R3: once the regular season is over, Home shows the playoffs, never the last regular match; after the playoff
+  // window with no published bracket (none, or a draft), no match at all (AID-660).
+  it.each([
+    [
+      "an assigned playoff match",
+      "playoffs",
+      homePlayoffBracket([
+        homePlayoffMatch({ match_id: "match-p1", player_one_user_id: "user-1", player_two_user_id: "user-3" })
+      ]),
+      "Playoffs · Semifinal 1",
+      ["vs Worf", "Semifinal 1", "Time not set"],
+      { name: "Agree a time", href: "/seasons/season-1/matches/match-p1" }
+    ],
+    [
+      "a bracket slot still waiting for its opponent",
+      "playoffs",
+      homePlayoffBracket([
+        homePlayoffMatch({
+          match_id: "match-p1",
+          player_one_user_id: "user-1",
+          player_two_user_id: "user-3",
+          winner_user_id: "user-1",
+          loser_user_id: "user-3",
+          result_status: "confirmed"
+        }),
+        homePlayoffMatch({
+          round_number: 2,
+          match_number: 3,
+          label: "Championship",
+          bracket_stage: "championship",
+          player_one_user_id: "user-1"
+        })
+      ]),
+      "Playoffs · Championship",
+      ["Waiting for your opponent", "Championship"],
+      null
+    ],
+    ["no published bracket yet", "playoffs", null, "Playoffs", ["Waiting for the playoff bracket"], null],
+    ["the playoff window over with no published bracket", "archive_ready", null, "Season over", ["No match to play"], null],
+    ["an overdue archive with no published bracket", "archive_overdue", null, "Season over", ["No match to play"], null],
+    // A bracket published late still wins over the phase (AID-661).
+    [
+      "a playoff match from a bracket published after the window",
+      "archive_ready",
+      homePlayoffBracket([
+        homePlayoffMatch({ match_id: "match-p1", player_one_user_id: "user-1", player_two_user_id: "user-3" })
+      ]),
+      "Playoffs · Semifinal 1",
+      ["vs Worf", "Semifinal 1", "Time not set"],
+      { name: "Agree a time", href: "/seasons/season-1/matches/match-p1" }
+    ]
+  ])("shows %s (%s), not the last regular match", async (_case, phase, bracket, band, card, link) => {
+    mockHome({
+      bracket,
+      currentSeason: HOME_PLAYER_SEASON,
+      phase,
+      pinToday: true,
+      // Week 3 against Troi is over; the regular schedule's roster names the playoff opponent.
+      schedule: () =>
+        homeScheduleResponse(
+          {
+            status: "completed",
+            result_summary: {
+              status: "confirmed",
+              winner_user_id: "user-1",
+              player_one_game_wins: 2,
+              player_two_game_wins: 0,
+              display_text: "Planeswalker wins 2-0"
+            }
+          },
+          [homeSchedulePlayer("user-1", "Planeswalker"), homeSchedulePlayer("user-2", "Troi"), homeSchedulePlayer("user-3", "Worf")]
+        )
+    });
+
+    renderHomeShell();
+
+    const season = await screen.findByRole("region", { name: "Season 4" });
+    expect(await within(season).findByText(band)).toBeTruthy();
+    expect(season.querySelector(".psl-home-band-detail")?.textContent).toBe(band);
+    expect(season.textContent).not.toMatch(/Regular season|Week 3/);
+    // A season whose play is over isn't called Active, though the profile still gives the player a record.
+    expect(season.querySelector(".psl-home-band-chip")?.textContent ?? null).toBe(band === "Season over" ? null : "Active");
+    const match = screen.getByRole("article", { name: "Your match" });
+    for (const text of card) {
+      expect(await within(match).findByText(text)).toBeTruthy();
+    }
+    expect(match.textContent).not.toMatch(/Troi|Week 3|won/);
+    expect(
+      Array.from(match.querySelectorAll("a"), (anchor) => ({ name: anchor.textContent?.replace(" ›", ""), href: anchor.getAttribute("href") }))
+    ).toEqual(link ? [link] : []);
+  });
+
+  // R4: the packs left follow a Weekly Add saved in its window or in the page, without a reload.
+  it("updates the packs left after a Weekly Add saved in its own window, and not for another season's", async () => {
+    let packsRemaining = "2 packs (30 cards) left of 15";
+    const fetchMock = mockHome({
+      currentSeason: HOME_PLAYER_SEASON,
+      pinToday: true,
+      profile: () => profileResponse({ currentSeason: { ...HOME_PLAYER_SEASON, packs_remaining: packsRemaining } })
+    });
+    const profileLoads = () =>
+      fetchMock.mock.calls.filter(([input]) => String(input) === "/api/v1/profile/me").length;
+    const weeklyAddWindow = new BroadcastChannel("psl");
+    onTestFinished(() => weeklyAddWindow.close());
+
+    renderHomeShell();
+
+    const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
+    expect(within(weeklyAdd).getByText("2 packs left")).toBeTruthy();
+    await within(weeklyAdd).findByRole("button", { name: "Weekly Add" });
+    const loadsBefore = profileLoads();
+
+    packsRemaining = "1 pack (15 cards) left of 15";
+    weeklyAddWindow.postMessage({ deckIds: [], from: "weekly-add-window", seasonId: "season-2", type: "season-pool-changed" });
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    });
+    expect(profileLoads()).toBe(loadsBefore);
+    expect(within(weeklyAdd).getByText("2 packs left")).toBeTruthy();
+
+    weeklyAddWindow.postMessage({ deckIds: [], from: "weekly-add-window", seasonId: "season-1", type: "season-pool-changed" });
+
+    expect(await within(weeklyAdd).findByText("1 pack left")).toBeTruthy();
+    expect(screen.getByRole("article", { name: "Weekly Add" })).toBe(weeklyAdd);
+    expect(screen.queryByText("Loading your season…")).toBeNull();
+  });
+
+  it("updates the packs left after a Weekly Add saved in the page when the browser blocks its window", async () => {
+    let packsRemaining = "2 packs (30 cards) left of 15";
+    mockHome({
+      currentSeason: HOME_PLAYER_SEASON,
+      pinToday: true,
+      profile: () => profileResponse({ currentSeason: { ...HOME_PLAYER_SEASON, packs_remaining: packsRemaining } })
+    });
+    const user = userEvent.setup();
+
+    renderHomeShell();
+
+    const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
+    const button = await within(weeklyAdd).findByRole("button", { name: "Weekly Add" });
+    await waitFor(() => {
+      expect(button.getAttribute("aria-disabled")).toBe("false");
+    });
+    await user.click(button);
+    const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    expect(within(dialog).getByText("Your browser blocked the window, so it's shown here.")).toBeTruthy();
+
+    packsRemaining = "1 pack (15 cards) left of 15";
+    await user.click(await within(dialog).findByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
+
+    expect(await within(weeklyAdd).findByText("1 pack left")).toBeTruthy();
+    expect(screen.getByRole("article", { name: "Weekly Add" })).toBe(weeklyAdd);
+  });
+
+  // R5: All notifications opens Profile's Notifications view, with every unread one, in one click.
+  it("opens Profile's Notifications view from All notifications, without a second click", async () => {
+    mockHome({
+      currentSeason: HOME_PLAYER_SEASON,
+      notifications: [
+        homeNotification(4, "Troi set your Week 3 match time", "2026-12-15T15:00:00Z"),
+        homeNotification(3, "Season 4 rules were updated", "2026-12-12T15:00:00Z"),
+        homeNotification(2, "Worf confirmed your Week 2 result", "2026-12-11T15:00:00Z"),
+        homeNotification(1, "Season 4 settings changed", "2026-12-10T15:00:00Z")
+      ],
+      pinToday: true
+    });
+    const user = userEvent.setup();
+
+    renderHomeShell();
+
+    const notifications = await screen.findByRole("article", { name: "Notifications" });
+    await user.click(within(notifications).getByRole("link", { name: "All notifications" }));
+
+    // All four unread, the one Home's three-line preview leaves out too, each named by its season and kind.
+    const panel = await screen.findByRole("region", { name: "Notifications" });
+    expect(await within(panel).findAllByRole("button", { name: /^Season 4 – / })).toHaveLength(4);
+  });
+
+  it("says the notifications aren't available when they fail to load, not an empty list", async () => {
+    mockHome({ currentSeason: HOME_PLAYER_SEASON, notifications: "error", pinToday: true });
+
+    renderHomeShell();
+
+    const notifications = await screen.findByRole("article", { name: "Notifications" });
+    expect(await within(notifications).findByText("Not available")).toBeTruthy();
+    expect(within(notifications).queryByText("No unread notifications.")).toBeNull();
+    expect(notifications.textContent).not.toContain("Internal notification trace");
+    expect(within(notifications).getByRole("link", { name: "All notifications" })).toBeTruthy();
+  });
+
+  it("says Bye this week on a bye week, with no match to open", async () => {
+    mockHome({
+      currentSeason: { ...HOME_PLAYER_SEASON, has_bye: true },
+      pinToday: true,
+      schedule: () =>
+        homeScheduleResponse({
+          is_bye: true,
+          player_one: null,
+          player_two: null,
+          bye_player: homeSchedulePlayer("user-1", "Planeswalker")
+        })
+    });
+
+    renderHomeShell();
+
+    const match = await screen.findByRole("article", { name: "Your match" });
+    expect(await within(match).findByText("Bye this week")).toBeTruthy();
+    expect(within(match).getByText("No match in Week 3")).toBeTruthy();
+    expect(within(match).queryByRole("link")).toBeNull();
+  });
+
+  // #744: the eyebrow matches the state. A player gets an upcoming season only when they joined it; an admin gets
+  // the next one whether or not they are in it (AID-655).
+  it.each([
+    ["a player", ["member"], "Your next season"],
+    ["an admin", ["member", "admin"], "Upcoming season"]
+  ])("shows %s an upcoming season's start, set, deck size and player limit, with View season and no Your week", async (_who, roles, eyebrow) => {
+    mockHome({
+      roles,
+      currentSeason: {
+        state: "upcoming",
+        season_id: "season-2",
+        season_name: "Season 5",
+        allowed_set: { id: "set-2", code: "fdn", name: "Foundations" },
+        allowed_set_display: "Foundations (FDN)",
+        start_date: "2027-01-31",
+        deck_size: 40,
+        participant_limit: 12
+      }
+    });
+
+    renderHomeShell();
+
+    const season = await screen.findByRole("region", { name: "Season 5" });
+    expect(season.querySelector(".psl-home-band-eyebrow")?.textContent).toBe(eyebrow);
+    expect(within(season).getByText("Starts Sun, Jan 31, 2027")).toBeTruthy();
+    expect(
+      Array.from(season.querySelectorAll("dt"), (term) => [term.textContent, term.nextElementSibling?.textContent])
+    ).toEqual([
+      ["Set", "Foundations (FDN)"],
+      ["Deck size", "40"],
+      ["Player limit", "12"]
+    ]);
+    expect(within(season).getByRole("link", { name: "View season" }).getAttribute("href")).toBe("/seasons/season-2");
+    expect(screen.queryByText("Current season")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Your week" })).toBeNull();
+  });
+
+  // #744: no "Current season" title, and no bare server message.
+  it.each([
+    ["none", { state: "none", season_id: null, season_name: null, message: "No active season" }],
+    ["not_participating", { state: "not_participating", season_id: null, season_name: null, message: "Not participating." }]
+  ])("tells a player in no season they aren't in one, and keeps the tiles: %s", async (_state, currentSeason) => {
+    mockHome({ currentSeason });
+
+    renderHomeShell();
+
+    const season = await screen.findByRole("region", { name: "You're not in a season right now" });
+    expect(within(season).getByText("When a commissioner invites you, the invite shows in your notifications.")).toBeTruthy();
+    expect(within(season).queryByRole("link")).toBeNull();
+    expect(screen.queryByText(/Current season/)).toBeNull();
+    expect(screen.queryByText(/No active season|Not participating/)).toBeNull();
+    expect(screen.queryByRole("region", { name: "Your week" })).toBeNull();
+    expect(homeTileTitles()).toEqual(["Profile", "Vault / Deck Builder"]);
+  });
+
+  it("tells an admin who isn't playing the current season so, with Continue season and no Your week", async () => {
+    mockHome({
+      currentSeason: {
+        state: "current",
+        season_id: "season-1",
+        season_name: "Season 4",
+        allowed_set: { id: "set-1", code: "trk", name: "Star Trek" },
+        start_date: "2026-11-29",
+        deck_size: 40,
+        participant_limit: 9,
+        message: "Admin access."
+      },
+      permissions: ["user_management.read"],
+      pinToday: true
+    });
+
+    renderHomeShell();
+
+    const season = await screen.findByRole("region", { name: "Season 4" });
+    expect(within(season).getByText("Current season")).toBeTruthy();
+    expect(await within(season).findByText("Week 3 of 9 · You're not playing; you can view it as an admin")).toBeTruthy();
+    expect(within(season).getByRole("link", { name: "Continue season" }).getAttribute("href")).toBe("/seasons/season-1");
+    expect(screen.queryByText("Admin access.")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Your week" })).toBeNull();
+  });
+
+  // #744: loading keeps its status role.
+  it("says Loading your season… to screen readers while the profile loads", async () => {
+    let answerProfile: (response: Response) => void = () => undefined;
+    const profileAnswer = new Promise<Response>((resolve) => {
+      answerProfile = resolve;
+    });
+    // The menu and the page both load the profile, and a body reads only once.
+    mockHome({ currentSeason: HOME_PLAYER_SEASON, profile: () => profileAnswer.then((response) => response.clone()) });
+
+    renderHomeShell();
+
+    const loading = await screen.findByText("Loading your season…");
+    expect(loading.closest('[role="status"]')).not.toBeNull();
+    expect(screen.queryByRole("region", { name: "Season 4" })).toBeNull();
+
+    await act(async () => {
+      answerProfile(profileResponse({ currentSeason: HOME_PLAYER_SEASON }));
+    });
+
+    expect(await screen.findByRole("region", { name: "Season 4" })).toBeTruthy();
+    expect(screen.queryByText("Loading your season…")).toBeNull();
+  });
+
+  // #744: an error says so plainly, stays an alert, and Try again loads the profile again.
+  it("says We couldn't load your season. with Try again, which loads the profile again", async () => {
+    let profileFails = true;
+    const fetchMock = mockHome({
+      profile: () =>
+        profileFails
+          ? jsonResponse({ detail: "Internal profile trace" }, { status: 500 })
+          : profileResponse({ currentSeason: HOME_PLAYER_SEASON })
+    });
+    const user = userEvent.setup();
+
+    renderHomeShell();
+
+    const message = await screen.findByText("We couldn't load your season.");
+    const alert = message.closest('[role="alert"]') as HTMLElement;
+    expect(alert).not.toBeNull();
+    expect(alert.textContent).not.toContain("Internal profile trace");
+    expect(screen.queryByText(/Try again later/)).toBeNull();
+    const profileLoads = () =>
+      fetchMock.mock.calls.filter(([input]) => String(input) === "/api/v1/profile/me").length;
+    const loadsBefore = profileLoads();
+
+    profileFails = false;
+    await user.click(within(alert).getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByRole("region", { name: "Season 4" })).toBeTruthy();
+    expect(profileLoads()).toBeGreaterThan(loadsBefore);
+    expect(screen.queryByText("We couldn't load your season.")).toBeNull();
   });
 });

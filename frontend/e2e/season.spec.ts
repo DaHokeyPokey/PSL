@@ -125,8 +125,10 @@ async function freePairs(page: Page, seasonPath: string): Promise<PlayedMatch[]>
 
 async function activeSeasonHref(page: Page): Promise<string> {
   const seasonHref =
-    (await page.getByRole("link", { name: new RegExp(`Continue ${activeSeasonName}`, "i") }).getAttribute("href")) ??
-    "";
+    (await page
+      .getByRole("region", { name: activeSeasonName })
+      .getByRole("link", { name: "Continue season" })
+      .getAttribute("href")) ?? "";
   expect(seasonHref).toMatch(/^\/seasons\/[0-9a-f-]+$/i);
   return seasonHref;
 }
@@ -136,12 +138,11 @@ test.describe("season journeys", () => {
     page
   }) => {
     await loginAs(page, users.member);
-    await expectGridLayout(page, ".psl-home-hero");
-    await expectFlexLayout(page, ".psl-home-card-row");
+    await expectFlexLayout(page, ".psl-home-hero");
+    await expectGridLayout(page, ".psl-home-tiles");
 
-    const seasonLink = page.getByRole("link", {
-      name: new RegExp(`Continue ${activeSeasonName}`, "i"),
-    });
+    // The season band names the season once; its button is Continue season (#742).
+    const seasonLink = page.getByRole("region", { name: activeSeasonName }).getByRole("link", { name: "Continue season" });
     await expect(seasonLink).toBeVisible();
     const seasonHref = await seasonLink.getAttribute("href");
     expect(seasonHref).toMatch(/^\/seasons\/[0-9a-f-]+$/i);

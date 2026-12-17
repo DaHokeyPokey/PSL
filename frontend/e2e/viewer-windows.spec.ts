@@ -49,8 +49,10 @@ test("member opens viewers in their own windows", async ({ context, page }) => {
   await context.route("**/api/v1/seasons/*/card-pool/weekly-submission**", serveOpenWeek);
   await loginAs(page, users.member);
   const seasonHref =
-    (await page.getByRole("link", { name: new RegExp(`Continue ${activeSeasonName}`, "i") }).getAttribute("href")) ??
-    "";
+    (await page
+      .getByRole("region", { name: activeSeasonName })
+      .getByRole("link", { name: "Continue season" })
+      .getAttribute("href")) ?? "";
   expect(seasonHref).toMatch(/^\/seasons\/[0-9a-f-]+$/i);
 
   await test.step("opens a card from the Vault in the in-page pop-up, never its own window (#523)", async () => {

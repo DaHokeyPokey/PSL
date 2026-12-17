@@ -9,7 +9,7 @@ import {
   useRef,
   useState
 } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { changePassword } from "../../api/auth";
 import { ApiClientError } from "../../api/client";
@@ -130,6 +130,15 @@ export function ProfilePage() {
   const notificationListRef = useRef(0);
   // A page the server worked out before a read reached it can land after the read; pages drop these (#641).
   const readNotificationIdsRef = useRef(new Set<string>());
+  // Home's All notifications asks for the Notifications view (#742); plain /profile starts on the dashboard.
+  const location = useLocation();
+  const opensNotificationsRef = useRef(new URLSearchParams(location.search).get("view") === "notifications");
+  useEffect(() => {
+    if (opensNotificationsRef.current && session.status === "authenticated") {
+      opensNotificationsRef.current = false;
+      void openNotifications();
+    }
+  });
   const [notificationError, setNotificationError] = useState<string | null>(null);
   const [isSubmittingInviteAction, setIsSubmittingInviteAction] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
