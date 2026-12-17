@@ -5423,6 +5423,113 @@ describe("season routes", () => {
       expect(lastBody(fetchMock, "PATCH", "/matches/match-1/result")).toMatchObject({ season_deck_id: "deck-1" });
     });
 
+    // In another window the player makes Week Two Aggro and moves their entry to it.
+    function entryOnNewDeck(): Response {
+      return jsonResponse(
+        matchResultEnvelope("pending", [
+          resultSubmissionEnvelope("Played on stream.", {
+            season_deck_id: "deck-2",
+            season_deck_name: "Week Two Aggro",
+            updated_at: "2026-06-07T21:00:00Z"
+          })
+        ])
+      );
+    }
+
+    function decksWithNewDeck(): unknown {
+      const { decks } = seasonDecksEnvelope() as { decks: Record<string, unknown>[] };
+      return { decks: [...decks, { ...decks[0], id: "deck-2", name: "Week Two Aggro", position: 2 }] };
+    }
+
+    function resultNote(): HTMLTextAreaElement {
+      return screen.getByLabelText("Result note") as HTMLTextAreaElement;
+    }
+
+    it.each([
+      ["is slow", () => new Promise<Response>(() => undefined)],
+      ["fails", unavailable]
+    ])("keeps an entry's deck that is newer than the loaded deck list, when the list's refresh %s", async (_, refresh) => {
+      const server = liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope()])) });
+      let deckLoads = 0;
+      const fetchMock = renderLiveMatch(server, (method, url) => {
+        if (method === "PATCH") {
+          return entryOnNewDeck();
+        }
+        return url.includes("/decks/") && ++deckLoads === 2 ? refresh() : undefined;
+      });
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
+
+      server.result = entryOnNewDeck;
+      server.decks = decksWithNewDeck();
+      focusTab();
+      await waitFor(() => expect(resultNote().value).toBe("Played on stream."));
+      await waitFor(() => expect(deckLoads).toBe(2));
+      await settle();
+      expect(screen.queryByRole("option", { name: /\(deleted\)/ })).toBeNull();
+      await user.type(resultNote(), " Fixed.");
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      await confirmStep(user, "Save changes");
+
+      expect(await screen.findByText("Result updated.")).toBeTruthy();
+      expect(lastBody(fetchMock, "PATCH", "/matches/match-1/result")).toMatchObject({
+        note: "Played on stream. Fixed.",
+        season_deck_id: "deck-2"
+      });
+    });
+
+    // A note-only Save of the entry on Week Two Aggro, opened while the deck list's refresh is held.
+    async function openSaveWhileDeckListHeld(arrivingDecks: unknown) {
+      const server = liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope()])) });
+      let deckLoads = 0;
+      let answerDecks: () => void = () => undefined;
+      const fetchMock = renderLiveMatch(server, (method, url) => {
+        if (method === "PATCH") {
+          return entryOnNewDeck();
+        }
+        if (url.includes("/decks/") && ++deckLoads === 2) {
+          return new Promise<Response>((resolve) => (answerDecks = () => resolve(jsonResponse(arrivingDecks))));
+        }
+        return undefined;
+      });
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
+
+      server.result = entryOnNewDeck;
+      focusTab();
+      await waitFor(() => expect(resultNote().value).toBe("Played on stream."));
+      await user.type(resultNote(), " Fixed.");
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      await findStepDialog("Save changes");
+      act(() => answerDecks());
+      await settle();
+      return { fetchMock, user };
+    }
+
+    it("keeps a Save step open and sends the entry's newer deck when the deck list listing it arrives meanwhile", async () => {
+      const { fetchMock, user } = await openSaveWhileDeckListHeld(decksWithNewDeck());
+
+      await confirmStep(user, "Save changes");
+
+      expect(await screen.findByText("Result updated.")).toBeTruthy();
+      expect(lastBody(fetchMock, "PATCH", "/matches/match-1/result")).toMatchObject({
+        note: "Played on stream. Fixed.",
+        season_deck_id: "deck-2"
+      });
+    });
+
+    it("closes a Save step unrun when the deck list that arrives meanwhile no longer has the entry's deck", async () => {
+      const { fetchMock } = await openSaveWhileDeckListHeld({ decks: [] });
+
+      expect(
+        await screen.findByText("The deck you chose is no longer available. Review your choice and try again.")
+      ).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(patchCount(fetchMock)).toBe(0);
+    });
+
     it("closes an open Save step unrun when another window changes the entry, and says so", async () => {
       const server = liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope()])) });
       const fetchMock = renderLiveMatch(server);
@@ -5440,10 +5547,72 @@ describe("season routes", () => {
         );
       focusTab();
 
-      expect(await screen.findByText("This entry changed in another window. Review it and try again.")).toBeTruthy();
+      expect(await screen.findByText("This result changed. Review its current status.")).toBeTruthy();
       expect(screen.queryByRole("dialog")).toBeNull();
       expect((screen.getByLabelText("Result note") as HTMLTextAreaElement).value).toBe("Changed elsewhere.");
       expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "PATCH")).toBe(false);
+    });
+
+    function patchCount(fetchMock: ReturnType<typeof vi.fn>): number {
+      return fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PATCH").length;
+    }
+
+    it("closes a Save step whose run failed when another window changed the entry meanwhile, and sends nothing more", async () => {
+      const server = liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope()])) });
+      let answerPatch: (response: Response) => void = () => undefined;
+      const fetchMock = renderLiveMatch(server, (method) =>
+        method === "PATCH" ? new Promise<Response>((resolve) => (answerPatch = resolve)) : undefined
+      );
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      await confirmStep(user, "Save changes");
+      await waitFor(() => expect(patchCount(fetchMock)).toBe(1));
+
+      // While the save is on its way, the player changes only the note in another window, and this page shows it.
+      server.result = () =>
+        jsonResponse(
+          matchResultEnvelope("pending", [
+            resultSubmissionEnvelope("Changed elsewhere.", { updated_at: "2026-06-07T21:00:00Z" })
+          ])
+        );
+      focusTab();
+      await waitFor(() =>
+        expect((screen.getByLabelText("Result note") as HTMLTextAreaElement).value).toBe("Changed elsewhere.")
+      );
+      act(() => answerPatch(unavailable()));
+
+      expect(await screen.findByText("This result changed. Review its current status.")).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(patchCount(fetchMock)).toBe(1);
+    });
+
+    it("keeps a Save step whose run failed open for a retry when the entry is unchanged, and the retry sends", async () => {
+      const server = liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope()])) });
+      let answerPatch: (response: Response) => void = () => undefined;
+      const fetchMock = renderLiveMatch(server, (method) =>
+        method === "PATCH" ? new Promise<Response>((resolve) => (answerPatch = resolve)) : undefined
+      );
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      await confirmStep(user, "Save changes");
+      await waitFor(() => expect(patchCount(fetchMock)).toBe(1));
+
+      // A refresh while the save is on its way finds the entry as it was.
+      const resultLoads = loadCount(fetchMock, "/matches/match-1/result");
+      focusTab();
+      await waitFor(() => expect(loadCount(fetchMock, "/matches/match-1/result")).toBe(resultLoads + 1));
+      await settle();
+      act(() => answerPatch(unavailable()));
+      expect(await findStepDialog("Save changes")).toBeTruthy();
+
+      await confirmStep(user, "Save changes");
+      await waitFor(() => expect(patchCount(fetchMock)).toBe(2));
+      act(() => answerPatch(jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope()]))));
+
+      expect(await screen.findByText("Result updated.")).toBeTruthy();
+      expect(screen.queryByText("This result changed. Review its current status.")).toBeNull();
     });
 
     it.each([
