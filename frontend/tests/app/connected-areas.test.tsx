@@ -498,8 +498,11 @@ describe("Card Pool table weeks and packs: the Weekly Add's weeks, every League 
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     renderAt("/seasons/season-1");
 
-    const poolRegion = await screen.findByRole("region", { name: "Card Pool" });
-    const week = within(poolRegion).getByRole("combobox", { name: "Card Pool week" }) as HTMLSelectElement;
+    const user = userEvent.setup();
+    const poolRegion = await screen.findByRole("region", { name: "Players" });
+    await user.click(within(poolRegion).getByRole("button", { name: "Card pools" }));
+    // The page's one week picker (#693).
+    const week = screen.getByRole("combobox", { name: "Week" }) as HTMLSelectElement;
     // It opens on the current week, Week 2, not the Weekly Add's (AID-420): by the Weekly Add's name for
     // that week, stored week 3, and it asks for round 2.
     expect(week.selectedOptions[0]?.textContent).toBe(weeklyAddWeekLabel(3));
@@ -507,7 +510,7 @@ describe("Card Pool table weeks and packs: the Weekly Add's weeks, every League 
       "/api/v1/seasons/season-1/card-pool/breakdown?week=2",
       expect.objectContaining({ credentials: "include" })
     );
-    expect(fetchMock.mock.calls.filter(([input]) => String(input).includes("/card-pool/"))).toHaveLength(1);
+    expect(fetchMock.mock.calls.filter(([input]) => String(input).includes("/card-pool/breakdown"))).toHaveLength(1);
     // Draft Fan's bye does not take them off the table.
     const table = within(poolRegion).getByRole("table", { name: "Pool rarity breakdown" });
     for (const name of ["Planeswalker", "Ember Mage", "Draft Fan"]) {
@@ -515,7 +518,6 @@ describe("Card Pool table weeks and packs: the Weekly Add's weeks, every League 
     }
 
     // A name opens that player's pool as of the table's week, and its count is the week's Total (#655).
-    const user = userEvent.setup();
     await user.selectOptions(week, "round-1");
     const emberTotal = () =>
       within(poolRegion).getByRole("row", { name: /Ember Mage/ }).lastElementChild?.textContent;
@@ -597,15 +599,14 @@ describe("Current week: the same week on every page", () => {
     vi.restoreAllMocks();
   });
 
-  it("season page League Table, Weekly Matches and Card Pool", async () => {
+  it("season page week picker, for the players, matches and card pools (#693)", async () => {
     renderAt("/seasons/season-1");
 
     const board = await screen.findByLabelText("Week 2 pairings");
     expect(within(board).getByRole("article", { name: "Match 1: Planeswalker vs Draft Fan" })).toBeTruthy();
-    for (const name of ["League Table week", "Weekly Matches week", "Card Pool week"]) {
-      const week = screen.getByRole("combobox", { name }) as HTMLSelectElement;
-      expect(week.selectedOptions[0]?.textContent).toBe("Week 2");
-    }
+    const week = screen.getByRole("combobox", { name: "Week" }) as HTMLSelectElement;
+    expect(week.selectedOptions[0]?.textContent).toBe("Week 2");
+    expect(screen.getAllByRole("combobox")).toHaveLength(1);
   });
 
   it("commissioner dashboard week label", async () => {

@@ -58,10 +58,14 @@ describe("anti-blink loading UX", () => {
     expect(appShell).toContain("seasonVaultTitle");
     expect(appShell).toContain("seasonName: currentSeason.seasonName");
     expect(appShell).toContain("handleUserMenuNavigation(item.path, item.state)");
+    // Home's season band and Standing card pass the season's name on (#742).
     expect(homePage).toContain("const linkState = { seasonName: season.seasonName };");
     expect(homePage).toContain("state={linkState}");
-    expect(seasonPage).toContain("routeSeasonName");
-    expect(seasonPage).toContain("navigate(`/seasons/${seasonId}/season-vault-deck-builder?open=${open}`, {");
+    // The season page's top bar reads "Season" before and after its fetches (#704); it passes the name on.
+    expect(seasonPage).toContain(
+      "navigate(`/seasons/${encodeURIComponent(season.id)}/season-vault-deck-builder?open=${open}`, {"
+    );
+    expect(seasonPage).toContain("state: { seasonName: season.name }");
     expect(scheduleViews).toContain("state={{ seasonName: season.name }}");
     expect(seasonVault).toContain("routeSeasonName");
   });

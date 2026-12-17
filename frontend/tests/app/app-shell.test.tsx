@@ -1,7 +1,7 @@
 /// <reference types="node" />
 
 import { lazy, useEffect, type ReactNode } from "react";
-import { Route, Routes, useLocation } from "react-router-dom";
+import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { AppShell, SEASON_LINK_STORAGE_KEY } from "../../src/app/AppShell";
 import { timeZoneName } from "../../src/app/formatTime";
 import { AppRoutes } from "../../src/routes/AppRoutes";
-import { cascadedValue } from "../cssCascade";
+import { cascadedValue, cssRules, declarations } from "../cssCascade";
 import { headingProblems } from "../headings";
 import { switchTimeZone } from "../timeZone";
 
@@ -3751,6 +3751,71 @@ describe("Season link and the user menu's Season entry", () => {
     expect(seasonLink.getAttribute("aria-current")).toBeNull();
   });
 
+  it("folds the top bar's links into a menu button on phones, which opens them and shuts them on a move (#691)", async () => {
+    mockShellSeason({ state: "current", season_id: "season-1", season_name: "League Season Alpha" });
+    const user = userEvent.setup();
+    const paths: string[] = [];
+    let goBack: () => void = () => undefined;
+    function BackHandle() {
+      const navigate = useNavigate();
+      goBack = () => void navigate(-1);
+      return null;
+    }
+
+    render(
+      <MemoryDataRouter initialEntries={["/profile"]}>
+        <Routes>
+          <Route element={<AppShell />}>
+            <Route
+              element={
+                <>
+                  <PathRecorder onPathChange={(path) => paths.push(path)} />
+                  <BackHandle />
+                </>
+              }
+              path="*"
+            />
+          </Route>
+        </Routes>
+      </MemoryDataRouter>
+    );
+
+    const primaryNavigation = await screen.findByRole("navigation", { name: "Primary destinations" });
+    const menuButton = screen.getByRole("button", { name: "Menu" });
+    expect(menuButton.getAttribute("aria-expanded")).toBe("false");
+    expect(menuButton.getAttribute("aria-controls")).toBe(primaryNavigation.id);
+    expect(primaryNavigation.className).not.toContain("is-open");
+
+    await user.click(menuButton);
+
+    expect(menuButton.getAttribute("aria-expanded")).toBe("true");
+    expect(primaryNavigation.className).toContain("is-open");
+
+    await user.click(within(primaryNavigation).getByRole("link", { name: "Go to Home" }));
+
+    await waitFor(() => {
+      expect(paths.at(-1)).toBe("/home");
+    });
+    expect(menuButton.getAttribute("aria-expanded")).toBe("false");
+    expect(primaryNavigation.className).not.toContain("is-open");
+
+    // Back to the page it was opened on: it stays shut.
+    act(() => goBack());
+    await waitFor(() => {
+      expect(paths.at(-1)).toBe("/profile");
+    });
+    expect(menuButton.getAttribute("aria-expanded")).toBe("false");
+    expect(primaryNavigation.className).not.toContain("is-open");
+    // Wide screens show the links and no menu button; phones hide the links until the button opens them.
+    const rules = cssRules();
+    expect(declarations(rules.find((rule) => rule.selector === ".psl-navbar-burger")?.body ?? "", "display")).toEqual([
+      "none"
+    ]);
+    expect(rules.find((rule) => rule.selector === ".psl-navbar .navbar-start:not(.is-open)")?.body).toContain(
+      "display: none;"
+    );
+  });
+
   it("links the Season to an upcoming season", async () => {
     mockShellSeason(UPCOMING_SEASON);
 
@@ -3902,9 +3967,9 @@ describe("Season link and the user menu's Season entry", () => {
     await user.click(screen.getByRole("menuitem", { name: "Season" }));
 
     await waitFor(() => expect(paths.at(-1)).toBe("/seasons/season-2"));
-    // The season's name goes along, so the top bar names it before the page loads.
+    // The season page names its season in its own header band, so the top bar says just "Season" (#704).
     const mainNavigation = screen.getByRole("navigation", { name: "main navigation" });
-    expect(within(mainNavigation).getByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    expect(within(mainNavigation).getByRole("heading", { level: 1 }).textContent).toBe("Season");
   });
 
   it.each([

@@ -91,7 +91,7 @@ describe("design tokens (#699)", () => {
       ".psl-create-season-stage::before",
       ".psl-upcoming-queue-stage span,\n.psl-upcoming-queue-metrics span",
       ".psl-upcoming-collapse-cell span",
-      ".psl-season-week-table-cell > span,\n.psl-season-week-player span,\n.psl-season-week-empty-seat,\n.psl-season-week-versus,\n.psl-season-week-match-meta > div > span",
+      ".psl-season-seat,\n.psl-season-match-record,\n.psl-season-card-stats span",
       ".psl-season-info-item dt",
       ".psl-playoff-matchup-label",
       ".psl-admin-role-summary dt",
@@ -114,7 +114,7 @@ describe("design tokens (#699)", () => {
 
     // The profile's cap is scoped to its panel, so the page's own paragraph rule doesn't win over it.
     for (const selector of [
-      ".psl-section-kicker",
+      ".psl-season-kicker",
       ".psl-profile-season-panel .psl-profile-season-kicker",
       ".psl-home-section-label"
     ]) {

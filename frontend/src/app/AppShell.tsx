@@ -1,5 +1,5 @@
 import { createContext, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, matchPath, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, matchPath, Outlet, useLocation, useNavigate, type Location } from "react-router-dom";
 
 import { loadCurrentUser, logoutUser } from "../api/auth";
 import { setUnauthenticatedHandler } from "../api/client";
@@ -58,6 +58,10 @@ export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
+  // Phones fold the top bar's links into a menu button (#691). It keeps the location it opened on, so every move
+  // shuts it, Back to that same page included: each navigation gives a new location.
+  const [navOpenLocation, setNavOpenLocation] = useState<Location | null>(null);
+  const isNavOpen = navOpenLocation === location;
   // Bumped by each menu profile load or sync and each change of signed-in user, so only the latest
   // profile answer shows, and only to the user it was loaded for.
   const menuLoadRef = useRef(0);
@@ -257,7 +261,9 @@ export function AppShell() {
   const navbarPage = getNavbarPageConfig(location.pathname);
   const routeSeasonName = routeSeasonNameFromState(location.state);
   const seasonVaultTitle = isSeasonVaultPath(location.pathname) ? routeSeasonName : null;
-  const seasonRouteTitle = isSeasonRoutePath(location.pathname) ? routeSeasonName : null;
+  // The season page names its season in its own header band, so its top bar says just "Season" (#704).
+  const seasonRouteTitle =
+    isSeasonRoutePath(location.pathname) && !isSeasonPagePath(location.pathname) ? routeSeasonName : null;
   const navbarTitle =
     navbarTitleOverride && navbarTitleOverride.pathname === location.pathname
       ? navbarTitleOverride.title
@@ -367,6 +373,19 @@ export function AppShell() {
                   width="96"
                 />
               </Link>
+              {/* Phones fold the links below behind this button (#691); wider screens hide it. */}
+              {session.status === "authenticated" ? (
+                <button
+                  aria-controls="psl-primary-destinations"
+                  aria-expanded={isNavOpen}
+                  aria-label="Menu"
+                  className="button psl-navbar-burger"
+                  onClick={() => setNavOpenLocation(isNavOpen ? null : location)}
+                  type="button"
+                >
+                  <span aria-hidden="true">☰</span>
+                </button>
+              ) : null}
             </div>
 
             {navbarTitle ? (
@@ -375,7 +394,12 @@ export function AppShell() {
 
             <div className="navbar-menu is-active">
               {session.status === "authenticated" ? (
-                <div aria-label="Primary destinations" className="navbar-start" role="navigation">
+                <div
+                  aria-label="Primary destinations"
+                  className={`navbar-start${isNavOpen ? " is-open" : ""}`}
+                  id="psl-primary-destinations"
+                  role="navigation"
+                >
                   <Link
                     aria-current={isHomePage ? "page" : undefined}
                     aria-label="Go to Home"
@@ -557,6 +581,14 @@ export function getNavbarPageConfig(pathname: string): NavbarPageConfig | null {
     };
   }
 
+  if (isSeasonPagePath(pathname)) {
+    return {
+      iconClass: "ms-u",
+      manaClass: "mana-blue",
+      title: "Season"
+    };
+  }
+
   if (isSeasonRoutePath(pathname)) {
     return {
       iconClass: "ms-u",
@@ -598,6 +630,11 @@ function isVaultPath(pathname: string): boolean {
 
 function isSeasonVaultPath(pathname: string): boolean {
   return /^\/seasons\/[^/]+\/season-vault-deck-builder(?:\/|$)/i.test(pathname);
+}
+
+// The season page itself, not its match, playoff or workspace pages.
+function isSeasonPagePath(pathname: string): boolean {
+  return matchPath("/seasons/:seasonId", pathname) !== null;
 }
 
 function isSeasonRoutePath(pathname: string): boolean {

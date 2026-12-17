@@ -4321,20 +4321,12 @@ h3,
 }
 
 .psl-playoff-leader-sidebar,
-.psl-playoff-matchups-panel,
-.psl-playoff-standings-panel,
-.psl-playoff-pool-breakdown-panel,
 .psl-playoff-bracket-panel {
   min-width: 0;
 }
 
 .psl-playoff-leader-sidebar {
   grid-column: 1;
-  grid-row: 1;
-}
-
-.psl-playoff-standings-panel {
-  grid-column: 2;
   grid-row: 1;
 }
 
@@ -4348,222 +4340,668 @@ h3,
   grid-row: 2;
 }
 
-.psl-season-active-page {
-  grid-template-columns: minmax(16rem, 20rem) minmax(0, 1.08fr) minmax(18rem, 0.92fr);
-}
-
-.psl-season-active-page .psl-playoff-standings-panel {
-  grid-column: 2 / span 2;
-  grid-row: 1;
-}
-
-.psl-season-active-page .psl-season-match-table-panel {
-  grid-column: 1 / -1;
-  grid-row: 2;
-}
-
-.psl-season-active-page .psl-season-card-pool-panel {
-  grid-column: 1 / -1;
-  grid-row: 3;
-}
-
-.psl-season-active-page .psl-season-playoff-outlook-panel {
-  grid-column: 2 / span 2;
-  grid-row: 4;
-}
-
-.psl-season-week-board {
+/* The season page (#704): a header band, the member's own week, then the players table beside the week's matches. */
+.psl-season-page {
   display: grid;
-  gap: 0.85rem;
-}
-
-.psl-season-match-header {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: center;
-}
-
-.psl-season-match-header .psl-season-week-select {
-  justify-self: end;
-  margin-left: 0;
-}
-
-.psl-season-week-match-row {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(10rem, 0.32fr) minmax(0, 1fr);
-  gap: 0.75rem;
-  align-items: center;
-  padding: 0.75rem;
-  border: 1px solid rgba(184, 134, 47, 0.3);
-  border-radius: 12px;
-  background: linear-gradient(180deg, rgba(184, 134, 47, 0.08), rgba(255, 255, 255, 0.02)), var(--psl-surface-raised);
-}
-
-.psl-season-week-board-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: 1rem;
-  padding: 0.85rem 1rem;
-  border: 0;
-  background: transparent;
 }
 
-.psl-season-week-title-row {
+.psl-season-page > * {
+  min-width: 0;
+}
+
+.psl-season-page > *:not(:last-child) {
+  margin-bottom: 0;
+}
+
+.psl-season-band {
   display: flex;
-  align-items: center;
-  justify-content: center;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  align-items: center;
+  gap: 0.75rem 1rem;
 }
 
-.psl-season-week-title-row h3,
-.psl-season-week-title-row p {
-  margin: 0;
-}
-
-.psl-season-week-title-row h3 {
-  color: var(--psl-text-strong);
-  font-size: clamp(1.35rem, 2vw, 1.85rem);
-  line-height: 1;
-}
-
-.psl-season-week-date {
-  color: var(--psl-text-muted);
-  font-size: 0.86rem;
-  font-style: italic;
+.psl-season-emblem {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 3.25rem;
+  height: 3.25rem;
+  border: 1px solid var(--psl-gold);
+  border-radius: 12px;
+  background: var(--psl-surface-raised);
+  color: var(--psl-gold);
+  font-family: var(--psl-font-display);
+  font-size: 0.95rem;
   font-weight: 700;
+  letter-spacing: var(--psl-label-tracking);
 }
 
-.psl-season-week-select {
+.psl-season-band-title {
+  display: grid;
+  flex: 1 1 16rem;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.psl-season-band-name {
+  margin: 0;
+  color: var(--psl-text-strong);
+  font-family: var(--psl-font-display);
+  font-size: 1.35rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.psl-season-band-facts {
+  margin: 0;
+  color: var(--psl-text-muted);
+  font-size: 0.875rem;
+}
+
+.psl-season-stage {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.625rem;
+  padding: 0 0.65rem;
+  border: 1px solid var(--psl-green);
+  border-radius: 999px;
+  background: var(--psl-green-soft);
+  color: var(--psl-text-strong);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.psl-season-stage.is-upcoming {
+  border-color: var(--psl-blue);
+  background: var(--psl-blue-soft);
+}
+
+.psl-season-stage.is-playoffs {
+  border-color: var(--psl-purple);
+  background: var(--psl-surface-raised);
+}
+
+.psl-season-stage.is-finished {
+  border-color: var(--psl-gold);
+  background: var(--psl-gold-soft);
+}
+
+.psl-season-band-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
   margin-left: auto;
 }
 
-.psl-season-week-pairings {
-  display: grid;
-  gap: 0.65rem;
+.psl-season-week-picker {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
 }
 
-.psl-season-week-table-cell {
-  display: grid;
-  gap: 0.45rem;
-  padding-right: 0.75rem;
-  border-right: 1px solid var(--psl-border-soft);
+.psl-season-week-picker-step {
+  width: 2.5rem;
+  padding: 0;
 }
 
-.psl-season-week-table-cell > span {
-  text-align: center;
+.psl-season-week-picker-field {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.25rem;
 }
 
-.psl-season-week-table-cell > span,
-.psl-season-week-player span,
-.psl-season-week-empty-seat,
-.psl-season-week-versus,
-.psl-season-week-match-meta > div > span {
+.psl-season-week-picker-select select {
+  min-width: 6.75rem;
+}
+
+.psl-season-week-picker-dates {
   color: var(--psl-text-muted);
-  font-size: var(--psl-label-size);
-  font-weight: 800;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.psl-season-your-week {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.75rem;
+}
+
+/* Each card holds its space while its numbers load, so the page doesn't jump. */
+.psl-season-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+  min-height: 8.5rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--psl-border);
+  border-radius: var(--radius-panel);
+  background: var(--psl-surface);
+}
+
+.psl-season-card.is-highlighted {
+  border-color: var(--psl-gold);
+  box-shadow: inset 0 0 0 1px var(--psl-gold-soft);
+}
+
+.psl-season-kicker {
+  margin: 0;
+  color: var(--psl-gold);
+  font-family: var(--psl-font-display);
+  font-size: var(--psl-section-cap-size);
+  font-weight: 700;
   letter-spacing: var(--psl-label-tracking);
   text-transform: uppercase;
 }
 
-.psl-season-week-table-cell strong,
-.psl-season-week-player strong,
-.psl-season-week-match-meta strong {
+.psl-season-card-big {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  margin: 0;
+  color: var(--psl-text-strong);
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.psl-season-card-sub {
+  margin: 0;
+  color: var(--psl-text-muted);
+  font-size: 0.82rem;
+}
+
+.psl-season-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: auto;
+}
+
+.psl-season-weekly-add-action .help {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.psl-season-card-stat {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+}
+
+.psl-season-card-stats {
+  display: flex;
+  gap: 1rem;
+}
+
+.psl-season-card-stats div {
+  display: flex;
+  flex-direction: column;
+}
+
+.psl-season-card-stats b {
+  color: var(--psl-text-strong);
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+/* Small labels: the seat tiles, the records and the stat captions (#699). */
+.psl-season-seat,
+.psl-season-match-record,
+.psl-season-card-stats span {
+  color: var(--psl-text-muted);
+  font-size: var(--psl-label-size);
+  font-weight: 600;
+  letter-spacing: var(--psl-label-tracking);
+}
+
+.psl-season-card-links {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.psl-season-card-link {
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.psl-season-card-link small {
+  color: var(--psl-text-muted);
+  font-size: 0.8rem;
+}
+
+.psl-season-meter {
+  display: block;
+  height: 0.375rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--psl-surface-raised);
+}
+
+.psl-season-meter i {
+  display: block;
+  height: 100%;
+  background: var(--psl-gold);
+}
+
+.psl-season-meter.is-mini {
+  display: inline-block;
+  width: 2.9rem;
+  height: 0.3rem;
+  margin-right: 0.5rem;
+  vertical-align: middle;
+}
+
+.psl-season-champion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.9rem;
+  border: 1px solid var(--psl-gold);
+}
+
+.psl-season-champion-avatar {
+  flex: none;
+  width: 3.5rem;
+  height: 3.5rem;
+  overflow: hidden;
+  border-radius: 999px;
+}
+
+.psl-season-champion-avatar img,
+.psl-season-player-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.psl-season-champion-copy {
+  display: grid;
+  flex: 1 1 12rem;
+  gap: 0.15rem;
+}
+
+.psl-season-champion-name {
+  color: var(--psl-text-strong);
+  font-family: var(--psl-font-display);
+  font-size: 1.15rem;
+}
+
+.psl-season-champion-record {
+  color: var(--psl-text-muted);
+  font-size: 0.82rem;
+}
+
+.psl-season-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.psl-season-panel {
+  display: grid;
+  /* One column no wider than the panel, so a wide table scrolls inside its wrapper (#677). */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.psl-season-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.psl-season-panel-title {
+  margin: 0;
+  color: var(--psl-text-strong);
+  font-family: var(--psl-font-display);
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.psl-season-panel-note {
+  margin: 0;
+  color: var(--psl-text-muted);
+  font-size: 0.82rem;
+}
+
+.psl-season-panel-head .psl-season-panel-note,
+.psl-season-panel-action {
+  margin-left: auto;
+}
+
+.psl-season-panel-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  color: var(--psl-text-muted);
+  font-size: 0.8rem;
+}
+
+.psl-season-toggle {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--psl-border);
+  border-radius: 8px;
+  background: var(--psl-surface-raised);
+}
+
+.psl-season-toggle-button {
+  padding: 0.3rem 0.7rem;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--psl-text-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.82rem;
+}
+
+.psl-season-toggle-button[aria-pressed="true"] {
+  background: var(--psl-gold-soft);
+  box-shadow: inset 0 0 0 1px var(--psl-gold);
   color: var(--psl-text-strong);
 }
 
-.psl-season-week-match-meta {
+/* The outer box holds still while the table scrolls inside it. */
+.psl-season-table-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.psl-season-table-wrap .table-container {
+  margin-bottom: 0;
+}
+
+.psl-season-table {
+  font-size: 0.875rem;
+}
+
+.psl-season-table th,
+.psl-season-table td {
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+/* Text left, numbers right (#693). */
+.psl-season-table .psl-season-number-cell {
+  text-align: right;
+}
+
+.psl-season-table .psl-season-player-cell,
+.psl-season-table .psl-season-packs-cell {
+  text-align: left;
+}
+
+.psl-season-table .psl-season-rank-cell {
+  width: 2.75rem;
+  color: var(--psl-text-muted);
+  font-weight: 600;
+  text-align: center;
+}
+
+.psl-season-table .psl-season-rank-cell.is-leader,
+.psl-season-table .psl-season-number-cell.is-key {
+  color: var(--psl-gold);
+  font-weight: 700;
+}
+
+.psl-season-table tr.is-viewer > td,
+.psl-season-table tr.is-viewer > th {
+  background: var(--psl-gold-soft);
+}
+
+.psl-season-table tr.is-viewer > :first-child {
+  box-shadow: inset 3px 0 0 var(--psl-gold);
+}
+
+/* The player column stays put while the rest of the table scrolls past it (#677). */
+.psl-season-player-cell {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--psl-surface);
+}
+
+.psl-season-table tr.is-viewer > .psl-season-player-cell {
+  background: linear-gradient(var(--psl-gold-soft), var(--psl-gold-soft)), var(--psl-surface);
+}
+
+.psl-season-player {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.psl-season-player-avatar {
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  overflow: hidden;
+  border-radius: 999px;
+}
+
+.psl-season-leader {
+  color: var(--psl-gold);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.psl-season-you {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--psl-gold);
+  color: var(--interactive-text);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.psl-season-match-list {
   display: grid;
+}
+
+.psl-season-match-row {
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.65rem 0.5rem;
+  border-bottom: 1px solid var(--psl-border);
+}
+
+.psl-season-match-row:last-child {
+  border-bottom: 0;
+}
+
+.psl-season-match-row.is-viewer {
+  background: var(--psl-gold-soft);
+  box-shadow: inset 3px 0 0 var(--psl-gold);
+}
+
+.psl-season-seat {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 1px solid var(--psl-border);
+  border-radius: 8px;
+  line-height: 1.05;
+  text-align: center;
+}
+
+.psl-season-seat b {
+  display: block;
+  color: var(--psl-text-strong);
+  font-size: 0.875rem;
+}
+
+.psl-season-seat.is-main {
+  border-color: var(--psl-gold);
+  color: var(--psl-gold);
+}
+
+.psl-season-match-players {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.psl-season-match-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+  min-width: 0;
+}
+
+.psl-season-match-player {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.psl-season-match-player.is-winner .psl-season-player-name {
+  font-weight: 700;
+}
+
+.psl-season-match-versus,
+.psl-season-match-when {
+  color: var(--psl-text-muted);
+  font-size: 0.8rem;
+}
+
+.psl-season-match-row.is-bye .psl-season-match-line {
+  color: var(--psl-text-muted);
+}
+
+/* The status and Match details take their own grid cell, so neither ever covers a name (#677). */
+.psl-season-match-result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
   gap: 0.35rem;
 }
 
-.psl-season-week-match-meta div {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-
-.psl-season-week-match-meta strong {
-  display: flex;
-  align-items: baseline;
-  justify-content: flex-end;
-  gap: 0.2rem;
-  font-size: 0.85rem;
-  text-align: right;
+.psl-season-match-link {
+  color: var(--psl-gold);
+  font-size: 0.82rem;
   white-space: nowrap;
 }
 
-.psl-season-week-score-pill {
+.psl-season-status {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  min-width: 2.35rem;
-  padding: 0.12rem 0.45rem;
-  border: 1px solid rgba(214, 168, 73, 0.46);
+  min-height: 1.5rem;
+  padding: 0 0.55rem;
+  border: 1px solid var(--psl-border);
   border-radius: 999px;
-  background: rgba(214, 168, 73, 0.16);
-  color: var(--psl-gold);
+  color: var(--psl-text-muted);
   font-size: 0.78rem;
-  font-weight: 900;
-  line-height: 1.2;
+  white-space: nowrap;
 }
 
-.psl-season-week-match-action-slot {
-  position: absolute;
-  top: 50%;
-  right: 0.75rem;
-  display: flex;
-  justify-content: flex-end;
-  min-width: 0;
-  transform: translateY(-50%);
+.psl-season-status.is-done {
+  border-color: var(--psl-green);
+  background: var(--psl-green-soft);
+  color: var(--psl-text-strong);
 }
 
-.psl-season-week-match-link-placeholder {
+.psl-season-status.is-wait {
+  background: var(--psl-gold-soft);
+  color: var(--psl-text-strong);
+}
+
+.psl-season-status.is-bad {
+  border-color: var(--psl-red);
+  background: var(--psl-red-soft);
+  color: var(--psl-text-strong);
+}
+
+/* Phones fold the top bar's links behind this button (#691); wider screens show the links. */
+.psl-navbar-burger {
   display: none;
 }
 
-.psl-season-week-versus-cell {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.85rem;
-  min-width: 0;
+@media screen and (max-width: 768px) {
+  .psl-navbar-burger {
+    display: inline-flex;
+    align-self: center;
+    width: 2.5rem;
+    margin-left: 0.25rem;
+    padding: 0;
+  }
+
+  .psl-navbar .navbar-start:not(.is-open) {
+    display: none;
+  }
+
+  .psl-season-band-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .psl-season-week-picker,
+  .psl-season-week-picker-field {
+    flex: 1 1 auto;
+  }
+
+  .psl-season-your-week,
+  .psl-season-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The two players stack, and the status and Match details take the row's second line (#677). */
+  .psl-season-match-row {
+    grid-template-columns: 2.25rem minmax(0, 1fr);
+  }
+
+  .psl-season-match-line {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .psl-season-match-result {
+    grid-column: 2 / -1;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  /* Tables show they scroll: a wider table under a fading right edge. */
+  .psl-season-table {
+    min-width: 32rem;
+  }
+
+  .psl-season-table-wrap::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 2.4rem;
+    background: linear-gradient(90deg, transparent, var(--psl-surface));
+    pointer-events: none;
+  }
 }
 
-.psl-season-week-player {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.7rem;
-  min-width: 0;
-  padding: 0.35rem 0;
-}
-
-.psl-season-week-player > div:last-child {
-  display: grid;
-  min-width: 0;
-}
-
-.psl-season-week-player strong,
-.psl-season-week-player span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.psl-season-week-record {
-  color: var(--psl-text-muted);
-  font-size: 0.78rem;
-  font-style: italic;
-  font-weight: 700;
-  letter-spacing: 0;
-  text-transform: none;
-}
-
-/* Another player's name opens their card pool (#298): it looks like the name until hover or focus. */
+/* Another player's name opens their card pool (#298): it looks like a link, the link color on hover or focus. */
 .psl-season-player-name-button {
   padding: 0;
   border: 0;
@@ -4572,6 +5010,9 @@ h3,
   cursor: pointer;
   font: inherit;
   text-align: inherit;
+  text-decoration-line: underline;
+  text-decoration-color: var(--psl-gold);
+  text-underline-offset: 3px;
 }
 
 .psl-season-player-name-button:hover,
@@ -4599,42 +5040,6 @@ h3,
   color: var(--psl-text-muted);
   font-size: 0.78rem;
   text-align: center;
-}
-
-.psl-season-week-versus {
-  padding: 0 0.25rem;
-  color: var(--psl-gold);
-}
-
-.psl-season-week-empty-seat {
-  padding: 0.65rem;
-  border: 1px dashed var(--psl-border-soft);
-  border-radius: 10px;
-  text-align: center;
-}
-
-.psl-season-active-page .psl-playoff-standings-panel .subtitle {
-  margin-top: 0.2rem;
-}
-
-.psl-season-upcoming-main {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-}
-
-.psl-section-kicker {
-  margin: 0 0 0.2rem;
-  color: var(--psl-text-muted);
-  font-size: var(--psl-section-cap-size);
-  font-weight: 800;
-  letter-spacing: var(--psl-label-tracking);
-  text-transform: uppercase;
-}
-
-.psl-season-upcoming-info-panel,
-.psl-season-member-schedule {
-  display: grid;
-  gap: 0.85rem;
 }
 
 .psl-season-info-grid {
@@ -4674,23 +5079,6 @@ h3,
   gap: 0.75rem;
   justify-items: center;
   text-align: center;
-}
-
-.psl-playoff-leader-avatar {
-  width: 9rem;
-  height: 9rem;
-  margin: 0.25rem auto;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 999px;
-  overflow: hidden;
-  box-shadow: 0 0 24px rgb(212 166 66 / 35%);
-  background: var(--psl-surface);
-}
-
-.psl-playoff-leader-avatar img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
 }
 
 .psl-playoff-leader-title {
@@ -4753,31 +5141,6 @@ h3,
   width: min(54rem, calc(100vw - 2rem));
 }
 
-.psl-playoff-standings-table th,
-.psl-playoff-standings-table td {
-  white-space: nowrap;
-}
-
-.psl-table-centered th,
-.psl-table-centered td {
-  text-align: center;
-  vertical-align: middle;
-}
-
-.psl-playoff-matchups-panel {
-  display: grid;
-  gap: 0.85rem;
-}
-
-.psl-playoff-matchups-panel .psl-section-header {
-  align-items: center;
-}
-
-.psl-playoff-pool-breakdown-panel {
-  display: grid;
-  gap: 0.5rem;
-}
-
 .psl-playoff-bracket-panel {
   display: grid;
   gap: 0.5rem;
@@ -4798,31 +5161,6 @@ h3,
 
 .psl-playoff-bracket-placeholder p:last-child {
   color: var(--psl-text-muted);
-}
-
-.psl-playoff-pool-breakdown-table th,
-.psl-playoff-pool-breakdown-table td {
-  white-space: nowrap;
-}
-
-.psl-playoff-standings-table-wrap {
-  margin-top: 0.5rem;
-}
-
-.psl-playoff-pool-breakdown-table tbody th {
-  color: var(--psl-text-strong);
-  font-weight: 800;
-}
-
-.psl-playoff-pool-breakdown-table td:not(:first-child),
-.psl-playoff-pool-breakdown-table th:not(:first-child) {
-  text-align: center;
-}
-
-.psl-playoff-pool-breakdown-table td:last-child,
-.psl-playoff-pool-breakdown-table th:last-child {
-  color: var(--psl-gold);
-  font-weight: 800;
 }
 
 .psl-playoff-week-select {
@@ -4846,14 +5184,6 @@ h3,
   min-height: 2.25rem;
   padding-block: 0.35rem;
   font-size: 0.95rem;
-}
-
-.psl-playoff-week-heading {
-  margin: 0;
-  color: var(--psl-text-strong);
-  font-size: 1rem;
-  font-weight: 700;
-  line-height: 1.3;
 }
 
 .psl-playoff-matchup-grid {
@@ -10597,66 +10927,19 @@ td > .psl-included-tag {
   }
 
   .psl-playoff-leader-sidebar,
-  .psl-playoff-standings-panel,
   .psl-playoff-side-column,
-  .psl-playoff-main-column,
-  .psl-season-active-page .psl-playoff-standings-panel,
-  .psl-season-active-page .psl-playoff-side-column,
-  .psl-season-active-page .psl-playoff-main-column,
-  .psl-season-active-page .psl-season-match-table-panel,
-  .psl-season-active-page .psl-season-card-pool-panel,
-  .psl-season-active-page .psl-season-playoff-outlook-panel {
+  .psl-playoff-main-column {
     grid-column: auto;
     grid-row: auto;
     align-self: auto;
   }
 
-  .psl-playoff-matchup-grid,
-  .psl-season-week-board,
-  .psl-season-week-match-row {
+  .psl-playoff-matchup-grid {
     grid-template-columns: 1fr;
-  }
-
-  .psl-season-week-table-cell {
-    padding-right: 0;
-    padding-bottom: 0.65rem;
-    border-right: 0;
-    border-bottom: 1px solid var(--psl-border-soft);
-  }
-
-  .psl-season-week-versus,
-  .psl-season-week-versus-cell {
-    justify-self: start;
-  }
-
-  .psl-season-week-versus-cell {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .psl-season-week-player {
-    justify-content: flex-start;
-  }
-
-  .psl-season-week-match-action-slot {
-    justify-content: flex-start;
-  }
-
-  .psl-season-week-match-link-placeholder {
-    display: none;
-  }
-
-  .psl-season-week-select {
-    margin-left: 0;
   }
 
   .psl-playoff-leader-sidebar {
     grid-template-columns: 1fr;
-  }
-
-  .psl-playoff-leader-avatar {
-    width: 8rem;
-    height: 8rem;
   }
 }
 

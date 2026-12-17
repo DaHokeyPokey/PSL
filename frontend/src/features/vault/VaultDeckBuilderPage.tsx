@@ -22,6 +22,7 @@ import {
   type ProfileDeckSummary
 } from "../../api/decks";
 import { loadProfileVault, type ProfileVaultDetail } from "../../api/profile";
+import { loadSeason } from "../../api/seasons";
 import { changeCardPoolFinish, loadCompleteCardPool, type CardFinish, type CardPoolEntry } from "../../api/vault";
 import { useAuthSession, useCurrentSeason, type CurrentSeason } from "../../app/AuthSessionContext";
 import { ANNOUNCEMENT_LOST_NOTE, announce, openViewerWindow, PAGE_ID, useAnnouncements } from "../../app/viewerWindows";
@@ -206,9 +207,37 @@ export function VaultDeckBuilderPage({
   const [openedSeason, setOpenedSeason] = useState<CurrentSeason | null>(null);
   const moduleSeason = isSeasonWorkspace ? null : (openedSeason ?? currentSeason);
   const weeklyAdd = useWeeklyAdd(openedSeason?.seasonId, openedSeason?.seasonName ?? null);
+  // The season's modules are for its members only (#680): an admin outside the season still has it as the current
+  // season. They show once the season says this viewer is in it, and not while it is unanswered or failed. Only the
+  // season itself loads to ask; its pool and decks still wait for a module to open (#471).
+  const session = useAuthSession();
+  const viewerId = session.status === "authenticated" ? session.user.id : null;
+  const moduleSeasonId = moduleSeason?.seasonId ?? null;
+  const memberCheckKey = viewerId && moduleSeasonId ? `${viewerId}:${moduleSeasonId}` : null;
+  const [confirmedMemberKey, setConfirmedMemberKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (!memberCheckKey || !moduleSeasonId) {
+      return;
+    }
+    let isMounted = true;
+    loadSeason(moduleSeasonId).then(
+      (season) => {
+        if (isMounted && season.userIsParticipant) {
+          setConfirmedMemberKey(memberCheckKey);
+        }
+      },
+      () => undefined
+    );
+    return () => {
+      isMounted = false;
+      // Another viewer or season asks again, never reusing this answer.
+      setConfirmedMemberKey(null);
+    };
+  }, [memberCheckKey, moduleSeasonId]);
+  const isSeasonMember = memberCheckKey !== null && confirmedMemberKey === memberCheckKey;
   const pageModules: VaultPaneModuleId[] = isSeasonWorkspace
     ? SEASON_WORKSPACE_MODULES
-    : [...PROFILE_WORKSPACE_MODULES, ...(moduleSeason ? SEASON_MODULE_IDS : [])];
+    : [...PROFILE_WORKSPACE_MODULES, ...(isSeasonMember ? SEASON_MODULE_IDS : [])];
   const workspace = useVaultWorkspace({
     changedDeckIds,
     panes: panesFor(false),
@@ -293,7 +322,8 @@ export function VaultDeckBuilderPage({
   }
 
   function openPaneModuleId(pane: VaultPane, id: VaultPaneModuleId) {
-    if (paneModuleId(otherVaultPane(pane)) === id) {
+    // A season module opens only for a confirmed member (#680).
+    if (paneModuleId(otherVaultPane(pane)) === id || (isSeasonModuleId(id) && !isSeasonMember)) {
       return;
     }
 
