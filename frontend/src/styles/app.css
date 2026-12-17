@@ -7805,6 +7805,11 @@ html.psl-document-vault {
   line-height: 1;
 }
 
+/* The top bar's Profile link carries Home's count (#697). */
+.psl-navbar .navbar-item .psl-home-badge {
+  margin-left: 0.375rem;
+}
+
 .psl-home-tiles {
   display: grid;
   grid-auto-flow: column;
@@ -8347,6 +8352,39 @@ html.psl-document-vault {
   cursor: pointer;
   color: inherit;
   text-align: left;
+  /* The unread dot's column, kept for read ones too so every line starts in one place (#697). */
+  grid-template-columns: 0.5rem minmax(0, 1fr);
+}
+
+.psl-profile-notification-item > .psl-profile-notification-copy {
+  grid-column: 2;
+}
+
+/* The count badge's red, so the dots and the count read as one signal (#697). */
+.psl-profile-notification-unread {
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-top: 0.35rem;
+  border-radius: 50%;
+  background: #cc3535;
+}
+
+.psl-profile-notification-copy time {
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+/* A list item leads with who did what, in bold (#697); the detail pane's heading stays as it is. */
+.psl-profile-notification-item h3 {
+  font-weight: 700;
+}
+
+/* The server's sentence, one line like an email preview (#697). */
+.psl-profile-notification-preview {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .psl-profile-notification-copy h3 {
