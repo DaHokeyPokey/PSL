@@ -4482,6 +4482,70 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     expect(screen.queryByRole("button", { name: /Season Pool|Season Decks/ })).toBeNull();
   });
 
+  it.each([
+    ["says the viewer is not in it", () => Promise.resolve(weekTwoSeasonResponse({ seasonStartDate: null, userIsParticipant: false }))],
+    ["cannot load", () => Promise.reject(new TypeError("Failed to fetch"))]
+  ] as const)(
+    "offers the season's cards in neither pane until it says the viewer is in it, nor when it %s (#680)",
+    async (_outcome, answer) => {
+      let release: () => void = () => undefined;
+      const { fetchMock, user } = renderVaultWithSeason({
+        seasonDetail: () =>
+          new Promise<Response>((resolve, reject) => {
+            release = () => void answer().then(resolve, reject);
+          })
+      });
+      const leftHome = await screen.findByRole("region", { name: "left module home" });
+      const rightHome = screen.getByRole("region", { name: "right module home" });
+      const profileCards = (pane: string) => [`Open ${pane} Card Search`, `Open ${pane} Vault`, `Open ${pane} Decks`];
+      await waitFor(() => {
+        expect(seasonRequests(fetchMock)).toEqual(["/api/v1/seasons/season-1"]);
+      });
+
+      // Unanswered: neither pane offers the season's modules.
+      expect(homeCardNames(leftHome)).toEqual(profileCards("left"));
+      expect(homeCardNames(rightHome)).toEqual(profileCards("right"));
+
+      await act(async () => {
+        release();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(homeCardNames(leftHome)).toEqual(profileCards("left"));
+      expect(homeCardNames(rightHome)).toEqual(profileCards("right"));
+      // Nor does an open module offer them as a switch.
+      await user.click(within(leftHome).getByRole("button", { name: "Open left Vault" }));
+      await screen.findByRole("button", { name: "Card Search" });
+      expect(screen.queryByRole("button", { name: /Season Pool|Season Decks/ })).toBeNull();
+      // None of its pool or decks loads.
+      expect(seasonRequests(fetchMock)).toEqual(["/api/v1/seasons/season-1"]);
+    }
+  );
+
+  it("offers the season's cards once it says the viewer is in it (#680)", async () => {
+    let release: () => void = () => undefined;
+    const { fetchMock } = renderVaultWithSeason({
+      seasonDetail: () =>
+        new Promise<Response>((resolve) => {
+          release = () => resolve(weekTwoSeasonResponse({ seasonStartDate: null }));
+        })
+    });
+    const leftHome = await screen.findByRole("region", { name: "left module home" });
+    const rightHome = screen.getByRole("region", { name: "right module home" });
+    await waitFor(() => {
+      expect(seasonRequests(fetchMock)).toEqual(["/api/v1/seasons/season-1"]);
+    });
+    expect(screen.queryByRole("button", { name: /Season Pool|Season Decks/ })).toBeNull();
+
+    await act(async () => {
+      release();
+    });
+
+    expect(await within(leftHome).findByRole("button", { name: "Open left Season Pool: Week Two Season" })).toBeTruthy();
+    expect(within(rightHome).getByRole("button", { name: "Open right Season Decks: Week Two Season" })).toBeTruthy();
+    expect(seasonRequests(fetchMock)).toEqual(["/api/v1/seasons/season-1"]);
+  });
+
   it("follows the shell's current season until a season module opens", async () => {
     const menuSeason = { value: WEEK_THREE_SEASON as Record<string, unknown> };
     const { fetchMock, user } = renderVaultWithSeason({ menuSeason });
@@ -5102,6 +5166,7 @@ function renderVaultWithSeason({
   profileDeckHasSerra = false,
   putResponse,
   season,
+  seasonDetail,
   submission = weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE),
   weeklyStatus
 }: {
@@ -5112,6 +5177,8 @@ function renderVaultWithSeason({
   putResponse?: () => Response;
   // The season the modules open with; it has no start date unless this gives one.
   season?: Parameters<typeof weekTwoSeasonResponse>[0];
+  // Answers the season's own request in place of `season`, such as one held or refused.
+  seasonDetail?: () => Response | Promise<Response>;
   submission?: unknown;
   // Answers each Weekly Add status load in place of `submission`.
   weeklyStatus?: () => Response | Promise<Response>;
@@ -5187,7 +5254,11 @@ function renderVaultWithSeason({
       return jsonResponse({ decks: [], record: null });
     }
     if (path.endsWith("/seasons/season-1")) {
-      return weekTwoSeasonResponse({ seasonStartDate: null, ...season });
+      return seasonDetail ? seasonDetail() : weekTwoSeasonResponse({ seasonStartDate: null, ...season });
+    }
+    // The shell's next season, which the viewer is in too.
+    if (path.endsWith("/seasons/season-2")) {
+      return weekTwoSeasonResponse({ seasonStartDate: null });
     }
     if (path.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
       if (method === "PUT" && putResponse) {

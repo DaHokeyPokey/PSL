@@ -148,7 +148,8 @@ test.describe("season journeys", () => {
     // The retired /details page redirects to the season page (#521).
     await page.goto(`${seasonHref}/details`);
     await expect(page).toHaveURL(new RegExp(`${seasonHref}$`));
-    await expect(page.getByRole("region", { name: "Weekly Matches" })).toBeVisible();
+    // The season page's matches panel, named for the week the page shows (#704).
+    await expect(page.getByRole("region", { name: /^(Week \d+ matches|Matches)$/ })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Current season overview" })).toHaveCount(0);
   });
 
@@ -220,15 +221,14 @@ test.describe("season journeys", () => {
     expect(result.status).toBe("confirmed");
 
     await page.goto(seasonHref);
-    const board = page.getByRole("region", { name: "Weekly Matches" });
-    await board.getByRole("combobox", { name: "Weekly Matches week" }).selectOption(`round-${played.round_number}`);
+    // The header band's one week picker moves the page, its matches included, to the played week (#693).
+    await page.getByRole("combobox", { name: "Week", exact: true }).selectOption(`round-${played.round_number}`);
+    const board = page.getByRole("region", { name: `Week ${played.round_number} matches` });
     const detailsLinkName = `Match details for ${shownName(playerOne)} vs ${shownName(playerTwo)}`;
     // A has: locator is looked up inside each article, so it must not start from the board.
     const row = board.getByRole("article").filter({ has: page.getByRole("link", { name: detailsLinkName }) });
-    // The Result cell is the winner's name and a score pill: two spans in one <strong>, with no
-    // space between them in the text, so check each part rather than one joined string.
-    const resultCell = row.locator("strong", { hasText: "2-1" });
-    await expect(resultCell).toContainText(shownName(playerOne));
+    // The row's status names the winner, with the winner's games first (#676, #704).
+    await expect(row.getByText(`${shownName(playerOne)} won 2-1`, { exact: true })).toBeVisible();
     await board.getByRole("link", { name: detailsLinkName }).click();
     await expect(page).toHaveURL(new RegExp(`/matches/${played.id}$`));
 

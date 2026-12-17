@@ -4672,6 +4672,8 @@ h3,
 
 .psl-season-panel {
   display: grid;
+  /* One column no wider than the panel, so a wide table scrolls inside its wrapper (#677). */
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.75rem;
   min-width: 0;
 }
@@ -4741,6 +4743,7 @@ h3,
 /* The outer box holds still while the table scrolls inside it. */
 .psl-season-table-wrap {
   position: relative;
+  min-width: 0;
 }
 
 .psl-season-table-wrap .table-container {

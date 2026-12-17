@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
@@ -17,7 +17,7 @@ import {
   type SeasonSchedule,
   type StandingRow
 } from "../../api/seasons";
-import { loadCardPoolBreakdown } from "../../api/vault";
+import { loadCardPoolBreakdown, type CardPoolBreakdownRow } from "../../api/vault";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { countLabel } from "../../app/formatCount";
 import { todayDateString } from "../../app/sandboxClock";
@@ -64,16 +64,10 @@ interface MatchWeekView {
   roundStartDate: string | null;
 }
 
-interface PoolBreakdownRow {
-  common: number;
-  mythic: number;
+// A pool's counts, with its player's name and place in the shown week's standings.
+interface PoolBreakdownRow extends CardPoolBreakdownRow {
   name: string;
-  packsEarned: number;
-  rare: number;
-  seasonPackCount: number;
-  total: number;
-  uncommon: number;
-  userId: string;
+  rank: number;
 }
 
 // Where the season is, as the header band's stage chip names it (#704).
@@ -128,10 +122,10 @@ export function SeasonPage() {
   const [weekId, setWeekId] = useState("");
   const [playersView, setPlayersView] = useState<PlayersView>("standings");
   const [upcomingSchedulePageIndex, setUpcomingSchedulePageIndex] = useState(0);
-  // Rows remember the season and round they were loaded for, so no week shows another's numbers.
+  // Counts remember the season and round they were loaded for, so no week shows another's numbers.
   const [poolBreakdown, setPoolBreakdown] = useState<{
+    countsByUserId: Map<string, CardPoolBreakdownRow>;
     round: number;
-    rows: PoolBreakdownRow[];
     seasonId: string;
   } | null>(null);
   const [poolError, setPoolError] = useState<string | null>(null);
@@ -143,8 +137,13 @@ export function SeasonPage() {
   const [today, setToday] = useState(todayDateString);
   // The season whose first pool load settled; a stale load can only name the season left behind.
   const [firstPoolSeasonId, setFirstPoolSeasonId] = useState<string | null>(null);
-  const [weekStandings, setWeekStandings] = useState<StandingRow[]>([]);
-  const [weekStandingsError, setWeekStandingsError] = useState<string | null>(null);
+  // An earlier week's standings, kept with the season and week they are for, so no week shows another's (#704).
+  const [pastWeekStandings, setPastWeekStandings] = useState<{
+    error: string | null;
+    round: number;
+    seasonId: string;
+    standings: StandingRow[] | null;
+  } | null>(null);
 
   useEffect(() => {
     if (!seasonId) {
@@ -186,7 +185,6 @@ export function SeasonPage() {
           loadOptionalPlayoffBracket(seasonId)
         ]);
         if (isMounted) {
-          setWeekStandings(standings);
           // The page can stay open past midnight: each season's weeks are read against today's date.
           setToday(todayDateString());
           setData({
@@ -261,45 +259,71 @@ export function SeasonPage() {
         </button>
       );
     };
-  // Every standings player in every card pool week, in standings order (#499).
-  const poolPlayers = useMemo(
-    () => (isUpcomingPage || matchWeeks.length === 0 ? [] : (data?.standings ?? []).map((row) => row.member)),
-    [data?.standings, isUpcomingPage, matchWeeks.length]
+  // The current week and later ones show current standings; an earlier one the standings through it (#704):
+  // only its own, so null while they load or when they could not.
+  const isPastWeek = Boolean(
+    data && !isUpcomingPage && week && currentWeek && week.roundNumber < currentWeek.roundNumber
   );
+  const weekSnapshot =
+    isPastWeek && pastWeekStandings?.seasonId === data?.season.id && pastWeekStandings?.round === week?.roundNumber
+      ? pastWeekStandings
+      : null;
+  const shownStandings = isPastWeek ? (weekSnapshot?.standings ?? null) : (data?.standings ?? []);
+  const shownStandingsError = weekSnapshot?.error ?? null;
+  // Every standings player in every card pool week (#499).
+  const hasPoolPlayers = !isUpcomingPage && matchWeeks.length > 0 && (data?.standings.length ?? 0) > 0;
   const poolRoundNumber = week?.roundNumber ?? null;
-  const poolRows =
+  const poolCounts =
     poolBreakdown?.seasonId === data?.season.id && poolBreakdown?.round === poolRoundNumber
-      ? poolBreakdown.rows
+      ? poolBreakdown.countsByUserId
+      : null;
+  // In the shown week's standings order, with its places (#693); a pool the viewer may not read is left out.
+  const poolRows: PoolBreakdownRow[] | null =
+    poolCounts && shownStandings
+      ? shownStandings.flatMap((row) => {
+          const counts = poolCounts.get(row.member.id);
+          return counts ? [{ ...counts, name: playerName(row.member), rank: row.rank }] : [];
+        })
       : null;
 
+  const pastWeekSeasonId = isPastWeek ? (data?.season.id ?? null) : null;
+  const pastWeekRound = isPastWeek ? (week?.roundNumber ?? null) : null;
   useEffect(() => {
-    if (!data || isUpcomingPage || !week || !currentWeek || week.roundNumber >= currentWeek.roundNumber) {
-      // The current week and later ones show current standings; earlier ones the standings through them.
-      setWeekStandings(data?.standings ?? []);
-      setWeekStandingsError(null);
+    if (pastWeekSeasonId === null || pastWeekRound === null) {
       return;
     }
 
     let isMounted = true;
-    setWeekStandingsError(null);
+    const isThisWeek = (snapshot: { round: number; seasonId: string } | null) =>
+      snapshot?.seasonId === pastWeekSeasonId && snapshot.round === pastWeekRound;
+    // A fresh load keeps this week's last standings, not its last failure.
+    setPastWeekStandings((current) =>
+      current && isThisWeek(current) && current.error !== null ? { ...current, error: null } : current
+    );
 
     // Key on the loaded season, not the route: after a season switch the old week is still chosen for one render.
-    void loadWeeklySeasonStandings(data.season.id, week.roundNumber)
+    void loadWeeklySeasonStandings(pastWeekSeasonId, pastWeekRound)
       .then((standings) => {
         if (isMounted) {
-          setWeekStandings(standings);
+          setPastWeekStandings({ error: null, round: pastWeekRound, seasonId: pastWeekSeasonId, standings });
         }
       })
       .catch((caught) => {
         if (isMounted) {
-          setWeekStandingsError(safeSeasonError(caught, "We could not load standings for this week."));
+          setPastWeekStandings((current) => ({
+            error: safeSeasonError(caught, "We could not load standings for this week."),
+            round: pastWeekRound,
+            seasonId: pastWeekSeasonId,
+            standings: isThisWeek(current) ? (current?.standings ?? null) : null
+          }));
         }
       });
 
     return () => {
       isMounted = false;
     };
-  }, [currentWeek, data, isUpcomingPage, week]);
+    // A focus refresh's new standings load the week's again.
+  }, [data?.standings, pastWeekRound, pastWeekSeasonId]);
 
   useEffect(() => {
     if (upcomingScheduleWeeks.length === 0) {
@@ -401,7 +425,7 @@ export function SeasonPage() {
   });
 
   useEffect(() => {
-    if (!poolSeasonId || poolRoundNumber === null || poolPlayers.length === 0) {
+    if (!poolSeasonId || poolRoundNumber === null || !hasPoolPlayers) {
       setPoolBreakdown(null);
       setPoolError(null);
       setIsPoolLoading(false);
@@ -415,14 +439,10 @@ export function SeasonPage() {
     void loadCardPoolBreakdown(poolSeasonId, poolRoundNumber)
       .then((breakdown) => {
         if (isMounted) {
-          const countsByUserId = new Map(breakdown.map((counts) => [counts.userId, counts]));
           // The breakdown leaves out a pool the viewer may not read, so its player is left out too.
           setPoolBreakdown({
+            countsByUserId: new Map(breakdown.map((counts) => [counts.userId, counts])),
             round: poolRoundNumber,
-            rows: poolPlayers.flatMap((player) => {
-              const counts = countsByUserId.get(player.id);
-              return counts ? [{ ...counts, name: playerName(player) }] : [];
-            }),
             seasonId: poolSeasonId
           });
         }
@@ -442,14 +462,14 @@ export function SeasonPage() {
     return () => {
       isMounted = false;
     };
-  }, [currentUserId, poolPlayers, poolRefreshKey, poolRoundNumber, poolSeasonId]);
+  }, [currentUserId, hasPoolPlayers, poolRefreshKey, poolRoundNumber, poolSeasonId]);
 
   if (!data && !error) {
     return null;
   }
 
   // Stay blank until the first week's pools settle, so the panels paint together.
-  if (data && !isUpcomingPage && poolPlayers.length > 0 && firstPoolSeasonId !== data.season.id) {
+  if (data && hasPoolPlayers && firstPoolSeasonId !== data.season.id) {
     return null;
   }
 
@@ -495,7 +515,7 @@ export function SeasonPage() {
         onOpenWorkspace={openSeasonWorkspace}
         onPoolsChanged={reloadPools}
         // The pool count is the one the players table shows for the viewer's row.
-        ownPoolCards={poolRows?.find((row) => row.userId === currentUserId)?.total ?? null}
+        ownPoolCards={poolCounts?.get(currentUserId)?.total ?? null}
         renderPlayerName={playerNameFor(currentWeek)}
         season={season}
         stage={stage}
@@ -583,22 +603,27 @@ export function SeasonPage() {
               </div>
               {week ? <small className="psl-season-panel-note">As of week {week.roundNumber}</small> : null}
             </div>
+            {/* Both views place players by the shown week's standings, so they wait for them alike. */}
+            {shownStandingsError ? (
+              <div className="notification is-warning is-light">{shownStandingsError}</div>
+            ) : null}
             {playersView === "standings" ? (
-              <>
-                {weekStandingsError ? (
-                  <div className="notification is-warning is-light">{weekStandingsError}</div>
-                ) : null}
+              shownStandings ? (
                 <StandingsTable
-                  entries={weekStandings}
+                  entries={shownStandings}
                   isPhone={isPhone}
                   renderPlayerName={playerNameFor(week)}
                   viewerId={currentUserId}
                 />
-              </>
+              ) : shownStandingsError ? null : (
+                <p aria-live="polite" className="notification is-light" role="status">
+                  Loading standings for this week…
+                </p>
+              )
             ) : (
               <>
                 {poolError ? <div className="notification is-warning is-light">{poolError}</div> : null}
-                {!isPoolLoading && !poolError && poolPlayers.length === 0 ? (
+                {!isPoolLoading && !poolError && !hasPoolPlayers ? (
                   <div className="notification is-light">Select a match week to compare season pools.</div>
                 ) : null}
                 {poolRows ? (
@@ -608,11 +633,11 @@ export function SeasonPage() {
                     rows={poolRows}
                     viewerId={currentUserId}
                   />
-                ) : isPoolLoading ? (
+                ) : isPoolLoading || (poolCounts && !shownStandingsError) ? (
                   <p aria-live="polite" className="notification is-light" role="status">
                     Loading the card pools for this week…
                   </p>
-                ) : poolError ? null : (
+                ) : poolError || shownStandingsError ? null : (
                   <PoolBreakdownTable
                     isPhone={isPhone}
                     renderPlayerName={playerNameFor(week)}
@@ -640,7 +665,7 @@ export function SeasonPage() {
               renderPlayerName={playerNameFor(week)}
               seasonId={season.id}
               selectedMatchWeek={week}
-              standings={data.standings}
+              standings={shownStandings}
             />
           </section>
         </div>
@@ -959,6 +984,17 @@ function WeeklyAddCard({ onPoolsChanged, season }: { onPoolsChanged: () => void;
   const leaveWarning = useUnsavedChangesWarning(weeklyAdd.isDirty, "this Weekly Add");
   const { allowance, poolReloadKey } = weeklyAdd;
 
+  // A result entered elsewhere can open or lock a week, with no Weekly Add news (#704): coming back loads it again.
+  const refreshRef = useRef(weeklyAdd.refresh);
+  useEffect(() => {
+    refreshRef.current = weeklyAdd.refresh;
+  });
+  useEffect(() => {
+    const refreshOnFocus = () => refreshRef.current();
+    window.addEventListener("focus", refreshOnFocus);
+    return () => window.removeEventListener("focus", refreshOnFocus);
+  }, []);
+
   // A Weekly Add saved here or in another window changes the viewer's pool; the page doesn't hear its own saves.
   useEffect(() => {
     if (poolReloadKey > 0) {
@@ -1123,7 +1159,8 @@ function WeeklyMatchBoard({
   renderPlayerName: RenderPlayerName;
   seasonId: string;
   selectedMatchWeek: MatchWeekView | null;
-  standings: StandingRow[];
+  // The shown week's, for each player's place and record; null while they load or when they could not.
+  standings: StandingRow[] | null;
 }) {
   if (!selectedMatchWeek) {
     return <div className="notification is-light">No published schedule yet.</div>;
@@ -1167,7 +1204,7 @@ function WeeklyMatchRow({
   matchNumber: number;
   renderPlayerName: RenderPlayerName;
   seasonId: string;
-  standings: StandingRow[];
+  standings: StandingRow[] | null;
 }) {
   const isOwnMatch = Boolean(
     currentUserId && (match.playerOne?.id === currentUserId || match.playerTwo?.id === currentUserId)
@@ -1263,7 +1300,7 @@ function WeeklyMatchPlayer({
   match: ScheduleMatch;
   player: SchedulePlayer | null;
   renderPlayerName: RenderPlayerName;
-  standings: StandingRow[];
+  standings: StandingRow[] | null;
 }) {
   if (!player) {
     return (
@@ -1277,7 +1314,7 @@ function WeeklyMatchPlayer({
     );
   }
 
-  const standing = standings.find((row) => row.member.id === player.id) ?? null;
+  const standing = standings?.find((row) => row.member.id === player.id) ?? null;
   const username = playerName(player);
   const isWinner =
     match.resultSummary?.status === "confirmed" && match.resultSummary.winnerUserId === player.id;
@@ -1291,7 +1328,7 @@ function WeeklyMatchPlayer({
       {standing ? <span className="psl-playoff-matchup-standing-badge">#{standing.rank}</span> : null}
       <span className="psl-season-player-name">{renderPlayerName(player.id, username)}</span>
       {player.id === currentUserId ? <span className="psl-season-you">You</span> : null}
-      <span className="psl-season-match-record">{standing?.matchRecord ?? "0-0"}</span>
+      {standings === null ? null : <span className="psl-season-match-record">{standing?.matchRecord ?? "0-0"}</span>}
     </div>
   );
 }
@@ -1471,9 +1508,9 @@ function PoolBreakdownTable({
           </thead>
           <tbody>
             {rows.length > 0 ? (
-              rows.map((row, index) => (
+              rows.map((row) => (
                 <tr className={row.userId === viewerId ? "is-viewer" : undefined} key={row.userId}>
-                  {isPhone ? <td className="psl-season-rank-cell">{index + 1}</td> : null}
+                  {isPhone ? <td className="psl-season-rank-cell">{row.rank}</td> : null}
                   <th className="psl-season-player-cell" scope="row">
                     <div className="psl-season-player">
                       <span className="psl-season-player-name">{renderPlayerName(row.userId, row.name)}</span>

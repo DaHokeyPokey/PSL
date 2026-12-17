@@ -1,5 +1,5 @@
 import { createContext, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, matchPath, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, matchPath, Outlet, useLocation, useNavigate, type Location } from "react-router-dom";
 
 import { loadCurrentUser, logoutUser } from "../api/auth";
 import { setUnauthenticatedHandler } from "../api/client";
@@ -58,9 +58,10 @@ export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
-  // Phones fold the top bar's links into a menu button (#691); the page it opened on, so a move shuts it.
-  const [navOpenPath, setNavOpenPath] = useState<string | null>(null);
-  const isNavOpen = navOpenPath === location.pathname;
+  // Phones fold the top bar's links into a menu button (#691). It keeps the location it opened on, so every move
+  // shuts it, Back to that same page included: each navigation gives a new location.
+  const [navOpenLocation, setNavOpenLocation] = useState<Location | null>(null);
+  const isNavOpen = navOpenLocation === location;
   // Bumped by each menu profile load or sync and each change of signed-in user, so only the latest
   // profile answer shows, and only to the user it was loaded for.
   const menuLoadRef = useRef(0);
@@ -379,7 +380,7 @@ export function AppShell() {
                   aria-expanded={isNavOpen}
                   aria-label="Menu"
                   className="button psl-navbar-burger"
-                  onClick={() => setNavOpenPath(isNavOpen ? null : location.pathname)}
+                  onClick={() => setNavOpenLocation(isNavOpen ? null : location)}
                   type="button"
                 >
                   <span aria-hidden="true">☰</span>

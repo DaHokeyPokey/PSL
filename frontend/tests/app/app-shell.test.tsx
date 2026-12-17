@@ -1,7 +1,7 @@
 /// <reference types="node" />
 
 import { lazy, useEffect, type ReactNode } from "react";
-import { Route, Routes, useLocation } from "react-router-dom";
+import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -3397,8 +3397,30 @@ describe("Season link and the user menu's Season entry", () => {
     mockShellSeason({ state: "current", season_id: "season-1", season_name: "League Season Alpha" });
     const user = userEvent.setup();
     const paths: string[] = [];
+    let goBack: () => void = () => undefined;
+    function BackHandle() {
+      const navigate = useNavigate();
+      goBack = () => void navigate(-1);
+      return null;
+    }
 
-    renderShellAt("/profile", (path) => paths.push(path));
+    render(
+      <MemoryDataRouter initialEntries={["/profile"]}>
+        <Routes>
+          <Route element={<AppShell />}>
+            <Route
+              element={
+                <>
+                  <PathRecorder onPathChange={(path) => paths.push(path)} />
+                  <BackHandle />
+                </>
+              }
+              path="*"
+            />
+          </Route>
+        </Routes>
+      </MemoryDataRouter>
+    );
 
     const primaryNavigation = await screen.findByRole("navigation", { name: "Primary destinations" });
     const menuButton = screen.getByRole("button", { name: "Menu" });
@@ -3415,6 +3437,14 @@ describe("Season link and the user menu's Season entry", () => {
 
     await waitFor(() => {
       expect(paths.at(-1)).toBe("/home");
+    });
+    expect(menuButton.getAttribute("aria-expanded")).toBe("false");
+    expect(primaryNavigation.className).not.toContain("is-open");
+
+    // Back to the page it was opened on: it stays shut.
+    act(() => goBack());
+    await waitFor(() => {
+      expect(paths.at(-1)).toBe("/profile");
     });
     expect(menuButton.getAttribute("aria-expanded")).toBe("false");
     expect(primaryNavigation.className).not.toContain("is-open");

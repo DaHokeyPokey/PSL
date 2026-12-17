@@ -2013,6 +2013,166 @@ describe("season routes", () => {
     expect(within(poolRegion).queryByText("5")).toBeNull();
   });
 
+  it("never shows another week's standings under the picked week while its own load, fail or come back (#704)", async () => {
+    // Monday of Week 2: today's standings lead with Member's 2-0.
+    vi.setSystemTime(new Date("2026-06-15T16:00:00Z"));
+    const heldWeekOne: Array<{ reject: (error: Error) => void; resolve: (response: Response) => void }> = [];
+    globalThis.fetch = vi.fn((url: string) =>
+      url.includes("/standings?week=1")
+        ? new Promise<Response>((resolve, reject) => {
+            heldWeekOne.push({ reject, resolve });
+          })
+        : Promise.resolve().then(() => seasonPageResponse(url))
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1");
+
+    const players = await screen.findByRole("region", { name: "Players" });
+    expect(within(players).getByText("2-0")).toBeTruthy();
+    const week = screen.getByRole("combobox", { name: "Week" });
+    const weekTwoShown = () => within(players).queryByText("2-0") !== null;
+    const failure = "We could not load standings for this week.";
+
+    await user.selectOptions(week, "round-1");
+
+    await waitFor(() => expect(heldWeekOne).toHaveLength(1));
+    expect(within(players).getByText("As of week 1")).toBeTruthy();
+    expect(weekTwoShown()).toBe(false);
+    expect(within(players).getByRole("status").textContent).toBe("Loading standings for this week…");
+
+    await act(async () => {
+      heldWeekOne[0].reject(new Error("standings unavailable"));
+    });
+
+    expect(await within(players).findByText(failure)).toBeTruthy();
+    expect(weekTwoShown()).toBe(false);
+    expect(within(players).queryByRole("table", { name: "Current standings" })).toBeNull();
+
+    // Week 2 again, then Week 1 loads afresh: no old failure while it is out.
+    await user.selectOptions(week, "round-2");
+    expect(within(players).getByText("2-0")).toBeTruthy();
+    await user.selectOptions(week, "round-1");
+    await waitFor(() => expect(heldWeekOne).toHaveLength(2));
+    expect(weekTwoShown()).toBe(false);
+    expect(within(players).queryByText(failure)).toBeNull();
+
+    // Away and back before it lands: only the latest load shows, never the one left behind.
+    await user.selectOptions(week, "round-2");
+    await user.selectOptions(week, "round-1");
+    await waitFor(() => expect(heldWeekOne).toHaveLength(3));
+    await act(async () => {
+      heldWeekOne[1].resolve(jsonResponse(weekTwoStandingsEnvelope()));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(weekTwoShown()).toBe(false);
+    await act(async () => {
+      heldWeekOne[2].resolve(jsonResponse(standingsEnvelope()));
+    });
+
+    expect(await within(players).findByText("1-0")).toBeTruthy();
+    expect(weekTwoShown()).toBe(false);
+    expect(within(players).queryByText(failure)).toBeNull();
+  });
+
+  it.each(["standings", "pools"] as const)(
+    "ranks the standings, the matches and the card pools by the picked week, with its %s answering first (#693)",
+    async (first) => {
+      // Monday of Week 2; the order today is the reverse of Week 1's.
+      vi.setSystemTime(new Date("2026-06-15T16:00:00Z"));
+      onPhone();
+      const planeswalker = { id: "user-1", username: "planeswalker", display_name: "Planeswalker" };
+      const member = { id: "user-2", username: "member", display_name: "Member" };
+      const draftFan = { id: "user-3", username: "draft-fan", display_name: "Draft Fan" };
+      const standingsOf = (rows: Array<[typeof member, string]>) => ({
+        standings: rows.map(([who, record], index) => ({
+          rank: index + 1,
+          member: who,
+          match_record: record,
+          game_wins: 0,
+          total_points: 0,
+          power_ranking: "-"
+        }))
+      });
+      const weekOne = {
+        // Planeswalker's pool is left out of Week 1's, as a pool the viewer may not read is.
+        pools: poolBreakdownEnvelope({ "user-2": 4, "user-3": 5 }),
+        standings: standingsOf([[planeswalker, "1-0"], [member, "0-1"], [draftFan, "0-0"]])
+      };
+      const held: Partial<Record<"pools" | "standings", () => void>> = {};
+      const fetchMock = vi.fn((url: string) => {
+        const part = url.includes("/standings?week=1") ? "standings" : url.includes("/breakdown?week=1") ? "pools" : null;
+        if (part) {
+          return new Promise<Response>((resolve) => {
+            held[part] = () => resolve(jsonResponse(weekOne[part]));
+          });
+        }
+        if (url.endsWith("/standings")) {
+          return Promise.resolve(jsonResponse(standingsOf([[draftFan, "2-0"], [member, "1-1"], [planeswalker, "0-2"]])));
+        }
+        if (url.includes("/card-pool/breakdown")) {
+          return Promise.resolve(jsonResponse(poolBreakdownEnvelope({ "user-1": 3, "user-2": 4, "user-3": 5 })));
+        }
+        return Promise.resolve().then(() => seasonPageResponse(url));
+      });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
+      const rowsOf = (table: HTMLElement) =>
+        within(table)
+          .getAllByRole("row")
+          .slice(1)
+          .map((row) => [
+            row.querySelector(".psl-season-rank-cell")?.textContent,
+            playerCellName(row.querySelector(".psl-season-player-cell") as HTMLElement)
+          ]);
+      const matchPlayers = () =>
+        [
+          ...within(screen.getByRole("region", { name: "Week 1 matches" }))
+            .getByRole("article", { name: "Match 1: Planeswalker vs Member" })
+            .querySelectorAll(".psl-season-match-player")
+        ].map((player) => [
+          player.querySelector(".psl-playoff-matchup-standing-badge")?.textContent ?? null,
+          player.querySelector(".psl-season-player-name")?.textContent,
+          player.querySelector(".psl-season-match-record")?.textContent ?? null
+        ]);
+
+      renderAt("/seasons/season-1");
+
+      const players = await screen.findByRole("region", { name: "Players" });
+      await user.selectOptions(screen.getByRole("combobox", { name: "Week" }), "round-1");
+      await waitFor(() => expect(Object.keys(held).sort()).toEqual(["pools", "standings"]));
+
+      await act(async () => {
+        held[first]?.();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      // Only Week 1's places, or none while they load: never today's.
+      expect(within(players).queryByText("2-0")).toBeNull();
+      expect(matchPlayers().flatMap(([badge]) => (badge ? [badge] : []))).not.toContain("#3");
+
+      await act(async () => {
+        held[first === "standings" ? "pools" : "standings"]?.();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(rowsOf(within(players).getByRole("table", { name: "Current standings" }))).toEqual([
+        ["1", "Planeswalker"],
+        ["2", "Member"],
+        ["3", "Draft Fan"]
+      ]);
+      expect(matchPlayers()).toEqual([
+        ["#1", "Planeswalker", "1-0"],
+        ["#2", "Member", "0-1"]
+      ]);
+      await showCardPools();
+      // Each pool keeps its player's place that week, also with a pool left out.
+      expect(rowsOf(within(players).getByRole("table", { name: "Pool rarity breakdown" }))).toEqual([
+        ["2", "Member"],
+        ["3", "Draft Fan"]
+      ]);
+    }
+  );
+
   it.each(["resolves", "rejects"] as const)(
     "keeps current standings when the obsolete week-1 standings request %s after Week 2 is chosen again",
     async (outcome) => {
@@ -7552,6 +7712,97 @@ describe("season page redesign (#704)", () => {
     });
   });
 
+  // The Weekly Add status, from the server's answer for stored week 2 (Week 1), with these changes.
+  function weeklyAddStatusWith(allowance: Record<string, unknown>, items: unknown[] = []): unknown {
+    const envelope = weeklyAddStatusEnvelope() as {
+      submission: Record<string, unknown> & { allowance: Record<string, unknown> };
+    };
+    return {
+      submission: { ...envelope.submission, items, allowance: { ...envelope.submission.allowance, ...allowance } }
+    };
+  }
+
+  it("loads the Weekly Add card again when the page regains focus, after a result entered elsewhere opened a week (#704)", async () => {
+    // No week open yet: the player's first result is still to come.
+    const answers: { season: unknown; submission: unknown } = {
+      season: seasonWith({}),
+      submission: weeklyAddStatusWith({ submitted_cards: 0, open_weeks: [], locked_weeks: [] })
+    };
+    const fetchMock = seasonPageFetch(answers);
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1");
+
+    const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
+    expect(await within(weeklyAdd).findByText("Week 1: 0 of 14 used")).toBeTruthy();
+    expect(within(weeklyAdd).getByRole("button", { name: "Weekly Add" }).getAttribute("aria-disabled")).toBe("true");
+    expect(within(weeklyAdd).queryByText("Open until your next match starts")).toBeNull();
+
+    // A result entered on the match page opens stored week 3, Week 2; no Weekly Add was saved, so no news comes.
+    answers.submission = weeklyAddStatusWith({
+      week_number: 3,
+      submitted_cards: 5,
+      open_weeks: [{ week_number: 3, closes_at: null, closes_with: "next_match", eligible: true, submitted_cards: 5 }]
+    });
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    expect(await within(weeklyAdd).findByText("Week 2: 5 of 14 used")).toBeTruthy();
+    expect(within(weeklyAdd).getByText("Open until your next match starts")).toBeTruthy();
+    const button = within(weeklyAdd).getByRole("button", { name: "Weekly Add" });
+    expect(button.getAttribute("aria-disabled")).toBe("false");
+    expect(
+      fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("/weekly-submission")).at(-1)
+    ).toBe("/api/v1/seasons/season-1/card-pool/weekly-submission?week_number=3");
+
+    await user.click(button);
+
+    expect(window.open).toHaveBeenCalledWith(
+      "/window/seasons/season-1/weekly-add?week=3",
+      expect.anything(),
+      expect.anything()
+    );
+  });
+
+  it("keeps an open Weekly Add's week and unsaved picks when the page regains focus (#704)", async () => {
+    const [poolItem] = (cardPoolEnvelope() as { pool: { items: Array<{ card: unknown }> } }).pool.items;
+    const twoHunters = [{ card: poolItem.card, finish: "nonfoil", quantity: 2 }];
+    const answers: { season: unknown; submission: unknown } = {
+      season: seasonWith({}),
+      submission: weeklyAddStatusWith({ submitted_cards: 2, remaining_cards: 12 }, twoHunters)
+    };
+    seasonPageFetch(answers);
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1");
+
+    const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
+    await within(weeklyAdd).findByText("Week 1: 2 of 14 used");
+    // The browser blocks the window, so it opens here.
+    await user.click(within(weeklyAdd).getByRole("button", { name: "Weekly Add" }));
+    const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    expect(await within(dialog).findByText("Season: 5 used, 79 left.")).toBeTruthy();
+    const picks = await within(dialog).findByRole("table", { name: "Weekly Add picks" });
+    fireEvent.change(within(picks).getByRole("spinbutton", { name: /^Helpful Hunter.* quantity$/ }), {
+      target: { value: "1" }
+    });
+    expect(within(dialog).getByText("Selected: 1 card.")).toBeTruthy();
+
+    // Back on the page: the server's allowance now, and the picks as the player left them.
+    answers.submission = weeklyAddStatusWith(
+      { submitted_cards: 2, remaining_cards: 12, season_submitted_cards: 7, season_remaining_cards: 77 },
+      twoHunters
+    );
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    expect(await within(dialog).findByText("Season: 7 used, 77 left.")).toBeTruthy();
+    expect(within(dialog).getByText("Selected: 1 card.")).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Weekly Add" })).toBe(dialog);
+  });
+
   it("shows someone outside the season neither Your week nor My season pool and decks, and loads neither (#680)", async () => {
     // Member leads these standings.
     const fetchMock = seasonPageFetch({ season: seasonWith({}, null), standings: weekTwoStandingsEnvelope() });
@@ -7663,6 +7914,10 @@ describe("season page redesign (#704)", () => {
     const fade = cssRules().find((rule) => rule.selector === ".psl-season-table-wrap::after")?.body ?? "";
     expect(fade).toContain("linear-gradient(90deg, transparent, var(--psl-surface))");
     expect(fade).toContain("pointer-events: none;");
+    // The wide table scrolls inside its wrapper: neither the wrapper nor the panel's column grows to fit it.
+    const wrapper = standings.closest(".psl-season-table-wrap") as HTMLElement;
+    expect(cascadedValue(wrapper, "min-width")).toBe("0");
+    expect(cascadedValue(wrapper.parentElement as HTMLElement, "grid-template-columns")).toBe("minmax(0, 1fr)");
   });
 
   it("puts the key number second on a phone and says the table scrolls (#677)", async () => {
