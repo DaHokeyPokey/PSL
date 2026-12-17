@@ -298,15 +298,24 @@ export function AppShell() {
   );
   // A viewer's own window (#475) has its slim header instead of the navbar, and no sandbox toolbar (#524).
   const isViewerWindow = matchPath({ path: "/window", end: false }, location.pathname) !== null;
-  const showNavbar = !isViewerWindow && (session.status === "authenticated" || session.status === "unverified");
   const navbarPage = getNavbarPageConfig(location.pathname);
+  // A members-only page (one with a navbar title) keeps its navbar through the session check, its controls' places held
+  // and no one's data in it, so the header does not drop in when the check answers (#770).
+  const isSessionPending = session.status === "loading";
+  const showNavbar =
+    !isViewerWindow &&
+    (session.status === "authenticated" ||
+      session.status === "unverified" ||
+      (isSessionPending && navbarPage !== null));
   const routeSeasonName = routeSeasonNameFromState(location.state);
   const seasonVaultTitle = isSeasonVaultPath(location.pathname) ? routeSeasonName : null;
   // The season page names its season in its own header band, so its top bar says just "Season" (#704).
   const seasonRouteTitle =
     isSeasonRoutePath(location.pathname) && !isSeasonPagePath(location.pathname) ? routeSeasonName : null;
-  const navbarTitle =
-    navbarTitleOverride && navbarTitleOverride.pathname === location.pathname
+  // Until the check answers, the route's title only: a reload keeps the history entry's saved season name (#770).
+  const navbarTitle = isSessionPending
+    ? navbarPage?.title
+    : navbarTitleOverride && navbarTitleOverride.pathname === location.pathname
       ? navbarTitleOverride.title
       : seasonVaultTitle ?? seasonRouteTitle ?? navbarPage?.title;
   const navbarShortTitle = navbarTitle === navbarPage?.title ? navbarPage?.shortTitle : undefined;
@@ -434,6 +443,8 @@ export function AppShell() {
                 >
                   <span aria-hidden="true">☰</span>
                 </button>
+              ) : isSessionPending ? (
+                <span aria-hidden="true" className="button psl-navbar-burger psl-navbar-item-placeholder" />
               ) : null}
             </div>
 
@@ -504,6 +515,17 @@ export function AppShell() {
                     Vault / Deck Builder
                   </Link>
                 </div>
+              ) : isSessionPending ? (
+                // The links' places; Season's only when its slot above would be held (#687).
+                <div aria-hidden="true" className="navbar-start">
+                  {["Home", "Profile", ...(lastProfileHadSeason() ? ["Season"] : []), "Vault / Deck Builder"].map(
+                    (label) => (
+                      <span className="navbar-item psl-navbar-item-placeholder" key={label}>
+                        {label}
+                      </span>
+                    )
+                  )}
+                </div>
               ) : null}
               <div className="navbar-end">
                 <div className="navbar-item">
@@ -511,25 +533,29 @@ export function AppShell() {
                     className={`psl-profile-menu${isUserMenuOpen ? " is-open" : ""}`}
                     ref={profileMenuRef}
                   >
-                    <button
-                      aria-expanded={isUserMenuOpen}
-                      aria-haspopup="menu"
-                      aria-label="Open user menu"
-                      className="button psl-avatar-button"
-                      onClick={() => void handleUserMenuToggle()}
-                      type="button"
-                    >
-                      <FallbackImage
-                        alt=""
-                        className="psl-avatar-image"
-                        fallback={
-                          <span aria-hidden="true" className="psl-avatar-initials">
-                            {avatarInitials(avatarLabel)}
-                          </span>
-                        }
-                        src={menuProfile?.avatarUrl ?? null}
-                      />
-                    </button>
+                    {isSessionPending ? (
+                      <span aria-hidden="true" className="button psl-avatar-button psl-navbar-item-placeholder" />
+                    ) : (
+                      <button
+                        aria-expanded={isUserMenuOpen}
+                        aria-haspopup="menu"
+                        aria-label="Open user menu"
+                        className="button psl-avatar-button"
+                        onClick={() => void handleUserMenuToggle()}
+                        type="button"
+                      >
+                        <FallbackImage
+                          alt=""
+                          className="psl-avatar-image"
+                          fallback={
+                            <span aria-hidden="true" className="psl-avatar-initials">
+                              {avatarInitials(avatarLabel)}
+                            </span>
+                          }
+                          src={menuProfile?.avatarUrl ?? null}
+                        />
+                      </button>
+                    )}
 
                     {isUserMenuOpen ? (
                       <div className="psl-profile-menu-list" onMouseLeave={handleUserMenuMouseLeave} role="menu">

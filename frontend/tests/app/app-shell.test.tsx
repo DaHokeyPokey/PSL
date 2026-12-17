@@ -1,7 +1,7 @@
 /// <reference types="node" />
 
 import { lazy, useEffect, type ReactNode } from "react";
-import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Route, Routes, useLocation, useNavigate, type InitialEntry } from "react-router-dom";
 import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -303,7 +303,7 @@ function createProfileRouteFetch({
   });
 }
 
-function renderProfileShell(path = "/profile") {
+function renderProfileShell(path: InitialEntry = "/profile") {
   return render(
     <MemoryDataRouter initialEntries={[path]}>
       <AppRoutes />
@@ -4498,8 +4498,10 @@ describe("Home page (#742, #744)", () => {
     renderHomeShell();
 
     // The header: an 84px logo beside the name and the tagline, "deck" in lower case.
-    // The navbar's symbol and Home's own.
-    expect(await screen.findAllByRole("img", { name: "PSL league symbol" })).toHaveLength(2);
+    // The navbar's symbol, there from the session check on (#770), and Home's own.
+    await waitFor(() => {
+      expect(screen.getAllByRole("img", { name: "PSL league symbol" })).toHaveLength(2);
+    });
     expect(document.querySelector(".psl-home-hero-logo")?.getAttribute("width")).toBe("84");
     expect(screen.getByText("Progressive Sealed League", { selector: ".psl-home-hero-name" })).toBeTruthy();
     expect(screen.getByText("Build your deck. Battle each season. Become a legend.")).toBeTruthy();
@@ -5218,5 +5220,235 @@ describe("Home page (#742, #744)", () => {
     expect(await screen.findByRole("region", { name: "Season 4" })).toBeTruthy();
     expect(profileLoads()).toBeGreaterThan(loadsBefore);
     expect(screen.queryByText("We couldn't load your season.")).toBeNull();
+  });
+});
+
+
+// A reload of a members-only page shows its navbar while the session check runs, with the controls' places held, so the
+// header does not drop in and push the page down when the check answers (#770, AID-706).
+describe("The navbar during the session check (#770)", () => {
+  // What a place must share with the control it holds for, at the phone, compact-header and desktop widths. A shorthand
+  // goes with its longhand, as the browser weighs them. A button's own reset (margin 0, border none) is left out: a span
+  // has no margin either, and `.button`'s border width, which both have, wins over it.
+  const BOX_PROPERTIES: Array<string | string[]> = [
+    "display",
+    "width",
+    "height",
+    "min-height",
+    ["padding", "padding-top"],
+    ["padding", "padding-right"],
+    ["padding", "padding-bottom"],
+    ["padding", "padding-left"],
+    ["border", "border-width"],
+    ["font", "font-family"],
+    ["font", "font-size"],
+    ["font", "font-weight"],
+    "line-height",
+    "letter-spacing",
+    "white-space",
+    "gap",
+    "grid-area"
+  ];
+  // These inherit, so "inherit" is the same as no value.
+  const INHERITED = new Set(["font-family", "font-size", "font-weight", "line-height", "letter-spacing", "white-space"]);
+  const WIDTHS = [390, 1023, 1024, 1440];
+
+  // The header's controls in page order: the menu button, the links' row and each link, and the avatar.
+  function navbarControls(navbar: HTMLElement): Element[] {
+    const links = navbar.querySelector(".navbar-start");
+    const controls = [
+      navbar.querySelector(".psl-navbar-burger"),
+      links,
+      ...Array.from(links?.children ?? []),
+      navbar.querySelector(".psl-avatar-button")
+    ];
+    expect(controls).not.toContain(null);
+    return controls as Element[];
+  }
+
+  function boxes(elements: Element[]): Array<Array<Array<string | undefined>>> {
+    return elements.map((element) =>
+      WIDTHS.map((width) =>
+        BOX_PROPERTIES.map((property) => {
+          const value = browserCascadedValue(element, property, [], { height: 844, width });
+          return value === "inherit" && INHERITED.has([property].flat().at(-1) ?? "") ? undefined : value;
+        })
+      )
+    );
+  }
+
+  function holdEveryRequest() {
+    globalThis.fetch = vi.fn(() => new Promise<Response>(() => undefined)) as unknown as typeof fetch;
+  }
+
+  // The session check answers when the test says; every other request is the profile route's.
+  function holdSessionCheck(): (response: Response) => void {
+    let answer: (response: Response) => void = () => undefined;
+    const sessionAnswer = new Promise<Response>((resolve) => {
+      answer = resolve;
+    });
+    const baseFetch = createProfileRouteFetch();
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === "/api/v1/auth/me" ? sessionAnswer : baseFetch(input, init)
+    ) as unknown as typeof fetch;
+    return answer;
+  }
+
+  it.each([
+    ["/home", "Progressive Sealed League"],
+    ["/profile", "Profile"],
+    ["/vault", "Vault / Deck Builder"],
+    ["/seasons/season-1", "Season"],
+    ["/seasons/season-1/season-vault-deck-builder", "Season Pool / Decks"],
+    ["/season-invites", "Season Invite"],
+    ["/commissioner", "Commissioner portal"],
+    ["/admin", "Admin portal"]
+  ])("shows %s's logo, title and unseen places for its controls while the session check is pending", (path, title) => {
+    localStorage.setItem(SEASON_LINK_STORAGE_KEY, "true");
+    holdEveryRequest();
+
+    renderProfileShell(path);
+
+    const navbar = screen.getByRole("navigation", { name: "main navigation" });
+    expect(screen.getByRole("status").textContent).toContain("Checking your PSL session");
+    // The route's title is the page's one h1 (#684), in the app's theme from the start.
+    expect(within(navbar).getByRole("heading", { level: 1, name: title })).toBeTruthy();
+    expect(headingProblems()).toEqual([]);
+    expect(document.documentElement.getAttribute("data-psl-theme")).toBe("dark");
+    // Only the logo can be reached or heard: no menu button, page link or user menu, and no one's name or picture.
+    expect(within(navbar).getAllByRole("link").map((link) => link.getAttribute("aria-label"))).toEqual(["Home"]);
+    expect(navbar.querySelectorAll("a, button, input, select, textarea, [tabindex]")).toHaveLength(1);
+    expect(within(navbar).queryAllByRole("button")).toEqual([]);
+    expect(within(navbar).queryByRole("navigation", { name: "Primary destinations" })).toBeNull();
+    expect(navbar.querySelectorAll("img")).toHaveLength(1);
+    expect(navbar.textContent).not.toMatch(/planeswalker/i);
+    // Each control's place, as the Season link's slot (#687): its classes, so its box, and nothing anyone can see or hear.
+    const places = navbarControls(navbar);
+    expect(places.map((place) => [place.tagName, place.className, place.textContent])).toEqual([
+      ["SPAN", "button psl-navbar-burger psl-navbar-item-placeholder", ""],
+      ["DIV", "navbar-start", "HomeProfileSeasonVault / Deck Builder"],
+      ["SPAN", "navbar-item psl-navbar-item-placeholder", "Home"],
+      ["SPAN", "navbar-item psl-navbar-item-placeholder", "Profile"],
+      ["SPAN", "navbar-item psl-navbar-item-placeholder", "Season"],
+      ["SPAN", "navbar-item psl-navbar-item-placeholder", "Vault / Deck Builder"],
+      ["SPAN", "button psl-avatar-button psl-navbar-item-placeholder", ""]
+    ]);
+    for (const place of places) {
+      expect(place.closest('[aria-hidden="true"]')).not.toBeNull();
+    }
+  });
+
+  it("holds the Season link's place during the check only when this browser's last profile had a season (#687)", () => {
+    holdEveryRequest();
+
+    renderProfileShell("/profile");
+
+    const navbar = screen.getByRole("navigation", { name: "main navigation" });
+    expect(navbar.querySelector(".navbar-start")?.textContent).toBe("HomeProfileVault / Deck Builder");
+  });
+
+  it("turns the places into the real menu button, links and user menu in the same navbar and the same boxes once the check says signed in", async () => {
+    localStorage.setItem(SEASON_LINK_STORAGE_KEY, "true");
+    const answerSession = holdSessionCheck();
+
+    renderProfileShell("/profile");
+
+    const navbar = screen.getByRole("navigation", { name: "main navigation" });
+    const placeBoxes = boxes(navbarControls(navbar));
+
+    answerSession(verifiedUserResponse());
+
+    expect(await screen.findByRole("link", { name: "Season: League Season Alpha" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "planeswalker" })).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "main navigation" })).toBe(navbar);
+    expect(within(navbar).getByRole("button", { name: "Menu" })).toBeTruthy();
+    expect(within(navbar).getByRole("button", { name: "Open user menu" })).toBeTruthy();
+    const primaryNavigation = within(navbar).getByRole("navigation", { name: "Primary destinations" });
+    expect(within(primaryNavigation).getAllByRole("link").map((link) => link.textContent)).toEqual([
+      "Home",
+      "Profile",
+      "Season",
+      "Vault / Deck Builder"
+    ]);
+    expect(navbar.querySelector(".psl-navbar-item-placeholder")).toBeNull();
+    // Each control takes its place's box at every width, so nothing moves.
+    expect(boxes(navbarControls(navbar))).toEqual(placeBoxes);
+  });
+
+  it("leaves a signed-out visitor on Log in with no navbar", async () => {
+    const answerSession = holdSessionCheck();
+
+    renderProfileShell("/profile");
+
+    expect(screen.getByRole("navigation", { name: "main navigation" })).toBeTruthy();
+
+    answerSession(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Log in" })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "main navigation" })).toBeNull();
+  });
+
+  // The season page opens its workspace with the season's name in the history entry, and a reload keeps that entry.
+  const SAVED_WORKSPACE_ENTRY = {
+    pathname: "/seasons/season-1/season-vault-deck-builder",
+    search: "?open=pool",
+    state: { seasonName: "Saved Spring League" }
+  };
+
+  function pageTitles(): string[] {
+    return screen.getAllByRole("heading", { level: 1 }).map((heading) => heading.textContent ?? "");
+  }
+
+  it("titles a reloaded season workspace by its route, not the season name saved in its history entry, while the check is pending", () => {
+    holdEveryRequest();
+
+    renderProfileShell(SAVED_WORKSPACE_ENTRY);
+
+    expect(screen.getByRole("navigation", { name: "main navigation" })).toBeTruthy();
+    expect(pageTitles()).toEqual(["Season Pool / Decks"]);
+    expect(document.body.textContent).not.toContain("Saved Spring League");
+  });
+
+  it("never shows a signed-out visitor the season name saved in a reloaded workspace's history entry", async () => {
+    const answerSession = holdSessionCheck();
+
+    renderProfileShell(SAVED_WORKSPACE_ENTRY);
+
+    expect(pageTitles()).toEqual(["Season Pool / Decks"]);
+    expect(document.body.textContent).not.toContain("Saved Spring League");
+
+    answerSession(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Log in" })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "main navigation" })).toBeNull();
+    expect(document.body.textContent).not.toContain("Saved Spring League");
+  });
+
+  it("titles a reloaded season workspace with its saved season name once the check says signed in, as before", async () => {
+    const answerSession = holdSessionCheck();
+
+    renderProfileShell(SAVED_WORKSPACE_ENTRY);
+    answerSession(verifiedUserResponse());
+
+    const navbar = screen.getByRole("navigation", { name: "main navigation" });
+    expect(await within(navbar).findByRole("heading", { level: 1, name: "Saved Spring League" })).toBeTruthy();
+  });
+
+  it.each([
+    "/",
+    "/login",
+    "/signup",
+    "/reset-password",
+    "/verify-email",
+    "/verification-required",
+    "/window/seasons/season-1/rules",
+    "/window/import"
+  ])("shows no navbar on %s while the session check is pending", async (path) => {
+    holdEveryRequest();
+
+    renderProfileShell(path);
+    await act(async () => undefined);
+
+    expect(screen.queryByRole("navigation", { name: "main navigation" })).toBeNull();
   });
 });
