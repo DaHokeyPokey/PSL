@@ -911,7 +911,7 @@ function CommissionerDashboard() {
           ) : null}
           {cancelableSeasonId ? (
             <button
-              className="button psl-commissioner-dashboard-cancel-button psl-commissioner-action-danger"
+              className="button is-danger is-outlined psl-commissioner-dashboard-cancel-button"
               onClick={requestCancelSeason}
               type="button"
             >

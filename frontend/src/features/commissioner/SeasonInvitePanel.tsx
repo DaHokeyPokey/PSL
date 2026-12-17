@@ -342,7 +342,7 @@ export function SeasonInvitePanel({ invites, seasonId }: { invites: SeasonInvite
             aria-controls={`upcoming-member-details-${seasonId}`}
             aria-expanded={!isMembersCollapsed}
             aria-label={isMembersCollapsed ? "Expand members" : "Collapse members"}
-            className="button psl-vault-action-button psl-upcoming-collapse-button"
+            className="button psl-vault-action-button psl-button-icon psl-upcoming-collapse-button"
             onClick={() => setIsMembersCollapsed((current) => !current)}
             type="button"
           >

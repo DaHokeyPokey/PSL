@@ -741,7 +741,7 @@ export function VaultCardFilterBar({
 }) {
   const searchButton = searchAction ? (
     <button
-      className={paneLayout ? "button psl-vault-search-inner-button" : "button psl-vault-toolbar-button"}
+      className={paneLayout ? "button is-primary psl-button-inline psl-vault-search-inner-button" : "button psl-vault-toolbar-button"}
       disabled={searchAction.disabled}
       onClick={searchAction.onClick}
       type="button"
@@ -957,7 +957,7 @@ export function VaultCardFilterBar({
             ))}
             <button
               aria-label={resetAction.ariaLabel}
-              className="button psl-vault-clear-all-button"
+              className="button is-ghost is-small"
               onClick={resetAction.onClick}
               type="button"
             >
@@ -1482,7 +1482,7 @@ export function SourceResultControls({
     <nav aria-label={pageNavLabel} className="psl-vault-source-pagination">
       <button
         aria-label={firstPageLabel}
-        className="button psl-vault-page-button"
+        className="button is-small psl-button-icon"
         disabled={currentPage <= 1}
         onClick={() => onPageChange(1)}
         type="button"
@@ -1491,7 +1491,7 @@ export function SourceResultControls({
       </button>
       <button
         aria-label={previousPageLabel}
-        className="button psl-vault-page-button"
+        className="button is-small psl-button-icon"
         disabled={currentPage <= 1}
         onClick={() => onPageChange(currentPage - 1)}
         type="button"
@@ -1516,7 +1516,7 @@ export function SourceResultControls({
       </label>
       <button
         aria-label={nextPageLabel}
-        className="button psl-vault-page-button"
+        className="button is-small psl-button-icon"
         disabled={currentPage >= totalPages}
         onClick={() => onPageChange(currentPage + 1)}
         type="button"
@@ -1525,7 +1525,7 @@ export function SourceResultControls({
       </button>
       <button
         aria-label={lastPageLabel}
-        className="button psl-vault-page-button"
+        className="button is-small psl-button-icon"
         disabled={currentPage >= totalPages}
         onClick={() => onPageChange(totalPages)}
         type="button"

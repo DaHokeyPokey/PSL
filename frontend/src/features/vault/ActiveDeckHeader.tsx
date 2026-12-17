@@ -120,7 +120,7 @@ export function ActiveDeckHeader({
       <div aria-label="Deck actions" className="psl-vault-context-row psl-active-deck-context" role="group">
         <button
           aria-label={`Back to ${homeLabel}`}
-          className="button psl-vault-row-button psl-deck-back-button"
+          className="button psl-deck-back-button"
           onClick={onDeckHome}
           type="button"
         >
@@ -147,11 +147,11 @@ export function ActiveDeckHeader({
               type="text"
               value={nameDraft.name}
             />
-            <button className="button psl-vault-row-button" disabled={!nameDraft.name.trim()} type="submit">
+            <button className="button" disabled={!nameDraft.name.trim()} type="submit">
               <Save aria-hidden="true" className="psl-vault-icon" size={15} />
               <span>Save name</span>
             </button>
-            <button className="button psl-vault-row-button" onClick={onRenameCancel} type="button">
+            <button className="button" onClick={onRenameCancel} type="button">
               Cancel
             </button>
             {nameDraft.error ? (
@@ -177,7 +177,7 @@ export function ActiveDeckHeader({
             </select>
             <button
               aria-label="Rename deck"
-              className="button psl-vault-row-button psl-vault-icon-button"
+              className="button psl-button-icon"
               onClick={onRename}
               title="Rename deck"
               type="button"
@@ -204,7 +204,7 @@ export function ActiveDeckHeader({
             >
               <summary
                 aria-label="More deck actions"
-                className="button psl-vault-row-button psl-vault-icon-button"
+                className="button psl-button-icon"
                 title="More deck actions"
               >
                 <MoreHorizontal aria-hidden="true" className="psl-vault-icon" size={16} />
@@ -239,7 +239,7 @@ export function ActiveDeckHeader({
               <>
                 <button
                   aria-label="Discard Deck"
-                  className="button psl-vault-row-button"
+                  className="button"
                   disabled={!isDirty || isSaving}
                   onClick={onDiscard}
                   type="button"
@@ -248,7 +248,7 @@ export function ActiveDeckHeader({
                 </button>
                 <button
                   aria-label={isSaving ? "Saving Deck" : "Save Deck"}
-                  className="button psl-vault-row-button psl-vault-primary-button"
+                  className="button is-primary"
                   disabled={!isDirty || isSaving}
                   onClick={onSave}
                   type="button"

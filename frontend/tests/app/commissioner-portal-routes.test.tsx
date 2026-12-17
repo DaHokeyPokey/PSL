@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { confirmStep, fireConfirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
-import { cascadedValue } from "../cssCascade";
+import { browserCascadedValue, cascadedValue } from "../cssCascade";
 import { MemoryDataRouter } from "../dataRouter";
 import { headingProblems } from "../headings";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -2805,6 +2805,15 @@ describe("Commissioner portal routes", () => {
     expect(screen.getByText("Season packs").nextElementSibling?.textContent).toBe("1 pack");
     expect(screen.getByRole("button", { name: "Expand members" }).getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByLabelText("Search members")).toBeNull();
+    // On a phone (the cascade counts phone rules) only the season row's own button spans its row; the Members and
+    // Schedule buttons stay 36px squares beside their titles (#784).
+    expect(browserCascadedValue(screen.getByRole("button", { name: "Collapse upcoming season" }), "width")).toBe("100%");
+    for (const name of ["Expand members", "Expand schedule"]) {
+      const expander = screen.getByRole("button", { name });
+      expect(browserCascadedValue(expander, ["width", "inline-size"]), name).toBe("var(--control-size)");
+      expect(browserCascadedValue(expander, ["min-block-size", "min-height"]), name).toBe("var(--control-size)");
+      expect(browserCascadedValue(expander, "flex-shrink"), name).toBe("0");
+    }
 
     fireEvent.click(screen.getByRole("button", { name: "Expand members" }));
     expect(screen.getByRole("button", { name: "Collapse members" }).getAttribute("aria-expanded")).toBe("true");

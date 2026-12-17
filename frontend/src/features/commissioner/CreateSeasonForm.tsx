@@ -1158,7 +1158,7 @@ function SetPicker({
           aria-describedby={modeTagId}
           aria-expanded={isOpen}
           aria-label={label}
-          className={`button psl-filter-dropdown-trigger psl-create-season-set-trigger${selectedLabel ? " has-selection" : ""}`}
+          className="button psl-filter-dropdown-trigger psl-create-season-set-trigger"
           onClick={onToggle}
           type="button"
         >

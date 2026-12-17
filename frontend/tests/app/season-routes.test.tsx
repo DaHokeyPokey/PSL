@@ -11,7 +11,7 @@ import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
 import { useTimerAt } from "../../src/components/useTimerAt";
 import { currentUnsavedChanges } from "../../src/components/useUnsavedChangesWarning";
 import { AppRoutes } from "../../src/routes/AppRoutes";
-import { cascadedValue, cssRules } from "../cssCascade";
+import { browserCascadedValue, cascadedValue, cssRules } from "../cssCascade";
 import { headingProblems } from "../headings";
 import { switchTimeZone } from "../timeZone";
 
@@ -2888,8 +2888,9 @@ describe("season routes", () => {
     const css = readFileSync("src/styles/app.css", "utf8");
     const controlsRule = css.match(/\.psl-season-vault-back-link,\s*\.psl-season-vault-weekly-add-button \{[^}]+\}/)?.[0] ?? "";
     expect(controlsRule).not.toContain("position: absolute");
-    expect(controlsRule).toContain("background: transparent");
-    expect(controlsRule).toContain("border: 1px solid");
+    // The strip's buttons take the shared button look, not a fill of their own (#784, D-211).
+    expect(controlsRule).not.toContain("background");
+    expect(controlsRule).not.toContain("border");
     expect(controlsRule).toContain("transition: none");
     expect(controlsRule).toContain("appearance: none");
     // One strip above the workspace (#674): ‹ Back to season page, then Weekly Add with its note or error beside it.
@@ -8915,6 +8916,15 @@ describe("season page redesign (#704)", () => {
     const players = await screen.findByRole("region", { name: "Players" });
     expect(within(players).getByRole("button", { name: "Standings" }).getAttribute("aria-pressed")).toBe("true");
     expect(within(players).getByRole("button", { name: "Card pools" }).getAttribute("aria-pressed")).toBe("false");
+    // A pressed-button group at the mockup's .seg2 size: 28px buttons with 13px text (#784).
+    for (const name of ["Standings", "Card pools"]) {
+      const toggle = within(players).getByRole("button", { name });
+      expect(toggle.parentElement?.getAttribute("role"), name).toBe("group");
+      expect(browserCascadedValue(toggle, ["min-block-size", "min-height"]), name).toBe("1.75rem");
+      expect(browserCascadedValue(toggle, ["height", "block-size"]), name).toBeUndefined();
+      expect(browserCascadedValue(toggle, ["font-size", "font"]), name).toBe("0.8125rem");
+      expect(browserCascadedValue(toggle, ["padding", "padding-top", "padding-block"]), name).toBe("0 0.6875rem");
+    }
     const standings = within(players).getByRole("table", { name: "Current standings" });
     expect(columnNames(standings)).toEqual(["Rank", "Player", "Record", "Games won", "Points", "Power ranking"]);
     const [, leaderRow, memberRow] = within(standings).getAllByRole("row");

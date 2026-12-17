@@ -215,7 +215,7 @@ describe("Vault card table view", () => {
     await user.click(within(viewGroup).getByRole("button", { name: "Table view" }));
     const table = within(vaultPanel).getByRole("table", { name: "Vault cards" });
     expect(within(table).getByRole("checkbox", { name: "Select Lightning Bolt" })).toHaveProperty("checked", true);
-    // The 24px box sits in a 44px label, and a click on the label toggles it too (#684).
+    // The 24px box sits in a 36px label, and a click on the label toggles it too (#684).
     const serraBox = within(table).getByRole("checkbox", { name: "Select Serra Angel" });
     expect(serraBox.parentElement?.className).toBe("psl-row-checkbox");
     await user.click(serraBox.parentElement as HTMLElement);

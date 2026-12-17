@@ -8,18 +8,32 @@ export const appStyles = readFileSync("src/styles/app.css", "utf-8").replace(/\r
 export type CssRule = { body: string; selector: string };
 
 // Every innermost rule, so rules inside @media blocks count too; a statement like @import before a rule is not its selector.
-export function cssRules(): CssRule[] {
-  const source = appStyles.replace(/\/\*[\s\S]*?\*\//g, "");
-  return [...source.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
-    body: match[2],
+// The minified Bulma file leaves out each rule's last semicolon, so every body ends with one here.
+function parseRules(source: string): CssRule[] {
+  return [...source.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
+    body: /;\s*$|^\s*$/.test(match[2]) ? match[2] : `${match[2]};`,
     selector: (match[1].split(";").pop() ?? "").trim()
   }));
 }
 
-export function declarations(body: string, property: string): string[] {
-  return [...body.matchAll(new RegExp(`(?<![-\\w])${property}:\\s*([^;]+);`, "g"))].map((match) =>
-    match[1].trim()
-  );
+// Parsed once: the stylesheets don't change while the tests run.
+const appRules = parseRules(appStyles);
+// The browser's order: main.tsx loads Bulma first, then app.css.
+const browserRules = [...parseRules(readFileSync("src/styles/bulma-subset.css", "utf-8")), ...appRules];
+
+export function cssRules(): readonly CssRule[] {
+  return appRules;
+}
+
+// A list names a shorthand and its longhands together, such as ["background", "background-color"], which set the
+// same value in the browser: the last of them in a rule is the one that counts.
+function propertyPattern(property: string | string[]): RegExp {
+  const names = typeof property === "string" ? property : property.join("|");
+  return new RegExp(`(?<![-\\w])(?:${names}):\\s*([^;]+);`, "g");
+}
+
+export function declarations(body: string, property: string | string[]): string[] {
+  return [...body.matchAll(propertyPattern(property))].map((match) => match[1].trim());
 }
 
 // A selector list's selectors; a comma inside :is(), :not() or :has() stays with its selector.
@@ -90,13 +104,41 @@ function matches(element: Element, selector: string): boolean {
  * initial value). The !important declaration wins first, then the more specific selector, then the later rule.
  * Rules in @media blocks count as if their query matched, so a rule that wins at any width wins here.
  * `states` are pseudo-classes taken as true for the element and its ancestors, such as ":hover" or ":focus-visible".
+ * A list of properties, a shorthand and its longhands, gives the value that wins among all of them, as the browser does.
  */
-export function cascadedValue(element: Element, property: string, states: string[] = []): string | undefined {
+export function cascadedValue(
+  element: Element,
+  property: string | string[],
+  states: string[] = []
+): string | undefined {
+  return cascade(appRules, element, property, states);
+}
+
+// The same with Bulma's rules before app.css's, as the browser has them, so a Bulma rule that wins shows.
+export function browserCascadedValue(
+  element: Element,
+  property: string | string[],
+  states: string[] = []
+): string | undefined {
+  return cascade(browserRules, element, property, states);
+}
+
+function cascade(
+  rules: readonly CssRule[],
+  element: Element,
+  property: string | string[],
+  states: string[]
+): string | undefined {
+  const pattern = propertyPattern(property);
   let winner: { important: boolean; specificity: number; value: string } | undefined;
-  for (const rule of cssRules()) {
-    const value = declarations(rule.body, property).pop();
+  for (const rule of rules) {
+    const value = [...rule.body.matchAll(pattern)].pop()?.[1].trim();
+    // Only a rule that sets the property needs its selectors matched, the slow part.
+    if (value === undefined) {
+      continue;
+    }
     const matching = selectorList(rule.selector).filter((selector) => matches(element, withStates(selector, states)));
-    if (value === undefined || matching.length === 0) {
+    if (matching.length === 0) {
       continue;
     }
     const candidate = {

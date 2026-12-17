@@ -78,7 +78,7 @@ export function ActiveDeckList({
                         >
                           <GripVertical size={14} />
                         </span>
-                        {/* The label is the box's 44px target (#684). */}
+                        {/* The label is the box's 36px target (#684). */}
                         <label className="psl-row-checkbox">
                           <input
                             aria-label={`Select ${card.name}`}

@@ -129,7 +129,7 @@ export function DeckLibraryPanel({
           {view.hasQuery ? (
             <button
               aria-label="Clear deck search"
-              className="button psl-vault-icon-button psl-deck-library-clear-button"
+              className="button psl-button-icon psl-deck-library-clear-button"
               onClick={view.clearQuery}
               type="button"
             >
@@ -163,7 +163,7 @@ export function DeckLibraryPanel({
           {view.hasColorFilter ? (
             <button
               aria-label="Clear color filter"
-              className="button psl-vault-icon-button psl-deck-library-clear-colors-button"
+              className="button psl-button-icon psl-deck-library-clear-colors-button"
               onClick={view.clearColorFilter}
               title="Clear color filter"
               type="button"
@@ -191,7 +191,7 @@ export function DeckLibraryPanel({
           </label>
           <button
             aria-label={sortDirectionLabel}
-            className="button psl-vault-icon-button psl-deck-library-direction-button"
+            className="button psl-button-icon psl-deck-library-direction-button"
             disabled={view.sortField === "position"}
             onClick={view.toggleSortDirection}
             title={sortDirectionLabel}
@@ -215,7 +215,7 @@ export function DeckLibraryPanel({
           )}
         </div>
         {libraryView === "table" ? (
-          <button className="button psl-vault-row-button psl-deck-library-table-create" onClick={openCreateDeckDialog} type="button">
+          <button className="button psl-deck-library-table-create" onClick={openCreateDeckDialog} type="button">
             <Plus aria-hidden="true" className="psl-vault-icon" size={15} />
             <span>{newDeckLabel}</span>
           </button>
@@ -226,7 +226,7 @@ export function DeckLibraryPanel({
             <span className="psl-deck-library-range">{rangeText}</span>
             <button
               aria-label="Previous deck page"
-              className="button psl-vault-page-button"
+              className="button is-small psl-button-icon"
               disabled={currentPage <= 1}
               onClick={() => view.setPage(currentPage - 1)}
               type="button"
@@ -238,7 +238,7 @@ export function DeckLibraryPanel({
             </span>
             <button
               aria-label="Next deck page"
-              className="button psl-vault-page-button"
+              className="button is-small psl-button-icon"
               disabled={currentPage >= totalPages}
               onClick={() => view.setPage(currentPage + 1)}
               type="button"

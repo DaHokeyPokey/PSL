@@ -470,7 +470,7 @@ function MemberPermissionTree({
       <button
         aria-expanded={isOpen}
         aria-label="Show permission tree"
-        className="button psl-admin-permission-tree-toggle"
+        className="button psl-button-icon psl-admin-permission-tree-toggle"
         onClick={onToggle}
         type="button"
       >

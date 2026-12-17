@@ -513,18 +513,18 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
               <span className="psl-vault-row-spacer" />
               {sourceActions}
               {!isSeasonWorkspace ? (
-                <button className="button psl-vault-row-button" onClick={openImportWizard} type="button">
+                <button className="button" onClick={openImportWizard} type="button">
                   <Upload aria-hidden="true" className="psl-vault-icon" size={15} />
                   <span>Import</span>
                 </button>
               ) : null}
-              <button className="button psl-vault-row-button" onClick={openSourceExport} type="button">
+              <button className="button" onClick={openSourceExport} type="button">
                 <Download aria-hidden="true" className="psl-vault-icon" size={15} />
                 <span>Export</span>
               </button>
               {!isSeasonWorkspace ? (
                 <button
-                  className="button psl-vault-row-button psl-vault-primary-button"
+                  className="button is-primary"
                   disabled={!vaultIsDirty || isSavingProfileVault}
                   onClick={handleSaveVault}
                   type="button"
@@ -605,7 +605,7 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
                 !isSearchModule && !isSeasonWorkspace ? (
                   <button
                     aria-label="Bulk delete selected Vault cards"
-                    className="button psl-vault-row-button psl-vault-danger-button"
+                    className="button is-danger is-outlined"
                     disabled={isSavingProfileVault}
                     onClick={deleteSelectedVaultCards}
                     type="button"
@@ -999,7 +999,7 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
               bulkAction={
                 <button
                   aria-label="Delete selected deck cards"
-                  className="button psl-vault-row-button psl-vault-danger-button"
+                  className="button is-danger is-outlined"
                   onClick={openDeleteSelectedDeckCardsDialog}
                   type="button"
                 >

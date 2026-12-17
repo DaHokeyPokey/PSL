@@ -5,7 +5,7 @@
   src: url("../assets/fonts/Cinzel-latin.woff2") format("woff2");
   font-display: swap;
   font-style: normal;
-  font-weight: 500 800;
+  font-weight: 400 900;
 }
 
 /* Cinzel's "1" reads as "I" and it has no lining figures, so digits in Cinzel text come from Cormorant (#675).
@@ -15,7 +15,7 @@
   src: url("../assets/fonts/CormorantGaramond-latin.woff2") format("woff2");
   font-display: swap;
   font-style: normal;
-  font-weight: 500 800;
+  font-weight: 400 900;
   unicode-range: U+0030-0039;
 }
 
@@ -24,7 +24,7 @@
   src: url("../assets/fonts/CormorantGaramond-latin.woff2") format("woff2");
   font-display: swap;
   font-style: normal;
-  font-weight: 500 700;
+  font-weight: 300 700;
 }
 
 :root,
@@ -52,6 +52,9 @@
   --surface-noise: rgba(244, 230, 200, 0.028);
   --input-bg: #211914;
   --input-text: #f4e6c8;
+  --field-bg: #120e0b;
+  --danger-text: #ec9a80;
+  --danger-border: rgba(210, 106, 75, 0.6);
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
@@ -61,7 +64,7 @@
   --radius-control: 6px;
   --radius-panel: 14px;
   --radius-dialog: 22px;
-  --control-size: 2.75rem;
+  --control-size: 2.25rem;
   --motion-fast: 120ms;
   --motion-standard: 180ms;
   --motion-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -136,6 +139,9 @@
   --surface-noise: rgba(90, 55, 28, 0.035);
   --input-bg: #fffaf0;
   --input-text: #24160d;
+  --field-bg: var(--input-bg);
+  --danger-text: #873b2c;
+  --danger-border: rgba(135, 59, 44, 0.6);
   --psl-blue-soft: rgba(39, 77, 115, 0.16);
   --psl-green-soft: rgba(45, 95, 63, 0.15);
   --psl-red-soft: rgba(135, 59, 44, 0.14);
@@ -202,6 +208,13 @@ a:focus-visible,
   outline: 2px solid var(--focus-ring);
 }
 
+/* Keyboard focus lights a button's border gold over Bulma's blue focus border and glow (Bulma's rule is as specific and
+   loads first); the outline above stays, and a variant's or component's own focus rule, later in this file, wins. */
+.button:focus-visible {
+  border-color: var(--accent-gold);
+  box-shadow: none;
+}
+
 a {
   color: var(--psl-cream);
 }
@@ -233,8 +246,7 @@ h3,
 .psl-eyebrow,
 .psl-profile-sidebar-item,
 .psl-commissioner-sidebar-item,
-.psl-admin-sidebar-item,
-.button {
+.psl-admin-sidebar-item {
   font-family: var(--psl-font-display);
   letter-spacing: 0;
 }
@@ -275,12 +287,22 @@ h3,
   color: var(--psl-text-strong);
 }
 
+/* Every field is the mockups' .field (D-213): text fields, selects and field-like triggers, in both themes. */
+input:where(:not([type="checkbox"], [type="radio"], [type="file"])),
+select,
+textarea,
 .input,
 .textarea,
-.select select {
-  border-color: var(--psl-border);
-  background: var(--psl-bg);
-  color: var(--psl-text);
+.select select,
+.button.psl-filter-dropdown-trigger {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-control);
+  background: var(--field-bg);
+  color: var(--text-primary);
+  font-family: var(--psl-font-ui);
+  font-size: 0.875rem;
+  font-weight: 400;
+  letter-spacing: 0;
 }
 
 .input::placeholder,
@@ -558,7 +580,8 @@ h3,
   position: relative;
 }
 
-.psl-avatar-button {
+/* .button too, so its look wins over the shared button style later in this file. */
+.button.psl-avatar-button {
   width: 2.5rem;
   height: 2.5rem;
   justify-content: center;
@@ -576,6 +599,11 @@ h3,
   height: 100%;
   border-radius: 999px;
   object-fit: cover;
+}
+
+/* Bulma's .navbar-item img caps images at 1.75rem, which made the photo a 38×28 oval in the round button. */
+.psl-avatar-button .psl-avatar-image {
+  max-height: none;
 }
 
 .psl-avatar-initials {
@@ -754,7 +782,7 @@ h3,
   background: var(--psl-red);
   color: var(--psl-cream);
   font-size: 0.75rem;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1;
 }
 
@@ -786,7 +814,7 @@ h3,
   margin: 0 0 0.45rem;
   color: var(--psl-text-strong);
   font-size: 0.82rem;
-  font-weight: 800;
+  font-weight: 600;
   letter-spacing: 0;
   text-transform: uppercase;
 }
@@ -872,7 +900,7 @@ h3,
   aspect-ratio: 1;
   place-items: center;
   font-size: 2rem;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .psl-profile-record {
@@ -910,7 +938,6 @@ h3,
 
 .psl-profile-sidebar-item {
   width: 100%;
-  padding: 0.55rem 0.65rem;
   cursor: pointer;
   font: inherit;
 }
@@ -978,7 +1005,7 @@ h3,
 
 .psl-profile-stat-grid span {
   font-family: var(--psl-font-display);
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1;
 }
 
@@ -1239,25 +1266,15 @@ h3,
   position: relative;
 }
 
-.psl-filter-dropdown-trigger {
+.button.psl-filter-dropdown-trigger {
   justify-content: space-between;
   width: 100%;
-  border-color: var(--psl-border);
-  background: var(--psl-surface-raised);
-  color: var(--psl-text);
+  padding: 0 0.625rem;
 }
 
 .psl-filter-dropdown-trigger:hover,
 .psl-filter-dropdown-trigger:focus-visible {
   border-color: var(--psl-green);
-  background: var(--psl-surface-raised);
-  color: var(--psl-text);
-}
-
-:root[data-psl-theme="light"] .psl-filter-dropdown-trigger {
-  border-color: #d4bea0;
-  background: #fffdf8;
-  color: #151515;
 }
 
 .psl-filter-dropdown-menu {
@@ -1285,19 +1302,6 @@ h3,
   margin-bottom: 0.5rem;
 }
 
-.psl-set-filter-search .input {
-  min-height: 2rem;
-  border-color: var(--psl-border);
-  background: var(--psl-surface);
-  color: var(--psl-text);
-}
-
-:root[data-psl-theme="light"] .psl-set-filter-search .input {
-  border-color: #d4bea0;
-  background: #fffdf8;
-  color: #151515;
-}
-
 .psl-filter-empty {
   margin: 0;
   color: var(--psl-text-muted);
@@ -1317,7 +1321,7 @@ h3,
 .button.psl-filter-clear-option {
   justify-content: flex-start;
   width: 100%;
-  /* A 44px target, like every other control in the menu (#684). */
+  /* A 36px target, like every other control in the menu (#684). */
   min-height: var(--control-size);
   margin-bottom: 0.4rem;
   padding: 0 0 0.5rem;
@@ -1375,8 +1379,8 @@ h3,
   cursor: not-allowed;
 }
 
-/* A 44px target (#684). */
-.psl-set-filter-expand {
+/* A 36px target (#684); .button too, so its look wins over the shared button style later in this file. */
+.button.psl-set-filter-expand {
   width: var(--control-size);
   height: var(--control-size);
   justify-content: center;
@@ -1900,7 +1904,7 @@ h3,
   border-radius: 999px;
   color: #151515;
   font-size: 0.76rem;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1;
   box-shadow:
     0 1px 1px rgba(255, 255, 255, 0.42) inset,
@@ -2044,10 +2048,23 @@ h3,
   text-transform: none;
 }
 
+/* One button style for every page: the mockups' .btn family (D-213). Page rules only place a button (D-211).
+   .btn is .button, .btn.primary .is-primary, .btn.sm .is-small, .btn.ghost .is-ghost, .btn.on [aria-pressed="true"] and
+   .btn.danger .is-danger.is-outlined; Bulma has no in-line or icon button, so those are .psl-button-inline and .psl-button-icon. */
 .button {
-  gap: 0.35rem;
-  min-height: var(--control-size);
+  /* A details element's summary doesn't inherit Bulma's border-box, and its border would add 2px. */
+  box-sizing: border-box;
+  gap: 0.4375rem;
+  min-block-size: var(--control-size);
+  padding: 0 0.875rem;
+  border-color: var(--border-color-strong);
   border-radius: var(--radius-control);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-family: var(--psl-font-display);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
   transition:
     border-color var(--motion-standard) var(--motion-ease-out),
     background var(--motion-standard) var(--motion-ease-out),
@@ -2056,8 +2073,44 @@ h3,
     transform var(--motion-fast) var(--motion-ease-out);
 }
 
+/* The pointer lights the border; :where() leaves each variant's and component's own hover in charge. */
+.button:where(:hover) {
+  border-color: var(--accent-gold);
+}
+
+/* A link button keeps its text color rather than the links' hover blue. */
+a.button:where(:hover, :focus-visible) {
+  color: var(--text-primary);
+}
+
 .button:active:not(:disabled) {
   transform: scale(0.97);
+}
+
+.button.is-small {
+  min-block-size: 1.875rem;
+  padding: 0 0.625rem;
+  font-size: 0.75rem;
+}
+
+/* A button inside a field or a line, like the search field's Search. */
+.button.psl-button-inline {
+  height: 1.75rem;
+  min-block-size: 1.75rem;
+  padding: 0 0.625rem;
+  font-size: 0.75rem;
+}
+
+/* Square; a pager's small ones are 30px. */
+.button.psl-button-icon {
+  flex-shrink: 0;
+  width: var(--control-size);
+  padding: 0;
+  justify-content: center;
+}
+
+.button.is-small.psl-button-icon {
+  width: 1.875rem;
 }
 
 .button.is-primary {
@@ -2073,17 +2126,29 @@ h3,
   color: var(--interactive-text);
 }
 
-.button.is-light {
-  border-color: var(--psl-border);
-  background: var(--psl-surface-soft);
-  color: var(--psl-text);
+.button[aria-pressed="true"] {
+  border-color: var(--accent-gold);
+  background: var(--psl-gold-soft);
+  color: var(--accent-gold-hover);
 }
 
-.button.is-light:hover,
-.button.is-light:focus-visible {
-  border-color: var(--border-color-strong);
-  background: var(--psl-surface-raised);
-  color: var(--psl-text-strong);
+.button.is-ghost {
+  padding: 0 0.375rem;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--psl-font-ui);
+  font-size: 0.84375rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-decoration: none;
+}
+
+.button.is-ghost:hover,
+.button.is-ghost:focus-visible {
+  border-color: transparent;
+  color: var(--text-primary);
+  text-decoration: none;
 }
 
 .button.is-danger,
@@ -2102,30 +2167,17 @@ h3,
   color: var(--psl-cream);
 }
 
-.button.psl-login-button {
-  border-color: var(--psl-green);
-  background: var(--psl-green);
-  color: var(--psl-cream);
+.button.is-danger.is-outlined {
+  border-color: var(--danger-border);
+  background: var(--bg-secondary);
+  color: var(--danger-text);
 }
 
-.button.psl-login-button:hover,
-.button.psl-login-button:focus-visible {
-  border-color: var(--psl-cream);
-  background: #1b7337;
-  color: var(--psl-cream);
-}
-
-:root[data-psl-theme="light"] .psl-card-search-actions .psl-login-button {
-  border-color: #0e62bd;
-  background: #0e62bd;
-  color: #fffdf8;
-}
-
-:root[data-psl-theme="light"] .psl-card-search-actions .psl-login-button:hover,
-:root[data-psl-theme="light"] .psl-card-search-actions .psl-login-button:focus-visible {
-  border-color: #151515;
-  background: #1256a0;
-  color: #fffdf8;
+.button.is-danger.is-outlined:hover,
+.button.is-danger.is-outlined:focus-visible {
+  border-color: var(--danger-text);
+  background: var(--bg-secondary);
+  color: var(--danger-text);
 }
 
 /* One disabled look for every button in both themes (#685): muted text on the soft fill, 4.5:1 or better.
@@ -2327,7 +2379,7 @@ h3,
   align-items: center;
   border: 1px solid var(--psl-border-soft);
   border-radius: 999px;
-  font-weight: 800;
+  font-weight: 700;
   text-transform: uppercase;
   white-space: nowrap;
 }
@@ -2406,7 +2458,7 @@ h3,
 .psl-commissioner-season-metrics dt {
   color: var(--psl-text-muted);
   font-size: var(--psl-label-size);
-  font-weight: 800;
+  font-weight: 400;
   letter-spacing: var(--psl-label-tracking);
   text-transform: uppercase;
 }
@@ -2415,7 +2467,7 @@ h3,
 .psl-commissioner-dashboard-status dd,
 .psl-commissioner-season-metrics dd {
   color: var(--psl-text-strong);
-  font-weight: 800;
+  font-weight: 600;
   font-variant-numeric: lining-nums tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -2507,33 +2559,6 @@ h3,
   align-items: center;
 }
 
-.button.psl-commissioner-action-primary {
-  min-height: 2.25rem;
-  border-color: rgba(184, 134, 47, 0.58);
-  background: var(--psl-surface-soft);
-  color: var(--psl-text-strong);
-}
-
-.button.psl-commissioner-action-primary:hover,
-.button.psl-commissioner-action-primary:focus-visible {
-  border-color: var(--psl-gold);
-  background: var(--psl-surface-raised);
-}
-
-.button.psl-commissioner-action-danger {
-  min-height: 2.25rem;
-  border-color: transparent;
-  background: transparent;
-  color: #ffbf69;
-}
-
-.button.psl-commissioner-action-danger:hover,
-.button.psl-commissioner-action-danger:focus-visible {
-  border-color: rgba(184, 134, 47, 0.45);
-  background: rgba(184, 134, 47, 0.1);
-  color: #ffd8a6;
-}
-
 .psl-commissioner-standings-panel {
   display: grid;
   gap: 0.85rem;
@@ -2567,14 +2592,14 @@ h3,
 .psl-commissioner-schedule-table thead th {
   color: var(--psl-text-muted);
   font-size: 0.82rem;
-  font-weight: 800;
+  font-weight: 600;
   text-transform: uppercase;
 }
 
 .psl-commissioner-standings-table tbody th,
 .psl-commissioner-schedule-table tbody th {
   color: var(--psl-text-strong);
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .psl-commissioner-standings-table tr.is-out-of-compliance th,
@@ -2610,7 +2635,7 @@ h3,
 
 .psl-commissioner-schedule-locked {
   color: var(--psl-text-muted);
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .psl-commissioner-schedule-edit-row td {
@@ -2771,7 +2796,7 @@ h3,
   color: var(--psl-text-strong);
   font-family: var(--psl-font-display);
   font-size: var(--psl-label-size);
-  font-weight: 900;
+  font-weight: 400;
   letter-spacing: var(--psl-label-tracking);
   text-transform: uppercase;
   white-space: nowrap;
@@ -2787,7 +2812,7 @@ h3,
   color: var(--psl-text-muted);
   font-family: var(--psl-font-display);
   font-size: var(--psl-label-size);
-  font-weight: 900;
+  font-weight: 400;
   letter-spacing: var(--psl-label-tracking);
   text-transform: uppercase;
 }
@@ -2831,14 +2856,14 @@ h3,
   color: var(--psl-text-muted);
   font-family: var(--psl-font-display);
   font-size: var(--psl-label-size);
-  font-weight: 900;
+  font-weight: 400;
   letter-spacing: var(--psl-label-tracking);
   text-transform: uppercase;
 }
 
 .psl-current-season-timeline strong {
   color: var(--psl-text-strong);
-  font-weight: 800;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -2893,7 +2918,7 @@ h3,
 
 .psl-current-season-message-queues span,
 .psl-current-season-message-queues strong {
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .psl-current-season-message-inbox,
@@ -2934,7 +2959,7 @@ h3,
 .psl-current-season-state-panel p {
   margin: 0;
   color: var(--psl-text-muted);
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .psl-create-season-workspace {
@@ -2963,7 +2988,7 @@ h3,
 .psl-create-season-command-title {
   color: var(--psl-text-strong);
   font-size: 1.42rem;
-  font-weight: 900;
+  font-weight: 700;
   line-height: 1.1;
   overflow-wrap: anywhere;
 }
@@ -2977,7 +3002,6 @@ h3,
 }
 
 .psl-create-season-command-actions .button {
-  min-height: 2.45rem;
   justify-content: center;
 }
 
@@ -3038,7 +3062,7 @@ h3,
   width: 100%;
 }
 
-/* Before you can publish (#688): a row per check, with a 44px Go to each unmet field. */
+/* Before you can publish (#688): a row per check, with a 36px Go to each unmet field. */
 .psl-create-season-publish-checklist-head {
   display: flex;
   align-items: baseline;
@@ -3075,7 +3099,7 @@ h3,
   block-size: 1.25rem;
   border-radius: 50%;
   font-size: 0.75rem;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 /* The app's success and danger text colours: the dark theme's own green and red fall under 3:1 on their tint. */
@@ -3134,12 +3158,7 @@ h3,
 }
 
 .button.psl-create-season-draft-action-button {
-  min-height: 2.35rem;
   justify-content: center;
-  padding-inline: 0.75rem;
-  border-color: rgba(184, 134, 47, 0.72);
-  background: rgba(44, 34, 31, 0.82);
-  color: #fff8e6;
 }
 
 .psl-create-season-row-grid {
@@ -3173,7 +3192,7 @@ h3,
 
 .psl-create-season-required-marker {
   color: #b8202a;
-  font-weight: 800;
+  font-weight: 700;
   margin-left: 0.25rem;
 }
 
@@ -3238,26 +3257,7 @@ h3,
 }
 
 .psl-create-season-set-trigger {
-  min-height: 3rem;
-  justify-content: space-between;
-  border-color: var(--psl-border);
-  background: var(--psl-surface-raised);
-  color: var(--psl-text);
   text-align: left;
-}
-
-.psl-create-season-set-trigger.has-selection {
-  border-color: var(--psl-gold);
-  background:
-    linear-gradient(90deg, rgba(184, 134, 47, 0.18), transparent),
-    var(--psl-surface-raised);
-  color: var(--psl-text-strong);
-}
-
-.psl-create-season-select-field .select select {
-  border-color: var(--psl-border);
-  background: var(--psl-bg);
-  font-weight: 800;
 }
 
 .psl-create-season-set-menu {
@@ -3324,7 +3324,7 @@ h3,
   margin-bottom: 0.65rem;
   color: var(--psl-text-strong);
   font-size: 1.05rem;
-  font-weight: 800;
+  font-weight: 400;
 }
 
 .psl-create-season-stage {
@@ -3338,7 +3338,7 @@ h3,
   color: var(--psl-text-muted);
   font-family: var(--psl-font-display);
   font-size: var(--psl-label-size);
-  font-weight: 800;
+  font-weight: 400;
   letter-spacing: var(--psl-label-tracking);
 }
 
@@ -3478,7 +3478,7 @@ h3,
   color: var(--psl-text-muted);
   font-family: var(--psl-font-display);
   font-size: var(--psl-label-size);
-  font-weight: 900;
+  font-weight: 400;
   letter-spacing: var(--psl-label-tracking);
   line-height: 1;
   text-transform: uppercase;
@@ -3519,7 +3519,7 @@ h3,
 
 .psl-upcoming-queue-metrics strong {
   color: var(--psl-text-strong);
-  font-weight: 800;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -3567,14 +3567,6 @@ h3,
     var(--psl-surface-raised);
 }
 
-.psl-upcoming-collapse-button {
-  width: 2.25rem;
-  min-width: 2.25rem;
-  height: 2.25rem;
-  padding: 0;
-  justify-content: center;
-}
-
 .psl-upcoming-collapse-cell {
   display: grid;
   gap: 0.15rem;
@@ -3584,14 +3576,14 @@ h3,
 .psl-upcoming-collapse-cell span {
   color: var(--psl-text-muted);
   font-size: var(--psl-label-size);
-  font-weight: 800;
+  font-weight: 400;
   letter-spacing: var(--psl-label-tracking);
   text-transform: uppercase;
 }
 
 .psl-upcoming-collapse-cell strong {
   color: var(--psl-text-strong);
-  font-weight: 900;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -3647,7 +3639,7 @@ h3,
   margin: 0 0 0.2rem;
   color: var(--psl-text-muted);
   font-size: 0.83rem;
-  font-weight: 800;
+  font-weight: 400;
 }
 
 .psl-upcoming-season-participants {
@@ -3660,7 +3652,7 @@ h3,
   border-radius: 8px;
   background: var(--psl-surface-raised);
   color: var(--psl-text-strong);
-  font-weight: 800;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -3730,14 +3722,14 @@ h3,
 .psl-upcoming-display-grid dt {
   color: var(--psl-text-muted);
   font-size: 0.83rem;
-  font-weight: 800;
+  font-weight: 400;
 }
 
 .psl-upcoming-required-grid dd,
 .psl-upcoming-display-grid dd {
   margin-top: 0.25rem;
   color: var(--psl-text-strong);
-  font-weight: 800;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -3751,18 +3743,6 @@ h3,
   justify-content: flex-end;
   gap: 0.55rem;
   flex-wrap: wrap;
-}
-
-.button.psl-upcoming-cancel-season-button {
-  border-color: rgba(157, 45, 36, 0.78);
-  background: rgba(70, 31, 28, 0.88);
-}
-
-.button.psl-upcoming-cancel-season-button:hover,
-.button.psl-upcoming-cancel-season-button:focus-visible {
-  border-color: var(--psl-red);
-  background: rgba(120, 39, 33, 0.96);
-  color: #fff8e6;
 }
 
 .psl-upcoming-collapsible-heading {
@@ -3800,7 +3780,7 @@ h3,
 
 .psl-upcoming-schedule-pagination > span {
   color: var(--psl-text-strong);
-  font-weight: 800;
+  font-weight: 400;
   text-align: center;
 }
 
@@ -3822,7 +3802,7 @@ h3,
 .psl-upcoming-schedule-table th {
   color: var(--psl-text-muted);
   font-size: 0.82rem;
-  font-weight: 800;
+  font-weight: 600;
   text-transform: uppercase;
 }
 
@@ -3839,10 +3819,6 @@ h3,
 
 .psl-upcoming-member-search .psl-create-season-field {
   margin-bottom: 0;
-}
-
-.psl-upcoming-search-button {
-  min-height: 2.5rem;
 }
 
 .psl-upcoming-candidate-list {
@@ -3870,7 +3846,7 @@ h3,
   min-width: 0;
   margin: 0;
   color: var(--psl-text-strong);
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .psl-upcoming-candidate-select input {
@@ -3886,13 +3862,12 @@ h3,
 
 .psl-upcoming-invite-status {
   color: var(--psl-text-muted);
-  font-weight: 800;
+  font-weight: 700;
   white-space: nowrap;
 }
 
 .psl-upcoming-invite-button {
   justify-content: center;
-  min-height: 2.25rem;
   min-width: 6.75rem;
 }
 
@@ -4147,7 +4122,7 @@ h3,
 
 .psl-schedule-match-title {
   color: var(--psl-text-strong);
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .psl-schedule-match-actions {
@@ -4256,7 +4231,7 @@ h3,
 .psl-playoff-match h4,
 .psl-playoff-match-players {
   color: var(--psl-text-strong);
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .psl-season-playoff-page {
@@ -4326,7 +4301,7 @@ h3,
   background: var(--psl-surface-raised);
   color: var(--psl-gold);
   font-family: var(--psl-font-display);
-  font-size: 0.95rem;
+  font-size: 0.9375rem;
   font-weight: 700;
   letter-spacing: var(--psl-label-tracking);
 }
@@ -4342,7 +4317,7 @@ h3,
   margin: 0;
   color: var(--psl-text-strong);
   font-family: var(--psl-font-display);
-  font-size: 1.35rem;
+  font-size: 1.5rem;
   font-weight: 700;
   line-height: 1.2;
 }
@@ -4447,7 +4422,7 @@ h3,
   color: var(--psl-gold);
   font-family: var(--psl-font-display);
   font-size: var(--psl-section-cap-size);
-  font-weight: 700;
+  font-weight: 400;
   letter-spacing: var(--psl-label-tracking);
   text-transform: uppercase;
 }
@@ -4585,7 +4560,7 @@ h3,
 .psl-season-champion-name {
   color: var(--psl-text-strong);
   font-family: var(--psl-font-display);
-  font-size: 1.15rem;
+  font-size: 1.125rem;
 }
 
 .psl-season-champion-record {
@@ -4619,8 +4594,8 @@ h3,
   margin: 0;
   color: var(--psl-text-strong);
   font-family: var(--psl-font-display);
-  font-size: 1rem;
-  font-weight: 700;
+  font-size: 0.9375rem;
+  font-weight: 400;
   letter-spacing: 0.04em;
 }
 
@@ -4653,15 +4628,17 @@ h3,
   background: var(--psl-surface-raised);
 }
 
+/* The mockup's .seg2: 28px buttons with 13px text. */
 .psl-season-toggle-button {
-  padding: 0.3rem 0.7rem;
+  min-block-size: 1.75rem;
+  padding: 0 0.6875rem;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--psl-text-muted);
   cursor: pointer;
   font: inherit;
-  font-size: 0.82rem;
+  font-size: 0.8125rem;
 }
 
 .psl-season-toggle-button[aria-pressed="true"] {
@@ -4951,7 +4928,7 @@ h3,
   overflow-wrap: anywhere;
   color: var(--psl-text-strong);
   font-family: var(--psl-font-display);
-  font-size: 1.35rem;
+  font-size: 1.375rem;
   font-weight: 700;
   letter-spacing: 0.02em;
 }
@@ -5767,7 +5744,7 @@ h3,
 .psl-season-info-item dt {
   color: var(--psl-text-muted);
   font-size: var(--psl-label-size);
-  font-weight: 800;
+  font-weight: 400;
   letter-spacing: var(--psl-label-tracking);
   text-transform: uppercase;
 }
@@ -5775,7 +5752,7 @@ h3,
 .psl-season-info-item dd {
   margin: 0;
   color: var(--psl-text-strong);
-  font-weight: 800;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -5805,7 +5782,7 @@ h3,
 .psl-playoff-leader-record {
   margin: 0;
   color: var(--psl-text-strong);
-  font-weight: 800;
+  font-weight: 600;
   letter-spacing: 0.03em;
 }
 
@@ -5825,7 +5802,6 @@ h3,
 .psl-playoff-action-button {
   justify-content: center;
   width: min(100%, 15rem);
-  min-height: 2.5rem;
   text-transform: none;
   text-align: center;
 }
@@ -5886,9 +5862,7 @@ h3,
 
 .psl-playoff-week-select select {
   height: 2.25rem;
-  min-height: 2.25rem;
   padding-block: 0.35rem;
-  font-size: 0.95rem;
 }
 
 .psl-playoff-matchup-grid {
@@ -5934,7 +5908,7 @@ h3,
   justify-self: center;
   color: var(--psl-text-muted);
   font-size: 0.78rem;
-  font-weight: 800;
+  font-weight: 400;
   letter-spacing: 0.18em;
   text-transform: uppercase;
 }
@@ -5984,7 +5958,7 @@ h3,
 }
 
 .psl-playoff-matchup-player-name {
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1.2;
 }
 
@@ -6161,6 +6135,7 @@ h3,
 
 .psl-admin-rbac-table th {
   font-family: var(--psl-font-display);
+  font-weight: 600;
   text-transform: uppercase;
 }
 
@@ -6277,7 +6252,7 @@ h3,
   color: var(--psl-text-muted);
   font-family: var(--psl-font-display);
   font-size: 0.72rem;
-  font-weight: 800;
+  font-weight: 400;
   line-height: 1;
 }
 
@@ -6358,14 +6333,14 @@ h3,
   color: var(--psl-text-muted);
   font-family: var(--psl-font-display);
   font-size: var(--psl-label-size);
-  font-weight: 800;
+  font-weight: 400;
   letter-spacing: var(--psl-label-tracking);
   text-transform: uppercase;
 }
 
 .psl-admin-role-summary dd {
   color: var(--psl-text-strong);
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .psl-admin-permission-toolbar {
@@ -6489,6 +6464,7 @@ h3,
 .psl-admin-member-table th {
   color: var(--psl-text-strong);
   font-family: var(--psl-font-display);
+  font-weight: 600;
   font-size: 0.78rem;
   text-transform: uppercase;
 }
@@ -6647,12 +6623,6 @@ h3,
 
 .button.psl-admin-permission-tree-toggle {
   justify-self: start;
-  min-width: 2rem;
-  min-height: 2rem;
-  padding: 0.15rem 0.65rem;
-  border-color: rgba(184, 134, 47, 0.58);
-  background: var(--psl-surface-raised);
-  color: var(--psl-cream);
 }
 
 .psl-admin-permission-tree-menu {
@@ -6779,21 +6749,7 @@ h3,
 
 .button.psl-admin-assign-role-button {
   width: 100%;
-  border-color: rgba(184, 134, 47, 0.58);
-  background:
-    linear-gradient(180deg, rgba(184, 134, 47, 0.18), rgba(184, 134, 47, 0.08)),
-    var(--psl-surface-raised);
-  color: var(--psl-cream);
   white-space: nowrap;
-}
-
-.button.psl-admin-assign-role-button:hover,
-.button.psl-admin-assign-role-button:focus-visible {
-  border-color: rgba(184, 134, 47, 0.78);
-  background:
-    linear-gradient(180deg, rgba(184, 134, 47, 0.24), rgba(184, 134, 47, 0.12)),
-    var(--psl-surface-soft);
-  color: var(--psl-cream);
 }
 
 .psl-admin-member-pagination {
@@ -6805,19 +6761,7 @@ h3,
   color: var(--psl-text-muted);
   font-family: var(--psl-font-display);
   font-size: 0.82rem;
-  font-weight: 800;
-}
-
-.psl-admin-member-pagination .button {
-  border-color: var(--psl-border-soft);
-  background: var(--psl-surface-raised);
-  color: var(--psl-text);
-}
-
-.psl-admin-member-pagination .button:not(:disabled):hover,
-.psl-admin-member-pagination .button:not(:disabled):focus-visible {
-  border-color: rgba(184, 134, 47, 0.58);
-  color: var(--psl-cream);
+  font-weight: 400;
 }
 
 .psl-admin-health-grid {
@@ -6841,7 +6785,7 @@ h3,
   color: var(--psl-text-muted);
   font-family: var(--psl-font-display);
   font-size: var(--psl-label-size);
-  font-weight: 800;
+  font-weight: 400;
   letter-spacing: var(--psl-label-tracking);
   text-transform: uppercase;
 }
@@ -7024,8 +6968,8 @@ html.psl-document-vault {
   overflow: hidden;
   color: var(--text-primary);
   font-family: var(--psl-font-display);
-  font-size: clamp(1.05rem, 2vw, 1.45rem);
-  font-weight: 800;
+  font-size: clamp(0.9375rem, 2vw, 1.375rem);
+  font-weight: 700;
   line-height: 1;
   text-align: center;
   text-overflow: ellipsis;
@@ -7137,7 +7081,6 @@ html.psl-document-vault {
 }
 
 .league-title,
-.login-button,
 .psl-brand,
 .league-navbar strong,
 .psl-profile-sidebar-item,
@@ -7152,7 +7095,7 @@ html.psl-document-vault {
 
 .league-title {
   color: var(--text-primary);
-  font-weight: 800;
+  font-weight: 700;
   text-shadow:
     0 1px 0 rgba(255, 248, 230, 0.18),
     0 0 22px rgba(214, 168, 73, 0.22);
@@ -7224,7 +7167,7 @@ html.psl-document-vault {
   margin: 0;
   color: var(--text-primary);
   font-size: clamp(1.35rem, 4vw, 2.15rem);
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1.1;
   text-shadow:
     0 1px 0 rgba(255, 248, 230, 0.18),
@@ -7242,7 +7185,7 @@ html.psl-document-vault {
   margin-bottom: 0.35rem !important;
   color: var(--text-primary);
   font-size: clamp(3rem, 8vw, 5rem) !important;
-  font-weight: 800;
+  font-weight: 700;
   text-shadow:
     0 0 18px rgba(214, 168, 73, 0.28),
     0 2px 0 rgba(0, 0, 0, 0.18);
@@ -7251,16 +7194,9 @@ html.psl-document-vault {
 .login-slogan {
   color: var(--text-secondary);
   font-family: var(--psl-font-body);
-  font-size: 1.2rem;
-  font-weight: 600;
+  font-size: 1.0625rem;
+  font-weight: 400;
   line-height: 1.25;
-}
-
-.arcane-input {
-  border-color: var(--border-color);
-  background: var(--input-bg);
-  color: var(--input-text);
-  font-size: 1.05rem;
 }
 
 .arcane-input::placeholder {
@@ -7276,19 +7212,6 @@ html.psl-document-vault {
 .button.psl-login-button {
   justify-content: center;
   width: 100%;
-  border: 1px solid var(--accent-gold);
-  background: var(--accent-gold);
-  color: var(--interactive-text);
-  font-weight: 800;
-}
-
-.login-button:hover,
-.login-button:focus-visible,
-.button.psl-login-button:hover,
-.button.psl-login-button:focus-visible {
-  border-color: var(--accent-gold-hover);
-  background: var(--accent-gold-hover);
-  color: var(--interactive-text);
 }
 
 .login-heading {
@@ -7334,17 +7257,6 @@ html.psl-document-vault {
 
 .button.login-secondary-button {
   width: 100%;
-  border: 1px solid rgba(214, 168, 73, 0.7);
-  background: rgba(214, 168, 73, 0.08);
-  color: var(--text-primary);
-  font-weight: 700;
-}
-
-.button.login-secondary-button:hover,
-.button.login-secondary-button:focus-visible {
-  border-color: var(--accent-gold);
-  background: rgba(214, 168, 73, 0.16);
-  color: var(--text-primary);
 }
 
 .psl-auth-page {
@@ -7500,6 +7412,8 @@ html.psl-document-vault {
   --accent-gold: #c9a35f;
   --accent-gold-hover: #dfbd79;
   --border-color-strong: rgba(201, 163, 95, 0.42);
+  --bg-secondary: #211914;
+  --interactive-text: #0d0b0a;
 }
 
 .psl-home-band-upcoming {
@@ -7556,7 +7470,7 @@ html.psl-document-vault {
   color: var(--accent-gold-hover);
   font-family: var(--psl-font-display);
   font-size: var(--psl-label-size);
-  font-weight: 700;
+  font-weight: 400;
   letter-spacing: var(--psl-label-tracking);
   text-transform: uppercase;
 }
@@ -7595,9 +7509,7 @@ html.psl-document-vault {
 }
 
 .psl-home-band-action.button {
-  height: 2.5rem;
   margin-left: auto;
-  padding: 0 1.125rem;
 }
 
 .psl-home-skeleton {
@@ -7636,9 +7548,9 @@ html.psl-document-vault {
 .psl-home-section-label {
   margin: 0.25rem 0.125rem 0;
   color: var(--text-secondary);
-  font-size: var(--psl-section-cap-size);
-  font-weight: 700;
-  letter-spacing: var(--psl-label-tracking);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
@@ -7675,7 +7587,7 @@ html.psl-document-vault {
   margin: 0;
   color: var(--accent-gold);
   font-size: var(--psl-label-size);
-  font-weight: 700;
+  font-weight: 400;
   letter-spacing: var(--psl-label-tracking);
   text-transform: uppercase;
 }
@@ -7745,7 +7657,7 @@ html.psl-document-vault {
   cursor: default;
 }
 
-/* Weekly Add's link has role="button": it keeps the card links' size over the 44px, 14px button rule (#783). */
+/* Weekly Add's link has role="button": it keeps the card links' size over the 36px button minimum (#783). */
 .psl-home-week-go[role="button"] {
   min-block-size: 1.5rem;
   font-size: 0.8125rem;
@@ -8092,7 +8004,7 @@ html.psl-document-vault {
   color: #fff8e6;
   font-family: var(--psl-font-body);
   font-size: 0.85rem;
-  font-weight: 800;
+  font-weight: 600;
   line-height: 1.1;
   opacity: 0;
   pointer-events: none;
@@ -8110,7 +8022,7 @@ html.psl-document-vault {
   color: var(--text-primary);
   font-family: var(--psl-font-display);
   font-size: 1.35rem;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .psl-profile-title {
@@ -8144,14 +8056,6 @@ html.psl-document-vault {
 .psl-profile-sidebar-input,
 .psl-profile-sidebar-select select {
   width: 100%;
-  border-color: var(--border-color);
-  background: transparent;
-  color: var(--text-primary);
-  font-family: var(--psl-font-display);
-  font-size: 1rem;
-  font-weight: 700;
-  text-align: center;
-  text-transform: uppercase;
 }
 
 .psl-profile-sidebar-input:focus,
@@ -8198,7 +8102,7 @@ html.psl-document-vault {
   margin: 0;
   color: var(--text-primary);
   font-size: 1.25rem;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .psl-profile-picture-modal-close {
@@ -8210,7 +8114,7 @@ html.psl-document-vault {
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .psl-profile-picture-modal-close:hover,
@@ -8253,7 +8157,7 @@ html.psl-document-vault {
 .psl-profile-picture-dropzone-title {
   color: var(--text-primary);
   font-size: 1.2rem;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .psl-profile-picture-dropzone-action {
@@ -8264,7 +8168,7 @@ html.psl-document-vault {
   border: 1px solid var(--border-color);
   border-radius: 8px;
   color: var(--accent-gold);
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .psl-profile-picture-selected-file {
@@ -8293,13 +8197,14 @@ html.psl-document-vault {
 
 .psl-profile-sidebar-item {
   min-height: 2.8rem;
+  padding: 0.55rem 0.65rem;
   border: 1px solid rgba(184, 134, 47, 0.72);
   border-radius: 14px;
   background: rgba(44, 34, 31, 0.82);
   color: #fff8e6;
   font-family: var(--psl-font-display);
   font-size: 0.82rem;
-  font-weight: 800;
+  font-weight: 600;
   justify-content: center;
   text-align: center;
   text-transform: uppercase;
@@ -8394,7 +8299,7 @@ html.psl-document-vault {
 
 .psl-profile-notification-from {
   color: var(--accent-gold);
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .psl-profile-section-header {
@@ -8444,7 +8349,7 @@ html.psl-document-vault {
   color: #fff8e6;
   font-family: var(--psl-font-display);
   font-size: 1.08rem;
-  font-weight: 800;
+  font-weight: 700;
   text-transform: uppercase;
 }
 
@@ -8482,7 +8387,7 @@ html.psl-document-vault {
   color: var(--psl-text-strong);
   font-family: var(--psl-font-display);
   font-size: var(--psl-section-cap-size);
-  font-weight: 800;
+  font-weight: 400;
   letter-spacing: var(--psl-label-tracking);
   text-transform: uppercase;
 }
@@ -8500,7 +8405,7 @@ html.psl-document-vault {
   color: #fff8e6;
   font-family: var(--psl-font-body);
   font-size: clamp(1.65rem, 3vw, 2.25rem);
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1.05;
 }
 
@@ -8533,7 +8438,7 @@ html.psl-document-vault {
   color: var(--psl-text-strong);
   font-family: var(--psl-font-display);
   font-size: var(--psl-label-size);
-  font-weight: 800;
+  font-weight: 400;
   letter-spacing: var(--psl-label-tracking);
   text-transform: uppercase;
 }
@@ -8542,7 +8447,7 @@ html.psl-document-vault {
   color: #fff8e6;
   font-family: var(--psl-font-body);
   font-size: 1.22rem;
-  font-weight: 800;
+  font-weight: 600;
   line-height: 1.15;
 }
 
@@ -8566,7 +8471,7 @@ html.psl-document-vault {
   color: #fff8e6;
   font-family: var(--psl-font-body);
   font-size: 1.55rem;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1.05;
 }
 
@@ -8651,7 +8556,7 @@ html.psl-document-vault {
   color: var(--psl-text-strong);
   font-family: var(--psl-font-display);
   font-size: 1.75rem;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1;
 }
 
@@ -8659,7 +8564,7 @@ html.psl-document-vault {
   color: var(--psl-text-strong);
   font-family: var(--psl-font-body);
   font-size: 1rem;
-  font-weight: 800;
+  font-weight: 500;
   line-height: 1;
 }
 
@@ -8701,7 +8606,7 @@ html.psl-document-vault {
   color: var(--psl-text-strong);
   font-family: var(--psl-font-display);
   font-size: var(--psl-label-size);
-  font-weight: 800;
+  font-weight: 400;
   letter-spacing: var(--psl-label-tracking);
   text-transform: uppercase;
 }
@@ -8710,7 +8615,7 @@ html.psl-document-vault {
   color: var(--psl-text-strong);
   font-family: var(--psl-font-body);
   font-size: 1.3rem;
-  font-weight: 800;
+  font-weight: 600;
   line-height: 1.1;
 }
 
@@ -8719,7 +8624,7 @@ html.psl-document-vault {
   color: #f3dca7;
   font-family: var(--psl-font-body);
   font-size: 1.08rem;
-  font-weight: 700;
+  font-weight: 400;
   line-height: 1.35;
   text-align: left;
 }
@@ -8751,7 +8656,7 @@ html.psl-document-vault {
   border-radius: 999px;
   color: #fff8e6;
   font-family: var(--psl-font-display);
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .psl-profile-streak-chip.is-win {
@@ -8788,7 +8693,7 @@ html.psl-document-vault {
 }
 
 .psl-profile-recent-match-result {
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .psl-profile-recent-match-deck {
@@ -8881,7 +8786,7 @@ html.psl-document-vault {
   color: var(--psl-text-strong);
   font-family: var(--psl-font-display);
   font-size: var(--psl-label-size);
-  font-weight: 800;
+  font-weight: 600;
   letter-spacing: var(--psl-label-tracking);
   text-transform: uppercase;
 }
@@ -8913,7 +8818,7 @@ html.psl-document-vault {
 
 .psl-profile-detail dd {
   color: #fff8e6;
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .psl-vault-page {
@@ -8957,9 +8862,6 @@ html.psl-document-vault {
 
 .psl-season-vault-back-link,
 .psl-season-vault-weekly-add-button {
-  background: transparent;
-  border: 1px solid rgba(245, 213, 154, 0.72);
-  box-shadow: none;
   appearance: none;
   transition: none;
 }
@@ -9201,12 +9103,6 @@ html.psl-document-vault {
   line-height: 1;
 }
 
-.psl-vault-search-panel .input,
-.psl-vault-search-panel .psl-filter-dropdown-trigger {
-  min-height: 2.05rem;
-  font-size: 0.84rem;
-}
-
 .psl-vault-search-panel .input {
   padding-right: 0.55rem;
 }
@@ -9217,13 +9113,12 @@ html.psl-document-vault {
 
 .psl-vault-search-panel .icon.is-left {
   width: 2rem;
-  height: 2.05rem;
+  height: var(--control-size);
 }
 
 .psl-vault-search-panel .psl-filter-dropdown-trigger {
-  gap: 0.25rem;
-  padding-right: 0.55rem;
-  padding-left: 0.55rem;
+  gap: 0.375rem;
+  padding: 0 0.5rem 0 0.625rem;
 }
 
 .psl-vault-search-panel .psl-filter-dropdown-trigger svg {
@@ -9247,28 +9142,9 @@ html.psl-document-vault {
 }
 
 .button.psl-vault-toolbar-button {
-  display: inline-flex;
   width: 100%;
   min-width: 4.15rem;
-  min-height: 2.05rem;
-  align-items: center;
   justify-content: center;
-  gap: 0.25rem;
-  padding: 0.35rem 0.5rem;
-  border-color: rgba(184, 134, 47, 0.62);
-  background: rgba(57, 43, 37, 0.88);
-  color: #fff8e6;
-  font-size: 0.68rem;
-  font-weight: 800;
-  line-height: 1;
-}
-
-.button.psl-vault-toolbar-button:hover,
-.button.psl-vault-toolbar-button:focus-visible {
-  border-color: var(--accent-gold);
-  background: rgba(81, 61, 50, 0.96);
-  color: #fff3c9;
-  box-shadow: 0 0 0 1px rgba(214, 168, 73, 0.24);
 }
 
 /* The places that hold the row; it stacks by their width, not the window's, because the panes split the page (#525). */
@@ -9419,62 +9295,6 @@ html.psl-document-vault {
   white-space: nowrap;
 }
 
-.button.psl-vault-row-button {
-  display: inline-flex;
-  min-height: 2rem;
-  align-items: center;
-  gap: 0.3rem;
-  padding: 0.3rem 0.7rem;
-  border-color: var(--border-color-strong);
-  background: var(--surface-overlay);
-  color: var(--text-primary);
-  font-size: 0.8rem;
-  font-weight: 700;
-  line-height: 1;
-}
-
-.button.psl-vault-row-button:hover,
-.button.psl-vault-row-button:focus-visible {
-  border-color: var(--accent-gold);
-  color: var(--accent-gold);
-}
-
-.button.psl-vault-primary-button {
-  border-color: var(--accent-gold);
-  background: var(--accent-gold);
-  color: var(--interactive-text);
-}
-
-.button.psl-vault-primary-button:hover,
-.button.psl-vault-primary-button:focus-visible {
-  background: var(--accent-gold-hover);
-  color: var(--interactive-text);
-}
-
-.button.psl-vault-danger-button,
-.button.psl-vault-danger-button:hover {
-  color: var(--accent-red);
-}
-
-.button.psl-vault-icon-button {
-  display: inline-flex;
-  width: 2rem;
-  min-width: 2rem;
-  height: 2rem;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border-color: var(--border-color-strong);
-  background: var(--surface-overlay);
-  color: var(--text-primary);
-}
-
-.button.psl-vault-icon-button:hover,
-.button.psl-vault-icon-button:focus-visible {
-  border-color: var(--accent-gold);
-  color: var(--accent-gold);
-}
-
 .psl-vault-chip,
 .psl-active-deck-chip,
 .psl-active-deck-short {
@@ -9520,15 +9340,7 @@ html.psl-document-vault {
 .button.psl-vault-search-inner-button {
   position: absolute;
   top: 50%;
-  right: 0.2rem;
-  height: calc(100% - 0.4rem);
-  min-height: 0;
-  padding: 0 0.75rem;
-  border-color: var(--accent-gold);
-  background: var(--accent-gold);
-  color: var(--interactive-text);
-  font-size: 0.78rem;
-  font-weight: 800;
+  right: 0.25rem;
   transform: translateY(-50%);
 }
 
@@ -9550,16 +9362,6 @@ html.psl-document-vault {
 .psl-vault-filter-chip:hover,
 .psl-vault-filter-chip:focus-visible {
   border-color: var(--accent-gold);
-}
-
-.button.psl-vault-clear-all-button {
-  min-height: 1.65rem;
-  padding: 0.1rem 0.6rem;
-  border-color: transparent;
-  background: transparent;
-  color: var(--accent-gold);
-  font-size: 0.78rem;
-  font-weight: 700;
 }
 
 /* One results bar: the count, then Sort, Show and the full pager (#674). */
@@ -9620,7 +9422,7 @@ html.psl-document-vault {
   gap: 0.6rem;
   margin-top: 0.45rem;
   color: var(--text-primary);
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .psl-vault-card-step-button {
@@ -9650,7 +9452,6 @@ html.psl-document-vault {
 .psl-active-deck-switch {
   min-width: 8rem;
   max-width: 16rem;
-  font-weight: 700;
 }
 
 .psl-active-deck-menu {
@@ -9753,12 +9554,6 @@ html.psl-document-vault {
   padding-bottom: 0.25rem;
 }
 
-.psl-deck-action-button.button {
-  width: 1.9rem;
-  min-width: 1.9rem;
-  height: 1.9rem;
-}
-
 .psl-vault-source-control-side,
 .psl-vault-inline-select-label,
 .psl-vault-source-pagination {
@@ -9821,22 +9616,14 @@ html.psl-document-vault {
   color: var(--psl-text-muted);
   font-family: var(--psl-font-display);
   font-size: var(--psl-label-size);
-  font-weight: 800;
+  font-weight: 400;
   letter-spacing: var(--psl-label-tracking);
   line-height: 1;
   white-space: nowrap;
 }
 
 .psl-vault-inline-select {
-  min-height: 2.05rem;
   padding: 0.25rem 0.55rem;
-  border: 1px solid rgba(184, 134, 47, 0.62);
-  border-radius: 6px;
-  background: rgba(32, 24, 21, 0.9);
-  color: #fff8e6;
-  font-family: var(--psl-font-display);
-  font-size: 0.78rem;
-  font-weight: 800;
 }
 
 .psl-vault-inline-select:hover,
@@ -9854,25 +9641,6 @@ html.psl-document-vault {
 .psl-vault-source-pagination {
   justify-content: center;
   gap: 0.25rem;
-}
-
-.button.psl-vault-page-button {
-  min-width: 1.85rem;
-  min-height: 2.05rem;
-  justify-content: center;
-  padding: 0.25rem 0.35rem;
-  border: 1px solid rgba(184, 134, 47, 0.42);
-  background: rgba(32, 24, 21, 0.5);
-  color: #fff8e6;
-  font-size: 0.76rem;
-  font-weight: 800;
-}
-
-.button.psl-vault-page-button:hover,
-.button.psl-vault-page-button:focus-visible {
-  border-color: var(--accent-gold);
-  background: rgba(57, 43, 37, 0.88);
-  color: #fff3c9;
 }
 
 .psl-vault-order-select {
@@ -9897,7 +9665,7 @@ html.psl-document-vault {
   color: var(--psl-text-strong);
   font-family: var(--psl-font-display);
   font-size: 0.78rem;
-  font-weight: 800;
+  font-weight: 400;
 }
 
 .psl-vault-filter-mana-symbol {
@@ -9931,7 +9699,7 @@ html.psl-document-vault {
   cursor: pointer;
   font-family: var(--psl-font-display);
   font-size: 0.78rem;
-  font-weight: 800;
+  font-weight: 400;
   text-align: center;
   text-transform: uppercase;
 }
@@ -10110,7 +9878,7 @@ html.psl-document-vault {
   color: #fff8e6;
   font-family: var(--psl-font-display);
   font-size: 0.82rem;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1;
   box-shadow:
     0 0.35rem 0.8rem rgba(0, 0, 0, 0.5),
@@ -10307,8 +10075,8 @@ td > .psl-included-tag {
   place-items: center;
   color: #f3dca7;
   font-family: var(--psl-font-display);
-  font-size: 0.76rem;
-  font-weight: 800;
+  font-size: 0.71875rem;
+  font-weight: 700;
   text-align: center;
 }
 
@@ -10385,7 +10153,7 @@ td > .psl-included-tag {
   color: #fff8e6;
   font-family: var(--psl-font-display);
   font-size: 1.35rem;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1.1;
 }
 
@@ -10456,23 +10224,9 @@ td > .psl-included-tag {
   margin: 0;
   color: #fff8e6;
   font-family: var(--psl-font-display);
-  font-size: 0.92rem;
-  font-weight: 800;
+  font-size: 0.9375rem;
+  font-weight: 400;
   text-transform: uppercase;
-}
-
-.psl-vault-action-button {
-  gap: 0.35rem;
-  border-color: rgba(184, 134, 47, 0.72);
-  background: rgba(44, 34, 31, 0.82);
-  color: #fff8e6;
-}
-
-.psl-vault-action-button:hover,
-.psl-vault-action-button:focus-visible {
-  border-color: var(--accent-gold);
-  background: rgba(57, 43, 37, 0.96);
-  color: #fff3c9;
 }
 
 .psl-deck-builder-pane {
@@ -10527,15 +10281,7 @@ td > .psl-included-tag {
 .button.psl-vault-selection-button,
 .button.psl-vault-source-switch-button {
   min-width: 0;
-  gap: 0.32rem;
-  padding-right: 0.55rem;
-  padding-left: 0.55rem;
   white-space: nowrap;
-}
-
-.button.psl-vault-selection-button {
-  padding-right: 0.48rem;
-  padding-left: 0.48rem;
 }
 
 .psl-deck-builder-subheading {
@@ -10887,8 +10633,6 @@ td > .psl-included-tag {
 .button.psl-deck-home-button {
   width: auto;
   min-width: 2.1rem;
-  padding-right: 0.45rem;
-  padding-left: 0.45rem;
 }
 
 .psl-source-home-grid,
@@ -10965,7 +10709,7 @@ td > .psl-included-tag {
   color: #fff8e6;
   cursor: pointer;
   font-family: var(--psl-font-display);
-  font-weight: 800;
+  font-weight: 700;
   text-align: center;
   box-shadow: 0 0.7rem 1.6rem rgba(0, 0, 0, 0.24);
   transition:
@@ -11057,9 +10801,6 @@ td > .psl-included-tag {
   width: 100%;
   min-width: 0;
   justify-content: center;
-  padding: 0.34rem 0.42rem;
-  font-size: 0.66rem;
-  line-height: 1;
 }
 
 .psl-deck-home-card.psl-deck-drop-target,
@@ -11111,8 +10852,8 @@ td > .psl-included-tag {
   margin: 0;
   color: #fff8e6;
   font-family: var(--psl-font-display);
-  font-size: 1.35rem;
-  font-weight: 800;
+  font-size: 1.25rem;
+  font-weight: 700;
   text-transform: uppercase;
 }
 
@@ -11124,7 +10865,7 @@ td > .psl-included-tag {
   border: 1px dashed rgba(184, 134, 47, 0.42);
   border-radius: 12px;
   color: #f3dca7;
-  font-weight: 800;
+  font-weight: 400;
   text-align: center;
 }
 
@@ -11178,7 +10919,7 @@ td > .psl-included-tag {
   background: rgba(255, 248, 230, 0.06);
   color: var(--text-secondary);
   cursor: pointer;
-  font-weight: 800;
+  font-weight: 600;
   transition:
     border-color 180ms ease,
     background 180ms ease,
@@ -11396,11 +11137,6 @@ td > .psl-included-tag {
   gap: 0.5rem;
 }
 
-.psl-import-filters .button[aria-pressed="true"] {
-  border-color: var(--accent-gold);
-  background: var(--psl-gold-soft);
-}
-
 .psl-import-review-table td {
   overflow-wrap: anywhere;
 }
@@ -11542,11 +11278,6 @@ td > .psl-included-tag {
     margin-bottom: 0.75rem;
   }
 
-  .psl-vault-mobile-pane-button[aria-pressed="true"] {
-    border-color: var(--accent-gold);
-    color: var(--accent-gold);
-  }
-
   .psl-vault-mobile-pane-step {
     display: inline-grid;
     place-items: center;
@@ -11561,11 +11292,6 @@ td > .psl-included-tag {
 
   .psl-active-deck-controls {
     justify-items: start;
-  }
-
-  /* The context rows' buttons stay touch-sized (#674). */
-  .psl-vault-context-row .button {
-    min-height: var(--control-size);
   }
 
   .psl-vault-deck-workspace {
@@ -12085,7 +11811,7 @@ td > .psl-included-tag {
   }
 
   .psl-upcoming-season-participants,
-  .psl-upcoming-collapse-button,
+  .psl-upcoming-season-collapse-row > .button.psl-upcoming-collapse-button,
   .psl-upcoming-search-button {
     width: 100%;
     justify-content: center;
@@ -12157,42 +11883,56 @@ td > .psl-included-tag {
   }
 }
 
-/* Design-foundation accessibility contract. Feature-specific layout remains unchanged. */
+/* Design-foundation accessibility contract (#684) at the mockups' sizes (D-213): buttons and fields 36px, menu items 30px
+   and tabs 28px, and no target under 24px (WCAG 2.2 AA). The shared button style sizes .button and its small (30px),
+   in-line (28px) and icon variants. Feature-specific layout remains unchanged. */
 button,
-.button,
 input:not([type="checkbox"]):not([type="radio"]),
 select,
 textarea,
-[role="button"],
-[role="menuitem"],
-[role="tab"] {
+[role="button"] {
   min-block-size: var(--control-size);
 }
 
-button,
-.button,
-input,
-select,
-textarea,
-[role="button"],
-[role="menuitem"],
+[role="menuitem"] {
+  min-block-size: 1.875rem;
+  font-size: 0.84375rem;
+}
+
 [role="tab"] {
-  font-size: max(0.875rem, 1em);
+  min-block-size: 1.75rem;
+  font-size: 0.8125rem;
+}
+
+/* A plain button keeps its text's size; Bulma's small fields are the mockups' small ones, 30px with 13px text and the
+   field's corners (Bulma's own small rules give them a 2.5em height and smaller corners). */
+button {
+  font-size: inherit;
+}
+
+input.input.is-small,
+textarea.textarea.is-small,
+.select.is-small select {
+  min-block-size: 1.875rem;
+  border-radius: var(--radius-control);
+  font-size: 0.8125rem;
+}
+
+input.input.is-small,
+.select.is-small select {
+  height: 1.875rem;
 }
 
 .psl-admin-permission-tree-menu label,
 .psl-admin-permission-tree-expander,
-.button.psl-vault-toolbar-button,
 .psl-vault-inline-select,
-.button.psl-vault-page-button,
 .psl-vault-mana-choice,
-.psl-folder-tab,
-.button.psl-deck-home-action-button {
+.psl-folder-tab {
   min-block-size: var(--control-size);
   font-size: 0.875rem;
 }
 
-/* Checkboxes and small icon buttons reach 24×24px; in lists, the Main table checkbox and role-remove button 44px (#684). */
+/* Checkboxes and small icon buttons reach 24×24px; in lists, the Main table checkbox and role-remove button 36px (#684). */
 input[type="checkbox"] {
   min-inline-size: 1.5rem;
   min-block-size: 1.5rem;
@@ -12207,7 +11947,7 @@ input[type="checkbox"] {
   place-items: center;
 }
 
-/* The label is the row checkbox's padding, so its cell keeps rows that are already 44px from growing. */
+/* The label is the row checkbox's padding, so its cell keeps rows that are already 36px from growing. */
 td:has(> .psl-row-checkbox) {
   padding-block: 0;
 }
@@ -12281,8 +12021,8 @@ textarea.textarea:focus-visible,
   margin: 0;
   color: var(--psl-text-strong);
   font-family: var(--psl-font-display);
-  font-size: 1rem;
-  font-weight: 800;
+  font-size: 0.9375rem;
+  font-weight: 400;
   line-height: 1.1;
 }
 
@@ -12377,7 +12117,6 @@ textarea.textarea:focus-visible,
 .psl-deck-library-table-toolbar .button.psl-vault-toolbar-button,
 .psl-deck-library-table-actions .button.psl-vault-toolbar-button {
   width: auto;
-  min-height: 2.25rem;
 }
 
 /* Narrow panes scroll the table sideways rather than dropping required columns. */
@@ -12401,7 +12140,7 @@ textarea.textarea:focus-visible,
   color: var(--psl-text-muted);
   font-family: var(--psl-font-display);
   font-size: var(--psl-label-size);
-  font-weight: 800;
+  font-weight: 600;
   letter-spacing: var(--psl-label-tracking);
   text-align: left;
   white-space: nowrap;
@@ -12558,7 +12297,7 @@ textarea.textarea:focus-visible,
   display: grid;
   gap: 0.35rem;
   min-width: 10rem;
-  /* Its 44px rows scroll, as the filter menus' do (#684). */
+  /* Its 36px rows scroll, as the filter menus' do (#684). */
   max-height: 18rem;
   overflow: auto;
   padding: 0.6rem 0.75rem;
@@ -12869,8 +12608,8 @@ textarea.textarea:focus-visible,
   overflow-wrap: anywhere;
   color: var(--psl-deck-box-text);
   font-family: var(--psl-font-display);
-  font-size: 0.95rem;
-  font-weight: 800;
+  font-size: 0.875rem;
+  font-weight: 700;
   line-height: 1.15;
 }
 
@@ -12894,7 +12633,7 @@ textarea.textarea:focus-visible,
   border-radius: 999px;
   color: var(--psl-deck-box-muted);
   font-size: 0.68rem;
-  font-weight: 800;
+  font-weight: 400;
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -12971,7 +12710,7 @@ textarea.textarea:focus-visible,
   background: var(--psl-surface-soft);
   color: var(--psl-text-strong);
   font-family: var(--psl-font-display);
-  font-size: 0.72rem;
+  font-size: 0.71875rem;
   font-weight: 700;
   line-height: 1.15;
   overflow-wrap: anywhere;

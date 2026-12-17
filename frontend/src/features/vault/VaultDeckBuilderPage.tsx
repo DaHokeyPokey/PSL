@@ -269,7 +269,7 @@ export function VaultDeckBuilderPage({
     poolReloadKey: weeklyAdd.poolReloadKey,
     seasonId: moduleSeason?.seasonId,
     seasonSets: weeklyAdd.seasonSets ?? undefined,
-    sourceActions: weeklyAdd.renderButton("button psl-vault-row-button"),
+    sourceActions: weeklyAdd.renderButton("button"),
     workspaceMode: "season"
   });
   const unsavedChanges = [
@@ -505,7 +505,7 @@ export function VaultDeckBuilderPage({
               aria-controls={pane === "left" ? "vault-workspace-pane" : "deck-builder-workspace-pane"}
               aria-label={`${label} workspace`}
               aria-pressed={mobilePane === pane}
-              className="button psl-vault-mobile-pane-button"
+              className="button"
               key={pane}
               onClick={() => setMobilePane(pane)}
               type="button"

@@ -1284,7 +1284,7 @@ describe("Profile import wizard row reconciliation", () => {
     await user.click(includeBox(dialog, "Forest, line 3"));
     expect(forestRow.classList.contains("psl-import-row-excluded")).toBe(true);
     expect(within(forestRow).getByText("Excluded")).toBeTruthy();
-    // The 24px box sits in a 44px label, and a click on the label toggles it too (#684).
+    // The 24px box sits in a 36px label, and a click on the label toggles it too (#684).
     const forestBox = includeBox(dialog, "Forest, line 3");
     expect(forestBox.parentElement?.className).toBe("psl-row-checkbox");
     await user.click(forestBox.parentElement as HTMLElement);
