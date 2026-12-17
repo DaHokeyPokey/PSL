@@ -52,6 +52,7 @@
   --surface-noise: rgba(244, 230, 200, 0.028);
   --input-bg: #211914;
   --input-text: #f4e6c8;
+  --field-bg: #120e0b;
   --danger-text: #ec9a80;
   --danger-border: rgba(210, 106, 75, 0.6);
   --space-1: 0.25rem;
@@ -138,6 +139,7 @@
   --surface-noise: rgba(90, 55, 28, 0.035);
   --input-bg: #fffaf0;
   --input-text: #24160d;
+  --field-bg: var(--input-bg);
   --danger-text: #873b2c;
   --danger-border: rgba(135, 59, 44, 0.6);
   --psl-blue-soft: rgba(39, 77, 115, 0.16);
@@ -278,12 +280,22 @@ h3,
   color: var(--psl-text-strong);
 }
 
+/* Every field is the mockups' .field (D-213): text fields, selects and field-like triggers, in both themes. */
+input:where(:not([type="checkbox"], [type="radio"], [type="file"])),
+select,
+textarea,
 .input,
 .textarea,
-.select select {
-  border-color: var(--psl-border);
-  background: var(--psl-bg);
-  color: var(--psl-text);
+.select select,
+.button.psl-filter-dropdown-trigger {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-control);
+  background: var(--field-bg);
+  color: var(--text-primary);
+  font-family: var(--psl-font-ui);
+  font-size: 0.875rem;
+  font-weight: 400;
+  letter-spacing: 0;
 }
 
 .input::placeholder,
@@ -1242,29 +1254,15 @@ h3,
   position: relative;
 }
 
-.psl-filter-dropdown-trigger {
+.button.psl-filter-dropdown-trigger {
   justify-content: space-between;
   width: 100%;
-  border-color: var(--psl-border);
-  background: var(--psl-surface-raised);
-  color: var(--psl-text);
-  font-family: var(--psl-font-ui);
-  font-size: 0.875rem;
-  font-weight: 400;
-  letter-spacing: 0;
+  padding: 0 0.625rem;
 }
 
 .psl-filter-dropdown-trigger:hover,
 .psl-filter-dropdown-trigger:focus-visible {
   border-color: var(--psl-green);
-  background: var(--psl-surface-raised);
-  color: var(--psl-text);
-}
-
-:root[data-psl-theme="light"] .psl-filter-dropdown-trigger {
-  border-color: #d4bea0;
-  background: #fffdf8;
-  color: #151515;
 }
 
 .psl-filter-dropdown-menu {
@@ -1290,19 +1288,6 @@ h3,
 
 .psl-set-filter-search {
   margin-bottom: 0.5rem;
-}
-
-.psl-set-filter-search .input {
-  min-height: 2rem;
-  border-color: var(--psl-border);
-  background: var(--psl-surface);
-  color: var(--psl-text);
-}
-
-:root[data-psl-theme="light"] .psl-set-filter-search .input {
-  border-color: #d4bea0;
-  background: #fffdf8;
-  color: #151515;
 }
 
 .psl-filter-empty {
@@ -2055,6 +2040,8 @@ h3,
    .btn is .button, .btn.primary .is-primary, .btn.sm .is-small, .btn.ghost .is-ghost, .btn.on [aria-pressed="true"] and
    .btn.danger .is-danger.is-outlined; Bulma has no in-line or icon button, so those are .psl-button-inline and .psl-button-icon. */
 .button {
+  /* A details element's summary doesn't inherit Bulma's border-box, and its border would add 2px. */
+  box-sizing: border-box;
   gap: 0.4375rem;
   min-block-size: var(--control-size);
   padding: 0 0.875rem;
@@ -3258,26 +3245,7 @@ a.button:where(:hover, :focus-visible) {
 }
 
 .psl-create-season-set-trigger {
-  min-height: 3rem;
-  justify-content: space-between;
-  border-color: var(--psl-border);
-  background: var(--psl-surface-raised);
-  color: var(--psl-text);
   text-align: left;
-}
-
-.psl-create-season-set-trigger.has-selection {
-  border-color: var(--psl-gold);
-  background:
-    linear-gradient(90deg, rgba(184, 134, 47, 0.18), transparent),
-    var(--psl-surface-raised);
-  color: var(--psl-text-strong);
-}
-
-.psl-create-season-select-field .select select {
-  border-color: var(--psl-border);
-  background: var(--psl-bg);
-  font-weight: 400;
 }
 
 .psl-create-season-set-menu {
@@ -5880,9 +5848,7 @@ a.button:where(:hover, :focus-visible) {
 
 .psl-playoff-week-select select {
   height: 2.25rem;
-  min-height: 2.25rem;
   padding-block: 0.35rem;
-  font-size: 0.95rem;
 }
 
 .psl-playoff-matchup-grid {
@@ -7219,13 +7185,6 @@ html.psl-document-vault {
   line-height: 1.25;
 }
 
-.arcane-input {
-  border-color: var(--border-color);
-  background: var(--input-bg);
-  color: var(--input-text);
-  font-size: 1.05rem;
-}
-
 .arcane-input::placeholder {
   color: var(--text-secondary);
 }
@@ -8083,14 +8042,6 @@ html.psl-document-vault {
 .psl-profile-sidebar-input,
 .psl-profile-sidebar-select select {
   width: 100%;
-  border-color: var(--border-color);
-  background: transparent;
-  color: var(--text-primary);
-  font-family: var(--psl-font-display);
-  font-size: 1rem;
-  font-weight: 700;
-  text-align: center;
-  text-transform: uppercase;
 }
 
 .psl-profile-sidebar-input:focus,
@@ -9151,9 +9102,8 @@ html.psl-document-vault {
 }
 
 .psl-vault-search-panel .psl-filter-dropdown-trigger {
-  gap: 0.25rem;
-  padding-right: 0.55rem;
-  padding-left: 0.55rem;
+  gap: 0.375rem;
+  padding: 0 0.5rem 0 0.625rem;
 }
 
 .psl-vault-search-panel .psl-filter-dropdown-trigger svg {
@@ -9487,7 +9437,6 @@ html.psl-document-vault {
 .psl-active-deck-switch {
   min-width: 8rem;
   max-width: 16rem;
-  font-weight: 700;
 }
 
 .psl-active-deck-menu {
@@ -9659,15 +9608,7 @@ html.psl-document-vault {
 }
 
 .psl-vault-inline-select {
-  min-height: 2.05rem;
   padding: 0.25rem 0.55rem;
-  border: 1px solid rgba(184, 134, 47, 0.62);
-  border-radius: 6px;
-  background: rgba(32, 24, 21, 0.9);
-  color: #fff8e6;
-  font-family: var(--psl-font-display);
-  font-size: 0.78rem;
-  font-weight: 400;
 }
 
 .psl-vault-inline-select:hover,
@@ -11948,25 +11889,23 @@ textarea,
   font-size: 0.8125rem;
 }
 
-/* A plain button keeps its text's size; fields are the mockups' .field, with 14px text, and Bulma's small ones stay small. */
+/* A plain button keeps its text's size; Bulma's small fields are the mockups' small ones, 30px with 13px text and the
+   field's corners (Bulma's own small rules give them a 2.5em height and smaller corners). */
 button {
   font-size: inherit;
-}
-
-input,
-select,
-textarea,
-.input,
-.textarea,
-.select select {
-  font-size: 0.875rem;
 }
 
 input.input.is-small,
 textarea.textarea.is-small,
 .select.is-small select {
   min-block-size: 1.875rem;
-  font-size: 0.75rem;
+  border-radius: var(--radius-control);
+  font-size: 0.8125rem;
+}
+
+input.input.is-small,
+.select.is-small select {
+  height: 1.875rem;
 }
 
 .psl-admin-permission-tree-menu label,

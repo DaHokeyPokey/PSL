@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { RowPager } from "../../src/features/vault/ImportPreviewReview";
 import { SourceResultControls } from "../../src/features/vault/VaultCardPresentation";
 import { VAULT_DEFAULT_CARD_ORDER, VAULT_DEFAULT_PAGE_SIZE } from "../../src/features/vault/vaultDeckBuilderTypes";
-import { appStyles, cascadedValue, cssRules, declarations } from "../cssCascade";
+import { appStyles, browserCascadedValue, cascadedValue, cssRules, declarations } from "../cssCascade";
 
 const DARK_THEME = ':root,\n:root[data-psl-theme="dark"]';
 const LIGHT_THEME = ':root[data-psl-theme="light"]';
@@ -367,7 +367,6 @@ describe("mockup fonts and buttons (#784)", () => {
       [".psl-profile-season-stat dt", "400", "var(--psl-label-size)"],
       [".psl-profile-league-stat dt", "400", "var(--psl-label-size)"],
       [".psl-vault-inline-select-label", "400", "var(--psl-label-size)"],
-      [".psl-vault-inline-select", "400", undefined],
       [".psl-vault-mana-choice", "400", undefined],
       [".psl-folder-tab", "400", undefined],
       // Copy, like the sign-in card's .ac-sub and the profile's .empty: Cormorant regular.
@@ -477,6 +476,30 @@ describe("mockup fonts and buttons (#784)", () => {
     );
   });
 
+  it("keeps icon buttons 36px and 30px square, also as a menu's summary", () => {
+    const byId = renderButtons(`
+      <details class="psl-active-deck-menu"><summary class="button psl-button-icon" id="more">⋯</summary></details>
+      <details class="psl-deck-library-columns"><summary class="button psl-vault-toolbar-button" id="columns">Columns</summary></details>
+      <button class="button psl-button-icon" id="icon">⋯</button>
+      <button class="button is-small psl-button-icon" id="pager">‹</button>`);
+    // A details element's summary sits in the browser's own slot, so it doesn't inherit Bulma's border-box from <html>,
+    // and the 1px border made the ⋯ 38px. With border-box the rendered size is the width and minimum height below.
+    for (const id of ["more", "columns", "icon", "pager"]) {
+      expect(browserCascadedValue(byId(id), "box-sizing"), id).toBe("border-box");
+    }
+    for (const [id, size] of [
+      ["more", "var(--control-size)"],
+      ["icon", "var(--control-size)"],
+      ["pager", "1.875rem"]
+    ]) {
+      expect(cascadedValue(byId(id), ["width", "inline-size"]), id).toBe(size);
+      expect(cascadedValue(byId(id), ["min-block-size", "min-height"]), id).toBe(size);
+      expect(cascadedValue(byId(id), ["height", "block-size"]), id).toBeUndefined();
+      expect(cascadedValue(byId(id), ["padding", "padding-block", "padding-top", "padding-bottom"]), id).toBe("0");
+    }
+    expect(cssRule(DARK_THEME)).toContain("--control-size: 2.25rem;");
+  });
+
   it("sizes fields, tabs and menu items as the mockups draw them, and nothing below a 24px target", () => {
     const byId = renderButtons(`
       <input class="input" id="input" />
@@ -490,9 +513,13 @@ describe("mockup fonts and buttons (#784)", () => {
       expect(cascadedValue(byId(id), "min-block-size"), id).toBe("var(--control-size)");
       expect(cascadedValue(byId(id), "font-size"), id).toBe("0.875rem");
     }
+    // Small fields, like the mockups' results bar and pager fields: 30px with 13px text, and the field's corners.
+    // Bulma's own small-field rules count here: its 2.5em height and small radius beat a plain .input rule.
     for (const id of ["small-input", "small-select"]) {
-      expect(cascadedValue(byId(id), "min-block-size"), id).toBe("1.875rem");
-      expect(cascadedValue(byId(id), "font-size"), id).toBe("0.75rem");
+      expect(browserCascadedValue(byId(id), ["min-block-size", "min-height"]), id).toBe("1.875rem");
+      expect(browserCascadedValue(byId(id), ["height", "block-size"]), id).toBe("1.875rem");
+      expect(browserCascadedValue(byId(id), "font-size"), id).toBe("0.8125rem");
+      expect(browserCascadedValue(byId(id), "border-radius"), id).toBe("var(--radius-control)");
     }
     expect(cascadedValue(byId("tab"), "min-block-size")).toBe("1.75rem");
     expect(cascadedValue(byId("tab"), "font-size")).toBe("0.8125rem");
@@ -519,6 +546,89 @@ describe("mockup fonts and buttons (#784)", () => {
       });
     expect(tooSmall).toEqual([]);
   });
+
+  it("draws every field and field-like trigger as the mockups' .field, in both themes", () => {
+    renderButtons(`
+      <input class="input" id="input" />
+      <input id="date" type="date" />
+      <div class="select"><select id="select"></select></div>
+      <textarea class="textarea" id="textarea"></textarea>
+      <div class="psl-vault-search-panel"><div class="psl-filter-dropdown">
+        <button class="button psl-filter-dropdown-trigger" id="filter" type="button"><span>Set</span></button>
+      </div></div>
+      <select class="psl-vault-inline-select psl-vault-order-select" id="sort"></select>
+      <select class="psl-vault-inline-select psl-vault-page-size-select" id="show"></select>
+      <select class="select psl-vault-inline-select psl-active-deck-switch" id="deck"></select>
+      <div class="field psl-create-season-field"><div class="psl-filter-dropdown">
+        <button class="button psl-filter-dropdown-trigger psl-create-season-set-trigger has-selection" id="sets" type="button">
+          <span>Foundations (FDN)</span>
+        </button>
+        <div class="psl-filter-dropdown-menu"><div class="control psl-set-filter-search"><input class="input" id="set-search" /></div></div>
+      </div></div>
+      <div class="psl-create-season-select-field"><div class="select"><select id="season-select"></select></div></div>
+      <div class="psl-commissioner-dashboard-match-edit"><select id="match-edit"></select></div>
+      <div class="psl-playoff-week-select"><div class="select"><select id="week"></select></div></div>
+      <div class="psl-admin-member-role-control"><div class="select"><select id="role"></select></div></div>
+      <div class="psl-sandbox-toolbar"><div class="select"><select id="sandbox"></select></div></div>
+      <input class="input arcane-input" id="sign-in" />
+      <input class="input psl-profile-sidebar-input" id="username" />
+      <div class="select psl-profile-sidebar-select"><select id="title"></select></div>`);
+    // [properties, value]: a shorthand and its longhands count together, so whichever wins in the browser is checked.
+    const look: [string[], string][] = [
+      [["font-family", "font"], "var(--psl-font-ui)"],
+      [["font-size"], "0.875rem"],
+      [["font-weight"], "400"],
+      [["letter-spacing"], "0"],
+      [["border", "border-color", "border-width", "border-style"], "1px solid var(--border-color)"],
+      [["border-radius"], "var(--radius-control)"],
+      [["background", "background-color"], "var(--field-bg)"],
+      [["color"], "var(--text-primary)"],
+      [["min-block-size", "min-height"], "var(--control-size)"]
+    ];
+    const fields = [...document.body.querySelectorAll("[id]")];
+    const differences: string[] = [];
+    try {
+      for (const theme of ["dark", "light"]) {
+        // Light-theme rules match only under the light theme's root.
+        document.documentElement.setAttribute("data-psl-theme", theme);
+        for (const field of fields) {
+          // At rest, and under the pointer or keyboard focus (one pass with both, so a rule for either counts).
+          for (const states of [[], [":hover", ":focus-visible"]]) {
+            for (const [properties, value] of look) {
+              // The pointer and the keyboard may light the border; the rest stays the field's. A textarea keeps
+              // Bulma's taller minimum, room for a few lines.
+              const skipped =
+                (states.length > 0 && properties[0] === "border") ||
+                (field.localName === "textarea" && properties[0] === "min-block-size");
+              const actual = browserCascadedValue(field, properties, states);
+              if (actual !== value && !skipped) {
+                differences.push(`${field.id}${states.join("")} (${theme}) ${properties[0]}: ${actual}`);
+              }
+            }
+          }
+        }
+      }
+    } finally {
+      document.documentElement.removeAttribute("data-psl-theme");
+    }
+    expect(differences).toEqual([]);
+
+    // The mockups' field colors in the dark theme, and readable text in both.
+    const [[, dark], [, light]] = themes();
+    expect(resolveColor("var(--field-bg)", dark)).toBe("#120e0b");
+    expect(resolveColor("var(--border-color)", dark)).toBe("rgba(201, 163, 95, 0.24)");
+    expect(resolveColor("var(--text-primary)", dark)).toBe("#f4e6c8");
+    for (const [theme, variables] of [
+      ["dark", dark],
+      ["light", light]
+    ] as const) {
+      expect(
+        contrast(resolveColor("var(--text-primary)", variables), resolveColor("var(--field-bg)", variables)),
+        theme
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+    // Matching every field against every rule takes a couple of seconds, more when the whole suite runs at once.
+  }, 15000);
 
   it("fills the shared button variants from the theme, readable in both themes", () => {
     const byId = renderButtons(`
