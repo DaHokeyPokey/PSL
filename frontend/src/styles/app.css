@@ -8379,14 +8379,6 @@ html.psl-document-vault {
   font-weight: 700;
 }
 
-/* The server's sentence, one line like an email preview (#697). */
-.psl-profile-notification-preview {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .psl-profile-notification-copy h3 {
   margin: 0;
   color: var(--text-primary);

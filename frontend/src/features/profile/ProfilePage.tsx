@@ -282,6 +282,8 @@ export function ProfilePage() {
       setNotifications(response.items.filter((item) => !readNotificationIdsRef.current.has(item.id)));
       setHasMoreNotifications(response.pagination.hasMore);
       setSelectedNotification((current) => current);
+      // The list opens on this same path, so no page move reads the top bar's Profile count again; this does (#697).
+      refreshUnreadCount();
     } catch (caught) {
       if (isCurrentList()) {
         setNotificationError(safeProfileError(caught, "We could not load your notifications."));
@@ -1204,8 +1206,8 @@ function ProfileNotificationsPanel({
                     <span className="is-sr-only">Unread</span>
                   </span>
                 ) : null}
-                {/* Who did what, the server's own sentence as a one-line preview (it names the match from the
-                    reader's side), then the season and when (#697). */}
+                {/* Who did what, the server's own sentence in full (it names the match from the reader's side, at
+                    its end), then the season and when (#697). */}
                 <span className="psl-profile-notification-copy">
                   <h3>{notificationPhrase(notification, viewerId)}</h3>
                   {notification.body ? <p className="psl-profile-notification-preview">{notification.body}</p> : null}
