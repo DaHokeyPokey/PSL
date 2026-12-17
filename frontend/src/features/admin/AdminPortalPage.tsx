@@ -112,10 +112,6 @@ export function AdminPortalPage() {
     <section className="section psl-page-section psl-admin-page">
       <div className="psl-admin-workspace">
         <nav className="psl-admin-sidebar" aria-label="Admin portal sections">
-          <div className="psl-admin-sidebar-title">
-            <p className="heading">Admin</p>
-            <p className="title is-5">{activeSection.title}</p>
-          </div>
           {ADMIN_SECTIONS.map((item) => (
             <AdminSectionNavItem
               active={item.id === activeSection.id}

@@ -1,3 +1,4 @@
+import { Pencil, Save } from "lucide-react";
 import {
   type CSSProperties,
   type ChangeEvent,
@@ -656,11 +657,7 @@ export function ProfilePage() {
             title={isEditingProfileSummary ? "Save profile summary" : "Edit profile summary"}
             type="button"
           >
-            <MagicSymbol
-              className="psl-tap-action-symbol"
-              symbolClass={isEditingProfileSummary ? "ms-untap" : "ms-tap"}
-              variant="glyph"
-            />
+            {isEditingProfileSummary ? <Save aria-hidden="true" size={20} /> : <Pencil aria-hidden="true" size={20} />}
           </button>
           {isEditingProfileSummary ? (
             <button

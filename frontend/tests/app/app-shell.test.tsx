@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { AppShell, SEASON_LINK_STORAGE_KEY } from "../../src/app/AppShell";
 import { timeZoneName } from "../../src/app/formatTime";
 import { AppRoutes } from "../../src/routes/AppRoutes";
+import { cascadedValue } from "../cssCascade";
 import { headingProblems } from "../headings";
 import { switchTimeZone } from "../timeZone";
 
@@ -743,8 +744,12 @@ describe("AppShell", () => {
     expect(screen.queryByRole("button", { name: "Edit Profile Picture" })).toBeNull();
     const profileSummaryEditButton = screen.getByRole("button", { name: "Edit profile summary" });
     expect(profileSummaryEditButton).toBeTruthy();
-    expect(profileSummaryEditButton.querySelector(".ms-tap")).toBeTruthy();
-    expect(profileSummaryEditButton.querySelector(".ms-untap")).toBeNull();
+    expect(profileSummaryEditButton.querySelector(".lucide-pencil")).toBeTruthy();
+    expect(profileSummaryEditButton.querySelector(".lucide-save")).toBeNull();
+    // The shared focus ring shows on the toggle, also while the pointer is over it (#699).
+    expect(cascadedValue(profileSummaryEditButton, "outline", [":hover", ":focus-visible"])).toBe(
+      "2px solid var(--focus-ring)"
+    );
     const mainNavigation = screen.getByRole("navigation", { name: "main navigation" });
     expect(within(mainNavigation).getByRole("heading", { name: "Profile" }).className).toContain(
       "psl-navbar-page-title"
@@ -783,7 +788,7 @@ describe("AppShell", () => {
     expect(screen.getByRole("menuitem", { name: "Logout" })).toBeTruthy();
 
     await user.click(profileSummaryEditButton);
-    expect(screen.getByRole("button", { name: "Save profile summary" }).querySelector(".ms-untap")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save profile summary" }).querySelector(".lucide-save")).toBeTruthy();
     const profilePictureEditButton = screen.getByRole("button", { name: "Edit Profile Picture" });
     expect(profilePictureEditButton).toBeTruthy();
     expect(profilePictureEditButton.querySelector(".psl-profile-picture-symbol .ms-w")).toBeTruthy();
@@ -846,7 +851,7 @@ describe("AppShell", () => {
     });
     expect(screen.getByRole("heading", { name: "deckmaster" })).toBeTruthy();
     expect(screen.getByText("Draft Master")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Edit profile summary" }).querySelector(".ms-tap")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit profile summary" }).querySelector(".lucide-pencil")).toBeTruthy();
   });
 
   it("asks the leave warning before signing out with unsaved changes, and Stay keeps the session and the edits", async () => {
@@ -2749,6 +2754,25 @@ describe("AppShell", () => {
     expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/new.png");
   });
 
+  it("sizes the profile's Season status as a section cap, over the page's paragraph style (#699)", async () => {
+    const baseFetch = createProfileRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === "/api/v1/profile/me" && (init?.method ?? "GET") === "GET"
+        ? profileResponse({
+            currentSeason: { state: "not_participating", season_id: null, season_name: null, message: null }
+          })
+        : baseFetch(input, init)
+    ) as unknown as typeof fetch;
+
+    renderProfileShell();
+    const seasonStatus = await screen.findByText("Season status");
+
+    expect(cascadedValue(seasonStatus, "font-size")).toBe("var(--psl-section-cap-size)");
+    expect(cascadedValue(seasonStatus, "letter-spacing")).toBe("var(--psl-label-tracking)");
+    expect(cascadedValue(seasonStatus, "font-family")).toBe("var(--psl-font-display)");
+    expect(cascadedValue(seasonStatus, "color")).toBe("var(--psl-text-strong)");
+  });
+
   it("shows a signed-in player's picture in the menu button without opening the menu", async () => {
     const baseFetch = createProfileRouteFetch();
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
@@ -3077,8 +3101,8 @@ describe("AppShell", () => {
     expect(appStyles).toContain('@import "../assets/mana-font/css/mana.css";');
     expect(appStyles).toContain('url("../assets/fonts/Cinzel-latin.woff2")');
     expect(appStyles).toContain('url("../assets/fonts/CormorantGaramond-latin.woff2")');
-    expect(appStyles).toContain('font-family: "Cinzel", "Trajan Pro", Georgia, serif;');
-    expect(appStyles).toContain('font-family: "Cormorant Garamond", Georgia, serif;');
+    expect(appStyles).toContain('--psl-font-display: "Cinzel", "Trajan Pro", Georgia, serif;');
+    expect(appStyles).toContain('--psl-font-body: "Cormorant Garamond", Georgia, serif;');
     expect(normalizedAppStyles).toContain(':root,\n:root[data-psl-theme="dark"]');
     expect(appStyles).toContain("--bg-primary: #0d0b0a;");
     expect(appStyles).toContain("--card-bg: #18120f;");
@@ -3134,10 +3158,10 @@ describe("AppShell", () => {
 
   it("keeps home slogan and card descriptions in normal case", () => {
     expect(normalizedAppStyles).toContain(
-      ".league-subtitle,\n.psl-profile-heading .subtitle {\n  color: var(--text-secondary);\n  font-family: \"Cormorant Garamond\", Georgia, serif;\n  font-size: 1.25rem;\n  text-transform: none;\n}"
+      ".league-subtitle,\n.psl-profile-heading .subtitle {\n  color: var(--text-secondary);\n  font-family: var(--psl-font-body);\n  font-size: 1.25rem;\n  text-transform: none;\n}"
     );
     expect(normalizedAppStyles).toContain(
-      ".psl-home-card-copy {\n  max-width: 170px;\n  margin-top: 0.35rem;\n  color: var(--text-primary);\n  font-family: \"Cormorant Garamond\", Georgia, serif;\n  font-size: 0.86rem;\n  line-height: 1.25;\n  text-transform: none;\n}"
+      ".psl-home-card-copy {\n  max-width: 170px;\n  margin-top: 0.35rem;\n  color: var(--text-primary);\n  font-family: var(--psl-font-body);\n  font-size: 0.86rem;\n  line-height: 1.25;\n  text-transform: none;\n}"
     );
   });
 
@@ -3572,6 +3596,21 @@ describe("Season link and the user menu's Season entry", () => {
     expect((await screen.findByText("Invite accepted.")).closest(".psl-toast-notification")).toBeTruthy();
 
     expect(await screen.findByRole("link", { name: "Season: Friday Sealed" })).toBeTruthy();
+  });
+
+  it("names the season invite page once, in the navbar (#699)", async () => {
+    globalThis.fetch = createProfileRouteFetch() as unknown as typeof fetch;
+
+    render(
+      <MemoryDataRouter initialEntries={["/season-invites#token=invite-token"]}>
+        <AppRoutes />
+      </MemoryDataRouter>
+    );
+
+    expect(await screen.findByRole("button", { name: "Accept invite" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: "Season Invite" })).toBeTruthy();
+    expect(screen.getAllByText(/^season invite$/i)).toHaveLength(1);
+    expect(screen.getByText("Review the invite from your email link, then accept or decline it.")).toBeTruthy();
   });
 
   it("shows the Season link once the player accepts an invite from their notifications", async () => {

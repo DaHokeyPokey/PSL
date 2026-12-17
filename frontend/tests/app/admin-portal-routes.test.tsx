@@ -467,8 +467,9 @@ describe("Admin portal routes", () => {
     const mainNavigation = await screen.findByRole("navigation", { name: "main navigation" });
     expect(within(mainNavigation).getByRole("heading", { name: "Admin portal" })).toBeTruthy();
     const sectionNav = screen.getByRole("navigation", { name: "Admin portal sections" });
-    expect(within(sectionNav).getByText("Admin")).toBeTruthy();
-    expect(within(sectionNav).getAllByText("Members").length).toBeGreaterThan(1);
+    // The navbar names the portal and the heading names the section, so the sidebar repeats neither (#699).
+    expect(within(sectionNav).queryByText("Admin")).toBeNull();
+    expect(within(sectionNav).getAllByText("Members")).toHaveLength(1);
     expect(within(sectionNav).queryByRole("link", { name: "Commissioner portal" })).toBeNull();
     expect(within(sectionNav).getByRole("link", { name: "Members" }).getAttribute("href")).toBe(
       "/admin"

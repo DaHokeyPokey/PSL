@@ -1010,7 +1010,8 @@ describe("Vault and season persistence", () => {
     },
     {
       buttonRow: "psl-vault-card-header-actions",
-      disabledButtonSelector: ".button.psl-vault-toolbar-button:disabled",
+      // One disabled rule covers every button (#685).
+      disabledButtonSelector: ".button:disabled",
       label: "/vault's Season Pool",
       place: "vault" as const
     }
