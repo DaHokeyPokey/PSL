@@ -1063,6 +1063,9 @@ describe("Vault and season persistence", () => {
       expect(screen.queryByText(NO_WEEKLY_ADD_OPEN_NOTE)).toBeNull();
       expect(describedBy(weeklyAddButton)).toBeNull();
       expect(appCssLook(weeklyAddButton, disabledButtonSelector)).toEqual({ defaultCursor: false, disabledLook: false });
+      // The season workspaces keep their Weekly Add button; only Home's card link reads Open Weekly Add (#783).
+      expect(weeklyAddButton.textContent).toBe("Weekly Add");
+      expect(weeklyAddButton.classList.contains("button")).toBe(true);
 
       await user.click(weeklyAddButton);
       expect(window.open).toHaveBeenCalledWith(

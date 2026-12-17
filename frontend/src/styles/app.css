@@ -7668,7 +7668,7 @@ html.psl-document-vault {
   font-size: 0.78125rem;
 }
 
-/* A 24px target under the card's text; the Weekly Add button is the season workspace's own (#742). */
+/* A 24px target under the card's text; Weekly Add's is the season workspace's button in this look (#742, #783). */
 .psl-home-week-go {
   display: inline-flex;
   align-items: center;
@@ -7682,6 +7682,12 @@ html.psl-document-vault {
 .psl-home-week-go[aria-disabled="true"] {
   color: var(--text-disabled);
   cursor: default;
+}
+
+/* Weekly Add's link has role="button": it keeps the card links' size over the 44px, 14px button rule (#783). */
+.psl-home-week-go[role="button"] {
+  min-block-size: 1.5rem;
+  font-size: 0.8125rem;
 }
 
 .psl-home-week-weekly-add {
