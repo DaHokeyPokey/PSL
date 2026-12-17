@@ -9,6 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
 import { readFileSync } from "node:fs";
 
+import { loadNavUnreadNotifications } from "../../src/api/seasons";
 import { AppShell, SEASON_LINK_STORAGE_KEY } from "../../src/app/AppShell";
 import { timeZoneName } from "../../src/app/formatTime";
 import { AppRoutes } from "../../src/routes/AppRoutes";
@@ -241,6 +242,45 @@ function unreadNotificationServer(count: number, pageSize = 25) {
     })
   };
   return server;
+}
+
+const actualSeasons = await vi.importActual<typeof import("../../src/api/seasons")>("../../src/api/seasons");
+
+// The top bar's unread read (#697), which tests/setup.ts leaves out like the sign-in profile load: this test runs it.
+function readNavUnreadCount() {
+  vi.mocked(loadNavUnreadNotifications).mockImplementation(actualSeasons.loadNavUnreadNotifications);
+  onTestFinished(() => {
+    vi.mocked(loadNavUnreadNotifications).mockReset();
+  });
+}
+
+function unreadPage(items: readonly unknown[]): Response {
+  return jsonResponse({ items, pagination: { limit: 25, offset: 0, has_more: false } });
+}
+
+// Player A signs out and player B signs in (#697): `reads.held` keeps each unread read while `reads.hold` is on, for the
+// test to answer; with it off they answer from the server.
+function accountChangeFetch(server: ReturnType<typeof unreadNotificationServer>) {
+  const reads = { hold: true, held: [] as Array<(response: Response) => void> };
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (url === "/api/v1/auth/logout" && method === "POST") {
+      return new Response(undefined, { status: 204 });
+    }
+    if (url === "/api/v1/auth/login" && method === "POST") {
+      return playerBLoginResponse();
+    }
+    if (url.startsWith("/api/v1/seasons/notifications?")) {
+      return reads.hold ? new Promise<Response>((resolve) => reads.held.push(resolve)) : server.fetch(input, init);
+    }
+    if (url === "/api/v1/auth/me" || url === "/api/v1/profile/me") {
+      return server.fetch(input, init);
+    }
+    // Home's other requests do not matter here.
+    return jsonResponse({ error: { code: "not_found", message: "Not Found" } }, { status: 404 });
+  });
+  return { fetch, reads };
 }
 
 function inviteEnvelope(status = "accepted"): Record<string, unknown> {
@@ -1820,8 +1860,9 @@ describe("AppShell", () => {
 
     await screen.findByRole("heading", { name: "planeswalker" });
     await user.click(screen.getByRole("button", { name: "Notifications" }));
-    const message = await screen.findByRole("button", { name: /Friday Sealed – Invite/ });
-    expect(within(message).getByText("From Commander")).toBeTruthy();
+    const message = await screen.findByRole("button", { name: /Commander invited you/ });
+    // The list leads with who did what (#697); the detail keeps its heading.
+    expect(within(message).getByRole("heading").textContent).toBe("Commander invited you");
     // One page with no more: no Load more (#641).
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
 
@@ -1834,7 +1875,7 @@ describe("AppShell", () => {
     expect(
       within(detail).getByText("You have been invited to accept or decline this season invite.")
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Friday Sealed – Invite/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Commander invited you/ })).toBeTruthy();
     expect(readCalls()).toBe(0);
     expect(screen.queryByText("Notification marked as read.")).toBeNull();
 
@@ -1871,7 +1912,7 @@ describe("AppShell", () => {
     const notificationsButton = screen.getByRole("button", { name: "Notifications" });
     if (opensNotifications) {
       const panel = await screen.findByRole("region", { name: "Notifications" });
-      expect(await within(panel).findAllByRole("button", { name: /^Season \d+ – / })).toHaveLength(3);
+      expect(await within(panel).findAllByRole("button", { name: /\bSeason \d+\b/ })).toHaveLength(3);
       expect(notificationsButton.getAttribute("aria-pressed")).toBe("true");
     } else {
       await act(async () => {
@@ -1879,6 +1920,474 @@ describe("AppShell", () => {
       });
       expect(screen.queryByRole("region", { name: "Notifications" })).toBeNull();
       expect(notificationsButton.getAttribute("aria-pressed")).toBe("false");
+    }
+  });
+
+  // #697: the top bar's Profile link carries Home's unread count and "N+" rule, named for screen readers.
+  it.each([
+    [1, "Profile, 1 unread notification", "1"],
+    [3, "Profile, 3 unread notifications", "3"],
+    [26, "Profile, 25+ unread notifications", "25+"]
+  ])("shows %i unread on the top bar's Profile link as Home counts them (#697)", async (count, name, badge) => {
+    readNavUnreadCount();
+    globalThis.fetch = unreadNotificationServer(count).fetch as unknown as typeof fetch;
+
+    renderProfileShell();
+
+    const primary = await screen.findByRole("navigation", { name: "Primary destinations" });
+    const link = await within(primary).findByRole("link", { name });
+    expect(link.getAttribute("href")).toBe("/profile");
+    // The count shows; a screen reader hears it in the link's name.
+    expect(within(link).getByText(badge).getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it.each([
+    ["none is unread", false],
+    ["the read fails", true]
+  ])("shows no count on the top bar's Profile link when %s (#697)", async (_when, fails) => {
+    readNavUnreadCount();
+    const server = unreadNotificationServer(0);
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      fails && String(input).startsWith("/api/v1/seasons/notifications?")
+        ? jsonResponse({ detail: "Internal notification trace" }, { status: 500 })
+        : server.fetch(input, init)
+    ) as unknown as typeof fetch;
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await waitFor(() => {
+      expect(loadNavUnreadNotifications).toHaveBeenCalled();
+    });
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    });
+    const primary = screen.getByRole("navigation", { name: "Primary destinations" });
+    const link = within(primary).getByRole("link", { name: "Go to Profile" });
+    expect(link.textContent).toBe("Profile");
+  });
+
+  it("reads the Profile link's count again after Profile marks one read and after a page move (#697)", async () => {
+    readNavUnreadCount();
+    const server = unreadNotificationServer(3);
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    const primary = await screen.findByRole("navigation", { name: "Primary destinations" });
+    expect(await within(primary).findByRole("link", { name: "Profile, 3 unread notifications" })).toBeTruthy();
+
+    // Opening one marks it read, and the count follows.
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    const panel = await screen.findByRole("region", { name: "Notifications" });
+    const [first] = await within(panel).findAllByRole("button", { name: /Season 1\b/ });
+    await user.click(first);
+    expect(await within(primary).findByRole("link", { name: "Profile, 2 unread notifications" })).toBeTruthy();
+
+    // One that arrives meanwhile shows with the next page, as Home's count does.
+    server.unread = [{ ...server.unread[0], id: "notification-9" }, ...server.unread];
+    await user.click(within(primary).getByRole("link", { name: "Go to Home" }));
+    expect(await within(primary).findByRole("link", { name: "Profile, 3 unread notifications" })).toBeTruthy();
+  });
+
+  // Profile lists its notifications on its own path, so no page move reads the count again: each list it loads does.
+  it("reads the Profile link's count again with each Notifications list Profile loads, before any read (#697)", async () => {
+    readNavUnreadCount();
+    const server = unreadNotificationServer(1);
+    const arriving = server.unread;
+    server.unread = [];
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await waitFor(() => {
+      expect(loadNavUnreadNotifications).toHaveBeenCalled();
+    });
+    const primary = screen.getByRole("navigation", { name: "Primary destinations" });
+    expect(within(primary).getByRole("link", { name: "Go to Profile" }).textContent).toBe("Profile");
+
+    // One arrives while Profile is open: Notifications lists it, and the link counts it on the same page.
+    server.unread = arriving;
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    const panel = await screen.findByRole("region", { name: "Notifications" });
+    expect(await within(panel).findAllByRole("button", { name: /^Unread / })).toHaveLength(1);
+    const link = await within(primary).findByRole("link", { name: "Profile, 1 unread notification" });
+    expect(within(link).getByText("1").getAttribute("aria-hidden")).toBe("true");
+
+    // Read elsewhere meanwhile: Notifications opened again lists none, and the link drops its count.
+    server.unread = [];
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await waitFor(() => {
+      expect(
+        within(screen.getByRole("region", { name: "Notifications" })).queryAllByRole("button", { name: /^Unread / })
+      ).toHaveLength(0);
+    });
+    await waitFor(() => {
+      expect(within(primary).getByRole("link", { name: "Go to Profile" }).textContent).toBe("Profile");
+    });
+    // Nothing was marked read: the list's own load is what the count follows.
+    expect(server.fetch.mock.calls.some(([input]) => String(input).endsWith("/read"))).toBe(false);
+  });
+
+  it("keeps the newest Profile link count when an older read of it answers last (#697)", async () => {
+    const server = unreadNotificationServer(1);
+    const arriving = server.unread;
+    server.unread = [];
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+    // Each top bar read asks the server at once, and answers when the test lets it.
+    const heldNavReads: Array<() => void> = [];
+    vi.mocked(loadNavUnreadNotifications).mockImplementation(() => {
+      const read = actualSeasons.loadNavUnreadNotifications();
+      return new Promise((resolve, reject) => heldNavReads.push(() => void read.then(resolve, reject)));
+    });
+    onTestFinished(() => {
+      vi.mocked(loadNavUnreadNotifications).mockReset();
+    });
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await waitFor(() => expect(heldNavReads).toHaveLength(1));
+
+    // The page's own read (none unread) is still out when Notifications lists one that arrived since.
+    server.unread = arriving;
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    const panel = await screen.findByRole("region", { name: "Notifications" });
+    expect(await within(panel).findAllByRole("button", { name: /^Unread / })).toHaveLength(1);
+    await waitFor(() => expect(heldNavReads).toHaveLength(2));
+
+    const primary = screen.getByRole("navigation", { name: "Primary destinations" });
+    await act(async () => {
+      heldNavReads[1]();
+    });
+    const link = await within(primary).findByRole("link", { name: "Profile, 1 unread notification" });
+    await act(async () => {
+      heldNavReads[0]();
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    });
+    expect(within(primary).getByRole("link", { name: "Profile, 1 unread notification" })).toBe(link);
+    expect(within(link).getByText("1").getAttribute("aria-hidden")).toBe("true");
+  });
+
+  // A read started for player A never reaches player B's link, whatever it answers: a count, a failure or a 401.
+  it.each(["a count", "a failure", "a 401"] as const)(
+    "keeps player A's late unread read (%s) off player B's Profile link (#697)",
+    async (lateReply) => {
+      readNavUnreadCount();
+      const server = unreadNotificationServer(3);
+      const playerAUnread = server.unread;
+      const { fetch, reads } = accountChangeFetch(server);
+      globalThis.fetch = fetch as unknown as typeof globalThis.fetch;
+      const user = userEvent.setup();
+
+      // Player A's read is still out when A signs out and player B, with one unread, signs in.
+      renderProfileShell();
+      await screen.findByRole("heading", { name: "planeswalker" });
+      await waitFor(() => expect(reads.held).toHaveLength(1));
+      reads.hold = false;
+      server.unread = playerAUnread.slice(0, 1);
+      await switchToPlayerB(user);
+      const primary = screen.getByRole("navigation", { name: "Primary destinations" });
+      const link = await within(primary).findByRole("link", { name: "Profile, 1 unread notification" });
+      // B's reads (sign-in and the move to Home) all answer first, so nothing of B's lands after A's.
+      await act(async () => {
+        await new Promise((resolve) => window.setTimeout(resolve, 50));
+      });
+
+      await act(async () => {
+        reads.held[0](
+          lateReply === "a count"
+            ? unreadPage(playerAUnread)
+            : lateReply === "a failure"
+              ? jsonResponse({ detail: "Internal notification trace" }, { status: 500 })
+              : jsonResponse({ detail: "Not authenticated" }, { status: 401 })
+        );
+        await new Promise((resolve) => window.setTimeout(resolve, 50));
+      });
+
+      // B stays signed in, and the link keeps B's count.
+      expect(screen.queryByRole("form", { name: "Log in" })).toBeNull();
+      expect(within(primary).getByRole("link", { name: "Profile, 1 unread notification" })).toBe(link);
+      expect(within(link).getByText("1").getAttribute("aria-hidden")).toBe("true");
+    }
+  );
+
+  it("shows player B no count from player A's read that answers while no one is signed in (#697)", async () => {
+    readNavUnreadCount();
+    const server = unreadNotificationServer(3);
+    const playerAUnread = server.unread;
+    const { fetch, reads } = accountChangeFetch(server);
+    globalThis.fetch = fetch as unknown as typeof globalThis.fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await waitFor(() => expect(reads.held).toHaveLength(1));
+
+    // A signs out, and A's read answers with A's three while the sign-in form shows.
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
+    await confirmStep(user, "Sign out");
+    const form = await screen.findByRole("form", { name: "Log in" });
+    await act(async () => {
+      reads.held.shift()!(unreadPage(playerAUnread));
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    });
+
+    // B signs in: until B's own read answers, the link shows no count, never A's.
+    await user.type(within(form).getByLabelText("Username or email"), "beekeeper");
+    await user.type(within(form).getByLabelText("Password"), "correct horse battery");
+    await user.click(within(form).getByRole("button", { name: "Log in" }));
+    const primary = await screen.findByRole("navigation", { name: "Primary destinations" });
+    await waitFor(() => expect(reads.held.length).toBeGreaterThan(0));
+    expect(within(primary).getByRole("link", { name: "Go to Profile" }).textContent).toBe("Profile");
+
+    server.unread = playerAUnread.slice(0, 1);
+    reads.hold = false;
+    await act(async () => {
+      reads.held.splice(0).forEach((answer) => answer(unreadPage(server.unread)));
+    });
+    expect(await within(primary).findByRole("link", { name: "Profile, 1 unread notification" })).toBeTruthy();
+  });
+
+  it("reads no unread count while signed out, even as the sign-in redirect moves the page (#697)", async () => {
+    readNavUnreadCount();
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ detail: "Not authenticated" }, { status: 401 })
+    ) as unknown as typeof fetch;
+
+    renderProfileShell();
+
+    await screen.findByRole("form", { name: "Log in" });
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    });
+    expect(loadNavUnreadNotifications).not.toHaveBeenCalled();
+  });
+
+  it("reads no unread count in a viewer's own window, which has no top bar (#697)", async () => {
+    readNavUnreadCount();
+    const server = unreadNotificationServer(3);
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+
+    renderShellAt("/window/seasons/season-1/weekly-add");
+
+    // Signed in: the menu profile loads, as in any window.
+    await waitFor(() => {
+      expect(server.fetch.mock.calls.map(([input]) => String(input))).toContain("/api/v1/profile/me");
+    });
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    });
+    expect(loadNavUnreadNotifications).not.toHaveBeenCalled();
+  });
+
+  // #697: each notification says when it came, in the viewer's zone, and an unread one has a dot.
+  it.each([
+    [null, "Jun 25, 2026, 8:00 AM EDT"],
+    ["America/Los_Angeles", "Jun 25, 2026, 5:00 AM PDT"]
+  ])("shows each notification's time in the viewer's zone (%s) and an unread dot (#697)", async (timezone, time) => {
+    const server = unreadNotificationServer(2);
+    // A read one, should the list ever carry one, has no dot.
+    server.unread[1] = { ...server.unread[1], status: "read" };
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === "/api/v1/auth/me"
+        ? verifiedUserResponse("Planeswalker", [], [], timezone)
+        : server.fetch(input, init)
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    const panel = await screen.findByRole("region", { name: "Notifications" });
+    const [unread, read] = await within(panel).findAllByRole("button", { name: new RegExp(time) });
+    expect(read).toBeTruthy();
+    for (const item of [unread, read]) {
+      expect(within(item).getByText(time).closest("time")?.getAttribute("dateTime")).toBe("2026-06-25T12:00:00Z");
+    }
+    // The dot is for the eye; a screen reader hears "Unread" first.
+    expect(unread.querySelector(".psl-profile-notification-unread")).toBeTruthy();
+    expect(within(panel).getByRole("button", { name: /^Unread / })).toBe(unread);
+    expect(read.querySelector(".psl-profile-notification-unread")).toBeNull();
+    expect(within(read).queryByText("Unread")).toBeNull();
+  });
+
+  // #697: each one leads with who did what, then the server's own sentence as a one-line preview (it names the match
+  // from the reader's side), then the season and when.
+  it("words each notification by who did what, then its preview, season and time (#697)", async () => {
+    const notice = (index: number, fields: Record<string, unknown>) => ({
+      id: `notification-${index}`,
+      season_id: "season-1",
+      actor_user_id: "user-2",
+      type: "system",
+      status: "unread",
+      title: "Notice",
+      body: `Message ${index}.`,
+      resource_type: null,
+      resource_id: null,
+      invite_actionable: null,
+      season_name: "Friday Sealed",
+      actor_name: "Bea",
+      metadata: {},
+      read_at: null,
+      archived_at: null,
+      created_at: "2026-06-25T12:00:00Z",
+      ...fields
+    });
+    const noSender = { actor_user_id: null, actor_name: null };
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ type: "season_invite", title: "Season invite: Friday Sealed" }, "Bea invited you"],
+      [{ type: "invite_declined", title: "Invite declined: Friday Sealed" }, "Bea declined an invite"],
+      [
+        { type: "match_time_updated", title: "Agreed match time updated", metadata: { agreed_match_date: "2026-12-02" } },
+        "Bea set a match time"
+      ],
+      [
+        { type: "match_time_updated", title: "Agreed match time updated", metadata: { agreed_match_date: null } },
+        "Bea cleared a match time"
+      ],
+      // These three kinds carry several events, told apart by their stored titles.
+      [{ type: "match_result_entered", title: "Match result entered" }, "Bea entered a result"],
+      [{ type: "match_result_entered", title: "Match result edited" }, "Bea edited a result"],
+      [{ type: "match_result_entered", title: "Match result withdrawn" }, "Bea withdrew a result"],
+      [{ type: "match_result", title: "Match result confirmed" }, "Bea confirmed a result"],
+      [{ type: "match_result", title: "Match result resolved" }, "Bea resolved a disputed result"],
+      [{ type: "match_result", title: "Match result updated" }, "Bea updated a result"],
+      [{ type: "playoffs", title: "Playoff bracket generated" }, "Bea generated the playoff bracket"],
+      [{ type: "playoffs", title: "Playoff seeds adjusted" }, "Bea adjusted the playoff seeds"],
+      [{ type: "playoffs", title: "Playoffs approved" }, "Bea approved the playoffs"],
+      [{ type: "playoffs", title: "Playoff approval reopened" }, "Bea reopened playoff approval"],
+      [{ type: "match_dispute", title: "Match result dispute" }, "Bea disputed a result"],
+      [{ type: "match_result_reset", title: "Match result reset" }, "Bea reset a result"],
+      [{ type: "match_cancelled", title: "Match cancelled" }, "Bea cancelled a match"],
+      [{ type: "season_finalized", title: "Season finalized" }, "Bea finalized the season"],
+      [{ type: "season_settings_updated", title: "Pack totals changed" }, "Bea changed the pack totals"],
+      [{ type: "season_rules_updated", title: "Season rules updated" }, "Bea updated the rules"],
+      // A title this page doesn't know, and the kinds no phrase covers, keep the server's title.
+      [{ type: "match_result", title: "Match result recalculated" }, "Match result recalculated"],
+      [{ type: "invite_capacity_failed", title: "Season full" }, "Season full"],
+      [{ type: "result_reminder", title: "Enter your result" }, "Enter your result"],
+      // The viewer's own action.
+      [{ type: "playoffs", title: "Playoffs approved", actor_user_id: "user-1", actor_name: "Planeswalker" }, "You approved the playoffs"],
+      // No sender: plain words, never a blank or "null".
+      [{ type: "match_result", title: "Match result confirmed", ...noSender }, "A result was confirmed automatically"],
+      [{ type: "match_cancelled", title: "Match cancelled", ...noSender }, "A match was cancelled"],
+      // An app-wide notice with no season and no message.
+      [{ type: "system", title: "Welcome", season_id: null, season_name: null, body: null, ...noSender }, "Welcome"]
+    ];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse();
+      }
+      if (url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" && method === "GET") {
+        return jsonResponse({
+          items: cases.map(([fields], index) => notice(index, fields)),
+          pagination: { limit: 25, offset: 0, has_more: false }
+        });
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    const panel = await screen.findByRole("region", { name: "Notifications" });
+    const items = await within(panel).findAllByRole("button", { name: /^Unread / });
+    expect(items.map((item) => within(item).getByRole("heading").textContent)).toEqual(
+      cases.map(([, phrase]) => phrase)
+    );
+    // Read in order: unread, who did what, the preview, then the season and time.
+    expect(items[0]).toBe(
+      within(panel).getByRole("button", {
+        name: "Unread Bea invited you Message 0. Friday Sealed · Jun 25, 2026, 8:00 AM EDT"
+      })
+    );
+    // With no message there is no empty preview line, and with no season no stray separator.
+    const welcome = items[items.length - 1];
+    expect(welcome).toBe(within(panel).getByRole("button", { name: "Unread Welcome Jun 25, 2026, 8:00 AM EDT" }));
+    expect(welcome.querySelector(".psl-profile-notification-preview")).toBeNull();
+    expect(items[0].querySelector(".psl-profile-notification-preview")?.textContent).toBe("Message 0.");
+    expect(panel.textContent).not.toMatch(/null|undefined/);
+  });
+
+  // The server's sentences name the match at their end (backend seasons/results.py, shared.py describe()), and the list
+  // can be ~15rem wide, so a one-line preview would cut off the very part that tells two of them apart.
+  it("shows each notification's whole message, so the match at its end is never cut off (#697)", async () => {
+    const bodies = [
+      "Bea withdrew the result they entered for your Week 3 match vs Bea.",
+      "Bea edited the result of your Week 4 match vs Bea: Bea won 2-1. Confirm or dispute it by Jun 29, 2026, 8:00 AM EDT."
+    ];
+    const notice = (index: number, title: string) => ({
+      id: `notification-${index}`,
+      season_id: "season-1",
+      actor_user_id: "user-2",
+      type: "match_result_entered",
+      status: "unread",
+      title,
+      body: bodies[index],
+      resource_type: null,
+      resource_id: null,
+      invite_actionable: null,
+      season_name: "Friday Sealed",
+      actor_name: "Bea",
+      metadata: {},
+      read_at: null,
+      archived_at: null,
+      created_at: "2026-06-25T12:00:00Z"
+    });
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return profileResponse();
+      }
+      if (url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" && method === "GET") {
+        return jsonResponse({
+          items: [notice(0, "Match result withdrawn"), notice(1, "Match result edited")],
+          pagination: { limit: 25, offset: 0, has_more: false }
+        });
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    const panel = await screen.findByRole("region", { name: "Notifications" });
+    const items = await within(panel).findAllByRole("button", { name: /^Unread Bea / });
+    // The same sender and the same kind of event: only each message's week and opponent tell them apart.
+    const previews = items.map((item) => item.querySelector(".psl-profile-notification-preview")!);
+    expect(previews.map((preview) => preview.textContent)).toEqual(bodies);
+    expect(items.map((item) => item.textContent)).toEqual([
+      expect.stringContaining("your Week 3 match vs Bea."),
+      expect.stringContaining("your Week 4 match vs Bea: Bea won 2-1.")
+    ]);
+    // app.css lets each message wrap: no rule clips it or keeps it, or anything around it, to one line.
+    for (const preview of previews) {
+      expect(cascadedValue(preview, "overflow")).toBeUndefined();
+      expect(cascadedValue(preview, "text-overflow")).toBeUndefined();
+      expect(cascadedValue(preview, "-webkit-line-clamp")).toBeUndefined();
+      for (let element: Element | null = preview; element && element !== panel; element = element.parentElement) {
+        expect(cascadedValue(element, "white-space")).not.toBe("nowrap");
+      }
     }
   });
 
@@ -1891,25 +2400,25 @@ describe("AppShell", () => {
 
     await screen.findByRole("heading", { name: "planeswalker" });
     await user.click(screen.getByRole("button", { name: "Notifications" }));
-    await screen.findByRole("button", { name: /^Season 25 – / });
-    expect(screen.queryByRole("button", { name: /^Season 26 – / })).toBeNull();
+    await screen.findByRole("button", { name: /\bSeason 25\b/ });
+    expect(screen.queryByRole("button", { name: /\bSeason 26\b/ })).toBeNull();
 
     // Reading one first shifts the server's unread list; the next page must still bring in the 26th.
-    await user.click(screen.getByRole("button", { name: /^Season 1 – / }));
+    await user.click(screen.getByRole("button", { name: /\bSeason 1\b/ }));
     await waitFor(() => {
-      expect(screen.queryByRole("button", { name: /^Season 1 – / })).toBeNull();
+      expect(screen.queryByRole("button", { name: /\bSeason 1\b/ })).toBeNull();
     });
     await user.click(screen.getByRole("button", { name: "Load more" }));
 
-    const later = await screen.findByRole("button", { name: /^Season 26 – / });
-    expect(screen.getAllByRole("button", { name: /^Season \d+ – / })).toHaveLength(25);
+    const later = await screen.findByRole("button", { name: /\bSeason 26\b/ });
+    expect(screen.getAllByRole("button", { name: /\bSeason \d+\b/ })).toHaveLength(25);
     // The last page has no more, so no Load more.
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
 
     // One from the later page reads like any other.
     await user.click(later);
     await waitFor(() => {
-      expect(screen.queryByRole("button", { name: /^Season 26 – / })).toBeNull();
+      expect(screen.queryByRole("button", { name: /\bSeason 26\b/ })).toBeNull();
     });
     expect(
       within(screen.getByRole("article")).getByRole("heading", { name: "Season 26 – Season complete" })
@@ -1926,11 +2435,11 @@ describe("AppShell", () => {
 
     await screen.findByRole("heading", { name: "planeswalker" });
     await user.click(screen.getByRole("button", { name: "Notifications" }));
-    await screen.findByRole("button", { name: /^Season 25 – / });
+    await screen.findByRole("button", { name: /\bSeason 25\b/ });
 
     // The server takes the read at once, but its reply is held: the list still shows the row.
     server.holdReads = true;
-    await user.click(screen.getByRole("button", { name: /^Season 1 – / }));
+    await user.click(screen.getByRole("button", { name: /\bSeason 1\b/ }));
     await waitFor(() => {
       expect(server.unread).toHaveLength(25);
     });
@@ -1941,12 +2450,12 @@ describe("AppShell", () => {
 
     server.release();
     await waitFor(() => {
-      expect(screen.queryByRole("button", { name: /^Season 1 – / })).toBeNull();
+      expect(screen.queryByRole("button", { name: /\bSeason 1\b/ })).toBeNull();
     });
     await user.click(screen.getByRole("button", { name: "Load more" }));
 
-    expect(await screen.findAllByRole("button", { name: /^Season 26 – / })).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: /^Season \d+ – / })).toHaveLength(25);
+    expect(await screen.findAllByRole("button", { name: /\bSeason 26\b/ })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /\bSeason \d+\b/ })).toHaveLength(25);
     expect(server.pageOffsets).toEqual([0, 24]);
   });
 
@@ -1959,27 +2468,27 @@ describe("AppShell", () => {
 
     await screen.findByRole("heading", { name: "planeswalker" });
     await user.click(screen.getByRole("button", { name: "Notifications" }));
-    await screen.findByRole("button", { name: /^Season 25 – / });
+    await screen.findByRole("button", { name: /\bSeason 25\b/ });
 
     server.holdPages = true;
     await user.click(screen.getByRole("button", { name: "Load more" }));
     await waitFor(() => {
       expect(server.pageOffsets).toEqual([0, 25]);
     });
-    const first = screen.getByRole("button", { name: /^Season 1 – / }) as HTMLButtonElement;
+    const first = screen.getByRole("button", { name: /\bSeason 1\b/ }) as HTMLButtonElement;
     expect(first.disabled).toBe(true);
     await user.click(first);
     expect(server.unread).toHaveLength(26);
 
     server.release();
-    await screen.findByRole("button", { name: /^Season 26 – / });
-    await user.click(screen.getByRole("button", { name: /^Season 1 – / }));
+    await screen.findByRole("button", { name: /\bSeason 26\b/ });
+    await user.click(screen.getByRole("button", { name: /\bSeason 1\b/ }));
     await waitFor(() => {
-      expect(screen.queryByRole("button", { name: /^Season 1 – / })).toBeNull();
+      expect(screen.queryByRole("button", { name: /\bSeason 1\b/ })).toBeNull();
     });
     // Every unread notification is listed once; none is left behind.
     expect(server.unread).toHaveLength(25);
-    expect(screen.getAllByRole("button", { name: /^Season \d+ – / })).toHaveLength(25);
+    expect(screen.getAllByRole("button", { name: /\bSeason \d+\b/ })).toHaveLength(25);
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   });
 
@@ -1992,9 +2501,9 @@ describe("AppShell", () => {
 
     await screen.findByRole("heading", { name: "planeswalker" });
     await user.click(screen.getByRole("button", { name: "Notifications" }));
-    await screen.findByRole("button", { name: /^Season 25 – / });
+    await screen.findByRole("button", { name: /\bSeason 25\b/ });
     await user.click(screen.getByRole("button", { name: "Load more" }));
-    await screen.findByRole("button", { name: /^Season 50 – / });
+    await screen.findByRole("button", { name: /\bSeason 50\b/ });
 
     // The page after 50 is held while Notifications is reopened.
     server.holdPages = true;
@@ -2006,18 +2515,18 @@ describe("AppShell", () => {
     await user.click(screen.getByRole("button", { name: "Dashboard" }));
     await user.click(screen.getByRole("button", { name: "Notifications" }));
     await waitFor(() => {
-      expect(screen.queryByRole("button", { name: /^Season 26 – / })).toBeNull();
+      expect(screen.queryByRole("button", { name: /\bSeason 26\b/ })).toBeNull();
     });
-    await screen.findByRole("button", { name: /^Season 25 – / });
+    await screen.findByRole("button", { name: /\bSeason 25\b/ });
 
     // The old page lands first; the fresh list keeps Load more and pages on through 26-51, each once.
     server.release();
     await user.click(screen.getByRole("button", { name: "Load more" }));
-    await screen.findByRole("button", { name: /^Season 50 – / });
-    expect(screen.queryByRole("button", { name: /^Season 51 – / })).toBeNull();
+    await screen.findByRole("button", { name: /\bSeason 50\b/ });
+    expect(screen.queryByRole("button", { name: /\bSeason 51\b/ })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Load more" }));
-    expect(await screen.findAllByRole("button", { name: /^Season 51 – / })).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: /^Season \d+ – / })).toHaveLength(51);
+    expect(await screen.findAllByRole("button", { name: /\bSeason 51\b/ })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /\bSeason \d+\b/ })).toHaveLength(51);
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
     expect(server.pageOffsets).toEqual([0, 25, 50, 0, 25, 50]);
   });
@@ -2032,12 +2541,12 @@ describe("AppShell", () => {
 
     await screen.findByRole("heading", { name: "planeswalker" });
     await user.click(screen.getByRole("button", { name: "Notifications" }));
-    await user.click(await screen.findByRole("button", { name: /^Season 1 – / }));
+    await user.click(await screen.findByRole("button", { name: /\bSeason 1\b/ }));
 
     expect(await screen.findByText("No unread messages here. Load more to see older ones.")).toBeTruthy();
     expect(screen.queryByText("No unread messages.")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Load more" }));
-    await user.click(await screen.findByRole("button", { name: /^Season 2 – / }));
+    await user.click(await screen.findByRole("button", { name: /\bSeason 2\b/ }));
 
     expect(await screen.findByText("No unread messages.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
@@ -2059,7 +2568,7 @@ describe("AppShell", () => {
 
     await screen.findByRole("heading", { name: "planeswalker" });
     await user.click(screen.getByRole("button", { name: "Notifications" }));
-    await user.click(await screen.findByRole("button", { name: /^Season 1 – Invite/ }));
+    await user.click(await screen.findByRole("button", { name: /\bSeason 1\b/ }));
     const detail = screen.getByRole("article");
     await within(detail).findByRole("button", { name: "Accept invite" });
 
@@ -2082,10 +2591,10 @@ describe("AppShell", () => {
     server.release();
     expect(await screen.findByText("Invite accepted.")).toBeTruthy();
     await waitFor(() => {
-      expect(screen.queryByRole("button", { name: /^Season 1 – Invite/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: /\bSeason 1\b/ })).toBeNull();
     });
     expect(server.unread.map((item) => item.id)).not.toContain("notification-1");
-    expect(screen.getAllByRole("button", { name: /^Season \d+ – / })).toHaveLength(25);
+    expect(screen.getAllByRole("button", { name: /\bSeason \d+\b/ })).toHaveLength(25);
   });
 
   it("keeps a notification read across a reopen out of the new list (#641)", async () => {
@@ -2097,12 +2606,12 @@ describe("AppShell", () => {
 
     await screen.findByRole("heading", { name: "planeswalker" });
     await user.click(screen.getByRole("button", { name: "Notifications" }));
-    await screen.findByRole("button", { name: /^Season 25 – / });
+    await screen.findByRole("button", { name: /\bSeason 25\b/ });
 
     // The read reaches the server only after the reopen's first page was worked out, so that page still lists
     // it; the read's reply lands first and the page last.
     server.delayReads = true;
-    await user.click(screen.getByRole("button", { name: /^Season 1 – / }));
+    await user.click(screen.getByRole("button", { name: /\bSeason 1\b/ }));
     await user.click(screen.getByRole("button", { name: "Dashboard" }));
     server.holdPages = true;
     await user.click(screen.getByRole("button", { name: "Notifications" }));
@@ -2116,12 +2625,12 @@ describe("AppShell", () => {
     expect(server.unread).toHaveLength(25);
     server.release();
 
-    await screen.findByRole("button", { name: /^Season 25 – / });
-    expect(screen.queryByRole("button", { name: /^Season 1 – / })).toBeNull();
-    expect(screen.getAllByRole("button", { name: /^Season \d+ – / })).toHaveLength(24);
+    await screen.findByRole("button", { name: /\bSeason 25\b/ });
+    expect(screen.queryByRole("button", { name: /\bSeason 1\b/ })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /\bSeason \d+\b/ })).toHaveLength(24);
     await user.click(screen.getByRole("button", { name: "Load more" }));
-    expect(await screen.findAllByRole("button", { name: /^Season 26 – / })).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: /^Season \d+ – / })).toHaveLength(25);
+    expect(await screen.findAllByRole("button", { name: /\bSeason 26\b/ })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /\bSeason \d+\b/ })).toHaveLength(25);
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
     expect(server.pageOffsets).toEqual([0, 0, 24]);
   });
@@ -2171,13 +2680,13 @@ describe("AppShell", () => {
     renderProfileShell();
     await screen.findByRole("heading", { name: "planeswalker" });
     await user.click(screen.getByRole("button", { name: "Notifications" }));
-    await user.click(await screen.findByRole("button", { name: /Friday Sealed – Invite/ }));
+    await user.click(await screen.findByRole("button", { name: /Commander invited you/ }));
     expect(await screen.findByRole("button", { name: "Accept invite" })).toBeTruthy();
 
     // Dashboard and back reloads the unread list: the invite is still there to answer.
     await user.click(screen.getByRole("button", { name: "Dashboard" }));
     await user.click(screen.getByRole("button", { name: "Notifications" }));
-    await user.click(await screen.findByRole("button", { name: /Friday Sealed – Invite/ }));
+    await user.click(await screen.findByRole("button", { name: /Commander invited you/ }));
     await user.click(await screen.findByRole("button", { name: "Accept invite" }));
 
     // A failed answer keeps the invite unread and listed, with its error.
@@ -2185,7 +2694,7 @@ describe("AppShell", () => {
     const errorDialog = await findStepDialog("Accept invite");
     expect(await within(errorDialog).findByText("This invite could not be accepted right now.")).toBeTruthy();
     await user.click(within(errorDialog).getByRole("button", { name: "Cancel" }));
-    expect(screen.getByRole("button", { name: /Friday Sealed – Invite/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Commander invited you/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Accept invite" })).toBeTruthy();
     expect(readCalls()).toBe(0);
 
@@ -2240,7 +2749,7 @@ describe("AppShell", () => {
       renderProfileShell();
       await screen.findByRole("heading", { name: "planeswalker" });
       await user.click(screen.getByRole("button", { name: "Notifications" }));
-      await user.click(await screen.findByRole("button", { name: /Friday Sealed – Invite/ }));
+      await user.click(await screen.findByRole("button", { name: /Commander invited you/ }));
       await user.click(await screen.findByRole("button", { name: label }));
       await confirmStep(user, label);
 
@@ -2249,7 +2758,7 @@ describe("AppShell", () => {
       expect(callsTo(readUrl)).toBe(1);
 
       // Reselected, it is answered: no answer buttons, and opening it retries the read.
-      await user.click(screen.getByRole("button", { name: /Friday Sealed – Invite/ }));
+      await user.click(screen.getByRole("button", { name: /Commander invited you/ }));
       expect(await screen.findByText("No unread messages.")).toBeTruthy();
       expect(callsTo(readUrl)).toBe(2);
       expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
@@ -2307,8 +2816,7 @@ describe("AppShell", () => {
 
     await screen.findByRole("heading", { name: "planeswalker" });
     await user.click(screen.getByRole("button", { name: "Notifications" }));
-    const message = await screen.findByRole("button", { name: /Friday Sealed – Rules updated/ });
-    expect(within(message).getByText("From Commander")).toBeTruthy();
+    const message = await screen.findByRole("button", { name: /Commander updated the rules/ });
 
     await user.click(message);
 
@@ -2353,9 +2861,11 @@ describe("AppShell", () => {
           type: "match_time_updated",
           title: "Agreed match time updated",
           actor_name: "PSL Test Member 08",
+          metadata: { agreed_match_date: "2026-12-02" },
           body: "Your Week 1 match vs PSL Test Member 08 is now set for Wed, Dec 2, 9:00 PM EST."
         }),
         heading: "Friday Sealed – Match time",
+        phrase: "PSL Test Member 08 set a match time",
         sender: "PSL Test Member 08",
         action: openMatch
       },
@@ -2363,9 +2873,11 @@ describe("AppShell", () => {
         item: notice("result", {
           ...onMatch,
           type: "match_result",
+          title: "Match result confirmed",
           body: "The result of your Week 1 match vs Bea is confirmed: Bea won 2-1."
         }),
         heading: "Friday Sealed – Match result",
+        phrase: "Commander confirmed a result",
         sender: "Commander",
         action: openMatch
       },
@@ -2376,6 +2888,7 @@ describe("AppShell", () => {
           body: "The results reported for your Week 1 match vs Bea disagree and need review."
         }),
         heading: "Friday Sealed – Result disputed",
+        phrase: "Commander disputed a result",
         sender: "Commander",
         action: openMatch
       },
@@ -2387,6 +2900,7 @@ describe("AppShell", () => {
           body: "Bea entered the result of your Week 1 match vs Bea: Bea won 2-1. Confirm or dispute it by Mon, Jun 8, 12:00 AM EDT."
         }),
         heading: "Friday Sealed – Result entered",
+        phrase: "Commander entered a result",
         sender: "Commander",
         action: openMatch
       },
@@ -2397,6 +2911,7 @@ describe("AppShell", () => {
           body: "The result of your Week 1 match vs Bea was reset. It can be reported again."
         }),
         heading: "Friday Sealed – Result reset",
+        phrase: "Commander reset a result",
         sender: "Commander",
         action: openMatch
       },
@@ -2407,6 +2922,7 @@ describe("AppShell", () => {
           body: "Your Week 1 match vs Bea was cancelled."
         }),
         heading: "Friday Sealed – Match cancelled",
+        phrase: "Commander cancelled a match",
         sender: "Commander",
         action: openMatch
       },
@@ -2414,9 +2930,11 @@ describe("AppShell", () => {
         item: notice("playoffs", {
           ...onBracket,
           type: "playoffs",
+          title: "Playoff bracket generated",
           body: "A playoff bracket was generated for Friday Sealed."
         }),
         heading: "Friday Sealed – Playoffs",
+        phrase: "Commander generated the playoff bracket",
         sender: "Commander",
         action: { label: "View bracket", href: "/seasons/season-1/playoffs/bracket-1" }
       },
@@ -2427,6 +2945,7 @@ describe("AppShell", () => {
           body: "The playoffs for Friday Sealed were finalized."
         }),
         heading: "Friday Sealed – Season complete",
+        phrase: "Commander finalized the season",
         sender: "Commander",
         action: viewSeason
       },
@@ -2438,6 +2957,7 @@ describe("AppShell", () => {
           body: "Season packs changed from 15 to 16."
         }),
         heading: "Friday Sealed – Season settings",
+        phrase: "Commander changed the pack totals",
         sender: "Commander",
         action: viewSeason
       },
@@ -2449,6 +2969,7 @@ describe("AppShell", () => {
           body: "Bea declined the invite."
         }),
         heading: "Friday Sealed – Invite declined",
+        phrase: "Commander declined an invite",
         sender: "Commander",
         action: null
       },
@@ -2462,6 +2983,7 @@ describe("AppShell", () => {
           body: "Welcome to the league."
         }),
         heading: "PSL",
+        phrase: "Notice",
         sender: "PSL",
         action: null
       }
@@ -2502,14 +3024,14 @@ describe("AppShell", () => {
 
     await screen.findByRole("heading", { name: "planeswalker" });
     await user.click(screen.getByRole("button", { name: "Notifications" }));
-    for (const { item, heading, sender, action } of cases) {
-      const message = await screen.findByRole("button", { name: new RegExp(`^${heading} `) });
-      expect(within(message).getByText(`From ${sender}`)).toBeTruthy();
+    for (const { item, heading, phrase, sender, action } of cases) {
+      // The list leads with who did what (#697); the detail keeps its heading and sender.
+      const message = await screen.findByRole("button", { name: new RegExp(`^Unread ${phrase} `) });
 
       await user.click(message);
 
       await waitFor(() => {
-        expect(screen.queryByRole("button", { name: new RegExp(`^${heading} `) })).toBeNull();
+        expect(screen.queryByRole("button", { name: new RegExp(`^Unread ${phrase} `) })).toBeNull();
       });
       const detail = screen.getByRole("article");
       expect(within(detail).getByRole("heading", { name: heading })).toBeTruthy();
@@ -2569,7 +3091,7 @@ describe("AppShell", () => {
 
     await screen.findByRole("heading", { name: "planeswalker" });
     await user.click(screen.getByRole("button", { name: "Notifications" }));
-    await user.click(await screen.findByRole("button", { name: /Friday Sealed – Invite/ }));
+    await user.click(await screen.findByRole("button", { name: /Commander invited you/ }));
 
     await user.click(screen.getByRole("button", { name: "Decline invite" }));
     const declineDialog = await findStepDialog("Decline invite");
@@ -2628,7 +3150,7 @@ describe("AppShell", () => {
 
     await screen.findByRole("heading", { name: "planeswalker" });
     await user.click(screen.getByRole("button", { name: "Notifications" }));
-    await user.click(await screen.findByRole("button", { name: /Friday Sealed – Invite/ }));
+    await user.click(await screen.findByRole("button", { name: /Commander invited you/ }));
     await screen.findByText("No unread messages.");
 
     expect(screen.getByText("This invite is no longer available.")).toBeTruthy();
@@ -4068,7 +4590,7 @@ describe("Season link and the user menu's Season entry", () => {
     await screen.findByRole("heading", { name: "planeswalker" });
     await waitForShellProfile();
     await user.click(screen.getByRole("button", { name: "Notifications" }));
-    await user.click(await screen.findByRole("button", { name: /Friday Sealed – Invite/ }));
+    await user.click(await screen.findByRole("button", { name: /Commander invited you/ }));
     await user.click(await screen.findByRole("button", { name: "Accept invite" }));
     await confirmStep(user, "Accept invite");
 
@@ -4645,7 +5167,7 @@ describe("Home page (#742, #744)", () => {
 
     // All four unread, the one Home's three-line preview leaves out too, each named by its season and kind.
     const panel = await screen.findByRole("region", { name: "Notifications" });
-    expect(await within(panel).findAllByRole("button", { name: /^Season 4 – / })).toHaveLength(4);
+    expect(await within(panel).findAllByRole("button", { name: /\bSeason 4\b/ })).toHaveLength(4);
   });
 
   it("says the notifications aren't available when they fail to load, not an empty list", async () => {

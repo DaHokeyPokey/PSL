@@ -37,6 +37,7 @@ import {
 } from "../../auth/permissions";
 import { MagicSymbol, type MagicSymbolClass, type MagicSymbolToneClass } from "../../components/MagicSymbol";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
+import { UnreadBadge, unreadBadgeCount } from "../../components/UnreadBadge";
 import { useTimerAt } from "../../components/useTimerAt";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { useWeeklyAdd } from "../decks/useWeeklyAdd";
@@ -184,9 +185,7 @@ export function HomePage() {
   const week = seasonPlay?.schedule && stage === "Regular season" ? currentWeek(seasonPlay.schedule) : null;
   const yourMatch = seasonPlay && stage ? findYourMatch(seasonPlay, stage, userId, week) : null;
   const unread = notifications !== null && notifications !== "error" ? notifications : null;
-  // Only the first page is loaded, so more than that shows as "25+" (#641).
-  const unreadBadge =
-    unread === null || unread.items.length === 0 ? "" : `${unread.items.length}${unread.hasMore ? "+" : ""}`;
+  const unreadBadge = unread === null ? "" : unreadBadgeCount(unread.items, unread.hasMore);
   const canUseCommissionerPortal = hasAnyPermission(
     session.user.permissions,
     COMMISSIONER_PORTAL_PERMISSIONS
@@ -650,19 +649,6 @@ function WeekCard({
       </div>
       {children}
     </article>
-  );
-}
-
-function UnreadBadge({ count }: { count: string }) {
-  if (!count) {
-    return null;
-  }
-  // A screen reader skips a plain span's aria-label, so the count is read from hidden words (#684).
-  return (
-    <span className="psl-home-badge">
-      <span aria-hidden="true">{count}</span>
-      <span className="is-sr-only">{`${count} unread notification${count === "1" ? "" : "s"}`}</span>
-    </span>
   );
 }
 

@@ -33,7 +33,7 @@ import {
 } from "../../api/profile";
 import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionContext";
 import { countLabel } from "../../app/formatCount";
-import { formatOptionalDate } from "../../app/formatTime";
+import { formatLogTime, formatOptionalDate } from "../../app/formatTime";
 import { playerName } from "../../app/playerName";
 import { MagicSymbol } from "../../components/MagicSymbol";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
@@ -96,7 +96,7 @@ const TIME_ZONE_OPTIONS = [
 
 export function ProfilePage() {
   const session = useAuthSession();
-  const { refreshMenuProfile, setSession, syncMenuProfile } = useAuthSessionActions();
+  const { refreshMenuProfile, refreshUnreadCount, setSession, syncMenuProfile } = useAuthSessionActions();
   const sessionUserId = session.status === "authenticated" ? session.user.id : null;
   const [profile, setProfile] = useState<ProfileDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -282,6 +282,8 @@ export function ProfilePage() {
       setNotifications(response.items.filter((item) => !readNotificationIdsRef.current.has(item.id)));
       setHasMoreNotifications(response.pagination.hasMore);
       setSelectedNotification((current) => current);
+      // The list opens on this same path, so no page move reads the top bar's Profile count again; this does (#697).
+      refreshUnreadCount();
     } catch (caught) {
       if (isCurrentList()) {
         setNotificationError(safeProfileError(caught, "We could not load your notifications."));
@@ -368,6 +370,8 @@ export function ProfilePage() {
       await loadMoreNotificationsRef.current?.catch(() => undefined);
       const readNotification = await markNotificationRead(notification.id);
       readNotificationIdsRef.current.add(notification.id);
+      // The top bar's Profile count reads it gone (#697).
+      refreshUnreadCount();
       setNotifications((current) => current.filter((item) => item.id !== notification.id));
       setSelectedNotification({
         ...notification,
@@ -792,6 +796,7 @@ export function ProfilePage() {
               onSelectNotification={(notification) => void selectNotification(notification)}
               selectedNotification={selectedNotification}
               selectedInviteActionStatus={selectedInviteActionStatus}
+              viewerId={session.user.id}
             />
           ) : activeView === "settings" ? (
             <AccountSettingsPanel
@@ -1151,7 +1156,8 @@ function ProfileNotificationsPanel({
   onLoadMore,
   onSelectNotification,
   selectedNotification,
-  selectedInviteActionStatus
+  selectedInviteActionStatus,
+  viewerId
 }: {
   error: string | null;
   hasMore: boolean;
@@ -1166,6 +1172,8 @@ function ProfileNotificationsPanel({
   onSelectNotification: (notification: SeasonNotification) => void;
   selectedNotification: SeasonNotification | null;
   selectedInviteActionStatus: ResolvedInviteActionStatus | null;
+  // The signed-in player, whose own actions read "You …".
+  viewerId: string;
 }) {
   return (
     <section
@@ -1192,9 +1200,24 @@ function ProfileNotificationsPanel({
                 onClick={() => onSelectNotification(notification)}
                 type="button"
               >
+                {/* The dot is for the eye; a screen reader hears "Unread" first (#697). */}
+                {notification.status === "unread" ? (
+                  <span className="psl-profile-notification-unread">
+                    <span className="is-sr-only">Unread</span>
+                  </span>
+                ) : null}
+                {/* Who did what, the server's own sentence in full (it names the match from the reader's side, at
+                    its end), then the season and when (#697). */}
                 <span className="psl-profile-notification-copy">
-                  <h3>{notificationSubject(notification)}</h3>
-                  <p>{`From ${notificationSender(notification)}`}</p>
+                  <h3>{notificationPhrase(notification, viewerId)}</h3>
+                  {notification.body ? <p className="psl-profile-notification-preview">{notification.body}</p> : null}
+                  <p>
+                    {notification.seasonName}
+                    {notification.seasonName && notification.createdAt ? " · " : null}
+                    {notification.createdAt ? (
+                      <time dateTime={notification.createdAt}>{formatLogTime(notification.createdAt)}</time>
+                    ) : null}
+                  </p>
                 </span>
               </button>
             ))
@@ -1458,6 +1481,65 @@ function notificationSubject(notification: SeasonNotification): string {
   // A type newer than this page keeps its own title.
   const heading = NOTIFICATION_HEADINGS[notification.type] ?? notification.title;
   return notification.type === "system" ? heading : `${notification.seasonName ?? "PSL"} – ${heading}`;
+}
+
+// What happened, as [what the sender did, the words with no sender] (#697, AID-673). match_result_entered,
+// match_result and playoffs carry several events, told apart only by their stored titles (the keys migration 0039
+// matched on), so they have a phrase per title.
+type NotificationPhrase = [action: string, withoutSender: string];
+const NOTIFICATION_PHRASES: Partial<Record<NotificationType, NotificationPhrase | Record<string, NotificationPhrase>>> = {
+  season_invite: ["invited you", "You were invited to a season"],
+  invite_declined: ["declined an invite", "An invite was declined"],
+  match_result_entered: {
+    "Match result entered": ["entered a result", "A result was entered"],
+    "Match result edited": ["edited a result", "A result was edited"],
+    "Match result withdrawn": ["withdrew a result", "A result was withdrawn"]
+  },
+  match_result: {
+    // Only the deadline's auto-confirm has no sender.
+    "Match result confirmed": ["confirmed a result", "A result was confirmed automatically"],
+    "Match result resolved": ["resolved a disputed result", "A disputed result was resolved"],
+    "Match result updated": ["updated a result", "A result was updated"]
+  },
+  match_dispute: ["disputed a result", "A result was disputed"],
+  match_result_reset: ["reset a result", "A result was reset"],
+  match_cancelled: ["cancelled a match", "A match was cancelled"],
+  playoffs: {
+    "Playoff bracket generated": ["generated the playoff bracket", "The playoff bracket was generated"],
+    "Playoff seeds adjusted": ["adjusted the playoff seeds", "The playoff seeds were adjusted"],
+    "Playoffs approved": ["approved the playoffs", "The playoffs were approved"],
+    "Playoff approval reopened": ["reopened playoff approval", "Playoff approval was reopened"]
+  },
+  season_finalized: ["finalized the season", "The season was finalized"],
+  season_settings_updated: ["changed the pack totals", "The pack totals changed"],
+  season_rules_updated: ["updated the rules", "The rules were updated"]
+};
+const MATCH_TIME_SET: NotificationPhrase = ["set a match time", "A match time was set"];
+const MATCH_TIME_CLEARED: NotificationPhrase = ["cleared a match time", "A match time was cleared"];
+
+// The list's first line: "Bea entered a result", "You approved the playoffs", or plain words with no sender. A kind
+// or title this page doesn't know, or a match time without its date field, keeps the server's title.
+function notificationPhrase(notification: SeasonNotification, viewerId: string): string {
+  const entry = NOTIFICATION_PHRASES[notification.type];
+  // The list's metadata keys arrive camel-cased (normalizeMetadata): agreed_match_date is agreedMatchDate.
+  const agreedDate = notification.metadata.agreedMatchDate;
+  const phrase =
+    notification.type === "match_time_updated"
+      ? agreedDate === null
+        ? MATCH_TIME_CLEARED
+        : typeof agreedDate === "string"
+          ? MATCH_TIME_SET
+          : undefined
+      : Array.isArray(entry)
+        ? entry
+        : entry && Object.hasOwn(entry, notification.title)
+          ? entry[notification.title]
+          : undefined;
+  if (!phrase) {
+    return notification.title;
+  }
+  const sender = notification.actorUserId !== null && notification.actorUserId === viewerId ? "You" : notification.actorName;
+  return sender ? `${sender} ${phrase[0]}` : phrase[1];
 }
 
 // The sender's display name, else username, as the server names them; PSL when no one sent it.

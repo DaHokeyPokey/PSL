@@ -5,6 +5,7 @@ import { loadCurrentUser, logoutUser } from "../api/auth";
 import { setUnauthenticatedHandler } from "../api/client";
 import { loadProfile, loadSignInProfile, type ProfileCurrentSeason } from "../api/profile";
 import type { SandboxStatus } from "../api/sandbox";
+import { loadNavUnreadNotifications } from "../api/seasons";
 import {
   type MagicSymbolClass,
   type MagicSymbolToneClass
@@ -20,6 +21,7 @@ import { SandboxToolbar, SandboxToolbarPlaceholder } from "./SandboxToolbar";
 import { syncSandboxClock } from "./sandboxClock";
 import { FallbackImage } from "../components/FallbackImage";
 import { NavigationSuccessToast } from "../components/NavigationSuccessToast";
+import { UnreadBadge, unreadBadgeCount, unreadNotificationsText } from "../components/UnreadBadge";
 import { useConfirmAction } from "../components/useConfirmAction";
 import { currentUnsavedChanges, leaveWarningMessage } from "../components/useUnsavedChangesWarning";
 
@@ -50,6 +52,10 @@ export function AppShell() {
   const [menuProfile, setMenuProfile] = useState<MenuProfile | null>(null);
   // Set when this signed-in period's latest menu profile load failed; it ends the Season link's held slot (#687).
   const [menuProfileFailed, setMenuProfileFailed] = useState(false);
+  // The Profile link's unread count, by Home's rule (#697); "" shows none, as with none unread or a failed read.
+  // Bumped like menuLoadRef, so only the latest read shows, and only to the user it was read for.
+  const [unreadCount, setUnreadCount] = useState("");
+  const unreadLoadRef = useRef(0);
   const [navbarTitleOverride, setNavbarTitleOverride] = useState<{
     pathname: string;
     title: string;
@@ -89,6 +95,8 @@ export function AppShell() {
       sessionPeriodRef.current += 1;
       setMenuProfile(null);
       setMenuProfileFailed(false);
+      unreadLoadRef.current += 1;
+      setUnreadCount("");
     }
     setSessionState(nextSession);
   }, []);
@@ -140,6 +148,17 @@ export function AppShell() {
   const refreshMenuProfile = useCallback(() => {
     void loadMenuProfile(loadSignInProfile);
   }, [loadMenuProfile]);
+
+  const refreshUnreadCount = useCallback(() => {
+    const loadId = ++unreadLoadRef.current;
+    void loadNavUnreadNotifications()
+      .then(({ items, pagination }) => unreadBadgeCount(items, pagination.hasMore), () => "")
+      .then((count) => {
+        if (unreadLoadRef.current === loadId) {
+          setUnreadCount(count);
+        }
+      });
+  }, []);
 
   // Each signed-in period loads the menu profile once, so the button shows the picture and the top bar
   // its Season link at once.
@@ -250,14 +269,21 @@ export function AppShell() {
       currentSeason: menuCurrentSeason,
       refreshMenuProfile,
       refreshSession,
+      refreshUnreadCount,
       session,
       setSession,
       syncMenuProfile
     }),
-    [menuCurrentSeason, refreshMenuProfile, refreshSession, session, setSession, syncMenuProfile]
+    [menuCurrentSeason, refreshMenuProfile, refreshSession, refreshUnreadCount, session, setSession, syncMenuProfile]
   );
   // A viewer's own window (#475) has its slim header instead of the navbar, and no sandbox toolbar (#524).
   const isViewerWindow = matchPath({ path: "/window", end: false }, location.pathname) !== null;
+  // The Profile link's count is read again with each page move, as Home's is with each visit (#697).
+  useEffect(() => {
+    if (authenticatedUserId && !isViewerWindow) {
+      refreshUnreadCount();
+    }
+  }, [authenticatedUserId, isViewerWindow, location.pathname, refreshUnreadCount]);
   const showNavbar = !isViewerWindow && (session.status === "authenticated" || session.status === "unverified");
   const navbarPage = getNavbarPageConfig(location.pathname);
   const routeSeasonName = routeSeasonNameFromState(location.state);
@@ -411,11 +437,12 @@ export function AppShell() {
                   </Link>
                   <Link
                     aria-current={matchPath("/profile", location.pathname) ? "page" : undefined}
-                    aria-label="Go to Profile"
+                    aria-label={unreadCount ? `Profile, ${unreadNotificationsText(unreadCount)}` : "Go to Profile"}
                     className="navbar-item"
                     to="/profile"
                   >
                     Profile
+                    <UnreadBadge count={unreadCount} />
                   </Link>
                   {seasonPath ? (
                     <Link
