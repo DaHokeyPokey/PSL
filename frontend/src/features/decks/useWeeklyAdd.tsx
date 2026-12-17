@@ -29,6 +29,11 @@ import { ImportWizardDialog } from "../vault/ImportWizardDialog";
 import type { VaultSetSearchItem } from "../vault/vaultDeckBuilderTypes";
 import { addImportedRows, WeeklyAddVault, weeklyAddPickKey, type WeeklyAddDraft } from "./WeeklyAddVault";
 
+// The newest open week, or the newest locked one when none is open.
+function newestWeekNumber({ lockedWeeks, openWeeks }: WeeklySubmissionAllowance): number {
+  return Math.max(0, ...(openWeeks.length > 0 ? openWeeks : lockedWeeks).map((week) => week.weekNumber));
+}
+
 /**
  * A season's Weekly Add button and dialog, shared by the season workspace and the Vault's Season Pool
  * module (#471). It loads the season and its Weekly Add only once it has a season id, and each save asks
@@ -155,9 +160,7 @@ export function useWeeklyAdd(
         }
         submissionTakenRef.current = sequence;
         showWeeks(submission.allowance);
-        const { lockedWeeks: locked, openWeeks: open } = submission.allowance;
-        // The newest open week, or the newest locked one when none is open.
-        const newestWeek = Math.max(0, ...(open.length > 0 ? open : locked).map((week) => week.weekNumber));
+        const newestWeek = newestWeekNumber(submission.allowance);
         if (!weekChosenRef.current && newestWeek > 0 && newestWeek !== currentWeekNumber) {
           keepWeeklyAddOpenRef.current = true;
           setCurrentWeekNumber(newestWeek);
@@ -193,8 +196,10 @@ export function useWeeklyAdd(
   });
 
   // The saved picks and allowance as the server has them now; picks the player changed and has not saved stay.
-  // A refresh answer older than the last refresh or save taken in is stale, and dropped.
-  function refreshOpenSubmission(refreshSeasonId: string) {
+  // A refresh answer older than the last refresh or save taken in is stale, and dropped. With `followNewestWeek`
+  // it moves to a week opened since, as the first load does, unless the Weekly Add is open or holds unsaved picks
+  // by the time it answers: those keep their week (#704).
+  function refreshOpenSubmission(refreshSeasonId: string, followNewestWeek = false) {
     const period = weeklyPeriodRef.current;
     const sequence = ++submissionSequenceRef.current;
     void loadWeeklySubmission({ seasonId: refreshSeasonId, weekNumber: currentWeekNumber }).then(
@@ -203,8 +208,16 @@ export function useWeeklyAdd(
           return;
         }
         submissionTakenRef.current = sequence;
-        setWeeklySubmission(submission);
+        setWeeklySubmissionError(null);
         showWeeks(submission.allowance);
+        const newestWeek = newestWeekNumber(submission.allowance);
+        const mayMoveWeek =
+          followNewestWeek && !weekChosenRef.current && !isWeeklyAddOpenRef.current && !picksDifferRef.current;
+        if (mayMoveWeek && newestWeek > 0 && newestWeek !== currentWeekNumber) {
+          setCurrentWeekNumber(newestWeek);
+          return;
+        }
+        setWeeklySubmission(submission);
         if (!picksDifferRef.current) {
           setWeeklyDraftItems(draftItemsFromSubmission(submission));
         }
@@ -212,6 +225,14 @@ export function useWeeklyAdd(
       // The open picks keep the allowance they show; their save is checked against the server's.
       () => undefined
     );
+  }
+
+  // The page came back into view (#704): a result entered since can open or lock a week, so the allowance, its
+  // weeks and deadline load again in place. An open Weekly Add keeps its week and unsaved picks.
+  function refresh() {
+    if (seasonId) {
+      refreshOpenSubmission(seasonId, !isWeeklyAddOpen);
+    }
   }
 
   function showWeeks({ lockedWeeks: locked, openWeeks: open }: WeeklySubmissionAllowance) {
@@ -274,10 +295,13 @@ export function useWeeklyAdd(
   const picksDiffer = Object.keys({ ...savedPicks, ...weeklyDraftItems }).some(
     (key) => (weeklyDraftItems[key]?.quantity ?? 0) !== (savedPicks[key]?.quantity ?? 0)
   );
-  // Read when a reload lands, so it never replaces picks the player changed while it was out.
+  // Read when a reload lands, so it never replaces picks the player changed while it was out,
+  // nor moves a Weekly Add opened while it was out to another week.
   const picksDifferRef = useRef(false);
+  const isWeeklyAddOpenRef = useRef(isWeeklyAddOpen);
   useEffect(() => {
     picksDifferRef.current = picksDiffer;
+    isWeeklyAddOpenRef.current = isWeeklyAddOpen;
   });
 
   // Its own window (#475); the in-page dialog when the browser blocks it or the screen is narrow.
@@ -535,10 +559,14 @@ export function useWeeklyAdd(
   );
 
   return {
+    // The Weekly Add week's allowance and, while it is open, when it closes: the season page's Weekly Add card (#704).
+    allowance,
     changedDeckIds,
+    deadline: openWeek === null ? null : weekDeadline(openWeek),
     dialogs,
     // An open Weekly Add whose picks differ from the saved ones warns before leaving (#361).
     isDirty: isWeeklyAddOpen && picksDiffer,
+    refresh,
     poolReloadKey,
     renderButton,
     seasonName,

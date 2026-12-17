@@ -21,7 +21,6 @@ import {
   adjustDraftPlayoffSeeds,
   finalizePlayoffBracket,
   generatePlayoffBracket,
-  loadPlayoffBracket,
   loadPlayoffBracketById,
   loadRegularSeasonSnapshotForPlayoff,
   loadSeason,
@@ -44,10 +43,8 @@ import { GENERATE_PLAYOFFS_AGAIN_STEP } from "./playoffFormat";
 
 const PLAY_IN_STAGE = "play_in";
 
-interface PlayoffPanelProps {
-  participants: SeasonParticipant[];
-  season: SeasonDetail;
-}
+// A bracket names its players from the season's people; the season page has only their standings (#705).
+export type PlayoffPlayer = Pick<SeasonParticipant, "user">;
 
 export function PlayoffBracketPage() {
   const navigate = useNavigate();
@@ -646,67 +643,30 @@ export function RegularSeasonSnapshotPage() {
   );
 }
 
-export function MemberPlayoffPanel({ participants, season }: PlayoffPanelProps) {
-  const [bracket, setBracket] = useState<PlayoffBracket | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(season.status !== "draft" && season.userIsParticipant);
-
-  useEffect(() => {
-    if (season.status === "draft" || !season.userIsParticipant) {
-      setBracket(null);
-      setError(null);
-      setIsLoading(false);
-      return;
-    }
-
-    let isMounted = true;
-    setIsLoading(true);
-    setError(null);
-    void loadOptionalPlayoffBracket(season.id)
-      .then((loadedBracket) => {
-        if (isMounted) {
-          setBracket(loadedBracket);
-        }
-      })
-      .catch((caught) => {
-        if (isMounted) {
-          setError(safeSeasonError(caught, "We could not load playoffs."));
-        }
-      })
-      .finally(() => {
-        if (isMounted) {
-          setIsLoading(false);
-        }
-      });
-
-    return () => {
-      isMounted = false;
-    };
-  }, [season.id, season.status, season.userIsParticipant]);
-
+// The season page's Playoffs panel (#705): the bracket that page already loads, compact, and the playoff page's link.
+export function MemberPlayoffPanel({ bracket, players }: { bracket: PlayoffBracket | null; players: PlayoffPlayer[] }) {
   return (
-    <article className="psl-season-module-card psl-season-playoff-card">
-      <Trophy aria-hidden="true" size={22} />
-      <div className="psl-season-playoff-content">
-        <h3 className="title is-6">Playoffs</h3>
-  
-        {error ? <p>{error}</p> : null}
-        {!isLoading && !error && !bracket ? <p>No published playoff bracket yet.</p> : null}
-        {!isLoading && !error && bracket ? (
-          <>
-            <PlayoffBracketSurface bracket={bracket} compact participants={participants} showMatchLinks />
-            <div className="buttons mt-3">
-              <Link
-                className="button is-light is-small"
-                to={`/seasons/${encodeURIComponent(season.id)}/playoffs/${encodeURIComponent(bracket.id)}`}
-              >
-                Open playoff page
-              </Link>
-            </div>
-          </>
+    <section aria-labelledby="season-playoffs-heading" className="box psl-season-panel psl-season-playoffs-panel">
+      <div className="psl-season-panel-head">
+        <Trophy aria-hidden="true" size={20} />
+        <h2 className="psl-season-panel-title" id="season-playoffs-heading">
+          Playoffs
+        </h2>
+        {bracket ? (
+          <Link
+            className="button is-small psl-season-panel-action"
+            to={`/seasons/${encodeURIComponent(bracket.seasonId)}/playoffs/${encodeURIComponent(bracket.id)}`}
+          >
+            Open playoff page
+          </Link>
         ) : null}
       </div>
-    </article>
+      {bracket ? (
+        <PlayoffBracketSurface bracket={bracket} compact participants={players} showMatchLinks />
+      ) : (
+        <p className="psl-season-panel-note">No published playoff bracket yet.</p>
+      )}
+    </section>
   );
 }
 
@@ -841,7 +801,7 @@ function PlayoffBracketSurface({
 }: {
   bracket: PlayoffBracket;
   compact?: boolean;
-  participants: SeasonParticipant[];
+  participants: PlayoffPlayer[];
   showMatchLinks?: boolean;
 }) {
   const groupedMatches = groupMatchesByRound(bracket.matches);
@@ -917,7 +877,7 @@ function PlayoffMatchCard({
 }: {
   bracket: PlayoffBracket;
   match: PlayoffMatch;
-  participants: SeasonParticipant[];
+  participants: PlayoffPlayer[];
   showMatchLinks: boolean;
 }) {
   const playerOne = match.playerOneUserId
@@ -963,7 +923,7 @@ function FinalPlacements({
   participants
 }: {
   bracket: PlayoffBracket;
-  participants: SeasonParticipant[];
+  participants: PlayoffPlayer[];
 }) {
   const placements = sortedSeeds(bracket).filter((seed) => seed.finalPlace !== null);
   if (placements.length === 0) {
@@ -1004,17 +964,6 @@ function PlayoffStatusTags({ bracket }: { bracket: PlayoffBracket }) {
       <span className="tag is-light">{bracket.size} players</span>
     </div>
   );
-}
-
-async function loadOptionalPlayoffBracket(seasonId: string): Promise<PlayoffBracket | null> {
-  try {
-    return await loadPlayoffBracket(seasonId);
-  } catch (caught) {
-    if (caught instanceof ApiClientError && caught.code === "playoff_not_found") {
-      return null;
-    }
-    throw caught;
-  }
 }
 
 function seedOrderFromBracket(bracket: PlayoffBracket | null): string[] {
@@ -1106,7 +1055,7 @@ function byeNotice(seedNumbers: number[]): string {
   return `Seeds ${leading} and ${seedNumbers[seedNumbers.length - 1]} have first-round byes.`;
 }
 
-function participantName(userId: string, participants: SeasonParticipant[]): string {
+function participantName(userId: string, participants: PlayoffPlayer[]): string {
   const participant = participants.find((item) => item.user.id === userId);
   return slotPlayerName(participant?.user);
 }
