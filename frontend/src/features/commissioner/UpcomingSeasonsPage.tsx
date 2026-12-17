@@ -12,7 +12,7 @@ import {
   X
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
@@ -72,7 +72,8 @@ export function UpcomingSeasonsPage() {
   const [seasons, setSeasons] = useState<SeasonDetail[]>([]);
   const [selectedSeasonId, setSelectedSeasonId] = useState("");
   const [expandedSeasonId, setExpandedSeasonId] = useState("");
-  const [isLoading, setIsLoading] = useState(true);
+  // Set only by a successful load, so a pending or failed load is never shown as an empty list.
+  const [hasLoadedSeasons, setHasLoadedSeasons] = useState(false);
   const [isScheduleCollapsed, setIsScheduleCollapsed] = useState(true);
   const [schedule, setSchedule] = useState<SeasonSchedule | null>(null);
   const [hasLoadedSchedule, setHasLoadedSchedule] = useState(false);
@@ -99,6 +100,10 @@ export function UpcomingSeasonsPage() {
   const canWriteSchedule =
     session.status === "authenticated" &&
     (session.user.roles.includes("admin") || hasPermission(session.user.permissions, "schedule.write"));
+  // Creating a season needs Season settings write; the portal itself also admits other Commissioner grants.
+  const canCreateSeason =
+    session.status === "authenticated" &&
+    (session.user.roles.includes("admin") || hasPermission(session.user.permissions, "season_settings.write"));
   // Live selection for async handlers, whose closures keep the season they started with.
   const selectedSeasonIdRef = useRef(selectedSeasonId);
   // Numbers each schedule load, so a reset or a newer load drops an older load's answer.
@@ -110,7 +115,6 @@ export function UpcomingSeasonsPage() {
 
   useEffect(() => {
     let isMounted = true;
-    setIsLoading(true);
     void listCommissionerUpcomingSeasons()
       .then((response) => {
         if (!isMounted) {
@@ -121,15 +125,11 @@ export function UpcomingSeasonsPage() {
         setExpandedSeasonId("");
         setEditForm(emptyEditForm());
         setError(null);
+        setHasLoadedSeasons(true);
       })
       .catch((caught) => {
         if (isMounted) {
           setError(safeSeasonError(caught, "Upcoming seasons could not be loaded."));
-        }
-      })
-      .finally(() => {
-        if (isMounted) {
-          setIsLoading(false);
         }
       });
 
@@ -469,7 +469,19 @@ export function UpcomingSeasonsPage() {
 
       <section className="psl-commissioner-panel psl-upcoming-season-panel">
   
-        {!isLoading && seasons.length === 0 ? <p>No upcoming seasons.</p> : null}
+        {hasLoadedSeasons && seasons.length === 0 ? (
+          <>
+            <p>No upcoming seasons.</p>
+            {/* Only for a viewer who can create a season, not every Commissioner the portal lets in. */}
+            {canCreateSeason ? (
+              <p>
+                <Link className="button psl-vault-action-button" to="/commissioner/create-season">
+                  Create a season
+                </Link>
+              </p>
+            ) : null}
+          </>
+        ) : null}
 
         {seasons.length > 0 ? (
           <>

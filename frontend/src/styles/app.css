@@ -2238,6 +2238,15 @@ h3,
   opacity: 0.65;
 }
 
+/* Why a disabled item is off, lined up under its label past the 18px icon (#701). */
+.psl-commissioner-sidebar-note {
+  display: block;
+  padding: 0 0.6rem 0.35rem 2.3rem;
+  color: var(--psl-text-muted);
+  font-size: var(--psl-label-size);
+  letter-spacing: var(--psl-label-tracking);
+}
+
 .psl-commissioner-content,
 .psl-commissioner-section-stack {
   display: grid;

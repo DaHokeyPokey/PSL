@@ -666,7 +666,15 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                 ) : ownedCards.length > 0 || showUnownedCards ? (
                   <p className="psl-vault-empty-state">{`No ${regionLabel} cards match this search.`}</p>
                 ) : (
-                  <p className="psl-vault-empty-state">{`Your ${regionLabel} is empty.`}</p>
+                  <div className="psl-vault-empty-state">
+                    <p>{`Your ${regionLabel} is empty.`}</p>
+                    {/* Import fills the profile Vault only, not a Season Pool (#701). */}
+                    {!isSeasonWorkspace ? (
+                      <button className="button psl-vault-action-button" onClick={openImportWizard} type="button">
+                        Import cards
+                      </button>
+                    ) : null}
+                  </div>
                 )
               }
               hasResults={!isLoadingProfileVault && profileVaultError === null && paginatedVaultCards.length > 0}

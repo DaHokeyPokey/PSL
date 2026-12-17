@@ -592,8 +592,73 @@ describe("Commissioner portal routes", () => {
     expect((await screen.findByText("Loading Commissioner dashboard…")).closest('[role="status"]')).not.toBeNull();
     const completedSeasonsAction = screen.getByRole("button", { name: "Completed Seasons" }) as HTMLButtonElement;
     expect(completedSeasonsAction.disabled).toBe(true);
-    expect(completedSeasonsAction.getAttribute("aria-describedby")).toBe("completed-seasons-unavailable");
-    expect(screen.getByText("Completed season history is not available yet.")).toBeTruthy();
+    // The reason shows on the page, not only in a tooltip or to screen readers (#701).
+    const reason = screen.getByText("No completed seasons yet");
+    expect(reason.id).toBe("completed-seasons-unavailable");
+    expect(completedSeasonsAction.getAttribute("aria-describedby")).toBe(reason.id);
+    expect(reason.className).not.toContain("is-sr-only");
+    expect(cascadedValue(reason, "font-size")).toBe("var(--psl-label-size)");
+    expect(cascadedValue(reason, "color")).toBe("var(--psl-text-muted)");
+  });
+
+  it.each([
+    { viewer: "Season settings write", permissions: ["season_overview.read", "season_settings.write"], roles: ["member"], showsLink: true },
+    { viewer: "the Admin role with no grants", permissions: [], roles: ["admin"], showsLink: true },
+    // Gets through the portal's guard, but can't create a season.
+    { viewer: "only Season overview write", permissions: ["season_overview.write"], roles: ["member"], showsLink: false }
+  ])("points an empty Upcoming Seasons list to Create a Season only for a viewer who can create one: $viewer (#701)", async ({ permissions, roles, showsLink }) => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(permissions, roles))
+      .mockResolvedValueOnce(upcomingListResponse([]));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    expect(await screen.findByText("No upcoming seasons.")).toBeTruthy();
+    const createLink = screen.queryByRole("link", { name: "Create a season" });
+    if (showsLink) {
+      expect(createLink?.getAttribute("href")).toBe("/commissioner/create-season");
+    } else {
+      expect(createLink).toBeNull();
+    }
+  });
+
+  it("shows no empty Upcoming Seasons state while the list loads (#701)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockImplementationOnce(() => new Promise(() => undefined));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.queryByText("No upcoming seasons.")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Create a season" })).toBeNull();
+  });
+
+  it("shows no empty Upcoming Seasons state after the list fails to load, also once the error is dismissed (#701)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    expect(await screen.findByText("Upcoming seasons could not be loaded.")).toBeTruthy();
+    expect(screen.queryByText("No upcoming seasons.")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Create a season" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Dismiss notification" }));
+
+    expect(screen.queryByText("Upcoming seasons could not be loaded.")).toBeNull();
+    expect(screen.queryByText("No upcoming seasons.")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Create a season" })).toBeNull();
   });
 
   it("renders Dashboard as the Commissioner landing action above Create a Season", async () => {
@@ -636,7 +701,8 @@ describe("Commissioner portal routes", () => {
       name: "Completed Seasons"
     }) as HTMLButtonElement;
     expect(completedSeasonsAction.disabled).toBe(true);
-    expect(completedSeasonsAction.title).toBe("Completed seasons are not available yet.");
+    // The visible reason under it replaces the tooltip (#701).
+    expect(completedSeasonsAction.hasAttribute("title")).toBe(false);
     expect(normalizedAppStyles).toContain("@media (max-width: 768px)");
     expect(normalizedAppStyles).toContain(".psl-commissioner-workspace {\n    grid-template-columns: 1fr;");
     expect(normalizedAppStyles).toContain(
