@@ -1369,12 +1369,6 @@ export async function listNotifications({
   };
 }
 
-// The top bar's unread read for its Profile count (#697): Home's request, as its own export so app tests that queue
-// fetch responses in call order can leave it out (tests/setup.ts).
-export function loadNavUnreadNotifications(): Promise<NotificationsResponse> {
-  return listNotifications({ status: "unread" });
-}
-
 export async function markNotificationRead(notificationId: string): Promise<SeasonNotification> {
   const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/notifications/{notification_id}/read", "post">>(
     `/seasons/notifications/${encodeURIComponent(notificationId)}/read`,

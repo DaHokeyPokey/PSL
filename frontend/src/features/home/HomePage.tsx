@@ -27,7 +27,7 @@ import {
   formatLocalDate,
   formatShortDate
 } from "../../app/formatTime";
-import { winnerFirstScore } from "../../app/matchScore";
+import { scoreText, winnerFirstScore } from "../../app/matchScore";
 import { slotPlayerName } from "../../app/playerName";
 import { appNow, todayDateString } from "../../app/sandboxClock";
 import {
@@ -428,7 +428,10 @@ function YourWeek({
   const headingId = useId();
   const linkState = { seasonName: season.seasonName };
   const [rank, field] = season.currentStanding?.split(" of ") ?? [];
-  const record = [season.currentRecord, season.currentWinRate ? `${season.currentWinRate} win rate` : null]
+  const record = [
+    season.currentRecord ? scoreText(season.currentRecord) : null,
+    season.currentWinRate ? `${season.currentWinRate} win rate` : null
+  ]
     .filter(Boolean)
     .join(" · ");
   // The profile's Packs Remaining, "3 packs (42 cards) left of 16": the packs, as the mockup shows them.

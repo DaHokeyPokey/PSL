@@ -98,6 +98,25 @@
   --psl-green-soft: rgba(80, 125, 88, 0.18);
   --psl-red-soft: rgba(135, 59, 44, 0.2);
   --psl-gold-soft: rgba(201, 163, 95, 0.18);
+  /* The mockups' header, panel fill, chips, done steps and info box (#790). */
+  --psl-header-height: 3.75rem;
+  --psl-header-bg: rgba(13, 11, 10, 0.85);
+  --psl-panel-bg: rgba(24, 18, 15, 0.92);
+  --psl-chip-green-bg: rgba(80, 125, 88, 0.22);
+  --psl-chip-green-border: rgba(108, 156, 114, 0.55);
+  --psl-chip-green-text: #cfe6d2;
+  --psl-chip-gold-bg: rgba(201, 163, 95, 0.12);
+  --psl-step-done-bg: rgba(80, 125, 88, 0.35);
+  --psl-step-done-border: rgba(108, 156, 114, 0.7);
+  --psl-error-text: #f3cdbf;
+  --psl-info-bg: rgba(77, 143, 201, 0.14);
+  --psl-info-border: rgba(91, 155, 213, 0.5);
+  --psl-info-text: #d3e6f7;
+  --psl-chip-blue-border: rgba(91, 155, 213, 0.55);
+  --psl-chip-purple-bg: rgba(141, 104, 204, 0.2);
+  --psl-chip-purple-border: rgba(141, 104, 204, 0.6);
+  --psl-chip-purple-text: #e2d6f6;
+  --psl-chip-done-bg: rgba(201, 163, 95, 0.16);
   --bulma-primary-h: 39deg;
   --bulma-primary-s: 48%;
   --bulma-primary-l: 58%;
@@ -146,6 +165,23 @@
   --psl-green-soft: rgba(45, 95, 63, 0.15);
   --psl-red-soft: rgba(135, 59, 44, 0.14);
   --psl-gold-soft: rgba(138, 100, 32, 0.16);
+  --psl-header-bg: rgba(10, 8, 7, 0.32);
+  --psl-panel-bg: var(--card-bg);
+  --psl-chip-green-bg: rgba(45, 95, 63, 0.15);
+  --psl-chip-green-border: rgba(45, 95, 63, 0.55);
+  --psl-chip-green-text: #2d5f3f;
+  --psl-chip-gold-bg: rgba(138, 100, 32, 0.12);
+  --psl-step-done-bg: rgba(45, 95, 63, 0.22);
+  --psl-step-done-border: rgba(45, 95, 63, 0.7);
+  --psl-error-text: #873b2c;
+  --psl-info-bg: rgba(39, 77, 115, 0.12);
+  --psl-info-border: rgba(39, 77, 115, 0.5);
+  --psl-info-text: #274d73;
+  --psl-chip-blue-border: rgba(39, 77, 115, 0.55);
+  --psl-chip-purple-bg: rgba(74, 45, 115, 0.14);
+  --psl-chip-purple-border: rgba(74, 45, 115, 0.55);
+  --psl-chip-purple-text: #4a2d73;
+  --psl-chip-done-bg: rgba(138, 100, 32, 0.16);
 }
 
 html {
@@ -275,6 +311,13 @@ h3,
   background: var(--psl-surface);
   color: var(--psl-text);
   box-shadow: none;
+}
+
+/* Every band and panel is the mockups' .panel: the strong border, 14px corners and the see-through fill (#790). */
+.box {
+  border-color: var(--border-color-strong);
+  border-radius: var(--radius-panel);
+  background: var(--psl-panel-bg);
 }
 
 .table th,
@@ -494,7 +537,6 @@ textarea,
 
 .psl-brand,
 .psl-navbar .navbar-item,
-.psl-navbar-actions,
 .league-navbar .navbar-item {
   align-items: center;
   gap: 0.45rem;
@@ -572,42 +614,37 @@ textarea,
   color: var(--psl-gold);
 }
 
-.psl-navbar-actions {
-  display: flex;
-}
-
 .psl-profile-menu {
   position: relative;
 }
 
-/* .button too, so its look wins over the shared button style later in this file. */
+/* .button too, so its look wins over the shared button style later in this file. The mockups' .avatar (#790). */
 .button.psl-avatar-button {
   width: 2.5rem;
   height: 2.5rem;
   justify-content: center;
   padding: 0;
-  border-color: rgba(214, 168, 73, 0.4);
-  border-radius: 999px;
-  background: rgba(18, 14, 12, 0.82);
-  color: #fff8e6;
-  font-size: 0.8rem;
+  border-color: var(--border-color-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--psl-font-display);
+  font-size: 1rem;
   font-weight: 700;
+  letter-spacing: 0;
 }
 
+/* The button's 8px corners inside its 1px border. */
 .psl-avatar-image {
   width: 100%;
   height: 100%;
-  border-radius: 999px;
+  border-radius: 7px;
   object-fit: cover;
 }
 
 /* Bulma's .navbar-item img caps images at 1.75rem, which made the photo a 38×28 oval in the round button. */
 .psl-avatar-button .psl-avatar-image {
   max-height: none;
-}
-
-.psl-avatar-initials {
-  letter-spacing: 0.04em;
 }
 
 .psl-avatar-button:hover,
@@ -863,12 +900,20 @@ textarea,
   font-size: 0.9rem;
 }
 
-.psl-main > .container {
-  width: 100%;
-  max-width: min(1600px, calc(100vw - 2rem));
+/* The page frame spans the main area, as the mockups' .page: AppShell's .is-fluid lifts Bulma's width caps (#790). */
+.psl-main > .container.is-fluid {
+  padding-right: 0;
+  padding-left: 0;
 }
 
+/* A lazy page's loading state, in the mockups' panel with muted text (#790). */
+.psl-route-loading {
+  color: var(--text-secondary);
+}
+
+/* 18px under the header, as the mockups' .page (#790). */
 .psl-page-section {
+  padding-top: 1.125rem;
   padding-right: 0;
   padding-left: 0;
 }
@@ -4470,33 +4515,39 @@ a.button:where(:hover, :focus-visible) {
   font-size: 0.875rem;
 }
 
-.psl-season-stage {
+/* The mockups' .status and its .up, .po and .done: the Season band's stage and Home's Active chip (#790). */
+.psl-season-stage,
+.psl-home-band-chip {
   display: inline-flex;
   align-items: center;
+  gap: 0.375rem;
   min-height: 1.625rem;
-  padding: 0 0.65rem;
-  border: 1px solid var(--psl-green);
-  border-radius: 999px;
-  background: var(--psl-green-soft);
-  color: var(--psl-text-strong);
-  font-size: 0.8rem;
-  font-weight: 600;
+  padding: 0 0.625rem;
+  border: 1px solid var(--psl-chip-green-border);
+  border-radius: 13px;
+  background: var(--psl-chip-green-bg);
+  color: var(--psl-chip-green-text);
+  font-size: 0.78125rem;
+  font-weight: 400;
   white-space: nowrap;
 }
 
 .psl-season-stage.is-upcoming {
-  border-color: var(--psl-blue);
+  border-color: var(--psl-chip-blue-border);
   background: var(--psl-blue-soft);
+  color: var(--psl-info-text);
 }
 
 .psl-season-stage.is-playoffs {
-  border-color: var(--psl-purple);
-  background: var(--psl-surface-raised);
+  border-color: var(--psl-chip-purple-border);
+  background: var(--psl-chip-purple-bg);
+  color: var(--psl-chip-purple-text);
 }
 
 .psl-season-stage.is-finished {
-  border-color: var(--psl-gold);
-  background: var(--psl-gold-soft);
+  border-color: var(--accent-gold);
+  background: var(--psl-chip-done-bg);
+  color: var(--accent-gold-hover);
 }
 
 .psl-season-band-actions {
@@ -4549,9 +4600,9 @@ a.button:where(:hover, :focus-visible) {
   min-width: 0;
   min-height: 8.5rem;
   padding: 0.75rem 0.9rem;
-  border: 1px solid var(--psl-border);
-  border-radius: var(--radius-panel);
-  background: var(--psl-surface);
+  border: 1px solid var(--border-color-strong);
+  border-radius: 12px;
+  background: var(--psl-panel-bg);
 }
 
 .psl-season-card.is-highlighted {
@@ -4718,6 +4769,8 @@ a.button:where(:hover, :focus-visible) {
 }
 
 .psl-season-panel {
+  --psl-panel-pad-y: var(--bulma-box-padding);
+  --psl-panel-pad-x: var(--bulma-box-padding);
   display: grid;
   /* One column no wider than the panel, so a wide table scrolls inside its wrapper (#677). */
   grid-template-columns: minmax(0, 1fr);
@@ -4730,6 +4783,15 @@ a.button:where(:hover, :focus-visible) {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem 0.75rem;
+}
+
+/* A panel's title runs edge to edge over a divider, as the mockups' .phead; the next step's panel keeps its open
+   head, the mockups' .nxhead (#790). */
+.psl-season-panel-head,
+.psl-match-panel:not(.is-next) > .psl-match-panel-head {
+  margin: calc(-1 * var(--psl-panel-pad-y)) calc(-1 * var(--psl-panel-pad-x)) 0;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--border-color);
 }
 
 .psl-season-panel-title {
@@ -4828,7 +4890,7 @@ a.button:where(:hover, :focus-visible) {
 
 .psl-season-table .psl-season-rank-cell.is-leader,
 .psl-season-table .psl-season-number-cell.is-key {
-  color: var(--psl-gold);
+  color: var(--accent-gold-hover);
   font-weight: 700;
 }
 
@@ -4869,7 +4931,7 @@ a.button:where(:hover, :focus-visible) {
 }
 
 .psl-season-leader {
-  color: var(--psl-gold);
+  color: var(--accent-gold-hover);
   font-size: 0.8rem;
   font-weight: 600;
 }
@@ -4973,38 +5035,42 @@ a.button:where(:hover, :focus-visible) {
 }
 
 .psl-season-match-link {
-  color: var(--psl-gold);
+  color: var(--accent-gold-hover);
   font-size: 0.82rem;
   white-space: nowrap;
 }
 
-.psl-season-status {
+/* The mockups' .rchip: the Season and Match status chips and Home's week chips (#790). */
+.psl-season-status,
+.psl-home-week-chip {
   display: inline-flex;
   align-items: center;
+  gap: 0.375rem;
   min-height: 1.5rem;
-  padding: 0 0.55rem;
-  border: 1px solid var(--psl-border);
-  border-radius: 999px;
+  padding: 0 0.5625rem;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 12px;
   color: var(--psl-text-muted);
-  font-size: 0.78rem;
+  font-size: 0.78125rem;
   white-space: nowrap;
 }
 
 .psl-season-status.is-done {
-  border-color: var(--psl-green);
-  background: var(--psl-green-soft);
-  color: var(--psl-text-strong);
+  border-color: var(--psl-chip-green-border);
+  background: var(--psl-chip-green-bg);
+  color: var(--psl-chip-green-text);
 }
 
-.psl-season-status.is-wait {
-  background: var(--psl-gold-soft);
-  color: var(--psl-text-strong);
+.psl-season-status.is-wait,
+.psl-home-week-chip {
+  background: var(--psl-chip-gold-bg);
+  color: var(--accent-gold-hover);
 }
 
 .psl-season-status.is-bad {
-  border-color: var(--psl-red);
+  border-color: var(--danger-border);
   background: var(--psl-red-soft);
-  color: var(--psl-text-strong);
+  color: var(--psl-error-text);
 }
 
 /* The match page (#733): a band with both players, the steps, then the result and its side cards. */
@@ -5025,7 +5091,7 @@ a.button:where(:hover, :focus-visible) {
 }
 
 .psl-match-back {
-  color: var(--psl-gold);
+  color: var(--accent-gold-hover);
 }
 
 .psl-match-faceoff {
@@ -5076,7 +5142,7 @@ a.button:where(:hover, :focus-visible) {
 }
 
 .psl-match-player.is-winner .psl-match-player-name b {
-  color: var(--psl-gold);
+  color: var(--accent-gold-hover);
 }
 
 .psl-match-player-name small {
@@ -5200,9 +5266,9 @@ a.button:where(:hover, :focus-visible) {
 }
 
 .psl-match-steps .is-done i {
-  border-color: var(--psl-green);
-  background: var(--psl-green-soft);
-  color: var(--psl-text-strong);
+  border-color: var(--psl-step-done-border);
+  background: var(--psl-step-done-bg);
+  color: var(--psl-chip-green-text);
 }
 
 .psl-match-steps .is-now {
@@ -5241,11 +5307,13 @@ a.button:where(:hover, :focus-visible) {
 }
 
 .psl-match-panel {
+  --psl-panel-pad-y: 0.9rem;
+  --psl-panel-pad-x: 1.1rem;
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
   margin-bottom: 0;
-  padding: 0.9rem 1.1rem;
+  padding: var(--psl-panel-pad-y) var(--psl-panel-pad-x);
 }
 
 .psl-match-panel.is-next,
@@ -5281,7 +5349,7 @@ a.button:where(:hover, :focus-visible) {
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--psl-gold);
+  color: var(--accent-gold-hover);
   cursor: pointer;
   font: inherit;
   font-size: 0.85rem;
@@ -5371,23 +5439,29 @@ a.button:where(:hover, :focus-visible) {
   align-self: flex-end;
 }
 
+/* The mockups' .inl error box and its .info variant (#790). */
 .psl-match-inline {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.6rem;
+  gap: 0.625rem;
   margin: 0;
-  padding: 0.6rem 0.75rem;
-  border: 1px solid var(--psl-red);
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--danger-border);
   border-radius: 8px;
   background: var(--psl-red-soft);
-  color: var(--psl-text-strong);
-  font-size: 0.85rem;
+  font-size: 0.84375rem;
+}
+
+/* On the variants, so they win over .psl-page-section p's muted text. */
+.psl-match-inline.is-error {
+  color: var(--psl-error-text);
 }
 
 .psl-match-inline.is-info {
-  border-color: var(--psl-blue);
-  background: var(--psl-blue-soft);
+  border-color: var(--psl-info-border);
+  background: var(--psl-info-bg);
+  color: var(--psl-info-text);
 }
 
 .psl-match-winner-pick {
@@ -5727,8 +5801,9 @@ a.button:where(:hover, :focus-visible) {
     display: none;
   }
 
-  /* Hidden from sight only: screen readers still hear each step's full name. */
-  .psl-match-step-long {
+  /* Hidden from sight only: screen readers still hear each step's full name, and the top bar's full title (#790). */
+  .psl-match-step-long,
+  .psl-navbar-title-long {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -5758,24 +5833,20 @@ a.button:where(:hover, :focus-visible) {
   }
 }
 
-/* Phones fold the top bar's links behind this button (#691); wider screens show the links. */
+/* Phones fold the top bar's links behind this button (#691); wider screens show the links. The mockups' .burger (#790). */
 .psl-navbar-burger {
   display: none;
+  width: 2.375rem;
+  height: 2.375rem;
+  justify-content: center;
+  padding: 0;
+  border-color: var(--border-color-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
 }
 
 @media screen and (max-width: 768px) {
-  .psl-navbar-burger {
-    display: inline-flex;
-    align-self: center;
-    width: 2.5rem;
-    margin-left: 0.25rem;
-    padding: 0;
-  }
-
-  .psl-navbar .navbar-start:not(.is-open) {
-    display: none;
-  }
-
   .psl-season-band-actions {
     width: 100%;
     margin-left: 0;
@@ -6987,14 +7058,17 @@ html.psl-document-vault {
     linear-gradient(135deg, var(--bg-primary), var(--bg-secondary));
 }
 
+/* The mockups' .apphead: 60px, 16px in from the sides, the logo and links 22px apart (#790). */
 .psl-navbar,
 .league-navbar {
   position: sticky;
   top: 0;
   z-index: 40;
+  min-height: var(--psl-header-height);
+  column-gap: 1.375rem;
+  padding: 0 1rem;
   border-bottom: 1px solid var(--border-color);
-  background: rgba(10, 8, 7, 0.32);
-  backdrop-filter: blur(12px);
+  background: var(--psl-header-bg);
 }
 
 .psl-navbar .navbar-item,
@@ -7014,9 +7088,20 @@ html.psl-document-vault {
   color: var(--accent-gold);
 }
 
-/* The current page's link, as in the approved mockups' nav (#684). */
+.psl-navbar .navbar-start {
+  gap: 1.375rem;
+}
+
+/* The current page's link, as in the approved mockups' nav (#684): 15px, its underline at the header's foot (#790). */
 .psl-navbar .navbar-start .navbar-item {
+  padding: 1.1875rem 0 1.0625rem;
   border-bottom: 3px solid transparent;
+  font-size: 0.9375rem;
+  line-height: normal;
+}
+
+.psl-navbar .navbar-end .navbar-item {
+  padding: 0;
 }
 
 .psl-navbar .navbar-start .navbar-item[aria-current="page"] {
@@ -7037,12 +7122,9 @@ html.psl-document-vault {
 
 .psl-navbar-page {
   position: relative;
-  min-height: 3.25rem;
 }
 
 .psl-navbar-brand-link {
-  min-width: 3.4rem;
-  min-height: 3.25rem;
   justify-content: center;
   padding: 0;
 }
@@ -7054,8 +7136,8 @@ html.psl-document-vault {
 .psl-navbar-brand-link .psl-navbar-brand-image,
 .psl-navbar-brand-static .psl-navbar-brand-image {
   display: block;
-  width: 3.15rem;
-  height: 3.15rem;
+  width: 2.375rem;
+  height: 2.375rem;
   max-height: none;
   object-fit: contain;
   filter: drop-shadow(0 0 14px rgba(214, 168, 73, 0.22));
@@ -7102,10 +7184,8 @@ html.psl-document-vault {
 }
 
 .psl-navbar-page-title {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  max-width: min(46rem, calc(100% - 25rem));
+  align-self: center;
+  max-width: 46rem;
   margin: 0;
   overflow: hidden;
   color: var(--text-primary);
@@ -7115,22 +7195,68 @@ html.psl-document-vault {
   line-height: 1;
   text-align: center;
   text-overflow: ellipsis;
-  text-shadow:
-    0 1px 0 rgba(255, 248, 230, 0.18),
-    0 0 18px rgba(214, 168, 73, 0.22);
   text-transform: uppercase;
-  transform: translate(-50%, -50%);
   white-space: nowrap;
   pointer-events: none;
 }
 
+/* The mockups' title is tracked .03em with no glow (#790); .league-title would set both back. */
+.psl-navbar .psl-navbar-page-title {
+  letter-spacing: 0.03em;
+  text-shadow: none;
+}
+
+/* Phones show the short title (Home's "PSL"); screen readers hear the full one. */
+.psl-navbar-title-short {
+  display: none;
+}
+
+/* The desktop bar (AID-704): the title sits between equal side columns, so it is centered while there is room. Plain 1fr
+   never drops below the links' or the avatar's width, so a narrower bar moves the title right and then shortens it with
+   its ellipsis; it never covers them. */
+@media screen and (min-width: 1024px) {
+  .psl-navbar {
+    display: grid;
+    grid-template-columns: 1fr minmax(0, auto) 1fr;
+  }
+
+  .psl-navbar .navbar-menu {
+    display: contents;
+  }
+
+  .psl-navbar .navbar-brand {
+    grid-area: 1 / 1;
+    justify-self: start;
+  }
+
+  /* The links share the first column after the 38px logo and the bar's gap: x 76, as before. */
+  .psl-navbar .navbar-start {
+    grid-area: 1 / 1;
+    margin-left: calc(2.375rem + 1.375rem);
+  }
+
+  .psl-navbar .navbar-start .navbar-item {
+    white-space: nowrap;
+  }
+
+  .psl-navbar-page-title {
+    grid-area: 1 / 2;
+  }
+
+  .psl-navbar .navbar-end {
+    grid-area: 1 / 3;
+    justify-self: end;
+  }
+}
+
+/* 24px in from the sides, as the mockups' .page (#790). */
 .psl-main {
-  min-height: calc(100dvh - 3.25rem);
-  padding: 0 1rem 3rem;
+  min-height: calc(100dvh - var(--psl-header-height));
+  padding: 0 1.5rem 3rem;
 }
 
 .psl-main.psl-main-home {
-  padding: 0 1rem 0;
+  padding: 0 1.5rem 0;
   overflow: hidden;
 }
 
@@ -7490,9 +7616,7 @@ html.psl-document-vault {
   display: grid;
   gap: 1.1rem;
   width: 100%;
-  max-width: 72rem;
-  margin: 0 auto;
-  padding: 1.25rem 0 2rem;
+  padding: 1.125rem 0 2rem;
   color: var(--text-primary);
 }
 
@@ -7556,6 +7680,9 @@ html.psl-document-vault {
   --border-color-strong: rgba(201, 163, 95, 0.42);
   --bg-secondary: #211914;
   --interactive-text: #0d0b0a;
+  --psl-chip-green-bg: rgba(80, 125, 88, 0.22);
+  --psl-chip-green-border: rgba(108, 156, 114, 0.55);
+  --psl-chip-green-text: #cfe6d2;
 }
 
 .psl-home-band-upcoming {
@@ -7637,19 +7764,6 @@ html.psl-document-vault {
   font-size: 0.84375rem;
 }
 
-.psl-home-band-chip {
-  display: inline-flex;
-  align-items: center;
-  min-height: 1.625rem;
-  padding: 0 0.625rem;
-  border: 1px solid rgba(108, 156, 114, 0.55);
-  border-radius: 999px;
-  background: rgba(80, 125, 88, 0.22);
-  color: #cfe6d2;
-  font-size: 0.78125rem;
-  white-space: nowrap;
-}
-
 .psl-home-band-action.button {
   margin-left: auto;
 }
@@ -7710,7 +7824,7 @@ html.psl-document-vault {
   padding: 0.75rem 0.875rem;
   border: 1px solid var(--border-color-strong);
   border-radius: 12px;
-  background: var(--card-bg);
+  background: var(--psl-panel-bg);
 }
 
 .psl-home-week-card-hot {
@@ -7769,18 +7883,6 @@ html.psl-document-vault {
   height: 30px;
   border-radius: 50%;
   object-fit: cover;
-}
-
-.psl-home-week-chip {
-  display: inline-flex;
-  align-items: center;
-  min-height: 1.5rem;
-  padding: 0 0.5625rem;
-  border: 1px solid var(--border-color-strong);
-  border-radius: 999px;
-  background: var(--psl-gold-soft);
-  color: var(--accent-gold-hover);
-  font-size: 0.78125rem;
 }
 
 /* A 24px target under the card's text; Weekly Add's is the season workspace's button in this look (#742, #783). */
@@ -7863,11 +7965,6 @@ html.psl-document-vault {
   font-weight: 700;
   letter-spacing: 0;
   line-height: 1;
-}
-
-/* The top bar's Profile link carries Home's count (#697). */
-.psl-navbar .navbar-item .psl-home-badge {
-  margin-left: 0.375rem;
 }
 
 .psl-home-tiles {
@@ -8966,7 +9063,7 @@ html.psl-document-vault {
 .psl-vault-page {
   box-sizing: border-box;
   display: grid;
-  min-height: calc(100dvh - 3.25rem);
+  min-height: calc(100dvh - var(--psl-header-height));
   width: calc(100vw - 2rem);
   max-width: none;
   margin-right: calc(50% - 50vw + 1rem);
@@ -12177,27 +12274,20 @@ td > .psl-included-tag {
     flex: 1 1 12rem;
   }
 
-  .psl-navbar,
-  .league-navbar {
-    padding: 0.5rem;
+  /* Phones name Home "PSL"; the compact header's wider screens have room for the full name. */
+  .psl-navbar-title-short {
+    display: inline;
   }
 
-  .psl-navbar-page {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
+  /* 12px in from the sides and under the header, as the mockups' phone .page (#790). */
+  .psl-main,
+  .psl-main.psl-main-home {
+    padding-right: 0.75rem;
+    padding-left: 0.75rem;
   }
 
-  .psl-navbar-page .navbar-menu {
-    grid-column: 1 / -1;
-  }
-
-  .psl-navbar-page-title {
-    position: static;
-    max-width: 100%;
-    padding-right: 3.25rem;
-    font-size: 1rem;
-    transform: none;
+  .psl-page-section {
+    padding-top: 0.75rem;
   }
 
   .psl-vault-search-panel {
@@ -12278,47 +12368,99 @@ td > .psl-included-tag {
   }
 }
 
-@media (max-width: 768px) {
+/* The compact header through 1023px, Bulma's navbar breakpoint (AID-703): one 60px row with the burger, and the links in
+   the menu it opens. The page frame keeps its own 768px breakpoint. */
+@media screen and (max-width: 1023px) {
+  .psl-navbar-burger {
+    display: inline-flex;
+  }
+
+  .psl-navbar .navbar-start:not(.is-open) {
+    display: none;
+  }
+
+  /* One 60px row: the menu button, the page's title and the avatar, as the mockups' phone header (#790). */
+  .psl-navbar,
+  .league-navbar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.625rem;
+  }
+
+  /* Bulma's brand box is 52px and stretches the burger to its top; the row centers it (round 2). */
+  .psl-navbar .navbar-brand {
+    grid-column: 1;
+    align-items: center;
+    min-height: 0;
+  }
+
+  .psl-navbar .navbar-brand .psl-navbar-brand-link {
+    display: none;
+  }
+
+  .psl-navbar-page-title {
+    grid-column: 2;
+    max-width: 100%;
+    font-size: 0.9375rem;
+  }
+
   .psl-navbar .navbar-menu,
   .league-navbar .navbar-menu {
     display: block;
+    grid-column: 3;
+    padding: 0;
     background: transparent;
     box-shadow: none;
   }
 
-  .psl-navbar .navbar-start,
-  .psl-navbar .navbar-end,
-  .psl-navbar-actions {
-    align-items: stretch;
-    flex-direction: column;
+  /* The open menu lies over the page, 12px in from the sides and under the header, as the mockups' panel (#790). */
+  .psl-navbar .navbar-start.is-open {
+    position: absolute;
+    z-index: 20;
+    top: calc(var(--psl-header-height) + 0.75rem);
+    right: 0.75rem;
+    left: 0.75rem;
+    padding: 0.375rem;
+    border: 1px solid var(--border-color-strong);
+    border-radius: var(--radius-panel);
+    /* The see-through panel over the page's own background, as the mockup draws it, so no page text shows through. */
+    background: linear-gradient(var(--psl-panel-bg), var(--psl-panel-bg)), var(--bg-primary);
   }
 
-  .psl-navbar-actions .button {
-    justify-content: center;
-    width: 100%;
-  }
-
-  .psl-navbar-actions {
-    align-items: flex-end;
-  }
-
-  .psl-navbar-actions .psl-avatar-button {
-    width: 2.25rem;
+  /* Its pages as the mockups' menu rows: Cinzel, no underline, the current one unmarked (#790). */
+  .psl-navbar .navbar-start .navbar-item,
+  .psl-navbar .navbar-start .navbar-item[aria-current="page"] {
+    display: block;
+    padding: 0.625rem;
+    border-bottom: 0;
+    border-radius: var(--radius-panel);
+    color: var(--text-primary);
+    font-family: var(--psl-font-display);
+    font-size: 1rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
   }
 
   .psl-navbar.league-navbar .navbar-end {
     display: flex;
-    flex-direction: row;
-    justify-content: center;
-    gap: 0.5rem;
+    justify-content: flex-end;
   }
 
   .psl-profile-menu-list {
     position: fixed;
-    top: 4.35rem;
+    top: calc(var(--psl-header-height) + 0.5rem);
     right: 0.75rem;
   }
 
+  /* The :focus rule above drops the outline; keyboard focus rings a menu row in the site's gold focus ring (#784). */
+  .psl-navbar .navbar-start .navbar-item:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+}
+
+@media (max-width: 768px) {
   .psl-profile-hero {
     grid-template-columns: 5.5rem minmax(0, 1fr);
     gap: 0.85rem;

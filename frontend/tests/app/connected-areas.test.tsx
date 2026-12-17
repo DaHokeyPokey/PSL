@@ -376,7 +376,7 @@ describe("Player names: the same names on every page", () => {
       }
     }
     const results = screen.getByRole("heading", { name: "Frozen match results" }).closest("section") as HTMLElement;
-    expect(within(results).getByText("Planeswalker defeated Ember Mage 2-1.")).toBeTruthy();
+    expect(within(results).getByText("Planeswalker defeated Ember Mage 2–1.")).toBeTruthy();
     expect(within(results).getByText("Draft Fan had a bye.")).toBeTruthy();
   });
 });

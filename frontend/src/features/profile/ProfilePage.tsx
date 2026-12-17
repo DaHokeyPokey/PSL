@@ -96,7 +96,7 @@ const TIME_ZONE_OPTIONS = [
 
 export function ProfilePage() {
   const session = useAuthSession();
-  const { refreshMenuProfile, refreshUnreadCount, setSession, syncMenuProfile } = useAuthSessionActions();
+  const { refreshMenuProfile, setSession, syncMenuProfile } = useAuthSessionActions();
   const sessionUserId = session.status === "authenticated" ? session.user.id : null;
   const [profile, setProfile] = useState<ProfileDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -282,8 +282,6 @@ export function ProfilePage() {
       setNotifications(response.items.filter((item) => !readNotificationIdsRef.current.has(item.id)));
       setHasMoreNotifications(response.pagination.hasMore);
       setSelectedNotification((current) => current);
-      // The list opens on this same path, so no page move reads the top bar's Profile count again; this does (#697).
-      refreshUnreadCount();
     } catch (caught) {
       if (isCurrentList()) {
         setNotificationError(safeProfileError(caught, "We could not load your notifications."));
@@ -370,8 +368,6 @@ export function ProfilePage() {
       await loadMoreNotificationsRef.current?.catch(() => undefined);
       const readNotification = await markNotificationRead(notification.id);
       readNotificationIdsRef.current.add(notification.id);
-      // The top bar's Profile count reads it gone (#697).
-      refreshUnreadCount();
       setNotifications((current) => current.filter((item) => item.id !== notification.id));
       setSelectedNotification({
         ...notification,

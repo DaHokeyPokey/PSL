@@ -1,5 +1,5 @@
 import {
-  AlertTriangle,
+  AlertCircle,
   Ban,
   CalendarDays,
   CheckCircle2,
@@ -49,7 +49,7 @@ import {
   leagueDaysSpan,
   viewerWallClock
 } from "../../app/formatTime";
-import { winnerFirstScore } from "../../app/matchScore";
+import { scoreText, winnerFirstScore } from "../../app/matchScore";
 import { appNow } from "../../app/sandboxClock";
 import { announce, openViewerWindow, useAnnouncements } from "../../app/viewerWindows";
 import { playerName } from "../../app/playerName";
@@ -493,7 +493,7 @@ export function MatchResultPanel({
   }
 
   function wonLine(winnerUserId: string | undefined, playerOneGameWins = 0, playerTwoGameWins = 0): string {
-    const score = `${Math.max(playerOneGameWins, playerTwoGameWins)}-${Math.min(playerOneGameWins, playerTwoGameWins)}`;
+    const score = scoreText(`${Math.max(playerOneGameWins, playerTwoGameWins)}-${Math.min(playerOneGameWins, playerTwoGameWins)}`);
     return `${winnerUserId ? playerNameById(match, winnerUserId) : "Nobody"} won ${score}`;
   }
 
@@ -948,7 +948,13 @@ function MatchBand({
           ) : (
             <span className="psl-match-vs">VS</span>
           )}
-          {chip ? <span className={`psl-season-status ${chip[1]}`}>{chip[0]}</span> : null}
+          {chip ? (
+            <span className={`psl-season-status ${chip[1]}`}>
+              {/* The final result's chip carries the mockups' check (#790). */}
+              {chip[1] === "is-done" ? <CheckCircle2 aria-hidden="true" size={16} /> : null}
+              {chip[0]}
+            </span>
+          ) : null}
         </div>
         {side(match.playerTwo, true)}
       </div>
@@ -1186,7 +1192,7 @@ function AgreedTimeFields({
       {canSend ? null : <p className="psl-match-hint">You can save it once the result loads.</p>}
       {form.error ? (
         <p className="psl-match-inline is-error" id={`${id}-error`} role="alert">
-          <AlertTriangle aria-hidden="true" size={16} />
+          <AlertCircle aria-hidden="true" size={16} />
           <span>{form.error}</span>
         </p>
       ) : null}
@@ -1234,7 +1240,7 @@ function ResultPanel({
   const tag = isResultKnown ? resultTag(result, entry !== undefined || hasHiddenEntry(view)) : null;
   const deckWarning = view.deckLoadError ? (
     <p className="psl-match-inline is-error">
-      <AlertTriangle aria-hidden="true" size={16} />
+      <AlertCircle aria-hidden="true" size={16} />
       <span>
         {isAnswerer
           ? "We couldn't load your season decks. You can still confirm without one."
@@ -1319,7 +1325,7 @@ function ResultPanel({
       </div>
       {error ? (
         <div className="psl-match-inline is-error">
-          <AlertTriangle aria-hidden="true" size={16} />
+          <AlertCircle aria-hidden="true" size={16} />
           <span>{error}</span>
           {hasLoadError ? (
             <button className="button is-small" onClick={onRetry} type="button">
@@ -1390,7 +1396,7 @@ function ResultSummary({ onOpenDeck, view }: { onOpenDeck: OpenDeck; view: Match
         <div className="psl-match-entry is-final">
           <span className="psl-match-entry-who">Forfeit</span>
           <span className="psl-match-entry-result">{winner} wins by forfeit</span>
-          <span className="psl-match-entry-who">Recorded as a 2-0 win. No decks for a forfeit.</span>
+          <span className="psl-match-entry-who">Recorded as a 2–0 win. No decks for a forfeit.</span>
         </div>
       </div>
     );
@@ -1933,7 +1939,7 @@ function WinnerAndScore({
                 type="radio"
                 value={choice}
               />
-              <span>{choice}</span>
+              <span>{scoreText(choice)}</span>
             </label>
           ))}
         </div>
@@ -2347,7 +2353,7 @@ function MatchTimeCard({
       </dl>
       {notice ? (
         <p className="psl-match-inline is-error" role="alert">
-          <AlertTriangle aria-hidden="true" size={16} />
+          <AlertCircle aria-hidden="true" size={16} />
           <span>{notice}</span>
         </p>
       ) : null}
@@ -2427,7 +2433,7 @@ function HowResultsWork() {
         </h2>
       </div>
       <p className="psl-match-lead">
-        Best of three: <b>2-0</b> or <b>2-1</b>. One player enters the result and the other confirms it or disputes it; a
+        Best of three: <b>2–0</b> or <b>2–1</b>. One player enters the result and the other confirms it or disputes it; a
         commissioner settles a dispute. An entry nobody answers <b>confirms on its own</b> at the end of the week, or 48
         hours after it was entered if that's later.
       </p>
@@ -2559,7 +2565,7 @@ function isMatchParticipant(match: ScheduleMatch, userId: string | null): boolea
   return Boolean(userId && (match.playerOne?.id === userId || match.playerTwo?.id === userId));
 }
 
-// "Planeswalker won 2-1", the final result winner first (#676).
+// "Planeswalker won 2–1", the final result winner first (#676).
 function finalOutcome(match: ScheduleMatch, result: MatchResult): string {
   if (!result.winnerUserId || result.playerOneGameWins === null || result.playerTwoGameWins === null) {
     return "No score";
@@ -2584,7 +2590,7 @@ function submissionScore(match: ScheduleMatch, submission: ResultSubmission): { 
   };
 }
 
-// "MrGrinch won 2-0", as the entered result reads (#498).
+// "MrGrinch won 2–0", as the entered result reads (#498).
 function formatEntryOutcome(match: ScheduleMatch, entry: ResultSubmission): string {
   const score = submissionScore(match, entry);
   return score ? `${score.winner} won ${score.score}` : "No score";

@@ -1,4 +1,4 @@
-import { AlertTriangle, CalendarDays, Info } from "lucide-react";
+import { AlertCircle, CalendarDays, Info } from "lucide-react";
 import { ReactNode, useCallback, useContext, useEffect, useReducer, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 
@@ -20,6 +20,7 @@ import {
 } from "../../api/seasons";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { scoreText } from "../../app/matchScore";
 import { slotPlayerName } from "../../app/playerName";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
 import {
@@ -294,7 +295,9 @@ export function SeasonMatchPage() {
       (standings) => {
         if (isMounted) {
           setStandingNotes(
-            Object.fromEntries(standings.map((row) => [row.member.id, `${ordinal(row.rank)} · ${row.matchRecord}`]))
+            Object.fromEntries(
+              standings.map((row) => [row.member.id, `${ordinal(row.rank)} · ${scoreText(row.matchRecord)}`])
+            )
           );
         }
       },
@@ -341,7 +344,7 @@ export function SeasonMatchPage() {
       <MatchShell title="Match details">
         <div className="box psl-match-panel">
           <p className="psl-match-inline is-error">
-            <AlertTriangle aria-hidden="true" size={16} />
+            <AlertCircle aria-hidden="true" size={16} />
             <span>{error?.message ?? LOAD_ERROR}</span>
             {error?.isSeasonGone || !seasonId || !matchId ? null : (
               <button className="button is-small" onClick={() => setLoadAttempt((attempt) => attempt + 1)} type="button">

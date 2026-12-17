@@ -5,7 +5,6 @@ import { loadCurrentUser, logoutUser } from "../api/auth";
 import { setUnauthenticatedHandler } from "../api/client";
 import { loadProfile, loadSignInProfile, type ProfileCurrentSeason } from "../api/profile";
 import type { SandboxStatus } from "../api/sandbox";
-import { loadNavUnreadNotifications } from "../api/seasons";
 import {
   type MagicSymbolClass,
   type MagicSymbolToneClass
@@ -21,13 +20,14 @@ import { SandboxToolbar, SandboxToolbarPlaceholder } from "./SandboxToolbar";
 import { syncSandboxClock } from "./sandboxClock";
 import { FallbackImage } from "../components/FallbackImage";
 import { NavigationSuccessToast } from "../components/NavigationSuccessToast";
-import { UnreadBadge, unreadBadgeCount, unreadNotificationsText } from "../components/UnreadBadge";
 import { useConfirmAction } from "../components/useConfirmAction";
 import { currentUnsavedChanges, leaveWarningMessage } from "../components/useUnsavedChangesWarning";
 
 type NavbarPageConfig = {
   iconClass: MagicSymbolClass;
   manaClass: MagicSymbolToneClass;
+  // A phone's header shows this in place of the title, as the mockups do (#790).
+  shortTitle?: string;
   title: string;
 };
 
@@ -52,10 +52,6 @@ export function AppShell() {
   const [menuProfile, setMenuProfile] = useState<MenuProfile | null>(null);
   // Set when this signed-in period's latest menu profile load failed; it ends the Season link's held slot (#687).
   const [menuProfileFailed, setMenuProfileFailed] = useState(false);
-  // The Profile link's unread count, by Home's rule (#697); "" shows none, as with none unread or a failed read.
-  // Bumped like menuLoadRef, so only the latest read shows, and only to the user it was read for.
-  const [unreadCount, setUnreadCount] = useState("");
-  const unreadLoadRef = useRef(0);
   const [navbarTitleOverride, setNavbarTitleOverride] = useState<{
     pathname: string;
     title: string;
@@ -65,6 +61,8 @@ export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
+  const navMenuRef = useRef<HTMLDivElement | null>(null);
+  const navButtonRef = useRef<HTMLButtonElement | null>(null);
   // Phones fold the top bar's links into a menu button (#691). It keeps the location it opened on, so every move
   // shuts it, Back to that same page included: each navigation gives a new location.
   const [navOpenLocation, setNavOpenLocation] = useState<Location | null>(null);
@@ -95,8 +93,6 @@ export function AppShell() {
       sessionPeriodRef.current += 1;
       setMenuProfile(null);
       setMenuProfileFailed(false);
-      unreadLoadRef.current += 1;
-      setUnreadCount("");
     }
     setSessionState(nextSession);
   }, []);
@@ -148,17 +144,6 @@ export function AppShell() {
   const refreshMenuProfile = useCallback(() => {
     void loadMenuProfile(loadSignInProfile);
   }, [loadMenuProfile]);
-
-  const refreshUnreadCount = useCallback(() => {
-    const loadId = ++unreadLoadRef.current;
-    void loadNavUnreadNotifications()
-      .then(({ items, pagination }) => unreadBadgeCount(items, pagination.hasMore), () => "")
-      .then((count) => {
-        if (unreadLoadRef.current === loadId) {
-          setUnreadCount(count);
-        }
-      });
-  }, []);
 
   // Each signed-in period loads the menu profile once, so the button shows the picture and the top bar
   // its Season link at once.
@@ -263,27 +248,56 @@ export function AppShell() {
     };
   }, [isUserMenuOpen]);
 
+  // The phone menu lies over the page (#790): a tap outside it or Escape shuts it, as the user menu does. Escape from
+  // inside it gives the keyboard back to the menu button. Pointer events, so a finger's tap counts as a mouse's.
+  useEffect(() => {
+    if (!isNavOpen) {
+      return;
+    }
+
+    function handlePointerDown(event: PointerEvent) {
+      const target = event.target;
+      if (
+        target instanceof Node &&
+        !navMenuRef.current?.contains(target) &&
+        !navButtonRef.current?.contains(target)
+      ) {
+        setNavOpenLocation(null);
+      }
+    }
+
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        if (document.activeElement instanceof Node && navMenuRef.current?.contains(document.activeElement)) {
+          navButtonRef.current?.focus();
+        }
+        setNavOpenLocation(null);
+      }
+    }
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleEscape);
+
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [isNavOpen]);
+
   const menuCurrentSeason = menuProfile?.currentSeason ?? null;
   const authContext = useMemo(
     () => ({
       currentSeason: menuCurrentSeason,
       refreshMenuProfile,
       refreshSession,
-      refreshUnreadCount,
       session,
       setSession,
       syncMenuProfile
     }),
-    [menuCurrentSeason, refreshMenuProfile, refreshSession, refreshUnreadCount, session, setSession, syncMenuProfile]
+    [menuCurrentSeason, refreshMenuProfile, refreshSession, session, setSession, syncMenuProfile]
   );
   // A viewer's own window (#475) has its slim header instead of the navbar, and no sandbox toolbar (#524).
   const isViewerWindow = matchPath({ path: "/window", end: false }, location.pathname) !== null;
-  // The Profile link's count is read again with each page move, as Home's is with each visit (#697).
-  useEffect(() => {
-    if (authenticatedUserId && !isViewerWindow) {
-      refreshUnreadCount();
-    }
-  }, [authenticatedUserId, isViewerWindow, location.pathname, refreshUnreadCount]);
   const showNavbar = !isViewerWindow && (session.status === "authenticated" || session.status === "unverified");
   const navbarPage = getNavbarPageConfig(location.pathname);
   const routeSeasonName = routeSeasonNameFromState(location.state);
@@ -295,6 +309,7 @@ export function AppShell() {
     navbarTitleOverride && navbarTitleOverride.pathname === location.pathname
       ? navbarTitleOverride.title
       : seasonVaultTitle ?? seasonRouteTitle ?? navbarPage?.title;
+  const navbarShortTitle = navbarTitle === navbarPage?.title ? navbarPage?.shortTitle : undefined;
   const setNavbarTitle = useCallback(
     (title: string | null) => {
       setNavbarTitleOverride(title ? { pathname: location.pathname, title } : null);
@@ -346,6 +361,8 @@ export function AppShell() {
   async function handleUserMenuToggle() {
     const isOpening = !isUserMenuOpen;
     setIsUserMenuOpen(isOpening);
+    // One menu at a time: a keyboard press opens this one without the tap outside that shuts the phone menu (#790).
+    setNavOpenLocation(null);
 
     // Every open loads the profile again, so a season joined or a picture changed since shows.
     if (isOpening && session.status === "authenticated") {
@@ -400,14 +417,19 @@ export function AppShell() {
                   width="96"
                 />
               </Link>
-              {/* Phones fold the links below behind this button (#691); wider screens hide it. */}
+              {/* Screens under 1024px fold the links below behind this button (#691, AID-703); wider ones hide it. */}
               {session.status === "authenticated" ? (
                 <button
                   aria-controls="psl-primary-destinations"
                   aria-expanded={isNavOpen}
                   aria-label="Menu"
                   className="button psl-navbar-burger"
-                  onClick={() => setNavOpenLocation(isNavOpen ? null : location)}
+                  onClick={() => {
+                    setNavOpenLocation(isNavOpen ? null : location);
+                    // One menu at a time, as the user menu's button does (#790).
+                    setIsUserMenuOpen(false);
+                  }}
+                  ref={navButtonRef}
                   type="button"
                 >
                   <span aria-hidden="true">☰</span>
@@ -416,7 +438,18 @@ export function AppShell() {
             </div>
 
             {navbarTitle ? (
-              <h1 className="psl-navbar-page-title league-title">{navbarTitle}</h1>
+              <h1 className="psl-navbar-page-title league-title">
+                {navbarShortTitle ? (
+                  <>
+                    <span className="psl-navbar-title-long">{navbarTitle}</span>
+                    <span aria-hidden="true" className="psl-navbar-title-short">
+                      {navbarShortTitle}
+                    </span>
+                  </>
+                ) : (
+                  navbarTitle
+                )}
+              </h1>
             ) : null}
 
             <div className="navbar-menu is-active">
@@ -425,6 +458,7 @@ export function AppShell() {
                   aria-label="Primary destinations"
                   className={`navbar-start${isNavOpen ? " is-open" : ""}`}
                   id="psl-primary-destinations"
+                  ref={navMenuRef}
                   role="navigation"
                 >
                   <Link
@@ -437,12 +471,11 @@ export function AppShell() {
                   </Link>
                   <Link
                     aria-current={matchPath("/profile", location.pathname) ? "page" : undefined}
-                    aria-label={unreadCount ? `Profile, ${unreadNotificationsText(unreadCount)}` : "Go to Profile"}
+                    aria-label="Go to Profile"
                     className="navbar-item"
                     to="/profile"
                   >
                     Profile
-                    <UnreadBadge count={unreadCount} />
                   </Link>
                   {seasonPath ? (
                     <Link
@@ -536,7 +569,7 @@ export function AppShell() {
           <SandboxToolbarPlaceholder />
         ) : null}
         <main className={mainClassName}>
-          <div className="container">
+          <div className="container is-fluid">
             <NavbarTitleContext.Provider value={setNavbarTitle}>
               <Suspense fallback={<RouteLoadingState windowTitle={isViewerWindow ? viewerWindowTitle(location.pathname) : null} />}>
                 <NavigationSuccessToast />
@@ -555,7 +588,7 @@ export function AppShell() {
 // A window's loading line sits in the window's frame, under its title (#755).
 function RouteLoadingState({ windowTitle }: { windowTitle: string | null }) {
   const status = (
-    <div aria-label="Loading page…" aria-live="polite" className="notification is-info is-light" role="status">
+    <div aria-label="Loading page…" aria-live="polite" className="box psl-route-loading" role="status">
       Loading page…
     </div>
   );
@@ -582,6 +615,7 @@ export function getNavbarPageConfig(pathname: string): NavbarPageConfig | null {
     return {
       iconClass: "ms-w",
       manaClass: "mana-white",
+      shortTitle: "PSL",
       title: "Progressive Sealed League"
     };
   }

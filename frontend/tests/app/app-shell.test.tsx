@@ -4,16 +4,15 @@ import { lazy, useEffect, type ReactNode } from "react";
 import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
 import { readFileSync } from "node:fs";
 
-import { loadNavUnreadNotifications } from "../../src/api/seasons";
 import { AppShell, SEASON_LINK_STORAGE_KEY } from "../../src/app/AppShell";
 import { timeZoneName } from "../../src/app/formatTime";
 import { AppRoutes } from "../../src/routes/AppRoutes";
-import { cascadedValue, cssRules, declarations } from "../cssCascade";
+import { browserCascadedValue, cascadedValue, cssRules, declarations } from "../cssCascade";
 import { headingProblems } from "../headings";
 import { switchTimeZone } from "../timeZone";
 
@@ -242,45 +241,6 @@ function unreadNotificationServer(count: number, pageSize = 25) {
     })
   };
   return server;
-}
-
-const actualSeasons = await vi.importActual<typeof import("../../src/api/seasons")>("../../src/api/seasons");
-
-// The top bar's unread read (#697), which tests/setup.ts leaves out like the sign-in profile load: this test runs it.
-function readNavUnreadCount() {
-  vi.mocked(loadNavUnreadNotifications).mockImplementation(actualSeasons.loadNavUnreadNotifications);
-  onTestFinished(() => {
-    vi.mocked(loadNavUnreadNotifications).mockReset();
-  });
-}
-
-function unreadPage(items: readonly unknown[]): Response {
-  return jsonResponse({ items, pagination: { limit: 25, offset: 0, has_more: false } });
-}
-
-// Player A signs out and player B signs in (#697): `reads.held` keeps each unread read while `reads.hold` is on, for the
-// test to answer; with it off they answer from the server.
-function accountChangeFetch(server: ReturnType<typeof unreadNotificationServer>) {
-  const reads = { hold: true, held: [] as Array<(response: Response) => void> };
-  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    const method = init?.method ?? "GET";
-    if (url === "/api/v1/auth/logout" && method === "POST") {
-      return new Response(undefined, { status: 204 });
-    }
-    if (url === "/api/v1/auth/login" && method === "POST") {
-      return playerBLoginResponse();
-    }
-    if (url.startsWith("/api/v1/seasons/notifications?")) {
-      return reads.hold ? new Promise<Response>((resolve) => reads.held.push(resolve)) : server.fetch(input, init);
-    }
-    if (url === "/api/v1/auth/me" || url === "/api/v1/profile/me") {
-      return server.fetch(input, init);
-    }
-    // Home's other requests do not matter here.
-    return jsonResponse({ error: { code: "not_found", message: "Not Found" } }, { status: 404 });
-  });
-  return { fetch, reads };
 }
 
 function inviteEnvelope(status = "accepted"): Record<string, unknown> {
@@ -863,7 +823,13 @@ describe("AppShell", () => {
     );
 
     expect(await screen.findByRole("navigation", { name: "main navigation" })).toBeTruthy();
-    expect(screen.getByRole("status", { name: "Loading page…" })).toBeTruthy();
+    const loading = screen.getByRole("status", { name: "Loading page…" });
+    // The mockups' panel with muted text, not Bulma's blue info box (#790).
+    expect(loading.className).toBe("box psl-route-loading");
+    expect(browserCascadedValue(loading, ["border-color", "border"])).toBe("var(--border-color-strong)");
+    expect(browserCascadedValue(loading, "border-radius")).toBe("var(--radius-panel)");
+    expect(browserCascadedValue(loading, ["background", "background-color"])).toBe("var(--psl-panel-bg)");
+    expect(browserCascadedValue(loading, "color")).toBe("var(--text-secondary)");
 
     resolveLazyRoute?.({ default: () => <h1>Pending route</h1> });
     expect(await screen.findByRole("heading", { name: "Pending route" })).toBeTruthy();
@@ -1925,41 +1891,16 @@ describe("AppShell", () => {
     }
   });
 
-  // #697: the top bar's Profile link carries Home's unread count and "N+" rule, named for screen readers.
-  it.each([
-    [1, "Profile, 1 unread notification", "1"],
-    [3, "Profile, 3 unread notifications", "3"],
-    [26, "Profile, 25+ unread notifications", "25+"]
-  ])("shows %i unread on the top bar's Profile link as Home counts them (#697)", async (count, name, badge) => {
-    readNavUnreadCount();
-    globalThis.fetch = unreadNotificationServer(count).fetch as unknown as typeof fetch;
+  // #790: the mockups draw no count on the top bar's Profile link. Home's Notifications card and Profile tile and the
+  // Profile page's Notifications show the unread count; the top bar reads no notifications for one.
+  it("keeps the top bar's Profile link free of an unread count, and reads no notifications for it (#790)", async () => {
+    const server = unreadNotificationServer(3);
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
 
-    renderProfileShell();
+    renderShellAt("/vault");
 
-    const primary = await screen.findByRole("navigation", { name: "Primary destinations" });
-    const link = await within(primary).findByRole("link", { name });
-    expect(link.getAttribute("href")).toBe("/profile");
-    // The count shows; a screen reader hears it in the link's name.
-    expect(within(link).getByText(badge).getAttribute("aria-hidden")).toBe("true");
-  });
-
-  it.each([
-    ["none is unread", false],
-    ["the read fails", true]
-  ])("shows no count on the top bar's Profile link when %s (#697)", async (_when, fails) => {
-    readNavUnreadCount();
-    const server = unreadNotificationServer(0);
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
-      fails && String(input).startsWith("/api/v1/seasons/notifications?")
-        ? jsonResponse({ detail: "Internal notification trace" }, { status: 500 })
-        : server.fetch(input, init)
-    ) as unknown as typeof fetch;
-
-    renderProfileShell();
-
-    await screen.findByRole("heading", { name: "planeswalker" });
     await waitFor(() => {
-      expect(loadNavUnreadNotifications).toHaveBeenCalled();
+      expect(server.fetch.mock.calls.map(([input]) => String(input))).toContain("/api/v1/profile/me");
     });
     await act(async () => {
       await new Promise((resolve) => window.setTimeout(resolve, 50));
@@ -1967,225 +1908,10 @@ describe("AppShell", () => {
     const primary = screen.getByRole("navigation", { name: "Primary destinations" });
     const link = within(primary).getByRole("link", { name: "Go to Profile" });
     expect(link.textContent).toBe("Profile");
-  });
-
-  it("reads the Profile link's count again after Profile marks one read and after a page move (#697)", async () => {
-    readNavUnreadCount();
-    const server = unreadNotificationServer(3);
-    globalThis.fetch = server.fetch as unknown as typeof fetch;
-    const user = userEvent.setup();
-
-    renderProfileShell();
-
-    const primary = await screen.findByRole("navigation", { name: "Primary destinations" });
-    expect(await within(primary).findByRole("link", { name: "Profile, 3 unread notifications" })).toBeTruthy();
-
-    // Opening one marks it read, and the count follows.
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
-    const panel = await screen.findByRole("region", { name: "Notifications" });
-    const [first] = await within(panel).findAllByRole("button", { name: /Season 1\b/ });
-    await user.click(first);
-    expect(await within(primary).findByRole("link", { name: "Profile, 2 unread notifications" })).toBeTruthy();
-
-    // One that arrives meanwhile shows with the next page, as Home's count does.
-    server.unread = [{ ...server.unread[0], id: "notification-9" }, ...server.unread];
-    await user.click(within(primary).getByRole("link", { name: "Go to Home" }));
-    expect(await within(primary).findByRole("link", { name: "Profile, 3 unread notifications" })).toBeTruthy();
-  });
-
-  // Profile lists its notifications on its own path, so no page move reads the count again: each list it loads does.
-  it("reads the Profile link's count again with each Notifications list Profile loads, before any read (#697)", async () => {
-    readNavUnreadCount();
-    const server = unreadNotificationServer(1);
-    const arriving = server.unread;
-    server.unread = [];
-    globalThis.fetch = server.fetch as unknown as typeof fetch;
-    const user = userEvent.setup();
-
-    renderProfileShell();
-
-    await screen.findByRole("heading", { name: "planeswalker" });
-    await waitFor(() => {
-      expect(loadNavUnreadNotifications).toHaveBeenCalled();
-    });
-    const primary = screen.getByRole("navigation", { name: "Primary destinations" });
-    expect(within(primary).getByRole("link", { name: "Go to Profile" }).textContent).toBe("Profile");
-
-    // One arrives while Profile is open: Notifications lists it, and the link counts it on the same page.
-    server.unread = arriving;
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
-    const panel = await screen.findByRole("region", { name: "Notifications" });
-    expect(await within(panel).findAllByRole("button", { name: /^Unread / })).toHaveLength(1);
-    const link = await within(primary).findByRole("link", { name: "Profile, 1 unread notification" });
-    expect(within(link).getByText("1").getAttribute("aria-hidden")).toBe("true");
-
-    // Read elsewhere meanwhile: Notifications opened again lists none, and the link drops its count.
-    server.unread = [];
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
-    await waitFor(() => {
-      expect(
-        within(screen.getByRole("region", { name: "Notifications" })).queryAllByRole("button", { name: /^Unread / })
-      ).toHaveLength(0);
-    });
-    await waitFor(() => {
-      expect(within(primary).getByRole("link", { name: "Go to Profile" }).textContent).toBe("Profile");
-    });
-    // Nothing was marked read: the list's own load is what the count follows.
-    expect(server.fetch.mock.calls.some(([input]) => String(input).endsWith("/read"))).toBe(false);
-  });
-
-  it("keeps the newest Profile link count when an older read of it answers last (#697)", async () => {
-    const server = unreadNotificationServer(1);
-    const arriving = server.unread;
-    server.unread = [];
-    globalThis.fetch = server.fetch as unknown as typeof fetch;
-    // Each top bar read asks the server at once, and answers when the test lets it.
-    const heldNavReads: Array<() => void> = [];
-    vi.mocked(loadNavUnreadNotifications).mockImplementation(() => {
-      const read = actualSeasons.loadNavUnreadNotifications();
-      return new Promise((resolve, reject) => heldNavReads.push(() => void read.then(resolve, reject)));
-    });
-    onTestFinished(() => {
-      vi.mocked(loadNavUnreadNotifications).mockReset();
-    });
-    const user = userEvent.setup();
-
-    renderProfileShell();
-
-    await screen.findByRole("heading", { name: "planeswalker" });
-    await waitFor(() => expect(heldNavReads).toHaveLength(1));
-
-    // The page's own read (none unread) is still out when Notifications lists one that arrived since.
-    server.unread = arriving;
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
-    const panel = await screen.findByRole("region", { name: "Notifications" });
-    expect(await within(panel).findAllByRole("button", { name: /^Unread / })).toHaveLength(1);
-    await waitFor(() => expect(heldNavReads).toHaveLength(2));
-
-    const primary = screen.getByRole("navigation", { name: "Primary destinations" });
-    await act(async () => {
-      heldNavReads[1]();
-    });
-    const link = await within(primary).findByRole("link", { name: "Profile, 1 unread notification" });
-    await act(async () => {
-      heldNavReads[0]();
-      await new Promise((resolve) => window.setTimeout(resolve, 50));
-    });
-    expect(within(primary).getByRole("link", { name: "Profile, 1 unread notification" })).toBe(link);
-    expect(within(link).getByText("1").getAttribute("aria-hidden")).toBe("true");
-  });
-
-  // A read started for player A never reaches player B's link, whatever it answers: a count, a failure or a 401.
-  it.each(["a count", "a failure", "a 401"] as const)(
-    "keeps player A's late unread read (%s) off player B's Profile link (#697)",
-    async (lateReply) => {
-      readNavUnreadCount();
-      const server = unreadNotificationServer(3);
-      const playerAUnread = server.unread;
-      const { fetch, reads } = accountChangeFetch(server);
-      globalThis.fetch = fetch as unknown as typeof globalThis.fetch;
-      const user = userEvent.setup();
-
-      // Player A's read is still out when A signs out and player B, with one unread, signs in.
-      renderProfileShell();
-      await screen.findByRole("heading", { name: "planeswalker" });
-      await waitFor(() => expect(reads.held).toHaveLength(1));
-      reads.hold = false;
-      server.unread = playerAUnread.slice(0, 1);
-      await switchToPlayerB(user);
-      const primary = screen.getByRole("navigation", { name: "Primary destinations" });
-      const link = await within(primary).findByRole("link", { name: "Profile, 1 unread notification" });
-      // B's reads (sign-in and the move to Home) all answer first, so nothing of B's lands after A's.
-      await act(async () => {
-        await new Promise((resolve) => window.setTimeout(resolve, 50));
-      });
-
-      await act(async () => {
-        reads.held[0](
-          lateReply === "a count"
-            ? unreadPage(playerAUnread)
-            : lateReply === "a failure"
-              ? jsonResponse({ detail: "Internal notification trace" }, { status: 500 })
-              : jsonResponse({ detail: "Not authenticated" }, { status: 401 })
-        );
-        await new Promise((resolve) => window.setTimeout(resolve, 50));
-      });
-
-      // B stays signed in, and the link keeps B's count.
-      expect(screen.queryByRole("form", { name: "Log in" })).toBeNull();
-      expect(within(primary).getByRole("link", { name: "Profile, 1 unread notification" })).toBe(link);
-      expect(within(link).getByText("1").getAttribute("aria-hidden")).toBe("true");
-    }
-  );
-
-  it("shows player B no count from player A's read that answers while no one is signed in (#697)", async () => {
-    readNavUnreadCount();
-    const server = unreadNotificationServer(3);
-    const playerAUnread = server.unread;
-    const { fetch, reads } = accountChangeFetch(server);
-    globalThis.fetch = fetch as unknown as typeof globalThis.fetch;
-    const user = userEvent.setup();
-
-    renderProfileShell();
-    await screen.findByRole("heading", { name: "planeswalker" });
-    await waitFor(() => expect(reads.held).toHaveLength(1));
-
-    // A signs out, and A's read answers with A's three while the sign-in form shows.
-    await user.click(screen.getByRole("button", { name: "Open user menu" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
-    await confirmStep(user, "Sign out");
-    const form = await screen.findByRole("form", { name: "Log in" });
-    await act(async () => {
-      reads.held.shift()!(unreadPage(playerAUnread));
-      await new Promise((resolve) => window.setTimeout(resolve, 50));
-    });
-
-    // B signs in: until B's own read answers, the link shows no count, never A's.
-    await user.type(within(form).getByLabelText("Username or email"), "beekeeper");
-    await user.type(within(form).getByLabelText("Password"), "correct horse battery");
-    await user.click(within(form).getByRole("button", { name: "Log in" }));
-    const primary = await screen.findByRole("navigation", { name: "Primary destinations" });
-    await waitFor(() => expect(reads.held.length).toBeGreaterThan(0));
-    expect(within(primary).getByRole("link", { name: "Go to Profile" }).textContent).toBe("Profile");
-
-    server.unread = playerAUnread.slice(0, 1);
-    reads.hold = false;
-    await act(async () => {
-      reads.held.splice(0).forEach((answer) => answer(unreadPage(server.unread)));
-    });
-    expect(await within(primary).findByRole("link", { name: "Profile, 1 unread notification" })).toBeTruthy();
-  });
-
-  it("reads no unread count while signed out, even as the sign-in redirect moves the page (#697)", async () => {
-    readNavUnreadCount();
-    globalThis.fetch = vi.fn(async () =>
-      jsonResponse({ detail: "Not authenticated" }, { status: 401 })
-    ) as unknown as typeof fetch;
-
-    renderProfileShell();
-
-    await screen.findByRole("form", { name: "Log in" });
-    await act(async () => {
-      await new Promise((resolve) => window.setTimeout(resolve, 50));
-    });
-    expect(loadNavUnreadNotifications).not.toHaveBeenCalled();
-  });
-
-  it("reads no unread count in a viewer's own window, which has no top bar (#697)", async () => {
-    readNavUnreadCount();
-    const server = unreadNotificationServer(3);
-    globalThis.fetch = server.fetch as unknown as typeof fetch;
-
-    renderShellAt("/window/seasons/season-1/weekly-add");
-
-    // Signed in: the menu profile loads, as in any window.
-    await waitFor(() => {
-      expect(server.fetch.mock.calls.map(([input]) => String(input))).toContain("/api/v1/profile/me");
-    });
-    await act(async () => {
-      await new Promise((resolve) => window.setTimeout(resolve, 50));
-    });
-    expect(loadNavUnreadNotifications).not.toHaveBeenCalled();
+    expect(primary.querySelector(".psl-home-badge")).toBeNull();
+    expect(server.fetch.mock.calls.map(([input]) => String(input)).filter((url) => url.includes("/notifications"))).toEqual(
+      []
+    );
   });
 
   // #697: each notification says when it came, in the viewer's zone, and an unread one has a dot.
@@ -4005,19 +3731,18 @@ describe("AppShell", () => {
 
   it("uses the demo navbar and text button styling", () => {
     expect(normalizedAppStyles).toContain(
-      ".psl-navbar,\n.league-navbar {\n  position: sticky;\n  top: 0;\n  z-index: 40;\n  border-bottom: 1px solid var(--border-color);\n  background: rgba(10, 8, 7, 0.32);\n  backdrop-filter: blur(12px);\n}"
+      ".psl-navbar,\n.league-navbar {\n  position: sticky;\n  top: 0;\n  z-index: 40;\n  min-height: var(--psl-header-height);\n  column-gap: 1.375rem;\n  padding: 0 1rem;\n  border-bottom: 1px solid var(--border-color);\n  background: var(--psl-header-bg);\n}"
     );
     expect(normalizedAppStyles).toContain(
-      ".psl-main.psl-main-home {\n  padding: 0 1rem 0;\n  overflow: hidden;\n}"
+      ".psl-main.psl-main-home {\n  padding: 0 1.5rem 0;\n  overflow: hidden;\n}"
     );
+    expect(normalizedAppStyles).toContain(".psl-navbar-brand-link {\n  justify-content: center;\n  padding: 0;\n}");
     expect(normalizedAppStyles).toContain(
-      ".psl-navbar-brand-link {\n  min-width: 3.4rem;\n  min-height: 3.25rem;\n  justify-content: center;\n  padding: 0;\n}"
+      ".psl-navbar-brand-link .psl-navbar-brand-image,\n.psl-navbar-brand-static .psl-navbar-brand-image {\n  display: block;\n  width: 2.375rem;\n  height: 2.375rem;\n  max-height: none;\n  object-fit: contain;\n  filter: drop-shadow(0 0 14px rgba(214, 168, 73, 0.22));\n}"
     );
-    expect(normalizedAppStyles).toContain(
-      ".psl-navbar-brand-link .psl-navbar-brand-image,\n.psl-navbar-brand-static .psl-navbar-brand-image {\n  display: block;\n  width: 3.15rem;\n  height: 3.15rem;\n  max-height: none;\n  object-fit: contain;\n  filter: drop-shadow(0 0 14px rgba(214, 168, 73, 0.22));\n}"
-    );
-    // Home is a start page for the week (#742): the season band, Your week and the tiles fit 1440×900.
-    expect(cssRule(".psl-home-page")).toContain("max-width: 72rem;");
+    // Home is a start page for the week (#742): the season band, Your week and the tiles fit 1440×900, the page frame's
+    // full width (#790).
+    expect(cssRule(".psl-home-page")).not.toContain("max-width");
     expect(cssRule(".psl-home-hero-logo")).toContain("width: 84px;\n  height: 84px;");
     // One row of tiles, two by two on phones.
     expect(cssRule(".psl-home-tiles")).toContain("grid-auto-flow: column;\n  grid-auto-columns: minmax(0, 1fr);");
@@ -4025,7 +3750,7 @@ describe("AppShell", () => {
       "@media screen and (max-width: 768px) {\n  .psl-home-tiles {\n    grid-auto-flow: row;\n    grid-template-columns: repeat(2, minmax(0, 1fr));\n  }"
     );
     expect(normalizedAppStyles).toContain(
-      ".psl-avatar-button {\n  width: 2.5rem;\n  height: 2.5rem;\n  justify-content: center;\n  padding: 0;\n  border-color: rgba(214, 168, 73, 0.4);\n  border-radius: 999px;\n  background: rgba(18, 14, 12, 0.82);\n  color: #fff8e6;\n  font-size: 0.8rem;\n  font-weight: 700;\n}"
+      ".psl-avatar-button {\n  width: 2.5rem;\n  height: 2.5rem;\n  justify-content: center;\n  padding: 0;\n  border-color: var(--border-color-strong);\n  border-radius: 8px;\n  background: transparent;\n  color: var(--text-primary);\n  font-family: var(--psl-font-display);\n  font-size: 1rem;\n  font-weight: 700;\n  letter-spacing: 0;\n}"
     );
     expect(normalizedAppStyles).toContain(
       ".psl-profile-menu-list {\n  position: absolute;\n  z-index: 10;\n  top: calc(100% + 0.5rem);\n  right: 0;"
@@ -4339,6 +4064,96 @@ describe("Season link and the user menu's Season entry", () => {
     expect(rules.find((rule) => rule.selector === ".psl-navbar .navbar-start:not(.is-open)")?.body).toContain(
       "display: none;"
     );
+  });
+
+  it("shuts the phone menu on a tap outside it or on Escape, which gives the keyboard back to the menu button (#790)", async () => {
+    mockShellSeason({ state: "current", season_id: "season-1", season_name: "League Season Alpha" });
+    const user = userEvent.setup();
+
+    renderShellAt("/profile");
+
+    const primaryNavigation = await screen.findByRole("navigation", { name: "Primary destinations" });
+    const menuButton = screen.getByRole("button", { name: "Menu" });
+
+    // A tap inside the menu keeps it open; a tap on the page shuts it, a finger's (pointer events only) as a mouse's.
+    await user.click(menuButton);
+    expect(primaryNavigation.className).toContain("is-open");
+    fireEvent.pointerDown(within(primaryNavigation).getByRole("link", { name: "Go to Home" }), { pointerType: "touch" });
+    expect(primaryNavigation.className).toContain("is-open");
+    fireEvent.pointerDown(screen.getByRole("main"), { pointerType: "touch" });
+    expect(primaryNavigation.className).not.toContain("is-open");
+    expect(menuButton.getAttribute("aria-expanded")).toBe("false");
+    await user.click(menuButton);
+    fireEvent.pointerDown(document.body, { pointerType: "mouse" });
+    expect(primaryNavigation.className).not.toContain("is-open");
+
+    // Escape from a link in the menu shuts it and puts the keyboard on the menu button.
+    await user.click(menuButton);
+    within(primaryNavigation).getByRole("link", { name: "Go to Home" }).focus();
+    await user.keyboard("{Escape}");
+    expect(primaryNavigation.className).not.toContain("is-open");
+    expect(document.activeElement).toBe(menuButton);
+
+    // The menu button itself still toggles it, the tap on it no outside tap.
+    await user.click(menuButton);
+    expect(primaryNavigation.className).toContain("is-open");
+    await user.click(menuButton);
+    expect(primaryNavigation.className).not.toContain("is-open");
+  });
+
+  it("keeps one menu open at a time when the keyboard opens the phone menu or the user menu (#790)", async () => {
+    mockShellSeason({ state: "current", season_id: "season-1", season_name: "League Season Alpha" });
+    const user = userEvent.setup();
+
+    renderShellAt("/profile");
+
+    const primaryNavigation = await screen.findByRole("navigation", { name: "Primary destinations" });
+    const menuButton = screen.getByRole("button", { name: "Menu" });
+    const avatarButton = screen.getByRole("button", { name: "Open user menu" });
+
+    // The phone menu, then Tab on to the avatar and Enter: a press without a tap outside the phone menu.
+    menuButton.focus();
+    await user.keyboard("{Enter}");
+    expect(primaryNavigation.className).toContain("is-open");
+    avatarButton.focus();
+    await user.keyboard("{Enter}");
+    expect(avatarButton.getAttribute("aria-expanded")).toBe("true");
+    expect(within(await screen.findByRole("menu")).getAllByRole("menuitem").length).toBeGreaterThan(0);
+    expect(menuButton.getAttribute("aria-expanded")).toBe("false");
+    expect(primaryNavigation.className).not.toContain("is-open");
+
+    // And back: Space on the menu button opens the phone menu and shuts the user menu.
+    menuButton.focus();
+    await user.keyboard(" ");
+    expect(menuButton.getAttribute("aria-expanded")).toBe("true");
+    expect(primaryNavigation.className).toContain("is-open");
+    expect(within(primaryNavigation).getByRole("link", { name: "Go to Home" })).toBeTruthy();
+    expect(avatarButton.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("names Home PSL on phones, as the mockups' header does, and spans the page frame (#790)", async () => {
+    mockShellSeason({ state: "current", season_id: "season-1", season_name: "League Season Alpha" });
+
+    renderShellAt("/home");
+
+    const mainNavigation = await screen.findByRole("navigation", { name: "main navigation" });
+    // Screen readers hear the full title; app.css shows the short one on phones only.
+    const title = within(mainNavigation).getByRole("heading", { level: 1, name: "Progressive Sealed League" });
+    const short = title.querySelector(".psl-navbar-title-short");
+    expect(short?.textContent).toBe("PSL");
+    expect(short?.getAttribute("aria-hidden")).toBe("true");
+    expect(title.querySelector(".psl-navbar-title-long")?.textContent).toBe("Progressive Sealed League");
+    // Bulma's full-width container: no width cap at any screen size.
+    expect(document.querySelector(".psl-main > .container")?.className).toBe("container is-fluid");
+
+    // Other pages keep one title.
+    cleanup();
+    renderShellAt("/profile");
+    const profileTitle = await within(
+      await screen.findByRole("navigation", { name: "main navigation" })
+    ).findByRole("heading", { level: 1, name: "Profile" });
+    expect(profileTitle.textContent).toBe("Profile");
   });
 
   it("links the Season to an upcoming season", async () => {
@@ -4710,7 +4525,7 @@ describe("Home page (#742, #744)", () => {
     const standing = within(week).getByRole("article", { name: "Standing" });
     expect(within(standing).getByText("3rd")).toBeTruthy();
     expect(within(standing).getByText("of 9")).toBeTruthy();
-    expect(within(standing).getByText("3-1 · 75% win rate")).toBeTruthy();
+    expect(within(standing).getByText("3–1 · 75% win rate")).toBeTruthy();
     expect(within(standing).getByRole("link", { name: "League table" }).getAttribute("href")).toBe("/seasons/season-1");
 
     const weeklyAdd = within(week).getByRole("article", { name: "Weekly Add" });
@@ -4883,7 +4698,7 @@ describe("Home page (#742, #744)", () => {
           display_text: "Planeswalker wins 2-1"
         }
       },
-      "You won 2-1",
+      "You won 2–1",
       "Open match"
     ],
     [
@@ -4898,7 +4713,7 @@ describe("Home page (#742, #744)", () => {
           display_text: "Troi wins 0-2"
         }
       },
-      "Troi won 2-0",
+      "Troi won 2–0",
       "Open match"
     ]
   ])("shows this week's match with %s and its next step", async (_case, weekThreeMatch, status, step) => {
@@ -5053,7 +4868,7 @@ describe("Home page (#742, #744)", () => {
     renderHomeShell();
 
     const match = await screen.findByRole("article", { name: "Your match" });
-    expect(await within(match).findByText("You won 2-1")).toBeTruthy();
+    expect(await within(match).findByText("You won 2–1")).toBeTruthy();
     expect(within(match).getByRole("link", { name: "Open match" })).toBeTruthy();
     expect(within(match).queryByText("Troi entered a result")).toBeNull();
     expect(within(match).queryByRole("link", { name: "Confirm or dispute" })).toBeNull();
