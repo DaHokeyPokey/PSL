@@ -191,7 +191,8 @@ export function MatchResultPanel({
     };
   }, [match.id, match.isBye, season.id]);
 
-  // Counts this panel's result actions, so a background reload begun before one never shows an older result.
+  // Counts the times this panel's result actions replaced the result, so a background reload begun before one never
+  // shows an older result. A failed action replaces nothing, so a reload under way still lands and shows what changed.
   const ownActions = useRef(0);
   const shownRefresh = useRef(refreshKey);
   // A background reload (#735) shows no loading state; while a form holds unsaved input it keeps the result
@@ -319,6 +320,7 @@ export function MatchResultPanel({
         try {
           const requestedAt = ++requests.current;
           const saved = await action();
+          ownActions.current += 1;
           setResult(saved);
           setResultRequestedAt(requestedAt);
           onSaved?.();
@@ -338,12 +340,12 @@ export function MatchResultPanel({
           } catch (reloadError) {
             throw new Error(`${reloadMessage} ${safeSeasonError(reloadError, "We could not load this match result.")}`);
           }
+          ownActions.current += 1;
           setError(reloadMessage);
           setResult(reloaded);
           setResultRequestedAt(reloadedAt);
           return null;
         } finally {
-          ownActions.current += 1;
           setIsMutating(false);
         }
       }
@@ -1067,6 +1069,7 @@ function DeckPlayedField({
   deletedDeckName = null,
   matchId,
   onChange,
+  savedDeck = null,
   seasonDecks,
   value
 }: {
@@ -1074,6 +1077,8 @@ function DeckPlayedField({
   deletedDeckName?: string | null;
   matchId: string;
   onChange: (seasonDeckId: string) => void;
+  // The entry's own deck, kept: offered under its saved name until a deck list has it (#735).
+  savedDeck?: { id: string; name: string | null } | null;
   seasonDecks: ShownDecks | null;
   value: string;
 }) {
@@ -1090,6 +1095,9 @@ function DeckPlayedField({
               {deck.name}
             </option>
           ))}
+          {savedDeck && !seasonDecks?.decks.some((deck) => deck.id === savedDeck.id) ? (
+            <option value={savedDeck.id}>{savedDeck.name}</option>
+          ) : null}
         </select>
       </div>
     </div>
@@ -1157,6 +1165,7 @@ function ResultSubmissionForm({
         deletedDeckName={entry && entryDeckId === "" ? entry.seasonDeckName : null}
         matchId={match.id}
         onChange={setSeasonDeckId}
+        savedDeck={entry && entryDeckId !== "" ? { id: entryDeckId, name: entry.seasonDeckName } : null}
         seasonDecks={seasonDecks}
         value={seasonDeckId}
       />
