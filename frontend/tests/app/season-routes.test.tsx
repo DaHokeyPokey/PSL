@@ -1165,9 +1165,15 @@ describe("season routes", () => {
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(menuProfileResponse())
       .mockResolvedValueOnce(notificationsResponse())
-      // Home's season band reads the current week from the schedule (#742).
+      // Home's season band reads the schedule, the season's phase and its bracket, in that order (#742).
       .mockResolvedValueOnce(
         jsonResponse({ error: { code: "schedule_not_found", message: "Schedule not found." } }, { status: 404 })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "season_not_found", message: "Season not found." } }, { status: 404 })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
       );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -1179,12 +1185,13 @@ describe("season routes", () => {
     expect(screen.queryByLabelText("Search seasons")).toBeNull();
     expect(screen.queryByRole("button", { name: "Search seasons" })).toBeNull();
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(fetchMock).toHaveBeenCalledTimes(6);
     });
-    expect(fetchMock).toHaveBeenLastCalledWith(
+    expect(fetchMock.mock.calls.slice(3).map(([url]) => url)).toEqual([
       "/api/v1/seasons/season-1/schedule?view=published",
-      expect.objectContaining({ credentials: "include" })
-    );
+      "/api/v1/seasons/season-1",
+      "/api/v1/seasons/season-1/playoffs"
+    ]);
   });
 
   it("keeps the season page blank until critical panels can paint together", async () => {

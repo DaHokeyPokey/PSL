@@ -499,9 +499,15 @@ describe("auth route behavior", () => {
       .mockResolvedValueOnce(verifiedUserResponse("Season Player"))
       .mockResolvedValueOnce(profileResponse())
       .mockResolvedValueOnce(notificationsResponse())
-      // Home's season band reads the current week from the schedule (#742).
+      // Home's season band reads the schedule, the season's phase and its bracket, in that order (#742).
       .mockResolvedValueOnce(
         jsonResponse({ error: { code: "schedule_not_found", message: "Schedule not found." } }, { status: 404 })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "season_not_found", message: "Season not found." } }, { status: 404 })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
       )
       .mockResolvedValueOnce(profileResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;

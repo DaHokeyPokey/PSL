@@ -1,20 +1,35 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useReducer, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
 import { loadProfile, type ProfileCurrentSeason } from "../../api/profile";
 import {
   listNotifications,
+  loadMatchResult,
+  loadPlayoffBracket,
+  loadSeason,
   loadSeasonSchedule,
+  type MatchResult,
+  type PlayoffBracket,
+  type PlayoffMatch,
   type ScheduleMatch,
+  type SchedulePlayer,
+  type ScheduleResultSummary,
   type SeasonNotification,
   type SeasonSchedule
 } from "../../api/seasons";
 import { currentOrUpcomingSeason, useAuthSession } from "../../app/AuthSessionContext";
-import { addDays, formatAgreedMatchTime, formatDate, formatLocalDate, formatShortDate } from "../../app/formatTime";
+import {
+  addDays,
+  agreedMatchStart,
+  formatAgreedMatchTime,
+  formatDate,
+  formatLocalDate,
+  formatShortDate
+} from "../../app/formatTime";
 import { winnerFirstScore } from "../../app/matchScore";
 import { slotPlayerName } from "../../app/playerName";
-import { todayDateString } from "../../app/sandboxClock";
+import { appNow, todayDateString } from "../../app/sandboxClock";
 import {
   ADMIN_PORTAL_PERMISSIONS,
   COMMISSIONER_PORTAL_PERMISSIONS,
@@ -22,6 +37,7 @@ import {
 } from "../../auth/permissions";
 import { MagicSymbol, type MagicSymbolClass, type MagicSymbolToneClass } from "../../components/MagicSymbol";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
+import { useTimerAt } from "../../components/useTimerAt";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { useWeeklyAdd } from "../decks/useWeeklyAdd";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
@@ -36,17 +52,24 @@ interface HomeTile {
 }
 
 type SeasonLoad = { status: "loading" } | { status: "error" } | { status: "loaded"; season: ProfileCurrentSeason };
-// The current season's schedule; null when the season has none, or the viewer has no current season.
-type ScheduleLoad = "loading" | "error" | SeasonSchedule | null;
+// The current season's phase, published schedule and published bracket (null when it has none).
+type SeasonPlay = { bracket: PlayoffBracket | null; phase: string; schedule: SeasonSchedule | null };
+// null when the viewer has no current season.
+type PlayLoad = "loading" | "error" | SeasonPlay | null;
 type HomeWeek = { count: number; roundNumber: number; roundStartDate: string | null };
+// The viewer's match this week, or a line saying why there is none.
+type YourMatch =
+  | { kind: "match"; label: string; match: ScheduleMatch }
+  | { kind: "note"; label: string | null; text: string; detail: string | null };
+type UnreadLoad = { items: SeasonNotification[]; hasMore: boolean } | "error" | null;
 
 export function HomePage() {
   const session = useAuthSession();
   const [seasonLoad, setSeasonLoad] = useState<SeasonLoad>({ status: "loading" });
   // Bumped by Try again, so the profile loads again (#744).
   const [profileLoadKey, setProfileLoadKey] = useState(0);
-  const [schedule, setSchedule] = useState<ScheduleLoad>("loading");
-  const [notifications, setNotifications] = useState<{ items: SeasonNotification[]; hasMore: boolean } | null>(null);
+  const [play, setPlay] = useState<PlayLoad>("loading");
+  const [notifications, setNotifications] = useState<UnreadLoad>(null);
 
   useEffect(() => {
     if (session.status !== "authenticated") {
@@ -55,7 +78,7 @@ export function HomePage() {
 
     let isMounted = true;
     setSeasonLoad({ status: "loading" });
-    setSchedule("loading");
+    setPlay("loading");
 
     void loadProfile()
       .then(async (profile) => {
@@ -64,16 +87,23 @@ export function HomePage() {
         }
         const { currentSeason } = profile;
         setSeasonLoad({ status: "loaded", season: currentSeason });
-        if (currentSeason.state !== "current" || !currentSeason.seasonId) {
-          setSchedule(null);
+        const { seasonId } = currentSeason;
+        if (currentSeason.state !== "current" || !seasonId) {
+          setPlay(null);
           return;
         }
-        // Your match and the band's week read this week from the schedule, not the profile's next opponent (#708).
-        const loaded = await loadSeasonSchedule(currentSeason.seasonId).catch((caught: unknown) =>
-          caught instanceof ApiClientError && caught.code === "schedule_not_found" ? null : ("error" as const)
+        // Your match and the band read this week from the schedule, not the profile's next opponent (#708), and
+        // the playoffs from the season's phase and its published bracket, as the match page does.
+        const loaded = await Promise.all([
+          orNotFound(loadSeasonSchedule(seasonId), "schedule_not_found"),
+          loadSeason(seasonId),
+          orNotFound(loadPlayoffBracket(seasonId), "playoff_not_found")
+        ]).then(
+          ([schedule, season, bracket]): PlayLoad => ({ bracket, phase: season.lifecyclePhase, schedule }),
+          (): PlayLoad => "error"
         );
         if (isMounted) {
-          setSchedule(loaded);
+          setPlay(loaded);
         }
       })
       .catch(() => {
@@ -101,7 +131,7 @@ export function HomePage() {
       })
       .catch(() => {
         if (isMounted) {
-          setNotifications(null);
+          setNotifications("error");
         }
       });
 
@@ -117,18 +147,45 @@ export function HomePage() {
   // The season workspace's Weekly Add: the same open rules, window and in-page fallback (#742).
   const weeklyAdd = useWeeklyAdd(playingSeasonId, season?.seasonName ?? null);
   const leaveWarning = useUnsavedChangesWarning(weeklyAdd.isDirty, "this Weekly Add");
+  const { poolReloadKey } = weeklyAdd;
+
+  // A Weekly Add saved here or in its window changes the packs left: the profile loads again, and the page stays.
+  useEffect(() => {
+    if (poolReloadKey === 0) {
+      return;
+    }
+    let isCurrent = true;
+    void loadProfile().then(
+      ({ currentSeason }) => {
+        if (isCurrent) {
+          setSeasonLoad((shown) =>
+            shown.status === "loaded" && shown.season.seasonId === currentSeason.seasonId
+              ? { status: "loaded", season: currentSeason }
+              : shown
+          );
+        }
+      },
+      // The count shown stays; the next save or visit loads it again.
+      () => undefined
+    );
+    return () => {
+      isCurrent = false;
+    };
+  }, [poolReloadKey]);
 
   if (session.status !== "authenticated") {
     return null;
   }
 
   const userId = session.user.id;
-  const week = schedule !== null && typeof schedule === "object" ? currentWeek(schedule) : null;
+  const seasonPlay = play !== null && typeof play === "object" ? play : null;
+  const isPlayoffs = seasonPlay !== null && isPlayoffStage(seasonPlay);
+  const week = seasonPlay?.schedule && !isPlayoffs ? currentWeek(seasonPlay.schedule) : null;
+  const yourMatch = seasonPlay ? findYourMatch(seasonPlay, userId, week) : null;
+  const unread = notifications !== null && notifications !== "error" ? notifications : null;
   // Only the first page is loaded, so more than that shows as "25+" (#641).
   const unreadBadge =
-    notifications === null || notifications.items.length === 0
-      ? ""
-      : `${notifications.items.length}${notifications.hasMore ? "+" : ""}`;
+    unread === null || unread.items.length === 0 ? "" : `${unread.items.length}${unread.hasMore ? "+" : ""}`;
   const canUseCommissionerPortal = hasAnyPermission(
     session.user.permissions,
     COMMISSIONER_PORTAL_PERMISSIONS
@@ -201,21 +258,22 @@ export function HomePage() {
         <SeasonBand
           isAdmin={session.user.roles.includes("admin")}
           isPlaying={playingSeasonId !== undefined}
+          playoffLabel={isPlayoffs ? (yourMatch?.label ?? null) : null}
           season={seasonLoad.season}
+          stage={seasonPlay === null ? null : isPlayoffs ? "Playoffs" : "Regular season"}
           week={week}
         />
       )}
 
       {season && playingSeasonId ? (
         <YourWeek
-          notifications={notifications?.items ?? null}
+          notifications={unread?.items ?? (notifications === "error" ? "error" : null)}
           season={season}
-          schedule={schedule}
           seasonId={playingSeasonId}
           unreadBadge={unreadBadge}
           userId={userId}
           weeklyAddButton={weeklyAdd.renderButton("psl-home-week-go")}
-          week={week}
+          yourMatch={play === "loading" || play === "error" ? play : yourMatch}
         />
       ) : null}
 
@@ -243,12 +301,16 @@ export function HomePage() {
 function SeasonBand({
   isAdmin,
   isPlaying,
+  playoffLabel,
   season,
+  stage,
   week
 }: {
   isAdmin: boolean;
   isPlaying: boolean;
+  playoffLabel: string | null;
   season: ProfileCurrentSeason;
+  stage: "Playoffs" | "Regular season" | null;
   week: HomeWeek | null;
 }) {
   const titleId = useId();
@@ -280,18 +342,20 @@ function SeasonBand({
   const isUpcoming = season.state === "upcoming";
   // The profile gives a player an upcoming season only when they joined it; an admin gets the next one either way (#743).
   const eyebrow = !isUpcoming ? "Current season" : isAdmin ? "Upcoming season" : "Your next season";
-  const weekLabel = week ? `Week ${week.roundNumber} of ${week.count}` : null;
-  const weekDates = week?.roundStartDate
-    ? `${formatShortDate(week.roundStartDate)} – ${formatShortDate(addDays(week.roundStartDate, 6))}`
-    : null;
-  const stage = season.seasonProgress?.matches.some((match) => match.isPlayoff) ? "Playoffs" : "Regular season";
+  // The playoffs have no weeks: the band names the viewer's playoff match instead.
+  const isPlayoffs = stage === "Playoffs";
+  const weekLabel = week && !isPlayoffs ? `Week ${week.roundNumber} of ${week.count}` : null;
+  const weekDates =
+    week?.roundStartDate && !isPlayoffs
+      ? `${formatShortDate(week.roundStartDate)} – ${formatShortDate(addDays(week.roundStartDate, 6))}`
+      : null;
   const detail = isUpcoming
     ? season.startDate
       ? `Starts ${formatDate(season.startDate)}`
       : null
     : isPlaying
-      ? [stage, weekLabel, weekDates].filter(Boolean).join(" · ")
-      : [weekLabel, "You're not playing; you can view it as an admin"].filter(Boolean).join(" · ");
+      ? [stage, playoffLabel, weekLabel, weekDates].filter(Boolean).join(" · ")
+      : [isPlayoffs ? stage : weekLabel, "You're not playing; you can view it as an admin"].filter(Boolean).join(" · ");
 
   return (
     <section aria-labelledby={titleId} className="psl-home-season">
@@ -341,21 +405,19 @@ function SeasonBand({
 function YourWeek({
   notifications,
   season,
-  schedule,
   seasonId,
   unreadBadge,
   userId,
   weeklyAddButton,
-  week
+  yourMatch
 }: {
-  notifications: SeasonNotification[] | null;
+  notifications: SeasonNotification[] | "error" | null;
   season: ProfileCurrentSeason;
-  schedule: ScheduleLoad;
   seasonId: string;
   unreadBadge: string;
   userId: string;
   weeklyAddButton: ReactNode;
-  week: HomeWeek | null;
+  yourMatch: YourMatch | "loading" | "error" | null;
 }) {
   const headingId = useId();
   const linkState = { seasonName: season.seasonName };
@@ -372,7 +434,20 @@ function YourWeek({
         Your week
       </h2>
       <div className="psl-home-week">
-        <MatchCard schedule={schedule} seasonId={seasonId} userId={userId} week={week} />
+        {yourMatch !== null && typeof yourMatch === "object" && yourMatch.kind === "match" ? (
+          <MatchCard label={yourMatch.label} match={yourMatch.match} seasonId={seasonId} userId={userId} />
+        ) : (
+          <WeekCard className="psl-home-week-card-wide" title="Your match">
+            {yourMatch === "loading" || yourMatch === "error" || yourMatch === null ? (
+              <p className="psl-home-week-sub">{yourMatch === "loading" ? "Loading…" : "Not available"}</p>
+            ) : (
+              <>
+                <p className="psl-home-week-big">{yourMatch.text}</p>
+                {yourMatch.detail ? <p className="psl-home-week-sub">{yourMatch.detail}</p> : null}
+              </>
+            )}
+          </WeekCard>
+        )}
         <WeekCard title="Standing">
           <p className="psl-home-week-big">
             {rank ? (
@@ -394,7 +469,9 @@ function YourWeek({
           <div className="psl-home-week-weekly-add">{weeklyAddButton}</div>
         </WeekCard>
         <WeekCard badge={<UnreadBadge count={unreadBadge} />} className="psl-home-week-card-wide" title="Notifications">
-          {notifications === null ? null : notifications.length === 0 ? (
+          {notifications === null ? null : notifications === "error" ? (
+            <p className="psl-home-week-sub">Not available</p>
+          ) : notifications.length === 0 ? (
             <p className="psl-home-week-sub">No unread notifications.</p>
           ) : (
             <ul className="psl-home-notification-list">
@@ -408,7 +485,8 @@ function YourWeek({
               ))}
             </ul>
           )}
-          <Link className="psl-home-week-go" to="/profile">
+          {/* Profile opens its Notifications view for this link; plain /profile starts on the dashboard. */}
+          <Link className="psl-home-week-go" to="/profile?view=notifications">
             All notifications<span aria-hidden="true"> ›</span>
           </Link>
         </WeekCard>
@@ -418,53 +496,49 @@ function YourWeek({
 }
 
 function MatchCard({
-  schedule,
+  label,
+  match,
   seasonId,
-  userId,
-  week
+  userId
 }: {
-  schedule: ScheduleLoad;
+  label: string;
+  match: ScheduleMatch;
   seasonId: string;
   userId: string;
-  week: HomeWeek | null;
 }) {
-  if (schedule === "loading" || schedule === "error") {
-    return (
-      <WeekCard className="psl-home-week-card-wide" title="Your match">
-        <p className="psl-home-week-sub">{schedule === "loading" ? "Loading…" : "Not available"}</p>
-      </WeekCard>
-    );
-  }
+  // Shows the card again when the match starts, so Enter the result shows without a reload, as on the match page.
+  const [, showAgain] = useReducer((count: number) => count + 1, 0);
+  const start = agreedMatchStart(match);
+  useTimerAt(start?.getTime() ?? null, showAgain);
+  const hasStarted = start !== null && start.getTime() <= appNow();
 
-  const match =
-    schedule && week
-      ? schedule.matches.find(
-          (candidate) =>
-            candidate.roundNumber === week.roundNumber &&
-            [candidate.playerOne?.id, candidate.playerTwo?.id, candidate.byePlayer?.id].includes(userId)
-        )
-      : undefined;
-
-  if (!match || !week) {
-    return (
-      <WeekCard className="psl-home-week-card-wide" title="Your match">
-        <p className="psl-home-week-big">No match this week</p>
-      </WeekCard>
+  // The schedule doesn't say who entered a result; the result the match page reads does (#741 frame 3).
+  const isEntered = match.resultSummary?.status === "entered";
+  const [readResult, setReadResult] = useState<MatchResult | null>(null);
+  useEffect(() => {
+    if (!isEntered) {
+      return;
+    }
+    let isCurrent = true;
+    void loadMatchResult(seasonId, match.id).then(
+      (result) => {
+        // An answer for an earlier match, or one that lands after the card moved on, is dropped.
+        if (isCurrent && result.matchId === match.id) {
+          setReadResult(result);
+        }
+      },
+      // The card keeps the schedule's neutral wording.
+      () => undefined
     );
-  }
-
-  if (match.isBye) {
-    return (
-      <WeekCard className="psl-home-week-card-wide" title="Your match">
-        <p className="psl-home-week-big">Bye this week</p>
-        <p className="psl-home-week-sub">{`No match in Week ${week.roundNumber}`}</p>
-      </WeekCard>
-    );
-  }
+    return () => {
+      isCurrent = false;
+    };
+  }, [isEntered, match.id, seasonId]);
+  const result = isEntered && readResult?.matchId === match.id ? readResult : null;
 
   const opponent = match.playerOne?.id === userId ? match.playerTwo : match.playerOne;
   const opponentName = slotPlayerName(opponent);
-  const { isDue, status, step } = matchStep(match, userId, opponentName);
+  const { isDue, status, step } = matchStep(match, result, userId, opponentName, hasStarted);
 
   return (
     <WeekCard className={`psl-home-week-card-wide${isDue ? " psl-home-week-card-hot" : ""}`} title="Your match">
@@ -473,7 +547,7 @@ function MatchCard({
         <span>{`vs ${opponentName}`}</span>
       </p>
       <p className="psl-home-week-sub">
-        <span>{`Week ${week.roundNumber}`}</span>
+        <span>{label}</span>
         <span aria-hidden="true"> · </span>
         <span className="psl-home-week-chip">{status}</span>
       </p>
@@ -488,13 +562,17 @@ function MatchCard({
   );
 }
 
-// The match's state and the player's next step, in the match page's words.
+// The match's state and the player's next step, in the match page's words. A result read after the schedule is
+// newer than its summary, so an entry settled meanwhile shows as settled.
 function matchStep(
   match: ScheduleMatch,
+  readResult: MatchResult | null,
   userId: string,
-  opponentName: string
+  opponentName: string,
+  hasStarted: boolean
 ): { isDue: boolean; status: string; step: string } {
-  const result = match.resultSummary;
+  const entrantId = readResult ? pendingEntrantId(readResult) : null;
+  const result = readResult ? summaryOf(readResult, entrantId) : match.resultSummary;
   if (result?.status === "confirmed") {
     const score = winnerFirstScore(
       result.winnerUserId,
@@ -507,18 +585,46 @@ function matchStep(
   if (result?.status === "dispute") {
     return { isDue: false, status: "Disputed", step: "Open match" };
   }
-  // shortcut: the schedule doesn't say who entered the result, so Home can't tell "Waiting for {opponent}" from
-  // "Confirm or dispute"; the match page says which. Upgrade if the schedule's result summary names the player.
   if (result?.status === "entered") {
-    return { isDue: true, status: "Awaiting confirmation", step: "Open match" };
+    // Only the player who answers the entry has something to do.
+    if (entrantId === userId) {
+      return { isDue: false, status: `Waiting for ${opponentName}`, step: "Open match" };
+    }
+    return entrantId
+      ? { isDue: true, status: `${opponentName} entered a result`, step: "Confirm or dispute" }
+      : { isDue: false, status: "Awaiting confirmation", step: "Open match" };
   }
-  if (match.status === "forfeit" || match.status === "cancelled") {
-    return { isDue: false, status: formatLifecyclePhase(match.status), step: "Open match" };
+  const ended = [match.status, result?.status].find((status) => status === "forfeit" || status === "cancelled");
+  if (ended) {
+    return { isDue: false, status: formatLifecyclePhase(ended), step: "Open match" };
   }
   const agreedTime = formatAgreedMatchTime(match);
-  return agreedTime
+  if (!agreedTime) {
+    return { isDue: true, status: "Time not set", step: "Agree a time" };
+  }
+  // The server takes a result only once the agreed start has passed.
+  return hasStarted
     ? { isDue: true, status: agreedTime, step: "Enter the result" }
-    : { isDue: true, status: "Time not set", step: "Agree a time" };
+    : { isDue: false, status: agreedTime, step: "Open match" };
+}
+
+// Who entered the unanswered entry of a pending result, which the other player confirms or disputes (#498).
+function pendingEntrantId(result: MatchResult): string | null {
+  return result.status === "pending"
+    ? (result.submissions.find((submission) => submission.kind === "entry")?.userId ?? null)
+    : null;
+}
+
+// A read result in the schedule summary's terms.
+function summaryOf(result: MatchResult, entrantId: string | null): ScheduleResultSummary {
+  return {
+    displayText: "",
+    playerOneGameWins: result.playerOneGameWins,
+    playerTwoGameWins: result.playerTwoGameWins,
+    status:
+      result.status === "pending" ? (entrantId ? "entered" : "tbd") : result.status === "disputed" ? "dispute" : result.status,
+    winnerUserId: result.winnerUserId
+  };
 }
 
 function WeekCard({
@@ -555,6 +661,94 @@ function UnreadBadge({ count }: { count: string }) {
       <span className="is-sr-only">{`${count} unread notification${count === "1" ? "" : "s"}`}</span>
     </span>
   );
+}
+
+// A published bracket, or a phase past the regular season, means the playoffs: no regular week is current then.
+function isPlayoffStage(play: SeasonPlay): boolean {
+  return play.bracket !== null || play.phase === "pre_playoffs" || play.phase === "playoffs";
+}
+
+function findYourMatch(play: SeasonPlay, userId: string, week: HomeWeek | null): YourMatch {
+  if (isPlayoffStage(play)) {
+    if (play.bracket === null) {
+      return { detail: null, kind: "note", label: null, text: "Waiting for the playoff bracket" };
+    }
+    // The viewer's earliest undecided bracket match; none once they are out, or never seeded.
+    const next = play.bracket.matches
+      .filter((match) => !match.winnerUserId && [match.playerOneUserId, match.playerTwoUserId].includes(userId))
+      .sort((first, second) => first.roundNumber - second.roundNumber || first.matchNumber - second.matchNumber)[0];
+    if (!next) {
+      return { detail: null, kind: "note", label: null, text: "No playoff match" };
+    }
+    if (!next.matchId || !next.playerOneUserId || !next.playerTwoUserId) {
+      return { detail: next.label, kind: "note", label: next.label, text: "Waiting for your opponent" };
+    }
+    return { kind: "match", label: next.label, match: scheduleMatchOf(next, next.matchId, play.schedule) };
+  }
+
+  const match =
+    play.schedule && week
+      ? play.schedule.matches.find(
+          (candidate) =>
+            candidate.roundNumber === week.roundNumber &&
+            [candidate.playerOne?.id, candidate.playerTwo?.id, candidate.byePlayer?.id].includes(userId)
+        )
+      : undefined;
+  if (!match || !week) {
+    return { detail: null, kind: "note", label: null, text: "No match this week" };
+  }
+  if (match.isBye) {
+    return { detail: `No match in Week ${week.roundNumber}`, kind: "note", label: null, text: "Bye this week" };
+  }
+  return { kind: "match", label: `Week ${week.roundNumber}`, match };
+}
+
+// A bracket match as a schedule match, its players named from the season's schedule roster.
+function scheduleMatchOf(match: PlayoffMatch, matchId: string, schedule: SeasonSchedule | null): ScheduleMatch {
+  const player = (id: string | null): SchedulePlayer | null =>
+    id === null
+      ? null
+      : (schedule?.participants.find((participant) => participant.id === id) ?? {
+          avatarUrl: null,
+          displayName: null,
+          id,
+          username: "player"
+        });
+  return {
+    agreedMatchDate: match.agreedMatchDate,
+    agreedMatchTimeAt: match.agreedMatchTimeAt,
+    agreedMatchTimeSetByUserId: match.agreedMatchTimeSetByUserId,
+    byePlayer: null,
+    id: matchId,
+    isBye: false,
+    playerOne: player(match.playerOneUserId),
+    playerTwo: player(match.playerTwoUserId),
+    resultSummary: match.resultStatus
+      ? {
+          displayText: "",
+          playerOneGameWins: null,
+          playerTwoGameWins: null,
+          status: match.resultStatus,
+          winnerUserId: match.winnerUserId
+        }
+      : null,
+    roundLabel: match.label,
+    roundNumber: match.roundNumber,
+    roundStartDate: null,
+    status: "scheduled"
+  };
+}
+
+// An answer, or null when the server says it has none (this not-found code).
+async function orNotFound<T>(load: Promise<T>, notFoundCode: string): Promise<T | null> {
+  try {
+    return await load;
+  } catch (caught) {
+    if (caught instanceof ApiClientError && caught.code === notFoundCode) {
+      return null;
+    }
+    throw caught;
+  }
 }
 
 // The latest week started by today's league date, else the first: the Season page's current week (#514).

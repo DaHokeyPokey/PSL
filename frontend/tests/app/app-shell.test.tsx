@@ -3,7 +3,7 @@
 import { lazy, useEffect, type ReactNode } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { MemoryDataRouter } from "../dataRouter";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
@@ -303,9 +303,9 @@ function createProfileRouteFetch({
   });
 }
 
-function renderProfileShell() {
+function renderProfileShell(path = "/profile") {
   return render(
-    <MemoryDataRouter initialEntries={["/profile"]}>
+    <MemoryDataRouter initialEntries={[path]}>
       <AppRoutes />
     </MemoryDataRouter>
   );
@@ -473,7 +473,10 @@ function homeSchedulePlayer(id: string, name: string): Record<string, unknown> {
 }
 
 // Nine weeks; in Week 3 the signed-in player (user-1) plays Troi unless the test changes that match.
-function homeScheduleResponse(weekThreeMatch: Record<string, unknown> = {}): Response {
+function homeScheduleResponse(
+  weekThreeMatch: Record<string, unknown> = {},
+  participants: Array<Record<string, unknown>> = []
+): Response {
   return jsonResponse({
     schedule: {
       id: "schedule-1",
@@ -524,9 +527,108 @@ function homeScheduleResponse(weekThreeMatch: Record<string, unknown> = {}): Res
       ],
       validation: { is_valid: true, blockers: [], expected_rounds: 9, expected_pairings: 1 },
       warnings: [],
-      participants: []
+      participants
     }
   });
+}
+
+// The schedule's word that a result was entered and waits for an answer; it doesn't say who entered it.
+const HOME_ENTERED_SUMMARY = {
+  result_summary: {
+    status: "entered",
+    winner_user_id: null,
+    player_one_game_wins: null,
+    player_two_game_wins: null,
+    display_text: "Awaiting confirmation"
+  }
+};
+
+// Week 3's result as the match page reads it: an entry by this player, waiting for an answer, unless overridden.
+function homeMatchResultResponse(entrantId: string, overrides: Record<string, unknown> = {}): Response {
+  return jsonResponse({
+    result: {
+      id: "result-3",
+      match_id: "match-3",
+      status: "pending",
+      winner_user_id: null,
+      player_one_game_wins: null,
+      player_two_game_wins: null,
+      attempt_number: 1,
+      auto_confirm_at: "2026-12-17T17:00:00Z",
+      submissions: [
+        {
+          id: "submission-1",
+          user_id: entrantId,
+          kind: "entry",
+          winner_user_id: "user-1",
+          player_one_game_wins: 2,
+          player_two_game_wins: 1,
+          note: null,
+          season_deck_id: null,
+          season_deck_name: null,
+          has_deck: false,
+          submitted_deck: null,
+          submitted_at: "2026-12-15T15:00:00Z",
+          updated_at: "2026-12-15T15:00:00Z"
+        }
+      ],
+      ...overrides
+    }
+  });
+}
+
+// A published four-player bracket with these matches.
+function homePlayoffBracket(matches: Array<Record<string, unknown>>): Record<string, unknown> {
+  return {
+    id: "bracket-1",
+    season_id: "season-1",
+    status: "published",
+    size: 4,
+    schedule: {
+      id: "playoff-schedule-1",
+      season_id: "season-1",
+      kind: "playoff",
+      status: "published",
+      version: 1,
+      published_at: "2026-12-14T12:00:00Z"
+    },
+    generated_at: "2026-12-13T12:00:00Z",
+    generated_by_user_id: "user-9",
+    published_at: "2026-12-14T12:00:00Z",
+    published_by_user_id: "user-9",
+    finalized_at: null,
+    finalized_by_user_id: null,
+    reopened_at: null,
+    reopened_by_user_id: null,
+    champion_user_id: null,
+    seeds: [],
+    matches,
+    warnings: []
+  };
+}
+
+function homePlayoffMatch(fields: Record<string, unknown>): Record<string, unknown> {
+  return {
+    id: `playoff-${String(fields.match_id ?? fields.label)}`,
+    round_number: 1,
+    match_number: 1,
+    label: "Semifinal 1",
+    bracket_stage: "semifinal",
+    match_id: null,
+    player_one_seed_number: 1,
+    player_one_user_id: null,
+    player_two_seed_number: 4,
+    player_two_user_id: null,
+    winner_user_id: null,
+    loser_user_id: null,
+    winner_place: null,
+    loser_place: null,
+    agreed_match_time_at: null,
+    agreed_match_date: null,
+    agreed_match_time_set_by_user_id: null,
+    result_status: "tbd",
+    ...fields
+  };
 }
 
 function homeNotification(id: number, title: string, createdAt: string): Record<string, unknown> {
@@ -552,7 +654,11 @@ function homeNotification(id: number, title: string, createdAt: string): Record<
 
 // The Weekly Add the season workspace's button reads (#742): the season, then each week's allowance.
 function homeWeeklySubmissionResponse(weekNumber: number, openWeeks: number[]): Response {
-  return jsonResponse({
+  return jsonResponse(homeWeeklySubmissionBody(weekNumber, openWeeks));
+}
+
+function homeWeeklySubmissionBody(weekNumber: number, openWeeks: number[]): Record<string, unknown> {
+  return {
     submission: {
       week_number: weekNumber,
       items: [],
@@ -576,32 +682,43 @@ function homeWeeklySubmissionResponse(weekNumber: number, openWeeks: number[]): 
         locked_weeks: []
       }
     }
-  });
+  };
 }
 
 // Home with this profile season, the signed-in player's permissions, unread notifications, and the season's
 // schedule and Weekly Add. Pins today to Tue, Dec 15 (Week 3) unless pinToday is false.
 function mockHome({
+  bracket = null,
   currentSeason,
+  matchResult,
   notifications = [],
   openWeeks = [3],
   permissions = [],
+  phase = "regular_season",
   pinToday = false,
   profile,
   roles,
   schedule = () => homeScheduleResponse()
 }: {
+  // The published bracket; none answers playoff_not_found.
+  bracket?: Record<string, unknown> | null;
   currentSeason?: Record<string, unknown>;
-  notifications?: Array<Record<string, unknown>>;
+  // Week 3's result, read when the schedule says one was entered.
+  matchResult?: () => Response | Promise<Response>;
+  // Unread notifications, or "error" when they fail to load.
+  notifications?: Array<Record<string, unknown>> | "error";
   openWeeks?: number[];
   permissions?: string[];
-  pinToday?: boolean;
+  // The season's lifecycle phase.
+  phase?: string;
+  // true for HOME_NOW, or the moment to pin Date to.
+  pinToday?: boolean | Date;
   profile?: () => Response | Promise<Response>;
   roles?: string[];
   schedule?: () => Response;
 } = {}) {
   if (pinToday) {
-    vi.useFakeTimers({ now: HOME_NOW, toFake: ["Date"] });
+    vi.useFakeTimers({ now: pinToday === true ? HOME_NOW : pinToday, toFake: ["Date"] });
   }
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -619,11 +736,27 @@ function mockHome({
       url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" &&
       method === "GET"
     ) {
-      return jsonResponse({ items: notifications, pagination: { limit: 25, offset: 0, has_more: false } });
+      return notifications === "error"
+        ? jsonResponse({ detail: "Internal notification trace" }, { status: 500 })
+        : jsonResponse({ items: notifications, pagination: { limit: 25, offset: 0, has_more: false } });
     }
 
     if (url === "/api/v1/seasons/season-1/schedule?view=published" && method === "GET") {
       return schedule();
+    }
+
+    if (url === "/api/v1/seasons/season-1/playoffs" && method === "GET") {
+      return bracket
+        ? jsonResponse({ playoff_bracket: bracket })
+        : jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 });
+    }
+
+    if (url === "/api/v1/seasons/season-1/matches/match-3/result" && method === "GET" && matchResult) {
+      return matchResult();
+    }
+
+    if (url === "/api/v1/seasons/season-1/card-pool/weekly-submission" && method === "PUT") {
+      return jsonResponse({ ...homeWeeklySubmissionBody(3, openWeeks), deck_changes: [] });
     }
 
     if (url === "/api/v1/seasons/season-1" && method === "GET") {
@@ -635,7 +768,7 @@ function mockHome({
           status: "active",
           season_start_date: "2026-11-29",
           current_user_role: "member",
-          lifecycle_phase: "regular_season",
+          lifecycle_phase: phase,
           weekly_add_current_week: 3
         }
       });
@@ -1722,6 +1855,31 @@ describe("AppShell", () => {
     expect(readCalls()).toBe(1);
     expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
+  });
+
+  // Home's All notifications asks for the Notifications view (#742); plain /profile stays on the dashboard.
+  it.each([
+    ["/profile", false],
+    ["/profile?view=notifications", true]
+  ])("opens %s on the Notifications view only when asked", async (path, opensNotifications) => {
+    const server = unreadNotificationServer(3);
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+
+    renderProfileShell(path);
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    const notificationsButton = screen.getByRole("button", { name: "Notifications" });
+    if (opensNotifications) {
+      const panel = await screen.findByRole("region", { name: "Notifications" });
+      expect(await within(panel).findAllByRole("button", { name: /^Season \d+ – / })).toHaveLength(3);
+      expect(notificationsButton.getAttribute("aria-pressed")).toBe("true");
+    } else {
+      await act(async () => {
+        await new Promise((resolve) => window.setTimeout(resolve, 50));
+      });
+      expect(screen.queryByRole("region", { name: "Notifications" })).toBeNull();
+      expect(notificationsButton.getAttribute("aria-pressed")).toBe("false");
+    }
   });
 
   it("pages through every unread notification with Load more, and reads ones from a later page (#641)", async () => {
@@ -3978,7 +4136,6 @@ describe("Home page (#742, #744)", () => {
         .getAllByRole("listitem")
         .map((item) => item.querySelector(".psl-home-notification-title")?.textContent)
     ).toEqual(["Troi set your Week 3 match time", "Season 4 rules were updated", "Worf confirmed your Week 2 result"]);
-    expect(within(notifications).getByRole("link", { name: "All notifications" }).getAttribute("href")).toBe("/profile");
 
     // Go to: a player gets Profile, with the unread badge, and Vault / Deck Builder.
     expect(homeTileTitles()).toEqual(["Profile", "Vault / Deck Builder"]);
@@ -4046,26 +4203,6 @@ describe("Home page (#742, #744)", () => {
 
   it.each([
     [
-      "a time agreed",
-      { agreed_match_time_at: "2026-12-18T01:00:00Z", agreed_match_date: "2026-12-17" },
-      "Thu, Dec 17, 8:00 PM EST",
-      "Enter the result"
-    ],
-    [
-      "a result entered",
-      {
-        result_summary: {
-          status: "entered",
-          winner_user_id: null,
-          player_one_game_wins: null,
-          player_two_game_wins: null,
-          display_text: "Awaiting confirmation"
-        }
-      },
-      "Awaiting confirmation",
-      "Open match"
-    ],
-    [
       "a disputed result",
       {
         result_summary: {
@@ -4120,6 +4257,292 @@ describe("Home page (#742, #744)", () => {
     expect(within(match).getByRole("link", { name: step }).getAttribute("href")).toBe(
       "/seasons/season-1/matches/match-3"
     );
+  });
+
+  // R1: a result can be entered only once the agreed start has passed, as on the match page (#735).
+  it.each([
+    ["later this week", "2026-12-18T01:00:00Z", "2026-12-17", "Thu, Dec 17, 8:00 PM EST", "Open match", false],
+    ["at its start", "2026-12-15T17:00:00Z", "2026-12-15", "Tue, Dec 15, 12:00 PM EST", "Enter the result", true],
+    ["already past", "2026-12-14T01:00:00Z", "2026-12-13", "Sun, Dec 13, 8:00 PM EST", "Enter the result", true]
+  ])(
+    "shows a match agreed for %s with its time, and Enter the result only from its start",
+    async (_when, agreedAt, agreedDate, status, step, isDue) => {
+      mockHome({
+        currentSeason: HOME_PLAYER_SEASON,
+        pinToday: true,
+        schedule: () => homeScheduleResponse({ agreed_match_time_at: agreedAt, agreed_match_date: agreedDate })
+      });
+
+      renderHomeShell();
+
+      const match = await screen.findByRole("article", { name: "Your match" });
+      expect(await within(match).findByText(status)).toBeTruthy();
+      expect(within(match).getByRole("link", { name: step }).getAttribute("href")).toBe(
+        "/seasons/season-1/matches/match-3"
+      );
+      expect(within(match).queryByRole("link", { name: step === "Open match" ? "Enter the result" : "Open match" })).toBeNull();
+      expect(match.classList.contains("psl-home-week-card-hot")).toBe(isDue);
+    }
+  );
+
+  it("offers Enter the result once a date agreed without a time begins, at New York midnight, without a reload", async () => {
+    // Half a second before Wed, Dec 16 begins in New York.
+    mockHome({
+      currentSeason: HOME_PLAYER_SEASON,
+      pinToday: new Date("2026-12-16T04:59:59.500Z"),
+      schedule: () => homeScheduleResponse({ agreed_match_date: "2026-12-16" })
+    });
+
+    renderHomeShell();
+
+    const match = await screen.findByRole("article", { name: "Your match" });
+    expect(await within(match).findByText(/^Wed, Dec 16\b/)).toBeTruthy();
+    expect(within(match).getByRole("link", { name: "Open match" })).toBeTruthy();
+    expect(within(match).queryByRole("link", { name: "Enter the result" })).toBeNull();
+
+    vi.setSystemTime(new Date("2026-12-16T05:00:00.000Z"));
+
+    expect(await within(match).findByRole("link", { name: "Enter the result" }, { timeout: 2000 })).toBeTruthy();
+    expect(screen.getByRole("article", { name: "Your match" })).toBe(match);
+  });
+
+  // R2: the schedule doesn't say who entered a result; the result the match page reads does (#741 frame 3).
+  it.each([
+    ["the player who entered it", "user-1", "Waiting for Troi", "Open match", false],
+    ["the player who answers it", "user-2", "Troi entered a result", "Confirm or dispute", true]
+  ])("shows an entered result to %s with their next step", async (_who, entrantId, status, step, isDue) => {
+    const fetchMock = mockHome({
+      currentSeason: HOME_PLAYER_SEASON,
+      matchResult: () => homeMatchResultResponse(entrantId),
+      pinToday: true,
+      schedule: () => homeScheduleResponse(HOME_ENTERED_SUMMARY)
+    });
+
+    renderHomeShell();
+
+    const match = await screen.findByRole("article", { name: "Your match" });
+    expect(await within(match).findByText(status)).toBeTruthy();
+    expect(within(match).getByRole("link", { name: step }).getAttribute("href")).toBe(
+      "/seasons/season-1/matches/match-3"
+    );
+    expect(match.classList.contains("psl-home-week-card-hot")).toBe(isDue);
+    // Only this week's entered match is read.
+    expect(fetchMock.mock.calls.filter(([input]) => String(input).endsWith("/result")).map(([input]) => String(input))).toEqual([
+      "/api/v1/seasons/season-1/matches/match-3/result"
+    ]);
+  });
+
+  it("keeps a neutral Awaiting confirmation when the entered result can't be read", async () => {
+    mockHome({
+      currentSeason: HOME_PLAYER_SEASON,
+      matchResult: () => jsonResponse({ detail: "Internal result trace" }, { status: 500 }),
+      pinToday: true,
+      schedule: () => homeScheduleResponse(HOME_ENTERED_SUMMARY)
+    });
+
+    renderHomeShell();
+
+    const match = await screen.findByRole("article", { name: "Your match" });
+    expect(await within(match).findByText("Awaiting confirmation")).toBeTruthy();
+    expect(within(match).getByRole("link", { name: "Open match" })).toBeTruthy();
+    expect(match.classList.contains("psl-home-week-card-hot")).toBe(false);
+    expect(match.textContent).not.toContain("Internal result trace");
+  });
+
+  it("shows the settled result when the entry is confirmed while Home reads it", async () => {
+    mockHome({
+      currentSeason: HOME_PLAYER_SEASON,
+      matchResult: () =>
+        homeMatchResultResponse("user-2", {
+          status: "confirmed",
+          winner_user_id: "user-1",
+          player_one_game_wins: 2,
+          player_two_game_wins: 1,
+          auto_confirm_at: null
+        }),
+      pinToday: true,
+      schedule: () => homeScheduleResponse(HOME_ENTERED_SUMMARY)
+    });
+
+    renderHomeShell();
+
+    const match = await screen.findByRole("article", { name: "Your match" });
+    expect(await within(match).findByText("You won 2-1")).toBeTruthy();
+    expect(within(match).getByRole("link", { name: "Open match" })).toBeTruthy();
+    expect(within(match).queryByText("Troi entered a result")).toBeNull();
+    expect(within(match).queryByRole("link", { name: "Confirm or dispute" })).toBeNull();
+  });
+
+  // R3: once the regular season is over, Home shows the playoffs, never the last regular match.
+  it.each([
+    [
+      "an assigned playoff match",
+      homePlayoffBracket([
+        homePlayoffMatch({ match_id: "match-p1", player_one_user_id: "user-1", player_two_user_id: "user-3" })
+      ]),
+      "Playoffs · Semifinal 1",
+      ["vs Worf", "Semifinal 1", "Time not set"],
+      { name: "Agree a time", href: "/seasons/season-1/matches/match-p1" }
+    ],
+    [
+      "a bracket slot still waiting for its opponent",
+      homePlayoffBracket([
+        homePlayoffMatch({
+          match_id: "match-p1",
+          player_one_user_id: "user-1",
+          player_two_user_id: "user-3",
+          winner_user_id: "user-1",
+          loser_user_id: "user-3",
+          result_status: "confirmed"
+        }),
+        homePlayoffMatch({
+          round_number: 2,
+          match_number: 3,
+          label: "Championship",
+          bracket_stage: "championship",
+          player_one_user_id: "user-1"
+        })
+      ]),
+      "Playoffs · Championship",
+      ["Waiting for your opponent", "Championship"],
+      null
+    ],
+    ["no published bracket yet", null, "Playoffs", ["Waiting for the playoff bracket"], null]
+  ])("shows %s in the playoffs, not the last regular match", async (_case, bracket, band, card, link) => {
+    mockHome({
+      bracket,
+      currentSeason: HOME_PLAYER_SEASON,
+      phase: "playoffs",
+      pinToday: true,
+      // Week 3 against Troi is over; the regular schedule's roster names the playoff opponent.
+      schedule: () =>
+        homeScheduleResponse(
+          {
+            status: "completed",
+            result_summary: {
+              status: "confirmed",
+              winner_user_id: "user-1",
+              player_one_game_wins: 2,
+              player_two_game_wins: 0,
+              display_text: "Planeswalker wins 2-0"
+            }
+          },
+          [homeSchedulePlayer("user-1", "Planeswalker"), homeSchedulePlayer("user-2", "Troi"), homeSchedulePlayer("user-3", "Worf")]
+        )
+    });
+
+    renderHomeShell();
+
+    const season = await screen.findByRole("region", { name: "Season 4" });
+    expect(await within(season).findByText(band)).toBeTruthy();
+    expect(season.textContent).not.toMatch(/Regular season|Week 3/);
+    const match = screen.getByRole("article", { name: "Your match" });
+    for (const text of card) {
+      expect(await within(match).findByText(text)).toBeTruthy();
+    }
+    expect(match.textContent).not.toMatch(/Troi|Week 3|won/);
+    expect(
+      Array.from(match.querySelectorAll("a"), (anchor) => ({ name: anchor.textContent?.replace(" ›", ""), href: anchor.getAttribute("href") }))
+    ).toEqual(link ? [link] : []);
+  });
+
+  // R4: the packs left follow a Weekly Add saved in its window or in the page, without a reload.
+  it("updates the packs left after a Weekly Add saved in its own window, and not for another season's", async () => {
+    let packsRemaining = "2 packs (30 cards) left of 15";
+    const fetchMock = mockHome({
+      currentSeason: HOME_PLAYER_SEASON,
+      pinToday: true,
+      profile: () => profileResponse({ currentSeason: { ...HOME_PLAYER_SEASON, packs_remaining: packsRemaining } })
+    });
+    const profileLoads = () =>
+      fetchMock.mock.calls.filter(([input]) => String(input) === "/api/v1/profile/me").length;
+    const weeklyAddWindow = new BroadcastChannel("psl");
+    onTestFinished(() => weeklyAddWindow.close());
+
+    renderHomeShell();
+
+    const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
+    expect(within(weeklyAdd).getByText("2 packs left")).toBeTruthy();
+    await within(weeklyAdd).findByRole("button", { name: "Weekly Add" });
+    const loadsBefore = profileLoads();
+
+    packsRemaining = "1 pack (15 cards) left of 15";
+    weeklyAddWindow.postMessage({ deckIds: [], from: "weekly-add-window", seasonId: "season-2", type: "season-pool-changed" });
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    });
+    expect(profileLoads()).toBe(loadsBefore);
+    expect(within(weeklyAdd).getByText("2 packs left")).toBeTruthy();
+
+    weeklyAddWindow.postMessage({ deckIds: [], from: "weekly-add-window", seasonId: "season-1", type: "season-pool-changed" });
+
+    expect(await within(weeklyAdd).findByText("1 pack left")).toBeTruthy();
+    expect(screen.getByRole("article", { name: "Weekly Add" })).toBe(weeklyAdd);
+    expect(screen.queryByText("Loading your season…")).toBeNull();
+  });
+
+  it("updates the packs left after a Weekly Add saved in the page when the browser blocks its window", async () => {
+    let packsRemaining = "2 packs (30 cards) left of 15";
+    mockHome({
+      currentSeason: HOME_PLAYER_SEASON,
+      pinToday: true,
+      profile: () => profileResponse({ currentSeason: { ...HOME_PLAYER_SEASON, packs_remaining: packsRemaining } })
+    });
+    const user = userEvent.setup();
+
+    renderHomeShell();
+
+    const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
+    const button = await within(weeklyAdd).findByRole("button", { name: "Weekly Add" });
+    await waitFor(() => {
+      expect(button.getAttribute("aria-disabled")).toBe("false");
+    });
+    await user.click(button);
+    const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    expect(within(dialog).getByText("Your browser blocked the window, so it's shown here.")).toBeTruthy();
+
+    packsRemaining = "1 pack (15 cards) left of 15";
+    await user.click(await within(dialog).findByRole("button", { name: "Save Weekly Add" }));
+    await confirmStep(user, "Save Weekly Add");
+
+    expect(await within(weeklyAdd).findByText("1 pack left")).toBeTruthy();
+    expect(screen.getByRole("article", { name: "Weekly Add" })).toBe(weeklyAdd);
+  });
+
+  // R5: All notifications opens Profile's Notifications view, with every unread one, in one click.
+  it("opens Profile's Notifications view from All notifications, without a second click", async () => {
+    mockHome({
+      currentSeason: HOME_PLAYER_SEASON,
+      notifications: [
+        homeNotification(4, "Troi set your Week 3 match time", "2026-12-15T15:00:00Z"),
+        homeNotification(3, "Season 4 rules were updated", "2026-12-12T15:00:00Z"),
+        homeNotification(2, "Worf confirmed your Week 2 result", "2026-12-11T15:00:00Z"),
+        homeNotification(1, "Season 4 settings changed", "2026-12-10T15:00:00Z")
+      ],
+      pinToday: true
+    });
+    const user = userEvent.setup();
+
+    renderHomeShell();
+
+    const notifications = await screen.findByRole("article", { name: "Notifications" });
+    await user.click(within(notifications).getByRole("link", { name: "All notifications" }));
+
+    // All four unread, the one Home's three-line preview leaves out too, each named by its season and kind.
+    const panel = await screen.findByRole("region", { name: "Notifications" });
+    expect(await within(panel).findAllByRole("button", { name: /^Season 4 – / })).toHaveLength(4);
+  });
+
+  it("says the notifications aren't available when they fail to load, not an empty list", async () => {
+    mockHome({ currentSeason: HOME_PLAYER_SEASON, notifications: "error", pinToday: true });
+
+    renderHomeShell();
+
+    const notifications = await screen.findByRole("article", { name: "Notifications" });
+    expect(await within(notifications).findByText("Not available")).toBeTruthy();
+    expect(within(notifications).queryByText("No unread notifications.")).toBeNull();
+    expect(notifications.textContent).not.toContain("Internal notification trace");
+    expect(within(notifications).getByRole("link", { name: "All notifications" })).toBeTruthy();
   });
 
   it("says Bye this week on a bye week, with no match to open", async () => {
