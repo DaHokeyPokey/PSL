@@ -27,15 +27,6 @@ vi.mock("../src/api/profile", async (importOriginal) => ({
   })
 }));
 
-// And the top bar's unread read, which runs with every page move (#697); it fails like an unreachable server, which
-// shows no count. Tests of the count run it with mockImplementation.
-vi.mock("../src/api/seasons", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../src/api/seasons")>()),
-  loadNavUnreadNotifications: vi.fn(async () => {
-    throw new Error("The top bar's unread read is not part of this test.");
-  })
-}));
-
 // jsdom has no window.open. Viewers open their own windows (#475), so every test starts with the browser
 // blocking them, which shows the in-page pop-up; a test that wants a window sets the return value.
 beforeEach(() => {

@@ -213,7 +213,8 @@ test.describe("season journeys", () => {
         const deckId = await newSeasonDeck(playerPage, seasonPath, playerTwo);
         await playerPage.goto(`${seasonHref}/matches/${played.id}`);
         const answer = playerPage.getByRole("region", { name: `${shownName(playerOne)} entered the result` });
-        await expect(answer.getByText(`${shownName(playerOne)} won 2-1`, { exact: true })).toBeVisible();
+        // The Match page draws scores with an en dash, as its mockup does; the Season board keeps hyphens (#790).
+        await expect(answer.getByText(`${shownName(playerOne)} won 2–1`, { exact: true })).toBeVisible();
         await answer.getByLabel("Deck you played (optional)").selectOption(deckId);
         await answer.getByRole("button", { name: "Confirm result", exact: true }).click();
         await playerPage.getByRole("dialog", { name: "Confirm result" }).getByRole("button", { name: "Confirm result" }).click();

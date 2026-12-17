@@ -5,15 +5,94 @@ import { readFileSync } from "node:fs";
 // jsdom applies no stylesheet, so tests that ask what app.css gives an element work it out here.
 export const appStyles = readFileSync("src/styles/app.css", "utf-8").replace(/\r\n/g, "\n");
 
-export type CssRule = { body: string; selector: string };
+// `media` holds the @media queries the rule sits in, outermost first; it counts only where they all match.
+export type CssRule = { body: string; media: string[]; selector: string };
 
-// Every innermost rule, so rules inside @media blocks count too; a statement like @import before a rule is not its selector.
+// The screen a cascade is worked out for: the desktop frame the mockups draw at 1440px, or a 390px phone.
+export type Viewport = { height: number; width: number };
+export const DESKTOP_VIEWPORT: Viewport = { height: 900, width: 1440 };
+export const PHONE_VIEWPORT: Viewport = { height: 844, width: 390 };
+
+// Every innermost rule with the @media blocks around it; a statement like @import before a rule is not its selector.
 // The minified Bulma file leaves out each rule's last semicolon, so every body ends with one here.
 function parseRules(source: string): CssRule[] {
-  return [...source.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
-    body: /;\s*$|^\s*$/.test(match[2]) ? match[2] : `${match[2]};`,
-    selector: (match[1].split(";").pop() ?? "").trim()
-  }));
+  const css = source.replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules: CssRule[] = [];
+  const blocks: Array<{ hasChildren: boolean; prelude: string }> = [];
+  let start = 0;
+  for (let index = 0; index < css.length; index += 1) {
+    if (css[index] === "{") {
+      const parent = blocks.at(-1);
+      if (parent) {
+        parent.hasChildren = true;
+      }
+      blocks.push({ hasChildren: false, prelude: (css.slice(start, index).split(";").pop() ?? "").trim() });
+      start = index + 1;
+    } else if (css[index] === "}") {
+      const block = blocks.pop();
+      if (block && !block.hasChildren) {
+        const body = css.slice(start, index);
+        rules.push({
+          body: /;\s*$|^\s*$/.test(body) ? body : `${body};`,
+          media: blocks.map((outer) => outer.prelude).filter((prelude) => prelude.startsWith("@media")),
+          selector: block.prelude
+        });
+      }
+      start = index + 1;
+    }
+  }
+  return rules;
+}
+
+const REM_PIXELS = 16;
+
+function pixels(length: string): number {
+  const match = /^(\d+(?:\.\d+)?)(px|rem|em)$/.exec(length);
+  if (!match) {
+    throw new Error(`cssCascade does not know the media query length "${length}".`);
+  }
+  return Number(match[1]) * (match[2] === "px" ? 1 : REM_PIXELS);
+}
+
+// One media type or feature, such as "screen" or "(max-width: 768px)". A light-scheme device with motion on.
+function featureMatches(feature: string, viewport: Viewport): boolean {
+  if (feature === "all" || feature === "screen") {
+    return true;
+  }
+  if (feature === "print") {
+    return false;
+  }
+  const match = /^\(\s*([\w-]+)\s*:\s*([^)]+?)\s*\)$/.exec(feature);
+  const [name, value] = match ? [match[1], match[2]] : ["", ""];
+  switch (name) {
+    case "min-width":
+      return viewport.width >= pixels(value);
+    case "max-width":
+      return viewport.width <= pixels(value);
+    case "min-height":
+      return viewport.height >= pixels(value);
+    case "max-height":
+      return viewport.height <= pixels(value);
+    case "prefers-reduced-motion":
+      return value === "no-preference";
+    case "prefers-color-scheme":
+      return value === "light";
+  }
+  // A new kind of query must be taught here, not silently taken as true or false.
+  throw new Error(`cssCascade does not know the media query "${feature}".`);
+}
+
+// "@media print, screen and (min-width: 769px)": any comma-separated query whose parts all match.
+export function mediaMatches(prelude: string, viewport: Viewport): boolean {
+  return prelude
+    .replace(/^@media\s*/, "")
+    .split(",")
+    .some((query) =>
+      query
+        .trim()
+        .split(/\s+and\s+/)
+        .every((feature) => featureMatches(feature.trim(), viewport))
+    );
 }
 
 // Parsed once: the stylesheets don't change while the tests run.
@@ -102,39 +181,43 @@ function matches(element: Element, selector: string): boolean {
 /**
  * The value app.css gives `element` for `property`, or undefined when no rule sets it there (it inherits or keeps its
  * initial value). The !important declaration wins first, then the more specific selector, then the later rule.
- * Rules in @media blocks count as if their query matched, so a rule that wins at any width wins here.
+ * A rule in @media blocks counts only when every query matches `viewport`, the 1440px desktop unless a test asks for
+ * the phone; @container rules count as if their query matched.
  * `states` are pseudo-classes taken as true for the element and its ancestors, such as ":hover" or ":focus-visible".
  * A list of properties, a shorthand and its longhands, gives the value that wins among all of them, as the browser does.
  */
 export function cascadedValue(
   element: Element,
   property: string | string[],
-  states: string[] = []
+  states: string[] = [],
+  viewport: Viewport = DESKTOP_VIEWPORT
 ): string | undefined {
-  return cascade(appRules, element, property, states);
+  return cascade(appRules, element, property, states, viewport);
 }
 
 // The same with Bulma's rules before app.css's, as the browser has them, so a Bulma rule that wins shows.
 export function browserCascadedValue(
   element: Element,
   property: string | string[],
-  states: string[] = []
+  states: string[] = [],
+  viewport: Viewport = DESKTOP_VIEWPORT
 ): string | undefined {
-  return cascade(browserRules, element, property, states);
+  return cascade(browserRules, element, property, states, viewport);
 }
 
 function cascade(
   rules: readonly CssRule[],
   element: Element,
   property: string | string[],
-  states: string[]
+  states: string[],
+  viewport: Viewport
 ): string | undefined {
   const pattern = propertyPattern(property);
   let winner: { important: boolean; specificity: number; value: string } | undefined;
   for (const rule of rules) {
     const value = [...rule.body.matchAll(pattern)].pop()?.[1].trim();
-    // Only a rule that sets the property needs its selectors matched, the slow part.
-    if (value === undefined) {
+    // Only a rule that sets the property needs its media and selectors matched, the slow part.
+    if (value === undefined || !rule.media.every((prelude) => mediaMatches(prelude, viewport))) {
       continue;
     }
     const matching = selectorList(rule.selector).filter((selector) => matches(element, withStates(selector, states)));

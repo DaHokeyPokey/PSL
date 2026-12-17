@@ -199,7 +199,7 @@ describe("auth route behavior", () => {
       });
       // The rules below follow the page up through the shell: .container, main, .psl-app.
       const main = page.parentElement?.parentElement;
-      expect(page.parentElement?.className).toBe("container");
+      expect(page.parentElement?.className).toBe("container is-fluid");
       expect(main?.className).toBe("psl-main");
       expect(main?.parentElement?.className).toBe("psl-app");
       // A signed-in, unverified player has the navbar above the page.
