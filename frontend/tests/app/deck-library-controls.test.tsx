@@ -491,7 +491,7 @@ describe("Deck Library density", () => {
 
   it("shrinks the pane-relative deck-box minimum and stacks actions for Small density", () => {
     expect(normalizedAppStyles).toContain(
-      ".psl-deck-home-grid.psl-deck-home-grid-density-small {\n  --psl-deck-home-card-min: 9.5rem;"
+      ".psl-deck-home-grid.psl-deck-home-grid-density-small {\n  --psl-deck-home-card-min: 7.25rem;"
     );
     expect(normalizedAppStyles).toContain(
       ".psl-deck-home-grid-density-small .psl-deck-home-card-actions {\n  grid-template-columns: minmax(0, 1fr);"

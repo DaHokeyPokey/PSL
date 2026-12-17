@@ -84,41 +84,25 @@ describe("Vault card table view", () => {
     expect(densityButtons.map((button) => button.disabled)).toEqual([true, true]);
 
     const table = within(vaultPanel).getByRole("table", { name: "Vault cards" });
+    // The mockup's nine columns (#788); the Columns chooser keeps Mana value, Type and Release date.
     expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
       "Select",
-      "Art",
-      "Name",
-      "Mana cost",
-      "Mana value",
-      "Type",
+      "Card",
+      "Cost",
       "Set",
-      "Release date",
       "Rarity",
       "Finish",
-      "Quantity",
+      "Qty",
       "Selected",
       "Actions"
     ]);
-    // Card thumbnails keep a portrait card shape instead of the Deck Library's landscape art crop.
-    expect(normalizedAppStyles).toMatch(/\.psl-vault-card-table-art \{\n {2}width: 1\.6rem;\n {2}height: 2\.25rem;/);
+    // Card thumbnails keep a portrait card shape instead of the Deck Library's landscape art crop, before the name.
+    expect(normalizedAppStyles).toMatch(/\.psl-vault-card-table-art \{\n {2}width: 1\.25rem;\n {2}height: 1\.75rem;/);
     const boltCells = within(tableRow(table, "Lightning Bolt")).getAllByRole("cell");
-    expect(within(boltCells[3] as HTMLElement).getByLabelText("Mana cost R")).toBeTruthy();
-    expect(within(boltCells[3] as HTMLElement).getByRole("img", { name: "red mana" }).className).toBe("ms ms-cost ms-r");
-    // The fixture set has no release date.
-    expect(boltCells.slice(4, 11).map((cell) => cell.textContent)).toEqual([
-      "1",
-      "Instant",
-      "Magic 2010",
-      "—",
-      "Common",
-      "Nonfoil",
-      "3"
-    ]);
-    // A decorative card-type icon sits before the type text.
-    expect(boltCells[5]?.firstElementChild?.className).toBe("ms ms-instant psl-card-type-icon");
-    expect(boltCells[5]?.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
-    const serraTypeCell = within(tableRow(table, "Serra Angel")).getAllByRole("cell")[5];
-    expect(serraTypeCell?.firstElementChild?.className).toBe("ms ms-creature psl-card-type-icon");
+    expect(boltCells[1]?.querySelector(".psl-vault-card-table-art")).toBeTruthy();
+    expect(within(boltCells[2] as HTMLElement).getByLabelText("Mana cost R")).toBeTruthy();
+    expect(within(boltCells[2] as HTMLElement).getByRole("img", { name: "red mana" }).className).toBe("ms ms-cost ms-r");
+    expect(boltCells.slice(3, 7).map((cell) => cell.textContent)).toEqual(["M10 146", "Common", "Nonfoil", "3"]);
     expect(within(vaultPanel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
     expect(fetchMock.mock.calls.length).toBe(requestCount);
     expect(paneContent(vaultPanel).querySelector(".psl-vault-source-range")?.textContent).toBe(rangeText);
@@ -184,7 +168,9 @@ describe("Vault card table view", () => {
       })
     );
     const table = within(vaultPanel).getByRole("table", { name: "Vault cards" });
-    const setCell = (code: string) => table.querySelector(`td[title="${code}"]`) as HTMLElement;
+    // The cell reads "M10 146" (#788); its title names the set.
+    const setCell = (code: string) =>
+      [...table.querySelectorAll("td[title]")].find((cell) => cell.textContent?.startsWith(`${code} `)) as HTMLElement;
 
     for (const code of ["M10", "SLP"]) {
       const symbol = setCell(code).firstElementChild;
@@ -196,10 +182,12 @@ describe("Vault card table view", () => {
     }
     // No image leaves the plain text.
     expect(setCell("PXYZ").firstElementChild).toBeNull();
-    // Symbols are decorative, so each cell's accessible name is just the set name.
-    for (const setName of ["Magic 2010", "Secret Lair Promo", "Unknown Promos"]) {
-      expect(within(table).getByRole("cell", { name: setName })).toBeTruthy();
-    }
+    // Symbols are decorative, so each cell reads its code and number; the title names the set.
+    expect(["M10", "SLP", "PXYZ"].map((code) => setCell(code).getAttribute("title"))).toEqual([
+      "Magic 2010",
+      "Secret Lair Promo",
+      "Unknown Promos"
+    ]);
   });
 
   it("keeps selection, inspect, and profile delete working across views", async () => {
@@ -255,14 +243,14 @@ describe("Vault card table view", () => {
     const table = within(vaultPanel).getByRole("table", { name: "Vault cards" });
     expect(within(table).queryByRole("button", { name: "Add one Lightning Bolt" })).toBeNull();
     await user.click(within(table).getByRole("checkbox", { name: "Select Lightning Bolt" }));
-    expect(within(table).getByLabelText("1 selected Lightning Bolt card").textContent).toBe("x1");
+    expect(within(table).getByLabelText("1 selected Lightning Bolt card").textContent).toBe("1");
     const addOne = within(table).getByRole("button", { name: "Add one Lightning Bolt" });
     await user.click(addOne);
     await user.click(addOne);
-    expect(within(table).getByLabelText("3 selected Lightning Bolt cards").textContent).toBe("x3");
+    expect(within(table).getByLabelText("3 selected Lightning Bolt cards").textContent).toBe("3");
     // Lightning Bolt has 3 owned copies, so the count stops there.
     expect(addOne).toHaveProperty("disabled", true);
-    expect(within(tableRow(table, "Lightning Bolt")).getAllByRole("cell")[10]?.textContent).toBe("3");
+    expect(within(tableRow(table, "Lightning Bolt")).getAllByRole("cell")[6]?.textContent).toBe("3");
 
     await user.click(within(viewGroup).getByRole("button", { name: "Grid view" }));
     const boltTile = await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" });
@@ -347,6 +335,12 @@ describe("Vault card table sorting, columns, and unowned cards", () => {
     renderVaultRoute();
     const vaultPanel = await openLoadedVault(user);
     await openTableView(user, vaultPanel);
+    // Mana value, Type and Release date start hidden (#788).
+    await user.click(within(vaultPanel).getByText("Columns"));
+    const chooser = within(vaultPanel).getByRole("group", { name: "Show columns" });
+    for (const name of ["Mana value", "Type", "Release date"]) {
+      await user.click(within(chooser).getByRole("checkbox", { name }));
+    }
     const table = within(vaultPanel).getByRole("table", { name: "Vault cards" });
     const orderSelect = within(vaultPanel).getByLabelText("Order source cards") as HTMLSelectElement;
     const clickHeader = (name: string) =>
@@ -357,16 +351,22 @@ describe("Vault card table sorting, columns, and unowned cards", () => {
 
     // The default card-number order has no column.
     expect(sortedHeaders(table)).toEqual([]);
-    for (const name of ["Select", "Art", "Mana cost", "Type", "Selected", "Actions"]) {
+    for (const name of ["Select", "Cost", "Type", "Selected", "Actions"]) {
       expect(within(within(table).getByRole("columnheader", { name })).queryByRole("button", { name })).toBeNull();
     }
+    // A Type cell starts with a decorative card-type icon.
+    const typeCell = (name: string) => within(tableRow(table, name)).getAllByRole("cell")[4];
+    expect(typeCell(bolt)?.textContent).toBe("Instant");
+    expect(typeCell(bolt)?.firstElementChild?.className).toBe("ms ms-instant psl-card-type-icon");
+    expect(typeCell(bolt)?.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
+    expect(typeCell(serra)?.firstElementChild?.className).toBe("ms ms-creature psl-card-type-icon");
 
-    await clickHeader("Name");
-    expect(sortedHeaders(table)).toEqual(["Name ascending"]);
+    await clickHeader("Card");
+    expect(sortedHeaders(table)).toEqual(["Card ascending"]);
     expect(orderSelect.value).toBe("name_asc");
     expect(tableCardNames(table)).toEqual([aang, bolt, serra]);
-    await clickHeader("Name");
-    expect(sortedHeaders(table)).toEqual(["Name descending"]);
+    await clickHeader("Card");
+    expect(sortedHeaders(table)).toEqual(["Card descending"]);
     expect(orderSelect.value).toBe("name_desc");
     expect(tableCardNames(table)).toEqual([serra, bolt, aang]);
 
@@ -382,10 +382,10 @@ describe("Vault card table sorting, columns, and unowned cards", () => {
     expect(tableCardNames(table)).toEqual([aang, serra, bolt]);
 
     // Equal quantities fall back to the name.
-    await clickHeader("Quantity");
+    await clickHeader("Qty");
     expect(orderSelect.value).toBe("quantity_asc");
     expect(tableCardNames(table)).toEqual([aang, serra, bolt]);
-    await clickHeader("Quantity");
+    await clickHeader("Qty");
     expect(tableCardNames(table)).toEqual([bolt, serra, aang]);
 
     await clickHeader("Mana value");
@@ -404,8 +404,12 @@ describe("Vault card table sorting, columns, and unowned cards", () => {
     const releaseDate = within(boltRow).getByText("Fri, Jul 17, 2009");
     expect(releaseDate.tagName).toBe("TIME");
     expect(releaseDate.getAttribute("datetime")).toBe("2009-07-17");
-    expect(boltRow.querySelector(".tag.psl-rarity-tag.psl-rarity-tag-common")?.textContent).toBe("Common");
-    expect(tableRow(table, aang).querySelector(".psl-rarity-tag.psl-rarity-tag-mythic")?.textContent).toBe("Mythic");
+    // The rarity filter's colored dot, then the name (#788).
+    const rarityCell = (row: HTMLElement) => row.querySelector(".psl-rarity-swatch")?.parentElement;
+    expect(boltRow.querySelector(".psl-rarity-swatch.psl-rarity-common")?.getAttribute("aria-hidden")).toBe("true");
+    expect(rarityCell(boltRow)?.textContent).toBe("Common");
+    expect(tableRow(table, aang).querySelector(".psl-rarity-swatch.psl-rarity-mythic")).toBeTruthy();
+    expect(rarityCell(tableRow(table, aang))?.textContent).toBe("Mythic");
   });
 
   it("hides optional columns from the column chooser and remembers the choice", async () => {
@@ -418,39 +422,45 @@ describe("Vault card table sorting, columns, and unowned cards", () => {
 
     await user.click(within(vaultPanel).getByText("Columns"));
     const chooser = within(vaultPanel).getByRole("group", { name: "Show columns" });
-    // Select, Name, and Actions always show.
-    expect(within(chooser).getAllByRole("checkbox").map((box) => box.parentElement?.textContent?.trim())).toEqual([
-      "Art",
-      "Mana cost",
-      "Mana value",
-      "Type",
-      "Set",
-      "Release date",
-      "Rarity",
-      "Finish",
-      "Quantity",
-      "Selected"
+    // Select, Card, and Actions always show; Mana value, Type and Release date start hidden (#788).
+    const boxes = within(chooser).getAllByRole("checkbox") as HTMLInputElement[];
+    expect(boxes.map((box) => [box.parentElement?.textContent?.trim(), box.checked])).toEqual([
+      ["Art", true],
+      ["Cost", true],
+      ["Mana value", false],
+      ["Type", false],
+      ["Set", true],
+      ["Release date", false],
+      ["Rarity", true],
+      ["Finish", true],
+      ["Qty", true],
+      ["Selected", true]
     ]);
 
+    // Art is the Card column's thumbnail, so hiding it drops the picture, not a column.
     await user.click(within(chooser).getByRole("checkbox", { name: "Art" }));
     await user.click(within(chooser).getByRole("checkbox", { name: "Release date" }));
     const hiddenHeaders = [
       "Select",
-      "Name",
-      "Mana cost",
-      "Mana value",
-      "Type",
+      "Card",
+      "Cost",
       "Set",
+      "Release date",
       "Rarity",
       "Finish",
-      "Quantity",
+      "Qty",
       "Selected",
       "Actions"
     ];
     const table = within(vaultPanel).getByRole("table", { name: "Vault cards" });
     expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual(hiddenHeaders);
-    expect(within(tableRow(table, "Lightning Bolt")).getAllByRole("cell")).toHaveLength(11);
-    expect(JSON.parse(window.localStorage.getItem(VAULT_COLUMNS_STORAGE_KEY) ?? "null")).toEqual(["art", "released"]);
+    expect(within(tableRow(table, "Lightning Bolt")).getAllByRole("cell")).toHaveLength(10);
+    expect(table.querySelector(".psl-vault-card-table-art")).toBeNull();
+    expect(JSON.parse(window.localStorage.getItem(VAULT_COLUMNS_STORAGE_KEY) ?? "null")).toEqual([
+      "manaValue",
+      "type",
+      "art"
+    ]);
     // The Deck Library keeps its own choice.
     expect(window.localStorage.getItem("psl.deckLibrary.columns")).toBeNull();
 
@@ -498,7 +508,7 @@ describe("Vault card table sorting, columns, and unowned cards", () => {
     expect(setCardRequests().map((url) => [url.searchParams.get("sets"), url.searchParams.get("limit")])).toEqual([
       ["m10", "200"]
     ]);
-    expect(paneContent(vaultPanel).querySelector(".psl-vault-source-total")?.textContent).toBe(
+    expect(paneContent(vaultPanel).querySelector(".psl-vault-results-count")?.textContent).toBe(
       "1 / 2 owned · 1 printing · 3 copies"
     );
 
@@ -513,8 +523,8 @@ describe("Vault card table sorting, columns, and unowned cards", () => {
     expect(unownedRow.getAttribute("draggable")).not.toBe("true");
     expect(within(unownedRow).getByRole("checkbox", { name: "Select Ornithopter" })).toHaveProperty("disabled", true);
     // An unowned printing has no Vault row, so no finish.
-    expect(within(unownedRow).getAllByRole("cell")[9]?.textContent).toBe("—");
-    expect(within(unownedRow).getAllByRole("cell")[10]?.textContent).toBe("0");
+    expect(within(unownedRow).getAllByRole("cell")[5]?.textContent).toBe("—");
+    expect(within(unownedRow).getAllByRole("cell")[6]?.textContent).toBe("0");
     expect(within(unownedRow).queryByRole("button", { name: "Delete Ornithopter" })).toBeNull();
 
     // Dragging the unowned row adds nothing to the deck.
@@ -534,6 +544,6 @@ describe("Vault card table sorting, columns, and unowned cards", () => {
     // Turning the toggle off returns to owned cards only.
     await user.click(within(vaultPanel).getByRole("checkbox", { name: "Show unowned cards" }));
     expect(tableCardNames(within(vaultPanel).getByRole("table", { name: "Vault cards" }))).toEqual(["Lightning Bolt"]);
-    expect(paneContent(vaultPanel).querySelector(".psl-vault-source-total")?.textContent).toBe("1 printing · 3 copies");
+    expect(paneContent(vaultPanel).querySelector(".psl-vault-results-count")?.textContent).toBe("1 printing · 3 copies");
   });
 });

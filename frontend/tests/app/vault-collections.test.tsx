@@ -22,6 +22,7 @@ import {
   profileVaultEnvelope,
   renderVaultRoute,
   requestUrl,
+  setCompletionRow,
   setSearchResponse,
   verifiedUserResponse
 } from "./vault-test-support";
@@ -142,7 +143,7 @@ async function openCollection(user: ReturnType<typeof userEvent.setup>) {
   const library = await screen.findByRole("region", { name: "Decks" });
   await user.click(await within(library).findByRole("button", { name: /^Core Set.*cards/ }));
   const panel = screen.getByRole("region", { name: "Core Set" });
-  await within(panel).findByText("Magic 2010: 2 out of 249");
+  await within(panel).findByText(setCompletionRow("Magic 2010: 2 / 249"));
   return panel;
 }
 
@@ -213,7 +214,7 @@ describe("Collections (#283)", () => {
     });
     // The new Collection opens with its Vault cards and sets.
     const panel = screen.getByRole("region", { name: "Core Set" });
-    expect(await within(panel).findByText("Magic 2010: 2 out of 249")).toBeTruthy();
+    expect(await within(panel).findByText(setCompletionRow("Magic 2010: 2 / 249"))).toBeTruthy();
     expect(within(panel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
   });
 
@@ -237,10 +238,10 @@ describe("Collections (#283)", () => {
     await user.click(within(within(library).getByRole("group", { name: "Deck library view" })).getByRole("button", { name: "Grid view" }));
 
     const panel = await openCollection(user);
-    expect(within(panel).getByText("Secret Lair Promo: 0 cards")).toBeTruthy();
-    expect(within(panel).getByText("Value: $7.25")).toBeTruthy();
+    expect(within(panel).getByText(setCompletionRow("Secret Lair Promo: 0 cards"))).toBeTruthy();
+    expect(within(panel).getByText("Value $7.25")).toBeTruthy();
     expect(within(panel).getByText("1 card has no price")).toBeTruthy();
-    expect(within(panel).getByText("Prices from Scryfall as of the last card sync, Dec 7, 2026, 10:00 PM EST.")).toBeTruthy();
+    expect(within(panel).getByText("Prices from the last Scryfall sync, Dec 7, 2026, 10:00 PM EST.")).toBeTruthy();
     expect(within(panel).queryByText("Deck composition")).toBeNull();
     expect(within(panel).getByRole("list", { name: "Deck status" }).textContent).toBe("4 cards");
     for (const name of ["Save Deck", "Discard Deck", "Change cover"]) {
@@ -305,10 +306,10 @@ describe("Collections (#283)", () => {
     await user.click(screen.getByRole("button", { name: "Save Vault" }));
     await confirmStep(user, "Save Vault");
 
-    expect(await within(panel).findByText("Magic 2010: 1 out of 249")).toBeTruthy();
+    expect(await within(panel).findByText(setCompletionRow("Magic 2010: 1 / 249"))).toBeTruthy();
     expect(within(panel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
     expect(within(panel).getByRole("article", { name: "Ornithopter" })).toBeTruthy();
-    expect(within(panel).getByText("Value: $1.25")).toBeTruthy();
+    expect(within(panel).getByText("Value $1.25")).toBeTruthy();
     expect(within(panel).getByRole("list", { name: "Deck status" }).textContent).toBe("1 card");
   }, 20000);
 
@@ -332,8 +333,8 @@ describe("Collections (#283)", () => {
     await user.click(screen.getByRole("button", { name: /^Back to (Season )?decks$/i }));
     await user.click(await screen.findByRole("button", { name: /^Core Set.*1 card/ }));
     const collection = screen.getByRole("region", { name: "Core Set" });
-    expect(await within(collection).findByText("Magic 2010: 1 out of 249")).toBeTruthy();
-    expect(within(collection).getByText("Value: $1.25")).toBeTruthy();
+    expect(await within(collection).findByText(setCompletionRow("Magic 2010: 1 / 249"))).toBeTruthy();
+    expect(within(collection).getByText("Value $1.25")).toBeTruthy();
 
     // Burn's draft is untouched.
     const reopenedBurn = await openDeckFromHome(user, "Burn");
@@ -403,7 +404,7 @@ describe("Collections (#283)", () => {
     // The second save's reads answer first; the first save's deck list answers last.
     answer(2, true);
     answer(2, false);
-    expect(await within(panel).findByText("Magic 2010: 0 out of 249")).toBeTruthy();
+    expect(await within(panel).findByText(setCompletionRow("Magic 2010: 0 / 249"))).toBeTruthy();
     answer(1, false);
     answer(1, true);
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));

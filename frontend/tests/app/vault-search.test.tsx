@@ -28,6 +28,7 @@ import {
   dragSelectedTileToTarget,
   generatedSearchCards,
   requestUrl,
+  resultsCount,
   searchSetFixture,
   verifiedUserResponse,
   type SearchCardFixture,
@@ -70,7 +71,7 @@ async function requestSearchPagesTwoAndThree(user: ReturnType<typeof userEvent.s
   await openSourceFromHome(user, "Card Search");
   await user.click(screen.getByRole("button", { name: "Search" }));
   await waitFor(() => {
-    expect(screen.getByText("1-100 out of 305 cards")).toBeTruthy();
+    expect(screen.getByText(resultsCount("1–100 of 305"))).toBeTruthy();
   });
   const pageSelect = screen.getByLabelText("Vault source page");
   await user.selectOptions(pageSelect, "2");
@@ -124,7 +125,7 @@ describe("Vault search and filters", () => {
 
     expect(await within(searchPanel).findByText("No cards match this search.")).toBeTruthy();
     expect(within(searchPanel).queryByText("Search to show cards.")).toBeNull();
-    expect(screen.getByText("0 out of 0 cards")).toBeTruthy();
+    expect(screen.getByText(resultsCount("0 of 0"))).toBeTruthy();
   });
 
   it("pages, orders, and resizes with the submitted filters, not unsubmitted edits", async () => {
@@ -143,7 +144,7 @@ describe("Vault search and filters", () => {
     await user.click(screen.getByRole("checkbox", { name: "Rare" }));
     await user.click(screen.getByRole("button", { name: "Search" }));
     await waitFor(() => {
-      expect(screen.getByText("1-100 out of 150 cards")).toBeTruthy();
+      expect(screen.getByText(resultsCount("1–100 of 150"))).toBeTruthy();
     });
 
     // Unsubmitted edits to both the text query and a checkbox filter.
@@ -155,7 +156,7 @@ describe("Vault search and filters", () => {
 
     await user.click(screen.getByRole("button", { name: "Next source page" }));
     await waitFor(() => {
-      expect(screen.getByText("101-150 out of 150 cards")).toBeTruthy();
+      expect(screen.getByText(resultsCount("101–150 of 150"))).toBeTruthy();
     });
     await user.selectOptions(screen.getByLabelText("Order source cards"), "name_desc");
     await waitFor(() => {
@@ -163,7 +164,7 @@ describe("Vault search and filters", () => {
     });
     await user.selectOptions(screen.getByLabelText("Cards per page"), "50");
     await waitFor(() => {
-      expect(screen.getByText("1-50 out of 150 cards")).toBeTruthy();
+      expect(screen.getByText(resultsCount("1–50 of 150"))).toBeTruthy();
     });
 
     const requests = cardSearchRequests(fetchMock);
@@ -204,7 +205,7 @@ describe("Vault search and filters", () => {
 
     sourcePanel = await openSourceFromHome(user, "Vault");
     expect((within(paneContent(sourcePanel)).getByLabelText("Card search", { selector: "input" }) as HTMLInputElement).value).toBe("");
-    expect(within(paneContent(sourcePanel)).getByRole("button", { name: "Colors" }).textContent).toContain("Any");
+    expect(colorPips(within(paneContent(sourcePanel)).getByRole("button", { name: "Colors" }))).toEqual([]);
     expect(within(sourcePanel).getByRole("img", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeTruthy();
     expect(within(sourcePanel).getByRole("img", { name: SERRA_ANGEL_CARD.name })).toBeTruthy();
 
@@ -222,13 +223,13 @@ describe("Vault search and filters", () => {
     expect((within(paneContent(sourcePanel)).getByLabelText("Card search", { selector: "input" }) as HTMLInputElement).value).toBe(
       "Counterspell"
     );
-    expect(within(paneContent(sourcePanel)).getByRole("button", { name: "Colors" }).textContent).toContain("1");
+    expect(colorPips(within(paneContent(sourcePanel)).getByRole("button", { name: "Colors" }))).toEqual(["ms-u"]);
     expect(within(sourcePanel).getByRole("img", { name: COUNTERSPELL_CARD.name })).toBeTruthy();
     expect(within(sourcePanel).queryByRole("img", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeNull();
 
     sourcePanel = await openSourceFromHome(user, "Vault");
     expect((within(paneContent(sourcePanel)).getByLabelText("Card search", { selector: "input" }) as HTMLInputElement).value).toBe("Serra");
-    expect(within(paneContent(sourcePanel)).getByRole("button", { name: "Colors" }).textContent).toContain("1");
+    expect(colorPips(within(paneContent(sourcePanel)).getByRole("button", { name: "Colors" }))).toEqual(["ms-w"]);
     expect(within(sourcePanel).queryByRole("img", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeNull();
     expect(within(sourcePanel).getByRole("img", { name: SERRA_ANGEL_CARD.name })).toBeTruthy();
   }, 20000);
@@ -258,8 +259,8 @@ describe("Vault search and filters", () => {
     expect(vaultPanel.querySelector(".psl-vault-search-card-grid")).toBeTruthy();
     expect(within(vaultPanel).getByRole("img", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeTruthy();
     expect(within(vaultPanel).getByRole("img", { name: SERRA_ANGEL_CARD.name })).toBeTruthy();
-    expect(within(vaultPanel).getByText("1-2 out of 2 cards")).toBeTruthy();
-    expect(within(vaultPanel).getByText("2 printings · 2 copies")).toBeTruthy();
+    // A Vault counts printings and copies only; the page box shows the page (#788).
+    expect(within(vaultPanel).getByText(resultsCount("2 printings · 2 copies"))).toBeTruthy();
     expect(screen.getByRole("button", { name: "First source page" })).toHaveProperty("disabled", true);
     expect(screen.getByRole("button", { name: "Next source page" })).toHaveProperty("disabled", true);
 
@@ -321,10 +322,9 @@ describe("Vault search and filters", () => {
     await user.click(screen.getByRole("button", { name: "Set" }));
     expect(screen.getByLabelText("Search sets")).toBeTruthy();
     await user.type(screen.getByLabelText("Search sets"), "Magic");
-    expect(clearAll()?.disabled).toBe(false);
-    await user.click(clearAll() as HTMLButtonElement);
-    expect(screen.queryByLabelText("Search sets")).toBeNull();
+    // Typed text is no filter chip, so Clear all waits for one (#788).
     expect(clearAll()).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Set" }));
 
     await user.type(screen.getByLabelText("Card search", { selector: "input" }), "Counterspell");
     await user.click(screen.getByRole("button", { name: "Colors" }));
@@ -339,7 +339,7 @@ describe("Vault search and filters", () => {
     await user.click(clearAll() as HTMLButtonElement);
 
     expect((screen.getByLabelText("Card search", { selector: "input" }) as HTMLInputElement).value).toBe("");
-    expect(screen.getByRole("button", { name: "Colors" }).textContent).toContain("Any");
+    expect(colorPips(screen.getByRole("button", { name: "Colors" }))).toEqual([]);
     expect(within(searchPanel).getByText("Search to show cards.")).toBeTruthy();
     expect(within(searchPanel).queryByRole("img", { name: "Lightning Bolt" })).toBeNull();
     expect(within(searchPanel).queryByRole("img", { name: "Serra Angel" })).toBeNull();
@@ -362,13 +362,13 @@ describe("Vault search and filters", () => {
 
     expect(pageSizeSelect.value).toBe("100");
     expect(pageSelect.value).toBe("1");
-    expect(screen.getByText("0 out of 0 cards")).toBeTruthy();
+    expect(screen.getByText(resultsCount("0 of 0"))).toBeTruthy();
     expect(within(searchPanel).queryAllByRole("article")).toHaveLength(0);
 
     await user.click(screen.getByRole("button", { name: "Search" }));
 
     await waitFor(() => {
-      expect(screen.getByText("1-100 out of 305 cards")).toBeTruthy();
+      expect(screen.getByText(resultsCount("1–100 of 305"))).toBeTruthy();
     });
     expect(screen.getByRole("button", { name: "First source page" })).toHaveProperty("disabled", true);
     expect(screen.getByRole("button", { name: "Next source page" })).toHaveProperty("disabled", false);
@@ -378,21 +378,21 @@ describe("Vault search and filters", () => {
     await user.selectOptions(pageSizeSelect, "200");
 
     await waitFor(() => {
-      expect(screen.getByText("1-200 out of 305 cards")).toBeTruthy();
+      expect(screen.getByText(resultsCount("1–200 of 305"))).toBeTruthy();
     });
     expect(within(searchPanel).getAllByRole("img")).toHaveLength(200);
 
     await user.click(screen.getByRole("button", { name: "Next source page" }));
 
     await waitFor(() => {
-      expect(screen.getByText("201-305 out of 305 cards")).toBeTruthy();
+      expect(screen.getByText(resultsCount("201–305 of 305"))).toBeTruthy();
     });
     expect(within(searchPanel).getAllByRole("img")).toHaveLength(105);
 
     await user.selectOptions(orderSelect, "mana_desc");
 
     await waitFor(() => {
-      expect(screen.getByText("1-200 out of 305 cards")).toBeTruthy();
+      expect(screen.getByText(resultsCount("1–200 of 305"))).toBeTruthy();
     });
     expect(within(searchPanel).getAllByRole("img")[0].getAttribute("alt")).toBe("Serra Angel");
   });
@@ -406,10 +406,10 @@ describe("Vault search and filters", () => {
     // Page 2 answers first; page 3 is still out.
     await answerCardSearch(heldSearches[0]);
     expect(screen.getByRole("button", { name: "Searching" })).toBeTruthy();
-    expect(screen.getByText("1-100 out of 305 cards")).toBeTruthy();
+    expect(screen.getByText(resultsCount("1–100 of 305"))).toBeTruthy();
 
     await answerCardSearch(heldSearches[1]);
-    expect(await screen.findByText("201-300 out of 305 cards")).toBeTruthy();
+    expect(await screen.findByText(resultsCount("201–300 of 305"))).toBeTruthy();
     expect(screen.getByRole("button", { name: "Search" })).toBeTruthy();
   });
 
@@ -420,11 +420,11 @@ describe("Vault search and filters", () => {
     await waitFor(() => expect(heldSearches).toHaveLength(2));
 
     await answerCardSearch(heldSearches[1]);
-    expect(await screen.findByText("201-300 out of 305 cards")).toBeTruthy();
+    expect(await screen.findByText(resultsCount("201–300 of 305"))).toBeTruthy();
     await answerCardSearch(heldSearches[0]);
 
-    expect(screen.getByText("201-300 out of 305 cards")).toBeTruthy();
-    expect(screen.queryByText("101-200 out of 305 cards")).toBeNull();
+    expect(screen.getByText(resultsCount("201–300 of 305"))).toBeTruthy();
+    expect(screen.queryByText(resultsCount("101–200 of 305"))).toBeNull();
   });
 
   it("keeps Card Search cleared when a search still running at Reset answers", async () => {
@@ -434,6 +434,9 @@ describe("Vault search and filters", () => {
     await screen.findByRole("group", { name: "Workspace panes" });
     const searchPanel = await openSourceFromHome(user, "Card Search");
     await user.type(screen.getByLabelText("Card search", { selector: "input" }), "Serra");
+    // A filter chip brings Clear all (#788).
+    await user.click(screen.getByRole("button", { name: "Colors" }));
+    await user.click(screen.getByRole("checkbox", { name: "W" }));
     await user.click(screen.getByRole("button", { name: "Search" }));
     expect(await within(searchPanel).findByRole("img", { name: "Serra Angel" })).toBeTruthy();
 
@@ -807,8 +810,14 @@ function articleNames(panel: HTMLElement): string[] {
     .map((article) => article.getAttribute("aria-label") ?? "");
 }
 
+// The Colors field shows the picked colors as pips (#788).
+function colorPips(trigger: HTMLElement): string[] {
+  return [...trigger.querySelectorAll(".psl-filter-field-pip > i")].map((icon) => icon.classList[1] ?? "");
+}
+
+// The results bar's count: a Vault's printings and copies, a Season Pool's range (#788).
 function sourceTotal(panel: HTMLElement): string | null | undefined {
-  return paneContent(panel).querySelector(".psl-vault-source-total")?.textContent;
+  return paneContent(panel).querySelector(".psl-vault-results-count")?.textContent;
 }
 
 describe("Vault ordering, totals, and unowned cards", () => {
@@ -842,10 +851,10 @@ describe("Vault ordering, totals, and unowned cards", () => {
       "Owned fewest",
       "Owned most"
     ]);
-    expect(within(vaultPanel).getByText("1-28 out of 28 cards")).toBeTruthy();
+    expect(within(vaultPanel).getAllByRole("article")).toHaveLength(28);
     expect(sourceTotal(vaultPanel)).toBe("28 printings · 32 copies");
     await user.selectOptions(within(vaultPanel).getByLabelText("Cards per page"), "25");
-    expect(within(vaultPanel).getByText("1-25 out of 28 cards")).toBeTruthy();
+    expect(within(vaultPanel).getAllByRole("article")).toHaveLength(25);
 
     const expectedPages: Array<[string, string[], string[]]> = [
       // Set name, then card number.
@@ -968,12 +977,13 @@ describe("Vault ordering, totals, and unowned cards", () => {
     await user.click(screen.getByRole("button", { name: "Open left Season pool" }));
     const poolPanel = screen.getByRole("region", { name: "Season pool" });
     expect(await within(poolPanel).findAllByRole("article", { name: "Lightning Bolt" })).toHaveLength(2);
-    expect(sourceTotal(poolPanel)).toBe("1 printing · 3 copies");
+    // A Season Pool's bar shows its range alone, the mockup's "1–100 of 286" (#788): a row per printing and finish.
+    expect(sourceTotal(poolPanel)).toBe("1–2 of 2");
 
     await user.click(within(poolPanel).getByRole("checkbox", { name: "Show unowned cards" }));
     // The season's set plus its additional sets: 2 + 75 + 75 + 75 printings, paged 200 at a time.
     await waitFor(() => {
-      expect(sourceTotal(poolPanel)).toBe("1 / 227 owned · 1 printing · 3 copies");
+      expect(sourceTotal(poolPanel)).toBe("1–100 of 228");
     });
     expect(
       setCardRequests().map((url) => [url.searchParams.get("sets"), url.searchParams.get("offset")])
@@ -981,10 +991,10 @@ describe("Vault ordering, totals, and unowned cards", () => {
       ["eoe,m10,tla,tle", "0"],
       ["eoe,m10,tla,tle", "200"]
     ]);
-    expect(within(poolPanel).getByText("1-100 out of 228 cards")).toBeTruthy();
+    expect(within(poolPanel).getByText(resultsCount("1–100 of 228"))).toBeTruthy();
 
     await searchPaneCards(user, poolPanel, "Ornithopter");
-    expect(sourceTotal(poolPanel)).toBe("0 / 1 owned · 0 printings · 0 copies");
+    expect(sourceTotal(poolPanel)).toBe("1 of 1");
     const unownedTile = within(poolPanel).getByRole("article", { name: "Ornithopter" });
     expect(unownedTile.className).toContain("psl-vault-card-unowned");
     // Only the art dims, so the tile's text and buttons keep the theme's contrast.
@@ -1026,7 +1036,7 @@ describe("Vault ordering, totals, and unowned cards", () => {
 
     await user.click(within(poolPanel).getByRole("checkbox", { name: "Show unowned cards" }));
     await waitFor(() => {
-      expect(sourceTotal(poolPanel)).toBe("1 / 227 owned · 1 printing · 3 copies");
+      expect(sourceTotal(poolPanel)).toBe("1–100 of 228");
     });
 
     // On: every season set, including EOE, where nothing is owned.
@@ -1038,8 +1048,8 @@ describe("Vault ordering, totals, and unowned cards", () => {
     // The filter applies in the same update as Search; the season's unowned cards are already loaded.
     await submitPaneSearch(user, poolPanel);
 
-    expect(sourceTotal(poolPanel)).toBe("0 / 75 owned · 0 printings · 0 copies");
-    expect(within(poolPanel).getByText("1-75 out of 75 cards")).toBeTruthy();
+    expect(sourceTotal(poolPanel)).toBe("1–75 of 75");
+    expect(within(poolPanel).getByText(resultsCount("1–75 of 75"))).toBeTruthy();
     const firstTile = within(poolPanel).getByRole("article", { name: "EOE Fixture Card 001" });
     expect(firstTile.className).toContain("psl-vault-card-unowned");
     expect(within(poolPanel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
@@ -1071,7 +1081,7 @@ describe("Cards per page", () => {
     const searchPanel = await openSourceFromHome(user, "Card Search");
     expect(pageSizeValue(searchPanel, "Cards per page")).toBe("100");
     await user.click(within(searchPanel).getByRole("button", { name: "Search" }));
-    expect(await within(searchPanel).findByText("1-100 out of 305 cards")).toBeTruthy();
+    expect(await within(searchPanel).findByText(resultsCount("1–100 of 305"))).toBeTruthy();
     expect(within(searchPanel).getAllByRole("img")).toHaveLength(100);
     expect(cardSearchRequests(fetchMock)[0]?.searchParams.get("limit")).toBe("100");
 
@@ -1111,13 +1121,15 @@ describe("Cards per page", () => {
     const pageSizeSelect = within(vaultPanel).getByLabelText("Cards per page") as HTMLSelectElement;
     expect(Array.from(pageSizeSelect.options, (option) => option.value)).toEqual(["25", "50", "100", "200", "500"]);
 
+    // A Vault's bar counts printings and copies; the page box and the tiles show the page (#788).
+    const pageSelect = within(vaultPanel).getByLabelText("Vault source page") as HTMLSelectElement;
     await user.selectOptions(pageSizeSelect, "500");
-    expect(await within(vaultPanel).findByText("1-500 out of 525 cards")).toBeTruthy();
-    expect(within(vaultPanel).getAllByRole("article")).toHaveLength(500);
+    await waitFor(() => expect(within(vaultPanel).getAllByRole("article")).toHaveLength(500));
+    expect(pageSelect.value).toBe("1");
 
     await user.click(within(vaultPanel).getByRole("button", { name: "Next source page" }));
-    expect(await within(vaultPanel).findByText("501-525 out of 525 cards")).toBeTruthy();
-    expect(within(vaultPanel).getAllByRole("article")).toHaveLength(25);
+    await waitFor(() => expect(within(vaultPanel).getAllByRole("article")).toHaveLength(25));
+    expect(pageSelect.value).toBe("2");
   }, 30000);
 });
 

@@ -232,7 +232,7 @@ export function VaultSearchCardTile({
             <input
               aria-label={`Select ${card.name}`}
               checked={isSelected}
-              className="psl-vault-card-select-checkbox"
+              className="psl-vault-card-select-checkbox psl-checkbox"
               disabled={isUnowned}
               onChange={(event) => onSelectionChange(event.currentTarget.checked)}
               type="checkbox"
@@ -298,23 +298,25 @@ export function VaultSearchCardTile({
         ) : null}
       </div>
       {showsStepper ? (
-        <div className="psl-vault-card-stepper">
-          <VaultCardStepButton
-            label={`Remove one ${card.name}`}
-            onClick={onDecreaseQuantity}
-            symbol={<Minus aria-hidden="true" className="psl-vault-icon" size={14} />}
-          />
-          <span aria-label={`${selectedQuantity} selected ${card.name} card${selectedQuantity === 1 ? "" : "s"}`}>
-            {selectedQuantity}
+        <VaultCardStepper
+          cardName={card.name}
+          onDecrease={onDecreaseQuantity}
+          onIncrease={onIncreaseQuantity}
+          quantity={selectedQuantity}
+        />
+      ) : showActions ? (
+        // The mockup's row under a card (#788): rarity on the left, set and number on the right; a Vault card's
+        // finish follows its rarity (#577).
+        <div className="psl-vault-card-meta">
+          <span>
+            {formatDisplayLabel(card.rarity)}
+            {finishLabel ? <span className="psl-vault-card-finish">{finishLabel}</span> : null}
           </span>
-          <VaultCardStepButton
-            label={`Add one ${card.name}`}
-            onClick={onIncreaseQuantity}
-            symbol={<Plus aria-hidden="true" className="psl-vault-icon" size={14} />}
-          />
+          <span>{`${card.setCode.toUpperCase()} ${card.collectorNumber}`}</span>
         </div>
+      ) : finishLabel ? (
+        <span className="psl-vault-card-finish">{finishLabel}</span>
       ) : null}
-      {finishLabel ? <span className="psl-vault-card-finish">{finishLabel}</span> : null}
     </article>
   );
 }
@@ -330,11 +332,54 @@ function stopCardControlMouseEvent(event: MouseEvent<HTMLElement>) {
   event.stopPropagation();
 }
 
-function VaultCardStepButton({ label, onClick, symbol }: { label: string; onClick?: () => void; symbol: ReactNode }) {
+// A selected card's − N + (#674): under its tile and in the Vault table's Selected column (#788).
+export function VaultCardStepper({
+  canIncrease = true,
+  cardName,
+  onDecrease,
+  onIncrease,
+  quantity
+}: {
+  canIncrease?: boolean;
+  cardName: string;
+  onDecrease?: () => void;
+  onIncrease?: () => void;
+  quantity: number;
+}) {
+  return (
+    <div className="psl-vault-card-stepper">
+      <VaultCardStepButton
+        label={`Remove one ${cardName}`}
+        onClick={onDecrease}
+        symbol={<Minus aria-hidden="true" className="psl-vault-icon" size={14} />}
+      />
+      <span aria-label={`${quantity} selected ${cardName} card${quantity === 1 ? "" : "s"}`}>{quantity}</span>
+      <VaultCardStepButton
+        disabled={!canIncrease}
+        label={`Add one ${cardName}`}
+        onClick={onIncrease}
+        symbol={<Plus aria-hidden="true" className="psl-vault-icon" size={14} />}
+      />
+    </div>
+  );
+}
+
+function VaultCardStepButton({
+  disabled,
+  label,
+  onClick,
+  symbol
+}: {
+  disabled?: boolean;
+  label: string;
+  onClick?: () => void;
+  symbol: ReactNode;
+}) {
   return (
     <button
       aria-label={label}
       className="psl-vault-card-step-button"
+      disabled={disabled}
       draggable={false}
       onClick={(event) => {
         event.stopPropagation();
@@ -788,9 +833,11 @@ export function VaultCardFilterBar({
         label="Set"
         onClose={() => onCloseFilter("set")}
         onToggle={() => onToggleFilter("set")}
+        fieldExtra={paneLayout ? <FilterFieldCount count={selectedSetCodes.length} /> : undefined}
+        fieldLayout={paneLayout}
         summary={filterSummary("All", selectedSetCodes.length)}
       >
-        <ClearSelectedOption disabled={selectedSetCodes.length === 0} onClear={onClearSetCodes} />
+        <ClearSelectedOption disabled={selectedSetCodes.length === 0} onClear={onClearSetCodes} title="Sets" />
         <div className="control psl-set-filter-search">
           <input
             aria-label={setSearchAriaLabel}
@@ -838,15 +885,32 @@ export function VaultCardFilterBar({
         label={paneLayout ? "Colors" : "Mana"}
         onClose={() => onCloseFilter("mana")}
         onToggle={() => onToggleFilter("mana")}
+        fieldExtra={
+          paneLayout && selectedManaColors.length > 0 ? (
+            <span className="psl-filter-field-pips">
+              {manaOptions
+                .filter((manaColor) => selectedManaColors.includes(manaColor.symbol))
+                .map((manaColor) => (
+                  <MagicSymbol className="psl-filter-field-pip" key={manaColor.symbol} symbolClass={manaColor.icon} />
+                ))}
+            </span>
+          ) : undefined
+        }
+        fieldLayout={paneLayout}
         summary={filterSummary("Any", selectedManaColors.length)}
       >
-        <ClearSelectedOption disabled={selectedManaColors.length === 0} onClear={onClearManaColors} />
+        <ClearSelectedOption
+          disabled={selectedManaColors.length === 0}
+          onClear={onClearManaColors}
+          title={paneLayout ? "Colors" : "Mana"}
+        />
         <div className="psl-filter-option-list psl-vault-mana-filter-list">
           {manaOptions.length > 0 ? (
             manaOptions.map((manaColor) => (
               <label className="psl-filter-option psl-vault-mana-filter-option" key={manaColor.symbol}>
                 <input
                   checked={selectedManaColors.includes(manaColor.symbol)}
+                  className="psl-checkbox"
                   onChange={() => onToggleManaColor(manaColor.symbol)}
                   type="checkbox"
                 />
@@ -869,15 +933,18 @@ export function VaultCardFilterBar({
         label="Rarity"
         onClose={() => onCloseFilter("rarity")}
         onToggle={() => onToggleFilter("rarity")}
+        fieldExtra={paneLayout ? <FilterFieldCount count={selectedRarities.length} /> : undefined}
+        fieldLayout={paneLayout}
         summary={filterSummary("Any", selectedRarities.length)}
       >
-        <ClearSelectedOption disabled={selectedRarities.length === 0} onClear={onClearRarities} />
+        <ClearSelectedOption disabled={selectedRarities.length === 0} onClear={onClearRarities} title="Rarity" />
         <div className="psl-filter-option-list">
           {rarityOptions.length > 0 ? (
             rarityOptions.map((rarityOption) => (
               <label className="psl-filter-option" key={rarityOption.value}>
                 <input
                   checked={selectedRarities.includes(rarityOption.value)}
+                  className="psl-checkbox"
                   onChange={() => onToggleRarity(rarityOption.value)}
                   type="checkbox"
                 />
@@ -898,15 +965,22 @@ export function VaultCardFilterBar({
         label={paneLayout ? "Mana value" : "Total mana"}
         onClose={() => onCloseFilter("totalMana")}
         onToggle={() => onToggleFilter("totalMana")}
+        fieldExtra={paneLayout ? <FilterFieldCount count={selectedManaValues.length} /> : undefined}
+        fieldLayout={paneLayout}
         summary={filterSummary("Any", selectedManaValues.length, totalManaSummaryOptionCount, "All")}
       >
-        <ClearSelectedOption disabled={selectedManaValues.length === 0} onClear={onClearManaValues} />
+        <ClearSelectedOption
+          disabled={selectedManaValues.length === 0}
+          onClear={onClearManaValues}
+          title={paneLayout ? "Mana value" : "Total mana"}
+        />
         <div className="psl-filter-option-list psl-mana-filter-list">
           {manaValueOptions.length > 0 ? (
             manaValueOptions.map((manaValue) => (
               <label className="psl-filter-option" key={manaValue}>
                 <input
                   checked={selectedManaValues.includes(manaValue)}
+                  className="psl-checkbox"
                   onChange={() => onToggleManaValue(manaValue)}
                   type="checkbox"
                 />
@@ -940,8 +1014,8 @@ export function VaultCardFilterBar({
           {searchField}
           {facetDropdowns}
         </div>
-        {/* Today's Reset: shown only while a filter is on. */}
-        {resetAction.disabled ? null : (
+        {/* Today's Reset: shown after the filter chips only (#788). */}
+        {chips.length === 0 ? null : (
           <div aria-label="Active filters" className="psl-vault-filter-chips" role="group">
             {chips.map((chip) => (
               <button
@@ -1256,23 +1330,29 @@ export function RarityTag({ rarity }: { rarity: string }) {
   return <span className={`tag psl-rarity-tag psl-rarity-tag-${rarityClassName(rarity)}`}>{rarity}</span>;
 }
 
-export function ClearSelectedOption({ disabled, onClear }: { disabled: boolean; onClear: () => void }) {
+// A filter menu's head line, the mockup's "Sets · Clear selected" (#788).
+export function ClearSelectedOption({ disabled, onClear, title }: { disabled: boolean; onClear: () => void; title: string }) {
   return (
-    <button
-      className="button psl-filter-clear-option"
-      disabled={disabled}
-      onClick={onClear}
-      type="button"
-    >
-      Clear selected
-    </button>
+    <div className="psl-filter-menu-head">
+      <span>{title}</span>
+      <button className="psl-filter-clear-option" disabled={disabled} onClick={onClear} type="button">
+        Clear selected
+      </button>
+    </div>
   );
+}
+
+// A field's gold count of picked choices (#788), or nothing.
+function FilterFieldCount({ count }: { count: number }) {
+  return count > 0 ? <span className="psl-filter-field-count">{count}</span> : null;
 }
 
 export function VaultFilterDropdown({
   ariaLabel,
   children,
   className = "",
+  fieldExtra,
+  fieldLayout = false,
   isOpen,
   label,
   onClose,
@@ -1282,6 +1362,9 @@ export function VaultFilterDropdown({
   ariaLabel?: string;
   children: ReactNode;
   className?: string;
+  // The Vault / Deck Builder panes (#788): the name inside the field, then its picks (a count or color pips).
+  fieldExtra?: ReactNode;
+  fieldLayout?: boolean;
   isOpen: boolean;
   label: string;
   onClose: () => void;
@@ -1313,13 +1396,13 @@ export function VaultFilterDropdown({
 
   return (
     <div
-      className={`field psl-filter-dropdown ${className}`.trim()}
+      className={["field psl-filter-dropdown", fieldLayout ? "psl-filter-field" : null, className].filter(Boolean).join(" ")}
       onMouseEnter={clearCloseTimer}
       onMouseLeave={scheduleClose}
       onPointerEnter={clearCloseTimer}
       onPointerLeave={scheduleClose}
     >
-      <span className="label">{label}</span>
+      {fieldLayout ? null : <span className="label">{label}</span>}
       <button
         aria-expanded={isOpen}
         aria-label={ariaLabel ?? label}
@@ -1330,7 +1413,14 @@ export function VaultFilterDropdown({
         }}
         type="button"
       >
-        <span>{summary}</span>
+        {fieldLayout ? (
+          <>
+            <span>{label}</span>
+            {fieldExtra}
+          </>
+        ) : (
+          <span>{summary}</span>
+        )}
         <ChevronDown aria-hidden="true" size={14} />
       </button>
       {isOpen ? <div className="psl-filter-dropdown-menu">{children}</div> : null}
@@ -1356,13 +1446,24 @@ export function SetFilterGroup({
   sets: VaultSetSearchItem[];
 }) {
   const groupIsSelected = sets.every((set) => selectedSetCodes.includes(set.code));
+  const groupIsPartly = !groupIsSelected && sets.some((set) => selectedSetCodes.includes(set.code));
   const ExpandIcon = expanded ? ChevronDown : ChevronRight;
 
   return (
     <div className="psl-set-filter-group">
       <div className="psl-set-filter-group-header">
         <label className="psl-filter-option psl-set-filter-group-option">
-          <input checked={groupIsSelected} onChange={onToggleGroup} type="checkbox" />
+          <input
+            checked={groupIsSelected}
+            className="psl-checkbox"
+            onChange={onToggleGroup}
+            ref={(input) => {
+              if (input) {
+                input.indeterminate = groupIsPartly;
+              }
+            }}
+            type="checkbox"
+          />
           <span>{groupName}</span>
         </label>
         <button
@@ -1402,7 +1503,7 @@ export function SetFilterOption({
 }) {
   return (
     <label className="psl-filter-option">
-      <input checked={selected} onChange={onToggle} type="checkbox" />
+      <input checked={selected} className="psl-checkbox" onChange={onToggle} type="checkbox" />
       <span>
         {set.name} ({set.code.toUpperCase()})
       </span>
@@ -1448,13 +1549,14 @@ export function SourceResultControls({
   pageSize: number;
   pageSizeAriaLabel?: string;
   previousPageLabel?: string;
-  rangeText: string;
+  // The bar's count may bold its numbers, as the mockup does (#788).
+  rangeText: ReactNode;
   totalCardCountText?: string;
   totalPages: number;
 }) {
   const isBar = layout === "bar";
   const pageSizeControl = (
-    <label className="psl-vault-inline-select-label">
+    <label className="psl-vault-inline-select-label psl-vault-page-size-control">
       <span>{isBar ? "Show" : "Display"}</span>
       <select
         aria-label={pageSizeAriaLabel}
@@ -2546,6 +2648,7 @@ export function vaultPagination(
   endIndex: number;
   rangeText: string;
   startIndex: number;
+  totalCount: number;
   totalPages: number;
 } {
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
@@ -2564,8 +2667,35 @@ export function vaultPagination(
     endIndex,
     rangeText: `${range} out of ${countLabel(totalCount, noun)}`,
     startIndex,
+    totalCount,
     totalPages
   };
+}
+
+// A results bar's "1–100 of 237" (#788).
+export function vaultRangeOfTotal({
+  endIndex,
+  startIndex,
+  totalCount
+}: {
+  endIndex: number;
+  startIndex: number;
+  totalCount: number;
+}): string {
+  const range =
+    totalCount === 0
+      ? "0"
+      : startIndex + 1 === endIndex
+        ? formatCount(endIndex)
+        : `${formatCount(startIndex + 1)}–${formatCount(endIndex)}`;
+  return `${range} of ${formatCount(totalCount)}`;
+}
+
+// The mockup's results bar bolds each number or range in its count (#788).
+export function boldCounts(text: string): ReactNode {
+  return text
+    .split(/(\d[\d,]*(?:–\d[\d,]*)?)/)
+    .map((part, index) => (index % 2 === 1 ? <b key={index}>{part}</b> : part));
 }
 
 export function searchResultTotalCount(results: VaultSearchResults | null): number {
@@ -2585,6 +2715,7 @@ export function vaultSearchPagination(
   endIndex: number;
   rangeText: string;
   startIndex: number;
+  totalCount: number;
   totalPages: number;
 } {
   if (!results) {
@@ -2612,6 +2743,7 @@ export function vaultSearchPagination(
     endIndex,
     rangeText: `${range} out of ${countLabel(totalCount, "card")}`,
     startIndex,
+    totalCount,
     totalPages
   };
 }

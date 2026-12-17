@@ -41,6 +41,8 @@ import {
   type TestCardTarget,
   paneShowing,
   workspacePane,
+  deckCount,
+  resultsCount,
 } from "./vault-test-support";
 import { loadSignInProfile, type ProfileDetail } from "../../src/api/profile";
 import { AppRoutes } from "../../src/routes/AppRoutes";
@@ -596,7 +598,7 @@ describe("Vault and season persistence", () => {
     expect(await within(vaultPanel).findByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeTruthy();
   });
 
-  it("narrows the listed Vault only on Search, and Reset lists every card again", async () => {
+  it("narrows the listed Vault only on Search, and an emptied search lists every card again", async () => {
     const routeFetch = vaultRouteFetch();
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
       requestUrl(input).pathname.endsWith("/profile/me/vault")
@@ -629,9 +631,10 @@ describe("Vault and season persistence", () => {
     await submitPaneSearch(user, vaultPanel);
     expect(within(vaultPanel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
     expect(within(vaultPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
-    expect(clearAll()?.disabled).toBe(false);
+    // A search is no filter chip, so Clear all waits for one (#788); an emptied search lists every card again.
+    expect(clearAll()).toBeNull();
 
-    await user.click(clearAll() as HTMLButtonElement);
+    await searchPaneCards(user, vaultPanel);
     expect(searchInput.value).toBe("");
     expect(within(vaultPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
     expect(within(vaultPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
@@ -787,7 +790,7 @@ describe("Vault and season persistence", () => {
     await screen.findByRole("group", { name: "Workspace panes" });
 
     const deckPanel = await openDeckFromHome(user, "Deck 1");
-    expect(within(deckPanel).getByText("1 out of 1 card")).toBeTruthy();
+    expect(within(deckPanel).getByText(resultsCount("1 card · 1 copy"))).toBeTruthy();
     expect(screen.queryByText("Ownership warnings match your last saved Vault state.")).toBeNull();
     expect(screen.queryByText("39 more cards needed to reach 40.")).toBeNull();
   });
@@ -2715,7 +2718,7 @@ describe("Vault and season persistence", () => {
       )
     ).toBeTruthy();
     const deckPanel = screen.getByRole("region", { name: "Deck X" });
-    expect(await within(within(deckPanel).getByRole("list", { name: "Deck status" })).findByText("1 of 40 cards")).toBeTruthy();
+    expect(await within(within(deckPanel).getByRole("list", { name: "Deck status" })).findByText(deckCount("1 of 40 cards"))).toBeTruthy();
     expect(deckLoads()).toBe(2);
     await waitFor(() => {
       expect(within(poolPanel).queryByLabelText("2 cards in Lightning Bolt stack")).toBeNull();
@@ -2758,7 +2761,7 @@ describe("Vault and season persistence", () => {
     weeklyAddWindow.postMessage({ deckIds: ["season-deck-1"], from: "weekly-add-window", seasonId: "season-1", type: "season-pool-changed" });
 
     const deckStatus = within(screen.getByRole("region", { name: "Deck X" })).getByRole("list", { name: "Deck status" });
-    expect(await within(deckStatus).findByText("1 of 40 cards")).toBeTruthy();
+    expect(await within(deckStatus).findByText(deckCount("1 of 40 cards"))).toBeTruthy();
     await waitFor(() => {
       expect(within(poolPanel).queryByLabelText("2 cards in Lightning Bolt stack")).toBeNull();
     });
@@ -3156,11 +3159,11 @@ describe("Vault and season persistence", () => {
     await waitFor(() => expect(heldLoads).toHaveLength(2));
     await settlePoolLoads(() => heldLoads[1]!.release());
     const status = within(screen.getByRole("region", { name: "Deck X" })).getByRole("list", { name: "Deck status" });
-    expect(await within(status).findByText("1 of 40 cards")).toBeTruthy();
+    expect(await within(status).findByText(deckCount("1 of 40 cards"))).toBeTruthy();
 
     // The older load answers last, with the deck as it was before the save: the reloaded deck stays.
     await settlePoolLoads(() => heldLoads[0]!.release());
-    expect(within(status).getByText("1 of 40 cards")).toBeTruthy();
+    expect(within(status).getByText(deckCount("1 of 40 cards"))).toBeTruthy();
   });
 
   it("leaves a deck a Weekly Add save reset to its reload when the deck's own save answers in between", async () => {
@@ -3179,7 +3182,7 @@ describe("Vault and season persistence", () => {
     // Deck X gets a third pooled Lightning Bolt and saves it; the save waits.
     await user.click(within(poolPanel).getByRole("checkbox", { name: "Select Lightning Bolt" }));
     dragSelectedTileToTarget(within(poolPanel).getByRole("article", { name: "Lightning Bolt" }), deckPanel);
-    expect(await within(deckStatus()).findByText("3 of 40 cards")).toBeTruthy();
+    expect(await within(deckStatus()).findByText(deckCount("3 of 40 cards"))).toBeTruthy();
     const deckSave = holdSave(fetchMock, "/seasons/season-1/decks/season-deck-1/cards");
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
     await confirmStep(user, "Save Deck");
@@ -3195,11 +3198,11 @@ describe("Vault and season persistence", () => {
     // The deck save answers now: the reset deck is not taken as an empty draft with unsaved changes.
     await settlePoolLoads(() => deckSave.answer?.(jsonResponse(seasonDeckDetailEnvelope(3))));
     expect(await screen.findByText("Deck saved.")).toBeTruthy();
-    expect(within(deckStatus()).queryByText("0 of 40 cards")).toBeNull();
+    expect(within(deckStatus()).queryByText(deckCount("0 of 40 cards"))).toBeNull();
     expect(within(deckStatus()).queryByText("Unsaved changes")).toBeNull();
 
     await settlePoolLoads(() => heldLoads[0]!.release());
-    expect(await within(deckStatus()).findByText("1 of 40 cards")).toBeTruthy();
+    expect(await within(deckStatus()).findByText(deckCount("1 of 40 cards"))).toBeTruthy();
     expect(within(deckStatus()).queryByText("Unsaved changes")).toBeNull();
   });
 
@@ -3228,7 +3231,7 @@ describe("Vault and season persistence", () => {
     const deckPanel = screen.getByRole("region", { name: "Deck X" });
     await user.click(within(poolPanel).getByRole("checkbox", { name: "Select Lightning Bolt" }));
     dragSelectedTileToTarget(within(poolPanel).getByRole("article", { name: "Lightning Bolt" }), deckPanel);
-    expect(await within(deckPanel).findByText("3 of 40 cards")).toBeTruthy();
+    expect(await within(deckPanel).findByText(deckCount("3 of 40 cards"))).toBeTruthy();
     const deckSave = holdSave(fetchMock, "/seasons/season-1/decks/season-deck-1/cards");
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
     await confirmStep(user, "Save Deck");
@@ -3250,7 +3253,7 @@ describe("Vault and season persistence", () => {
 
     // Once the save answered, reopening loads the deck the server now holds.
     const reloadedPanel = await openDeckFromDeckHome("Deck X");
-    expect(await within(reloadedPanel).findByText("1 of 40 cards")).toBeTruthy();
+    expect(await within(reloadedPanel).findByText(deckCount("1 of 40 cards"))).toBeTruthy();
     expect(deckXLoads()).toBe(loadsBeforeReopen + 1);
   });
 
@@ -3276,7 +3279,7 @@ describe("Vault and season persistence", () => {
     expect(deckLoadError()).toBeNull();
     await settlePoolLoads(() => heldLoads[1]!.release());
     const status = within(deckPanel).getByRole("list", { name: "Deck status" });
-    expect(await within(status).findByText("1 of 40 cards")).toBeTruthy();
+    expect(await within(status).findByText(deckCount("1 of 40 cards"))).toBeTruthy();
     expect(deckLoadError()).toBeNull();
   });
 
@@ -3313,7 +3316,7 @@ describe("Vault and season persistence", () => {
 
     const deckPanel = screen.getByRole("region", { name: "Deck X" });
     const status = within(deckPanel).getByRole("list", { name: "Deck status" });
-    expect(await within(status).findByText("1 of 40 cards")).toBeTruthy();
+    expect(await within(status).findByText(deckCount("1 of 40 cards"))).toBeTruthy();
     expect(within(status).queryByText("Unsaved changes")).toBeNull();
     expect(within(deckPanel).queryByText("Loading deck.")).toBeNull();
   });
@@ -3406,7 +3409,7 @@ describe("Vault and season persistence", () => {
 
     expect(within(deckPanel).getByText("Loading deck.")).toBeTruthy();
     await settlePoolLoads(() => heldLoads[0]!.release());
-    expect(await within(within(deckPanel).getByRole("list", { name: "Deck status" })).findByText("2 of 40 cards")).toBeTruthy();
+    expect(await within(within(deckPanel).getByRole("list", { name: "Deck status" })).findByText(deckCount("2 of 40 cards"))).toBeTruthy();
     expect(within(deckPanel).queryByText("Loading deck.")).toBeNull();
     expect(heldLoads).toHaveLength(1);
   });
@@ -3490,7 +3493,7 @@ describe("Vault and season persistence", () => {
     let deckX = screen.getByRole("region", { name: "Deck X" });
     await user.click(within(poolPanel).getByRole("checkbox", { name: "Select Lightning Bolt" }));
     dragSelectedTileToTarget(within(poolPanel).getByRole("article", { name: "Lightning Bolt" }), deckX);
-    expect(await within(deckX).findByText("3 of 40 cards")).toBeTruthy();
+    expect(await within(deckX).findByText(deckCount("3 of 40 cards"))).toBeTruthy();
     await openDeckFromDeckHome("Deck Y");
     await waitFor(() => expect(loadsOf("season-deck-2")).toBe(1));
     deckX = await openDeckFromDeckHome("Deck X");
@@ -3503,7 +3506,7 @@ describe("Vault and season persistence", () => {
 
     // Deck X keeps its edits and says the Weekly Add changed it.
     expect(await within(deckX).findByText(WEEKLY_ADD_CHANGED_DECK_NOTE)).toBeTruthy();
-    expect(within(deckX).getByText("3 of 40 cards")).toBeTruthy();
+    expect(within(deckX).getByText(deckCount("3 of 40 cards"))).toBeTruthy();
     expect(within(deckX).getByText("Unsaved changes")).toBeTruthy();
 
     // Leaving still warns about them.
@@ -3516,12 +3519,12 @@ describe("Vault and season persistence", () => {
     await openDeckFromDeckHome("Deck Y");
     await waitFor(() => expect(loadsOf("season-deck-2")).toBe(2));
     deckX = await openDeckFromDeckHome("Deck X");
-    expect(within(deckX).getByText("3 of 40 cards")).toBeTruthy();
+    expect(within(deckX).getByText(deckCount("3 of 40 cards"))).toBeTruthy();
     expect(loadsOf("season-deck-1")).toBe(deckXLoads);
 
     // Reload drops the edits for the deck the Weekly Add saved.
     await user.click(within(deckX).getByRole("button", { name: "Reload" }));
-    expect(await within(deckX).findByText("1 of 40 cards")).toBeTruthy();
+    expect(await within(deckX).findByText(deckCount("1 of 40 cards"))).toBeTruthy();
     expect(loadsOf("season-deck-1")).toBe(deckXLoads + 1);
     expect(within(deckX).queryByText("Unsaved changes")).toBeNull();
     expect(within(deckX).queryByText(WEEKLY_ADD_CHANGED_DECK_NOTE)).toBeNull();
@@ -4595,7 +4598,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     expect(within(rightHome).getByRole("button", { name: "Open right Season decks: Week Two Season" })).toBeTruthy();
     const library = await openVaultSeasonModule(user, "right", "Season Decks");
     await user.click(await within(library).findByRole("button", { name: /^Deck X.*cards/ }));
-    await within(workspacePane("right")).findByText("1 of 40 cards");
+    await within(workspacePane("right")).findByText(deckCount("1 of 40 cards"));
     expect(within(poolPanel).getAllByRole("article", { name: "Lightning Bolt" }).length).toBeGreaterThan(0);
 
     const requests = seasonRequests(fetchMock);
@@ -4655,7 +4658,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     const poolPanel = await openVaultSeasonModule(user, "left", "Season Pool");
     await openVaultSeasonModule(user, "right", "Season Decks");
     await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
-    await screen.findByText("2 of 40 cards");
+    await screen.findByText(deckCount("2 of 40 cards"));
     const weeklyAddButton = within(poolPanel).getByRole("button", { name: "Weekly Add" });
     await waitFor(() => {
       expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false");
@@ -4672,7 +4675,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
       )
     ).toBeTruthy();
     const deckPanel = screen.getByRole("region", { name: "Deck X" });
-    expect(await within(within(deckPanel).getByRole("list", { name: "Deck status" })).findByText("1 of 40 cards")).toBeTruthy();
+    expect(await within(within(deckPanel).getByRole("list", { name: "Deck status" })).findByText(deckCount("1 of 40 cards"))).toBeTruthy();
     await waitFor(() => {
       expect(within(poolPanel).queryByLabelText("2 cards in Lightning Bolt stack")).toBeNull();
     });
@@ -4715,10 +4718,10 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     await openVaultSeasonModule(user, "right", "Season Decks");
     await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
     const deckPanel = await screen.findByRole("region", { name: "Deck X" });
-    await within(deckPanel).findByText("1 of 40 cards");
+    await within(deckPanel).findByText(deckCount("1 of 40 cards"));
 
     dragSelectedTileToTarget(await findNamedCardTile(poolPanel, { name: "Lightning Bolt" }), deckPanel);
-    expect(await within(deckPanel).findByText("2 of 40 cards")).toBeTruthy();
+    expect(await within(deckPanel).findByText(deckCount("2 of 40 cards"))).toBeTruthy();
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
     await confirmStep(user, "Save Deck");
     expect(await screen.findByText("Deck saved.")).toBeTruthy();
@@ -4759,7 +4762,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     await user.click(within(rightPane).getByRole("tab", { name: "Season decks" }));
     await user.click(await within(rightPane).findByRole("button", { name: /^Deck X.*cards/ }));
     const seasonDeckPanel = await within(rightPane).findByRole("region", { name: "Deck X" });
-    await within(seasonDeckPanel).findByText("1 of 40 cards");
+    await within(seasonDeckPanel).findByText(deckCount("1 of 40 cards"));
     await user.click(within(seasonDeckPanel).getByRole("button", { name: "Export to Profile" }));
     await confirmStep(user, "Export to Profile");
     expect(await screen.findByText("Exported to profile deck Deck X.")).toBeTruthy();
@@ -4810,7 +4813,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     await openVaultSeasonModule(user, "right", "Season Decks");
     await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
     const deckPanel = await screen.findByRole("region", { name: "Deck X" });
-    await within(deckPanel).findByText("1 of 40 cards");
+    await within(deckPanel).findByText(deckCount("1 of 40 cards"));
 
     const serraTile = await findNamedCardTile(vaultPanel, { name: "Serra Angel" });
     dragSelectedTileToTarget(serraTile, deckPanel);
@@ -4819,7 +4822,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     fireEvent.mouseDown(serraTile, { clientX: 10, clientY: 10 });
     fireEvent.mouseUp(deckPanel, { clientX: 80, clientY: 80 });
 
-    expect(within(deckPanel).getByText("1 of 40 cards")).toBeTruthy();
+    expect(within(deckPanel).getByText(deckCount("1 of 40 cards"))).toBeTruthy();
     expect(within(deckPanel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
     // A Vault card dragged out and dropped elsewhere leaves the Vault; a refused one stays.
     expect(within(vaultPanel).getByLabelText("2 cards in Serra Angel stack")).toBeTruthy();
@@ -4831,7 +4834,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     await openVaultSeasonModule(user, "left", "Season Decks");
     await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
     const seasonDeckPanel = await screen.findByRole("region", { name: "Deck X" });
-    await within(seasonDeckPanel).findByText("1 of 40 cards");
+    await within(seasonDeckPanel).findByText(deckCount("1 of 40 cards"));
     await user.click(screen.getByRole("button", { name: "Open right Decks" }));
     await user.click(await screen.findByRole("button", { name: /^Profile Deck.*cards/ }));
     const profileDeckPanel = await screen.findByRole("region", { name: "Profile Deck" });
@@ -4843,7 +4846,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     fireEvent.mouseDown(boltTile, { clientX: 10, clientY: 10 });
     fireEvent.mouseUp(profileDeckPanel, { clientX: 80, clientY: 80 });
 
-    expect(within(seasonDeckPanel).getByText("1 of 40 cards")).toBeTruthy();
+    expect(within(seasonDeckPanel).getByText(deckCount("1 of 40 cards"))).toBeTruthy();
     expect(within(seasonDeckPanel).queryByText("Unsaved changes")).toBeNull();
     expect(within(profileDeckPanel).getByText("Empty deck")).toBeTruthy();
   });
@@ -4853,7 +4856,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     await openVaultSeasonModule(user, "left", "Season Decks");
     await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
     const deckPanel = await screen.findByRole("region", { name: "Deck X" });
-    await within(deckPanel).findByText("1 of 40 cards");
+    await within(deckPanel).findByText(deckCount("1 of 40 cards"));
     await user.click(screen.getByRole("button", { name: "Open right Vault" }));
     const vaultPanel = await screen.findByRole("region", { name: "Vault" });
     await within(vaultPanel).findByLabelText("2 cards in Serra Angel stack");
@@ -4867,7 +4870,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     fireEvent.mouseUp(page, { clientX: 90, clientY: 90 });
     dragSelectedTileToTarget(boltTile, vaultPanel);
 
-    expect(within(deckPanel).getByText("1 of 40 cards")).toBeTruthy();
+    expect(within(deckPanel).getByText(deckCount("1 of 40 cards"))).toBeTruthy();
     expect(within(deckPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
     expect(within(deckPanel).queryByText("Unsaved changes")).toBeNull();
     expect(within(vaultPanel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
@@ -4921,7 +4924,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     await openVaultSeasonModule(user, "right", "Season Decks");
     await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
     const deckPanel = await screen.findByRole("region", { name: "Deck X" });
-    await within(deckPanel).findByText("1 of 40 cards");
+    await within(deckPanel).findByText(deckCount("1 of 40 cards"));
     dragSelectedTileToTarget(await findNamedCardTile(poolPanel, { name: "Lightning Bolt" }), deckPanel);
     expect(await within(deckPanel).findByText("Unsaved changes")).toBeTruthy();
 
@@ -4933,7 +4936,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
 
     const reopenedDeck = await screen.findByRole("region", { name: "Deck X" });
     expect(within(reopenedDeck).getByText("Unsaved changes")).toBeTruthy();
-    expect(within(reopenedDeck).getByText("2 of 40 cards")).toBeTruthy();
+    expect(within(reopenedDeck).getByText(deckCount("2 of 40 cards"))).toBeTruthy();
   });
 
   it("says Copy Deck and Export to Profile leave out a deck's unsaved changes, only while it has some (#548)", async () => {
@@ -4958,7 +4961,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     };
 
     let deckPanel = await openDeckX();
-    await within(deckPanel).findByText("1 of 40 cards");
+    await within(deckPanel).findByText(deckCount("1 of 40 cards"));
     await expectStepMessages(deckPanel, "Export Deck X to your profile decks?", "Copy Deck X into a new deck?");
 
     deckPanel = await openDeckX();
@@ -4992,7 +4995,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     expect(await screen.findByText("Deck copied.")).toBeTruthy();
     await user.click(await screen.findByRole("button", { name: /^Deck X Copy.*cards/ }));
     const copyPanel = await screen.findByRole("region", { name: "Deck X Copy" });
-    expect(await within(copyPanel).findByText("1 of 40 cards")).toBeTruthy();
+    expect(await within(copyPanel).findByText(deckCount("1 of 40 cards"))).toBeTruthy();
 
     // Saving Deck X names the Weekly Add change; once saved, the note goes.
     await user.click(screen.getByRole("button", { name: /^Back to (Season )?decks$/i }));
@@ -5016,7 +5019,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
         { card_printing_id: boltPrintingId }
       ]
     ]);
-    expect(within(deckPanel).getByText("3 of 40 cards")).toBeTruthy();
+    expect(within(deckPanel).getByText(deckCount("3 of 40 cards"))).toBeTruthy();
     expect(within(deckPanel).queryByText(WEEKLY_ADD_CHANGED_DECK_NOTE)).toBeNull();
     expect(within(deckPanel).queryByText("Unsaved changes")).toBeNull();
   });
@@ -5027,7 +5030,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
 
     await user.click(within(deckPanel).getByRole("button", { name: "Discard Deck" }));
     await confirmStep(user, "Discard Deck");
-    expect(await within(deckPanel).findByText("1 of 40 cards")).toBeTruthy();
+    expect(await within(deckPanel).findByText(deckCount("1 of 40 cards"))).toBeTruthy();
     expect(within(deckPanel).queryByText("Unsaved changes")).toBeNull();
     expect(within(deckPanel).queryByText(WEEKLY_ADD_CHANGED_DECK_NOTE)).toBeNull();
   });
@@ -5047,7 +5050,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
 
     // The step opened before the Weekly Add, but discarding loads the deck the server holds now.
     await confirmStep(user, "Discard Deck");
-    expect(await within(deckPanel).findByText("1 of 40 cards")).toBeTruthy();
+    expect(await within(deckPanel).findByText(deckCount("1 of 40 cards"))).toBeTruthy();
     expect(deckXLoads()).toBe(loadsBefore + 1);
     expect(within(deckPanel).queryByText("Unsaved changes")).toBeNull();
     expect(within(deckPanel).queryByText(WEEKLY_ADD_CHANGED_DECK_NOTE)).toBeNull();
@@ -5066,7 +5069,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     expect(await screen.findByText("Deck copied.")).toBeTruthy();
     await user.click(await screen.findByRole("button", { name: /^Deck X Copy.*cards/ }));
     const copyPanel = await screen.findByRole("region", { name: "Deck X Copy" });
-    expect(await within(copyPanel).findByText("1 of 40 cards")).toBeTruthy();
+    expect(await within(copyPanel).findByText(deckCount("1 of 40 cards"))).toBeTruthy();
   });
 
   it("copies the server's current deck when a Weekly Add changes a deck without unsaved edits while the Copy step is open (#534)", async () => {
@@ -5076,7 +5079,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     await openVaultSeasonModule(user, "left", "Season Pool");
     await openVaultSeasonModule(user, "right", "Season Decks");
     await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
-    await within(await screen.findByRole("region", { name: "Deck X" })).findByText("2 of 40 cards");
+    await within(await screen.findByRole("region", { name: "Deck X" })).findByText(deckCount("2 of 40 cards"));
 
     await user.click(screen.getByRole("button", { name: /^Back to (Season )?decks$/i }));
     await user.click(screen.getByRole("button", { name: "Copy Deck X" }));
@@ -5088,7 +5091,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     expect(await screen.findByText("Deck copied.")).toBeTruthy();
     await user.click(await screen.findByRole("button", { name: /^Deck X Copy.*cards/ }));
     const copyPanel = await screen.findByRole("region", { name: "Deck X Copy" });
-    expect(await within(copyPanel).findByText("1 of 40 cards")).toBeTruthy();
+    expect(await within(copyPanel).findByText(deckCount("1 of 40 cards"))).toBeTruthy();
   });
 });
 
@@ -5126,9 +5129,9 @@ async function openDeckXWithUnsavedBolt() {
   await openVaultSeasonModule(user, "right", "Season Decks");
   await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
   const deckPanel = await screen.findByRole("region", { name: "Deck X" });
-  await within(deckPanel).findByText("2 of 40 cards");
+  await within(deckPanel).findByText(deckCount("2 of 40 cards"));
   dragSelectedTileToTarget(await findNamedCardTile(poolPanel, { name: "Lightning Bolt" }), deckPanel);
-  expect(await within(deckPanel).findByText("3 of 40 cards")).toBeTruthy();
+  expect(await within(deckPanel).findByText(deckCount("3 of 40 cards"))).toBeTruthy();
   return { deck, deckPanel, fetchMock, pool, poolPanel, user };
 }
 
@@ -5144,7 +5147,7 @@ async function openDeckXChangedByWeeklyAdd() {
   await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
   await confirmStep(user, "Save Weekly Add");
   expect(await within(deckPanel).findByText(WEEKLY_ADD_CHANGED_DECK_NOTE)).toBeTruthy();
-  expect(within(deckPanel).getByText("3 of 40 cards")).toBeTruthy();
+  expect(within(deckPanel).getByText(deckCount("3 of 40 cards"))).toBeTruthy();
   return { fetchMock, user };
 }
 
@@ -5470,7 +5473,7 @@ async function selectSearchCard(user: ReturnType<typeof userEvent.setup>, search
 // whether a refused drop added the card anyway (#627).
 function expectNoCardInVaultPane(vaultPanel: HTMLElement, card: TestCardTarget) {
   expect(within(vaultPanel).queryByRole("article", { name: card.name })).toBeNull();
-  expect(within(vaultPanel).getByText("0 out of 0 cards")).toBeTruthy();
+  expect(within(vaultPanel).getByText(resultsCount("0 printings · 0 copies"))).toBeTruthy();
 }
 
 // Opens a season module from the pane's home card; returns the pane, named for it (#682).
@@ -5504,11 +5507,11 @@ function seasonDeckWrites(fetchMock: ReturnType<typeof vi.fn>) {
     .map(({ method, path }) => `${method} ${path}`);
 }
 
-// The pool's card list and its totals line, as a player reads them.
+// The pool's card list and its results count, as a player reads them.
 function poolSummary(poolPanel: HTMLElement) {
   return {
     cards: poolPanel.querySelector(".psl-vault-card-list")?.textContent,
-    total: poolPanel.querySelector(".psl-vault-source-total")?.textContent
+    total: poolPanel.querySelector(".psl-vault-results-count")?.textContent
   };
 }
 
@@ -5799,7 +5802,7 @@ async function mountWeeklyAddVault({
   if (pool && deck) {
     await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
     if (!deck.hold) {
-      await screen.findByText(`${deck.copies} of 40 cards`);
+      await screen.findByText(deckCount(`${deck.copies} of 40 cards`));
     }
   }
   return { fetchMock, user, weeklyAddButton };
@@ -6220,7 +6223,7 @@ describe("Vault finishes (#577)", () => {
 
     expect(tileFinishes(vaultPanel)).toEqual(["Foil", "Nonfoil"]);
     // Counts of different cards still count printings.
-    expect(within(vaultPanel).getByText("1 printing · 4 copies")).toBeTruthy();
+    expect(within(vaultPanel).getByText(resultsCount("1 printing · 4 copies"))).toBeTruthy();
 
     await user.click(
       within(finishTile(vaultPanel, "Foil")).getByRole("button", { name: "View details for Lightning Bolt" })
@@ -6358,7 +6361,7 @@ describe("Vault finishes (#577)", () => {
     renderVaultRoute();
     const reopenedPanel = await openFinishVault(user);
     expect(tileFinishes(reopenedPanel)).toEqual(["Foil", "Nonfoil"]);
-    expect(within(reopenedPanel).getByText("1 printing · 3 copies")).toBeTruthy();
+    expect(within(reopenedPanel).getByText(resultsCount("1 printing · 3 copies"))).toBeTruthy();
   });
 
   it("names each held copy's finish when Delete cannot remove it", async () => {

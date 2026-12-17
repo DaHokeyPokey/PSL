@@ -29,6 +29,7 @@ import {
   addVaultCardToDeck,
   createDeckFromHome,
   workspacePane,
+  resultsCount,
 } from "./vault-test-support";
 
 describe("Vault drag and drop", () => {
@@ -93,7 +94,7 @@ describe("Vault drag and drop", () => {
     dragSelectedTileToTarget(selectedTiles[0] as HTMLElement, deckPanel);
 
     await waitFor(() => {
-      expect(within(deckPanel).getByText("4 total cards")).toBeTruthy();
+      expect(within(deckPanel).getByText(resultsCount("4 cards · 4 copies"))).toBeTruthy();
     });
   }, 10000);
 
@@ -166,7 +167,7 @@ describe("Vault drag and drop", () => {
     await waitFor(() => {
       expect(within(deckPanel).getByRole("article", { name: airNomadTarget.name })).toBeTruthy();
     });
-    expect(within(deckPanel).getByText("1 total card")).toBeTruthy();
+    expect(within(deckPanel).getByText(resultsCount("1 card · 1 copy"))).toBeTruthy();
     expect(within(deckPanel).getByRole("img", { name: airNomadTarget.name }).getAttribute("src")).toContain("aang-air-nomad-shared");
     expect(within(deckPanel).queryByRole("article", { name: airbendingMasterTarget.name })).toBeNull();
     expect(consoleErrorSpy).not.toHaveBeenCalledWith(expect.stringContaining("Encountered two children with the same key"), expect.anything());
@@ -222,7 +223,7 @@ describe("Vault drag and drop", () => {
     const searchPanel = await openSourceFromHome(user, "Card Search");
     await searchPaneCards(user, searchPanel);
     await waitFor(() => {
-      expect(screen.getByText("1-100 out of 305 cards")).toBeTruthy();
+      expect(screen.getByText(resultsCount("1–100 of 305"))).toBeTruthy();
     });
 
     const avatarTile = within(searchPanel).getByRole("article", { name: AVATAR_AANG_CARD.name });
@@ -266,7 +267,7 @@ describe("Vault drag and drop", () => {
     expect(within(deckOnePanel).getByRole("article", { name: COUNTERSPELL_CARD.name })).toBeTruthy();
     expect(deckOnePanel.textContent).toContain("Deck 1");
     expect(deckOnePanel.textContent).toContain("2 cards");
-    expect(within(deckOnePanel).getByText("2 total cards")).toBeTruthy();
+    expect(within(deckOnePanel).getByText(resultsCount("2 cards · 2 copies"))).toBeTruthy();
   }, 10000);
 
   it("stacks duplicate deck cards by card name in the deck workspace", async () => {
@@ -284,7 +285,7 @@ describe("Vault drag and drop", () => {
 
     expect(within(deckPanel).getAllByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toHaveLength(1);
     expect(within(deckPanel).getByLabelText("4 cards in Lightning Bolt stack").textContent).toBe("x4");
-    expect(within(deckPanel).getByText("1-2 out of 2 cards")).toBeTruthy();
+    expect(within(deckPanel).getByText(resultsCount("2 cards · 5 copies"))).toBeTruthy();
 
     await searchPaneCards(user, searchPanel, PROMO_LIGHTNING_BOLT_CARD.query);
     await waitFor(() => {
@@ -297,7 +298,7 @@ describe("Vault drag and drop", () => {
       expect(within(deckPanel).getByLabelText("5 cards in Lightning Bolt stack").textContent).toBe("x5");
     });
     expect(within(deckPanel).getAllByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toHaveLength(1);
-    expect(within(deckPanel).getByText("1-2 out of 2 cards")).toBeTruthy();
+    expect(within(deckPanel).getByText(resultsCount("2 cards · 6 copies"))).toBeTruthy();
   }, 20000);
 
   it("deletes all selected deck stacks from the active deck workspace", async () => {
@@ -421,7 +422,7 @@ describe("Vault drag and drop", () => {
       expect(within(getDeckPanel()).queryByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeNull();
     });
     expect(within(getDeckPanel()).getByRole("article", { name: SERRA_ANGEL_CARD.name })).toBeTruthy();
-    expect(within(deckPanel).getByText("1 out of 1 card")).toBeTruthy();
+    expect(within(deckPanel).getByText(resultsCount("1 card · 1 copy"))).toBeTruthy();
     expect(within(deckPanel).queryByRole("button", { name: "Delete Lightning Bolt" })).toBeNull();
   }, 20000);
 });

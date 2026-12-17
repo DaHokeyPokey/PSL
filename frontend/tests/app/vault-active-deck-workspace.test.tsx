@@ -38,6 +38,8 @@ import {
   vaultRouteFetch,
   verifiedUserResponse,
   workspacePane,
+  deckCount,
+  resultsCount,
 } from "./vault-test-support";
 
 type VaultResponse = "owned-bolt" | "empty" | "error";
@@ -329,10 +331,11 @@ function deckListRow(deckPanel: HTMLElement, cardName: string): HTMLElement {
   return row as HTMLElement;
 }
 
+// A heading reads "Instants · 3" (#788); its group is named by the type alone.
 function deckListGroupNames(deckPanel: HTMLElement) {
   return within(deckList(deckPanel))
     .getAllByRole("heading")
-    .map((heading) => heading.textContent);
+    .map((heading) => heading.textContent?.split(" · ")[0]);
 }
 
 function chartRows(deckPanel: HTMLElement, chart: string) {
@@ -354,13 +357,13 @@ describe("Active deck workspace", () => {
     expect(within(deckPanel).getByRole("heading", { name: "Burn" })).toBeTruthy();
     // Safari drops list semantics from an unstyled list unless the role is explicit; jsdom does not.
     expect(deckStatus(deckPanel).getAttribute("role")).toBe("list");
-    expect(within(deckStatus(deckPanel)).getByText("0 of 60 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText(deckCount("0 of 60 cards"))).toBeTruthy();
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
 
     await addSearchCardToDeck(user, searchPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD);
 
     const status = deckStatus(deckPanel);
-    expect(within(status).getByText("1 of 60 cards")).toBeTruthy();
+    expect(within(status).getByText(deckCount("1 of 60 cards"))).toBeTruthy();
     expect(within(status).getByText("Unsaved changes")).toBeTruthy();
     expect(within(status).queryByText("Ownership warning")).toBeNull();
     expect(status.textContent).not.toMatch(/legal/i);
@@ -370,7 +373,7 @@ describe("Active deck workspace", () => {
     await user.click(within(actions).getByRole("button", { name: "Discard Deck" }));
     await confirmStep(user, "Discard Deck");
 
-    expect(within(deckStatus(deckPanel)).getByText("0 of 60 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText(deckCount("0 of 60 cards"))).toBeTruthy();
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
   });
 
@@ -403,7 +406,7 @@ describe("Active deck workspace", () => {
     const deckPanel = await createDeckFromHome(user, "Control");
     await addSearchCardToDeck(user, searchPanel, deckPanel, COUNTERSPELL_CARD);
 
-    expect(within(deckStatus(deckPanel)).getByText("1 of 60 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText(deckCount("1 of 60 cards"))).toBeTruthy();
     expect(await within(deckStatus(deckPanel)).findByText("Ownership warning")).toBeTruthy();
   });
 
@@ -417,7 +420,7 @@ describe("Active deck workspace", () => {
 
     expect(within(deckPanel).getByRole("heading", { name: "Copy Limit Deck" })).toBeTruthy();
     const status = deckStatus(deckPanel);
-    expect(within(status).getByText("3 of 40 cards")).toBeTruthy();
+    expect(within(status).getByText(deckCount("3 of 40 cards"))).toBeTruthy();
     expect(await within(status).findByText("Copy-limit warning")).toBeTruthy();
     expect(within(status).queryByText("Ownership warning")).toBeNull();
     expect(status.textContent).not.toMatch(/legal/i);
@@ -465,7 +468,7 @@ describe("Active deck workspace", () => {
     const renamedPanel = screen.getByRole("region", { name: "Bolt Tribal" });
     expect(within(renamedPanel).getByRole("heading", { name: "Bolt Tribal" })).toBeTruthy();
     // The deck keeps its cards and status.
-    expect(within(deckStatus(renamedPanel)).getByText("3 of 40 cards")).toBeTruthy();
+    expect(within(deckStatus(renamedPanel)).getByText(deckCount("3 of 40 cards"))).toBeTruthy();
     await waitFor(() =>
       expect(heard).toHaveBeenCalledWith(
         expect.objectContaining({ deckId: "season-deck-1", name: "Bolt Tribal", seasonId: "season-1", type: "deck-renamed" })
@@ -625,7 +628,7 @@ describe("Active deck workspace", () => {
 
     expect(within(deckPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
     const status = deckStatus(deckPanel);
-    expect(within(status).getByText("3 of 40 cards")).toBeTruthy();
+    expect(within(status).getByText(deckCount("3 of 40 cards"))).toBeTruthy();
     expect(within(status).queryByText("Unsaved changes")).toBeNull();
   });
 
@@ -664,7 +667,7 @@ describe("Active deck workspace", () => {
     fireEvent.dragEnd(handle, drag);
     await confirmStep(user, "Remove card");
     await waitFor(() => {
-      expect(within(deckStatus(deckPanel)).getByText("3 of 60 cards")).toBeTruthy();
+      expect(within(deckStatus(deckPanel)).getByText(deckCount("3 of 60 cards"))).toBeTruthy();
     });
 
     // The 24px box sits in a 36px label, and a click on the label toggles it too (#684).
@@ -689,15 +692,15 @@ describe("Active deck workspace", () => {
     expect(await screen.findByText("1 card removed from Burn. Save Deck to keep this.")).toBeTruthy();
 
     expect(deckListGroupNames(deckPanel)).toEqual(["Instants"]);
-    expect(within(deckStatus(deckPanel)).getByText("1 of 60 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText(deckCount("1 of 60 cards"))).toBeTruthy();
   }, 15000);
 
-  it("keeps Delete from squeezing the card name and wraps row controls in narrow columns", () => {
+  it("keeps each row on one line: the name gives way, never Delete or the cost (#788)", () => {
     expect(normalizedAppStyles).toMatch(
-      /\n\.psl-active-deck-list-row \.button\.psl-deck-home-action-button \{\n {2}flex: none;\n {2}width: auto;/
+      /\n\.psl-active-deck-list-row \.psl-card-modal-mana-cost,\n\.psl-active-deck-list-row > \.psl-icon-action \{\n {2}flex: none;/
     );
-    expect(normalizedAppStyles).toMatch(/\n\.psl-active-deck-list-row \{\n(?: {2}[^\n]*\n)* {2}flex-wrap: wrap;/);
-    expect(normalizedAppStyles).toMatch(/\n\.psl-active-deck-list-name \{\n {2}flex: 1 1 7rem;/);
+    expect(normalizedAppStyles).toMatch(/\n\.psl-active-deck-list-row \{\n(?: {2}[^\n]*\n)* {2}flex-wrap: nowrap;/);
+    expect(normalizedAppStyles).toMatch(/\n\.psl-active-deck-list-name \{\n {2}flex: 1 1 0;/);
   });
 
   it("charts the whole draft by color, mana value and type, live and regardless of the deck filter", async () => {
@@ -714,14 +717,8 @@ describe("Active deck workspace", () => {
     await addSearchCardToDeck(user, searchPanel, deckPanel, SERRA_ANGEL_CARD);
 
     expect(within(deckPanel).getByText("Deck composition")).toBeTruthy();
-    expect(chartRows(deckPanel, "Colors")).toEqual([
-      "White: 1",
-      "Blue: 0",
-      "Black: 0",
-      "Red: 2",
-      "Green: 0",
-      "Colorless: 0"
-    ]);
+    // Only the deck's colors, each a pip and its count (#788).
+    expect(chartRows(deckPanel, "Colors")).toEqual(["White: 1", "Red: 2"]);
     expect(chartRows(deckPanel, "Mana value curve")).toEqual([
       "0: 0",
       "1: 2",
@@ -856,7 +853,7 @@ describe("Active deck workspace", () => {
     renderSeasonVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
-    expect(await within(deckPanel).findByText("3 of 40 cards")).toBeTruthy();
+    expect(await within(deckPanel).findByText(deckCount("3 of 40 cards"))).toBeTruthy();
 
     expect(within(deckPanel).queryByRole("region", { name: "Matches with this deck" })).toBeNull();
     expect(within(deckPanel).queryByText("match win rate")).toBeNull();
@@ -1093,7 +1090,7 @@ describe("Card pop-up usage", () => {
 
     expect(screen.queryByRole("dialog", { name: "Lightning Bolt details" })).toBeNull();
     const deckPanel = await screen.findByRole("region", { name: "Burn" });
-    expect(await within(deckStatus(deckPanel)).findByText("2 of 60 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText(deckCount("2 of 60 cards"))).toBeTruthy();
     // The Vault pane stays open next to the deck.
     expect(screen.getByRole("region", { name: "Vault" })).toBe(vaultPanel);
   });
@@ -1128,7 +1125,7 @@ describe("Card pop-up usage", () => {
 
     expect(screen.queryByRole("dialog", { name: "Lightning Bolt details" })).toBeNull();
     const deckPanel = await screen.findByRole("region", { name: "Copy Limit Deck" });
-    expect(await within(deckStatus(deckPanel)).findByText("3 of 40 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText(deckCount("3 of 40 cards"))).toBeTruthy();
     expect(screen.getByRole("region", { name: "Season pool" })).toBe(poolPanel);
     // Small screens show only the active pane, so the new Deck pane becomes it.
     expect(workspacePane("right").className).toContain("psl-vault-mobile-pane-active");
@@ -1346,7 +1343,7 @@ describe("Season Pool ownership", () => {
     return tile;
   }
 
-  it("tags the included Plains, leaves it out of the pool counts, and lets a season deck play it several times", async () => {
+  it("tags the included Plains and lets a season deck play it several times", async () => {
     globalThis.fetch = includedPlainsPoolFetch() as unknown as typeof fetch;
     const user = userEvent.setup();
 
@@ -1359,13 +1356,14 @@ describe("Season Pool ownership", () => {
     // On a tile the tag sits over the card image, like the copy count.
     expect(normalizedAppStyles).toContain(".psl-vault-search-card-frame > .psl-included-tag {\n  position: absolute;");
     expect(within(poolPanel).getByRole("article", { name: "Lightning Bolt" }).textContent).not.toContain("Included");
-    expect(within(poolPanel).getByText("1 printing · 3 copies")).toBeTruthy();
+    // A Season Pool's bar shows its range alone (#788).
+    expect(within(poolPanel).getByText(resultsCount("1–2 of 2"))).toBeTruthy();
 
     // The deck already plays 3 Lightning Bolt over its copy limit of 2.
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
     await addVaultCardToDeck(user, poolPanel, deckPanel, { name: "Plains", query: "Plains" }, 3);
 
-    expect(await within(deckStatus(deckPanel)).findByText("6 of 40 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText(deckCount("6 of 40 cards"))).toBeTruthy();
     expect(within(deckStatus(deckPanel)).queryByText("Ownership warning")).toBeNull();
     await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
     const plainsRow = deckListRow(deckPanel, "Plains");
@@ -1384,7 +1382,7 @@ describe("Season Pool ownership", () => {
     dragSelectedTileToTarget(plainsTile, deckPanel);
 
     // The deck already plays 3 Lightning Bolt.
-    expect(await within(deckStatus(deckPanel)).findByText("9 of 40 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText(deckCount("9 of 40 cards"))).toBeTruthy();
     expect(within(deckStatus(deckPanel)).queryByText("Ownership warning")).toBeNull();
     await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
     const plainsRow = deckListRow(deckPanel, "Plains");
@@ -1399,7 +1397,7 @@ describe("Season Pool ownership", () => {
   });
 
   // #469: a hidden land leaves the deck builder's source, so it can't be dragged; the deck keeps the lands it plays.
-  it("hides every land from the Season Pool source with Hide lands and keeps the deck's lands and the pool total", async () => {
+  it("hides every land from the Season Pool source with Hide lands and keeps the deck's lands", async () => {
     onTestFinished(() => window.localStorage.clear());
     const user = userEvent.setup();
     const poolPanel = await openIncludedPlainsPool(user, [
@@ -1415,15 +1413,14 @@ describe("Season Pool ownership", () => {
         .sort();
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
     await addVaultCardToDeck(user, poolPanel, deckPanel, { name: "Plains", query: "Plains" });
-    await user.click(within(poolPanel).getByRole("button", { name: "Clear all" }));
-    expect(within(poolPanel).getByText("1-6 out of 6 cards")).toBeTruthy();
-    expect(within(poolPanel).getByText("5 printings · 7 copies")).toBeTruthy();
+    // Clear all comes with filter chips only (#788); an emptied search lists every card again.
+    await searchPaneCards(user, poolPanel);
+    expect(within(poolPanel).getByText(resultsCount("1–6 of 6"))).toBeTruthy();
 
     await user.click(within(poolPanel).getByRole("checkbox", { name: "Hide lands" }));
 
     expect(shownCards()).toEqual(["Lightning Bolt", "Search for Azcanta"]);
-    expect(within(poolPanel).getByText("1-2 out of 2 cards · lands hidden")).toBeTruthy();
-    expect(within(poolPanel).getByText("5 printings · 7 copies")).toBeTruthy();
+    expect(within(poolPanel).getByText(resultsCount("1–2 of 2 · lands hidden"))).toBeTruthy();
     expect(within(deckPanel).getByRole("article", { name: "Plains" })).toBeTruthy();
     expect(window.localStorage.getItem("psl.seasonPool.hideLands")).toBe("true");
 
@@ -1481,7 +1478,7 @@ describe("Season Pool ownership", () => {
     const poolPanel = await openIncludedPlainsPool(user);
     // The deck plays all 3 pooled Lightning Bolt.
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
-    expect(await within(deckStatus(deckPanel)).findByText("3 of 40 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText(deckCount("3 of 40 cards"))).toBeTruthy();
     const viewGroup = within(poolPanel).getByRole("group", { name: "Season Pool card view" });
     await user.click(within(viewGroup).getByRole("button", { name: view }));
     const checkbox = within(poolPanel).getByRole("checkbox", { name: "Select Lightning Bolt" });
@@ -1497,13 +1494,15 @@ describe("Season Pool ownership", () => {
       fireEvent.mouseUp(poolPanel, { clientX: 80, clientY: 80 });
     }
 
-    expect(within(poolPanel).getByText("1 printing · 3 copies")).toBeTruthy();
+    // The card stays in the pool, with its copies.
+    expect(within(poolPanel).getByText(resultsCount("1–2 of 2"))).toBeTruthy();
+    expect(within(source).getByLabelText("1 selected Lightning Bolt card")).toBeTruthy();
     expect(within(deckStatus(deckPanel)).queryByText("Ownership warning")).toBeNull();
 
     // A drop on the season deck still adds the card and leaves the pool as it is.
     dragSelectedTileToTarget(source, deckPanel);
-    expect(await within(deckStatus(deckPanel)).findByText("4 of 40 cards")).toBeTruthy();
-    expect(within(poolPanel).getByText("1 printing · 3 copies")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText(deckCount("4 of 40 cards"))).toBeTruthy();
+    expect(within(poolPanel).getByText(resultsCount("1–2 of 2"))).toBeTruthy();
   });
 
   it.each(["HTML", "pointer"])(
@@ -1639,7 +1638,7 @@ describe("Edits made while a save runs", () => {
 
       await within(deckPanel).findByRole("button", { name: "Save Deck" });
       const status = deckStatus(deckPanel);
-      expect(within(status).getByText(addedDuringSave ? "2 of 60 cards" : "1 of 60 cards")).toBeTruthy();
+      expect(within(status).getByText(deckCount(addedDuringSave ? "2 of 60 cards" : "1 of 60 cards"))).toBeTruthy();
       expect(within(status).queryByText("Unsaved changes") !== null).toBe(addedDuringSave);
     }
   );
@@ -1653,29 +1652,29 @@ describe("Edits made while a save runs", () => {
     const poolPanel = screen.getByRole("region", { name: "Season pool" });
     await within(poolPanel).findByRole("article", { name: "Lightning Bolt" });
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
-    expect(await within(deckStatus(deckPanel)).findByText("3 of 40 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText(deckCount("3 of 40 cards"))).toBeTruthy();
     const addPooledBolt = async () => {
       await user.click(within(poolPanel).getByRole("checkbox", { name: "Select Lightning Bolt" }));
       dragSelectedTileToTarget(within(poolPanel).getByRole("article", { name: "Lightning Bolt" }), deckPanel);
     };
 
     await addPooledBolt();
-    expect(await within(deckStatus(deckPanel)).findByText("4 of 40 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText(deckCount("4 of 40 cards"))).toBeTruthy();
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
     await confirmStep(user, "Save Deck");
     await waitFor(() => expect(save.answer).toBeDefined());
     await addPooledBolt();
-    expect(await within(deckStatus(deckPanel)).findByText("5 of 40 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText(deckCount("5 of 40 cards"))).toBeTruthy();
     await act(async () => save.answer?.(jsonResponse(seasonDeckDetail(4))));
 
     await within(deckPanel).findByRole("button", { name: "Save Deck" });
-    expect(within(deckStatus(deckPanel)).getByText("5 of 40 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText(deckCount("5 of 40 cards"))).toBeTruthy();
     expect(within(deckStatus(deckPanel)).getByText("Unsaved changes")).toBeTruthy();
 
     // Discard goes back to the deck the server acknowledged, not to the one from before the save.
     await user.click(within(deckPanel).getByRole("button", { name: "Discard Deck" }));
     await confirmStep(user, "Discard Deck");
-    expect(within(deckStatus(deckPanel)).getByText("4 of 40 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText(deckCount("4 of 40 cards"))).toBeTruthy();
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
   });
 
@@ -1692,7 +1691,7 @@ describe("Edits made while a save runs", () => {
     const searchPanel = await openSourceFromHome(user, "Card Search");
     await dropBoltOnDeckTile(user, searchPanel);
     const deckPanel = await openDeckFromHome(user, "Deck 1");
-    expect(await within(deckStatus(deckPanel)).findByText("2 of 60 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText(deckCount("2 of 60 cards"))).toBeTruthy();
     expect(within(deckStatus(deckPanel)).getByText("Unsaved changes")).toBeTruthy();
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
     await confirmStep(user, "Save Deck");
@@ -1707,7 +1706,7 @@ describe("Edits made while a save runs", () => {
     await act(async () => save.answer?.(jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_SERRA, SAVED_BOLT] }))));
 
     await within(deckPanel).findByRole("button", { name: "Save Deck" });
-    expect(within(deckStatus(deckPanel)).getByText("2 of 60 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText(deckCount("2 of 60 cards"))).toBeTruthy();
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
   });
 
@@ -1725,7 +1724,7 @@ describe("Edits made while a save runs", () => {
     // The saved Serra Angel and Lightning Bolt survive Discard; only the card added during the save goes.
     await user.click(within(deckPanel).getByRole("button", { name: "Discard Deck" }));
     await confirmStep(user, "Discard Deck");
-    expect(within(deckStatus(deckPanel)).getByText("2 of 60 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText(deckCount("2 of 60 cards"))).toBeTruthy();
     expect(within(deckPanel).queryByRole("article", { name: "Counterspell" })).toBeNull();
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
   });
@@ -1742,7 +1741,7 @@ describe("Edits made while a save runs", () => {
     await act(async () => save.answer?.(jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_SERRA, SAVED_BOLT] }))));
 
     await within(reopenedPanel).findByRole("button", { name: "Save Deck" });
-    expect(within(deckStatus(reopenedPanel)).getByText("1 of 60 cards")).toBeTruthy();
+    expect(within(deckStatus(reopenedPanel)).getByText(deckCount("1 of 60 cards"))).toBeTruthy();
     expect(within(reopenedPanel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
     expect(within(deckStatus(reopenedPanel)).getByText("Unsaved changes")).toBeTruthy();
 
@@ -1756,7 +1755,7 @@ describe("Edits made while a save runs", () => {
     await user.click(within(reopenedPanel).getByRole("button", { name: "Discard Deck" }));
     await confirmStep(user, "Discard Deck");
     expect(await screen.findByText("Deck changes discarded.")).toBeTruthy();
-    expect(within(deckStatus(reopenedPanel)).getByText("2 of 60 cards")).toBeTruthy();
+    expect(within(deckStatus(reopenedPanel)).getByText(deckCount("2 of 60 cards"))).toBeTruthy();
     expect(within(deckStatus(reopenedPanel)).queryByText("Unsaved changes")).toBeNull();
   });
 });
@@ -1780,7 +1779,7 @@ describe("Drops on a deck before it loads", () => {
     await dropBoltOnDeckTile(user, searchPanel);
 
     const deckPanel = await openDeckFromHome(user, "Deck 1");
-    expect(await within(deckStatus(deckPanel)).findByText("2 of 60 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText(deckCount("2 of 60 cards"))).toBeTruthy();
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
     await confirmStep(user, "Save Deck");
 
@@ -1815,7 +1814,7 @@ describe("Drops on a deck before it loads", () => {
 
     await act(async () => answerLoad?.(jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_SERRA] }))));
 
-    expect(await within(deckStatus(deckPanel)).findByText("2 of 60 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText(deckCount("2 of 60 cards"))).toBeTruthy();
     expect(within(deckPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
     expect(within(deckPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
     // The drop waited for the load already out instead of sending another.
@@ -1846,7 +1845,7 @@ describe("Drops on a deck before it loads", () => {
     // Opening the deck loads it again, now without the dropped card: nothing to save.
     const deckPanel = await openDeckFromHome(user, "Deck 1");
     expect(await within(deckPanel).findByRole("article", { name: "Serra Angel" })).toBeTruthy();
-    expect(within(deckStatus(deckPanel)).getByText("1 of 60 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText(deckCount("1 of 60 cards"))).toBeTruthy();
     expect(within(deckPanel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
     expect(within(deckPanel).getByRole("button", { name: "Save Deck" })).toHaveProperty("disabled", true);
     expect(sentDeckCards(SAVE_PATH)).toBeUndefined();
@@ -1867,7 +1866,7 @@ describe("Drops on a deck before it loads", () => {
     dragSelectedTileToTarget(boltTile, deckTile);
 
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
-    expect(await within(deckStatus(deckPanel)).findByText("4 of 40 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText(deckCount("4 of 40 cards"))).toBeTruthy();
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
     await confirmStep(user, "Save Deck");
 

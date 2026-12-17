@@ -1,37 +1,30 @@
+import type { ReactNode } from "react";
+
+import { MagicSymbol } from "../../components/MagicSymbol";
+import { COLOR_SYMBOLS } from "./DeckBoxCard";
 import { deckAnalytics } from "./deckAnalytics";
 import type { DeckCardStack } from "./vaultDeckBuilderTypes";
 
 const COLOR_NAMES = { B: "Black", C: "Colorless", G: "Green", R: "Red", U: "Blue", W: "White" } as const;
 
-interface ChartRow {
-  count: number;
-  label: string;
-}
-
+// The mockup's composition box (#788): the deck's colors as pips with counts, a vertical mana curve and a plain
+// type list. Each row reads "Name: count", so the numbers stay in the text when the bars and pips are decoration.
 function AnalyticsChart({
+  children,
   heading: Heading,
-  rows,
+  listClassName,
   title
 }: {
+  children: ReactNode;
   heading: "h2" | "h3";
-  rows: readonly ChartRow[];
+  listClassName: string;
   title: string;
 }) {
-  const largest = Math.max(1, ...rows.map((row) => row.count));
   return (
     <div className="psl-deck-analytics-chart">
       <Heading className="psl-deck-analytics-title">{title}</Heading>
-      <ul aria-label={title} className="psl-deck-analytics-rows" role="list">
-        {rows.map((row) => (
-          <li className="psl-deck-analytics-row" key={row.label}>
-            <span className="psl-deck-analytics-label">{row.label}</span>
-            <span className="is-sr-only">: </span>
-            <span aria-hidden="true" className="psl-deck-analytics-bar">
-              <span style={{ width: `${(row.count / largest) * 100}%` }} />
-            </span>
-            <span className="psl-deck-analytics-count">{row.count}</span>
-          </li>
-        ))}
+      <ul aria-label={title} className={`psl-deck-analytics-rows ${listClassName}`} role="list">
+        {children}
       </ul>
     </div>
   );
@@ -49,17 +42,40 @@ export function DeckAnalyticsPanel({
     return null;
   }
   const { colors, manaValues, types } = deckAnalytics(stacks);
+  const tallest = Math.max(1, ...manaValues.map((row) => row.count));
   return (
     <details className="psl-deck-analytics" open>
       <summary className="psl-deck-analytics-summary">Deck composition</summary>
       <div className="psl-deck-analytics-charts">
-        <AnalyticsChart
-          heading={heading}
-          rows={colors.map((row) => ({ ...row, label: COLOR_NAMES[row.label] }))}
-          title="Colors"
-        />
-        <AnalyticsChart heading={heading} rows={manaValues} title="Mana value curve" />
-        <AnalyticsChart heading={heading} rows={types} title="Card types" />
+        <AnalyticsChart heading={heading} listClassName="psl-deck-analytics-colors" title="Colors">
+          {colors
+            .filter((row) => row.count > 0)
+            .map((row) => (
+              <li key={row.label}>
+                <MagicSymbol className="psl-deck-analytics-pip" symbolClass={COLOR_SYMBOLS[row.label]} />
+                <span className="is-sr-only">{`${COLOR_NAMES[row.label]}: `}</span>
+                <span>{row.count}</span>
+              </li>
+            ))}
+        </AnalyticsChart>
+        <AnalyticsChart heading={heading} listClassName="psl-deck-analytics-curve" title="Mana value curve">
+          {manaValues.map((row) => (
+            <li key={row.label}>
+              <span aria-hidden="true" className="psl-deck-analytics-bar" style={{ height: `${(row.count / tallest) * 100}%` }} />
+              <span>{row.label}</span>
+              <span className="is-sr-only">{`: ${row.count}`}</span>
+            </li>
+          ))}
+        </AnalyticsChart>
+        <AnalyticsChart heading={heading} listClassName="psl-deck-analytics-types" title="Card types">
+          {types.map((row) => (
+            <li key={row.label}>
+              <span>{row.label}</span>
+              <span className="is-sr-only">: </span>
+              <b>{row.count}</b>
+            </li>
+          ))}
+        </AnalyticsChart>
       </div>
     </details>
   );

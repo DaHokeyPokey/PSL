@@ -50,7 +50,7 @@ import {
 } from "./vaultDeckBuilderState";
 import { useVaultCardFilters, type VaultCardFilterState } from "./useVaultCardFilters";
 import type { LibraryDensity, LibraryView } from "./LibraryPrimitives";
-import { useDeckLibraryDensity } from "./useDeckLibraryView";
+import { useDeckCardView, useDeckLibraryDensity } from "./useDeckLibraryView";
 import { isLandCard, useHideLands } from "./useHideLands";
 import { createVaultWorkspaceRenderers, vaultModuleLabel, vaultPaneHomeLabel } from "./VaultWorkspacePanels";
 import type { DeckNameDraft } from "./ActiveDeckHeader";
@@ -269,7 +269,7 @@ export function VaultDeckBuilderPage({
     poolReloadKey: weeklyAdd.poolReloadKey,
     seasonId: moduleSeason?.seasonId,
     seasonSets: weeklyAdd.seasonSets ?? undefined,
-    sourceActions: weeklyAdd.renderButton("button"),
+    sourceActions: weeklyAdd.renderButton("button is-small"),
     workspaceMode: "season"
   });
   const unsavedChanges = [
@@ -594,7 +594,7 @@ function useVaultWorkspace({
   const [vaultCardView, setVaultCardView] = useState<LibraryView>("grid");
   // Page-level (like density) so table mode survives opening and closing decks; in-memory per #86/#87.
   const [deckLibraryView, setDeckLibraryView] = useState<LibraryView>("grid");
-  const [deckCardView, setDeckCardView] = useState<LibraryView>("grid");
+  const [deckCardView, setDeckCardView] = useDeckCardView();
   const [deckLibraryDensity, setDeckLibraryDensity] = useDeckLibraryDensity();
   const searchFilters = useVaultCardFilters();
   const vaultFilters = useVaultCardFilters();

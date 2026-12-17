@@ -25,7 +25,8 @@ import {
   addSearchCardToDeck,
   createDeckFromHome,
   openDeckFromHome,
-
+  deckCount,
+  resultsCount
 } from "./vault-test-support";
 
 describe("Vault navigation and home", () => {
@@ -173,7 +174,8 @@ describe("Vault navigation and home", () => {
     expect(screen.queryByText("Right pane")).toBeNull();
     expect(normalizedAppStyles).toContain(".psl-source-home-grid {\n  --psl-source-home-columns: 3;");
     expect(normalizedAppStyles).toContain("--psl-source-home-columns: 3;");
-    expect(normalizedAppStyles).toContain("grid-template-columns: repeat(var(--psl-source-home-columns), minmax(0, 1fr));");
+    // The mockup's 154px tiles, centered in the pane (#788).
+    expect(normalizedAppStyles).toContain("grid-template-columns: repeat(var(--psl-source-home-columns), minmax(0, 9.625rem));");
     expect(normalizedAppStyles).toContain("align-content: center;");
     expect(normalizedAppStyles).toContain("align-items: center;");
     expect(normalizedAppStyles).toContain("justify-content: center;");
@@ -238,7 +240,7 @@ describe("Vault navigation and home", () => {
     expect(normalizedAppStyles).toContain(".psl-deck-builder-title-block {\n  display: grid;");
     expect(normalizedAppStyles).toContain(".psl-deck-box-card {");
     expect(normalizedAppStyles).toContain(
-      ".psl-deck-home-grid {\n  --psl-deck-home-card-min: 13.5rem;\n\n  display: grid;\n  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--psl-deck-home-card-min)), var(--psl-deck-home-card-min)));\n  gap: 1rem;\n  align-content: start;\n  align-items: start;\n  justify-content: center;"
+      ".psl-deck-home-grid {\n  --psl-deck-home-card-min: 9.25rem;\n\n  display: grid;\n  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--psl-deck-home-card-min)), var(--psl-deck-home-card-min)));\n  gap: 1rem;\n  align-content: start;\n  align-items: start;\n  justify-content: center;"
     );
     expect(normalizedAppStyles).toContain(".psl-deck-home-card-actions {\n  display: flex;");
     expect(normalizedAppStyles).toContain(".psl-toast-notification {\n  position: fixed;");
@@ -574,8 +576,9 @@ describe("Vault navigation and home", () => {
     expect(within(deckOnePanel).getByRole("tab", { name: "Decks" }).getAttribute("aria-selected")).toBe("true");
     expect(within(deckOnePanel).queryByText("Deck", { selector: ".psl-deck-builder-heading-label" })).toBeNull();
     expect(within(deckOnePanel).getByRole("heading", { name: "Deck 1" })).toBeTruthy();
-    expect(within(within(deckOnePanel).getByRole("list", { name: "Deck status" })).getByText("0 of 60 cards")).toBeTruthy();
-    expect(within(deckOnePanel).getByText("0 total cards")).toBeTruthy();
+    expect(within(within(deckOnePanel).getByRole("list", { name: "Deck status" })).getByText(deckCount("0 of 60 cards"))).toBeTruthy();
+    // The deck's bar counts cards and copies (#788).
+    expect(within(deckOnePanel).getByText(resultsCount("0 cards · 0 copies"))).toBeTruthy();
     expect(
       within(deckOnePanel).getByRole("button", { name: "Back to Decks" }).closest(".psl-vault-context-row")
     ).toBeTruthy();
@@ -583,7 +586,7 @@ describe("Vault navigation and home", () => {
     await addSearchCardToDeck(user, searchPanel, deckOnePanel, COUNTERSPELL_CARD);
     expect(within(deckOnePanel).queryByRole("img", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeNull();
     expect(within(deckOnePanel).getByRole("img", { name: COUNTERSPELL_CARD.name })).toBeTruthy();
-    expect(within(deckOnePanel).getByText("1 total card")).toBeTruthy();
+    expect(within(deckOnePanel).getByText(resultsCount("1 card · 1 copy"))).toBeTruthy();
     await user.click(within(deckOnePanel).getByRole("button", { name: `View details for ${COUNTERSPELL_CARD.name}` }));
     const deckDialog = screen.getByRole("dialog", { name: "Counterspell details" });
     expect(deckDialog).toBeTruthy();

@@ -12,7 +12,7 @@ import {
   openSourceFromHome,
   addSearchCardToDeck,
   createDeckFromHome,
-
+  resultsCount
 } from "./vault-test-support";
 
 describe("Active deck filters", () => {
@@ -41,7 +41,7 @@ describe("Active deck filters", () => {
     expect(deckOrderSelect.value).toBe("collector_number_asc");
     expect(screen.getByRole("navigation", { name: "Deck pages" })).toBeTruthy();
     expect(deckPanel.querySelector(".psl-deck-card-scroll-area")).toBeTruthy();
-    expect(within(deckPanel).getByText("1-2 out of 2 cards")).toBeTruthy();
+    expect(within(deckPanel).getByText(resultsCount("2 cards · 2 copies"))).toBeTruthy();
     expect(screen.getByRole("button", { name: "First deck page" })).toHaveProperty("disabled", true);
     expect(screen.getByRole("button", { name: "Next deck page" })).toHaveProperty("disabled", true);
     expect(within(deckPanel).getByRole("img", { name: "Lightning Bolt" })).toBeTruthy();
@@ -53,7 +53,7 @@ describe("Active deck filters", () => {
     await user.type(screen.getByLabelText("Deck search"), "Serra");
     expect(within(deckPanel).queryByRole("img", { name: "Lightning Bolt" })).toBeNull();
     expect(within(deckPanel).getByRole("img", { name: "Serra Angel" })).toBeTruthy();
-    expect(within(deckPanel).getByText("1 out of 1 card")).toBeTruthy();
+    expect(within(deckPanel).getByText(resultsCount("1 card · 1 copy"))).toBeTruthy();
 
     await user.clear(screen.getByLabelText("Deck search"));
     await user.click(screen.getByRole("button", { name: "Deck colors" }));
@@ -64,7 +64,7 @@ describe("Active deck filters", () => {
     await user.click(screen.getByRole("button", { name: "Clear all deck filters" }));
     expect(within(deckPanel).getByRole("img", { name: "Lightning Bolt" })).toBeTruthy();
     expect(within(deckPanel).getByRole("img", { name: "Serra Angel" })).toBeTruthy();
-    expect(within(deckPanel).getByText("1-2 out of 2 cards")).toBeTruthy();
+    expect(within(deckPanel).getByText(resultsCount("2 cards · 2 copies"))).toBeTruthy();
   }, 10000);
 
   it("adapts right-side deck filter choices to the active deck", async () => {

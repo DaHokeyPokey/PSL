@@ -1,8 +1,19 @@
-import { ChevronLeft, Copy, Download, ImageIcon, MoreHorizontal, Pencil, Save, Trash2, Upload } from "lucide-react";
+import {
+  AlertTriangle,
+  ChevronLeft,
+  Copy,
+  Download,
+  ImageIcon,
+  MoreHorizontal,
+  Pencil,
+  Save,
+  Trash2,
+  Upload
+} from "lucide-react";
 import { useId, useRef, type FormEvent, type ReactNode } from "react";
 
 import type { DeckOwnershipCheckStatus } from "../decks/deckDrafts";
-import { deckCardCountLabel } from "./VaultCardPresentation";
+import { boldCounts, deckCardCountLabel } from "./VaultCardPresentation";
 
 export interface ActiveDeckHeaderDeck {
   cardCount: number;
@@ -120,7 +131,7 @@ export function ActiveDeckHeader({
       <div aria-label="Deck actions" className="psl-vault-context-row psl-active-deck-context" role="group">
         <button
           aria-label={`Back to ${homeLabel}`}
-          className="button psl-deck-back-button"
+          className="button is-small psl-deck-back-button"
           onClick={onDeckHome}
           type="button"
         >
@@ -263,10 +274,15 @@ export function ActiveDeckHeader({
       {deck ? (
         // Explicit role: Safari drops list semantics from an unstyled list.
         <ul aria-label="Deck status" className="psl-active-deck-status" role="list">
+          {/* "38 of 40 cards" with its number in bold (#788). */}
           <li className="psl-active-deck-count">
-            {deck.minimumCardCount === null
-              ? deckCardCountLabel(deck.cardCount)
-              : `${deck.cardCount} of ${deck.minimumCardCount} cards`}
+            {deck.minimumCardCount === null ? (
+              boldCounts(deckCardCountLabel(deck.cardCount))
+            ) : (
+              <>
+                <b>{deck.cardCount}</b> {`of ${deck.minimumCardCount} cards`}
+              </>
+            )}
           </li>
           {deck.minimumCardCount === null ? null : (
             <li aria-hidden="true" className="psl-active-deck-meter">
@@ -276,10 +292,16 @@ export function ActiveDeckHeader({
           {shortBy > 0 ? <li className="psl-active-deck-short">{shortBy} short</li> : null}
           {isDirty ? <li className="psl-active-deck-chip">Unsaved changes</li> : null}
           {hasCopyLimitWarning ? (
-            <li className="psl-active-deck-chip psl-active-deck-chip-warning">Copy-limit warning</li>
+            <li className="psl-active-deck-chip psl-active-deck-chip-warning">
+              <AlertTriangle aria-hidden="true" className="psl-vault-icon" size={13} />
+              Copy-limit warning
+            </li>
           ) : null}
           {hasOwnershipWarning ? (
-            <li className="psl-active-deck-chip psl-active-deck-chip-warning">Ownership warning</li>
+            <li className="psl-active-deck-chip psl-active-deck-chip-warning">
+              <AlertTriangle aria-hidden="true" className="psl-vault-icon" size={13} />
+              Ownership warning
+            </li>
           ) : null}
           {ownershipCheckStatus === "checking" ? <li className="psl-active-deck-chip">Checking ownership</li> : null}
           {ownershipCheckStatus === "failed" ? (

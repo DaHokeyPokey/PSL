@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 
 import { deckBoxIdentitySymbols, type ColorIdentitySymbol } from "./DeckBoxCard";
-import type { LibraryDensity } from "./LibraryPrimitives";
+import type { LibraryDensity, LibraryView } from "./LibraryPrimitives";
 import { vaultDeckTotalCardCount, vaultPagination } from "./VaultCardPresentation";
 import type { VaultDeck } from "./vaultDeckBuilderTypes";
 
@@ -154,6 +154,28 @@ export function useDeckLibraryDensity() {
   return [density, setDensity] as const;
 }
 
+const DECK_CARD_VIEW_KEY = "psl.deckCards.view";
+
+// An open deck's Grid or List (#788), remembered per browser like the library density; any failure falls back to Grid.
+export function useDeckCardView() {
+  const [view, setViewState] = useState<LibraryView>(() => {
+    try {
+      return window.localStorage.getItem(DECK_CARD_VIEW_KEY) === "list" ? "list" : "grid";
+    } catch {
+      return "grid";
+    }
+  });
+  const setView = (next: LibraryView) => {
+    setViewState(next);
+    try {
+      window.localStorage.setItem(DECK_CARD_VIEW_KEY, next);
+    } catch {
+      // Blocked storage keeps the in-memory choice for this visit.
+    }
+  };
+  return [view, setView] as const;
+}
+
 export function useDeckLibraryView(decks: VaultDeck[]) {
   // View state is intentionally in-memory only (resolved for #86); it must never
   // become server state or alter persisted deck positions.
@@ -229,19 +251,30 @@ const DECK_LIBRARY_COLUMNS_KEY = "psl.deckLibrary.columns";
 // Same fallback as density: blocked storage or a stale value shows every column.
 function readStoredHiddenColumns<TColumnId extends string>(
   storageKey: string,
-  columnIds: readonly TColumnId[]
+  columnIds: readonly TColumnId[],
+  defaultHidden: readonly TColumnId[]
 ): TColumnId[] {
   try {
-    const stored: unknown = JSON.parse(window.localStorage.getItem(storageKey) ?? "[]");
-    return Array.isArray(stored) ? columnIds.filter((id) => stored.includes(id)) : [];
+    const saved = window.localStorage.getItem(storageKey);
+    if (saved === null) {
+      return [...defaultHidden];
+    }
+    const stored: unknown = JSON.parse(saved);
+    return Array.isArray(stored) ? columnIds.filter((id) => stored.includes(id)) : [...defaultHidden];
   } catch {
-    return [];
+    return [...defaultHidden];
   }
 }
 
-// A table's hidden optional columns, remembered under its own storage key.
-export function useStoredHiddenColumns<TColumnId extends string>(storageKey: string, columnIds: readonly TColumnId[]) {
-  const [hiddenColumns, setHiddenColumns] = useState<TColumnId[]>(() => readStoredHiddenColumns(storageKey, columnIds));
+// A table's hidden optional columns, remembered under its own storage key; defaultHidden until a choice is saved.
+export function useStoredHiddenColumns<TColumnId extends string>(
+  storageKey: string,
+  columnIds: readonly TColumnId[],
+  defaultHidden: readonly TColumnId[] = []
+) {
+  const [hiddenColumns, setHiddenColumns] = useState<TColumnId[]>(() =>
+    readStoredHiddenColumns(storageKey, columnIds, defaultHidden)
+  );
   const toggleColumn = (id: TColumnId) => {
     const next = hiddenColumns.includes(id) ? hiddenColumns.filter((hidden) => hidden !== id) : [...hiddenColumns, id];
     setHiddenColumns(next);

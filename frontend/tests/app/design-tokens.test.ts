@@ -104,8 +104,8 @@ describe("design tokens (#699)", () => {
       ".psl-profile-league-stat dt",
       ".psl-profile-history-table th",
       ".psl-vault-search-panel .label",
-      ".psl-vault-inline-select-label",
-      ".psl-deck-library-table th"
+      ".psl-vault-inline-select-label"
+      // The Vault and deck library tables' headers are the mockup's plain th, untracked (#788).
     ];
     for (const selector of labels) {
       const rule = cssRule(selector);

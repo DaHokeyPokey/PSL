@@ -309,7 +309,7 @@ export function DeckLibraryPanel({
                 }}
                 onOpen={openDeck}
               />
-              <DeckActionButtons {...actions} className="psl-deck-home-card-actions" deck={deck} />
+              <DeckActionButtons {...actions} className="psl-deck-home-card-actions" deck={deck} plain />
             </article>
           ))}
           {noMatchStatus}
