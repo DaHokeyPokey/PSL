@@ -96,7 +96,8 @@ describe("design tokens (#699)", () => {
       ".psl-playoff-matchup-label",
       ".psl-admin-role-summary dt",
       ".psl-admin-health-card > span",
-      ".psl-home-card-eyebrow,\n.psl-home-card-action",
+      ".psl-home-band-eyebrow",
+      ".psl-home-week-key h3",
       ".psl-profile-season-stat dt",
       ".psl-profile-league-stat dt",
       ".psl-profile-history-table th",
@@ -112,7 +113,11 @@ describe("design tokens (#699)", () => {
     }
 
     // The profile's cap is scoped to its panel, so the page's own paragraph rule doesn't win over it.
-    for (const selector of [".psl-section-kicker", ".psl-profile-season-panel .psl-profile-season-kicker"]) {
+    for (const selector of [
+      ".psl-section-kicker",
+      ".psl-profile-season-panel .psl-profile-season-kicker",
+      ".psl-home-section-label"
+    ]) {
       const rule = cssRule(selector);
       expect(declarations(rule, "font-size"), selector).toEqual(["var(--psl-section-cap-size)"]);
       expect(declarations(rule, "letter-spacing"), selector).toEqual(["var(--psl-label-tracking)"]);

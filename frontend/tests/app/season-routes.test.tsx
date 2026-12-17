@@ -1164,7 +1164,11 @@ describe("season routes", () => {
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(menuProfileResponse())
-      .mockResolvedValueOnce(notificationsResponse());
+      .mockResolvedValueOnce(notificationsResponse())
+      // Home's season band reads the current week from the schedule (#742).
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "schedule_not_found", message: "Schedule not found." } }, { status: 404 })
+      );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/seasons", (path) => paths.push(path));
@@ -1174,7 +1178,13 @@ describe("season routes", () => {
     });
     expect(screen.queryByLabelText("Search seasons")).toBeNull();
     expect(screen.queryByRole("button", { name: "Search seasons" })).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    });
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/v1/seasons/season-1/schedule?view=published",
+      expect.objectContaining({ credentials: "include" })
+    );
   });
 
   it("keeps the season page blank until critical panels can paint together", async () => {

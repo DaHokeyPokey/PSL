@@ -499,6 +499,10 @@ describe("auth route behavior", () => {
       .mockResolvedValueOnce(verifiedUserResponse("Season Player"))
       .mockResolvedValueOnce(profileResponse())
       .mockResolvedValueOnce(notificationsResponse())
+      // Home's season band reads the current week from the schedule (#742).
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "schedule_not_found", message: "Schedule not found." } }, { status: 404 })
+      )
       .mockResolvedValueOnce(profileResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -523,7 +527,8 @@ describe("auth route behavior", () => {
     expect(screen.queryByText(/manage season notifications/i)).toBeNull();
     expect(screen.queryByRole("link", { name: "Log in" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Sign up" })).toBeNull();
-    expect(document.querySelectorAll(".psl-home-card-symbol.psl-mana-token").length).toBeGreaterThanOrEqual(3);
+    // A player's Profile and Vault / Deck Builder tiles keep their mana symbols (#742).
+    expect(document.querySelectorAll(".psl-home-tile-symbol.psl-mana-token").length).toBe(2);
 
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
     expect(screen.queryByRole("menuitem", { name: "Home" })).toBeNull();

@@ -617,6 +617,29 @@ describe("Current week: the same week on every page", () => {
     renderAt("/profile");
     expect((await screen.findByText("Next Opponent")).nextElementSibling?.textContent).toBe("Draft Fan");
   });
+
+  // Home's season band and Your match read the week from the schedule (#742).
+  it("home season band and Your match", async () => {
+    const routed = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/v1/profile/me") {
+        const { profile } = (await (await routed(input, init)).json()) as { profile: Record<string, unknown> };
+        // A player in the season has a record; Your week shows only for one.
+        const currentSeason = { ...(profile.current_season as Record<string, unknown>), current_record: "1-0" };
+        return jsonResponse({ profile: { ...profile, current_season: currentSeason } });
+      }
+      return routed(input, init);
+    }) as unknown as typeof fetch;
+
+    renderAt("/home");
+
+    const season = await screen.findByRole("region", { name: "Friday Sealed" });
+    expect(await within(season).findByText(/^Regular season · Week 2 of 2 · /)).toBeTruthy();
+    const match = screen.getByRole("article", { name: "Your match" });
+    expect(await within(match).findByText("vs Draft Fan")).toBeTruthy();
+    expect(within(match).getByText("Week 2")).toBeTruthy();
+  });
 });
 
 // Deck contents and ownership (map row 8, #495): the fixture of backend/tests/test_connected_areas.py.
