@@ -8993,7 +8993,8 @@ describe("season page redesign (#704)", () => {
     const weeklyAdd = within(yourWeek).getByRole("article", { name: "Weekly Add" });
     expect(await within(weeklyAdd).findByText("Week 1: 5 of 14 used")).toBeTruthy();
     expect(within(weeklyAdd).getByText("Open until your next match starts")).toBeTruthy();
-    expect(within(weeklyAdd).getByRole("button", { name: "Weekly Add" })).toBeTruthy();
+    // The season page keeps its Weekly Add button; only Home's card link reads Open Weekly Add (#783).
+    expect(within(weeklyAdd).getByRole("button", { name: "Weekly Add" }).className).toBe("button is-primary is-small");
 
     const standing = within(yourWeek).getByRole("article", { name: "Your standing" });
     expect(within(standing).getByText("1st")).toBeTruthy();
