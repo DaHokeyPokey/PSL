@@ -14,12 +14,21 @@ export function useTimerAt(at: number | null, onReached: () => void) {
   });
 
   useEffect(() => {
-    const wait = at === null ? Number.NaN : at - appNow();
-    // shortcut: a moment over 24 days away gets no timer; a page left open that long catches up on its next focus.
-    if (!(wait > 0 && wait <= LONGEST_TIMEOUT_MS)) {
+    if (at === null || !(at > appNow())) {
       return;
     }
-    const timer = window.setTimeout(() => onReachedRef.current(), wait);
+    const target = at;
+    let timer = 0;
+    // A longer wait goes in steps, and each step checks the clock again, so the call never comes early.
+    function waitForTarget() {
+      const wait = target - appNow();
+      if (wait > 0) {
+        timer = window.setTimeout(waitForTarget, Math.min(wait, LONGEST_TIMEOUT_MS));
+      } else {
+        onReachedRef.current();
+      }
+    }
+    waitForTarget();
     return () => window.clearTimeout(timer);
   }, [at]);
 }

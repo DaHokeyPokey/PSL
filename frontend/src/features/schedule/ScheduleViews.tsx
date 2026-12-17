@@ -195,9 +195,10 @@ export function SeasonMatchPage() {
   }, [matchId, seasonId]);
 
   // A background reload (#735) shows no loading state and loses nothing being typed: while a result form holds
-  // unsaved input the match it was opened for stays, and the reload runs once that form is saved or closed.
+  // unsaved input the match it was opened for stays, and the reload runs once that form is saved or closed. It also
+  // waits for the first load to settle, so that load can never answer after it and undo it.
   useEffect(() => {
-    if (!seasonId || !matchId || refreshKey === shownRefresh.current || hasUnsavedResult) {
+    if (!seasonId || !matchId || refreshKey === shownRefresh.current || hasUnsavedResult || isLoading) {
       return;
     }
 
@@ -209,6 +210,8 @@ export function SeasonMatchPage() {
           return;
         }
         shownRefresh.current = refreshKey;
+        // The match loaded, so a failed first load's error no longer holds.
+        setError(null);
         setSeason(loaded.season);
         setSchedule(loaded.schedule);
         setMatch(loaded.match);
@@ -223,7 +226,7 @@ export function SeasonMatchPage() {
     return () => {
       isCurrent = false;
     };
-  }, [hasUnsavedResult, matchId, refreshKey, seasonId]);
+  }, [hasUnsavedResult, isLoading, matchId, refreshKey, seasonId]);
 
   useEffect(() => {
     if (!season?.name) {

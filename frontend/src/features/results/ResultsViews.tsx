@@ -121,7 +121,9 @@ export function MatchResultPanel({
   }, [hasUnsavedChanges, onUnsavedChange]);
   const session = useAuthSession();
   const [result, setResult] = useState<MatchResult | null>(null);
+  // A result action's warning, and apart from it the result's load error, which a refresh that loads drops (#735).
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const { confirmAction, confirmElements } = useConfirmAction();
   const [isLoading, setIsLoading] = useState(!match.isBye);
   const [isMutating, setIsMutating] = useState(false);
@@ -137,7 +139,7 @@ export function MatchResultPanel({
 
     let isMounted = true;
     setIsLoading(true);
-    setError(null);
+    setLoadError(null);
     void loadOptionalMatchResult(season.id, match.id)
       .then((loadedResult) => {
         if (isMounted) {
@@ -146,7 +148,7 @@ export function MatchResultPanel({
       })
       .catch((caught) => {
         if (isMounted) {
-          setError(safeSeasonError(caught, "We could not load this match result."));
+          setLoadError(safeSeasonError(caught, "We could not load this match result."));
         }
       })
       .finally(() => {
@@ -164,9 +166,10 @@ export function MatchResultPanel({
   const ownActions = useRef(0);
   const shownRefresh = useRef(refreshKey);
   // A background reload (#735) shows no loading state; while a form holds unsaved input it keeps the result
-  // that form was opened for, and the reload runs once the form is saved or closed.
+  // that form was opened for, and the reload runs once the form is saved or closed. It also waits for the first
+  // load to settle, so that load can never answer after it and undo it.
   useEffect(() => {
-    if (refreshKey === shownRefresh.current || match.isBye || hasUnsavedChanges) {
+    if (refreshKey === shownRefresh.current || match.isBye || hasUnsavedChanges || isLoading) {
       return;
     }
 
@@ -176,6 +179,7 @@ export function MatchResultPanel({
       (loadedResult) => {
         if (isCurrent && actionsBefore === ownActions.current) {
           shownRefresh.current = refreshKey;
+          setLoadError(null);
           setResult(loadedResult);
         }
       },
@@ -186,7 +190,7 @@ export function MatchResultPanel({
     return () => {
       isCurrent = false;
     };
-  }, [hasUnsavedChanges, match.id, match.isBye, refreshKey, season.id]);
+  }, [hasUnsavedChanges, isLoading, match.id, match.isBye, refreshKey, season.id]);
 
   // At an entry's deadline the server confirms it (#638): the match and its result reload then, and once more one
   // job run later while the result is still pending (#735). The reload at the deadline renders this again, which
@@ -250,6 +254,7 @@ export function MatchResultPanel({
       ...step,
       run: async () => {
         setError(null);
+        setLoadError(null);
         setIsMutating(true);
         try {
           const saved = await action();
@@ -335,7 +340,7 @@ export function MatchResultPanel({
         </div>
 
         {confirmElements}
-        {error ? <div className="notification is-warning is-light">{error}</div> : null}
+        {error || loadError ? <div className="notification is-warning is-light">{error ?? loadError}</div> : null}
 
         {!isLoading ? (
           <ResultBody
@@ -869,10 +874,13 @@ function OwnEntry({
     return (
       <>
         {deckWarning}
-        {/* The editor and its edits stay through the confirm step's Cancel or an error; a saved edit closes it. */}
+        {/* The editor and its edits stay through the confirm step's Cancel or an error; a saved edit closes it.
+            A refresh replaces the entry only while the editor holds no edits, and the key then starts the editor
+            again from the entry as it is now, so a save never sends the version it replaced (#735). */}
         <ResultSubmissionForm
           entry={entry}
           isSaving={isSaving}
+          key={`${entry.id}:${entry.updatedAt}`}
           match={match}
           onCancel={() => setIsEditing(false)}
           onSubmit={(payload) => onEdit(payload, () => setIsEditing(false))}
@@ -997,6 +1005,17 @@ function DeckPlayedField({
   seasonDecks: SeasonDeckSummary[];
   value: string;
 }) {
+  // A chosen deck that a refresh no longer lists (deleted elsewhere) goes back to no deck, so what is sent is what
+  // shows (#735). A deck not listed yet, while the list loads or when it failed, is left alone.
+  const listedDeckIds = useRef<string[]>([]);
+  useEffect(() => {
+    const wasListed = listedDeckIds.current.includes(value);
+    listedDeckIds.current = seasonDecks.map((deck) => deck.id);
+    if (value && wasListed && !listedDeckIds.current.includes(value)) {
+      onChange("");
+    }
+  }, [onChange, seasonDecks, value]);
+
   return (
     <div className="field">
       <label className="label" htmlFor={`result-deck-${matchId}`}>

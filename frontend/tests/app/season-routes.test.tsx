@@ -8,6 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
 
 import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
+import { useTimerAt } from "../../src/components/useTimerAt";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 import { headingProblems } from "../headings";
 import { switchTimeZone } from "../timeZone";
@@ -4900,7 +4901,7 @@ describe("season routes", () => {
     // Answers each request from the server's state at that moment, so a test changes it as another browser would.
     function renderLiveMatch(
       server: LiveServer,
-      answer: (method: string, url: string) => Response | undefined = () => undefined
+      answer: (method: string, url: string) => Response | Promise<Response> | undefined = () => undefined
     ) {
       const fetchMock = vi
         .fn()
@@ -5195,6 +5196,270 @@ describe("season routes", () => {
       await waitFor(() => expect(agreedTimeShown()).toBe("Sun, Jun 7, 5:00 PM EDT"));
       // The agreed time being typed stays.
       expect(agreedTimeInput.value).toBe("18:30");
+    });
+
+    const DAY_MS = 24 * 60 * 60 * 1000;
+
+    function unavailable(): Response {
+      return jsonResponse({ code: "service_unavailable" }, { status: 503 });
+    }
+
+    function focusTab() {
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+    }
+
+    // The body of the last request with this method to a path ending in `path`.
+    function lastBody(fetchMock: ReturnType<typeof vi.fn>, method: string, path: string): unknown {
+      const call = fetchMock.mock.calls
+        .filter(([url, init]) => (url as string).endsWith(path) && (init as RequestInit | undefined)?.method === method)
+        .at(-1);
+      return JSON.parse(String((call?.[1] as RequestInit | undefined)?.body));
+    }
+
+    it("keeps a refresh's match when the page's first load answers after it", async () => {
+      const server = liveServer();
+      let scheduleLoads = 0;
+      let releaseFirstSchedule: () => void = () => undefined;
+      renderLiveMatch(server, (_, url) => {
+        if (!url.includes("/schedule") || ++scheduleLoads > 1) {
+          return undefined;
+        }
+        const firstAnswer = jsonResponse(buildScheduleEnvelope("published", "Planeswalker", "Member", server.agreedAt));
+        return new Promise<Response>((resolve) => {
+          releaseFirstSchedule = () => resolve(firstAnswer);
+        });
+      });
+      await waitFor(() => expect(scheduleLoads).toBe(1));
+
+      // While the first load is out, Member moves the agreed time and the entry is confirmed; the player comes back.
+      server.agreedAt = "2026-06-07T21:00:00Z";
+      server.matchStatus = "completed";
+      server.result = () => jsonResponse(matchResultEnvelope("confirmed", [memberEntry()]));
+      focusTab();
+      await settle();
+      act(() => releaseFirstSchedule());
+      await settle();
+
+      await waitFor(() => expect(screen.getByText("Status").nextElementSibling?.textContent).toBe("Completed"));
+      expect(agreedTimeShown()).toBe("Sun, Jun 7, 5:00 PM EDT");
+      expect(await screen.findByText("Final result")).toBeTruthy();
+    });
+
+    it("keeps a refresh's result, and an agreed time typed meanwhile, when the result's first load answers after it", async () => {
+      const server = liveServer();
+      let resultLoads = 0;
+      let releaseFirstResult: () => void = () => undefined;
+      renderLiveMatch(server, (method, url) => {
+        if (method !== "GET" || !url.endsWith("/matches/match-1/result") || ++resultLoads > 1) {
+          return undefined;
+        }
+        const firstAnswer = resultNotFoundResponse();
+        return new Promise<Response>((resolve) => {
+          releaseFirstResult = () => resolve(firstAnswer);
+        });
+      });
+      const agreedTimeInput = (await screen.findByLabelText(/Agreed match time/)) as HTMLInputElement;
+      fireEvent.change(agreedTimeInput, { target: { value: "18:30" } });
+
+      server.result = () => jsonResponse(matchResultEnvelope("pending", [memberEntry()]));
+      focusTab();
+      await settle();
+      act(() => releaseFirstResult());
+      await settle();
+
+      expect(await screen.findByRole("button", { name: "Confirm" })).toBeTruthy();
+      expect(screen.getByText("Member entered the result: Planeswalker won 2-0")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Submit result" })).toBeNull();
+      expect(agreedTimeInput.value).toBe("18:30");
+    });
+
+    it("shows an untouched Edit form the entry as another window changed it, and saves that version", async () => {
+      const server = liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope()])) });
+      const fetchMock = renderLiveMatch(server, (method, url) =>
+        method === "PATCH" && url.endsWith("/matches/match-1/result")
+          ? jsonResponse(
+              matchResultEnvelope("pending", [
+                resultSubmissionEnvelope("Close games. Rematch soon.", {
+                  player_two_game_wins: 1,
+                  updated_at: "2026-06-07T22:00:00Z"
+                })
+              ])
+            )
+          : undefined
+      );
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-0");
+
+      // In another window the player changes the entry to 2-1.
+      server.result = () =>
+        jsonResponse(
+          matchResultEnvelope("pending", [
+            resultSubmissionEnvelope("Close games.", { player_two_game_wins: 1, updated_at: "2026-06-07T21:00:00Z" })
+          ])
+        );
+      focusTab();
+
+      await waitFor(() => expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-1"));
+      await user.type(screen.getByLabelText("Result note"), " Rematch soon.");
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      await confirmStep(user, "Save changes");
+
+      expect(await screen.findByText("Result updated.")).toBeTruthy();
+      expect(lastBody(fetchMock, "PATCH", "/matches/match-1/result")).toMatchObject({
+        note: "Close games. Rematch soon.",
+        player_one_game_wins: 2,
+        player_two_game_wins: 1
+      });
+    });
+
+    it("keeps an Edit draft through a refresh", async () => {
+      const server = liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope()])) });
+      renderLiveMatch(server);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.type(screen.getByLabelText("Result note"), " Draft.");
+
+      server.result = () =>
+        jsonResponse(
+          matchResultEnvelope("pending", [
+            resultSubmissionEnvelope("Close games.", { player_two_game_wins: 1, updated_at: "2026-06-07T21:00:00Z" })
+          ])
+        );
+      focusTab();
+      await settle();
+
+      expect((screen.getByLabelText("Result note") as HTMLTextAreaElement).value).toBe("Close games. Draft.");
+      expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-0");
+    });
+
+    it("enters no deck once a refresh no longer lists the chosen deck, keeping the score and note", async () => {
+      const server = liveServer();
+      const fetchMock = renderLiveMatch(server, (method, url) =>
+        method === "POST" && url.endsWith("/matches/match-1/result")
+          ? jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope("Close one.", { player_two_game_wins: 1 })]))
+          : undefined
+      );
+      const user = userEvent.setup();
+      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
+      await user.selectOptions(screen.getByLabelText("Deck played (optional)"), "deck-1");
+      await user.selectOptions(screen.getByLabelText("Score"), "2-1");
+      await user.type(screen.getByLabelText("Result note"), "Close one.");
+
+      // The player's only season deck is deleted in another window.
+      server.decks = { decks: [] };
+      focusTab();
+      await waitFor(() => expect(screen.queryByRole("option", { name: "Week One Tempo" })).toBeNull());
+      await user.click(screen.getByRole("button", { name: "Submit result" }));
+      await confirmStep(user, "Submit result");
+
+      expect(await screen.findByText("Result submitted.")).toBeTruthy();
+      expect(lastBody(fetchMock, "POST", "/matches/match-1/result")).toMatchObject({
+        note: "Close one.",
+        player_one_game_wins: 2,
+        player_two_game_wins: 1,
+        season_deck_id: null
+      });
+    });
+
+    it("confirms with no deck once a refresh no longer lists the chosen deck", async () => {
+      const confirmation = resultSubmissionEnvelope(null, { id: "submission-3", kind: "confirm", season_deck_id: null });
+      const server = liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [memberEntry()])) });
+      const fetchMock = renderLiveMatch(server, (method, url) =>
+        method === "POST" && url.endsWith("/result/confirm")
+          ? jsonResponse(matchResultEnvelope("confirmed", [memberEntry(), confirmation]))
+          : undefined
+      );
+      const user = userEvent.setup();
+      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
+      await user.selectOptions(screen.getByLabelText("Deck played (optional)"), "deck-1");
+
+      server.decks = { decks: [] };
+      focusTab();
+      await waitFor(() => expect(screen.queryByRole("option", { name: "Week One Tempo" })).toBeNull());
+      await user.click(screen.getByRole("button", { name: "Confirm" }));
+      await confirmStep(user, "Confirm result");
+
+      expect(await screen.findByText("Result confirmed.")).toBeTruthy();
+      expect(lastBody(fetchMock, "POST", "/result/confirm")).toEqual({ entry_version: ENTRY_VERSION, season_deck_id: null });
+    });
+
+    it("shows the match once a refresh loads it after the first load failed", async () => {
+      let scheduleLoads = 0;
+      renderLiveMatch(liveServer(), (_, url) => (url.includes("/schedule") && ++scheduleLoads === 1 ? unavailable() : undefined));
+      expect(await screen.findByText("We could not load this match.")).toBeTruthy();
+
+      focusTab();
+
+      expect(await screen.findByRole("heading", { name: "Planeswalker vs Member" })).toBeTruthy();
+      expect(screen.queryByText("We could not load this match.")).toBeNull();
+    });
+
+    it("drops the result's load warning once a refresh loads the result", async () => {
+      const server = liveServer({ result: unavailable });
+      renderLiveMatch(server);
+      expect(await screen.findByText("We could not load this match result.")).toBeTruthy();
+
+      server.result = () => jsonResponse(matchResultEnvelope("pending", [memberEntry()]));
+      focusTab();
+
+      expect(await screen.findByText("Member entered the result: Planeswalker won 2-0")).toBeTruthy();
+      expect(screen.queryByText("We could not load this match result.")).toBeNull();
+    });
+
+    it("keeps what is shown, with no error, when a refresh fails", async () => {
+      let isDown = false;
+      const fetchMock = renderLiveMatch(
+        liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [memberEntry()])) }),
+        (method, url) => (isDown && method === "GET" && (url.includes("/schedule") || url.endsWith("/result")) ? unavailable() : undefined)
+      );
+      expect(await screen.findByRole("button", { name: "Confirm" })).toBeTruthy();
+
+      isDown = true;
+      focusTab();
+      await waitFor(() => expect(loadCount(fetchMock, "/matches/match-1/result")).toBe(2));
+      await settle();
+
+      expect(screen.getByRole("heading", { name: "Planeswalker vs Member" })).toBeTruthy();
+      expect(screen.getByText("Member entered the result: Planeswalker won 2-0")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Confirm" })).toBeTruthy();
+      expect(screen.queryByText(/We could not load/)).toBeNull();
+    });
+
+    it("opens result entry at an agreed time further away than setTimeout's longest wait", async () => {
+      vi.useFakeTimers({ now: new Date("2026-06-07T19:00:00Z"), shouldAdvanceTime: true });
+      renderLiveMatch(liveServer({ agreedAt: "2026-07-02T19:00:00Z" }));
+      expect(await screen.findByText("Results unlock after the scheduled match time.")).toBeTruthy();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(25 * DAY_MS + 60_000);
+      });
+
+      expect(await screen.findByRole("button", { name: "Submit result" })).toBeTruthy();
+    });
+
+    function TimerProbe({ at, onReached }: { at: number; onReached: () => void }) {
+      useTimerAt(at, onReached);
+      return null;
+    }
+
+    it("waits 25 days for a moment in steps, and stops waiting when the page goes away", () => {
+      vi.useFakeTimers({ now: new Date(WEEK_ONE_NOW) });
+      const at = Date.now() + 25 * DAY_MS;
+      const kept = vi.fn();
+      const left = vi.fn();
+      render(<TimerProbe at={at} onReached={kept} />);
+      const leftPage = render(<TimerProbe at={at} onReached={left} />);
+
+      // Past setTimeout's longest wait (about 24.8 days), the second step is armed.
+      vi.advanceTimersByTime(25 * DAY_MS - 3_600_000);
+      leftPage.unmount();
+      vi.advanceTimersByTime(2 * DAY_MS);
+
+      expect(kept).toHaveBeenCalledTimes(1);
+      expect(left).not.toHaveBeenCalled();
     });
   });
 
