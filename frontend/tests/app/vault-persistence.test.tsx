@@ -256,6 +256,19 @@ describe("Vault and season persistence", () => {
     expect(saveVaultButton.disabled).toBe(false);
   });
 
+  it("points an empty profile Vault to Import (#701)", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const vaultPanel = await openSourceFromHome(user, "Vault");
+    expect(await within(vaultPanel).findByText("Your Vault is empty.")).toBeTruthy();
+
+    await user.click(within(vaultPanel).getByRole("button", { name: "Import cards" }));
+
+    expect(screen.getByRole("dialog", { name: "Import cards" })).toBeTruthy();
+  });
+
   it("bulk deletes selected profile Vault cards and keeps season floor copies", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = requestUrl(input);
@@ -2453,6 +2466,8 @@ describe("Vault and season persistence", () => {
       submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
     });
     expect(await within(poolPanel).findByText("Your Season Pool is empty.")).toBeTruthy();
+    // Import fills the profile Vault only, so the empty Season Pool doesn't offer it (#701).
+    expect(within(poolPanel).queryByRole("button", { name: "Import cards" })).toBeNull();
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));

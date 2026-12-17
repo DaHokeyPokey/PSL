@@ -128,20 +128,22 @@ export function CommissionerPortalPage() {
             <CalendarDays aria-hidden="true" size={18} />
             <span>Upcoming Seasons</span>
           </button>
-          <button
-            aria-describedby="completed-seasons-unavailable"
-            aria-pressed="false"
-            className="psl-commissioner-sidebar-item"
-            disabled
-            title="Completed seasons are not available yet."
-            type="button"
-          >
-            <CalendarDays aria-hidden="true" size={18} />
-            <span>Completed Seasons</span>
-          </button>
-          <span className="is-sr-only" id="completed-seasons-unavailable">
-            Completed season history is not available yet.
-          </span>
+          {/* One grid cell, so the reason stays under its link in the two-column phone sidebar. */}
+          <div>
+            <button
+              aria-describedby="completed-seasons-unavailable"
+              aria-pressed="false"
+              className="psl-commissioner-sidebar-item"
+              disabled
+              type="button"
+            >
+              <CalendarDays aria-hidden="true" size={18} />
+              <span>Completed Seasons</span>
+            </button>
+            <span className="psl-commissioner-sidebar-note" id="completed-seasons-unavailable">
+              No completed seasons yet
+            </span>
+          </div>
         </nav>
 
         <div className="psl-commissioner-content">

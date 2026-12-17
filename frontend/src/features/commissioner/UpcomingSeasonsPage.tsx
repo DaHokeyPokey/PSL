@@ -12,7 +12,7 @@ import {
   X
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
@@ -469,7 +469,17 @@ export function UpcomingSeasonsPage() {
 
       <section className="psl-commissioner-panel psl-upcoming-season-panel">
   
-        {!isLoading && seasons.length === 0 ? <p>No upcoming seasons.</p> : null}
+        {!isLoading && seasons.length === 0 ? (
+          <>
+            <p>No upcoming seasons.</p>
+            {/* The portal shows Create a Season to everyone its route guard lets in, so this needs no check of its own. */}
+            <p>
+              <Link className="button psl-vault-action-button" to="/commissioner/create-season">
+                Create a season
+              </Link>
+            </p>
+          </>
+        ) : null}
 
         {seasons.length > 0 ? (
           <>
