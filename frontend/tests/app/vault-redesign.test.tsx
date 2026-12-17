@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import type { ProfileDeckCollection } from "../../src/api/decks";
@@ -9,7 +9,7 @@ import { CollectionSetsPanel } from "../../src/features/vault/CollectionSetsPane
 import { DeckAnalyticsPanel } from "../../src/features/vault/DeckAnalyticsPanel";
 import { VaultSearchCardTile } from "../../src/features/vault/VaultCardPresentation";
 import type { DeckCardStack } from "../../src/features/vault/vaultDeckBuilderTypes";
-import { cascadedValue, cssRules, declarations } from "../cssCascade";
+import { cascadedValue, cssRules, declarations, DESKTOP_VIEWPORT, PHONE_VIEWPORT } from "../cssCascade";
 
 import {
   addSearchCardToDeck,
@@ -26,6 +26,7 @@ import {
   paneDropTarget,
   profileVaultCardFixture,
   profileVaultEnvelope,
+  renderSeasonVaultRoute,
   renderVaultRoute,
   requestUrl,
   resultsCount,
@@ -589,7 +590,8 @@ describe("Vault / Deck Builder drawn as its mockup (#788)", () => {
     const count = bar.querySelector(".psl-vault-results-count") as HTMLElement;
     expect(count.textContent).toMatch(/^\d+(–\d+)? of \d+$/);
     expect(count.querySelectorAll("b")).toHaveLength(2);
-    expect(cascadedValue(bar, "flex-wrap")).toBe("nowrap");
+    // One row where it fits, as at 1440; it wraps in a narrower pane (#788 review).
+    expect(cascadedValue(bar, "flex-wrap")).toBe("wrap");
 
     const sort = order.closest("label") as HTMLElement;
     const show = within(bar).getByLabelText("Cards per page").closest("label") as HTMLElement;
@@ -947,6 +949,15 @@ describe("Deck editor, deck library and Season page drawn as the mockup (#788)",
     const deck = screen.getByRole("region", { name: "Burn" });
     await user.click(within(within(deck).getByRole("group", { name: "Deck card view" })).getByRole("button", { name: "List view" }));
     expect(window.localStorage.getItem("psl.deckCards.view")).toBe("list");
+
+    // A fresh visit opens decks in the saved view (AID-711).
+    cleanup();
+    await renderPanes(user, "Card search", "Decks");
+    await createDeckFromHome(user, "Burn");
+    const view = within(within(screen.getByRole("region", { name: "Burn" })).getByRole("group", { name: "Deck card view" }));
+    expect(view.getByRole("button", { name: "List view" }).getAttribute("aria-pressed")).toBe("true");
+    expect(view.getByRole("button", { name: "Grid view" }).getAttribute("aria-pressed")).toBe("false");
+    window.localStorage.removeItem("psl.deckCards.view");
   });
 
   it("draws the deck library's toolbar in one row and its boxes four to a half pane, actions inside (items 4, 36, 37, 38)", async () => {
@@ -956,7 +967,8 @@ describe("Deck editor, deck library and Season page drawn as the mockup (#788)",
     await user.click(screen.getByRole("button", { name: "Back to Decks" }));
     const library = await screen.findByRole("region", { name: "Decks" });
     const toolbar = within(library).getByRole("toolbar", { name: "Deck library toolbar" });
-    expect(cascadedValue(toolbar, "flex-wrap")).toBe("nowrap");
+    // One row where it fits, as at 1440; it wraps in a narrower pane (#788 review).
+    expect(cascadedValue(toolbar, "flex-wrap")).toBe("wrap");
     const pip = within(toolbar).getByRole("button", { name: "Filter white decks" });
     expect(cascadedValue(pip, "width")).toBe("1.625rem");
     expect(cascadedValue(pip, "border-radius")).toBe("50%");
@@ -1490,20 +1502,124 @@ describe("Deck editor, deck library and Season page drawn as the mockup (#788)",
   });
 });
 
+// The Season workspace's Weekly Add answers with these open weeks; the season itself does not load, which leaves
+// the strip as it is.
+function seasonStripFetch(openWeeks: unknown[]) {
+  const routeFetch = vaultRouteFetch();
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!requestUrl(input).pathname.endsWith("/season-1/card-pool/weekly-submission")) {
+      return routeFetch(input, init);
+    }
+    return jsonResponse({
+      submission: {
+        week_number: 1,
+        items: [],
+        allowance: {
+          week_number: 1,
+          allowance_cards: 2,
+          submitted_cards: 0,
+          remaining_cards: 2,
+          season_card_cap: 84,
+          season_submitted_cards: 0,
+          season_remaining_cards: 84,
+          eligible: true,
+          bye_cards: 0,
+          open_weeks: openWeeks,
+          locked_weeks: []
+        }
+      }
+    });
+  });
+}
+
 describe("Season page version drawn as the mockup (#788)", () => {
   it("links back as plain gold text, then a gold Weekly Add with its deadline beside it (items 40, 41)", async () => {
-    const byId = (html: string) => {
-      document.body.innerHTML = html;
-      return (id: string) => document.getElementById(id) as HTMLElement;
-    };
-    const element = byId(
-      `<div class="psl-season-vault-strip"><a class="psl-season-vault-back-link" id="back" href="/s">‹ Back</a>` +
-        `<div class="psl-season-vault-weekly-add"><a class="button is-primary is-small psl-season-vault-weekly-add-button" id="add">Weekly Add</a>` +
-        `<span class="psl-season-vault-weekly-add-deadline" id="note">Open until your next match starts</span></div></div>`
+    globalThis.fetch = seasonStripFetch([
+      { week_number: 1, closes_at: null, closes_with: "next_match", eligible: true, submitted_cards: 0 }
+    ]) as unknown as typeof fetch;
+    renderSeasonVaultRoute();
+    const note = await screen.findByText("Open until your next match starts");
+    const strip = note.closest(".psl-season-vault-strip") as HTMLElement;
+    const back = within(strip).getByRole("link", { name: "Back to season page" });
+    expect(back.getAttribute("href")).toBe("/seasons/season-1");
+    expect(cascadedValue(back, "color")).toBe("var(--accent-gold-hover)");
+    expect(cascadedValue(back, "font-size")).toBe("0.84375rem");
+    expect(within(strip).getByRole("button", { name: /Weekly Add/ }).className).toContain("is-primary");
+    expect(note.className).toBe("psl-season-vault-weekly-add-deadline");
+    expect(cascadedValue(note, "color")).toBe("var(--text-secondary)");
+    expect(cascadedValue(note, "font-size")).toBe("0.84375rem");
+  });
+
+  it("leaves the deadline out while no week is open (AID-711)", async () => {
+    globalThis.fetch = seasonStripFetch([]) as unknown as typeof fetch;
+    renderSeasonVaultRoute();
+    // The note under the button shows once the Weekly Add status has loaded.
+    const shut = await screen.findByText(/^No Weekly Add is open\./);
+    const strip = shut.closest(".psl-season-vault-strip") as HTMLElement;
+    expect(within(strip).getByRole("link", { name: "Back to season page" })).toBeTruthy();
+    expect(within(strip).getByRole("button", { name: /Weekly Add/ }).getAttribute("aria-disabled")).toBe("true");
+    expect(strip.querySelector(".psl-season-vault-weekly-add-deadline")).toBeNull();
+  });
+});
+
+// PR #800's review, round 1: jsdom lays nothing out, so each test pins the rules that size the rows and boxes.
+describe("Vault / Deck Builder after the PR review (#788)", () => {
+  it("keeps Small deck boxes narrower than Large at 1440 and on a phone, their actions wrapping inside the box (R1)", async () => {
+    const user = userEvent.setup();
+    await renderPanes(user, "Card search", "Decks");
+    await createDeckFromHome(user, "Burn");
+    await user.click(screen.getByRole("button", { name: "Back to Decks" }));
+    const library = await screen.findByRole("region", { name: "Decks" });
+    const grid = library.querySelector(".psl-deck-home-grid") as HTMLElement;
+    // Large stretches its 148px tracks, four to a half pane at 1440.
+    expect(cascadedValue(grid, "grid-template-columns")).toBe(
+      "repeat(auto-fill, minmax(min(100%, var(--psl-deck-home-card-min)), 1fr))"
     );
-    expect(cascadedValue(element("back"), "color")).toBe("var(--accent-gold-hover)");
-    expect(cascadedValue(element("back"), "font-size")).toBe("0.84375rem");
-    expect(cascadedValue(element("note"), "color")).toBe("var(--text-secondary)");
-    expect(cascadedValue(element("note"), "font-size")).toBe("0.84375rem");
+
+    await user.click(within(library).getByRole("button", { name: "Small density" }));
+    expect(grid.className).toContain("psl-deck-home-grid-density-small");
+    const actions = within(library).getByRole("article", { name: "Burn deck" }).querySelector(
+      ".psl-deck-home-card-actions"
+    ) as HTMLElement;
+    for (const viewport of [DESKTOP_VIEWPORT, PHONE_VIEWPORT]) {
+      // Small's tracks never stretch past their 116px, under Large's 148px least, so a Small box is the narrower one
+      // even where both sizes fit the same number of columns (two on a phone).
+      expect(cascadedValue(grid, "--psl-deck-home-card-min", [], viewport)).toBe("7.25rem");
+      expect(cascadedValue(grid, "grid-template-columns", [], viewport)).toBe(
+        "repeat(auto-fill, minmax(min(100%, var(--psl-deck-home-card-min)), var(--psl-deck-home-card-min)))"
+      );
+      // Five 26px actions don't fit a 116px box, which clips its overflow: they wrap to a second row.
+      expect(cascadedValue(actions, "display", [], viewport)).toBe("flex");
+      expect(cascadedValue(actions, "flex-wrap", [], viewport)).toBe("wrap");
+    }
+  });
+
+  it("wraps the filter rows, results bars and pager only where they don't fit, so a phone's pane holds them (R4)", async () => {
+    const user = userEvent.setup();
+    await renderPanes(user, "Card search", "Decks");
+    await searchPaneCards(user, pane("left"), "Lightning");
+    await findNamedCardTile(pane("left"), BASE_LIGHTNING_BOLT_CARD);
+    const toolbar = within(pane("right")).getByRole("toolbar", { name: "Deck library toolbar" });
+    const deckSearch = toolbar.querySelector(".psl-deck-library-search") as HTMLElement;
+    const searchBar = within(pane("left")).getByLabelText("Order source cards").closest(".psl-vault-results-bar") as HTMLElement;
+    const pager = within(searchBar).getByRole("navigation", { name: "Vault source pages" });
+    const rows = [
+      toolbar,
+      pane("left").querySelector(".psl-vault-filter-row") as HTMLElement,
+      searchBar,
+      pane("right").querySelector(".psl-vault-results-bar") as HTMLElement
+    ];
+    for (const viewport of [DESKTOP_VIEWPORT, PHONE_VIEWPORT]) {
+      for (const row of rows) {
+        expect(cascadedValue(row, "flex-wrap", [], viewport), `${row.className} at ${viewport.width}px`).toBe("wrap");
+      }
+    }
+    // The search field asks for no more than its least and grows into the rest, so the toolbar breaks only where
+    // search, the six color pips and Sort can't share a line: one row at 1440, three on a phone.
+    expect(cascadedValue(deckSearch, "flex")).toBe("1 1 150px");
+    expect(cascadedValue(deckSearch, ["min-width", "min-inline-size"])).toBe("12rem");
+    // The pager's buttons stay on one line at 1440 and wrap on a phone.
+    expect(cascadedValue(pager, "flex-wrap")).not.toBe("wrap");
+    expect(cascadedValue(pager, "flex-wrap", [], PHONE_VIEWPORT)).toBe("wrap");
   });
 });

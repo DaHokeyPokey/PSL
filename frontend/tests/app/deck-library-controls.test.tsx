@@ -490,12 +490,12 @@ describe("Deck Library density", () => {
     expect(densityButton(library, "Small density").disabled).toBe(false);
   });
 
-  it("shrinks the pane-relative deck-box minimum and stacks actions for Small density", () => {
+  it("shrinks the pane-relative deck-box minimum and wraps actions for Small density", () => {
     expect(normalizedAppStyles).toContain(
       ".psl-deck-home-grid.psl-deck-home-grid-density-small {\n  --psl-deck-home-card-min: 7.25rem;"
     );
     expect(normalizedAppStyles).toContain(
-      ".psl-deck-home-grid-density-small .psl-deck-home-card-actions {\n  grid-template-columns: minmax(0, 1fr);"
+      ".psl-deck-home-grid-density-small .psl-deck-home-card-actions {\n  /* Five 26px actions don't fit a 116px box, which clips what overflows: they wrap to a second row (#788 review). */\n  flex-wrap: wrap;"
     );
     // Five identity pips must fit the narrower Small box (review on PR #151).
     expect(normalizedAppStyles).toContain(

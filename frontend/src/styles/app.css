@@ -9629,9 +9629,10 @@ html.psl-document-vault {
   border-color: var(--accent-gold);
 }
 
-/* One results bar row: the count, then Sort, Show and the full pager (#674), as the mockup's .resultsbar (#788). */
+/* One results bar row: the count, then Sort, Show and the full pager (#674), as the mockup's .resultsbar (#788). A pane
+   too narrow for the row, as on a phone, wraps it rather than squeezing or overflowing its fields (#788 review). */
 .psl-vault-results-bar {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 0.5rem;
   padding-top: 0.5rem;
   border-top: 1px solid var(--border-color);
@@ -9708,8 +9709,8 @@ html.psl-document-vault {
   border-color: var(--accent-gold);
 }
 
+/* The pager keeps one line, but on a phone the small screens' rule wraps its buttons (#788 review). */
 .psl-vault-results-bar .psl-vault-source-pagination {
-  flex-wrap: nowrap;
   gap: 0.25rem;
 }
 
@@ -10009,8 +10010,10 @@ html.psl-document-vault {
   font-weight: 600;
 }
 
+/* One row where search (150px, 12rem least), the six color pips and Sort fit, as at 1440; a narrower pane, as on a
+   phone, wraps them inside it (#788 review). */
 .psl-vault-filter-row.psl-deck-library-filters {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
 }
 
@@ -13320,6 +13323,10 @@ textarea.textarea:focus-visible,
 
 .psl-deck-home-grid.psl-deck-home-grid-density-small {
   --psl-deck-home-card-min: 7.25rem;
+
+  /* Small's boxes never stretch past their 116px, under Large's 148px least, so they stay the narrower ones even
+     where both sizes fit the same number of columns, as two on a phone (#788 review). */
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--psl-deck-home-card-min)), var(--psl-deck-home-card-min)));
   gap: 0.75rem;
 }
 
@@ -13341,7 +13348,8 @@ textarea.textarea:focus-visible,
 }
 
 .psl-deck-home-grid-density-small .psl-deck-home-card-actions {
-  grid-template-columns: minmax(0, 1fr);
+  /* Five 26px actions don't fit a 116px box, which clips what overflows: they wrap to a second row (#788 review). */
+  flex-wrap: wrap;
 }
 
 .psl-deck-home-grid > .psl-deck-home-empty-state {

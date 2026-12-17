@@ -757,7 +757,8 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
               }
               renderItem={(ownedCard: OwnedVaultCard) => {
                 if (isUnownedVaultCard(ownedCard)) {
-                  // Unowned printings only open their pop-up: no selection, drag, or delete.
+                  // Unowned printings only open their pop-up: no selection, drag, or delete. They keep the row under
+                  // the card, rarity and set and number, as the owned ones beside them (#788 item 17).
                   return (
                     <VaultSearchCardTile
                       card={ownedCard}
@@ -767,6 +768,7 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
                       onSelect={inspectCard}
                       onSelectionChange={() => undefined}
                       selectionMode={selectionMode}
+                      showActions
                     />
                   );
                 }

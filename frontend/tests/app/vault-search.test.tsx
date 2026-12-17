@@ -1005,6 +1005,11 @@ describe("Vault ordering, totals, and unowned cards", () => {
     expect(unownedTile.getAttribute("draggable")).toBeNull();
     expect(within(unownedTile).getByRole("checkbox", { name: "Select Ornithopter" })).toHaveProperty("disabled", true);
     expect(within(unownedTile).getByLabelText("Ornithopter not owned").textContent).toBe("×0");
+    // Rarity, then set and number, under an unowned card too, as under an owned one (#788 item 17); no stepper.
+    const unownedMeta = unownedTile.querySelector(".psl-vault-card-meta") as HTMLElement | null;
+    expect([...(unownedMeta?.children ?? [])].map((part) => part.textContent)).toEqual(["Uncommon", "M10 221"]);
+    expect(unownedTile.querySelector(".psl-vault-card-stepper")).toBeNull();
+    expect(within(unownedTile).getByRole("button", { name: "View details for Ornithopter" })).toBeTruthy();
     await user.hover(unownedTile);
     expect(within(unownedTile).queryByRole("button", { name: "Delete Ornithopter" })).toBeNull();
     expect(within(poolPanel).queryByRole("button", { name: "Save Vault" })).toBeNull();

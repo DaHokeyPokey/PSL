@@ -401,16 +401,41 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     await viewGroup.getByRole("button", { name: "Table view" }).click();
     const table = vaultPanel.getByRole("table", { name: "Vault cards" });
     await expect(table).toBeVisible();
-    for (const header of ["Art", "Name", "Mana cost", "Mana value", "Type", "Set", "Rarity", "Finish", "Quantity", "Actions"]) {
+    // The mockup's columns (#788): the art sits in the Card cell, and Mana value, Type and Release date wait in the
+    // Columns chooser.
+    const optionalHeaders = ["Mana value", "Type", "Release date"];
+    for (const header of ["Select", "Card", "Cost", "Set", "Rarity", "Finish", "Qty", "Selected", "Actions"]) {
       await expect(table.getByRole("columnheader", { name: header, exact: true })).toBeAttached();
     }
+    for (const header of optionalHeaders) {
+      await expect(table.getByRole("columnheader", { name: header, exact: true })).toHaveCount(0);
+    }
+    await expect(table.locator(".psl-vault-card-table-art").first()).toBeAttached();
     await expect(table.getByRole("button", { name: "View details for Table Card 26" })).toBeVisible();
     await expect(table.getByRole("button", { name: "View details for Table Card 01" })).toHaveCount(0);
-    await expect(vaultPanel.getByRole("button", { name: "Large density" })).toBeDisabled();
     await expect(leftPane.locator(".psl-vault-source-range")).toHaveText(rangeText ?? "");
     expect(vaultRequests).toBe(requestsBeforeSwitch);
     // Wide tables scroll inside the pane instead of widening it.
     expect(Math.abs((await paneWidth()) - gridPaneWidth)).toBeLessThan(1);
+
+    // In table view Columns takes the size toggle's place (AID-705) and shows the optional columns, then hides them
+    // again, so the saved choice is the default for the steps below.
+    await expect(vaultPanel.getByRole("button", { name: "Large density" })).toHaveCount(0);
+    const columnsButton = vaultPanel.locator("summary[aria-label='Columns']");
+    await columnsButton.click();
+    const columnChooser = vaultPanel.getByRole("group", { name: "Show columns" });
+    for (const header of optionalHeaders) {
+      await columnChooser.getByRole("checkbox", { name: header, exact: true }).check();
+      await expect(table.getByRole("columnheader", { name: header, exact: true })).toBeAttached();
+    }
+    expect(Math.abs((await paneWidth()) - gridPaneWidth), "more columns scroll inside the pane").toBeLessThan(1);
+    for (const header of optionalHeaders) {
+      await columnChooser.getByRole("checkbox", { name: header, exact: true }).uncheck();
+      await expect(table.getByRole("columnheader", { name: header, exact: true })).toHaveCount(0);
+    }
+    await columnsButton.click();
+    await expect(columnChooser).toBeHidden();
+    expect(vaultRequests).toBe(requestsBeforeSwitch);
 
     // #93: on a short screen the inspector body overflows; Tab must reach it when Close is the only button.
     await page.setViewportSize({ width: 1440, height: 420 });
@@ -501,7 +526,8 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     const deckPanel = page.getByRole("region", { name: listDeckName, exact: true });
     await deckPanel.getByRole("group", { name: "Deck card view" }).getByRole("button", { name: "List view" }).click();
     const list = deckPanel.getByRole("region", { name: "Deck list" });
-    await expect(list.getByRole("heading")).toHaveText(["Creatures", "Instants", "Lands"]);
+    // Each heading counts its copies, "Creatures · 2" (#788).
+    await expect(list.getByRole("heading")).toHaveText(["Creatures · 2", "Instants · 2", "Lands · 2"]);
 
     const columnCount = () => list.locator(".psl-active-deck-list-group").evaluateAll((groups) =>
       new Set(groups.map((group) => Math.round(group.getBoundingClientRect().left))).size
@@ -597,11 +623,12 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     await leftPane.getByRole("button", { name: "Open left Card search", exact: true }).click();
     await leftPane.getByRole("button", { name: "Search", exact: true }).click();
     await expect(leftPane.getByRole("img", { name: "Row Search 1", exact: true })).toBeVisible();
-    await expect(leftPane.locator(".psl-vault-source-range")).toHaveText("1-100 out of 31,245 cards");
+    // The mockup's counts (#788): Card search its range, the Vault its printings and copies.
+    await expect(leftPane.locator(".psl-vault-source-range")).toHaveText("1–100 of 31,245");
     await rightPane.getByRole("button", { name: "Open right Vault", exact: true }).click();
     await rightPane.getByRole("button", { name: "Search", exact: true }).click();
     await expect(rightPane.getByRole("img", { name: "Row Vault 1", exact: true })).toBeVisible();
-    await expect(rightPane.locator(".psl-vault-source-total")).toHaveText("30 printings · 60 copies");
+    await expect(rightPane.locator(".psl-vault-source-range")).toHaveText("30 printings · 60 copies");
 
     // Only the window width changes: the rows follow their panes without a reload, which keeps this long test short.
     for (const width of [1249, 1440, 1920]) {
