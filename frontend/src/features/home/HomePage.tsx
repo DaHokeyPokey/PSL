@@ -272,7 +272,12 @@ export function HomePage() {
           seasonId={playingSeasonId}
           unreadBadge={unreadBadge}
           userId={userId}
-          weeklyAddButton={weeklyAdd.renderButton("psl-home-week-go")}
+          weeklyAddButton={weeklyAdd.renderButton(
+            "psl-home-week-go",
+            <>
+              Open Weekly Add<span aria-hidden="true"> ›</span>
+            </>
+          )}
           yourMatch={play === "loading" || play === "error" ? play : yourMatch}
         />
       ) : null}

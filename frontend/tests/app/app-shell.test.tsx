@@ -693,11 +693,11 @@ function homeNotification(id: number, title: string, createdAt: string): Record<
 }
 
 // The Weekly Add the season workspace's button reads (#742): the season, then each week's allowance.
-function homeWeeklySubmissionResponse(weekNumber: number, openWeeks: number[]): Response {
-  return jsonResponse(homeWeeklySubmissionBody(weekNumber, openWeeks));
+function homeWeeklySubmissionResponse(weekNumber: number, openWeeks: number[], lockedWeeks: number[]): Response {
+  return jsonResponse(homeWeeklySubmissionBody(weekNumber, openWeeks, lockedWeeks));
 }
 
-function homeWeeklySubmissionBody(weekNumber: number, openWeeks: number[]): Record<string, unknown> {
+function homeWeeklySubmissionBody(weekNumber: number, openWeeks: number[], lockedWeeks: number[]): Record<string, unknown> {
   return {
     submission: {
       week_number: weekNumber,
@@ -719,7 +719,7 @@ function homeWeeklySubmissionBody(weekNumber: number, openWeeks: number[]): Reco
           eligible: true,
           submitted_cards: 0
         })),
-        locked_weeks: []
+        locked_weeks: lockedWeeks.map((week) => ({ week_number: week, submitted_cards: 0 }))
       }
     }
   };
@@ -730,6 +730,7 @@ function homeWeeklySubmissionBody(weekNumber: number, openWeeks: number[]): Reco
 function mockHome({
   bracket = null,
   currentSeason,
+  lockedWeeks = [],
   matchResult,
   notifications = [],
   openWeeks = [3],
@@ -743,6 +744,7 @@ function mockHome({
   // The published bracket; none answers playoff_not_found.
   bracket?: Record<string, unknown> | null;
   currentSeason?: Record<string, unknown>;
+  lockedWeeks?: number[];
   // Week 3's result, read when the schedule says one was entered.
   matchResult?: () => Response | Promise<Response>;
   // Unread notifications, or "error" when they fail to load.
@@ -796,7 +798,7 @@ function mockHome({
     }
 
     if (url === "/api/v1/seasons/season-1/card-pool/weekly-submission" && method === "PUT") {
-      return jsonResponse({ ...homeWeeklySubmissionBody(3, openWeeks), deck_changes: [] });
+      return jsonResponse({ ...homeWeeklySubmissionBody(3, openWeeks, lockedWeeks), deck_changes: [] });
     }
 
     if (url === "/api/v1/seasons/season-1" && method === "GET") {
@@ -816,7 +818,7 @@ function mockHome({
 
     const week = /^\/api\/v1\/seasons\/season-1\/card-pool\/weekly-submission\?week_number=(\d+)$/.exec(url)?.[1];
     if (week && method === "GET") {
-      return homeWeeklySubmissionResponse(Number(week), openWeeks);
+      return homeWeeklySubmissionResponse(Number(week), openWeeks, lockedWeeks);
     }
 
     throw new Error(`Unexpected request: ${method} ${url}`);
@@ -4713,7 +4715,7 @@ describe("Home page (#742, #744)", () => {
     const weeklyAdd = within(week).getByRole("article", { name: "Weekly Add" });
     expect(within(weeklyAdd).getByText("2 packs left")).toBeTruthy();
     expect(within(weeklyAdd).getByText("For this season")).toBeTruthy();
-    expect(await within(weeklyAdd).findByRole("button", { name: "Weekly Add" })).toBeTruthy();
+    expect(await within(weeklyAdd).findByRole("button", { name: "Open Weekly Add" })).toBeTruthy();
 
     // The latest three of the unread notifications Home loads for the badge.
     const notifications = within(week).getByRole("article", { name: "Notifications" });
@@ -4753,6 +4755,28 @@ describe("Home page (#742, #744)", () => {
     ).toEqual(["/profile", "/vault", "/commissioner", "/admin"].slice(0, titles.length));
   });
 
+  // The Weekly Add card ends in a card link like the others, not the season workspace's button (#783).
+  it("gives the Weekly Add card the other cards' link: Open Weekly Add ›, at their size", async () => {
+    mockHome({ currentSeason: HOME_PLAYER_SEASON, pinToday: true });
+
+    renderHomeShell();
+
+    const week = await screen.findByRole("region", { name: "Your week" });
+    const link = await within(within(week).getByRole("article", { name: "Weekly Add" })).findByRole("button", {
+      name: "Open Weekly Add"
+    });
+    const leagueTable = within(week).getByRole("link", { name: "League table" });
+    expect(link.textContent).toBe("Open Weekly Add ›");
+    expect(link.querySelector('[aria-hidden="true"]')?.textContent).toBe(" ›");
+    expect(link.className).toBe(leagueTable.className);
+    // The button-size rule's 44px and 14px don't reach it: it keeps the card links' 24px target and 13px text.
+    for (const property of ["color", "cursor", "display", "font-size", "font-weight", "line-height", "padding"]) {
+      expect(cascadedValue(link, property), property).toBe(cascadedValue(leagueTable, property));
+    }
+    expect(cascadedValue(link, "min-block-size")).toBe(cascadedValue(leagueTable, "min-height"));
+    expect(cascadedValue(leagueTable, "min-height")).toBe("1.5rem");
+  });
+
   it("opens Weekly Add for this week in its own window, with the season workspace's rules", async () => {
     mockHome({ currentSeason: HOME_PLAYER_SEASON, pinToday: true });
     vi.mocked(window.open).mockReturnValue({ focus: vi.fn() } as unknown as Window);
@@ -4761,10 +4785,33 @@ describe("Home page (#742, #744)", () => {
     renderHomeShell();
 
     const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
-    const button = await within(weeklyAdd).findByRole("button", { name: "Weekly Add" });
+    const button = await within(weeklyAdd).findByRole("button", { name: "Open Weekly Add" });
     await waitFor(() => {
       expect(button.getAttribute("aria-disabled")).toBe("false");
     });
+    await user.click(button);
+
+    expect(window.open).toHaveBeenCalledWith(
+      "/window/seasons/season-1/weekly-add?week=3",
+      "psl-weekly-add",
+      expect.any(String)
+    );
+  });
+
+  // A locked week opens read-only (#527), from Home as from the season workspace.
+  it("opens Weekly Add, with no note, when only a locked week is left", async () => {
+    mockHome({ currentSeason: HOME_PLAYER_SEASON, lockedWeeks: [3], openWeeks: [], pinToday: true });
+    vi.mocked(window.open).mockReturnValue({ focus: vi.fn() } as unknown as Window);
+    const user = userEvent.setup();
+
+    renderHomeShell();
+
+    const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
+    const button = await within(weeklyAdd).findByRole("button", { name: "Open Weekly Add" });
+    await waitFor(() => {
+      expect(button.getAttribute("aria-disabled")).toBe("false");
+    });
+    expect(button.getAttribute("aria-describedby")).toBeNull();
     await user.click(button);
 
     expect(window.open).toHaveBeenCalledWith(
@@ -4781,11 +4828,31 @@ describe("Home page (#742, #744)", () => {
     renderHomeShell();
 
     const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
-    expect(await within(weeklyAdd).findByText(/^No Weekly Add is open\./)).toBeTruthy();
-    const button = within(weeklyAdd).getByRole("button", { name: "Weekly Add" });
+    const note = await within(weeklyAdd).findByText(/^No Weekly Add is open\./);
+    const button = within(weeklyAdd).getByRole("button", { name: "Open Weekly Add" });
     expect(button.getAttribute("aria-disabled")).toBe("true");
+    // The card links' disabled look, and the note in the card's small help text under the link (#783).
+    expect(cascadedValue(button, "color")).toBe("var(--text-disabled)");
+    expect(cascadedValue(button, "cursor")).toBe("default");
+    expect(button.getAttribute("aria-describedby")).toBe(note.id);
+    expect(note.classList.contains("help")).toBe(true);
+    expect(button.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await user.click(button);
     expect(window.open).not.toHaveBeenCalled();
+  });
+
+  it("says when the initial pool opens under the Weekly Add link before the season starts", async () => {
+    // The season starts Sun, Nov 29, 2026.
+    mockHome({ currentSeason: HOME_PLAYER_SEASON, openWeeks: [], pinToday: new Date("2026-11-25T17:00:00Z") });
+
+    renderHomeShell();
+
+    const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
+    const note = await within(weeklyAdd).findByText("Initial pool opens Sun, Nov 29, 2026");
+    const button = within(weeklyAdd).getByRole("button", { name: "Open Weekly Add" });
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.getAttribute("aria-describedby")).toBe(note.id);
+    expect(note.classList.contains("help")).toBe(true);
   });
 
   it.each([
@@ -5100,7 +5167,7 @@ describe("Home page (#742, #744)", () => {
 
     const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
     expect(within(weeklyAdd).getByText("2 packs left")).toBeTruthy();
-    await within(weeklyAdd).findByRole("button", { name: "Weekly Add" });
+    await within(weeklyAdd).findByRole("button", { name: "Open Weekly Add" });
     const loadsBefore = profileLoads();
 
     packsRemaining = "1 pack (15 cards) left of 15";
@@ -5130,7 +5197,7 @@ describe("Home page (#742, #744)", () => {
     renderHomeShell();
 
     const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
-    const button = await within(weeklyAdd).findByRole("button", { name: "Weekly Add" });
+    const button = await within(weeklyAdd).findByRole("button", { name: "Open Weekly Add" });
     await waitFor(() => {
       expect(button.getAttribute("aria-disabled")).toBe("false");
     });

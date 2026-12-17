@@ -261,7 +261,6 @@ export function useWeeklyAdd(
     : !canOpenWeeklyAdd && weeklySubmission !== null && seasonSets !== null && weeklySubmissionError === null
       ? "No Weekly Add is open. Your next one opens when a result for your next match is entered, or when your bye week starts."
       : null;
-  const weeklyAddLabel = "Weekly Add";
   const draftTotal = Object.values(weeklyDraftItems).reduce((sum, item) => sum + item.quantity, 0);
   // The draft is the whole week and the server checks only the change, as _validate_allowance_for_delta does.
   const addedCards = draftTotal - (allowance?.submittedCards ?? 0);
@@ -393,7 +392,8 @@ export function useWeeklyAdd(
   }
 
   // The button with its note and status error; the season workspace pins it to the page top.
-  function renderButton(className: string): ReactNode {
+  // Home's card link gives its own label (#783).
+  function renderButton(className: string, label: ReactNode = "Weekly Add"): ReactNode {
     if (isMember === false) {
       return null;
     }
@@ -408,7 +408,7 @@ export function useWeeklyAdd(
           state={{ seasonName }}
           to={`/seasons/${seasonId}/season-vault-deck-builder`}
         >
-          {weeklyAddLabel}
+          {label}
         </Link>
         {buttonNote ? (
           <p className="help" id={noteId}>
