@@ -267,8 +267,11 @@ describe("design tokens (#699)", () => {
       // aria-disabled, not disabled, so focus stays on it, and the other button still moves.
       stuck.focus();
       expect(document.activeElement).toBe(stuck);
+      // Cleared first, so each direction must make its own call.
+      onPageChange.mockClear();
       fireEvent.click(moving);
-      expect(onPageChange).toHaveBeenLastCalledWith(1);
+      expect(onPageChange).toHaveBeenCalledTimes(1);
+      expect(onPageChange).toHaveBeenCalledWith(1);
     }
   });
 });
