@@ -6967,7 +6967,8 @@ html.psl-document-vault {
   color: var(--accent-gold-hover);
 }
 
-/* The Season link's slot while the current season loads: its box, unseen (#687). */
+/* A navbar control's slot while its data loads, the Season link's (#687) or, during the session check, each one's (#770):
+   its box, unseen. */
 .psl-navbar-item-placeholder {
   visibility: hidden;
 }
