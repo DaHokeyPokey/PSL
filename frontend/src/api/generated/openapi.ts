@@ -3019,10 +3019,10 @@ export interface components {
         MatchResultEnvelope: {
             /**
              * Locked Reason
-             * @description Why the result can't change; None when it can.
+             * @description Why the match page treats the result as locked; None when it doesn't. The lock is conservative: before the bracket is finalized, a later playoff match that has started blocks only a change of winner, not a same-winner score correction.
              */
             locked_reason?: string | null;
-            /** @description None while the match has no result. */
+            /** @description None while the match has no result row. A withdrawal or reset leaves a pending result with no entry instead. */
             result: components["schemas"]["MatchResultResponse"] | null;
         };
         /** MatchResultResponse */

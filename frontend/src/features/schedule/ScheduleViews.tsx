@@ -28,6 +28,7 @@ import {
   formatAgreedMatchTime,
   formatMatchDate,
   formatMatchTime,
+  leagueDaysSpan,
   leagueTime,
   timeZoneName,
   viewerTime,
@@ -125,6 +126,7 @@ const MATCH_STATUS_BY_RESULT: Record<SeasonMatchResultStatus, SeasonMatchStatus>
 };
 
 const LOAD_ERROR = "We couldn't load this match.";
+const AGREEMENT_CHANGED = "The agreed time changed. Check it before you change it.";
 
 export function SeasonMatchPage() {
   const { matchId, seasonId } = useParams();
@@ -151,7 +153,7 @@ export function SeasonMatchPage() {
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [agreedTimeAction, setAgreedTimeAction] = useState<"clear" | "save" | null>(null);
   // One confirm step and toast for the page (#738); a step whose button went away returns focus to the Result heading.
-  const { cancelAction, confirmAction, confirmElements, isAwaitingConfirm } = useConfirmAction({
+  const { awaitingRequest, cancelAction, confirmAction, confirmElements } = useConfirmAction({
     fallbackFocus: () => document.getElementById(MATCH_RESULT_HEADING_ID)
   });
   // Set while a result form below holds unsaved edits.
@@ -260,6 +262,19 @@ export function SeasonMatchPage() {
       isCurrent = false;
     };
   }, [hasUnsavedResult, isLoading, matchId, refreshKey, seasonId]);
+
+  // The open Save or Clear time step and the agreement it was opened against: once the page shows another agreement,
+  // it would overwrite one the player hasn't seen, so it closes unsent and says why (#780).
+  const timeStep = useRef<{ agreement: string; request: ConfirmActionRequest } | null>(null);
+  const agreementShown = match ? `${match.agreedMatchDate}|${match.agreedMatchTimeAt}` : "";
+  useEffect(() => {
+    if (awaitingRequest !== null && awaitingRequest === timeStep.current?.request) {
+      if (timeStep.current.agreement !== agreementShown) {
+        cancelAction();
+        setAgreedTimeError(AGREEMENT_CHANGED);
+      }
+    }
+  }, [agreementShown, awaitingRequest, cancelAction]);
 
   // A regular-season match shows each player's rank and record, again after a result changes them.
   const isRegularSeasonMatch = Boolean(match && !match.isBye && schedule?.matches.some((item) => item.id === match.id));
@@ -409,6 +424,21 @@ export function SeasonMatchPage() {
       !enteredMoment && match.agreedMatchTimeAt && enteredDate === agreedInputs(match)[0]
         ? (match.agreedMatchDate ?? enteredDate)
         : enteredDate;
+    // The week is New York's (#780): a time is a moment in it, wherever the viewer is; a date alone is one of its days.
+    if (round.firstDay && round.lastDay) {
+      const [weekStart, weekEnd] = leagueDaysSpan(round.firstDay, round.lastDay);
+      const isOutsideWeek =
+        enteredMoment !== null &&
+        (enteredMoment.getTime() < weekStart.getTime() || enteredMoment.getTime() >= weekEnd.getTime());
+      if (isOutsideWeek) {
+        setAgreedTimeError(`That time is outside ${round.label} (${round.dates} in New York). Pick another time.`);
+        return;
+      }
+      if (!enteredMoment && (agreedDate < round.firstDay || agreedDate > round.lastDay)) {
+        setAgreedTimeError(`That day is outside ${round.label} (${round.dates}). Pick another day.`);
+        return;
+      }
+    }
     const agreedText = enteredMoment
       ? formatMatchTime(enteredMoment.toISOString())
       : formatAgreedMatchTime({ agreedMatchDate: agreedDate, agreedMatchTimeAt: null });
@@ -452,7 +482,7 @@ export function SeasonMatchPage() {
     }
     const savedMatchId = match.id;
     setAgreedTimeError(null);
-    confirmAction({
+    const request: ConfirmActionRequest = {
       ...step,
       run: async () => {
         setAgreedTimeAction(action);
@@ -470,9 +500,11 @@ export function SeasonMatchPage() {
           // This match's other open pages reload it; one that misses this reloads on its next focus.
           announce({ matchId: savedMatchId, seasonId, type: "match-result-changed" });
         } catch (caught) {
-          // A result entered elsewhere fixed the time (#737): show it.
+          // A result entered elsewhere fixed the time (#737): show it, and close the step, as it can't succeed (#780).
           if (caught instanceof ApiClientError && caught.code === "agreed_time_fixed") {
+            setAgreedTimeError(safeSeasonError(caught, "The match time can't change once a result is entered."));
             refresh();
+            return null;
           }
           throw new Error(safeSeasonError(caught, "We couldn't save the agreed time."));
         } finally {
@@ -480,7 +512,9 @@ export function SeasonMatchPage() {
         }
       },
       success
-    });
+    };
+    timeStep.current = { agreement: agreementShown, request };
+    confirmAction(request);
   }
 
   // A player sets the time; an admin who isn't playing sets it in the Commissioner panel (#737).
@@ -496,6 +530,12 @@ export function SeasonMatchPage() {
           onDateChange: (value) => {
             setAgreedDateInput(value);
             setAgreedTimeError(null);
+          },
+          onFixed: () => {
+            if (awaitingRequest !== null && awaitingRequest === timeStep.current?.request) {
+              cancelAction();
+            }
+            showAgreed(match);
           },
           onReset: () => showAgreed(match),
           onSave: saveAgreedTime,
@@ -517,7 +557,7 @@ export function SeasonMatchPage() {
       <MatchResultPanel
         agreedTime={agreedTime}
         backLink={backLink}
-        confirm={{ cancelAction, confirmAction, isAwaitingConfirm }}
+        confirm={{ awaitingRequest, cancelAction, confirmAction }}
         currentUserId={currentUserId}
         isResultEntryLocked={!hasMatchStarted(agreedMatchStart(match))}
         key={`${season.id}:${match.id}`}

@@ -154,6 +154,12 @@ export function leagueTime(date: string, time: string): Date {
   return zonedTime(`${date}T${time}`, LEAGUE_TIMEZONE);
 }
 
+// The moments a run of league days spans: from 12:00 AM New York on the first day to 12:00 AM after the last,
+// which it doesn't include (#780).
+export function leagueDaysSpan(firstDay: string, lastDay: string): [Date, Date] {
+  return [leagueTime(firstDay, "00:00"), leagueTime(addDays(lastDay, 1), "00:00")];
+}
+
 // The moment a datetime-local value ("2026-06-06T15:00") happens in the viewer's zone.
 export function viewerTime(wallClock: string): Date {
   return zonedTime(wallClock, viewerTimeZone);

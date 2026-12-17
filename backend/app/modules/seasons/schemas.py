@@ -1289,9 +1289,19 @@ class MatchResultResponse(BaseModel):
 
 
 class MatchResultEnvelope(BaseModel):
-    result: MatchResultResponse | None = Field(description="None while the match has no result.")
+    result: MatchResultResponse | None = Field(
+        description=(
+            "None while the match has no result row. A withdrawal or reset leaves a pending result "
+            "with no entry instead."
+        )
+    )
     locked_reason: str | None = Field(
-        default=None, description="Why the result can't change; None when it can."
+        default=None,
+        description=(
+            "Why the match page treats the result as locked; None when it doesn't. The lock is "
+            "conservative: before the bracket is finalized, a later playoff match that has started "
+            "blocks only a change of winner, not a same-winner score correction."
+        ),
     )
 
     @classmethod

@@ -116,8 +116,9 @@ export function useConfirmAction({ fallbackFocus }: { fallbackFocus?: () => HTML
     cancelAction: cancel,
     confirmAction,
     confirmElements,
-    // A step is open and its action not yet running, so cancelAction can still stop it.
-    isAwaitingConfirm: request !== null && !isPending,
+    // The open step while its action isn't running, so cancelAction can still stop it; a caller compares it with the
+    // request it opened to know the step is still its own (#780).
+    awaitingRequest: isPending ? null : request,
     showSuccess
   };
 }

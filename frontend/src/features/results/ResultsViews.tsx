@@ -42,7 +42,13 @@ import {
   withdrawMatchResult
 } from "../../api/seasons";
 import { useAuthSession } from "../../app/AuthSessionContext";
-import { agreedMatchStart, formatAgreedMatchTime, formatMatchTime } from "../../app/formatTime";
+import {
+  agreedMatchStart,
+  formatAgreedMatchTime,
+  formatMatchTime,
+  leagueDaysSpan,
+  viewerWallClock
+} from "../../app/formatTime";
 import { winnerFirstScore } from "../../app/matchScore";
 import { appNow } from "../../app/sandboxClock";
 import { announce, openViewerWindow, useAnnouncements } from "../../app/viewerWindows";
@@ -110,6 +116,8 @@ export interface AgreedTimeForm {
   isSaving: boolean;
   onClear: () => void;
   onDateChange: (value: string) => void;
+  // A result fixed the time (#737): puts the saved date and time back and closes a save or clear still to confirm.
+  onFixed: () => void;
   // Puts the saved date and time back, when a player closes the form unsaved.
   onReset: () => void;
   onSave: () => void;
@@ -119,7 +127,7 @@ export interface AgreedTimeForm {
 }
 
 // The page's one confirm step and toast spot (#738).
-export type MatchConfirm = Pick<ReturnType<typeof useConfirmAction>, "cancelAction" | "confirmAction" | "isAwaitingConfirm">;
+export type MatchConfirm = Pick<ReturnType<typeof useConfirmAction>, "awaitingRequest" | "cancelAction" | "confirmAction">;
 
 interface MatchResultPanelProps {
   agreedTime: AgreedTimeForm | null;
@@ -199,13 +207,15 @@ export function MatchResultPanel({
   const session = useAuthSession();
   const isPlayer = isMatchParticipant(match, currentUserId);
   const [result, setResult] = useState<MatchResult | null>(null);
+  // Until a read succeeds the result is unknown, not empty: nothing on the page may act on it or describe it (#780).
+  const [hasReadResult, setHasReadResult] = useState(false);
   // Why the result can't change, as the server words it (#736).
   const [lockedReason, setLockedReason] = useState<string | null>(null);
   // A result action's warning, and apart from it the result's load error, which a refresh that loads drops (#735).
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const { cancelAction, confirmAction, isAwaitingConfirm } = confirm;
+  const { awaitingRequest, cancelAction, confirmAction } = confirm;
   const [isLoading, setIsLoading] = useState(true);
   // The action running now, so its button shows a busy label (#738); every action button stays off meanwhile.
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -221,18 +231,24 @@ export function MatchResultPanel({
     [deckList, resultRequestedAt]
   );
   const [hasDeckLoadError, setHasDeckLoadError] = useState(false);
+  // Counts the times this panel's result actions replaced the result, so a reload begun before one never shows an
+  // older result. A failed action replaces nothing, so a reload under way still lands and shows what changed.
+  const ownActions = useRef(0);
 
   useEffect(() => {
     let isMounted = true;
     setIsLoading(true);
     setLoadError(null);
     const requestedAt = ++requests.current;
+    const actionsBefore = ownActions.current;
     void loadMatchResultState(season.id, match.id)
       .then((loaded) => {
-        if (isMounted) {
+        // A result action that answered first is newer.
+        if (isMounted && actionsBefore === ownActions.current) {
           setResult(loaded.result);
           setLockedReason(loaded.lockedReason);
           setResultRequestedAt(requestedAt);
+          setHasReadResult(true);
         }
       })
       .catch((caught) => {
@@ -251,9 +267,6 @@ export function MatchResultPanel({
     };
   }, [loadAttempt, match.id, season.id]);
 
-  // Counts the times this panel's result actions replaced the result, so a background reload begun before one never
-  // shows an older result. A failed action replaces nothing, so a reload under way still lands and shows what changed.
-  const ownActions = useRef(0);
   const shownRefresh = useRef(refreshKey);
   // A background reload (#735) shows no loading state; while a form holds unsaved input it keeps the result
   // that form was opened for, and the reload runs once the form is saved or closed. It also waits for the first
@@ -274,6 +287,7 @@ export function MatchResultPanel({
           setResult(loaded.result);
           setLockedReason(loaded.lockedReason);
           setResultRequestedAt(requestedAt);
+          setHasReadResult(true);
         }
       },
       // Keep what is shown; the next focus tries again.
@@ -332,15 +346,34 @@ export function MatchResultPanel({
     // deckChanges and refreshKey reload the decks in place (#735).
   }, [currentUserId, deckChanges, isPlayer, isResultEntryLocked, refreshKey, season.id]);
 
-  // What the open confirm step's action was queued against: the result as shown then, and the season deck it sends.
-  const queued = useRef<{ deckId: string | null; isDeckNamedByResult: boolean; revision: string } | null>(null);
+  // The result action's confirm step and what it was queued against: the result as shown then, and the season deck
+  // it sends. It guards only its own step, so a later step, such as Leave without saving, is never closed for it (#780).
+  const queued = useRef<{
+    deckId: string | null;
+    isDeckNamedByResult: boolean;
+    request: ConfirmActionRequest;
+    revision: string;
+  } | null>(null);
   const entry = pendingEntry(result);
-  const resultRevision = `${result?.status}:${entry?.id}:${entry?.updatedAt}`;
+  // Everything an action is decided on: which result and attempt, its outcome and how it was settled, the entry being
+  // answered and the lock. A final result corrected to another score, or newly locked, is another result (#780).
+  const resultRevision = JSON.stringify([
+    result?.id,
+    result?.attemptNumber,
+    result?.status,
+    result?.winnerUserId,
+    result?.playerOneGameWins,
+    result?.playerTwoGameWins,
+    result?.resolvedAt,
+    entry?.id,
+    entry?.updatedAt,
+    lockedReason
+  ]);
   // An open confirm step runs only what the player saw when they clicked (#735). Whenever it can run, before its
   // first run and again after a failed one, a newer result since, or a deck list showing that the deck it sends is
   // gone, closes it unrun and says why. A running action is never stopped, and nothing is sent in its place.
   useEffect(() => {
-    if (!isAwaitingConfirm || queued.current === null) {
+    if (awaitingRequest === null || queued.current?.request !== awaitingRequest) {
       return;
     }
     const { deckId, isDeckNamedByResult, revision } = queued.current;
@@ -351,7 +384,7 @@ export function MatchResultPanel({
       cancelAction();
       setError(DECK_GONE_ELSEWHERE);
     }
-  }, [cancelAction, isAwaitingConfirm, resultRevision, seasonDecks]);
+  }, [awaitingRequest, cancelAction, resultRevision, seasonDecks]);
 
   // The Commissioner panel shows to the season's commissioners and admins from every link (#736).
   const canManageResults = canManageSeasonResults(session, season);
@@ -408,12 +441,7 @@ export function MatchResultPanel({
     onSaved?: () => void,
     sentDeckId: string | null = null
   ) {
-    queued.current = {
-      deckId: sentDeckId,
-      isDeckNamedByResult: sentDeckId !== null && sentDeckId === entry?.seasonDeckId,
-      revision: resultRevision
-    };
-    confirmAction({
+    const request: ConfirmActionRequest = {
       ...step,
       run: async () => {
         setError(null);
@@ -452,7 +480,14 @@ export function MatchResultPanel({
           setBusyAction(null);
         }
       }
-    });
+    };
+    queued.current = {
+      deckId: sentDeckId,
+      isDeckNamedByResult: sentDeckId !== null && sentDeckId === entry?.seasonDeckId,
+      request,
+      revision: resultRevision
+    };
+    confirmAction(request);
   }
 
   function wonLine(winnerUserId: string | undefined, playerOneGameWins = 0, playerTwoGameWins = 0): string {
@@ -628,6 +663,7 @@ export function MatchResultPanel({
     isLoading,
     isPlayer,
     isResultEntryLocked,
+    isResultKnown: hasReadResult,
     lockedReason,
     match,
     result,
@@ -638,6 +674,10 @@ export function MatchResultPanel({
   const isTimeFixed = hasResultEntered(result, entry);
   const isWaitingForPlayer = !match.playerOne || !match.playerTwo;
   const timeForm = agreedTime && !isTimeFixed && !isWaitingForPlayer ? agreedTime : null;
+  const hasAgreedTime = Boolean(match.agreedMatchDate || match.agreedMatchTimeAt);
+  // A failed read can't tell whether a result fixed the saved time, so it doesn't open for a change; one being typed
+  // while the result loads stays (#780).
+  const canChangeSavedTime = hasReadResult || isLoading || !hasAgreedTime || Boolean(agreedTime?.isDirty);
   const [isChangingTime, setIsChangingTime] = useState(false);
   // Read when the agreement changes: a time being typed keeps the form open through a background reload (#735).
   const latestTimeForm = useRef(agreedTime);
@@ -650,15 +690,19 @@ export function MatchResultPanel({
       setIsChangingTime(false);
     }
   }, [match.agreedMatchDate, match.agreedMatchTimeAt]);
-  // Once a result is entered the time is fixed (#737): a time being typed is dropped, so leaving doesn't warn about it.
+  // Once a result is entered the time is fixed (#737): a time being typed is dropped, so leaving doesn't warn about it,
+  // and a save or clear still to confirm closes unsent (#780).
   useEffect(() => {
     if (isTimeFixed) {
-      latestTimeForm.current?.onReset();
+      latestTimeForm.current?.onFixed();
       setIsChangingTime(false);
     }
   }, [isTimeFixed]);
-  const hasAgreedTime = Boolean(match.agreedMatchDate || match.agreedMatchTimeAt);
   const showTimeCard = isPlayer && timeForm !== null && (!hasAgreedTime || isChangingTime);
+  const adminTimeForm = canManageResults && !isPlayer && canChangeSavedTime ? timeForm : null;
+  // The steps follow a result that has read, and end with a cancelled or forfeited match (#780).
+  const showsSteps =
+    isPlayer && !isWaitingForPlayer && hasReadResult && result?.status !== "cancelled" && result?.status !== "forfeit";
 
   const resultPanel = (
     <ResultPanel
@@ -676,10 +720,12 @@ export function MatchResultPanel({
   const sideCards = (
     <>
       <MatchTimeCard
-        canChange={isPlayer && timeForm !== null && hasAgreedTime && !isChangingTime}
+        canChange={isPlayer && timeForm !== null && hasAgreedTime && !isChangingTime && canChangeSavedTime}
         isFixed={isTimeFixed}
         isWaitingForPlayer={isWaitingForPlayer}
         match={match}
+        // A closed time form's message, such as a save that a changed agreement closed unsent, shows here (#780).
+        notice={showTimeCard || adminTimeForm ? null : (agreedTime?.error ?? null)}
         onChange={() => setIsChangingTime(true)}
         result={result}
         round={round}
@@ -692,7 +738,7 @@ export function MatchResultPanel({
   return (
     <>
       <MatchBand backLink={backLink} playerNotes={playerNotes} round={round} slotNames={slotNames} view={view} />
-      {isPlayer && !isWaitingForPlayer ? <MatchSteps view={view} /> : null}
+      {showsSteps ? <MatchSteps view={view} /> : null}
       <div className="psl-match-grid">
         <div className="psl-match-column">
           {showTimeCard && timeForm ? (
@@ -715,7 +761,7 @@ export function MatchResultPanel({
           {canManageResults ? (
             <CommissionerPanel
               actions={actions}
-              adminTimeForm={!isPlayer ? timeForm : null}
+              adminTimeForm={adminTimeForm}
               reportDirty={reportDirty}
               view={view}
               viewerName={session.status === "authenticated" ? playerName(session.user) : null}
@@ -747,6 +793,8 @@ interface MatchView {
   isLoading: boolean;
   isPlayer: boolean;
   isResultEntryLocked: boolean;
+  // A read succeeded, so result is the match's result; until then it is unknown, even when null (#780).
+  isResultKnown: boolean;
   lockedReason: string | null;
   match: ScheduleMatch;
   result: MatchResult | null;
@@ -802,11 +850,11 @@ function ActionButton({
 type ChipTone = "is-done" | "is-wait" | "is-bad" | "";
 
 // The band's status chip (#649): the result's state, or for the players what comes next.
-function matchChip({ currentUserId, entry, isLoading, isPlayer, match, result }: MatchView): [string, ChipTone] | null {
+function matchChip({ currentUserId, entry, isPlayer, isResultKnown, match, result }: MatchView): [string, ChipTone] | null {
   if (!match.playerOne || !match.playerTwo) {
     return ["Waiting for a player", ""];
   }
-  if (isLoading && result === null) {
+  if (!isResultKnown) {
     return null;
   }
   switch (result?.status) {
@@ -822,7 +870,7 @@ function matchChip({ currentUserId, entry, isLoading, isPlayer, match, result }:
   if (entry && isPlayer && entry.userId !== currentUserId) {
     return ["Your answer", "is-wait"];
   }
-  if (!entry && !match.agreedMatchDate && !match.agreedMatchTimeAt) {
+  if (!entry && !hasHiddenEntry(match, result) && !match.agreedMatchDate && !match.agreedMatchTimeAt) {
     return ["Time not set", "is-wait"];
   }
   return ["Waiting for a result", "is-wait"];
@@ -1034,16 +1082,26 @@ function AgreeTimeCard({
       </p>
       <AgreedTimeFields form={form} onCancel={isChanging ? onClose : undefined} round={round} />
       <p className="psl-match-foot psl-match-hint">
-        Only you and {opponentName} can set it. Either of you can change or clear it until a result is entered;{" "}
-        {opponentName} gets a notification.
+        Only you, {opponentName} or an admin can set it. Either of you can change or clear it until a result is
+        entered; {opponentName} gets a notification.
       </p>
     </section>
   );
 }
 
+// The days the date input offers (#780): the week's New York days for a date alone, and every day in the viewer's zone
+// that a moment of the week falls on, for a time; saving checks which applies.
+function weekInputDays(firstDay: string, lastDay: string): [string, string] {
+  const [start, end] = leagueDaysSpan(firstDay, lastDay);
+  const viewerFirst = viewerWallClock(start.toISOString()).slice(0, 10);
+  const viewerLast = viewerWallClock(new Date(end.getTime() - 1).toISOString()).slice(0, 10);
+  return [viewerFirst < firstDay ? viewerFirst : firstDay, viewerLast > lastDay ? viewerLast : lastDay];
+}
+
 function AgreedTimeFields({ form, onCancel, round }: { form: AgreedTimeForm; onCancel?: () => void; round: MatchRound }) {
   const id = useId();
   const isBusy = form.isSaving || form.isClearing;
+  const [minDay, maxDay] = round.firstDay && round.lastDay ? weekInputDays(round.firstDay, round.lastDay) : [];
   return (
     <form
       className="psl-match-time-form"
@@ -1057,8 +1115,8 @@ function AgreedTimeFields({ form, onCancel, round }: { form: AgreedTimeForm; onC
         <input
           className="input"
           id={`${id}-date`}
-          max={round.lastDay ?? undefined}
-          min={round.firstDay ?? undefined}
+          max={maxDay}
+          min={minDay}
           onChange={(event) => form.onDateChange(event.target.value)}
           type="date"
           value={form.date}
@@ -1132,12 +1190,13 @@ function ResultPanel({
   seasonDecks: ShownDecks | null;
   view: MatchView;
 }) {
-  const { currentUserId, entry, isLoading, isPlayer, isResultEntryLocked, lockedReason, match, result } = view;
+  const { currentUserId, entry, isLoading, isPlayer, isResultEntryLocked, isResultKnown, lockedReason, match, result } =
+    view;
   const isWaitingForPlayer = !match.playerOne || !match.playerTwo;
   // A match player acts on the result once the match time has passed and nothing locks it (#498, #736).
   const canAct = isPlayer && !isResultEntryLocked && !lockedReason && match.status === "scheduled";
   const isOpen = result === null || result.status === "pending";
-  const canEnter = canAct && isOpen && !entry && !isLoading;
+  const canEnter = canAct && isResultKnown && isOpen && !entry;
   const isAnswerer = canAct && entry !== undefined && entry.userId !== currentUserId;
   const isAuthor = canAct && entry !== undefined && entry.userId === currentUserId;
   const title = canEnter
@@ -1147,7 +1206,7 @@ function ResultPanel({
       : result?.status === "confirmed"
         ? "How it was decided"
         : "Result";
-  const tag = isLoading && result === null ? null : hasLoadError ? null : resultTag(result, entry);
+  const tag = isResultKnown ? resultTag(result, entry !== undefined || hasHiddenEntry(match, result)) : null;
   const deckWarning = view.deckLoadError ? (
     <p className="psl-match-inline is-error">
       <AlertTriangle aria-hidden="true" size={16} />
@@ -1163,14 +1222,13 @@ function ResultPanel({
   ) : null;
 
   let body: ReactNode;
-  if (isLoading && result === null) {
-    body = (
+  if (!isResultKnown) {
+    // Loading lines, or nothing beside the load error and Try again.
+    body = isLoading ? (
       <div aria-hidden="true" className="psl-match-body">
         <div className="psl-match-skeleton" />
       </div>
-    );
-  } else if (hasLoadError) {
-    body = null;
+    ) : null;
   } else if (isWaitingForPlayer) {
     body = <LockNote title="Result entry opens once both players are known">This playoff match is still waiting for a player.</LockNote>;
   } else if (isAuthor && entry && result) {
@@ -1252,7 +1310,7 @@ function ResultPanel({
 }
 
 // The Result panel's tag: the result's state, with no tag until it has loaded (#734).
-function resultTag(result: MatchResult | null, entry: ResultSubmission | undefined): [string, ChipTone] {
+function resultTag(result: MatchResult | null, isEntered: boolean): [string, ChipTone] {
   switch (result?.status) {
     case "cancelled":
       return ["Cancelled", ""];
@@ -1263,7 +1321,12 @@ function resultTag(result: MatchResult | null, entry: ResultSubmission | undefin
     case "disputed":
       return ["Disputed", "is-bad"];
   }
-  return entry ? ["Entered", "is-wait"] : ["Not entered", ""];
+  return isEntered ? ["Entered", "is-wait"] : ["Not entered", ""];
+}
+
+// A pending entry this viewer can't see (#494): the schedule still says one is waiting, with no who or what (#780).
+function hasHiddenEntry(match: ScheduleMatch, result: MatchResult | null): boolean {
+  return result?.status === "pending" && match.resultSummary?.status === "entered";
 }
 
 function LockNote({ children, title }: { children: ReactNode; title: string }) {
@@ -1364,7 +1427,7 @@ function ResultSummary({ onOpenDeck, view }: { onOpenDeck: OpenDeck; view: Match
   }
 
   // A member who isn't playing doesn't see the entry, only that there is one (#494, #734).
-  if (result?.status === "pending" && match.resultSummary?.status === "entered") {
+  if (hasHiddenEntry(match, result)) {
     return (
       <div className="psl-match-body">
         <div className="psl-match-entry">
@@ -2003,12 +2066,14 @@ function CommissionerPanel({
   view: MatchView;
   viewerName: string | null;
 }) {
-  const { lockedReason, match, result, round } = view;
+  const { isResultKnown, lockedReason, match, result, round } = view;
   const formId = useId();
   const [correctionWinnerUserId, setCorrectionWinnerUserId] = useState("");
   const [correctionScore, setCorrectionScore] = useState<ScoreChoice | "">("");
   const [forfeitWinnerUserId, setForfeitWinnerUserId] = useState("");
   useReportDirty(reportDirty, "correction", correctionWinnerUserId !== "" || correctionScore !== "");
+  // A picked forfeit winner is unsaved too (#780).
+  useReportDirty(reportDirty, "forfeit", forfeitWinnerUserId !== "");
   const correctionScoreValues = correctionScore
     ? scoreForWinner(match, correctionWinnerUserId, correctionScore)
     : null;
@@ -2035,7 +2100,10 @@ function CommissionerPanel({
       ) : null}
       {lockedReason ? (
         <LockNote title="This result can't change">{lockedReason}</LockNote>
-      ) : isWaitingForPlayer ? null : (
+      ) : isWaitingForPlayer ? null : !isResultKnown ? (
+        // Every action here is decided on the result and its lock, so none shows before they read (#780).
+        <p className="psl-match-hint">The result actions show once the result loads.</p>
+      ) : (
         <>
           {entries.length > 0 ? (
             <div className="psl-match-commissioner-group">
@@ -2192,6 +2260,7 @@ function MatchTimeCard({
   isFixed,
   isWaitingForPlayer,
   match,
+  notice,
   onChange,
   result,
   round
@@ -2200,6 +2269,7 @@ function MatchTimeCard({
   isFixed: boolean;
   isWaitingForPlayer: boolean;
   match: ScheduleMatch;
+  notice: string | null;
   onChange: () => void;
   result: MatchResult | null;
   round: MatchRound;
@@ -2246,6 +2316,12 @@ function MatchTimeCard({
           </div>
         ) : null}
       </dl>
+      {notice ? (
+        <p className="psl-match-inline is-error" role="alert">
+          <AlertTriangle aria-hidden="true" size={16} />
+          <span>{notice}</span>
+        </p>
+      ) : null}
       {isFixed ? <p className="psl-match-foot psl-match-hint">The time is fixed once a result is entered.</p> : null}
     </section>
   );
@@ -2253,8 +2329,10 @@ function MatchTimeCard({
 
 // The decks each player played, as the server lets this viewer see them (#452, #494).
 function DecksCard({ onOpenDeck, view }: { onOpenDeck: OpenDeck; view: MatchView }) {
-  const { currentUserId, entry, isPlayer, isResultEntryLocked, lockedReason, match, result } = view;
-  if (result?.status === "forfeit" || result?.status === "cancelled" || !match.playerOne || !match.playerTwo) {
+  const { currentUserId, entry, isPlayer, isResultEntryLocked, isResultKnown, lockedReason, match, result } = view;
+  // Until the result reads, nothing here can say whose deck shows or what to pick (#780).
+  const hasNoDecks = result?.status === "forfeit" || result?.status === "cancelled";
+  if (!isResultKnown || hasNoDecks || !match.playerOne || !match.playerTwo) {
     return null;
   }
   const isFinal = result?.status === "confirmed";
