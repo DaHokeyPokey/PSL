@@ -21,7 +21,7 @@ from app.modules.seasons.models import (
     SeasonResultSubmission,
     SeasonResultSubmissionKind,
 )
-from app.modules.seasons.results import MatchResultContext, MatchResultScore
+from app.modules.seasons.results import MatchResultContext, MatchResultScore, MatchResultView
 from app.modules.seasons.standings import StandingRow
 from app.modules.users.models import User, UserStatus
 
@@ -185,6 +185,9 @@ def test_submit_result_returns_privacy_filtered_submission(
             "player_two_game_wins": None,
             "attempt_number": 1,
             "auto_confirm_at": "2099-06-08T04:00:00Z",
+            "resolved_by_user_id": None,
+            "resolved_at": None,
+            "resolution_source": None,
             "submissions": [
                 {
                     "id": str(context.visible_submissions[0].id),
@@ -203,7 +206,9 @@ def test_submit_result_returns_privacy_filtered_submission(
                     "updated_at": "2099-06-02T12:00:00.123456Z",
                 }
             ],
-        }
+        },
+        # Only the result's own page reads why it's locked; a change that succeeded wasn't.
+        "locked_reason": None,
     }
 
 
@@ -374,10 +379,10 @@ def test_a_result_shows_a_deleted_decks_stored_deck_with_no_deck_id(
         current_deck_names={submission.id: None},
     )
 
-    async def fake_get_match_result_context(*args: object, **kwargs: object) -> MatchResultContext:
-        return context
+    async def fake_get_match_result_view(*args: object, **kwargs: object) -> MatchResultView:
+        return MatchResultView(context=context, locked_reason=None)
 
-    monkeypatch.setattr(result_services, "get_match_result_context", fake_get_match_result_context)
+    monkeypatch.setattr(result_services, "get_match_result_view", fake_get_match_result_view)
 
     response = _player_client(actor, ("results.read",)).get(
         f"/api/v1/seasons/{season_id}/matches/{match_id}/result"
@@ -396,6 +401,56 @@ def test_a_result_shows_a_deleted_decks_stored_deck_with_no_deck_id(
         "current_deck_name": None,
         "cards": [],
     }
+
+
+def test_a_match_with_no_result_answers_200_with_no_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Not a 404, which the browser logs as an error on every unplayed match (#740).
+    async def fake_get_match_result_view(*args: object, **kwargs: object) -> MatchResultView:
+        return MatchResultView(context=None, locked_reason=None)
+
+    monkeypatch.setattr(result_services, "get_match_result_view", fake_get_match_result_view)
+
+    response = _player_client(_user(), ("results.read",)).get(
+        f"/api/v1/seasons/{uuid.uuid4()}/matches/{uuid.uuid4()}/result"
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"result": None, "locked_reason": None}
+
+
+def test_a_result_names_who_settled_it_and_why_it_cant_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The match page's "How it was decided" and its locked box read these (#733, #736).
+    actor = _user(username="player-one")
+    commissioner_id = uuid.uuid4()
+    season_id, match_id = uuid.uuid4(), uuid.uuid4()
+    context = _result_context(season_id=season_id, match_id=match_id, actor=actor)
+    context.result.status = SeasonMatchResultStatus.CONFIRMED
+    context.result.resolved_by_user_id = commissioner_id
+    context.result.resolved_at = datetime(2099, 6, 3, 12, 0, tzinfo=UTC)
+    context.result.resolution_source = "submission_chosen"
+    locked = "Regular-season results can't change once the playoff bracket is published."
+
+    async def fake_get_match_result_view(*args: object, **kwargs: object) -> MatchResultView:
+        return MatchResultView(context=context, locked_reason=locked)
+
+    monkeypatch.setattr(result_services, "get_match_result_view", fake_get_match_result_view)
+
+    response = _player_client(actor, ("results.read",)).get(
+        f"/api/v1/seasons/{season_id}/matches/{match_id}/result"
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["locked_reason"] == locked
+    assert (
+        body["result"]["resolved_by_user_id"],
+        body["result"]["resolved_at"],
+        body["result"]["resolution_source"],
+    ) == (str(commissioner_id), "2099-06-03T12:00:00Z", "submission_chosen")
 
 
 def test_list_standings_requires_standings_read_permission() -> None:

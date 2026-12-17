@@ -1869,6 +1869,18 @@ async def set_agreed_match_time(
                     message="The agreed time must be on the agreed date, in New York time.",
                 )
             agreed_match_date = time_date
+        # Moving the time once a result is in would lock the page again while the entry's
+        # deadline runs (#737): any entry, or a final result, fixes it.
+        match_results = await _load_match_results_by_match_id(db, match_ids={match.id})
+        if match_results and (
+            match_results[match.id].status is not SeasonMatchResultStatus.PENDING
+            or await _load_entered_match_ids(db, match_results=match_results.values())
+        ):
+            raise ScheduleValidationError(
+                ("agreed_time_fixed",),
+                code="agreed_time_fixed",
+                message="The match time can't change once a result is entered.",
+            )
         match.agreed_match_time_at = agreed_match_time_at
         match.agreed_match_date = agreed_match_date
         match.agreed_match_time_set_by_user_id = actor_user_id

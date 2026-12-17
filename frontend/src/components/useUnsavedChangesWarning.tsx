@@ -23,7 +23,8 @@ export function leaveWarningMessage(label: string): string {
 
 // Warns before unsaved changes are dropped (#361): a dialog for in-app navigation to another page,
 // the browser's own prompt for refresh, close and typed URLs. Call it once per page; render what it returns.
-export function useUnsavedChangesWarning(isDirty: boolean, label: string): ReactNode {
+// message replaces the dialog's own wording, for a page that names what is unsaved its own way.
+export function useUnsavedChangesWarning(isDirty: boolean, label: string, message?: string): ReactNode {
   const headingId = useId();
   const isLeavingRef = useRef(false);
   const blocker = useBlocker(
@@ -77,7 +78,7 @@ export function useUnsavedChangesWarning(isDirty: boolean, label: string): React
       onClose={stay}
       title="Leave without saving?"
     >
-      <p>{leaveWarningMessage(label)}</p>
+      <p>{message ?? leaveWarningMessage(label)}</p>
     </ConfirmationDialog>
   );
 }

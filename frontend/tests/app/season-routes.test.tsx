@@ -448,8 +448,83 @@ function withWeekOneBye(envelope: unknown): unknown {
   return { schedule: { ...schedule, matches: [...schedule.matches, byeMatchFixture()] } };
 }
 
-function resultNotFoundResponse(): Response {
-  return jsonResponse({ code: "result_not_found" }, { status: 404 });
+// A paragraph whose words are split by bold parts, matched as it reads.
+function paragraph(text: string): HTMLElement {
+  return screen.getByText((_content, element) => element?.tagName === "P" && element.textContent === text);
+}
+
+// The other player's entry, which this player answers (#738): the Result heading names who entered it, and its card
+// what they entered.
+async function findEntry(name: string, outcome: string): Promise<HTMLElement> {
+  await screen.findByRole("heading", { name: `${name} entered the result` });
+  return entryShown(name, outcome);
+}
+
+function entryShown(name: string, outcome: string): HTMLElement {
+  expect(screen.getByRole("heading", { name: `${name} entered the result` })).toBeTruthy();
+  return screen.getByText(outcome, { selector: ".psl-match-entry-result" });
+}
+
+// This player's own entry, waiting for the other player (#738).
+async function findOwnEntry(outcome: string): Promise<HTMLElement> {
+  await screen.findByText(outcome, { selector: ".psl-match-entry-result" });
+  return ownEntryShown(outcome);
+}
+
+function ownEntryShown(outcome: string): HTMLElement {
+  const card = screen.getByText(outcome, { selector: ".psl-match-entry-result" }).closest(".psl-match-entry") as HTMLElement;
+  expect(within(card).getByText(/^You entered ·/)).toBeTruthy();
+  return card;
+}
+
+// The Result panel, whatever its heading says (#733).
+function resultPanel(): HTMLElement {
+  const panel = document.getElementById("match-result-heading")?.closest("section");
+  if (!panel) {
+    throw new Error("No Result panel.");
+  }
+  return panel;
+}
+
+// The match band's status chip (#733).
+function matchChip(): string | null | undefined {
+  return document.querySelector(".psl-match-band .psl-match-mid .psl-season-status")?.textContent;
+}
+
+// What the Decks card says for a player with no deck link (#733).
+function deckNote(player: string): string | null | undefined {
+  return within(screen.getByRole("region", { name: "Decks" })).getByText(player).nextElementSibling?.textContent;
+}
+
+// The entry form's picked winner and score (#738): its radio values, or undefined while nothing is picked.
+function pickedWinner(): string | undefined {
+  return pickedRadio("Winner");
+}
+
+function pickedScore(): string | undefined {
+  return pickedRadio(/^Score/);
+}
+
+function pickedRadio(group: string | RegExp): string | undefined {
+  return (
+    within(screen.getByRole("group", { name: group }))
+      .getAllByRole<HTMLInputElement>("radio")
+      .find((radio) => radio.checked)?.value ?? undefined
+  );
+}
+
+// A match with no result yet answers 200 with no result (#740).
+function noResultResponse(): Response {
+  return jsonResponse({ locked_reason: null, result: null });
+}
+
+// The match page's standings (#733) answer here, so a test's ordered answers keep the page's other requests in order.
+function answerStandings(): void {
+  const pageFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).endsWith("/seasons/season-1/standings")
+      ? jsonResponse(standingsEnvelope())
+      : pageFetch(input, init)) as typeof fetch;
 }
 
 // An unanswered entry confirms itself when its week ends (#498).
@@ -791,14 +866,20 @@ function matchEnvelope(agreedTime: string | null, agreedDate: string | null = nu
   };
 }
 
-// The match page for a participant whose match is still ahead, so results stay locked.
-function futureMatchFetchMock(agreedTime: string | null, profileZone: string | null) {
+// The match page for a participant whose match is still ahead, so results stay locked. The match's week starts on
+// roundStartDate, which bounds the agreed date (#737).
+function futureMatchFetchMock(agreedTime: string | null, profileZone: string | null, roundStartDate = "2026-06-06") {
+  const schedule = buildScheduleEnvelope("published", "Planeswalker", "Member", agreedTime) as {
+    schedule: { matches: Array<Record<string, unknown>>; rounds: Array<Record<string, unknown>> };
+  };
+  schedule.schedule.rounds[0].round_start_date = roundStartDate;
+  schedule.schedule.matches[0].round_start_date = roundStartDate;
   return vi
     .fn()
     .mockResolvedValueOnce(verifiedUserResponse(["user"], profileZone))
     .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
-    .mockResolvedValueOnce(jsonResponse(buildScheduleEnvelope("published", "Planeswalker", "Member", agreedTime)))
-    .mockResolvedValueOnce(resultNotFoundResponse());
+    .mockResolvedValueOnce(jsonResponse(schedule))
+    .mockResolvedValueOnce(noResultResponse());
 }
 
 function weeklySubmissionEnvelope(eligible = false): unknown {
@@ -1287,14 +1368,14 @@ describe("season routes", () => {
         return jsonResponse(scheduleEnvelope());
       }
       // The result panel's own requests do not matter here.
-      return resultNotFoundResponse();
+      return noResultResponse();
     }) as unknown as typeof fetch;
 
     renderAt("/seasons/season-1/matches/match-1");
 
     // The route's part of the title first: the players' names fill the same heading once the match loads.
     const heading = await screen.findByRole("heading", { level: 2, name: "Match details" });
-    expect(heading.closest(".psl-section-header")?.parentElement?.className).toBe("psl-match-shell");
+    expect(heading.parentElement?.className).toBe("psl-match-shell");
     expect(headingProblems()).toEqual([]);
 
     answerData();
@@ -4153,7 +4234,7 @@ describe("season routes", () => {
       saved: "2026-06-07T23:30:00.000Z",
       savedAgreed: "Sun, Jun 7, 7:30 PM EDT",
       profileZone: null,
-      window: "Match window: Sat, Jun 6, 12:00 AM EDT to Fri, Jun 12, 11:59 PM EDT",
+      weekEnds: "Fri, Jun 12, 11:59 PM EDT",
       zone: "America/New_York",
       zoneName: "EDT"
     },
@@ -4162,7 +4243,7 @@ describe("season routes", () => {
       saved: "2026-06-08T02:30:00.000Z",
       savedAgreed: "Sun, Jun 7, 7:30 PM PDT",
       profileZone: null,
-      window: "Match window: Fri, Jun 5, 9:00 PM PDT to Fri, Jun 12, 8:59 PM PDT",
+      weekEnds: "Fri, Jun 12, 8:59 PM PDT",
       zone: "America/Los_Angeles",
       zoneName: "PDT"
     },
@@ -4172,16 +4253,16 @@ describe("season routes", () => {
       saved: "2026-06-08T02:30:00.000Z",
       savedAgreed: "Sun, Jun 7, 7:30 PM PDT",
       profileZone: "America/Los_Angeles",
-      window: "Match window: Fri, Jun 5, 9:00 PM PDT to Fri, Jun 12, 8:59 PM PDT",
+      weekEnds: "Fri, Jun 12, 8:59 PM PDT",
       zone: "America/New_York",
       zoneName: "PDT"
     }
-  ])("renders the match shell and lets participants update agreed match time in $zone (profile zone $profileZone)", async ({
+  ])("renders the match and lets participants update agreed match time in $zone (profile zone $profileZone)", async ({
     agreed,
     saved,
     savedAgreed,
     profileZone,
-    window: matchWindow,
+    weekEnds,
     zone,
     zoneName
   }) => {
@@ -4191,27 +4272,11 @@ describe("season routes", () => {
       .mockResolvedValueOnce(verifiedUserResponse(["user"], profileZone))
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
-      .mockResolvedValueOnce(
-        jsonResponse(
-          matchResultEnvelope("confirmed", [
-            resultSubmissionEnvelope("Close games."),
-            {
-              id: "submission-2",
-              user_id: "user-2",
-              kind: "confirm",
-              winner_user_id: "user-1",
-              player_one_game_wins: 2,
-              player_two_game_wins: 1,
-              note: null,
-              submitted_at: "2026-06-07T20:31:00Z",
-              updated_at: "2026-06-07T20:31:00Z"
-            }
-          ])
-        )
-      )
+      .mockResolvedValueOnce(noResultResponse())
       .mockResolvedValueOnce(jsonResponse(seasonDecksEnvelope()))
       .mockResolvedValueOnce(jsonResponse(matchEnvelope(saved.replace(".000Z", "Z"))));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerStandings();
     const user = userEvent.setup();
 
     renderAt("/seasons/season-1/matches/match-1");
@@ -4220,24 +4285,30 @@ describe("season routes", () => {
     await waitFor(() => {
       expect(within(screen.getByRole("navigation", { name: "main navigation" })).getByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
     });
-    expect(screen.getByText("Week 1")).toBeTruthy();
-    expect(screen.getByText("Week start").nextElementSibling?.textContent).toBe("Sat, Jun 6, 2026");
+    const band = screen.getByRole("region", { name: "Planeswalker vs Member" });
+    expect(within(band).getByText("Week 1").parentElement?.textContent).toBe("Week 1 · Sat, Jun 6 – Fri, Jun 12");
     expect(screen.getByText("Agreed time").nextElementSibling?.textContent?.replace(/\s/g, " ")).toBe(agreed);
-    expect(screen.getByText(matchWindow)).toBeTruthy();
-    expect(await screen.findByText("Final result")).toBeTruthy();
-    expect(screen.getAllByText("Planeswalker wins 2-1").length).toBeGreaterThan(0);
-    expect(screen.getByText("Close games.")).toBeTruthy();
-    const agreedDateInput = screen.getByLabelText("Agreed match date") as HTMLInputElement;
-    const agreedTimeInput = screen.getByLabelText(`Agreed match time (${zoneName}, optional)`) as HTMLInputElement;
+    expect(screen.getByText("Week ends").nextElementSibling?.textContent?.replace(/\s/g, " ")).toBe(weekEnds);
+    // The time is set, so the form waits for Change time (#733).
+    expect(screen.queryByLabelText("Match date")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Change time" }));
+    const agreedDateInput = screen.getByLabelText("Match date") as HTMLInputElement;
+    const agreedTimeInput = screen.getByLabelText(`Time optional · ${zoneName}`) as HTMLInputElement;
     expect(agreedDateInput.value).toBe("2026-06-07");
     await user.clear(agreedTimeInput);
     await user.type(agreedTimeInput, "19:30");
     // Leaving with the typed time unsaved asks first; Stay keeps it (#361).
     await user.click(screen.getByRole("link", { name: "Go to Profile" }));
-    await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Stay" }));
+    const leave = await findLeaveDialog();
+    expect(within(leave).getByText("You have an unsaved agreed time. Leave without saving?")).toBeTruthy();
+    await user.click(within(leave).getByRole("button", { name: "Stay" }));
     expect(agreedTimeInput.value).toBe("19:30");
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
-    expect(within(await findStepDialog("Save agreed time")).getByText(`Save agreed time: ${savedAgreed}?`)).toBeTruthy();
+    expect(
+      within(await findStepDialog("Save agreed time")).getByText(
+        `Save the agreed time: ${savedAgreed}? Member gets a notification.`
+      )
+    ).toBeTruthy();
     await confirmStep(user, "Save agreed time");
 
     await waitFor(() => {
@@ -4250,13 +4321,13 @@ describe("season routes", () => {
       );
     });
     expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
-    // The saved UTC time comes back as the same wall-clock time in the same zone.
-    expect(agreedDateInput.value).toBe("2026-06-07");
-    expect(agreedTimeInput.value).toBe("19:30");
     expect(screen.getByText("Agreed time").nextElementSibling?.textContent?.replace(/\s/g, " ")).toBe(savedAgreed);
-    // A regular-season match keeps its Week start after the save (#686).
-    expect(screen.getByText("Week start").nextElementSibling?.textContent).toBe("Sat, Jun 6, 2026");
-    expect(screen.queryByText("Round start")).toBeNull();
+    // The saved UTC time comes back as the same wall-clock time in the same zone.
+    await user.click(screen.getByRole("button", { name: "Change time" }));
+    expect((screen.getByLabelText("Match date") as HTMLInputElement).value).toBe("2026-06-07");
+    expect((screen.getByLabelText(`Time optional · ${zoneName}`) as HTMLInputElement).value).toBe("19:30");
+    // A regular-season match keeps its week after the save (#686).
+    expect(within(band).getByText("Week 1")).toBeTruthy();
   });
 
   // Berlin's clocks fall back from 03:00 to 02:00 on Sunday, Oct 31, 2027, so 02:30 happens twice.
@@ -4267,15 +4338,21 @@ describe("season routes", () => {
     ["2027-10-31T01:30:00Z", null, "Europe/Berlin", "GMT+1"]
   ])("keeps the stored agreed time %s when saved unedited (profile zone %s, browser zone %s)", async (stored, profileZone, browserZone, zoneName) => {
     switchTimeZone(browserZone);
-    const fetchMock = futureMatchFetchMock(stored, profileZone).mockResolvedValueOnce(jsonResponse(matchEnvelope(stored)));
+    const fetchMock = futureMatchFetchMock(stored, profileZone, "2027-10-30").mockResolvedValueOnce(
+      jsonResponse(matchEnvelope(stored))
+    );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerStandings();
     const user = userEvent.setup();
 
     renderAt("/seasons/season-1/matches/match-1");
 
-    const agreedTimeInput = (await screen.findByLabelText(/^Agreed match time/)) as HTMLInputElement;
-    expect((screen.getByLabelText("Agreed match date") as HTMLInputElement).value).toBe("2027-10-31");
+    await user.click(await screen.findByRole("button", { name: "Change time" }));
+    const agreedTimeInput = screen.getByLabelText(/^Time optional/) as HTMLInputElement;
+    expect((screen.getByLabelText("Match date") as HTMLInputElement).value).toBe("2027-10-31");
     expect(agreedTimeInput.value).toBe("02:30");
+    // The label names the stored occurrence's offset, not the first one's.
+    expect(screen.getByLabelText(`Time optional · ${zoneName}`)).toBe(agreedTimeInput);
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
     await confirmStep(user, "Save agreed time");
 
@@ -4289,21 +4366,21 @@ describe("season routes", () => {
       );
     });
     expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
-    // The label names the stored occurrence's offset, not the first one's.
-    expect(screen.getByLabelText(`Agreed match time (${zoneName}, optional)`)).toBe(agreedTimeInput);
   });
 
   it("refuses an agreed time in the hour the clocks skip, without saving or clearing", async () => {
     // New York's clocks spring forward from 02:00 EST to 03:00 EDT on Sunday, Mar 14, 2027.
     vi.useFakeTimers({ now: new Date("2026-12-02T17:00:00Z"), toFake: ["Date"] });
-    const fetchMock = futureMatchFetchMock("2027-03-13T20:00:00Z", null);
+    const fetchMock = futureMatchFetchMock("2027-03-13T20:00:00Z", null, "2027-03-13");
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerStandings();
     const user = userEvent.setup();
 
     renderAt("/seasons/season-1/matches/match-1");
 
-    const agreedTimeInput = (await screen.findByLabelText(/^Agreed match time/)) as HTMLInputElement;
-    const agreedDateInput = screen.getByLabelText("Agreed match date") as HTMLInputElement;
+    await user.click(await screen.findByRole("button", { name: "Change time" }));
+    const agreedTimeInput = screen.getByLabelText(/^Time optional/) as HTMLInputElement;
+    const agreedDateInput = screen.getByLabelText("Match date") as HTMLInputElement;
     await user.clear(agreedDateInput);
     await user.type(agreedDateInput, "2027-03-14");
     await user.clear(agreedTimeInput);
@@ -4311,31 +4388,28 @@ describe("season routes", () => {
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
 
     expect(
-      await screen.findByText("That time doesn't exist in EST because the clocks change. Pick another time.")
+      await screen.findByText("2:30 AM doesn't exist on Sun, Mar 14 in EST because the clocks change. Pick another time.")
     ).toBeTruthy();
     expect(agreedTimeInput.getAttribute("aria-invalid")).toBe("true");
     expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "PUT")).toBe(false);
     expect(screen.queryByText("Agreed time saved.")).toBeNull();
   });
 
-  it("clears the agreed time when a player empties the date field", async () => {
-    const fetchMock = futureMatchFetchMock("2027-03-13T20:00:00Z", null).mockResolvedValueOnce(
+  it("clears the agreed time with Clear time, its own action (#737)", async () => {
+    const fetchMock = futureMatchFetchMock("2027-03-13T20:00:00Z", null, "2027-03-13").mockResolvedValueOnce(
       jsonResponse(matchEnvelope(null))
     );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerStandings();
     const user = userEvent.setup();
 
     renderAt("/seasons/season-1/matches/match-1");
 
-    const agreedTimeInput = (await screen.findByLabelText(/^Agreed match time/)) as HTMLInputElement;
-    const agreedDateInput = screen.getByLabelText("Agreed match date") as HTMLInputElement;
-    expect(agreedDateInput.value).toBe("2027-03-13");
-    expect(agreedTimeInput.value).toBe("15:00");
-    // Clearing the date clears the time with it.
-    await user.clear(agreedDateInput);
-    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
-    expect(within(await findStepDialog("Save agreed time")).getByText("Clear the agreed time?")).toBeTruthy();
-    await confirmStep(user, "Save agreed time");
+    await user.click(await screen.findByRole("button", { name: "Change time" }));
+    expect((screen.getByLabelText("Match date") as HTMLInputElement).value).toBe("2027-03-13");
+    expect((screen.getByLabelText(/^Time optional/) as HTMLInputElement).value).toBe("15:00");
+    await user.click(screen.getByRole("button", { name: "Clear time" }));
+    await confirmStep(user, "Clear time");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenLastCalledWith(
@@ -4343,25 +4417,32 @@ describe("season routes", () => {
         expect.objectContaining({ body: JSON.stringify({ agreed_match_time_at: null }), method: "PUT" })
       );
     });
-    expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
-    expect(agreedDateInput.value).toBe("");
-    expect(agreedTimeInput.value).toBe("");
+    expect(await screen.findByText("Agreed time cleared.")).toBeTruthy();
+    // With no time, the form asks for one again, empty.
+    expect((screen.getByLabelText("Match date") as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText(/^Time optional/) as HTMLInputElement).value).toBe("");
   });
 
   it("saves an agreed date without a time and shows it as the date alone", async () => {
+    vi.useFakeTimers({ now: new Date("2026-06-01T12:00:00Z"), toFake: ["Date"] });
     const fetchMock = futureMatchFetchMock(null, null).mockResolvedValueOnce(
       jsonResponse(matchEnvelope(null, "2026-06-09"))
     );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerStandings();
     const user = userEvent.setup();
 
     renderAt("/seasons/season-1/matches/match-1");
 
-    const agreedDateInput = (await screen.findByLabelText("Agreed match date")) as HTMLInputElement;
+    const agreedDateInput = (await screen.findByLabelText("Match date")) as HTMLInputElement;
     expect(screen.getByText("Agreed time").nextElementSibling?.textContent).toBe("Not set");
     await user.type(agreedDateInput, "2026-06-09");
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
-    expect(within(await findStepDialog("Save agreed time")).getByText("Save agreed time: Tue, Jun 9?")).toBeTruthy();
+    expect(
+      within(await findStepDialog("Save agreed time")).getByText(
+        "Save the agreed time: Tue, Jun 9? Member gets a notification."
+      )
+    ).toBeTruthy();
     await confirmStep(user, "Save agreed time");
 
     await waitFor(() => {
@@ -4374,9 +4455,10 @@ describe("season routes", () => {
       );
     });
     expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
-    expect(agreedDateInput.value).toBe("2026-06-09");
-    expect((screen.getByLabelText(/^Agreed match time/) as HTMLInputElement).value).toBe("");
     expect(screen.getByText("Agreed time").nextElementSibling?.textContent).toBe("Tue, Jun 9");
+    await user.click(screen.getByRole("button", { name: "Change time" }));
+    expect((screen.getByLabelText("Match date") as HTMLInputElement).value).toBe("2026-06-09");
+    expect((screen.getByLabelText(/^Time optional/) as HTMLInputElement).value).toBe("");
   });
 
   // The date input shows a timed agreement's date in the viewer's zone; clearing only the time keeps the agreement's
@@ -4385,20 +4467,32 @@ describe("season routes", () => {
     // 12:30 AM EDT on Thu, Jun 3 is 9:30 PM PDT on Wed, Jun 2.
     { zone: "America/Los_Angeles", stored: "2027-06-03T04:30:00Z", shownDate: "2027-06-02", leagueDate: "2027-06-03", day: "Thu, Jun 3" },
     // 12:30 PM EDT on Wed, Jun 2 is 1:30 AM JST on Thu, Jun 3.
-    { zone: "Asia/Tokyo", stored: "2027-06-02T16:30:00Z", shownDate: "2027-06-03", leagueDate: "2027-06-02", day: "Wed, Jun 2" }
+    { zone: "Asia/Tokyo", stored: "2027-06-02T16:30:00Z", shownDate: "2027-06-03", leagueDate: "2027-06-02", day: "Wed, Jun 2" },
+    // At the week's edges the shown date is outside the New York week (#780 R7): 12:30 AM EDT on Sat, May 29, its
+    // first day, is 9:30 PM PDT on Fri, May 28; 11:30 PM EDT on Fri, Jun 4, its last, is 12:30 PM JST on Sat, Jun 5.
+    { zone: "America/Los_Angeles", stored: "2027-05-29T04:30:00Z", shownDate: "2027-05-28", leagueDate: "2027-05-29", day: "Sat, May 29" },
+    { zone: "Asia/Tokyo", stored: "2027-06-05T03:30:00Z", shownDate: "2027-06-05", leagueDate: "2027-06-04", day: "Fri, Jun 4" }
   ])("keeps the agreed New York date when a viewer in $zone clears only the time", async ({ zone, stored, shownDate, leagueDate, day }) => {
     switchTimeZone(zone);
-    const fetchMock = futureMatchFetchMock(stored, null).mockResolvedValueOnce(jsonResponse(matchEnvelope(null, leagueDate)));
+    const fetchMock = futureMatchFetchMock(stored, null, "2027-05-29").mockResolvedValueOnce(
+      jsonResponse(matchEnvelope(null, leagueDate))
+    );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerStandings();
     const user = userEvent.setup();
 
     renderAt("/seasons/season-1/matches/match-1");
 
-    const agreedTimeInput = (await screen.findByLabelText(/^Agreed match time/)) as HTMLInputElement;
-    expect((screen.getByLabelText("Agreed match date") as HTMLInputElement).value).toBe(shownDate);
+    await user.click(await screen.findByRole("button", { name: "Change time" }));
+    const agreedTimeInput = screen.getByLabelText(/^Time optional/) as HTMLInputElement;
+    expect((screen.getByLabelText("Match date") as HTMLInputElement).value).toBe(shownDate);
     await user.clear(agreedTimeInput);
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
-    expect(within(await findStepDialog("Save agreed time")).getByText(`Save agreed time: ${day}?`)).toBeTruthy();
+    expect(
+      within(await findStepDialog("Save agreed time")).getByText(
+        `Save the agreed time: ${day}? Member gets a notification.`
+      )
+    ).toBeTruthy();
     await confirmStep(user, "Save agreed time");
 
     await waitFor(() => {
@@ -4414,30 +4508,99 @@ describe("season routes", () => {
 
   it("sends a date the player changed, with the time cleared, as typed", async () => {
     switchTimeZone("America/Los_Angeles");
-    const fetchMock = futureMatchFetchMock("2027-06-03T04:30:00Z", null).mockResolvedValueOnce(
-      jsonResponse(matchEnvelope(null, "2027-06-05"))
+    const fetchMock = futureMatchFetchMock("2027-06-03T04:30:00Z", null, "2027-05-29").mockResolvedValueOnce(
+      jsonResponse(matchEnvelope(null, "2027-06-04"))
     );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerStandings();
     const user = userEvent.setup();
 
     renderAt("/seasons/season-1/matches/match-1");
 
-    const agreedTimeInput = (await screen.findByLabelText(/^Agreed match time/)) as HTMLInputElement;
-    const agreedDateInput = screen.getByLabelText("Agreed match date") as HTMLInputElement;
+    await user.click(await screen.findByRole("button", { name: "Change time" }));
+    const agreedTimeInput = screen.getByLabelText(/^Time optional/) as HTMLInputElement;
+    const agreedDateInput = screen.getByLabelText("Match date") as HTMLInputElement;
     await user.clear(agreedDateInput);
-    await user.type(agreedDateInput, "2027-06-05");
+    await user.type(agreedDateInput, "2027-06-04");
     await user.clear(agreedTimeInput);
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
-    expect(within(await findStepDialog("Save agreed time")).getByText("Save agreed time: Sat, Jun 5?")).toBeTruthy();
+    expect(
+      within(await findStepDialog("Save agreed time")).getByText(
+        "Save the agreed time: Fri, Jun 4? Member gets a notification."
+      )
+    ).toBeTruthy();
     await confirmStep(user, "Save agreed time");
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenLastCalledWith(
         "/api/v1/seasons/season-1/schedule/matches/match-1/agreed-time",
         expect.objectContaining({
-          body: JSON.stringify({ agreed_match_date: "2027-06-05", agreed_match_time_at: null }),
+          body: JSON.stringify({ agreed_match_date: "2027-06-04", agreed_match_time_at: null }),
           method: "PUT"
         })
+      );
+    });
+  });
+
+  // A timed agreement is a moment in the New York week; a date alone is a New York day (#780 R7).
+  it.each([
+    // Sat, May 29 - Fri, Jun 4 in New York runs from 9:00 PM Fri, May 28 to 8:59 PM Fri, Jun 4 in Los Angeles.
+    {
+      zone: "America/Los_Angeles",
+      days: ["2027-05-28", "2027-06-04"],
+      // 10:00 PM PDT on Fri, Jun 4 is 1:00 AM EDT on Sat, Jun 5, after the week.
+      outside: ["2027-06-04", "22:00"],
+      dateOnly: "2027-05-28",
+      // 9:30 PM PDT on Fri, May 28 is 12:30 AM EDT on Sat, May 29, the week's first day.
+      inside: ["2027-05-28", "21:30"],
+      insideAt: "2027-05-29T04:30:00.000Z"
+    },
+    // The same week runs from 1:00 PM Sat, May 29 to 12:59 PM Sat, Jun 5 in Tokyo.
+    {
+      zone: "Asia/Tokyo",
+      days: ["2027-05-29", "2027-06-05"],
+      // 12:00 PM JST on Sat, May 29 is 11:00 PM EDT on Fri, May 28, before the week.
+      outside: ["2027-05-29", "12:00"],
+      dateOnly: "2027-06-05",
+      // 12:30 PM JST on Sat, Jun 5 is 11:30 PM EDT on Fri, Jun 4, the week's last day.
+      inside: ["2027-06-05", "12:30"],
+      insideAt: "2027-06-05T03:30:00.000Z"
+    }
+  ])("offers a viewer in $zone every day of the New York week and refuses a time or day outside it", async ({ zone, days, outside, dateOnly, inside, insideAt }) => {
+    switchTimeZone(zone);
+    const fetchMock = futureMatchFetchMock(null, null, "2027-05-29").mockResolvedValueOnce(
+      jsonResponse(matchEnvelope(insideAt))
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerStandings();
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const date = (await screen.findByLabelText("Match date")) as HTMLInputElement;
+    const time = screen.getByLabelText(/^Time optional/) as HTMLInputElement;
+    expect([date.min, date.max]).toEqual(days);
+    fireEvent.change(date, { target: { value: outside[0] } });
+    fireEvent.change(time, { target: { value: outside[1] } });
+    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+    expect(
+      await screen.findByText("That time is outside Week 1 (Sat, May 29 – Fri, Jun 4 in New York). Pick another time.")
+    ).toBeTruthy();
+    fireEvent.change(date, { target: { value: dateOnly } });
+    fireEvent.change(time, { target: { value: "" } });
+    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+    expect(await screen.findByText("That day is outside Week 1 (Sat, May 29 – Fri, Jun 4). Pick another day.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    fireEvent.change(date, { target: { value: inside[0] } });
+    fireEvent.change(time, { target: { value: inside[1] } });
+    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+    await confirmStep(user, "Save agreed time");
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/v1/seasons/season-1/schedule/matches/match-1/agreed-time",
+        expect.objectContaining({ body: JSON.stringify({ agreed_match_time_at: insideAt }), method: "PUT" })
       );
     });
   });
@@ -4450,6 +4613,7 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
       .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("confirmed", [resultSubmissionEnvelope("Close games.")])));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerStandings();
 
     renderAt("/seasons/season-1/matches/match-1?from=commissioner");
 
@@ -4464,14 +4628,15 @@ describe("season routes", () => {
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(buildScheduleEnvelope("published", "Planeswalker", "Member", "2099-06-07T20:00:00Z")))
-      .mockResolvedValueOnce(resultNotFoundResponse());
+      .mockResolvedValueOnce(noResultResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerStandings();
 
     renderAt("/seasons/season-1/matches/match-1");
 
     expect(await screen.findByRole("heading", { name: "Planeswalker vs Member" })).toBeTruthy();
-    expect(screen.getByText("Deck used unlocks after the scheduled match time.")).toBeTruthy();
-    expect(await screen.findByText("Results unlock after the scheduled match time.")).toBeTruthy();
+    expect(await screen.findByText("Result entry opens at the match time")).toBeTruthy();
+    expect(deckNote("Planeswalker")).toBe("You pick it when you enter the result");
     expect(screen.queryByRole("button", { name: "Submit result" })).toBeNull();
   });
 
@@ -4493,7 +4658,7 @@ describe("season routes", () => {
     });
     const responseFor = (url: string): Response => {
       if (url.includes("/matches/match-5/result")) {
-        return resultNotFoundResponse();
+        return noResultResponse();
       }
       if (url.includes("/decks/")) {
         return jsonResponse(seasonDecksEnvelope());
@@ -4517,23 +4682,22 @@ describe("season routes", () => {
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockImplementation((url: string) => Promise.resolve().then(() => responseFor(url)));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerStandings();
 
     renderAt("/seasons/season-1/matches/match-5");
 
     expect(await screen.findByRole("heading", { name: "Commissioner vs Member" })).toBeTruthy();
     if (locked) {
-      expect(await screen.findByText("Results unlock after the scheduled match time.")).toBeTruthy();
-      expect(screen.getByText("Deck used unlocks after the scheduled match time.")).toBeTruthy();
+      expect(await screen.findByText("Result entry opens at the match time")).toBeTruthy();
+      expect(deckNote("Commissioner")).toBe("You pick it when you enter the result");
     } else {
-      expect(
-      screen.getByText("If you played a season deck, you can choose it when you submit your match result.")
-    ).toBeTruthy();
       expect(await screen.findByRole("button", { name: "Submit result" })).toBeTruthy();
-      expect(screen.queryByText("Results unlock after the scheduled match time.")).toBeNull();
+      expect(deckNote("Commissioner")).toBe("Pick it in the result form");
+      expect(screen.queryByText("Result entry opens at the match time")).toBeNull();
     }
   });
 
-  it("names a playoff match's start a Round start before and after saving an agreed time (#686)", async () => {
+  it("names a playoff match's round and its dates before and after saving an agreed time (#686, #739)", async () => {
     vi.useFakeTimers({ now: new Date("2026-09-07T12:00:00Z"), toFake: ["Date"] });
     // The server's version of the saved match carries the playoff round's label and date.
     const savedMatch = {
@@ -4557,7 +4721,7 @@ describe("season routes", () => {
         return jsonResponse(savedMatch);
       }
       if (url.includes("/matches/match-5/result")) {
-        return resultNotFoundResponse();
+        return noResultResponse();
       }
       if (url.includes("/decks/")) {
         return jsonResponse(seasonDecksEnvelope());
@@ -4581,21 +4745,25 @@ describe("season routes", () => {
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockImplementation((url: string) => Promise.resolve().then(() => responseFor(url)));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerStandings();
     const user = userEvent.setup();
 
     renderAt("/seasons/season-1/matches/match-5");
 
     expect(await screen.findByRole("heading", { name: "Commissioner vs Member" })).toBeTruthy();
-    expect(screen.getByText("Round start")).toBeTruthy();
-    expect(screen.queryByText("Week start")).toBeNull();
+    const band = screen.getByRole("region", { name: "Commissioner vs Member" });
+    expect(within(band).getByText("Championship").parentElement?.textContent).toBe("Championship · Sat, Sep 12 – Fri, Sep 18");
+    expect(screen.getByText("Round ends")).toBeTruthy();
+    expect(screen.queryByText("Week ends")).toBeNull();
 
-    fireEvent.change(screen.getByLabelText("Agreed match date"), { target: { value: "2026-09-13" } });
+    fireEvent.change(screen.getByLabelText("Match date"), { target: { value: "2026-09-13" } });
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
     await confirmStep(user, "Save agreed time");
 
     expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
-    expect(screen.getByText("Round start").nextElementSibling?.textContent).toBe("Sat, Sep 12, 2026");
-    expect(screen.queryByText("Week start")).toBeNull();
+    expect(within(band).getByText("Championship").parentElement?.textContent).toBe("Championship · Sat, Sep 12 – Fri, Sep 18");
+    expect(screen.getByText("Round ends").nextElementSibling?.textContent).toBe("Fri, Sep 18, 11:59 PM EDT");
+    expect(screen.queryByText("Week ends")).toBeNull();
   });
 
   it("unlocks deck entry once the sandbox clock passes the scheduled match time", async () => {
@@ -4607,19 +4775,19 @@ describe("season routes", () => {
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(buildScheduleEnvelope("published", "Planeswalker", "Member", "2026-06-07T20:00:00Z")))
-      .mockResolvedValueOnce(resultNotFoundResponse())
+      .mockResolvedValueOnce(noResultResponse())
       .mockResolvedValueOnce(jsonResponse(seasonDecksEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerStandings();
 
     renderAt("/seasons/season-1/matches/match-1");
 
     expect(await screen.findByRole("heading", { name: "Planeswalker vs Member" })).toBeTruthy();
-    expect(
-      screen.getByText("If you played a season deck, you can choose it when you submit your match result.")
-    ).toBeTruthy();
+    expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
+    expect(deckNote("Planeswalker")).toBe("Pick it in the result form");
   });
 
-  it("hides commissioner result controls when a commissioner opens the member match page", async () => {
+  it("shows the Commissioner panel when a commissioner opens the plain match link (#736)", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["results.write"]))
@@ -4628,13 +4796,16 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("disputed", [resultSubmissionEnvelope("Close games.")])))
       .mockResolvedValueOnce(jsonResponse(seasonDecksEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerStandings();
 
     renderAt("/seasons/season-1/matches/match-1");
 
     expect(await screen.findByRole("heading", { name: "Planeswalker vs Member" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Resolve with/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Reset result" })).toBeNull();
-    expect(await screen.findByText("Result dispute open")).toBeTruthy();
+    const panel = await screen.findByRole("region", { name: "Commissioner" });
+    // The panel's actions show once the result reads (#780).
+    expect(await within(panel).findByRole("button", { name: "Resolve with Planeswalker's entry" })).toBeTruthy();
+    expect(within(panel).getByRole("button", { name: "Reset result" })).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Result" })).getByText("Disputed")).toBeTruthy();
   });
 
   it("lets the first player enter the result, then edit or withdraw it until it is answered", async () => {
@@ -4647,7 +4818,7 @@ describe("season routes", () => {
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
-      .mockResolvedValueOnce(resultNotFoundResponse())
+      .mockResolvedValueOnce(noResultResponse())
       .mockResolvedValueOnce(jsonResponse(seasonDecksEnvelope()))
       .mockResolvedValueOnce(
         jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope("Kept my note.")]), { status: 201 })
@@ -4655,23 +4826,24 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending", [editedEntry])))
       .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending")));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerStandings();
     const user = userEvent.setup();
 
     renderAt("/seasons/season-1/matches/match-1");
 
-    expect(await screen.findByRole("heading", { name: "Result" })).toBeTruthy();
-    expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Enter the result" })).toBeTruthy();
+    expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
     await user.selectOptions(screen.getByLabelText("Deck played (optional)"), "deck-1");
-    await user.selectOptions(screen.getByLabelText("Winner"), "user-1");
-    await user.selectOptions(screen.getByLabelText("Score"), "2-0");
-    await user.type(screen.getByLabelText("Result note"), "Kept my note.");
+    await user.click(screen.getByRole("radio", { name: /^Planeswalker/ }));
+    await user.click(screen.getByRole("radio", { name: "2-0" }));
+    await user.type(screen.getByLabelText("Note (optional)"), "Kept my note.");
     await user.click(screen.getByRole("button", { name: "Submit result" }));
     // Submit result asks first; Cancel keeps the form as it was (#361).
     const submitDialog = await findStepDialog("Submit result");
     expect(within(submitDialog).getByText("Submit this result: Planeswalker won 2-0?")).toBeTruthy();
     await user.click(within(submitDialog).getByRole("button", { name: "Cancel" }));
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
-    expect((screen.getByLabelText("Result note") as HTMLTextAreaElement).value).toBe("Kept my note.");
+    expect((screen.getByLabelText("Note (optional)") as HTMLTextAreaElement).value).toBe("Kept my note.");
     await user.click(screen.getByRole("button", { name: "Submit result" }));
     await confirmStep(user, "Submit result");
     expect(await screen.findByText("Result submitted.")).toBeTruthy();
@@ -4691,11 +4863,11 @@ describe("season routes", () => {
         })
       );
     });
-    expect(await screen.findByText("You entered: Planeswalker won 2-0")).toBeTruthy();
+    expect(await findOwnEntry("Planeswalker won 2-0")).toBeTruthy();
     expect(screen.getByText("Kept my note.")).toBeTruthy();
     expect(
       screen.getByText(
-        `Waiting for Member to confirm. It confirms automatically on ${ENTRY_DEADLINE_TEXT}, unless they dispute it.`
+        `Waiting for Member to confirm. It confirms on its own on ${ENTRY_DEADLINE_TEXT} unless Member disputes it.`
       )
     ).toBeTruthy();
     expect(screen.queryByText("Waiting for opponent submission.")).toBeNull();
@@ -4703,12 +4875,12 @@ describe("season routes", () => {
     expect(screen.queryByRole("button", { name: "Submit result" })).toBeNull();
 
     // Edit reopens the form filled in with the entry.
-    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Edit result" }));
     expect((screen.getByLabelText("Deck played (optional)") as HTMLSelectElement).value).toBe("deck-1");
-    expect((screen.getByLabelText("Winner") as HTMLSelectElement).value).toBe("user-1");
-    expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-0");
-    expect((screen.getByLabelText("Result note") as HTMLTextAreaElement).value).toBe("Kept my note.");
-    await user.selectOptions(screen.getByLabelText("Score"), "2-1");
+    expect(pickedWinner()).toBe("user-1");
+    expect(pickedScore()).toBe("2-0");
+    expect((screen.getByLabelText("Note (optional)") as HTMLTextAreaElement).value).toBe("Kept my note.");
+    await user.click(screen.getByRole("radio", { name: "2-1" }));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(within(await findStepDialog("Save changes")).getByText("Save your changed result: Planeswalker won 2-1?")).toBeTruthy();
     await confirmStep(user, "Save changes");
@@ -4728,12 +4900,13 @@ describe("season routes", () => {
         })
       );
     });
-    expect(await screen.findByText("You entered: Planeswalker won 2-1")).toBeTruthy();
+    expect(await findOwnEntry("Planeswalker won 2-1")).toBeTruthy();
     expect(screen.getByText("Result updated.")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Withdraw" }));
+    // Withdrawing can be undone by entering again, so it isn't styled as dangerous (#738).
     const withdrawDialog = await findStepDialog("Withdraw result");
-    expect(within(withdrawDialog).getByRole("button", { name: "Withdraw result" }).className).toContain("is-danger");
+    expect(within(withdrawDialog).getByRole("button", { name: "Withdraw result" }).className).not.toContain("is-danger");
     await confirmStep(user, "Withdraw result");
 
     await waitFor(() => {
@@ -4743,7 +4916,7 @@ describe("season routes", () => {
       );
     });
     expect(await screen.findByText("Result withdrawn.")).toBeTruthy();
-    expect(screen.getByText("No result submitted yet.")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Enter the result" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Submit result" })).toBeTruthy();
   });
 
@@ -4759,16 +4932,17 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonDecksEnvelope()))
       .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending", [entry])));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerStandings();
     const user = userEvent.setup();
 
     renderAt("/seasons/season-1/matches/match-1");
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await screen.findByRole("button", { name: "Edit result" }));
 
     const deckSelect = screen.getByLabelText("Deck played (optional)") as HTMLSelectElement;
     expect(within(deckSelect).getByRole<HTMLOptionElement>("option", { name: "Old Tempo (deleted)" }).selected).toBe(true);
     expect(within(deckSelect).queryByRole("option", { name: "No deck" })).toBeNull();
-    expect(within(deckSelect).getByRole("option", { name: "Week One Tempo" })).toBeTruthy();
-    await user.selectOptions(screen.getByLabelText("Score"), "2-1");
+    expect(within(deckSelect).getByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
+    await user.click(screen.getByRole("radio", { name: "2-1" }));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await confirmStep(user, "Save changes");
 
@@ -4789,7 +4963,7 @@ describe("season routes", () => {
       );
     });
     expect(await screen.findByText("Result updated.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Edit result" }));
     expect(
       within(screen.getByLabelText("Deck played (optional)")).getByRole<HTMLOptionElement>("option", {
         name: "Old Tempo (deleted)"
@@ -4805,6 +4979,7 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
       .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope("Kept my note.")])))
       .mockResolvedValueOnce(jsonResponse(seasonDecksEnvelope())) as unknown as typeof fetch;
+    answerStandings();
     const user = userEvent.setup();
     // The browser's Back button.
     let goBack = () => undefined as void;
@@ -4819,8 +4994,8 @@ describe("season routes", () => {
         <AppRoutes />
       </MemoryDataRouter>
     );
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
-    await user.selectOptions(screen.getByLabelText("Score"), "2-1");
+    await user.click(await screen.findByRole("button", { name: "Edit result" }));
+    await user.click(screen.getByRole("radio", { name: "2-1" }));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await findStepDialog("Save changes");
 
@@ -4828,7 +5003,7 @@ describe("season routes", () => {
     act(() => goBack());
     await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Stay" }));
     expect(await findStepDialog("Save changes")).toBeTruthy();
-    expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-1");
+    expect(pickedScore()).toBe("2-1");
   });
 
   it("keeps a stale edit's step open with the error and the editor's edits when the result cannot be reloaded", async () => {
@@ -4844,11 +5019,12 @@ describe("season routes", () => {
       )
       .mockResolvedValueOnce(new Response("Server error", { status: 500 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerStandings();
     const user = userEvent.setup();
 
     renderAt("/seasons/season-1/matches/match-1");
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
-    await user.selectOptions(screen.getByLabelText("Score"), "2-1");
+    await user.click(await screen.findByRole("button", { name: "Edit result" }));
+    await user.click(screen.getByRole("radio", { name: "2-1" }));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await confirmStep(user, "Save changes");
 
@@ -4857,7 +5033,7 @@ describe("season routes", () => {
     expect((await within(step).findByRole("alert")).textContent).toContain("The result was changed. Check it again.");
     expect(fetchMock).toHaveBeenCalledTimes(7);
     await user.click(within(step).getByRole("button", { name: "Cancel" }));
-    expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-1");
+    expect(pickedScore()).toBe("2-1");
     expect(screen.queryByText("Result updated.")).toBeNull();
   });
 
@@ -4871,6 +5047,7 @@ describe("season routes", () => {
       .mockResolvedValueOnce(jsonResponse(seasonDecksEnvelope()))
       .mockResolvedValueOnce(jsonResponse({ error: { code: "server_error", message: "Boom" } }, { status: 500 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerStandings();
     const user = userEvent.setup();
     const leaveWarns = () => {
       const event = new Event("beforeunload", { cancelable: true });
@@ -4879,23 +5056,23 @@ describe("season routes", () => {
     };
     const patches = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH");
     const expectDraft = () => {
-      expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-1");
-      expect((screen.getByLabelText("Result note") as HTMLTextAreaElement).value).toBe("Kept my note. Changed.");
+      expect(pickedScore()).toBe("2-1");
+      expect((screen.getByLabelText("Note (optional)") as HTMLTextAreaElement).value).toBe("Kept my note. Changed.");
       expect((screen.getByLabelText("Deck played (optional)") as HTMLSelectElement).value).toBe("");
     };
 
     renderAt("/seasons/season-1/matches/match-1");
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(await screen.findByRole("button", { name: "Edit result" }));
     expect(leaveWarns()).toBe(false);
-    await user.selectOptions(screen.getByLabelText("Score"), "2-1");
-    await user.type(screen.getByLabelText("Result note"), " Changed.");
+    await user.click(screen.getByRole("radio", { name: "2-1" }));
+    await user.type(screen.getByLabelText("Note (optional)"), " Changed.");
     await user.selectOptions(screen.getByLabelText("Deck played (optional)"), "");
 
     // An edited result warns before leaving; Stay keeps the edits (#361).
     expect(leaveWarns()).toBe(true);
     await user.click(screen.getByRole("link", { name: "Go to Profile" }));
     const leaveDialog = await findLeaveDialog();
-    expect(within(leaveDialog).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
+    expect(within(leaveDialog).getByText("You have an unsaved result. Leave without saving?")).toBeTruthy();
     await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
     expectDraft();
 
@@ -4915,8 +5092,9 @@ describe("season routes", () => {
     expectDraft();
     expect(leaveWarns()).toBe(true);
 
-    // The editor's own Cancel drops the edits, and leaving no longer asks.
+    // The editor's own Cancel asks before it drops the edits (#738); then leaving no longer asks.
     await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Leave without saving" }));
     expect(leaveWarns()).toBe(false);
   });
 
@@ -4949,6 +5127,7 @@ describe("season routes", () => {
         })
       );
       globalThis.fetch = fetchMock as unknown as typeof fetch;
+      answerStandings();
       renderAt("/seasons/season-1/matches/match-1");
       return fetchMock;
     }
@@ -4960,22 +5139,22 @@ describe("season routes", () => {
     it("shows the entered result with Confirm and Dispute instead of the form", async () => {
       renderEntryAnswer(() => undefined);
 
-      expect(await screen.findByText("Member entered the result: Planeswalker won 2-0")).toBeTruthy();
+      expect(await findEntry("Member", "Planeswalker won 2-0")).toBeTruthy();
       expect(screen.getByText("GG.")).toBeTruthy();
       expect(
-        screen.getByText(`It confirms automatically on ${ENTRY_DEADLINE_TEXT}, unless you dispute it.`)
+        paragraph(
+          `Is this right? Confirm it, or dispute it and a commissioner decides. If you do nothing it confirms on its own on ${ENTRY_DEADLINE_TEXT}.`
+        )
       ).toBeTruthy();
-      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
-      expect((screen.getByLabelText("Deck played (optional)") as HTMLSelectElement).value).toBe("");
-      expect(screen.getByRole("button", { name: "Confirm" })).toBeTruthy();
+      expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
+      expect((screen.getByLabelText("Deck you played (optional)") as HTMLSelectElement).value).toBe("");
+      expect(screen.getByRole("button", { name: "Confirm result" })).toBeTruthy();
       expect(screen.getByRole("button", { name: "Dispute" })).toBeTruthy();
-      expect(screen.queryByLabelText("Winner")).toBeNull();
+      expect(screen.queryByRole("group", { name: "Winner" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Submit result" })).toBeNull();
       // Member's deck stays hidden until the result is confirmed (#494).
-      expect(within(screen.getByRole("region", { name: "Deck used" })).getAllByRole("listitem").map((line) => line.textContent)).toEqual([
-        "Planeswalker: Not submitted yet",
-        "Member: Shown when the result is confirmed"
-      ]);
+      expect(deckNote("Planeswalker")).toBe("Pick it when you confirm or dispute");
+      expect(deckNote("Member")).toBe("Shown when the result is confirmed");
     });
 
     it("confirms the version the player saw, with their deck", async () => {
@@ -4992,9 +5171,9 @@ describe("season routes", () => {
       );
       const user = userEvent.setup();
 
-      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
-      await user.selectOptions(screen.getByLabelText("Deck played (optional)"), "deck-1");
-      await user.click(screen.getByRole("button", { name: "Confirm" }));
+      expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
+      await user.selectOptions(screen.getByLabelText("Deck you played (optional)"), "deck-1");
+      await user.click(screen.getByRole("button", { name: "Confirm result" }));
       await confirmStep(user, "Confirm result");
 
       expect(await screen.findByText("Result confirmed.")).toBeTruthy();
@@ -5002,11 +5181,13 @@ describe("season routes", () => {
         body: JSON.stringify({ entry_version: ENTRY_VERSION, season_deck_id: "deck-1" }),
         method: "POST"
       });
-      expect(screen.getByText("Final result")).toBeTruthy();
-      // The confirmation shows as Confirmed, not as a score.
-      const own = screen.getByRole("heading", { name: "You" }).closest("article") as HTMLElement;
-      expect(within(own).getByText("Confirmed")).toBeTruthy();
-      expect(screen.getByRole("heading", { name: "Member submitted" })).toBeTruthy();
+      // The confirmation shows in how it was decided, not as a score.
+      const trail = screen.getByRole("list", { name: "How it was decided" });
+      expect(within(trail).getAllByRole("listitem").map((line) => line.textContent)).toEqual([
+        "Member entered Planeswalker won 2-0Sun, Jun 7, 4:30 PM EDT",
+        "GG.",
+        "Planeswalker confirmed itSun, Jun 7, 4:30 PM EDT"
+      ]);
     });
 
     it.each([
@@ -5032,7 +5213,7 @@ describe("season routes", () => {
 
       await user.click(await screen.findByRole("button", { name: "Dispute" }));
       if (typed) {
-        await user.type(screen.getByLabelText("Note (optional)"), typed);
+        await user.type(screen.getByLabelText("What happened? (optional)"), typed);
       }
       await user.click(screen.getByRole("button", { name: "Submit dispute" }));
       await confirmStep(user, "Submit dispute");
@@ -5042,10 +5223,10 @@ describe("season routes", () => {
         body: JSON.stringify({ entry_version: ENTRY_VERSION, season_deck_id: null, note: sentNote }),
         method: "POST"
       });
-      expect(screen.getByText("Result dispute open")).toBeTruthy();
-      // The dispute shows as Disputed with its note, not as a score.
-      const own = screen.getByRole("heading", { name: "You" }).closest("article") as HTMLElement;
-      expect(within(own).getByText("Disputed")).toBeTruthy();
+      expect(within(screen.getByRole("region", { name: "Result" })).getByText("Disputed")).toBeTruthy();
+      // The dispute shows with its note, not as a score.
+      const own = screen.getByText(/^You disputed ·/).closest(".psl-match-entry") as HTMLElement;
+      expect(within(own).getByText("No score")).toBeTruthy();
       if (sentNote) {
         expect(within(own).getByText(sentNote)).toBeTruthy();
       }
@@ -5068,7 +5249,7 @@ describe("season routes", () => {
         await screen.findByText("The deadline to dispute had passed, so the result was confirmed automatically.")
       ).toBeTruthy();
       expect(screen.queryByText("Dispute submitted.")).toBeNull();
-      expect(screen.getByText("Final result")).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "How it was decided" })).toBeTruthy();
     });
 
     it("reloads with a message when the entry changed before the answer", async () => {
@@ -5090,12 +5271,12 @@ describe("season routes", () => {
       });
       const user = userEvent.setup();
 
-      await user.click(await screen.findByRole("button", { name: "Confirm" }));
+      await user.click(await screen.findByRole("button", { name: "Confirm result" }));
       await confirmStep(user, "Confirm result");
 
       expect(await screen.findByText("The result was changed. Check it again.")).toBeTruthy();
-      expect(await screen.findByText("Member entered the result: Planeswalker won 2-1")).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Confirm" })).toBeTruthy();
+      expect(await findEntry("Member", "Planeswalker won 2-1")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Confirm result" })).toBeTruthy();
     });
 
     it("reloads into Confirm and Dispute when the other player entered first", async () => {
@@ -5109,18 +5290,20 @@ describe("season routes", () => {
           );
         }
         if (method === "GET" && url.endsWith("/matches/match-1/result")) {
-          return entered ? jsonResponse(matchResultEnvelope("pending", [memberEntry()])) : resultNotFoundResponse();
+          return entered ? jsonResponse(matchResultEnvelope("pending", [memberEntry()])) : noResultResponse();
         }
         return undefined;
       });
       const user = userEvent.setup();
 
-      await user.click(await screen.findByRole("button", { name: "Submit result" }));
+      await user.click(await screen.findByRole("radio", { name: /^Planeswalker/ }));
+      await user.click(screen.getByRole("radio", { name: "2-0" }));
+      await user.click(screen.getByRole("button", { name: "Submit result" }));
       await confirmStep(user, "Submit result");
 
       expect(await screen.findByText("The result was already entered. Confirm or dispute it.")).toBeTruthy();
-      expect(await screen.findByText("Member entered the result: Planeswalker won 2-0")).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Confirm" })).toBeTruthy();
+      expect(await findEntry("Member", "Planeswalker won 2-0")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Confirm result" })).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Submit result" })).toBeNull();
     });
   });
@@ -5140,7 +5323,7 @@ describe("season routes", () => {
         agreedAt: "2026-06-07T20:00:00Z",
         decks: seasonDecksEnvelope(),
         matchStatus: "scheduled",
-        result: resultNotFoundResponse,
+        result: noResultResponse,
         ...overrides
       };
     }
@@ -5171,6 +5354,9 @@ describe("season routes", () => {
             if (url.includes("/decks/")) {
               return jsonResponse(server.decks);
             }
+            if (url.endsWith("/standings")) {
+              return jsonResponse(standingsEnvelope());
+            }
             if (method === "GET" && url.endsWith("/matches/match-1/result")) {
               return server.result();
             }
@@ -5178,6 +5364,7 @@ describe("season routes", () => {
           })
         );
       globalThis.fetch = fetchMock as unknown as typeof fetch;
+      answerStandings();
       renderAt("/seasons/season-1/matches/match-1");
       return fetchMock;
     }
@@ -5210,7 +5397,7 @@ describe("season routes", () => {
       vi.useFakeTimers({ now: new Date("2026-06-07T19:59:00Z"), shouldAdvanceTime: true });
       const fetchMock = renderLiveMatch(liveServer());
 
-      expect(await screen.findByText("Results unlock after the scheduled match time.")).toBeTruthy();
+      expect(await screen.findByText("Result entry opens at the match time")).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Submit result" })).toBeNull();
 
       await act(async () => {
@@ -5218,7 +5405,7 @@ describe("season routes", () => {
       });
 
       expect(await screen.findByRole("button", { name: "Submit result" })).toBeTruthy();
-      expect(screen.queryByText("Results unlock after the scheduled match time.")).toBeNull();
+      expect(screen.queryByText("Result entry opens at the match time")).toBeNull();
       // The timer only shows the page again: the match and its result loaded once.
       expect(loadCount(fetchMock, "/schedule")).toBe(1);
       expect(loadCount(fetchMock, "/matches/match-1/result")).toBe(1);
@@ -5254,16 +5441,17 @@ describe("season routes", () => {
       expect(screen.getByRole("button", { name: "Submit result" })).toBeTruthy();
       await act(async () => answerReload());
 
-      expect(await screen.findByText("Member entered the result: Planeswalker won 2-0")).toBeTruthy();
+      expect(await findEntry("Member", "Planeswalker won 2-0")).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Submit result" })).toBeNull();
       expect(agreedTimeShown()).toBe("Sun, Jun 7, 5:00 PM EDT");
-      expect((screen.getByLabelText(/Agreed match time/) as HTMLInputElement).value).toBe("17:00");
+      // With a result entered, the time is fixed (#737).
+      expect(screen.queryByRole("button", { name: "Change time" })).toBeNull();
     });
 
     it("reloads when another PSL window changes this match, and only this match", async () => {
       const server = liveServer();
       const fetchMock = renderLiveMatch(server);
-      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
+      expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
 
       server.result = () => jsonResponse(matchResultEnvelope("pending", [memberEntry()]));
       const channel = otherWindow();
@@ -5279,7 +5467,7 @@ describe("season routes", () => {
 
       channel.postMessage({ from: "other-window", matchId: "match-1", seasonId: "season-1", type: "match-result-changed" });
 
-      expect(await screen.findByText("Member entered the result: Planeswalker won 2-0")).toBeTruthy();
+      expect(await findEntry("Member", "Planeswalker won 2-0")).toBeTruthy();
       expect(loadCount(fetchMock, "/schedule")).toBe(2);
     });
 
@@ -5287,7 +5475,7 @@ describe("season routes", () => {
       vi.useFakeTimers({ now: new Date("2026-06-08T03:59:00Z"), shouldAdvanceTime: true });
       const server = liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [memberEntry()])) });
       renderLiveMatch(server);
-      expect(await screen.findByRole("button", { name: "Confirm" })).toBeTruthy();
+      expect(await screen.findByRole("button", { name: "Confirm result" })).toBeTruthy();
 
       server.result = () => jsonResponse(matchResultEnvelope("confirmed", [memberEntry()]));
       server.matchStatus = "completed";
@@ -5295,19 +5483,19 @@ describe("season routes", () => {
         await vi.advanceTimersByTimeAsync(60_000);
       });
 
-      expect(await screen.findByText("Final result")).toBeTruthy();
-      expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
-      expect(screen.getByText("Status").nextElementSibling?.textContent).toBe("Completed");
+      expect(await screen.findByRole("heading", { name: "How it was decided" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Confirm result" })).toBeNull();
+      expect(matchChip()).toBe("Final");
     });
 
     // The server's auto-confirm job runs every 5 minutes, so an entry is often still pending right at its deadline.
     async function passTheDeadlineStillPending(fetchMock: ReturnType<typeof vi.fn>) {
-      expect(await screen.findByRole("button", { name: "Confirm" })).toBeTruthy();
+      expect(await screen.findByRole("button", { name: "Confirm result" })).toBeTruthy();
       await act(async () => {
         await vi.advanceTimersByTimeAsync(60_000);
       });
       await waitFor(() => expect(loadCount(fetchMock, "/matches/match-1/result")).toBe(2));
-      expect(screen.getByRole("button", { name: "Confirm" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Confirm result" })).toBeTruthy();
     }
 
     it("reloads once more 5 minutes after the deadline when the entry is still pending, then stops", async () => {
@@ -5323,8 +5511,8 @@ describe("season routes", () => {
         await vi.advanceTimersByTimeAsync(5 * 60_000);
       });
 
-      expect(await screen.findByText("Final result")).toBeTruthy();
-      expect(screen.getByText("Status").nextElementSibling?.textContent).toBe("Completed");
+      expect(await screen.findByRole("heading", { name: "How it was decided" })).toBeTruthy();
+      expect(matchChip()).toBe("Final");
       expect(loadCount(fetchMock, "/matches/match-1/result")).toBe(3);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(30 * 60_000);
@@ -5348,20 +5536,14 @@ describe("season routes", () => {
       });
 
       expect(loadCount(fetchMock, "/matches/match-1/result")).toBe(3);
-      expect(screen.getByRole("button", { name: "Confirm" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Confirm result" })).toBeTruthy();
     });
 
     it("tells other PSL windows when it changes the result or the agreed time", async () => {
-      const confirmation = resultSubmissionEnvelope(null, {
-        id: "submission-3",
-        kind: "confirm",
-        season_deck_id: null,
-        updated_at: "2026-06-07T22:00:00Z"
-      });
-      const server = liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [memberEntry()])) });
+      const server = liveServer();
       renderLiveMatch(server, (method, url) => {
-        if (method === "POST" && url.endsWith("/result/confirm")) {
-          return jsonResponse(matchResultEnvelope("confirmed", [memberEntry(), confirmation]));
+        if (method === "POST" && url.endsWith("/matches/match-1/result")) {
+          return jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope()]));
         }
         if (method === "PUT" && url.endsWith("/agreed-time")) {
           return jsonResponse(matchEnvelope("2026-06-07T21:00:00Z"));
@@ -5373,15 +5555,19 @@ describe("season routes", () => {
       const changed = expect.objectContaining({ matchId: "match-1", seasonId: "season-1", type: "match-result-changed" });
       const user = userEvent.setup();
 
-      await user.click(await screen.findByRole("button", { name: "Confirm" }));
-      await confirmStep(user, "Confirm result");
-      expect(await screen.findByText("Result confirmed.")).toBeTruthy();
-      await waitFor(() => expect(heard).toEqual([changed]));
-
-      fireEvent.change(screen.getByLabelText(/Agreed match time/), { target: { value: "17:00" } });
+      // The time first: a result fixes it (#737).
+      await user.click(await screen.findByRole("button", { name: "Change time" }));
+      fireEvent.change(screen.getByLabelText(/^Time optional/), { target: { value: "17:00" } });
       await user.click(screen.getByRole("button", { name: "Save agreed time" }));
       await confirmStep(user, "Save agreed time");
       expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+      await waitFor(() => expect(heard).toEqual([changed]));
+
+      await user.click(screen.getByRole("radio", { name: /^Planeswalker/ }));
+      await user.click(screen.getByRole("radio", { name: "2-0" }));
+      await user.click(screen.getByRole("button", { name: "Submit result" }));
+      await confirmStep(user, "Submit result");
+      expect(await screen.findByText("Result submitted.")).toBeTruthy();
       await waitFor(() => expect(heard).toEqual([changed, changed]));
     });
 
@@ -5406,7 +5592,7 @@ describe("season routes", () => {
     ])("reloads the season decks after %s", async (_, change) => {
       const server = liveServer();
       renderLiveMatch(server);
-      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
+      expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
 
       server.decks = renamedDecks();
       const channel = otherWindow();
@@ -5414,18 +5600,19 @@ describe("season routes", () => {
         change(channel);
       });
 
-      expect(await screen.findByRole("option", { name: "Week One Control" })).toBeTruthy();
+      expect(await screen.findByRole("option", { name: "Week One Control · 40 / 40 cards" })).toBeTruthy();
     });
 
     it("keeps unsaved typing through a background reload, then shows the reload once nothing is unsaved", async () => {
       const server = liveServer();
       renderLiveMatch(server);
       const user = userEvent.setup();
-      await user.type(await screen.findByLabelText("Result note"), "Close one.");
-      const agreedTimeInput = screen.getByLabelText(/Agreed match time/) as HTMLInputElement;
+      await user.type(await screen.findByLabelText("Note (optional)"), "Close one.");
+      await user.click(screen.getByRole("button", { name: "Change time" }));
+      const agreedTimeInput = screen.getByLabelText(/^Time optional/) as HTMLInputElement;
       fireEvent.change(agreedTimeInput, { target: { value: "18:30" } });
 
-      server.result = () => jsonResponse(matchResultEnvelope("pending", [memberEntry()]));
+      // Member moves the agreed time an hour later.
       server.agreedAt = "2026-06-07T21:00:00Z";
       act(() => {
         window.dispatchEvent(new Event("focus"));
@@ -5433,16 +5620,16 @@ describe("season routes", () => {
       await settle();
 
       // The result form being typed in stays, and so does the match it was opened for.
-      expect((screen.getByLabelText("Result note") as HTMLTextAreaElement).value).toBe("Close one.");
+      expect((screen.getByLabelText("Note (optional)") as HTMLTextAreaElement).value).toBe("Close one.");
       expect(screen.getByRole("button", { name: "Submit result" })).toBeTruthy();
       expect(agreedTimeShown()).toBe("Sun, Jun 7, 4:00 PM EDT");
 
-      await user.clear(screen.getByLabelText("Result note"));
+      await user.clear(screen.getByLabelText("Note (optional)"));
 
-      expect(await screen.findByText("Member entered the result: Planeswalker won 2-0")).toBeTruthy();
       await waitFor(() => expect(agreedTimeShown()).toBe("Sun, Jun 7, 5:00 PM EDT"));
-      // The agreed time being typed stays.
+      // The agreed time being typed stays, in its open form.
       expect(agreedTimeInput.value).toBe("18:30");
+      expect(agreedTimeInput.isConnected).toBe(true);
     });
 
     const DAY_MS = 24 * 60 * 60 * 1000;
@@ -5489,12 +5676,12 @@ describe("season routes", () => {
       act(() => releaseFirstSchedule());
       await settle();
 
-      await waitFor(() => expect(screen.getByText("Status").nextElementSibling?.textContent).toBe("Completed"));
+      await waitFor(() => expect(matchChip()).toBe("Final"));
       expect(agreedTimeShown()).toBe("Sun, Jun 7, 5:00 PM EDT");
-      expect(await screen.findByText("Final result")).toBeTruthy();
+      expect(await screen.findByRole("heading", { name: "How it was decided" })).toBeTruthy();
     });
 
-    it("keeps a refresh's result, and an agreed time typed meanwhile, when the result's first load answers after it", async () => {
+    it("keeps a refresh's result when the result's first load answers after it, and drops a time typed meanwhile once a result fixes it (#737)", async () => {
       const server = liveServer();
       let resultLoads = 0;
       let releaseFirstResult: () => void = () => undefined;
@@ -5502,13 +5689,15 @@ describe("season routes", () => {
         if (method !== "GET" || !url.endsWith("/matches/match-1/result") || ++resultLoads > 1) {
           return undefined;
         }
-        const firstAnswer = resultNotFoundResponse();
+        const firstAnswer = noResultResponse();
         return new Promise<Response>((resolve) => {
           releaseFirstResult = () => resolve(firstAnswer);
         });
       });
-      const agreedTimeInput = (await screen.findByLabelText(/Agreed match time/)) as HTMLInputElement;
-      fireEvent.change(agreedTimeInput, { target: { value: "18:30" } });
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Change time" }));
+      fireEvent.change(screen.getByLabelText(/^Time optional/), { target: { value: "18:30" } });
+      expect(currentUnsavedChanges()).not.toBeNull();
 
       server.result = () => jsonResponse(matchResultEnvelope("pending", [memberEntry()]));
       focusTab();
@@ -5516,10 +5705,12 @@ describe("season routes", () => {
       act(() => releaseFirstResult());
       await settle();
 
-      expect(await screen.findByRole("button", { name: "Confirm" })).toBeTruthy();
-      expect(screen.getByText("Member entered the result: Planeswalker won 2-0")).toBeTruthy();
+      expect(await screen.findByRole("button", { name: "Confirm result" })).toBeTruthy();
+      expect(entryShown("Member", "Planeswalker won 2-0")).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Submit result" })).toBeNull();
-      expect(agreedTimeInput.value).toBe("18:30");
+      // The entry fixed the time, so the time being typed is gone and leaving doesn't warn about it.
+      expect(screen.queryByLabelText(/^Time optional/)).toBeNull();
+      await waitFor(() => expect(currentUnsavedChanges()).toBeNull());
     });
 
     it.each([
@@ -5552,9 +5743,9 @@ describe("season routes", () => {
           return new Promise<Response>((resolve) => held.set(name, () => resolve(answer)));
         });
         const user = userEvent.setup();
-        await user.click(await screen.findByRole("button", { name: "Edit" }));
+        await user.click(await screen.findByRole("button", { name: "Edit result" }));
         await waitFor(() => expect((screen.getByLabelText("Deck played (optional)") as HTMLSelectElement).value).toBe("deck-1"));
-        expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-0");
+        expect(pickedScore()).toBe("2-0");
 
         // In another window the player saves 2-1 with no deck, then deletes Week One Tempo.
         server.result = () =>
@@ -5583,10 +5774,10 @@ describe("season routes", () => {
           held.get(second)?.();
         });
 
-        await waitFor(() => expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-1"));
+        await waitFor(() => expect(pickedScore()).toBe("2-1"));
         expect((screen.getByLabelText("Deck played (optional)") as HTMLSelectElement).value).toBe("");
         expect(currentUnsavedChanges()).toBeNull();
-        await user.type(screen.getByLabelText("Result note"), " Rematch soon.");
+        await user.type(screen.getByLabelText("Note (optional)"), " Rematch soon.");
         await user.click(screen.getByRole("button", { name: "Save changes" }));
         await confirmStep(user, "Save changes");
 
@@ -5620,8 +5811,8 @@ describe("season routes", () => {
           return url.includes("/decks/") && ++deckLoads === 1 ? firstDeckList() : undefined;
         });
         const user = userEvent.setup();
-        await user.click(await screen.findByRole("button", { name: "Edit" }));
-        await user.type(screen.getByLabelText("Result note"), " Fixed.");
+        await user.click(await screen.findByRole("button", { name: "Edit result" }));
+        await user.type(screen.getByLabelText("Note (optional)"), " Fixed.");
 
         // Week One Tempo is deleted in another window; the list that loads on return no longer has it.
         server.decks = { decks: [] };
@@ -5632,8 +5823,8 @@ describe("season routes", () => {
         // The entry's deck shows as deleted, as for any entry whose deck is gone (#511), and is not sent.
         await waitFor(() => expect(deckField.selectedOptions[0]?.textContent).toBe("Week One Tempo (deleted)"));
         expect(deckField.value).toBe("");
-        expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-0");
-        expect((screen.getByLabelText("Result note") as HTMLTextAreaElement).value).toBe("Close games. Fixed.");
+        expect(pickedScore()).toBe("2-0");
+        expect((screen.getByLabelText("Note (optional)") as HTMLTextAreaElement).value).toBe("Close games. Fixed.");
         await user.click(screen.getByRole("button", { name: "Save changes" }));
         await confirmStep(user, "Save changes");
 
@@ -5660,12 +5851,12 @@ describe("season routes", () => {
         return url.includes("/decks/") ? deckList() : undefined;
       });
       const user = userEvent.setup();
-      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.click(await screen.findByRole("button", { name: "Edit result" }));
       await settle();
       // The deck that will be sent shows under its saved name, with No deck still a choice.
       expect(deckOptionNames()).toEqual(["No deck", "Week One Tempo"]);
       expect(deckField().value).toBe("deck-1");
-      await user.type(screen.getByLabelText("Result note"), " Fixed.");
+      await user.type(screen.getByLabelText("Note (optional)"), " Fixed.");
       await user.click(screen.getByRole("button", { name: "Save changes" }));
       await confirmStep(user, "Save changes");
 
@@ -5692,7 +5883,7 @@ describe("season routes", () => {
     }
 
     function resultNote(): HTMLTextAreaElement {
-      return screen.getByLabelText("Result note") as HTMLTextAreaElement;
+      return screen.getByLabelText("Note (optional)") as HTMLTextAreaElement;
     }
 
     function deckField(): HTMLSelectElement {
@@ -5724,7 +5915,7 @@ describe("season routes", () => {
           return url.includes("/decks/") && ++deckLoads === 2 ? new Promise<Response>(() => undefined) : undefined;
         });
         const user = userEvent.setup();
-        await user.click(await screen.findByRole("button", { name: "Edit" }));
+        await user.click(await screen.findByRole("button", { name: "Edit result" }));
         await waitFor(() => expect(deckLoads).toBe(1));
         await settle();
 
@@ -5758,8 +5949,8 @@ describe("season routes", () => {
         return url.includes("/decks/") && ++deckLoads === 2 ? refresh() : undefined;
       });
       const user = userEvent.setup();
-      await user.click(await screen.findByRole("button", { name: "Edit" }));
-      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
+      await user.click(await screen.findByRole("button", { name: "Edit result" }));
+      expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
 
       server.result = entryOnNewDeck;
       server.decks = decksWithNewDeck();
@@ -5797,8 +5988,8 @@ describe("season routes", () => {
         return undefined;
       });
       const user = userEvent.setup();
-      await user.click(await screen.findByRole("button", { name: "Edit" }));
-      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
+      await user.click(await screen.findByRole("button", { name: "Edit result" }));
+      expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
 
       server.result = entryOnNewDeck;
       focusTab();
@@ -5814,7 +6005,7 @@ describe("season routes", () => {
     it("keeps a Save step open and sends the entry's newer deck when the deck list listing it arrives meanwhile", async () => {
       const { fetchMock, user } = await openSaveWhileDeckListHeld(decksWithNewDeck());
       // Once the list has the deck, it shows once, from the list.
-      expect(deckOptionNames()).toEqual(["No deck", "Week One Tempo", "Week Two Aggro"]);
+      expect(deckOptionNames()).toEqual(["No deck", "Week One Tempo · 40 / 40 cards", "Week Two Aggro · 40 / 40 cards"]);
       expect(deckField().value).toBe("deck-2");
 
       await confirmStep(user, "Save changes");
@@ -5840,7 +6031,7 @@ describe("season routes", () => {
       const server = liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope()])) });
       const fetchMock = renderLiveMatch(server);
       const user = userEvent.setup();
-      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.click(await screen.findByRole("button", { name: "Edit result" }));
       await user.click(screen.getByRole("button", { name: "Save changes" }));
       await findStepDialog("Save changes");
 
@@ -5855,7 +6046,7 @@ describe("season routes", () => {
 
       expect(await screen.findByText("This result changed. Review its current status.")).toBeTruthy();
       expect(screen.queryByRole("dialog")).toBeNull();
-      expect((screen.getByLabelText("Result note") as HTMLTextAreaElement).value).toBe("Changed elsewhere.");
+      expect((screen.getByLabelText("Note (optional)") as HTMLTextAreaElement).value).toBe("Changed elsewhere.");
       expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "PATCH")).toBe(false);
     });
 
@@ -5883,7 +6074,7 @@ describe("season routes", () => {
           return undefined;
         });
         const user = userEvent.setup();
-        await user.click(await screen.findByRole("button", { name: "Edit" }));
+        await user.click(await screen.findByRole("button", { name: "Edit result" }));
         await user.click(screen.getByRole("button", { name: "Save changes" }));
         await confirmStep(user, "Save changes");
         await waitFor(() => expect(patchCount(fetchMock)).toBe(1));
@@ -5931,7 +6122,7 @@ describe("season routes", () => {
         return undefined;
       });
       const user = userEvent.setup();
-      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.click(await screen.findByRole("button", { name: "Edit result" }));
       await user.click(screen.getByRole("button", { name: "Save changes" }));
       await findStepDialog("Save changes");
       const resultLoads = loadCount(fetchMock, "/matches/match-1/result");
@@ -5945,7 +6136,7 @@ describe("season routes", () => {
       // The refresh asked before the save answers now, with the entry as it was.
       act(() => answerRefresh());
       await settle();
-      await user.click(screen.getByRole("button", { name: "Edit" }));
+      await user.click(screen.getByRole("button", { name: "Edit result" }));
 
       expect(resultNote().value).toBe("Close games. Fixed.");
     });
@@ -5957,7 +6148,7 @@ describe("season routes", () => {
         method === "PATCH" ? new Promise<Response>((resolve) => (answerPatch = resolve)) : undefined
       );
       const user = userEvent.setup();
-      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.click(await screen.findByRole("button", { name: "Edit result" }));
       await user.click(screen.getByRole("button", { name: "Save changes" }));
       await confirmStep(user, "Save changes");
       await waitFor(() => expect(patchCount(fetchMock)).toBe(1));
@@ -5979,17 +6170,21 @@ describe("season routes", () => {
     });
 
     it.each([
-      ["Submit result", "Submit result", resultNotFoundResponse],
-      ["Confirm", "Confirm result", () => jsonResponse(matchResultEnvelope("pending", [memberEntry()]))]
+      ["Submit result", "Deck played (optional)", noResultResponse],
+      ["Confirm result", "Deck you played (optional)", () => jsonResponse(matchResultEnvelope("pending", [memberEntry()]))]
     ])(
       "closes an open %s step unrun when its chosen deck is deleted in another window, and says so",
-      async (button, step, result) => {
+      async (step, deckLabel, result) => {
         const server = liveServer({ result });
         const fetchMock = renderLiveMatch(server);
         const user = userEvent.setup();
-        expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
-        await user.selectOptions(screen.getByLabelText("Deck played (optional)"), "deck-1");
-        await user.click(screen.getByRole("button", { name: button }));
+        expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
+        await user.selectOptions(screen.getByLabelText(deckLabel), "deck-1");
+        if (step === "Submit result") {
+          await user.click(screen.getByRole("radio", { name: /^Planeswalker/ }));
+          await user.click(screen.getByRole("radio", { name: "2-0" }));
+        }
+        await user.click(screen.getByRole("button", { name: step }));
         await findStepDialog(step);
 
         server.decks = { decks: [] };
@@ -6007,8 +6202,8 @@ describe("season routes", () => {
       const server = liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope()])) });
       renderLiveMatch(server);
       const user = userEvent.setup();
-      await user.click(await screen.findByRole("button", { name: "Edit" }));
-      await user.type(screen.getByLabelText("Result note"), " Draft.");
+      await user.click(await screen.findByRole("button", { name: "Edit result" }));
+      await user.type(screen.getByLabelText("Note (optional)"), " Draft.");
 
       server.result = () =>
         jsonResponse(
@@ -6019,8 +6214,8 @@ describe("season routes", () => {
       focusTab();
       await settle();
 
-      expect((screen.getByLabelText("Result note") as HTMLTextAreaElement).value).toBe("Close games. Draft.");
-      expect((screen.getByLabelText("Score") as HTMLSelectElement).value).toBe("2-0");
+      expect((screen.getByLabelText("Note (optional)") as HTMLTextAreaElement).value).toBe("Close games. Draft.");
+      expect(pickedScore()).toBe("2-0");
     });
 
     it("enters no deck once a refresh no longer lists the chosen deck, keeping the score and note", async () => {
@@ -6031,15 +6226,16 @@ describe("season routes", () => {
           : undefined
       );
       const user = userEvent.setup();
-      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
+      expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
       await user.selectOptions(screen.getByLabelText("Deck played (optional)"), "deck-1");
-      await user.selectOptions(screen.getByLabelText("Score"), "2-1");
-      await user.type(screen.getByLabelText("Result note"), "Close one.");
+      await user.click(screen.getByRole("radio", { name: /^Planeswalker/ }));
+      await user.click(screen.getByRole("radio", { name: "2-1" }));
+      await user.type(screen.getByLabelText("Note (optional)"), "Close one.");
 
       // The player's only season deck is deleted in another window.
       server.decks = { decks: [] };
       focusTab();
-      await waitFor(() => expect(screen.queryByRole("option", { name: "Week One Tempo" })).toBeNull());
+      await waitFor(() => expect(screen.queryByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeNull());
       await user.click(screen.getByRole("button", { name: "Submit result" }));
       await confirmStep(user, "Submit result");
 
@@ -6061,13 +6257,13 @@ describe("season routes", () => {
           : undefined
       );
       const user = userEvent.setup();
-      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
-      await user.selectOptions(screen.getByLabelText("Deck played (optional)"), "deck-1");
+      expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
+      await user.selectOptions(screen.getByLabelText("Deck you played (optional)"), "deck-1");
 
       server.decks = { decks: [] };
       focusTab();
-      await waitFor(() => expect(screen.queryByRole("option", { name: "Week One Tempo" })).toBeNull());
-      await user.click(screen.getByRole("button", { name: "Confirm" }));
+      await waitFor(() => expect(screen.queryByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeNull());
+      await user.click(screen.getByRole("button", { name: "Confirm result" }));
       await confirmStep(user, "Confirm result");
 
       expect(await screen.findByText("Result confirmed.")).toBeTruthy();
@@ -6077,24 +6273,24 @@ describe("season routes", () => {
     it("shows the match once a refresh loads it after the first load failed", async () => {
       let scheduleLoads = 0;
       renderLiveMatch(liveServer(), (_, url) => (url.includes("/schedule") && ++scheduleLoads === 1 ? unavailable() : undefined));
-      expect(await screen.findByText("We could not load this match.")).toBeTruthy();
+      expect(await screen.findByText("We couldn't load this match.")).toBeTruthy();
 
       focusTab();
 
       expect(await screen.findByRole("heading", { name: "Planeswalker vs Member" })).toBeTruthy();
-      expect(screen.queryByText("We could not load this match.")).toBeNull();
+      expect(screen.queryByText("We couldn't load this match.")).toBeNull();
     });
 
     it("drops the result's load warning once a refresh loads the result", async () => {
       const server = liveServer({ result: unavailable });
       renderLiveMatch(server);
-      expect(await screen.findByText("We could not load this match result.")).toBeTruthy();
+      expect(await screen.findByText("We couldn't load this match result.")).toBeTruthy();
 
       server.result = () => jsonResponse(matchResultEnvelope("pending", [memberEntry()]));
       focusTab();
 
-      expect(await screen.findByText("Member entered the result: Planeswalker won 2-0")).toBeTruthy();
-      expect(screen.queryByText("We could not load this match result.")).toBeNull();
+      expect(await findEntry("Member", "Planeswalker won 2-0")).toBeTruthy();
+      expect(screen.queryByText("We couldn't load this match result.")).toBeNull();
     });
 
     it("keeps what is shown, with no error, when a refresh fails", async () => {
@@ -6103,7 +6299,7 @@ describe("season routes", () => {
         liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [memberEntry()])) }),
         (method, url) => (isDown && method === "GET" && (url.includes("/schedule") || url.endsWith("/result")) ? unavailable() : undefined)
       );
-      expect(await screen.findByRole("button", { name: "Confirm" })).toBeTruthy();
+      expect(await screen.findByRole("button", { name: "Confirm result" })).toBeTruthy();
 
       isDown = true;
       focusTab();
@@ -6111,15 +6307,15 @@ describe("season routes", () => {
       await settle();
 
       expect(screen.getByRole("heading", { name: "Planeswalker vs Member" })).toBeTruthy();
-      expect(screen.getByText("Member entered the result: Planeswalker won 2-0")).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Confirm" })).toBeTruthy();
+      expect(entryShown("Member", "Planeswalker won 2-0")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Confirm result" })).toBeTruthy();
       expect(screen.queryByText(/We could not load/)).toBeNull();
     });
 
     it("opens result entry at an agreed time further away than setTimeout's longest wait", async () => {
       vi.useFakeTimers({ now: new Date("2026-06-07T19:00:00Z"), shouldAdvanceTime: true });
       renderLiveMatch(liveServer({ agreedAt: "2026-07-02T19:00:00Z" }));
-      expect(await screen.findByText("Results unlock after the scheduled match time.")).toBeTruthy();
+      expect(await screen.findByText("Result entry opens at the match time")).toBeTruthy();
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(25 * DAY_MS + 60_000);
@@ -6155,7 +6351,7 @@ describe("season routes", () => {
     {
       name: "with season decks",
       decksResponse: () => jsonResponse(seasonDecksEnvelope()),
-      deckOptions: ["No deck", "Week One Tempo"],
+      deckOptions: ["No deck", "Week One Tempo · 40 / 40 cards"],
       warning: null
     },
     {
@@ -6168,20 +6364,20 @@ describe("season routes", () => {
       name: "when the season decks fail to load",
       decksResponse: () => jsonResponse({ code: "server_error" }, { status: 500 }),
       deckOptions: ["No deck"],
-      warning: "We could not load your season decks. You can still submit without one."
+      warning: "We couldn't load your season decks. You can still submit without one."
     },
     {
       name: "when loading the season decks is refused",
       decksResponse: () => jsonResponse({ code: "forbidden" }, { status: 403 }),
       deckOptions: ["No deck"],
-      warning: "We could not load your season decks. You can still submit without one."
+      warning: "We couldn't load your season decks. You can still submit without one."
     },
     {
       name: "when loading the season decks returns a server message",
       decksResponse: () =>
         jsonResponse({ error: { code: "season_not_found", message: "Season not found." } }, { status: 404 }),
       deckOptions: ["No deck"],
-      warning: "We could not load your season decks. You can still submit without one."
+      warning: "We couldn't load your season decks. You can still submit without one."
     }
   ])("lets a participant submit a result without a deck $name", async ({ decksResponse, deckOptions, warning }) => {
     const decklessSubmission = {
@@ -6195,10 +6391,11 @@ describe("season routes", () => {
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
-      .mockResolvedValueOnce(resultNotFoundResponse())
+      .mockResolvedValueOnce(noResultResponse())
       .mockResolvedValueOnce(decksResponse())
       .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending", [decklessSubmission]), { status: 201 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerStandings();
     const user = userEvent.setup();
 
     renderAt("/seasons/season-1/matches/match-1");
@@ -6213,6 +6410,8 @@ describe("season routes", () => {
     if (warning) {
       expect(await screen.findByText(warning)).toBeTruthy();
     }
+    await user.click(screen.getByRole("radio", { name: /^Planeswalker/ }));
+    await user.click(screen.getByRole("radio", { name: "2-0" }));
     await user.click(screen.getByRole("button", { name: "Submit result" }));
     await confirmStep(user, "Submit result");
 
@@ -6232,13 +6431,10 @@ describe("season routes", () => {
       );
     });
     expect(await screen.findByText("Result submitted.")).toBeTruthy();
-    // The entered result reaches Deck used too; the entry itself carries no deck line (#490).
-    const deckUsed = screen.getByRole("region", { name: "Deck used" });
-    expect(within(deckUsed).getAllByRole("listitem").map((line) => line.textContent)).toEqual([
-      "Planeswalker: No deck submitted",
-      "Member: Not submitted yet"
-    ]);
-    expect(screen.getByText("You entered: Planeswalker won 2-0")).toBeTruthy();
+    // The entered result reaches the Decks card too; the entry itself carries no deck line (#490).
+    expect(deckNote("Planeswalker")).toBe("No deck submitted");
+    expect(deckNote("Member")).toBe("Not submitted yet");
+    expect(ownEntryShown("Planeswalker won 2-0")).toBeTruthy();
     expect(within(screen.getByRole("region", { name: "Result" })).queryByText("No deck submitted")).toBeNull();
   });
 
@@ -7410,6 +7606,7 @@ describe("season page weekly board match details", () => {
       .mockImplementation((url: string) =>
         Promise.resolve().then(() => jsonResponse(responseFor(url)))
       ) as unknown as typeof fetch;
+    answerStandings();
     renderAt("/seasons/season-1");
   }
 
@@ -7610,10 +7807,13 @@ describe("match page decks played", () => {
         return customResponse;
       }
       if (url.includes("/matches/match-1/result")) {
-        return result === null ? resultNotFoundResponse() : jsonResponse(result);
+        return result === null ? noResultResponse() : jsonResponse(result);
       }
       if (url.includes("/decks/")) {
         return jsonResponse(seasonDecksEnvelope());
+      }
+      if (url.endsWith("/seasons/season-1/standings")) {
+        return jsonResponse(standingsEnvelope());
       }
       if (url.includes("/schedule")) {
         return jsonResponse(buildScheduleEnvelope("published", "Planeswalker", "Member", agreedAt, matchStatus));
@@ -7632,30 +7832,31 @@ describe("match page decks played", () => {
     return fetchMock;
   }
 
-  async function submissionCard(heading: string): Promise<HTMLElement> {
-    const article = (await screen.findByRole("heading", { name: heading })).closest("article");
-    if (!article) {
-      throw new Error(`No submission for ${heading}`);
-    }
-    return article;
-  }
-
   function deckUsedPanel(): HTMLElement {
-    return screen.getByRole("region", { name: "Deck used" });
+    return screen.getByRole("region", { name: "Decks" });
   }
 
-  // One line per player, in match order, once the result has loaded.
+  // The Decks card's line for each player, in match order, once the result has loaded: its tag shows then (#734).
   async function deckUsedLines(): Promise<string[]> {
     await screen.findByRole("heading", { name: "Planeswalker vs Member" });
-    const lines = await within(deckUsedPanel()).findAllByRole("listitem");
-    return lines.map((line) => line.textContent ?? "");
+    await waitFor(() => expect(resultPanel().querySelector(".psl-match-panel-head .psl-season-status")).not.toBeNull());
+    return Array.from(
+      deckUsedPanel().querySelectorAll("dt"),
+      (term) => `${term.textContent}: ${term.nextElementSibling?.textContent}`
+    );
   }
 
-  // The result section keeps each submission's heading, score and note, with no deck lines (#490).
+  // A final result shows how it was decided, with no deck lines; the Decks card has them (#490, #733).
   function expectNoDeckLinesInResult() {
-    const result = screen.getByRole("region", { name: "Result" });
+    const result = resultPanel();
     expect(within(result).queryByText(/Deck:|No deck submitted|Shown when the result is confirmed|Not submitted yet/)).toBeNull();
     expect(within(result).queryByRole("button", { name: /^(Burn|Control)$/ })).toBeNull();
+  }
+
+  function trailLines(): string[] {
+    return within(screen.getByRole("list", { name: "How it was decided" }))
+      .getAllByRole("listitem")
+      .map((line) => line.textContent ?? "");
   }
 
   async function openDeck(
@@ -7675,10 +7876,10 @@ describe("match page decks played", () => {
       .map((stack) => stack.getAttribute("aria-label") ?? "");
   }
 
-  it("lists each player's deck played in Deck used, in match order, as a link with its name", async () => {
+  it("lists each player's deck played in the Decks card, in match order, as a link with its name", async () => {
     renderMatchPage(matchResultEnvelope("confirmed", [burnDeck, controlDeck]));
 
-    expect(await deckUsedLines()).toEqual(["Planeswalker: Deck: Burn", "Member: Deck: Control"]);
+    expect(await deckUsedLines()).toEqual(["Planeswalker: Burn", "Member: Control"]);
     const panel = deckUsedPanel();
     expect(within(panel).getByRole("button", { name: "Burn" })).toBeTruthy();
     expect(within(panel).getByRole("button", { name: "Control" })).toBeTruthy();
@@ -7687,8 +7888,11 @@ describe("match page decks played", () => {
     // The current name equals the submitted one, so no brackets.
     expect(within(panel).queryByText(/\(/)).toBeNull();
 
-    expect(await submissionCard("Your submitted result")).toBeTruthy();
-    expect(within(await submissionCard("Member submitted")).getByText("Planeswalker wins 2-1")).toBeTruthy();
+    expect(within(deckUsedPanel()).getByText("Open in the deck viewer")).toBeTruthy();
+    expect(trailLines()).toEqual([
+      "Planeswalker entered Planeswalker won 2-1Sun, Jun 7, 4:30 PM EDT",
+      "Member entered Planeswalker won 2-1Sun, Jun 7, 4:30 PM EDT"
+    ]);
     expectNoDeckLinesInResult();
   });
 
@@ -7701,7 +7905,7 @@ describe("match page decks played", () => {
     renderMatchPage(matchResultEnvelope("confirmed", [renamedBurn, goneControl]));
 
     // Old name (Current name), as the issue writes it (#466).
-    expect(await deckUsedLines()).toEqual(["Planeswalker: Deck: Burn (Big Burn)", "Member: Deck: Control"]);
+    expect(await deckUsedLines()).toEqual(["Planeswalker: Burn (Big Burn)", "Member: Control"]);
     const currentName = within(deckUsedPanel()).getByText("(Big Burn)");
     expect(currentName.tagName).toBe("SMALL");
     expect(currentName.className).toContain("psl-result-note");
@@ -7720,7 +7924,7 @@ describe("match page decks played", () => {
     };
     renderMatchPage(matchResultEnvelope("confirmed", [burnDeck, deletedControl]));
 
-    expect(await deckUsedLines()).toEqual(["Planeswalker: Deck: Burn", "Member: Deck: Control"]);
+    expect(await deckUsedLines()).toEqual(["Planeswalker: Burn", "Member: Control"]);
     const { dialog } = await openDeck(user, "Control", "Member's deck: Control");
     expect(stackNames(dialog)).toEqual(expect.arrayContaining(["Counterspell", "Island"]));
   });
@@ -7910,20 +8114,23 @@ describe("match page decks played", () => {
   it("shows the submitter their own deck and the opponent as not submitted yet on a pending result", async () => {
     renderMatchPage(matchResultEnvelope("pending", [burnDeck]), { matchStatus: "scheduled" });
 
-    expect(await deckUsedLines()).toEqual(["Planeswalker: Deck: Burn", "Member: Not submitted yet"]);
+    expect(await deckUsedLines()).toEqual(["Planeswalker: Burn", "Member: Not submitted yet"]);
     expect(within(deckUsedPanel()).getByRole("button", { name: "Burn" })).toBeTruthy();
-    expect(screen.queryByText("Member submitted")).toBeNull();
+    expect(screen.queryByText(/^Member entered/)).toBeNull();
     expect(screen.queryByText("Control")).toBeNull();
-    expect(await screen.findByText("You entered: Planeswalker won 2-1")).toBeTruthy();
-    expectNoDeckLinesInResult();
+    expect(await findOwnEntry("Planeswalker won 2-1")).toBeTruthy();
+    // The own entry names its deck, as drawn (#733).
+    expect(within(resultPanel()).getByRole("button", { name: "Burn" })).toBeTruthy();
   });
 
-  it("shows a confirmation as Confirmed in Deck used and the entries list", async () => {
+  it("shows a confirmation's deck in the Decks card and the confirmation in how it was decided", async () => {
     renderMatchPage(matchResultEnvelope("confirmed", [burnDeck, { ...(controlDeck as object), kind: "confirm" }]));
 
-    expect(await deckUsedLines()).toEqual(["Planeswalker: Deck: Burn", "Member: Deck: Control · Confirmed"]);
-    expect(within(await submissionCard("Member")).getByText("Confirmed")).toBeTruthy();
-    expect(within(await submissionCard("Your submitted result")).getByText("Planeswalker wins 2-1")).toBeTruthy();
+    expect(await deckUsedLines()).toEqual(["Planeswalker: Burn", "Member: Control"]);
+    expect(trailLines()).toEqual([
+      "Planeswalker entered Planeswalker won 2-1Sun, Jun 7, 4:30 PM EDT",
+      "Member confirmed itSun, Jun 7, 4:30 PM EDT"
+    ]);
     expectNoDeckLinesInResult();
   });
 
@@ -7942,17 +8149,21 @@ describe("match page decks played", () => {
       role: "commissioner"
     });
 
-    expect(await screen.findByRole("button", { name: "Resolve with Planeswalker submission" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Resolve with Planeswalker's entry" })).toBeTruthy();
     // A dispute row has no score, so it is never a result to pick.
-    expect(screen.queryByRole("button", { name: "Resolve with Member submission" })).toBeNull();
-    expect(await deckUsedLines()).toEqual(["Planeswalker: Deck: Burn", "Member: Deck: Control · Disputed"]);
-    const disputeCard = await submissionCard("Member");
-    expect(within(disputeCard).getByText("Disputed")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Resolve with Member's entry" })).toBeNull();
+    expect(await deckUsedLines()).toEqual(["Planeswalker: Burn", "Member: Control"]);
+    const disputeCard = screen.getByText(/^Member disputed ·/).closest(".psl-match-entry") as HTMLElement;
+    expect(disputeCard.className).toContain("is-disputed");
+    expect(within(disputeCard).getByText("No score")).toBeTruthy();
     expect(within(disputeCard).getByText("He conceded game three.")).toBeTruthy();
-    expectNoDeckLinesInResult();
-    // The navbar's title is the page's one h1; the match is an h2, each submission an h3 under Match result (#684).
+    // A commissioner sees both decks in the dispute, as drawn (#733).
+    expect(within(disputeCard).getByRole("button", { name: "Control" })).toBeTruthy();
+    expect(
+      screen.getByText("Commissioners see both decks during a dispute; players see them once it's final.")
+    ).toBeTruthy();
+    // The navbar's title is the page's one h1; the match and its panels are h2s (#684).
     expect(headingProblems()).toEqual([]);
-    expect(within(disputeCard).getByRole("heading", { level: 3, name: "Member" })).toBeTruthy();
   });
 
   it("shows a player their own deck and holds back the opponent's chosen deck in a dispute", async () => {
@@ -7965,10 +8176,13 @@ describe("match page decks played", () => {
     };
     renderMatchPage(matchResultEnvelope("disputed", [burnDeck, hiddenControlDeck]), { matchStatus: "scheduled" });
 
-    expect(await deckUsedLines()).toEqual(["Planeswalker: Deck: Burn", "Member: Shown when the result is confirmed"]);
+    expect(await deckUsedLines()).toEqual(["Planeswalker: Burn", "Member: Shown when the result is confirmed"]);
     expect(within(deckUsedPanel()).queryByRole("button", { name: "Control" })).toBeNull();
-    expect(await submissionCard("Member submitted")).toBeTruthy();
-    expectNoDeckLinesInResult();
+    expect(screen.getByText(/^Member entered ·/)).toBeTruthy();
+    expect(within(resultPanel()).queryByRole("button", { name: "Control" })).toBeNull();
+    expect(
+      screen.queryByText("Commissioners see both decks during a dispute; players see them once it's final.")
+    ).toBeNull();
   });
 
   it("shows both decks in the commissioner's dispute view", async () => {
@@ -7978,10 +8192,10 @@ describe("match page decks played", () => {
       role: "commissioner"
     });
 
-    expect(await screen.findByRole("button", { name: "Resolve with Member submission" })).toBeTruthy();
-    expect(await deckUsedLines()).toEqual(["Planeswalker: Deck: Burn", "Member: Deck: Control"]);
+    expect(await screen.findByRole("button", { name: "Resolve with Member's entry" })).toBeTruthy();
+    expect(await deckUsedLines()).toEqual(["Planeswalker: Burn", "Member: Control"]);
     expect(within(deckUsedPanel()).getByRole("button", { name: "Control" })).toBeTruthy();
-    expectNoDeckLinesInResult();
+    expect(within(resultPanel()).getByRole("button", { name: "Control" })).toBeTruthy();
   });
 
   // The server lets only the season's commissioner or an Admin change a result; every member has results.write (#545).
@@ -8002,8 +8216,9 @@ describe("match page decks played", () => {
       user: verifiedUserResponse([...roles], null, [...permissions])
     });
 
-    expect(await screen.findByText("Result dispute open")).toBeTruthy();
-    for (const name of ["Resolve with Planeswalker submission", "Record forfeit", "Reset result", "Cancel match"]) {
+    expect(await screen.findByText("A commissioner will decide.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Commissioner" }) !== null).toBe(shown);
+    for (const name of ["Resolve with Planeswalker's entry", "Record forfeit", "Reset result", "Cancel match"]) {
       expect(screen.queryByRole("button", { name }) !== null, name).toBe(shown);
     }
   });
@@ -8022,42 +8237,37 @@ describe("match page decks played", () => {
       role: "commissioner"
     });
 
-    await user.click(await screen.findByRole("button", { name: "Resolve with Planeswalker submission" }));
+    await user.click(await screen.findByRole("button", { name: "Resolve with Planeswalker's entry" }));
     await confirmStep(user, "Resolve result");
 
     expect(await within(await findStepDialog("Resolve result")).findByText(locked)).toBeTruthy();
     expect(screen.queryByText("The request could not be completed. Please try again.")).toBeNull();
   });
 
-  it("shows No deck submitted for both players on a forfeit, even with a player's own deck", async () => {
-    renderMatchPage(matchResultEnvelope("forfeit", [burnDeck]), { matchStatus: "forfeit" });
+  it.each([
+    ["with a player's own deck", [burnDeck]],
+    ["recorded without submissions", []]
+  ])("says a forfeit has no decks, %s, and shows no Decks card", async (_, submissions) => {
+    renderMatchPage(matchResultEnvelope("forfeit", submissions), { matchStatus: "forfeit" });
 
-    expect(await deckUsedLines()).toEqual(["Planeswalker: No deck submitted", "Member: No deck submitted"]);
+    expect(await screen.findByText("Recorded as a 2-0 win. No decks for a forfeit.")).toBeTruthy();
+    expect(within(resultPanel()).getByText(/wins by forfeit$/)).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Decks" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Burn" })).toBeNull();
-    expect(await submissionCard("Your submitted result")).toBeTruthy();
-    expectNoDeckLinesInResult();
   });
 
-  it("shows No deck submitted for both players on a forfeit recorded without submissions", async () => {
-    renderMatchPage(matchResultEnvelope("forfeit"), { matchStatus: "forfeit" });
-
-    expect(await deckUsedLines()).toEqual(["Planeswalker: No deck submitted", "Member: No deck submitted"]);
-    expect(screen.getByText("Forfeit result")).toBeTruthy();
-    expectNoDeckLinesInResult();
-  });
-
-  it("shows No deck submitted for both players on a cancelled match", async () => {
+  it("shows no decks on a cancelled match", async () => {
     renderMatchPage(matchResultEnvelope("cancelled", [burnDeck]), { matchStatus: "cancelled" });
 
-    expect(await deckUsedLines()).toEqual(["Planeswalker: No deck submitted", "Member: No deck submitted"]);
-    expect(screen.getByText("This match was cancelled with no points awarded.")).toBeTruthy();
-    expectNoDeckLinesInResult();
+    expect(await screen.findByText("This match was cancelled with no points awarded.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Decks" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Burn" })).toBeNull();
   });
 
   it("shows No deck submitted for a submission without a deck", async () => {
     renderMatchPage(matchResultEnvelope("confirmed", [deckSubmission("user-1", null), controlDeck]));
 
-    expect(await deckUsedLines()).toEqual(["Planeswalker: No deck submitted", "Member: Deck: Control"]);
+    expect(await deckUsedLines()).toEqual(["Planeswalker: No deck submitted", "Member: Control"]);
     expect(within(deckUsedPanel()).getByRole("button", { name: "Control" })).toBeTruthy();
     expectNoDeckLinesInResult();
   });
@@ -8066,47 +8276,50 @@ describe("match page decks played", () => {
     renderMatchPage(matchResultEnvelope("confirmed", [burnDeck]));
 
     // A final result no longer waits for the missing submission.
-    expect(await deckUsedLines()).toEqual(["Planeswalker: Deck: Burn", "Member: No deck submitted"]);
+    expect(await deckUsedLines()).toEqual(["Planeswalker: Burn", "Member: No deck submitted"]);
     expectNoDeckLinesInResult();
   });
 
   it.each([
-    ["before", "2099-06-07T20:00:00Z", "Deck used unlocks after the scheduled match time."],
-    ["after", "2026-06-07T20:00:00Z", "If you played a season deck, you can choose it when you submit your match result."]
-  ])("keeps the Deck used hint with no result %s the match time", async (_when, agreedAt, hint) => {
+    ["before", "2099-06-07T20:00:00Z", "You pick it when you enter the result"],
+    ["after", "2026-06-07T20:00:00Z", "Pick it in the result form"]
+  ])("tells the player when they pick their deck, with no result %s the match time", async (_when, agreedAt, note) => {
     renderMatchPage(null, { agreedAt, matchStatus: "scheduled" });
 
-    expect(await screen.findByText("No result submitted yet.")).toBeTruthy();
-    expect(within(deckUsedPanel()).getByText(hint)).toBeTruthy();
-    expect(within(deckUsedPanel()).queryByRole("listitem")).toBeNull();
+    expect(await deckUsedLines()).toEqual([`Planeswalker: ${note}`, "Member: Shown when the result is confirmed"]);
+    expect(within(deckUsedPanel()).queryByRole("button")).toBeNull();
+    // The old hint shown to everyone is gone; the result form says it (#733).
+    expect(screen.queryByText(/If you played a season deck/)).toBeNull();
+    expect(screen.queryByText(/Deck used unlocks/)).toBeNull();
   });
 
-  it("keeps the Deck used hint for a player who cannot see the opponent's pending submission", async () => {
+  it("shows the Decks notes for a player who cannot see the opponent's pending entry", async () => {
     renderMatchPage(matchResultEnvelope("pending"), { matchStatus: "scheduled" });
 
-    expect(await screen.findByText("No result submitted yet.")).toBeTruthy();
-    expect(
-      within(deckUsedPanel()).getByText("If you played a season deck, you can choose it when you submit your match result.")
-    ).toBeTruthy();
-    expect(within(deckUsedPanel()).queryByRole("listitem")).toBeNull();
+    expect(await deckUsedLines()).toEqual([
+      "Planeswalker: Pick it in the result form",
+      "Member: Shown when the result is confirmed"
+    ]);
+    expect(within(deckUsedPanel()).queryByRole("button")).toBeNull();
   });
 
-  it("keeps the bye match page as it was, with no result or deck lines", async () => {
+  it("shows a bye as one short card, with no time, result or deck boxes (#733)", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "active")))
       .mockResolvedValueOnce(jsonResponse(withWeekOneBye(scheduleEnvelope())));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerStandings();
 
     renderAt("/seasons/season-1/matches/match-bye");
 
-    expect(await screen.findByRole("heading", { name: "Bye: Draft Fan" })).toBeTruthy();
-    expect(within(deckUsedPanel()).getByText("Deck used unlocks after the scheduled match time.")).toBeTruthy();
-    expect(within(deckUsedPanel()).queryByRole("listitem")).toBeNull();
-    expect(
-      within(screen.getByRole("region", { name: "Result" })).getByText("Byes do not have match results.")
-    ).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Draft Fan has a bye" })).toBeTruthy();
+    expect(screen.getByText(/No match, time or result this week\./)).toBeTruthy();
+    for (const name of ["Decks", "Result", "Match time", "Agree a time"]) {
+      expect(screen.queryByRole("region", { name }), name).toBeNull();
+    }
+    expect(document.getElementById("match-result-heading")).toBeNull();
     // A bye loads no result and no season decks.
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
@@ -8152,6 +8365,7 @@ describe("match page decks played", () => {
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockImplementation((url: string) => Promise.resolve().then(() => responseFor(url)));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerStandings();
 
     render(
       <MemoryDataRouter initialEntries={["/seasons/season-1/matches/match-1"]}>
@@ -8163,26 +8377,31 @@ describe("match page decks played", () => {
 
     act(() => goTo("/seasons/season-1/matches/match-2"));
 
-    expect(await screen.findByRole("heading", { name: "Week 2" })).toBeTruthy();
+    await waitFor(() => expect(document.querySelector(".psl-match-meta")?.textContent).toContain("Week 2"));
     await waitFor(() => {
       expect(fetchMock.mock.calls.map(([url]) => String(url)).some((url) => url.includes("/matches/match-2/result"))).toBe(
         true
       );
     });
-    // Match 1's deck must not show, or open, under match 2.
-    expect(within(deckUsedPanel()).queryByRole("button", { name: "Burn" })).toBeNull();
-    expect(within(deckUsedPanel()).queryByRole("listitem")).toBeNull();
+    // Match 1's deck must not show, or open, under match 2; the Decks card waits for match 2's result (#780).
+    expect(screen.queryByRole("region", { name: "Decks" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Burn" })).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
 
     releaseMatchTwoResult();
 
-    expect(await within(deckUsedPanel()).findByRole("button", { name: "Tempo" })).toBeTruthy();
-    expect(await deckUsedLines()).toEqual(["Planeswalker: No deck submitted", "Member: Deck: Tempo"]);
+    expect(await within(await screen.findByRole("region", { name: "Decks" })).findByRole("button", { name: "Tempo" })).toBeTruthy();
+    expect(await deckUsedLines()).toEqual(["Planeswalker: No deck submitted", "Member: Tempo"]);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   // A manager can open a deck while a change to the result is still saving (#492 review).
-  async function openDeckWhileManagerActionSaves(action: string, endpoint: string, changedResult: unknown) {
+  async function openDeckWhileManagerActionSaves(
+    action: string,
+    endpoint: string,
+    changedResult: unknown,
+    confirmLabel: string = action
+  ) {
     const user = userEvent.setup();
     let finishAction: () => void = () => undefined;
     const actionHeld = new Promise<void>((resolve) => {
@@ -8195,8 +8414,13 @@ describe("match page decks played", () => {
       role: "commissioner"
     });
 
+    if (action === "Save corrected result") {
+      const winner = await screen.findByRole("group", { name: "Correction winner" });
+      await user.click(within(winner).getByRole("radio", { name: /^Planeswalker/ }));
+      await user.click(within(screen.getByRole("group", { name: "Correction score" })).getByRole("radio", { name: "2-0" }));
+    }
     await user.click(await screen.findByRole("button", { name: action }));
-    await confirmStep(user, action);
+    await confirmStep(user, confirmLabel);
     const { dialog } = await openDeck(user, "Burn", "Planeswalker's deck: Burn");
     finishAction();
     return dialog;
@@ -8214,7 +8438,12 @@ describe("match page decks played", () => {
       role: "commissioner"
     });
 
-    await user.click(await screen.findByRole("button", { name: "Record forfeit" }));
+    // Nothing is picked at first, so Record forfeit waits for a winner (#738).
+    const recordForfeit = await screen.findByRole("button", { name: "Record forfeit" });
+    expect((recordForfeit as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Pick who wins the forfeit first.")).toBeTruthy();
+    await user.selectOptions(screen.getByLabelText("Forfeit winner"), "user-1");
+    await user.click(recordForfeit);
     const forfeitDialog = await findStepDialog("Record forfeit");
     expect(within(forfeitDialog).getByText("Record a forfeit win for Planeswalker? This can't be undone in the app.")).toBeTruthy();
     expect(within(forfeitDialog).getByRole("button", { name: "Record forfeit" }).className).toContain("is-danger");
@@ -8223,7 +8452,7 @@ describe("match page decks played", () => {
     expect(sent.some((url) => url.includes("/result/forfeit"))).toBe(false);
   });
 
-  it("closes the deck pop-up and focuses Deck used when a cancel takes the deck away", async () => {
+  it("closes the deck pop-up and focuses the Result heading when a cancel takes the deck away", async () => {
     await openDeckWhileManagerActionSaves(
       "Cancel match",
       "cancel",
@@ -8232,49 +8461,48 @@ describe("match page decks played", () => {
 
     expect(await screen.findByText("This match was cancelled with no points awarded.")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(await deckUsedLines()).toEqual(["Planeswalker: No deck submitted", "Member: No deck submitted"]);
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Deck used" })));
+    expect(screen.queryByRole("region", { name: "Decks" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(document.getElementById("match-result-heading")));
   });
 
-  it("closes the deck pop-up and focuses Deck used when a reset leaves no submissions", async () => {
+  it("closes the deck pop-up and focuses the Result heading when a reset leaves no submissions", async () => {
     await openDeckWhileManagerActionSaves("Reset result", "reset", matchResultEnvelope("pending"));
 
     expect(await screen.findByText("Result reset.")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(
-      within(deckUsedPanel()).getByText("If you played a season deck, you can choose it when you submit your match result.")
-    ).toBeTruthy();
-    expect(within(deckUsedPanel()).queryByRole("listitem")).toBeNull();
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Deck used" })));
+    expect(within(deckUsedPanel()).queryByRole("button")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(document.getElementById("match-result-heading")));
   });
 
   it("keeps the deck pop-up open when a saved change still lists the same deck", async () => {
     const dialog = await openDeckWhileManagerActionSaves(
       "Save corrected result",
       "resolve",
-      matchResultEnvelope("confirmed", [burnDeck, controlDeck])
+      matchResultEnvelope("confirmed", [burnDeck, controlDeck]),
+      "Replace result"
     );
 
     expect(await screen.findByText("Result resolved.")).toBeTruthy();
     expect(screen.getByRole("dialog", { name: "Planeswalker's deck: Burn" })).toBe(dialog);
   });
 
-  // The match details' Status field, beside the round start and agreed time.
-  function matchStatusShown(round = "Week 1"): string | null | undefined {
-    return within(screen.getByRole("region", { name: round })).getByText("Status").nextElementSibling?.textContent;
+  // Nothing is picked at first, so a forfeit needs its winner (#738).
+  async function pickForfeitWinner(user: ReturnType<typeof userEvent.setup>) {
+    const select = (await screen.findByLabelText("Forfeit winner")) as HTMLSelectElement;
+    await user.selectOptions(select, select.options[1].value);
   }
 
-  // A result action changes the match's status on the server; the page shows the one the saved result
-  // implies, with no reload (#649).
+  // A result action changes the match's status on the server; the band's chip shows the one the saved result
+  // implies, with no reload (#649, #733).
   it.each([
     {
-      action: "Confirm",
+      action: "Confirm result",
       endpoint: "confirm",
       matchStatus: "scheduled",
       message: "Result confirmed.",
       result: matchResultEnvelope("pending", [memberEntry()]),
       saved: matchResultEnvelope("confirmed", [memberEntry()]),
-      shown: "Completed",
+      shown: "Final",
       step: "Confirm result"
     },
     {
@@ -8294,7 +8522,7 @@ describe("match page decks played", () => {
       message: "Result reset.",
       result: matchResultEnvelope("confirmed", [burnDeck, controlDeck]),
       saved: matchResultEnvelope("pending"),
-      shown: "Scheduled",
+      shown: "Waiting for a result",
       step: "Reset result"
     },
     {
@@ -8319,11 +8547,14 @@ describe("match page decks played", () => {
         role: byManager ? "commissioner" : "member"
       });
 
+      if (action === "Record forfeit") {
+        await pickForfeitWinner(user);
+      }
       await user.click(await screen.findByRole("button", { name: action }));
-      expect(matchStatusShown()).not.toBe(shown);
+      expect(matchChip()).not.toBe(shown);
       await confirmStep(user, step);
 
-      await waitFor(() => expect(matchStatusShown()).toBe(shown));
+      await waitFor(() => expect(matchChip()).toBe(shown));
       expect(screen.getByText(message)).toBeTruthy();
     }
   );
@@ -8353,7 +8584,7 @@ describe("match page decks played", () => {
           return Promise.resolve(jsonResponse(saved));
         }
         if (url.includes("/matches/match-5/result")) {
-          return Promise.resolve(resultNotFoundResponse());
+          return Promise.resolve(noResultResponse());
         }
         if (url.includes("/playoffs")) {
           return Promise.resolve(jsonResponse(playoffBracketEnvelope("published")));
@@ -8363,31 +8594,39 @@ describe("match page decks played", () => {
       role: "commissioner"
     });
 
+    if (action === "Record forfeit") {
+      await pickForfeitWinner(user);
+    }
     await user.click(await screen.findByRole("button", { name: action }));
-    expect(matchStatusShown("Championship")).toBe("Scheduled");
+    expect(matchChip()).not.toBe(shown);
     await confirmStep(user, action);
 
-    await waitFor(() => expect(matchStatusShown("Championship")).toBe(shown));
+    await waitFor(() => expect(matchChip()).toBe(shown));
     expect(screen.getByText(message)).toBeTruthy();
   });
 
-  it("keeps a typed, unsaved agreed date through a result action (#649)", async () => {
+  it("drops a typed, unsaved agreed date once a result action fixes the time (#649, #737)", async () => {
     const user = userEvent.setup();
-    renderMatchPage(matchResultEnvelope("pending", [memberEntry()]), {
+    renderMatchPage(null, {
       matchStatus: "scheduled",
+      path: "/seasons/season-1/matches/match-1?from=commissioner",
       respond: (url) =>
-        url.includes("/result/confirm")
-          ? Promise.resolve(jsonResponse(matchResultEnvelope("confirmed", [memberEntry()])))
-          : undefined
+        url.includes("/result/forfeit") ? Promise.resolve(jsonResponse(matchResultEnvelope("forfeit"))) : undefined,
+      role: "commissioner"
     });
 
-    fireEvent.change(await screen.findByLabelText("Agreed match date"), { target: { value: "2026-06-09" } });
-    await user.click(await screen.findByRole("button", { name: "Confirm" }));
-    await confirmStep(user, "Confirm result");
+    await user.click(await screen.findByRole("button", { name: "Change time" }));
+    fireEvent.change(screen.getByLabelText("Match date"), { target: { value: "2026-06-09" } });
+    expect(currentUnsavedChanges()).not.toBeNull();
+    await pickForfeitWinner(user);
+    await user.click(screen.getByRole("button", { name: "Record forfeit" }));
+    await confirmStep(user, "Record forfeit");
 
-    await waitFor(() => expect(matchStatusShown()).toBe("Completed"));
-    // Queried again, so only the input on the page now counts.
-    expect((screen.getByLabelText("Agreed match date") as HTMLInputElement).value).toBe("2026-06-09");
+    await waitFor(() => expect(matchChip()).toBe("Forfeit"));
+    // The time is fixed now, so the date being typed is gone and leaving doesn't warn about it.
+    expect(screen.queryByLabelText("Match date")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Change time" })).toBeNull();
+    await waitFor(() => expect(currentUnsavedChanges()).toBeNull());
   });
 
   it("keeps the next match's status when the last match's result saves after leaving it (#649)", async () => {
@@ -8425,7 +8664,7 @@ describe("match page decks played", () => {
         return jsonResponse(matchResultEnvelope("pending", [memberEntry()]));
       }
       if (url.includes("/matches/match-2/result")) {
-        return resultNotFoundResponse();
+        return noResultResponse();
       }
       if (url.includes("/decks/")) {
         return jsonResponse(seasonDecksEnvelope());
@@ -8442,6 +8681,7 @@ describe("match page decks played", () => {
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse())
       .mockImplementation((url: string) => Promise.resolve().then(() => responseFor(url))) as unknown as typeof fetch;
+    answerStandings();
 
     render(
       <MemoryDataRouter initialEntries={["/seasons/season-1/matches/match-1"]}>
@@ -8449,12 +8689,12 @@ describe("match page decks played", () => {
         <AppRoutes />
       </MemoryDataRouter>
     );
-    await user.click(await screen.findByRole("button", { name: "Confirm" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm result" }));
     await confirmStep(user, "Confirm result");
 
     act(() => goTo("/seasons/season-1/matches/match-2"));
     expect(await screen.findByRole("button", { name: "Submit result" })).toBeTruthy();
-    expect(matchStatusShown("Week 2")).toBe("Scheduled");
+    expect(matchChip()).toBe("Waiting for a result");
 
     // Match 1's confirm finishes only now, under match 2.
     await act(async () => {
@@ -8463,7 +8703,7 @@ describe("match page decks played", () => {
       // The rest of the save (normalizing, the panel's callback) is microtasks, all done before this timer runs.
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(matchStatusShown("Week 2")).toBe("Scheduled");
+    expect(matchChip()).toBe("Waiting for a result");
     expect(screen.getByRole("button", { name: "Submit result" })).toBeTruthy();
   });
 });
@@ -9121,6 +9361,1441 @@ describe("season page redesign (#704)", () => {
     );
     expect(seasonRules.length).toBeGreaterThan(10);
     for (const rule of seasonRules) {
+      expect(rule.body, rule.selector).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
+    }
+  });
+});
+
+describe("match page redesign (#733)", () => {
+  // The match page's requests, answered by path: Planeswalker's own Week 1 match against Member, agreed for
+  // Sun, Jun 7 at 4:00 PM EDT, with no result yet (#740), unless a test says otherwise. onRequest answers first.
+  interface MatchPageAnswers {
+    agreedAt?: string | null;
+    bracket?: unknown;
+    decks?: unknown;
+    onRequest?: (method: string, path: string, body: Record<string, unknown> | null) => Response | undefined;
+    result?: unknown;
+    role?: "commissioner" | "member" | null;
+    roles?: string[];
+    schedule?: unknown;
+  }
+
+  function answerMatchPage(answers: MatchPageAnswers = {}) {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace("/api/v1", "");
+      const method = init?.method ?? "GET";
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+      const answer = answers.onRequest?.(method, path, body);
+      if (answer) {
+        return answer;
+      }
+      if (path === "/auth/me") {
+        return verifiedUserResponse(answers.roles ?? ["user"]);
+      }
+      if (path === "/seasons/season-1") {
+        return jsonResponse(seasonEnvelope(answers.role === undefined ? "member" : answers.role, "scheduled"));
+      }
+      if (path.startsWith("/seasons/season-1/schedule?")) {
+        return jsonResponse(
+          answers.schedule ??
+            buildScheduleEnvelope(
+              "published",
+              "Planeswalker",
+              "Member",
+              answers.agreedAt === undefined ? "2026-06-07T20:00:00Z" : answers.agreedAt
+            )
+        );
+      }
+      if (path === "/seasons/season-1/standings") {
+        return jsonResponse(standingsEnvelope());
+      }
+      if (path.endsWith("/result") && method === "GET") {
+        return jsonResponse(answers.result ?? { result: null, locked_reason: null });
+      }
+      if (path.startsWith("/seasons/season-1/decks/")) {
+        return jsonResponse(answers.decks ?? seasonDecksEnvelope());
+      }
+      if (path === "/seasons/season-1/playoffs") {
+        return answers.bracket
+          ? jsonResponse(answers.bracket)
+          : jsonResponse({ error: { code: "playoff_not_found", message: "Playoffs not found." } }, { status: 404 });
+      }
+      if (path.startsWith("/seasons/season-1/participants")) {
+        return jsonResponse(participantsResponse(false));
+      }
+      return jsonResponse({ error: { code: "not_found", message: "Not found." } }, { status: 404 });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    return fetchMock;
+  }
+
+  function sentRequests(fetchMock: ReturnType<typeof answerMatchPage>, method: string): Array<[string, unknown]> {
+    return fetchMock.mock.calls
+      .filter(([, init]) => ((init as RequestInit | undefined)?.method ?? "GET") === method)
+      .map(([url, init]) => [String(url), JSON.parse(String((init as RequestInit | undefined)?.body ?? "null"))]);
+  }
+
+  function withResult(envelope: unknown, fields: Record<string, unknown> = {}, lockedReason: string | null = null) {
+    const { result } = envelope as { result: Record<string, unknown> };
+    return { result: { ...result, ...fields }, locked_reason: lockedReason };
+  }
+
+  async function findBand(name = "Planeswalker vs Member"): Promise<HTMLElement> {
+    return screen.findByRole("region", { name });
+  }
+
+  it("shows both players, the week, the agreed time and the steps in one band, and asks for a time first (#733, #734)", async () => {
+    const fetchMock = answerMatchPage({ agreedAt: null });
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const band = await findBand();
+    expect(await within(band).findByText("You · 1st · 1-0")).toBeTruthy();
+    expect(within(band).getByText("2nd · 0-1")).toBeTruthy();
+    expect(within(band).getByText("VS")).toBeTruthy();
+    expect(await within(band).findByText("Time not set")).toBeTruthy();
+    expect(within(band).getByText("Week 1").parentElement?.textContent).toBe("Week 1 · Sat, Jun 6 – Fri, Jun 12");
+    expect(within(band).getByText("not set").parentElement?.textContent).toBe("Agreed time: not set");
+    expect(within(band).getByText("Main table")).toBeTruthy();
+    expect(within(band).getByText("Friday Sealed")).toBeTruthy();
+    expect(within(band).getByRole("link", { name: "Back to season" }).getAttribute("href")).toBe("/seasons/season-1");
+
+    const steps = screen.getByRole("list", { name: "Steps" });
+    expect(within(steps).getAllByRole("listitem").map((step) => step.textContent)).toEqual([
+      "1Agree a timeTimeNot set yet",
+      "2PlayPlayAny day in Week 1",
+      "3Enter the resultResultOpens at the match time",
+      "4Member confirmsConfirmOr disputes it"
+    ]);
+    expect(within(steps).getByText("Agree a time").closest("li")?.getAttribute("aria-current")).toBe("step");
+
+    expect(screen.getByRole("heading", { level: 2, name: "Agree a time with Member" })).toBeTruthy();
+    const date = screen.getByLabelText("Match date") as HTMLInputElement;
+    expect([date.min, date.max]).toEqual(["2026-06-06", "2026-06-12"]);
+    expect(screen.getByText("New York week: Sat, Jun 6 – Fri, Jun 12")).toBeTruthy();
+    expect(screen.getByLabelText("Time optional · EDT")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Only you, Member or an admin can set it. Either of you can change or clear it until a result is entered; Member gets a notification."
+      )
+    ).toBeTruthy();
+
+    // One lock box asks for a date first; the old texts are gone (#734).
+    const result = screen.getByRole("region", { name: "Result" });
+    expect(within(result).getByText("Result entry opens at the match time")).toBeTruthy();
+    expect(within(result).getByText(/^Set a match date above first\./)).toBeTruthy();
+    expect(within(result).getByText("Not entered")).toBeTruthy();
+    expect(screen.queryByText("Results unlock after the scheduled match time.")).toBeNull();
+    expect(screen.queryByText(/Deck used unlocks/)).toBeNull();
+    expect(screen.queryByText(/If you played a season deck/)).toBeNull();
+
+    const matchTime = screen.getByRole("region", { name: "Match time" });
+    expect(within(matchTime).getByText("Agreed time").nextElementSibling?.textContent).toBe("Not set");
+    expect(within(matchTime).getByText("Week ends").nextElementSibling?.textContent).toBe("Fri, Jun 12, 11:59 PM EDT");
+    const decks = screen.getByRole("region", { name: "Decks" });
+    expect(within(decks).getByText("Planeswalker").nextElementSibling?.textContent).toBe(
+      "You pick it when you enter the result"
+    );
+    expect(within(decks).getByText("Member").nextElementSibling?.textContent).toBe("Shown when the result is confirmed");
+    expect(screen.getByRole("heading", { level: 2, name: "How results work" })).toBeTruthy();
+    expect(headingProblems()).toEqual([]);
+    // The result loads with no 404 (#740), and the decks wait for the match to start.
+    expect(sentRequests(fetchMock, "GET").some(([url]) => url.includes("/decks/"))).toBe(false);
+  });
+
+  it("opens result entry with nothing picked, and Submit waits for a winner and a score (#738)", async () => {
+    const fetchMock = answerMatchPage({
+      onRequest: (method, path) =>
+        method === "POST" && path.endsWith("/result")
+          ? jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope(null)]), { status: 201 })
+          : undefined
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    expect(await screen.findByRole("heading", { level: 2, name: "Enter the result" })).toBeTruthy();
+    const winner = screen.getByRole("group", { name: "Winner" });
+    const score = screen.getByRole("group", { name: /^Score/ });
+    for (const radio of [...within(winner).getAllByRole("radio"), ...within(score).getAllByRole("radio")]) {
+      expect((radio as HTMLInputElement).checked).toBe(false);
+    }
+    const submit = screen.getByRole("button", { name: "Submit result" }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    expect(screen.getByText("Pick a winner and a score.")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Member and the commissioners see it now; everyone in the season once the result is confirmed or disputed. Up to 5,000 characters."
+      )
+    ).toBeTruthy();
+    expect(screen.getByLabelText("Note (optional)")).toBeTruthy();
+    expect(screen.getByLabelText("Deck played (optional)")).toBeTruthy();
+
+    await user.click(within(winner).getByRole("radio", { name: "Member" }));
+    expect(submit.disabled).toBe(true);
+    await user.click(within(score).getByRole("radio", { name: "2-1" }));
+    expect(submit.disabled).toBe(false);
+    expect(screen.queryByText("Pick a winner and a score.")).toBeNull();
+    await user.click(submit);
+    expect(within(await findStepDialog("Submit result")).getByText("Submit this result: Member won 2-1?")).toBeTruthy();
+    await confirmStep(user, "Submit result");
+
+    expect(await screen.findByText("Result submitted.")).toBeTruthy();
+    expect(sentRequests(fetchMock, "POST")).toEqual([
+      [
+        "/api/v1/seasons/season-1/matches/match-1/result",
+        { note: null, player_one_game_wins: 1, player_two_game_wins: 2, season_deck_id: null, winner_user_id: "user-2" }
+      ]
+    ]);
+    // One toast spot for the page (#738).
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+  });
+
+  it("shows each deck's card count, warns about a deck under the season's minimum, and still enters it (#756)", async () => {
+    const decks = seasonDecksEnvelope() as { decks: Array<Record<string, unknown>> };
+    const short = { ...decks.decks[0], id: "deck-2", name: "Borg Tempo", card_count: 0 };
+    const fetchMock = answerMatchPage({
+      decks: { decks: [...decks.decks, short] },
+      onRequest: (method, path) =>
+        method === "POST" && path.endsWith("/result")
+          ? jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope(null)]), { status: 201 })
+          : undefined
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const deck = (await screen.findByLabelText("Deck played (optional)")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect([...deck.options].map((option) => option.textContent)).toEqual([
+        "No deck",
+        "Week One Tempo · 40 / 40 cards",
+        "Borg Tempo · 0 / 40 cards"
+      ]);
+    });
+    await user.selectOptions(deck, "deck-1");
+    expect(screen.queryByText(/Enter it anyway, or pick No deck\./)).toBeNull();
+    await user.selectOptions(deck, "deck-2");
+    expect(screen.getByText("Borg Tempo has 0 of 40 cards. Enter it anyway, or pick No deck.")).toBeTruthy();
+
+    await user.click(screen.getByRole("radio", { name: /^Planeswalker/ }));
+    await user.click(screen.getByRole("radio", { name: "2-0" }));
+    await user.click(screen.getByRole("button", { name: "Submit result" }));
+    await confirmStep(user, "Submit result");
+
+    expect(await screen.findByText("Result submitted.")).toBeTruthy();
+    expect(sentRequests(fetchMock, "POST")[0][1]).toMatchObject({ season_deck_id: "deck-2", winner_user_id: "user-1" });
+  });
+
+  it("shows the entry to its author with Edit result and a plain Withdraw, and asks before Cancel drops changes (#737, #738)", async () => {
+    answerMatchPage({ result: withResult(matchResultEnvelope("pending", [resultSubmissionEnvelope("Close games.")])) });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const result = await screen.findByRole("region", { name: "Result" });
+    expect(await within(result).findByText("Planeswalker won 2-0")).toBeTruthy();
+    expect(within(result).getByText("You entered · Sun, Jun 7, 4:30 PM EDT")).toBeTruthy();
+    expect(within(result).getByText("Close games.")).toBeTruthy();
+    expect(
+      within(result).getByText(
+        `Waiting for Member to confirm. It confirms on its own on ${ENTRY_DEADLINE_TEXT} unless Member disputes it.`
+      )
+    ).toBeTruthy();
+    expect(within(await findBand()).getByText("Waiting for a result")).toBeTruthy();
+    // The time is fixed once a result is entered (#737).
+    expect(screen.queryByRole("button", { name: "Change time" })).toBeNull();
+    expect(
+      within(screen.getByRole("region", { name: "Match time" })).getByText("The time is fixed once a result is entered.")
+    ).toBeTruthy();
+
+    await user.click(within(result).getByRole("button", { name: "Withdraw" }));
+    const withdraw = await findStepDialog("Withdraw result");
+    expect(within(withdraw).getByRole("button", { name: "Withdraw result" }).className).not.toMatch(/is-danger/);
+    await user.click(within(withdraw).getByRole("button", { name: "Keep it" }));
+
+    await user.click(within(result).getByRole("button", { name: "Edit result" }));
+    expect((screen.getByRole("radio", { name: /^Planeswalker/ }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("radio", { name: "2-0" }) as HTMLInputElement).checked).toBe(true);
+    await user.click(screen.getByRole("radio", { name: "2-1" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    const leave = await findLeaveDialog();
+    expect(within(leave).getByText("You have an unsaved result. Leave without saving?")).toBeTruthy();
+    await user.click(within(leave).getByRole("button", { name: "Stay" }));
+    expect((screen.getByRole("radio", { name: "2-1" }) as HTMLInputElement).checked).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Leave without saving" }));
+    expect(await screen.findByRole("button", { name: "Edit result" })).toBeTruthy();
+  });
+
+  it("lets the other player confirm with the deck they played, then moves focus to the Result heading (#738)", async () => {
+    answerMatchPage({
+      onRequest: (method, path) =>
+        method === "POST" && path.endsWith("/result/confirm")
+          ? jsonResponse(
+              matchResultEnvelope("confirmed", [
+                memberEntry(),
+                resultSubmissionEnvelope(null, { id: "submission-3", kind: "confirm", submitted_at: "2026-06-08T13:00:00Z" })
+              ])
+            )
+          : undefined,
+      result: withResult(matchResultEnvelope("pending", [memberEntry()]))
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    expect(await screen.findByRole("heading", { level: 2, name: "Member entered the result" })).toBeTruthy();
+    expect(within(await findBand()).getByText("Your answer")).toBeTruthy();
+    expect(
+      paragraph(
+        `Is this right? Confirm it, or dispute it and a commissioner decides. If you do nothing it confirms on its own on ${ENTRY_DEADLINE_TEXT}.`
+      )
+    ).toBeTruthy();
+    expect(screen.getByLabelText("Deck you played (optional)")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Dispute" }).className).toMatch(/is-danger/);
+
+    await user.click(screen.getByRole("button", { name: "Dispute" }));
+    expect(screen.getByLabelText("What happened? (optional)")).toBeTruthy();
+    expect(screen.getByText("Everyone in the season can read it once you submit.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Submit dispute" }));
+    const dispute = await findStepDialog("Submit dispute");
+    expect(within(dispute).getByRole("button", { name: "Submit dispute" }).className).toMatch(/is-danger/);
+    await user.click(within(dispute).getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await user.click(screen.getByRole("button", { name: "Confirm result" }));
+    await confirmStep(user, "Confirm result");
+
+    expect(await screen.findByText("Result confirmed.")).toBeTruthy();
+    const heading = await screen.findByRole("heading", { level: 2, name: "How it was decided" });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+  });
+
+  it("shows a final result winner first in the band, with the trail of who did what once (#733)", async () => {
+    answerMatchPage({
+      result: withResult(
+        matchResultEnvelope("confirmed", [
+          memberEntry({ winner_user_id: "user-2", player_one_game_wins: 1, player_two_game_wins: 2 }),
+          resultSubmissionEnvelope(null, { id: "submission-3", kind: "confirm", submitted_at: "2026-06-08T13:00:00Z" })
+        ]),
+        { winner_user_id: "user-2", player_one_game_wins: 1, player_two_game_wins: 2, resolution_source: "player_confirm" }
+      )
+    });
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const band = await findBand();
+    expect(await within(band).findByText("2-1")).toBeTruthy();
+    expect(within(band).getByText("Final")).toBeTruthy();
+    expect(within(band).getByText("WINNER").closest(".psl-match-player")?.textContent).toContain("Member");
+    expect(within(band).getByText("Sun, Jun 7, 4:00 PM EDT").parentElement?.textContent).toBe("Played Sun, Jun 7, 4:00 PM EDT");
+    const trail = screen.getByRole("list", { name: "How it was decided" });
+    expect(within(trail).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Member entered Member won 2-1Sun, Jun 7, 4:30 PM EDT",
+      "GG.",
+      "Planeswalker confirmed itMon, Jun 8, 9:00 AM EDT"
+    ]);
+    expect(screen.queryByRole("heading", { name: "How results work" })).toBeNull();
+    expect(screen.queryByText("Confirmed")).toBeNull();
+  });
+
+  it.each([
+    ["deadline_confirm", null, "Confirmed automatically: Member didn't answer"],
+    ["submission_chosen", "user-9", "A commissioner settled it: Planeswalker won 2-0"]
+  ])("says how a %s result was decided (#733)", async (source, resolvedBy, line) => {
+    answerMatchPage({
+      result: withResult(matchResultEnvelope("confirmed", [resultSubmissionEnvelope(null)]), {
+        player_two_game_wins: 0,
+        resolution_source: source,
+        resolved_at: "2026-06-09T22:15:00Z",
+        resolved_by_user_id: resolvedBy
+      })
+    });
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const trail = await screen.findByRole("list", { name: "How it was decided" });
+    expect(within(trail).getAllByRole("listitem").at(-1)?.textContent).toBe(`${line}Tue, Jun 9, 6:15 PM EDT`);
+  });
+
+  it.each([
+    ["forfeit", "Forfeit", "Planeswalker wins by forfeit", "Recorded as a 2-0 win. No decks for a forfeit."],
+    ["cancelled", "Cancelled", "This match was cancelled with no points awarded.", null]
+  ])("shows a %s result in the Result panel and the band chip (#733)", async (status, chip, text, note) => {
+    answerMatchPage({ result: withResult(matchResultEnvelope(status as "forfeit")) });
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const result = await screen.findByRole("region", { name: "Result" });
+    expect(await within(result).findByText(text)).toBeTruthy();
+    if (note) {
+      expect(within(result).getByText(note)).toBeTruthy();
+    }
+    expect(within(await findBand()).getByText(chip)).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Decks" })).toBeNull();
+  });
+
+  it("says what happens next in a dispute (#734)", async () => {
+    answerMatchPage({
+      result: withResult(
+        matchResultEnvelope("disputed", [
+          resultSubmissionEnvelope("Close games."),
+          memberEntry({
+            kind: "dispute",
+            note: "Game 3 never finished.",
+            player_one_game_wins: null,
+            player_two_game_wins: null,
+            winner_user_id: null
+          })
+        ])
+      )
+    });
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    expect(await screen.findByText("You'll get a notification when it's settled; nothing to do for now.", { exact: false })).toBeTruthy();
+    expect(screen.getByText("A commissioner will decide.")).toBeTruthy();
+    expect(screen.getByText("Member disputed · Sun, Jun 7, 4:30 PM EDT")).toBeTruthy();
+    expect(screen.getByText("No score")).toBeTruthy();
+    expect(within(await findBand()).getByText("Disputed")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Commissioner" })).toBeNull();
+  });
+
+  it("shows no status tag while the result loads, and the error with Try again when it fails (#734)", async () => {
+    let failResult: () => void = () => undefined;
+    const resultHeld = new Promise<void>((resolve) => {
+      failResult = resolve;
+    });
+    let attempts = 0;
+    answerMatchPage();
+    const pageFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/result")) {
+        attempts += 1;
+        if (attempts === 1) {
+          await resultHeld;
+          return jsonResponse({ error: { code: "server_error", message: "Boom" } }, { status: 500 });
+        }
+      }
+      return pageFetch(input, init);
+    }) as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const result = await screen.findByRole("region", { name: "Result" });
+    expect(within(result).queryByText("Not entered")).toBeNull();
+    expect(within(result).queryByText("Not submitted")).toBeNull();
+    failResult();
+    expect(await within(result).findByText("We couldn't load this match result.")).toBeTruthy();
+    expect(within(result).queryByText("Not entered")).toBeNull();
+    await user.click(within(result).getByRole("button", { name: "Try again" }));
+    expect(await within(result).findByText("Not entered")).toBeTruthy();
+  });
+
+  it("shows a member who isn't playing that a result waits, with no deck hint and no deck request (#734)", async () => {
+    const schedule = buildScheduleEnvelope("published", "Member", "Rival") as {
+      schedule: { matches: Array<Record<string, unknown>> };
+    };
+    const [match] = schedule.schedule.matches;
+    match.player_one = { id: "user-2", username: "member", display_name: "Member" };
+    match.player_two = { id: "user-3", username: "rival", display_name: "Rival" };
+    match.result_summary = {
+      status: "entered",
+      winner_user_id: null,
+      player_one_game_wins: null,
+      player_two_game_wins: null,
+      display_text: "Result entered"
+    };
+    const fetchMock = answerMatchPage({ result: withResult(matchResultEnvelope("pending")), schedule });
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const result = await screen.findByRole("region", { name: "Result" });
+    expect(await within(result).findByText("Result entered")).toBeTruthy();
+    expect(within(result).getByText("Waiting for the other player to confirm")).toBeTruthy();
+    expect(within(result).getByText("The score shows once it's confirmed.")).toBeTruthy();
+    // The tag says the same, from the schedule's public status, and nothing says who entered it or what (#780 R5).
+    expect(within(result).getByText("Entered")).toBeTruthy();
+    expect(matchChip()).toBe("Waiting for a result");
+    expect(screen.queryByText("Not entered")).toBeNull();
+    expect(screen.queryByText("Time not set")).toBeNull();
+    expect(screen.queryByText(/won 2-|Member entered|Rival entered|on its own on/)).toBeNull();
+    expect(screen.queryByRole("list", { name: "Steps" })).toBeNull();
+    expect(screen.queryByText(/season deck/)).toBeNull();
+    expect(sentRequests(fetchMock, "GET").some(([url]) => url.includes("/decks/"))).toBe(false);
+  });
+
+  it("shows a member who isn't playing Not entered once a withdrawal or reset leaves the result empty (#780)", async () => {
+    const schedule = buildScheduleEnvelope("published", "Member", "Rival") as {
+      schedule: { matches: Array<Record<string, unknown>> };
+    };
+    const [match] = schedule.schedule.matches;
+    match.player_one = { id: "user-2", username: "member", display_name: "Member" };
+    match.player_two = { id: "user-3", username: "rival", display_name: "Rival" };
+    answerMatchPage({ result: withResult(matchResultEnvelope("pending"), { attempt_number: 2 }), schedule });
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const result = await screen.findByRole("region", { name: "Result" });
+    expect(await within(result).findByText("Not entered")).toBeTruthy();
+    expect(within(result).getByText("No result entered yet.")).toBeTruthy();
+    expect(screen.queryByText("Result entered")).toBeNull();
+    expect(screen.queryByText("Entered")).toBeNull();
+  });
+
+  it("shows the Commissioner panel to a commissioner from any link, with nothing picked, and not to a player (#736, #738)", async () => {
+    const fetchMock = answerMatchPage({
+      onRequest: (method, path) =>
+        method === "POST" && path.endsWith("/result/resolve")
+          ? jsonResponse(matchResultEnvelope("confirmed", [resultSubmissionEnvelope("Close games.")]))
+          : undefined,
+      result: withResult(
+        matchResultEnvelope("disputed", [
+          resultSubmissionEnvelope("Close games."),
+          memberEntry({ kind: "dispute", player_one_game_wins: null, player_two_game_wins: null, winner_user_id: null })
+        ])
+      ),
+      role: "commissioner"
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const panel = await screen.findByRole("region", { name: "Commissioner" });
+    expect(within(await findBand()).getByRole("link", { name: "Back to season" })).toBeTruthy();
+    expect(await within(panel).findByText("Planeswalker won 2-0")).toBeTruthy();
+    for (const radio of within(panel).getAllByRole("radio")) {
+      expect((radio as HTMLInputElement).checked).toBe(false);
+    }
+    expect((within(panel).getByRole("button", { name: "Save corrected result" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(panel).getByText("Pick a winner and a score first.")).toBeTruthy();
+    expect((within(panel).getByRole("button", { name: "Record forfeit" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(panel).getByText("Pick who wins the forfeit first.")).toBeTruthy();
+    expect(within(panel).getByText("Clears both entries; Planeswalker and Member enter it again.")).toBeTruthy();
+
+    await user.click(within(panel).getByRole("button", { name: "Cancel match" }));
+    const cancelMatch = await findStepDialog("Cancel match");
+    await user.click(within(cancelMatch).getByRole("button", { name: "Keep match" }));
+
+    await user.click(within(panel).getByRole("button", { name: "Resolve with Planeswalker's entry" }));
+    expect(
+      within(await findStepDialog("Resolve result")).getByText(
+        "Resolve this match with Planeswalker's entry: Planeswalker won 2-0?"
+      )
+    ).toBeTruthy();
+    await confirmStep(user, "Resolve result");
+    expect(await screen.findByText("Result resolved.")).toBeTruthy();
+    expect(sentRequests(fetchMock, "POST")[0][1]).toEqual({ submission_id: "submission-1" });
+  });
+
+  it("asks before a correction replaces a final result, styled as risky (#738)", async () => {
+    answerMatchPage({
+      result: withResult(matchResultEnvelope("confirmed", [resultSubmissionEnvelope(null)])),
+      role: "commissioner"
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const panel = await screen.findByRole("region", { name: "Commissioner" });
+    await user.click(within(await within(panel).findByRole("group", { name: "Correction winner" })).getByRole("radio", { name: "Member" }));
+    await user.click(within(within(panel).getByRole("group", { name: "Correction score" })).getByRole("radio", { name: "2-0" }));
+    await user.click(within(panel).getByRole("button", { name: "Save corrected result" }));
+    const dialog = await findStepDialog("Replace result");
+    expect(within(dialog).getByText("Replace the final result (Planeswalker won 2-1) with Member won 2-0?")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Replace result" }).className).toMatch(/is-danger/);
+  });
+
+  it("keeps Back to Commissioner portal for a link from the portal (#736)", async () => {
+    answerMatchPage({ role: "commissioner" });
+
+    renderAt("/seasons/season-1/matches/match-1?from=commissioner");
+
+    expect(
+      within(await findBand()).getByRole("link", { name: "Back to Commissioner portal" }).getAttribute("href")
+    ).toBe("/commissioner");
+    expect(await screen.findByRole("region", { name: "Commissioner" })).toBeTruthy();
+  });
+
+  it("hides the result actions and the panel's controls on a locked result, and says why (#736)", async () => {
+    const reason = "Regular-season results can't change once the playoff bracket is published.";
+    answerMatchPage({
+      result: withResult(matchResultEnvelope("pending", [memberEntry()]), {}, reason),
+      role: "commissioner"
+    });
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    expect(await screen.findAllByText(reason)).toHaveLength(2);
+    expect(screen.getAllByText("This result can't change")).toHaveLength(2);
+    for (const name of ["Confirm result", "Dispute", "Edit result", "Save corrected result", "Record forfeit", "Reset result", "Cancel match"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+  });
+
+  it("shows an admin who isn't playing Save agreed time in the Commissioner panel (#737)", async () => {
+    const schedule = buildScheduleEnvelope("published", "Member", "Rival", null) as {
+      schedule: { matches: Array<Record<string, unknown>> };
+    };
+    schedule.schedule.matches[0].player_one = { id: "user-2", username: "member", display_name: "Member" };
+    schedule.schedule.matches[0].player_two = { id: "user-3", username: "rival", display_name: "Rival" };
+    const fetchMock = answerMatchPage({
+      onRequest: (method) => (method === "PUT" ? jsonResponse(matchEnvelope(null, "2026-06-10")) : undefined),
+      role: null,
+      roles: ["admin"],
+      schedule
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const panel = await screen.findByRole("region", { name: "Commissioner" });
+    expect(screen.queryByRole("heading", { name: /Agree a time/ })).toBeNull();
+    fireEvent.change(within(panel).getByLabelText("Match date"), { target: { value: "2026-06-10" } });
+    await user.click(within(panel).getByRole("button", { name: "Save agreed time" }));
+    expect(
+      within(await findStepDialog("Save agreed time")).getByText("Save the agreed time: Wed, Jun 10? Both players get a notification.")
+    ).toBeTruthy();
+    await confirmStep(user, "Save agreed time");
+    expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+    expect(sentRequests(fetchMock, "PUT")).toEqual([
+      [
+        "/api/v1/seasons/season-1/schedule/matches/match-1/agreed-time",
+        { agreed_match_date: "2026-06-10", agreed_match_time_at: null }
+      ]
+    ]);
+  });
+
+  it("asks for a date before a time, clears the time as its own action, and names the entered date's zone (#737)", async () => {
+    // A winter day, so a date's own zone can differ from today's. The match's week, Mar 7-13, 2026, has the spring
+    // clock change on Sun, Mar 8; its agreed time, Fri, Mar 13 at 5:00 PM, is after it, in EDT.
+    vi.useFakeTimers({ now: new Date("2026-12-02T17:00:00Z"), toFake: ["Date"] });
+    const schedule = buildScheduleEnvelope("published", "Planeswalker", "Member", "2026-03-13T21:00:00Z") as {
+      schedule: { matches: Array<Record<string, unknown>>; rounds: Array<Record<string, unknown>> };
+    };
+    schedule.schedule.rounds[0].round_start_date = "2026-03-07";
+    schedule.schedule.matches[0].round_start_date = "2026-03-07";
+    const fetchMock = answerMatchPage({
+      onRequest: (method) => (method === "PUT" ? jsonResponse(matchEnvelope(null)) : undefined),
+      schedule
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    // Change time opens the form while no result is entered.
+    await user.click(await screen.findByRole("button", { name: "Change time" }));
+    const date = screen.getByLabelText("Match date") as HTMLInputElement;
+    const time = screen.getByLabelText(/^Time optional/) as HTMLInputElement;
+    expect([date.value, time.value]).toEqual(["2026-03-13", "17:00"]);
+    // The entered date names its own zone, not today's EST.
+    expect(screen.getByLabelText("Time optional · EDT")).toBe(time);
+    fireEvent.change(date, { target: { value: "" } });
+    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+    expect(await screen.findByText("Pick a date for this time.")).toBeTruthy();
+    // Errors clear when a field changes.
+    fireEvent.change(date, { target: { value: "2026-03-08" } });
+    expect(screen.queryByText("Pick a date for this time.")).toBeNull();
+    fireEvent.change(time, { target: { value: "02:30" } });
+    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+    expect(
+      await screen.findByText("2:30 AM doesn't exist on Sun, Mar 8 in EST because the clocks change. Pick another time.")
+    ).toBeTruthy();
+    fireEvent.change(date, { target: { value: "2026-03-13" } });
+    fireEvent.change(time, { target: { value: "17:00" } });
+    expect(sentRequests(fetchMock, "PUT")).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "Clear time" }));
+    const clear = await findStepDialog("Clear time");
+    expect(within(clear).getByText("Clear the agreed time? Result entry stays closed until a new one is set.")).toBeTruthy();
+    expect(within(clear).getByRole("button", { name: "Keep time" })).toBeTruthy();
+    await confirmStep(user, "Clear time");
+    expect(await screen.findByText("Agreed time cleared.")).toBeTruthy();
+    expect(sentRequests(fetchMock, "PUT")).toEqual([
+      ["/api/v1/seasons/season-1/schedule/matches/match-1/agreed-time", { agreed_match_time_at: null }]
+    ]);
+  });
+
+  it("shows a bye as one short card, with no time, deck or result boxes (#739)", async () => {
+    answerMatchPage({ schedule: withWeekOneBye(buildScheduleEnvelope("published")) });
+
+    renderAt("/seasons/season-1/matches/match-bye");
+
+    expect(await screen.findByRole("heading", { level: 2, name: "Draft Fan has a bye" })).toBeTruthy();
+    expect(screen.getByText("Week 1 · Sat, Jun 6 – Fri, Jun 12")).toBeTruthy();
+    expect(screen.getByText(/^No match, time or result this week\./)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Back to season" })).toBeTruthy();
+    for (const name of ["Match time", "Decks", "Result", "Deck used"]) {
+      expect(screen.queryByRole("region", { name })).toBeNull();
+    }
+    expect(screen.queryByLabelText("Match date")).toBeNull();
+    expect(screen.queryByText(/Agreed time/)).toBeNull();
+  });
+
+  it("shows a playoff match's round and dates, its status from its result, and the panel to a commissioner (#736, #739)", async () => {
+    const bracket = playoffBracketEnvelope() as { playoff_bracket: { matches: Array<Record<string, unknown>> } };
+    bracket.playoff_bracket.matches[0].result_status = "dispute";
+    answerMatchPage({
+      bracket,
+      result: withResult(
+        matchResultEnvelope(
+          "disputed",
+          [
+            resultSubmissionEnvelope(null),
+            memberEntry({ kind: "dispute", player_one_game_wins: null, player_two_game_wins: null, winner_user_id: null })
+          ],
+          "match-5"
+        )
+      ),
+      role: "commissioner"
+    });
+
+    renderAt("/seasons/season-1/matches/match-5");
+
+    const band = await findBand("Commissioner vs Member");
+    expect(within(band).getByText("Championship").parentElement?.textContent).toBe("Championship · Sat, Sep 12 – Fri, Sep 18");
+    expect(within(band).getByText("You · Seed 1")).toBeTruthy();
+    expect(await within(band).findByText("Disputed")).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "Commissioner" })).toBeTruthy();
+  });
+
+  it("names a playoff player still to come To be decided (#739)", async () => {
+    const bracket = playoffBracketEnvelope() as { playoff_bracket: { matches: Array<Record<string, unknown>> } };
+    bracket.playoff_bracket.matches[0].player_two_user_id = null;
+    bracket.playoff_bracket.matches[0].player_two_seed_number = null;
+    answerMatchPage({ bracket });
+
+    renderAt("/seasons/season-1/matches/match-5");
+
+    const band = await findBand("Commissioner vs To be decided");
+    expect(within(band).getByText("Waiting for a player")).toBeTruthy();
+    expect(
+      within(screen.getByRole("region", { name: "Match time" })).getByText("Agreed time").nextElementSibling?.textContent
+    ).toBe("Set once both players are known");
+    expect(screen.queryByLabelText("Match date")).toBeNull();
+  });
+
+  // The bracket says which match feeds an empty slot (#739): its winner, or its loser for the third-place match.
+  function bracketWithFeeder(
+    feeds: "loser" | "winner",
+    sourcePlayers: [string | null, string | null] = ["user-1", "user-2"]
+  ): unknown {
+    const bracket = playoffBracketEnvelope() as { playoff_bracket: { matches: Array<Record<string, unknown>> } };
+    const target = bracket.playoff_bracket.matches[0];
+    target.player_two_user_id = null;
+    target.player_two_seed_number = null;
+    if (feeds === "loser") {
+      target.label = "Third place";
+      target.bracket_stage = "placement";
+    }
+    bracket.playoff_bracket.matches.push({
+      ...target,
+      id: "playoff-match-2",
+      round_number: 1,
+      match_number: 1,
+      label: "Semifinal 1",
+      bracket_stage: "semifinal",
+      match_id: "match-6",
+      player_one_user_id: sourcePlayers[0],
+      player_two_user_id: sourcePlayers[1],
+      winner_to_match_id: feeds === "winner" ? "playoff-match-1" : null,
+      winner_to_slot: feeds === "winner" ? "player_two" : null,
+      loser_to_match_id: feeds === "loser" ? "playoff-match-1" : null,
+      loser_to_slot: feeds === "loser" ? "player_two" : null
+    });
+    return bracket;
+  }
+
+  it.each([
+    ["winner", "Winner of Commissioner vs Member"],
+    ["loser", "Loser of Commissioner vs Member"]
+  ] as const)("names a playoff slot fed by a match's %s after that match (#739)", async (feeds, slotName) => {
+    answerMatchPage({ bracket: bracketWithFeeder(feeds) });
+
+    renderAt("/seasons/season-1/matches/match-5");
+
+    const band = await findBand(`Commissioner vs ${slotName}`);
+    expect(within(band).getByText(slotName)).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: `Commissioner vs ${slotName}` })).toBeTruthy();
+  });
+
+  it("keeps To be decided for a slot whose feeding match has no players yet (#739)", async () => {
+    answerMatchPage({ bracket: bracketWithFeeder("winner", [null, "user-2"]) });
+
+    renderAt("/seasons/season-1/matches/match-5");
+
+    expect(await findBand("Commissioner vs To be decided")).toBeTruthy();
+    expect(screen.queryByText(/^Winner of/)).toBeNull();
+  });
+
+  it("shows loading lines, then a load error with Try again and Back to season (#734)", async () => {
+    let attempts = 0;
+    answerMatchPage({
+      onRequest: (_method, path) => {
+        if (path !== "/seasons/season-1") {
+          return undefined;
+        }
+        attempts += 1;
+        return attempts === 1 ? jsonResponse({ error: { code: "server_error", message: "Boom" } }, { status: 500 }) : undefined;
+      }
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    expect(await screen.findByText("Loading match…")).toBeTruthy();
+    expect(await screen.findByText("We couldn't load this match.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Back to season" }).getAttribute("href")).toBe("/seasons/season-1");
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await findBand()).toBeTruthy();
+  });
+
+  it("says a match missing from the schedule may have been replaced (#734)", async () => {
+    answerMatchPage();
+
+    renderAt("/seasons/season-1/matches/match-gone");
+
+    expect(await screen.findByText("This match isn't in Friday Sealed's schedule. It may have been replaced.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Back to season" })).toBeTruthy();
+  });
+
+  // The first GET /result answers only when the test releases it, with the answer the test gives (#780 R1).
+  function holdFirstResultRead(): (answer: Response) => Promise<void> {
+    let release: (answer: Response) => void = () => undefined;
+    const held = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    let isHeld = true;
+    const pageFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (isHeld && String(input).endsWith("/result") && (init?.method ?? "GET") === "GET") {
+        isHeld = false;
+        return held;
+      }
+      return pageFetch(input, init);
+    }) as typeof fetch;
+    return async (answer) => {
+      await act(async () => {
+        release(answer);
+        await held;
+      });
+    };
+  }
+
+  const MANAGER_ACTIONS = ["Save corrected result", "Record forfeit", "Reset result", "Cancel match"];
+
+  // Which of these buttons the page shows.
+  function shownButtons(names: string[]): string[] {
+    return names.filter((name) => screen.queryByRole("button", { name }) !== null);
+  }
+
+  // The tab coming back brings the page up to date (#735).
+  function refocus() {
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+  }
+
+  function failedRead(): Response {
+    return jsonResponse({ error: { code: "server_error", message: "Boom" } }, { status: 500 });
+  }
+
+  it("keeps a commissioner's result actions, the status and the steps off until the result reads, then applies its lock (#780)", async () => {
+    const reason = "Regular-season results can't change once the playoff bracket is published.";
+    const fetchMock = answerMatchPage({ role: "commissioner" });
+    const release = holdFirstResultRead();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const panel = await screen.findByRole("region", { name: "Commissioner" });
+    expect(within(panel).getByText("The result actions show once the result loads.")).toBeTruthy();
+    expect(shownButtons(MANAGER_ACTIONS)).toEqual([]);
+    expect(matchChip()).toBeUndefined();
+    expect(screen.queryByRole("list", { name: "Steps" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Decks" })).toBeNull();
+
+    await release(
+      jsonResponse(withResult(matchResultEnvelope("confirmed", [resultSubmissionEnvelope(null)]), {}, reason))
+    );
+
+    expect(await screen.findAllByText(reason)).toHaveLength(2);
+    expect(shownButtons([...MANAGER_ACTIONS, "Change time"])).toEqual([]);
+    expect(matchChip()).toBe("Final");
+    expect(sentRequests(fetchMock, "POST")).toEqual([]);
+  });
+
+  it("shows a commissioner no status or result actions after a failed read, and Try again warns before replacing the final result (#780)", async () => {
+    let reads = 0;
+    const fetchMock = answerMatchPage({
+      onRequest: (method, path) => {
+        if (method !== "GET" || !path.endsWith("/result")) {
+          return undefined;
+        }
+        reads += 1;
+        return reads === 1 ? failedRead() : undefined;
+      },
+      result: withResult(matchResultEnvelope("confirmed", [resultSubmissionEnvelope(null)])),
+      role: "commissioner"
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const result = await screen.findByRole("region", { name: "Result" });
+    expect(await within(result).findByText("We couldn't load this match result.")).toBeTruthy();
+    expect(matchChip()).toBeUndefined();
+    expect(shownButtons([...MANAGER_ACTIONS, "Change time", "Submit result"])).toEqual([]);
+    expect(screen.queryByRole("list", { name: "Steps" })).toBeNull();
+    expect(
+      within(screen.getByRole("region", { name: "Commissioner" })).getByText("The result actions show once the result loads.")
+    ).toBeTruthy();
+
+    await user.click(within(result).getByRole("button", { name: "Try again" }));
+    expect(await within(await findBand()).findByText("Final")).toBeTruthy();
+    const panel = screen.getByRole("region", { name: "Commissioner" });
+    await user.click(within(within(panel).getByRole("group", { name: "Correction winner" })).getByRole("radio", { name: "Member" }));
+    await user.click(within(within(panel).getByRole("group", { name: "Correction score" })).getByRole("radio", { name: "2-0" }));
+    await user.click(within(panel).getByRole("button", { name: "Save corrected result" }));
+    expect(
+      within(await findStepDialog("Replace result")).getByText("Replace the final result (Planeswalker won 2-1) with Member won 2-0?")
+    ).toBeTruthy();
+    expect(sentRequests(fetchMock, "POST")).toEqual([]);
+  });
+
+  it("shows a player no steps or status until the result reads, no Change time after a failed read, and the result form once an empty result reads (#780)", async () => {
+    const fetchMock = answerMatchPage();
+    const release = holdFirstResultRead();
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const result = await screen.findByRole("region", { name: "Result" });
+    expect(screen.queryByRole("list", { name: "Steps" })).toBeNull();
+    // A time can still be typed while the result loads (#737).
+    expect(shownButtons(["Change time", "Submit result"])).toEqual(["Change time"]);
+    expect(matchChip()).toBeUndefined();
+
+    await release(failedRead());
+    expect(await within(result).findByText("We couldn't load this match result.")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Steps" })).toBeNull();
+    expect(shownButtons(["Change time", "Submit result"])).toEqual([]);
+    expect(matchChip()).toBeUndefined();
+
+    await user.click(within(result).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Submit result" })).toBeTruthy();
+    expect(matchChip()).toBe("Waiting for a result");
+    expect(screen.getByRole("list", { name: "Steps" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Change time" })).toBeTruthy();
+    expect(sentRequests(fetchMock, "POST")).toEqual([]);
+  });
+
+  it("lets a player type a first agreed time while the result loads (#780)", async () => {
+    answerMatchPage({ agreedAt: null });
+    const release = holdFirstResultRead();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    fireEvent.change(await screen.findByLabelText("Match date"), { target: { value: "2026-06-10" } });
+    await release(noResultResponse());
+    await waitFor(() => expect(matchChip()).toBe("Time not set"));
+    expect((screen.getByLabelText("Match date") as HTMLInputElement).value).toBe("2026-06-10");
+  });
+
+  it("lets a player who just submitted edit, then Stay or Leave without saving, with no result-changed warning (#780)", async () => {
+    answerMatchPage({
+      onRequest: (method, path) =>
+        method === "POST" && path.endsWith("/matches/match-1/result")
+          ? jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope("Close games.")]))
+          : undefined
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    await user.click(await screen.findByRole("radio", { name: /^Planeswalker/ }));
+    await user.click(screen.getByRole("radio", { name: "2-0" }));
+    await user.click(screen.getByRole("button", { name: "Submit result" }));
+    await confirmStep(user, "Submit result");
+    expect(await screen.findByText("Result submitted.")).toBeTruthy();
+
+    await user.click(await screen.findByRole("button", { name: "Edit result" }));
+    await user.click(screen.getByRole("radio", { name: "2-1" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Stay" }));
+    expect((screen.getByRole("radio", { name: "2-1" }) as HTMLInputElement).checked).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Leave without saving" }));
+    expect(await screen.findByRole("button", { name: "Edit result" })).toBeTruthy();
+    expect(screen.queryByText("This result changed. Review its current status.")).toBeNull();
+  });
+
+  // The schedule says a result is entered, as it does while an entry waits (#780 R8).
+  function enteredSchedule(playerOne = "Planeswalker", playerTwo = "Member"): unknown {
+    const schedule = buildScheduleEnvelope("published", playerOne, playerTwo) as {
+      schedule: { matches: Array<Record<string, unknown>> };
+    };
+    schedule.schedule.matches[0].result_summary = {
+      status: "entered",
+      winner_user_id: null,
+      player_one_game_wins: null,
+      player_two_game_wins: null,
+      display_text: "Awaiting confirmation"
+    };
+    return schedule;
+  }
+
+  it("keeps a Save agreed time step open after the player withdrew their result, and shows the empty result as it is (#780)", async () => {
+    const fetchMock = answerMatchPage({
+      onRequest: (method, path) =>
+        method === "DELETE" && path.endsWith("/matches/match-1/result")
+          ? jsonResponse(matchResultEnvelope("pending"))
+          : method === "PUT"
+            ? jsonResponse(matchEnvelope("2026-06-07T21:00:00Z"))
+            : undefined,
+      result: withResult(matchResultEnvelope("pending", [resultSubmissionEnvelope("Close games.")])),
+      schedule: enteredSchedule()
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    await user.click(await screen.findByRole("button", { name: "Withdraw" }));
+    await confirmStep(user, "Withdraw result");
+    expect(await screen.findByText("Result withdrawn.")).toBeTruthy();
+    // The withdrawal emptied the result; the schedule's older "entered" doesn't count for a player (#780 R8).
+    expect(within(resultPanel()).getByText("Not entered")).toBeTruthy();
+    expect(screen.queryByText("Entered")).toBeNull();
+    expect(screen.queryByText(/Waiting for the other player to confirm|Result entered/)).toBeNull();
+    expect(screen.getByRole("heading", { level: 2, name: "Enter the result" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Submit result" })).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: "Change time" }));
+    fireEvent.change(screen.getByLabelText(/^Time optional/), { target: { value: "17:00" } });
+    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+    await confirmStep(user, "Save agreed time");
+    expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+    expect(screen.queryByText("This result changed. Review its current status.")).toBeNull();
+    expect(sentRequests(fetchMock, "PUT")).toHaveLength(1);
+  });
+
+  it.each([
+    { change: "a correction to the final score", lockedReason: null, fields: { player_two_game_wins: 0 } },
+    { change: "a new lock", lockedReason: "This playoff result can't change once a later match has started.", fields: {} }
+  ])("closes an open Reset result step, unsent, when a refresh shows $change (#780)", async ({ fields, lockedReason }) => {
+    const final = matchResultEnvelope("confirmed", [resultSubmissionEnvelope(null)]);
+    let shown = withResult(final);
+    const fetchMock = answerMatchPage({
+      onRequest: (method, path) => (method === "GET" && path.endsWith("/result") ? jsonResponse(shown) : undefined),
+      role: "commissioner"
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    await user.click(await screen.findByRole("button", { name: "Reset result" }));
+    await findStepDialog("Reset result");
+    shown = withResult(final, fields, lockedReason);
+    refocus();
+
+    expect(await screen.findByText("This result changed. Review its current status.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(sentRequests(fetchMock, "POST")).toEqual([]);
+  });
+
+  it("keeps an open Reset result step through a refresh that changes nothing (#780)", async () => {
+    let reads = 0;
+    const fetchMock = answerMatchPage({
+      onRequest: (method, path) => {
+        if (method === "GET" && path.endsWith("/result")) {
+          reads += 1;
+          return jsonResponse(withResult(matchResultEnvelope("confirmed", [resultSubmissionEnvelope(null)])));
+        }
+        return method === "POST" && path.endsWith("/result/reset") ? jsonResponse(matchResultEnvelope("pending")) : undefined;
+      },
+      role: "commissioner"
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    await user.click(await screen.findByRole("button", { name: "Reset result" }));
+    await findStepDialog("Reset result");
+    refocus();
+    await waitFor(() => expect(reads).toBe(2));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+    await confirmStep(user, "Reset result");
+
+    expect(await screen.findByText("Result reset.")).toBeTruthy();
+    expect(sentRequests(fetchMock, "POST")).toEqual([["/api/v1/seasons/season-1/matches/match-1/result/reset", null]]);
+    expect(screen.queryByText("This result changed. Review its current status.")).toBeNull();
+  });
+
+  it("closes an open Clear time step, unsent, when the agreement changes meanwhile, and says so (#780)", async () => {
+    let agreedAt = "2026-06-07T20:00:00Z";
+    const fetchMock = answerMatchPage({
+      onRequest: (method, path) =>
+        method === "GET" && path.startsWith("/seasons/season-1/schedule?")
+          ? jsonResponse(buildScheduleEnvelope("published", "Planeswalker", "Member", agreedAt))
+          : undefined
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    await user.click(await screen.findByRole("button", { name: "Change time" }));
+    await user.click(screen.getByRole("button", { name: "Clear time" }));
+    await findStepDialog("Clear time");
+    agreedAt = "2026-06-09T22:00:00Z";
+    refocus();
+
+    expect(await screen.findByText("The agreed time changed. Check it before you change it.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Match time" })).getByText("Tue, Jun 9, 6:00 PM EDT")).toBeTruthy();
+    expect(document.activeElement?.id).toBe("match-result-heading");
+    expect(sentRequests(fetchMock, "PUT")).toEqual([]);
+  });
+
+  it("closes an open Save agreed time step, unsent, when a result is entered meanwhile (#780)", async () => {
+    let shown: unknown = { result: null, locked_reason: null };
+    const fetchMock = answerMatchPage({
+      onRequest: (method, path) => (method === "GET" && path.endsWith("/result") ? jsonResponse(shown) : undefined)
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    await user.click(await screen.findByRole("button", { name: "Change time" }));
+    fireEvent.change(screen.getByLabelText(/^Time optional/), { target: { value: "17:00" } });
+    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+    await findStepDialog("Save agreed time");
+    shown = withResult(matchResultEnvelope("pending", [memberEntry()]));
+    refocus();
+
+    expect(await screen.findByRole("button", { name: "Confirm result" })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      within(screen.getByRole("region", { name: "Match time" })).getByText("The time is fixed once a result is entered.")
+    ).toBeTruthy();
+    expect(sentRequests(fetchMock, "PUT")).toEqual([]);
+  });
+
+  it("closes a Save agreed time step the server refused because a result fixed the time, so it can't be sent again (#780)", async () => {
+    let shown: unknown = { result: null, locked_reason: null };
+    const fetchMock = answerMatchPage({
+      onRequest: (method, path) => {
+        if (method === "GET" && path.endsWith("/result")) {
+          return jsonResponse(shown);
+        }
+        if (method !== "PUT") {
+          return undefined;
+        }
+        shown = withResult(matchResultEnvelope("pending", [memberEntry()]));
+        return jsonResponse(
+          { error: { code: "agreed_time_fixed", message: "The match time can't change once a result is entered." } },
+          { status: 422 }
+        );
+      }
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    await user.click(await screen.findByRole("button", { name: "Change time" }));
+    fireEvent.change(screen.getByLabelText(/^Time optional/), { target: { value: "17:00" } });
+    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+    await confirmStep(user, "Save agreed time");
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByRole("button", { name: "Confirm result" })).toBeTruthy();
+    expect(
+      within(screen.getByRole("region", { name: "Match time" })).getByText("The time is fixed once a result is entered.")
+    ).toBeTruthy();
+    expect(sentRequests(fetchMock, "PUT")).toHaveLength(1);
+  });
+
+  it("keeps a Save agreed time step open after a failure the player can retry, with the typed time (#780)", async () => {
+    let puts = 0;
+    const fetchMock = answerMatchPage({
+      onRequest: (method) => {
+        if (method !== "PUT") {
+          return undefined;
+        }
+        puts += 1;
+        return puts === 1 ? failedRead() : jsonResponse(matchEnvelope("2026-06-07T21:00:00Z"));
+      }
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    await user.click(await screen.findByRole("button", { name: "Change time" }));
+    fireEvent.change(screen.getByLabelText(/^Time optional/), { target: { value: "17:00" } });
+    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+    await confirmStep(user, "Save agreed time");
+    expect(await within(await findStepDialog("Save agreed time")).findByRole("alert")).toBeTruthy();
+    expect((screen.getByLabelText(/^Time optional/) as HTMLInputElement).value).toBe("17:00");
+    await confirmStep(user, "Save agreed time");
+    expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+    expect(sentRequests(fetchMock, "PUT")).toHaveLength(2);
+  });
+
+  it.each([
+    { outcome: "cancelled", agreedAt: "2026-06-07T20:00:00Z", chip: "Cancelled" },
+    { outcome: "cancelled", agreedAt: null, chip: "Cancelled" },
+    { outcome: "forfeit", agreedAt: "2026-06-07T20:00:00Z", chip: "Forfeit" },
+    { outcome: "forfeit", agreedAt: null, chip: "Forfeit" }
+  ] as const)("shows a player no steps on a $outcome match, agreed time $agreedAt (#780)", async ({ agreedAt, chip, outcome }) => {
+    answerMatchPage({ agreedAt, result: withResult(matchResultEnvelope(outcome)) });
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    await waitFor(() => expect(matchChip()).toBe(chip));
+    expect(screen.queryByRole("list", { name: "Steps" })).toBeNull();
+    expect(document.querySelector("[aria-current='step']")).toBeNull();
+    expect(screen.queryByLabelText("Match date")).toBeNull();
+  });
+
+  it.each([
+    {
+      action: "Cancel match",
+      agreedAt: null,
+      endpoint: "cancel",
+      pick: false,
+      saved: matchResultEnvelope("cancelled"),
+      toast: "Match cancelled."
+    },
+    {
+      action: "Record forfeit",
+      agreedAt: "2026-06-07T20:00:00Z",
+      endpoint: "forfeit",
+      pick: true,
+      saved: matchResultEnvelope("forfeit"),
+      toast: "Forfeit recorded."
+    }
+  ])("drops a commissioner's own steps once they $action on their match (#780)", async ({ action, agreedAt, endpoint, pick, saved, toast }) => {
+    answerMatchPage({
+      agreedAt,
+      onRequest: (method, path) => (method === "POST" && path.endsWith(`/result/${endpoint}`) ? jsonResponse(saved) : undefined),
+      role: "commissioner"
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    expect(await screen.findByRole("list", { name: "Steps" })).toBeTruthy();
+    const panel = await screen.findByRole("region", { name: "Commissioner" });
+    if (pick) {
+      await user.selectOptions(within(panel).getByLabelText("Forfeit winner"), "user-2");
+    }
+    await user.click(await within(panel).findByRole("button", { name: action }));
+    await confirmStep(user, action);
+    expect(await screen.findByText(toast)).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Steps" })).toBeNull();
+    expect(document.querySelector("[aria-current='step']")).toBeNull();
+  });
+
+  it("warns before leaving with a forfeit winner picked, and not once the forfeit is recorded (#780)", async () => {
+    answerMatchPage({
+      onRequest: (method, path) =>
+        method === "POST" && path.endsWith("/result/forfeit") ? jsonResponse(matchResultEnvelope("forfeit")) : undefined,
+      role: "commissioner"
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const panel = await screen.findByRole("region", { name: "Commissioner" });
+    await user.selectOptions(await within(panel).findByLabelText("Forfeit winner"), "user-2");
+    await user.click(within(await findBand()).getByRole("link", { name: "Back to season" }));
+    await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Stay" }));
+    expect((within(panel).getByLabelText("Forfeit winner") as HTMLSelectElement).value).toBe("user-2");
+
+    await user.click(within(panel).getByRole("button", { name: "Record forfeit" }));
+    await confirmStep(user, "Record forfeit");
+    expect(await screen.findByText("Forfeit recorded.")).toBeTruthy();
+    await waitFor(() => expect(currentUnsavedChanges()).toBeNull());
+  });
+
+  it("shows a commissioner who isn't playing an empty result once they reset an entered match (#780)", async () => {
+    answerMatchPage({
+      onRequest: (method, path) =>
+        method === "POST" && path.endsWith("/result/reset") ? jsonResponse(matchResultEnvelope("pending")) : undefined,
+      result: withResult(matchResultEnvelope("pending", [memberEntry({ user_id: "user-2", winner_user_id: "user-2" })])),
+      role: "commissioner",
+      schedule: (() => {
+        const schedule = enteredSchedule("Member", "Rival") as { schedule: { matches: Array<Record<string, unknown>> } };
+        schedule.schedule.matches[0].player_one = { id: "user-2", username: "member", display_name: "Member" };
+        schedule.schedule.matches[0].player_two = { id: "user-3", username: "rival", display_name: "Rival" };
+        return schedule;
+      })()
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    await user.click(await screen.findByRole("button", { name: "Reset result" }));
+    await confirmStep(user, "Reset result");
+    expect(await screen.findByText("Result reset.")).toBeTruthy();
+    expect(within(resultPanel()).getByText("Not entered")).toBeTruthy();
+    expect(within(resultPanel()).getByText("No result entered yet.")).toBeTruthy();
+    expect(screen.queryByText(/Waiting for the other player to confirm|Result entered/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Reset result" })).toBeTruthy();
+  });
+
+  it.each([
+    { retry: "an entered result", answer: () => withResult(matchResultEnvelope("pending", [memberEntry()])) },
+    { retry: "an empty result", answer: () => ({ result: null, locked_reason: null }) }
+  ])("sends no change to a saved time until the result reads, then follows $retry (#780)", async ({ answer, retry }) => {
+    const fetchMock = answerMatchPage({
+      onRequest: (method, path) =>
+        method === "PUT"
+          ? jsonResponse(matchEnvelope("2026-06-07T21:00:00Z"))
+          : method === "GET" && path.endsWith("/result")
+            ? jsonResponse(answer())
+            : undefined
+    });
+    const release = holdFirstResultRead();
+    const user = userEvent.setup();
+    const sendButtons = () =>
+      ["Save agreed time", "Clear time"].map((name) => (screen.getByRole("button", { name }) as HTMLButtonElement).disabled);
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    // A time can be typed while the result loads, but not sent: an entered result may have fixed it.
+    await user.click(await screen.findByRole("button", { name: "Change time" }));
+    fireEvent.change(screen.getByLabelText(/^Time optional/), { target: { value: "17:00" } });
+    expect(sendButtons()).toEqual([true, true]);
+    expect(screen.getByText("You can save it once the result loads.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear time" }));
+    fireEvent.submit(screen.getByLabelText(/^Time optional/).closest("form") as HTMLFormElement);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await release(failedRead());
+    expect(await screen.findByText("We couldn't load this match result.")).toBeTruthy();
+    expect((screen.getByLabelText(/^Time optional/) as HTMLInputElement).value).toBe("17:00");
+    expect(sendButtons()).toEqual([true, true]);
+    fireEvent.click(screen.getByRole("button", { name: "Clear time" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(sentRequests(fetchMock, "PUT")).toEqual([]);
+
+    await user.click(within(resultPanel()).getByRole("button", { name: "Try again" }));
+    if (retry === "an entered result") {
+      expect(await screen.findByRole("button", { name: "Confirm result" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Save agreed time" })).toBeNull();
+      expect(
+        within(screen.getByRole("region", { name: "Match time" })).getByText("The time is fixed once a result is entered.")
+      ).toBeTruthy();
+      expect(sentRequests(fetchMock, "PUT")).toEqual([]);
+    } else {
+      await waitFor(() => expect(sendButtons()).toEqual([false, false]));
+      await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+      await confirmStep(user, "Save agreed time");
+      expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+      expect(sentRequests(fetchMock, "PUT")).toHaveLength(1);
+    }
+  });
+
+  it("closes a Save agreed time step whose save failed after a result fixed the time, so it can't be sent again (#780)", async () => {
+    let shown: unknown = { result: null, locked_reason: null };
+    const fetchMock = answerMatchPage({
+      onRequest: (method, path) =>
+        method === "PUT"
+          ? jsonResponse({ code: "service_unavailable" }, { status: 503 })
+          : method === "GET" && path.endsWith("/result")
+            ? jsonResponse(shown)
+            : undefined
+    });
+    // The save answers only when the test lets it.
+    let answerSave: () => void = () => undefined;
+    const saveHeld = new Promise<void>((resolve) => {
+      answerSave = resolve;
+    });
+    const pageFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        await saveHeld;
+      }
+      return pageFetch(input, init);
+    }) as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    await waitFor(() => expect(matchChip()).toBe("Waiting for a result"));
+    await user.click(screen.getByRole("button", { name: "Change time" }));
+    fireEvent.change(screen.getByLabelText(/^Time optional/), { target: { value: "17:00" } });
+    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+    await confirmStep(user, "Save agreed time");
+    // While the save runs, a refresh shows an entry: the time is fixed now.
+    shown = withResult(matchResultEnvelope("pending", [memberEntry()]));
+    refocus();
+    expect(await screen.findByRole("button", { name: "Confirm result" })).toBeTruthy();
+    await act(async () => {
+      answerSave();
+      await saveHeld;
+    });
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      within(screen.getByRole("region", { name: "Match time" })).getByText("The time is fixed once a result is entered.")
+    ).toBeTruthy();
+    expect(sentRequests(fetchMock, "PUT")).toHaveLength(1);
+  });
+
+  it("lets go of a commissioner's hidden forfeit pick when their own answer's reload locks the result (#780)", async () => {
+    const reason = "Regular-season results can't change once the playoff bracket is published.";
+    let shown: unknown = withResult(matchResultEnvelope("pending", [memberEntry()]));
+    let reads = 0;
+    answerMatchPage({
+      onRequest: (method, path) => {
+        if (method === "GET" && path.endsWith("/result")) {
+          reads += 1;
+          return jsonResponse(shown);
+        }
+        if (method !== "POST" || !path.endsWith("/result/confirm")) {
+          return undefined;
+        }
+        shown = withResult(matchResultEnvelope("pending", [memberEntry()]), {}, reason);
+        return jsonResponse(
+          { error: { code: "result_entry_changed", message: "The result was changed. Check it again." } },
+          { status: 409 }
+        );
+      },
+      role: "commissioner"
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const panel = await screen.findByRole("region", { name: "Commissioner" });
+    await user.selectOptions(await within(panel).findByLabelText("Forfeit winner"), "user-2");
+    await waitFor(() => expect(currentUnsavedChanges()).not.toBeNull());
+    await user.click(screen.getByRole("button", { name: "Confirm result" }));
+    await confirmStep(user, "Confirm result");
+
+    expect(await screen.findAllByText(reason)).toHaveLength(2);
+    expect(within(panel).queryByLabelText("Forfeit winner")).toBeNull();
+    // Nothing left to save: leaving doesn't warn, and the page still catches up.
+    await waitFor(() => expect(currentUnsavedChanges()).toBeNull());
+    const readsBefore = reads;
+    refocus();
+    await waitFor(() => expect(reads).toBeGreaterThan(readsBefore));
+  });
+
+  it("lays the page out for phones: one column, full-width buttons and short step names (#733)", () => {
+    const styles = readFileSync("src/styles/app.css", "utf-8").replace(/\r\n/g, "\n");
+    expect(seasonPageCssRule(".psl-match-grid")).toMatch(/grid-template-columns: minmax\(0, 1fr\) 360px;/);
+    const phoneBlocks = styles.split("@media screen and (max-width: 768px)").slice(1).join("");
+    for (const selector of [".psl-match-grid", ".psl-match-step-long", ".psl-match-step-short", ".psl-match-actions .button"]) {
+      expect(phoneBlocks, selector).toContain(selector);
+    }
+  });
+
+  it("takes every color of the match page from the theme (#733)", () => {
+    const matchRules = cssRules().filter((rule) => /\.psl-match-/.test(rule.selector));
+    expect(matchRules.length).toBeGreaterThan(10);
+    for (const rule of matchRules) {
       expect(rule.body, rule.selector).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
     }
   });

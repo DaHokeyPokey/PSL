@@ -3017,7 +3017,13 @@ export interface components {
         };
         /** MatchResultEnvelope */
         MatchResultEnvelope: {
-            result: components["schemas"]["MatchResultResponse"];
+            /**
+             * Locked Reason
+             * @description Why the match page treats the result as locked; None when it doesn't. The lock is conservative: before the bracket is finalized, a later playoff match that has started blocks only a change of winner, not a same-winner score correction.
+             */
+            locked_reason?: string | null;
+            /** @description None while the match has no result row. A withdrawal or reset leaves a pending result with no entry instead. */
+            result: components["schemas"]["MatchResultResponse"] | null;
         };
         /** MatchResultResponse */
         MatchResultResponse: {
@@ -3042,6 +3048,18 @@ export interface components {
             player_one_game_wins: number | null;
             /** Player Two Game Wins */
             player_two_game_wins: number | null;
+            /**
+             * Resolution Source
+             * @description How it became final: player_confirm, deadline_confirm, submission_chosen, corrected, forfeit or cancelled.
+             */
+            resolution_source: string | null;
+            /** Resolved At */
+            resolved_at: string | null;
+            /**
+             * Resolved By User Id
+             * @description The commissioner or admin who settled it; None when the players did.
+             */
+            resolved_by_user_id: string | null;
             status: components["schemas"]["SeasonMatchResultStatus"];
             /** Submissions */
             submissions: components["schemas"]["ResultSubmissionResponse"][];
@@ -3202,6 +3220,10 @@ export interface components {
             label: string;
             /** Loser Place */
             loser_place: number | null;
+            /** Loser To Match Id */
+            loser_to_match_id: string | null;
+            /** Loser To Slot */
+            loser_to_slot: string | null;
             /** Loser User Id */
             loser_user_id: string | null;
             /** Match Id */
@@ -3222,6 +3244,10 @@ export interface components {
             round_number: number;
             /** Winner Place */
             winner_place: number | null;
+            /** Winner To Match Id */
+            winner_to_match_id: string | null;
+            /** Winner To Slot */
+            winner_to_slot: string | null;
             /** Winner User Id */
             winner_user_id: string | null;
         };
