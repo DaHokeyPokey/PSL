@@ -25,6 +25,7 @@ import {
   loadCommissionerSeasonFocus,
   listCommissionerUpcomingSeasons,
   loadMatchResult,
+  loadMatchResultState,
   loadPlayoffBracket,
   loadPlayoffBracketById,
   loadRegularSeasonSnapshotForPlayoff,
@@ -402,7 +403,11 @@ function playoffBracketEnvelope(status: "draft" | "finalized" | "published" = "p
           winner_user_id: "user-3",
           loser_user_id: "user-6",
           winner_place: null,
-          loser_place: null
+          loser_place: null,
+          winner_to_match_id: "playoff-match-5",
+          winner_to_slot: "player_one",
+          loser_to_match_id: null,
+          loser_to_slot: null
         },
         {
           id: "playoff-match-5",
@@ -1301,13 +1306,48 @@ describe("season API", () => {
 
     const loaded = await loadMatchResult("season-1", "match-1");
 
-    expect(loaded.submissions[0]).toMatchObject({ seasonDeckId: null, hasDeck: true });
-    expect(loaded.submissions[0].submittedDeck).toMatchObject({
+    expect(loaded?.submissions[0]).toMatchObject({ seasonDeckId: null, hasDeck: true });
+    expect(loaded?.submissions[0].submittedDeck).toMatchObject({
       seasonDeckId: null,
       seasonDeckName: "Week One Tempo",
       currentDeckName: null
     });
-    expect(loaded.submissions[0].submittedDeck?.cards.map((card) => card.cardName)).toEqual(["Lightning Bolt"]);
+    expect(loaded?.submissions[0].submittedDeck?.cards.map((card) => card.cardName)).toEqual(["Lightning Bolt"]);
+  });
+
+  it("reads a match with no result yet as null, not as an error (#740)", async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ result: null, locked_reason: null }))
+      .mockResolvedValueOnce(
+        jsonResponse({ result: null, locked_reason: "Results can't change once the season is archived." })
+      ) as unknown as typeof fetch;
+
+    expect(await loadMatchResult("season-1", "match-1")).toBeNull();
+    expect(await loadMatchResultState("season-1", "match-1")).toEqual({
+      lockedReason: "Results can't change once the season is archived.",
+      result: null
+    });
+  });
+
+  it("reads who settled a result and when (#733)", async () => {
+    const envelope = matchResultEnvelope("confirmed") as { result: Record<string, unknown> };
+    globalThis.fetch = vi.fn().mockResolvedValueOnce(
+      jsonResponse({
+        result: {
+          ...envelope.result,
+          resolved_by_user_id: "user-9",
+          resolved_at: "2026-06-09T22:15:00Z",
+          resolution_source: "submission_chosen"
+        },
+        locked_reason: null
+      })
+    ) as unknown as typeof fetch;
+
+    expect(await loadMatchResultState("season-1", "match-1")).toMatchObject({
+      lockedReason: null,
+      result: { resolutionSource: "submission_chosen", resolvedAt: "2026-06-09T22:15:00Z", resolvedByUserId: "user-9" }
+    });
   });
 
   it("loads and mutates result and standings endpoints", async () => {
@@ -1336,7 +1376,7 @@ describe("season API", () => {
     const cancelled = await cancelMatch("season-1", "match-1");
     const standings = await loadSeasonStandings("season-1");
 
-    expect(loadedResult.submissions[0]).toMatchObject({
+    expect(loadedResult?.submissions[0]).toMatchObject({
       note: "Close games.",
       seasonDeckId: "deck-1",
       hasDeck: true,
@@ -1376,7 +1416,7 @@ describe("season API", () => {
       expect.objectContaining({ credentials: "include" })
     );
     expect(loadedResult).toMatchObject({ autoConfirmAt: "2026-06-08T04:00:00Z" });
-    expect(loadedResult.submissions[0]).toMatchObject({
+    expect(loadedResult?.submissions[0]).toMatchObject({
       kind: "entry",
       updatedAt: "2026-06-07T20:30:00.123456Z"
     });
@@ -1507,6 +1547,13 @@ describe("season API", () => {
 
     expect(loaded.size).toBe(6);
     expect(loaded.schedule.kind).toBe("playoff");
+    // Where each match's winner and loser go, for the match page's "Winner of A vs B" (#739).
+    expect(loaded.matches[0]).toMatchObject({
+      loserToMatchId: null,
+      loserToSlot: null,
+      winnerToMatchId: "playoff-match-5",
+      winnerToSlot: "player_one"
+    });
     expect(loaded.matches[1]).toMatchObject({
       label: "Championship",
       playerOneSeedNumber: 1,

@@ -396,7 +396,17 @@ export interface MatchResult {
   attemptNumber: number;
   // When the unanswered entry confirms itself, for those who see it.
   autoConfirmAt: string | null;
+  // Who settled it (a commissioner or admin; null when the players did), when, and how (#733).
+  resolvedByUserId: string | null;
+  resolvedAt: string | null;
+  resolutionSource: string | null;
   submissions: ResultSubmission[];
+}
+
+// A match's result, null before anyone enters one (#740), and why it can't change, if it can't (#736).
+export interface MatchResultState {
+  lockedReason: string | null;
+  result: MatchResult | null;
 }
 
 export interface SubmitMatchResultPayload {
@@ -469,6 +479,11 @@ export interface PlayoffMatch {
   loserUserId: string | null;
   winnerPlace: number | null;
   loserPlace: number | null;
+  // The bracket match (by id) and slot, player_one or player_two, that this match's winner and loser go to.
+  winnerToMatchId: string | null;
+  winnerToSlot: string | null;
+  loserToMatchId: string | null;
+  loserToSlot: string | null;
   agreedMatchTimeAt: string | null;
   // The agreed New York date; the time is optional (D-155).
   agreedMatchDate: string | null;
@@ -986,11 +1001,20 @@ export async function editPublishedMatch(
   return normalizeScheduleMatch(body.match);
 }
 
-export async function loadMatchResult(seasonId: string, matchId: string): Promise<MatchResult> {
+export async function loadMatchResultState(seasonId: string, matchId: string): Promise<MatchResultState> {
   const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/matches/{match_id}/result", "get">>(
     `/seasons/${encodeURIComponent(seasonId)}/matches/${encodeURIComponent(matchId)}/result`
   );
-  return normalizeMatchResultEnvelope(response);
+  const body = requireRecord(response, "Invalid match result response.");
+  return {
+    lockedReason: readNullableString(body, "locked_reason"),
+    result: body.result === null ? null : normalizeMatchResult(body.result)
+  };
+}
+
+// The result alone: null while the match has none.
+export async function loadMatchResult(seasonId: string, matchId: string): Promise<MatchResult | null> {
+  return (await loadMatchResultState(seasonId, matchId)).result;
 }
 
 function matchResultPath(seasonId: string, matchId: string): string {
@@ -1704,8 +1728,12 @@ function normalizeNullableScheduleResultSummary(
   };
 }
 
+// An action's answer, which always carries the result it saved.
 function normalizeMatchResultEnvelope(response: ApiSchema<"MatchResultEnvelope">): MatchResult {
   const body = requireRecord(response, "Invalid match result response.");
+  if (body.result === null) {
+    throw new Error("Invalid match result response.");
+  }
   return normalizeMatchResult(body.result);
 }
 
@@ -1720,6 +1748,9 @@ function normalizeMatchResult(value: ApiSchema<"MatchResultResponse">): MatchRes
     playerTwoGameWins: readNullableNumber(result, "player_two_game_wins"),
     attemptNumber: readNumber(result, "attempt_number", "Invalid match result response."),
     autoConfirmAt: readNullableString(result, "auto_confirm_at"),
+    resolvedByUserId: readNullableString(result, "resolved_by_user_id"),
+    resolvedAt: readNullableString(result, "resolved_at"),
+    resolutionSource: readNullableString(result, "resolution_source"),
     submissions: readArray(result, "submissions").map(normalizeResultSubmission)
   };
 }
@@ -1866,6 +1897,10 @@ function normalizePlayoffMatch(value: ApiSchema<"PlayoffMatchResponse">): Playof
     loserUserId: readNullableString(match, "loser_user_id"),
     winnerPlace: readNullableNumber(match, "winner_place"),
     loserPlace: readNullableNumber(match, "loser_place"),
+    winnerToMatchId: readNullableString(match, "winner_to_match_id"),
+    winnerToSlot: readNullableString(match, "winner_to_slot"),
+    loserToMatchId: readNullableString(match, "loser_to_match_id"),
+    loserToSlot: readNullableString(match, "loser_to_slot"),
     agreedMatchTimeAt: readNullableString(match, "agreed_match_time_at"),
     agreedMatchDate: readNullableString(match, "agreed_match_date"),
     agreedMatchTimeSetByUserId: readNullableString(match, "agreed_match_time_set_by_user_id"),

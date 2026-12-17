@@ -4414,6 +4414,37 @@ describe("Home page (#742, #744)", () => {
     expect(match.textContent).not.toContain("Internal result trace");
   });
 
+  // The entry was withdrawn after the schedule loaded: the result read answers no result (#740).
+  it("keeps a neutral Awaiting confirmation when the entered result is gone, as when it can't be read", async () => {
+    const unhandled: unknown[] = [];
+    const recordUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", recordUnhandled);
+    try {
+      const fetchMock = mockHome({
+        currentSeason: HOME_PLAYER_SEASON,
+        matchResult: () => jsonResponse({ locked_reason: null, result: null }),
+        pinToday: true,
+        schedule: () => homeScheduleResponse(HOME_ENTERED_SUMMARY)
+      });
+
+      renderHomeShell();
+
+      const match = await screen.findByRole("article", { name: "Your match" });
+      await waitFor(() =>
+        expect(fetchMock.mock.calls.filter(([input]) => String(input).endsWith("/result"))).toHaveLength(1)
+      );
+      // Lets the read's answer land, and any error it throws surface.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(within(match).getByText("Awaiting confirmation")).toBeTruthy();
+      expect(within(match).getByRole("link", { name: "Open match" })).toBeTruthy();
+      expect(within(match).queryByRole("link", { name: "Confirm or dispute" })).toBeNull();
+      expect(match.classList.contains("psl-home-week-card-hot")).toBe(false);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", recordUnhandled);
+    }
+  });
+
   it("shows the settled result when the entry is confirmed while Home reads it", async () => {
     mockHome({
       currentSeason: HOME_PLAYER_SEASON,

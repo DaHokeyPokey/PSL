@@ -524,8 +524,9 @@ function MatchCard({
     let isCurrent = true;
     void loadMatchResult(seasonId, match.id).then(
       (result) => {
-        // An answer for an earlier match, or one that lands after the card moved on, is dropped.
-        if (isCurrent && result.matchId === match.id) {
+        // An answer for an earlier match, or one that lands after the card moved on, is dropped. No result (the
+        // entry was withdrawn since the schedule loaded) keeps the neutral wording, as a failed read does (#740).
+        if (isCurrent && (result === null || result.matchId === match.id)) {
           setReadResult(result);
         }
       },

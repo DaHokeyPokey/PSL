@@ -78,6 +78,11 @@ export function formatDate(value: string): string {
   return formatCalendarDate(value, FULL_DATE);
 }
 
+// A day in a week: "Sat, Jun 6".
+export function formatMatchDate(value: string): string {
+  return formatCalendarDate(value, MATCH_DATE);
+}
+
 // Compact, where space is tight: "Jun 6".
 export function formatShortDate(value: string): string {
   return formatCalendarDate(value, SHORT_DATE);
@@ -147,6 +152,12 @@ export function agreedMatchStart({ agreedMatchDate, agreedMatchTimeAt }: AgreedM
 // The moment a league date and wall-clock time ("23:59") happen in New York, as the server's ZoneInfo counts it.
 export function leagueTime(date: string, time: string): Date {
   return zonedTime(`${date}T${time}`, LEAGUE_TIMEZONE);
+}
+
+// The moments a run of league days spans: from 12:00 AM New York on the first day to 12:00 AM after the last,
+// which it doesn't include (#780).
+export function leagueDaysSpan(firstDay: string, lastDay: string): [Date, Date] {
+  return [leagueTime(firstDay, "00:00"), leagueTime(addDays(lastDay, 1), "00:00")];
 }
 
 // The moment a datetime-local value ("2026-06-06T15:00") happens in the viewer's zone.

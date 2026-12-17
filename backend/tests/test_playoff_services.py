@@ -1199,6 +1199,79 @@ def test_playoff_bracket_response_carries_linked_match_agreed_time(by_id: bool) 
     assert matches[1].agreed_match_time_set_by_user_id is None
 
 
+def test_playoff_bracket_response_says_where_each_matchs_winner_and_loser_go() -> None:
+    # The match page names an empty slot's source match from these (#739).
+    actor = _user(0, username="admin")
+    player_one = _user(1)
+    player_two = _user(2)
+    season = _season(actor.id)
+    schedule = _playoff_schedule(season.id, SeasonScheduleStatus.PUBLISHED)
+    bracket = _bracket(season, schedule, status=SeasonPlayoffBracketStatus.PUBLISHED)
+    season_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        round_id=uuid.uuid4(),
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_user_id=player_one.id,
+        player_two_user_id=player_two.id,
+    )
+    final = SeasonPlayoffMatch(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        schedule_id=schedule.id,
+        round_number=2,
+        match_number=2,
+        label="Final",
+        bracket_stage="championship",
+    )
+    third_place = SeasonPlayoffMatch(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        schedule_id=schedule.id,
+        round_number=2,
+        match_number=3,
+        label="Third place",
+        bracket_stage="placement",
+    )
+    semifinal = SeasonPlayoffMatch(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        schedule_id=schedule.id,
+        round_number=1,
+        match_number=1,
+        label="Semifinal 1",
+        bracket_stage="semifinal",
+        match_id=season_match.id,
+        player_one_user_id=player_one.id,
+        player_two_user_id=player_two.id,
+        winner_to_match_id=final.id,
+        winner_to_slot="player_one",
+        loser_to_match_id=third_place.id,
+        loser_to_slot="player_two",
+    )
+    db = FakePlayoffSession(
+        execute_results=[[season], [bracket], [schedule], [], [semifinal, final, third_place], [season_match], []]
+    )
+
+    result = asyncio.run(
+        get_playoff_bracket(
+            db, season_id=season.id, actor_user_id=actor.id, actor_global_roles=(GlobalRole.ADMIN,)
+        )
+    )
+
+    matches = PlayoffBracketResponse.from_result(result).matches
+    assert [
+        (match.winner_to_match_id, match.winner_to_slot, match.loser_to_match_id, match.loser_to_slot)
+        for match in matches
+    ] == [
+        (final.id, "player_one", third_place.id, "player_two"),
+        (None, None, None, None),
+        (None, None, None, None),
+    ]
+
+
 @pytest.mark.parametrize("by_id", [False, True], ids=["current", "by-id"])
 def test_playoff_bracket_response_carries_each_linked_matchs_result_status(by_id: bool) -> None:
     # A playoff card shows "Awaiting confirmation" for an entered result, as the weekly board
@@ -2175,6 +2248,47 @@ def test_correcting_a_playoff_winner_is_refused_when_the_bracket_has_moved_on(
 
     assert error.value.blockers == (expected_blocker,)
     assert rows["final_slot"].player_one_user_id == rows["winner"].id
+    assert db.commit_count == 0
+
+
+@pytest.mark.parametrize(
+    ("final_state", "finalized", "locked_reason"),
+    [
+        (None, False, None),
+        ("withdrawn", False, None),
+        ("entry_waiting", False, "This playoff result can't change once a later match has started."),
+        ("confirmed", False, "This playoff result can't change once a later match has started."),
+        (None, True, "This playoff result can't change once the season is finalized."),
+    ],
+)
+def test_a_playoff_result_shows_why_it_cant_change_once_the_bracket_moves_on(
+    final_state: str | None, finalized: bool, locked_reason: str | None
+) -> None:
+    # The match page hides the result actions and says why, in the words a change is refused
+    # with (#736).
+    rows = _semifinal_rewind_rows()
+    if finalized:
+        rows["bracket"].status = SeasonPlayoffBracketStatus.FINALIZED
+    final_rows: list[object] = []
+    if final_state is not None:
+        final_rows = _final_rows(
+            rows, *{**_STARTED_FINALS, **_UNDONE_FINALS}[final_state]
+        )
+    db = _routed_session(rows, *final_rows)
+
+    view = asyncio.run(
+        result_services.get_match_result_view(
+            db,
+            season_id=rows["season"].id,
+            match_id=rows["semifinal_match"].id,
+            actor_user_id=rows["commissioner"].id,
+            actor_global_roles=(),
+        )
+    )
+
+    assert view.context is not None
+    assert view.context.result is rows["result"]
+    assert view.locked_reason == locked_reason
     assert db.commit_count == 0
 
 

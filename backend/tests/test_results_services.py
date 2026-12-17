@@ -53,6 +53,7 @@ from app.modules.seasons.results import (
     edit_match_result,
     forfeit_match,
     get_match_result_context,
+    get_match_result_view,
     reset_match_result,
     resolve_match_result,
     submit_match_result,
@@ -755,6 +756,8 @@ def test_an_entry_snapshots_the_chosen_season_deck(in_catch_up: bool) -> None:
         name="Week One Tempo",
         sort_order=0,
     )
+    # One card of the season's 40: a deck under the minimum is still accepted; the page only
+    # warns (#756).
     card, card_set = _printing()
     card_printing_id = card.id
 
@@ -1274,6 +1277,60 @@ def test_match_result_shows_submitted_decks_only_to_allowed_viewers(
     assert {
         name: submission["current_deck_name"] for name, submission in by_submitter.items()
     } == {name: f"Deck {name}" if name in shown_decks else None for name in by_submitter}
+
+
+@pytest.mark.parametrize("finalized", [False, True])
+def test_a_match_with_no_result_answers_no_result_and_whether_it_is_locked(
+    finalized: bool,
+) -> None:
+    # No result yet is an answer, not a 404 (#740); a published bracket still locks it (#736).
+    world = _two_players()
+    if finalized:
+        world.season.regular_season_finalized_at = ENTERED_AT
+    db = FakeResultsSession(
+        execute_results=[[world.season], [world.match], [world.schedule], [world.one_participant], []]
+    )
+
+    view = asyncio.run(
+        get_match_result_view(
+            db,
+            season_id=world.season.id,
+            match_id=world.match.id,
+            actor_user_id=world.one.id,
+            actor_global_roles=(),
+        )
+    )
+
+    assert view.context is None
+    assert view.locked_reason == (
+        "Regular-season results can't change once the playoff bracket is published."
+        if finalized
+        else None
+    )
+    assert db.execute_results == []
+
+
+@pytest.mark.parametrize("missing", ["season", "match", "membership"])
+def test_a_match_the_viewer_cant_see_still_answers_not_found(missing: str) -> None:
+    world = _two_players()
+    outsider = _user(username="outsider")
+    rows: dict[str, list[Any]] = {
+        "season": [[]],
+        "match": [[world.season], []],
+        "membership": [[world.season], [world.match], [world.schedule], []],
+    }
+    db = FakeResultsSession(execute_results=rows[missing])
+
+    with pytest.raises(result_services.ResultNotFoundError):
+        asyncio.run(
+            get_match_result_view(
+                db,
+                season_id=world.season.id,
+                match_id=world.match.id,
+                actor_user_id=outsider.id,
+                actor_global_roles=(),
+            )
+        )
 
 
 def test_confirmed_result_deck_cards_include_each_printing_summary() -> None:

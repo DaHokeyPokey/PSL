@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from
 import { useParams, useSearchParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
-import { loadMatchResult, type ResultSubmission, type SubmittedDeck } from "../../api/seasons";
+import { loadMatchResult, loadSeason, type ResultSubmission, type SubmittedDeck } from "../../api/seasons";
 import { useAnnouncements, ViewerWindowFrame, WindowBlockedNote } from "../../app/viewerWindows";
 import { safeSeasonWindowError } from "../seasons/seasonErrors";
 import { useSeasonPlayerName } from "../seasons/useSeasonPlayerName";
@@ -73,6 +73,7 @@ function submittedDeckStacks(deck: SubmittedDeck): DeckCardStack[] {
 export function SubmittedDeckModal({
   deck,
   inWindow = false,
+  minimumCardCount = null,
   onClose,
   playerName,
   windowBlocked = false
@@ -80,6 +81,8 @@ export function SubmittedDeckModal({
   deck: SubmittedDeck;
   // In its own window (#475): the deck alone, without the pop-up around it.
   inWindow?: boolean;
+  // The season's deck minimum: a deck entered with fewer cards says so (#756). Null while unknown.
+  minimumCardCount?: number | null;
   onClose: () => void;
   playerName: string;
   // The pop-up stands in for a window the browser blocked.
@@ -171,7 +174,14 @@ export function SubmittedDeckModal({
     }
   }
 
-  const cardCountLine = <p className="psl-card-modal-set-line">{`${cardCount} card${cardCount === 1 ? "" : "s"}`}</p>;
+  const cardCountLine = (
+    <p className="psl-card-modal-set-line">
+      {`${cardCount} card${cardCount === 1 ? "" : "s"}`}
+      {minimumCardCount !== null && cardCount < minimumCardCount ? (
+        <span className="psl-deck-short-note">{`Entered with ${cardCount} of ${minimumCardCount} cards.`}</span>
+      ) : null}
+    </p>
+  );
   // Beside the deck, not in it, so each keeps its own Tab trap. No usage: the signed-in player's copies,
   // decks and record do not belong next to a played deck (#328).
   const cardPopUp = inspectedCard ? (
@@ -397,6 +407,7 @@ export function SubmittedDeckWindow() {
   const [resultChanges, setResultChanges] = useState(0);
   // Every rename heard for this season, by deck id: a read already on its way carries the older name (#755).
   const renamesRef = useRef(new Map<string, string>());
+  const [minimumCardCount, setMinimumCardCount] = useState<number | null>(null);
   // The page that opened the window names the player (#755); the League Table only for an address without it.
   const openerName = searchParams.get("player");
   const standingsName = useSeasonPlayerName(seasonId, openerName ? undefined : submission?.userId);
@@ -431,8 +442,9 @@ export function SubmittedDeckWindow() {
     };
     loadMatchResult(seasonId, matchId).then(
       (result) => {
+        // A match with no result has no deck played (#740).
         const played =
-          result.status === "forfeit" || result.status === "cancelled"
+          result === null || result.status === "forfeit" || result.status === "cancelled"
             ? undefined
             : result.submissions.find((item) => item.id === submissionId && item.submittedDeck);
         if (!isMounted) {
@@ -457,6 +469,15 @@ export function SubmittedDeckWindow() {
         setView((current) => (current.submission ? current : { error: message, submission: null }));
       }
     );
+    // The deck shows without the minimum note if the season doesn't load.
+    loadSeason(seasonId).then(
+      (season) => {
+        if (isMounted) {
+          setMinimumCardCount(season.deckMinimumSize);
+        }
+      },
+      () => undefined
+    );
     return () => {
       isMounted = false;
     };
@@ -471,7 +492,13 @@ export function SubmittedDeckWindow() {
       }
     >
       {deck ? (
-        <SubmittedDeckModal deck={deck} inWindow onClose={() => window.close()} playerName={playerName ?? "Player"} />
+        <SubmittedDeckModal
+          deck={deck}
+          inWindow
+          minimumCardCount={minimumCardCount}
+          onClose={() => window.close()}
+          playerName={playerName ?? "Player"}
+        />
       ) : null}
     </ViewerWindowFrame>
   );

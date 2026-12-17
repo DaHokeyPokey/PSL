@@ -22,6 +22,8 @@ type MatchResult = {
     submissions: { user_id: string; kind: string; submitted_deck: { season_deck_name: string } | null }[];
   };
 };
+// A match with no result yet answers a null result (#740).
+type MaybeMatchResult = { result: MatchResult["result"] | null };
 
 // The name the Season page and the match page show for a player.
 function shownName(player: SchedulePlayer): string {
@@ -97,9 +99,8 @@ async function startMatch(page: Page, seasonPath: string, match: PlayedMatch): P
 async function enterResult(page: Page, seasonPath: string, match: PlayedMatch, withDeck: boolean): Promise<void> {
   await startMatch(page, seasonPath, match);
   const matchPath = `${seasonPath}/matches/${match.id}`;
-  // No result yet answers 404.
-  const existing = await page.request.get(`${matchPath}/result`);
-  const submissions = existing.ok() ? ((await existing.json()) as MatchResult).result.submissions : [];
+  const existing = await readApi<MaybeMatchResult>(page, `${matchPath}/result`);
+  const submissions = existing.result?.submissions ?? [];
   if (submissions.some((submission) => submission.kind === "entry")) {
     return;
   }
@@ -211,9 +212,10 @@ test.describe("season journeys", () => {
       await asPlayer(browser, baseURL, playerTwo, async (playerPage) => {
         const deckId = await newSeasonDeck(playerPage, seasonPath, playerTwo);
         await playerPage.goto(`${seasonHref}/matches/${played.id}`);
-        await expect(playerPage.getByText(`${shownName(playerOne)} entered the result: ${shownName(playerOne)} won 2-1`)).toBeVisible();
-        await playerPage.getByLabel("Deck played (optional)").selectOption(deckId);
-        await playerPage.getByRole("button", { name: "Confirm", exact: true }).click();
+        const answer = playerPage.getByRole("region", { name: `${shownName(playerOne)} entered the result` });
+        await expect(answer.getByText(`${shownName(playerOne)} won 2-1`, { exact: true })).toBeVisible();
+        await answer.getByLabel("Deck you played (optional)").selectOption(deckId);
+        await answer.getByRole("button", { name: "Confirm result", exact: true }).click();
         await playerPage.getByRole("dialog", { name: "Confirm result" }).getByRole("button", { name: "Confirm result" }).click();
         await expect(playerPage.getByText("Result confirmed.")).toBeVisible();
       });
@@ -236,7 +238,7 @@ test.describe("season journeys", () => {
     const deckNames = new Map(
       result.submissions.map((submission) => [submission.user_id, submission.submitted_deck?.season_deck_name ?? ""])
     );
-    const deckUsed = page.getByRole("region", { name: "Deck used" });
+    const deckUsed = page.getByRole("region", { name: "Decks" });
     for (const player of [playerOne, playerTwo]) {
       const deckName = deckNames.get(player.id) ?? "";
       expect(deckName, `${player.username}'s deck`).not.toBe("");
@@ -274,7 +276,7 @@ test.describe("season journeys", () => {
       await asPlayer(browser, baseURL, playerTwo, async (playerPage) => {
         await playerPage.goto(`${seasonHref}/matches/${match.id}`);
         await playerPage.getByRole("button", { name: "Dispute", exact: true }).click();
-        await playerPage.getByLabel("Note (optional)").fill(note);
+        await playerPage.getByLabel("What happened? (optional)").fill(note);
         await playerPage.getByRole("button", { name: "Submit dispute" }).click();
         await playerPage.getByRole("dialog", { name: "Submit dispute" }).getByRole("button", { name: "Submit dispute" }).click();
         await expect(playerPage.getByText("Dispute submitted.")).toBeVisible();
@@ -282,11 +284,11 @@ test.describe("season journeys", () => {
     }
 
     await page.goto(`${seasonHref}/matches/${match.id}?from=commissioner`);
-    await expect(page.getByText("Result dispute open")).toBeVisible();
+    await expect(page.getByText("A commissioner will decide.")).toBeVisible();
     await expect(page.getByText(note)).toBeVisible();
     // The dispute has no score of its own, so only the entry is offered.
-    await expect(page.getByRole("button", { name: `Resolve with ${shownName(playerTwo)} submission` })).toHaveCount(0);
-    await page.getByRole("button", { name: `Resolve with ${shownName(playerOne)} submission` }).click();
+    await expect(page.getByRole("button", { name: `Resolve with ${shownName(playerTwo)}'s entry` })).toHaveCount(0);
+    await page.getByRole("button", { name: `Resolve with ${shownName(playerOne)}'s entry` }).click();
     // Every result action confirms first (#361).
     await page.getByRole("dialog", { name: "Resolve result" }).getByRole("button", { name: "Resolve result" }).click();
     await expect(page.getByText("Result resolved.")).toBeVisible();

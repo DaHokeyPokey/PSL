@@ -336,7 +336,8 @@ describe("Schedule and byes: the same players on every page", () => {
   it("bye match page", async () => {
     routeFetch("regular_season");
     renderAt("/seasons/season-1/matches/match-bye");
-    expect(await screen.findByRole("heading", { name: "Bye: Draft Fan" })).toBeTruthy();
+    // Worded as the upcoming table and the dashboard word it (#733).
+    expect(await screen.findByRole("heading", { name: "Draft Fan has a bye" })).toBeTruthy();
   });
 
   it("upcoming season schedule table", async () => {

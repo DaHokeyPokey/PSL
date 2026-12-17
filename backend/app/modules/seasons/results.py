@@ -100,6 +100,14 @@ class MatchResultContext:
     auto_confirm_at: datetime | None = None
 
 
+@dataclass(frozen=True, kw_only=True)
+class MatchResultView:
+    # None while the match has no result yet (#740).
+    context: MatchResultContext | None
+    # Why the result can't change, in the words a change is refused with (#736); None if it can.
+    locked_reason: str | None
+
+
 class ResultServiceError(Exception):
     def __init__(self, *, status_code: int, code: str, message: str) -> None:
         super().__init__(message)
@@ -1765,6 +1773,42 @@ async def get_match_result_context(
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...],
 ) -> MatchResultContext:
+    view = await get_match_result_view(
+        db,
+        season_id=season_id,
+        match_id=match_id,
+        actor_user_id=actor_user_id,
+        actor_global_roles=actor_global_roles,
+    )
+    if view.context is None:
+        raise ResultNotFoundError()
+    return view.context
+
+
+async def _locked_reason(
+    db: ResultDbSession, *, season: Season, schedule: SeasonSchedule, match: SeasonMatch
+) -> str | None:
+    try:
+        await _refuse_locked_result(db, season=season, schedule=schedule, match=match)
+    except ResultValidationError as error:
+        return error.message
+    if schedule.kind is SeasonScheduleKind.PLAYOFF:
+        from app.modules.seasons.playoffs import later_playoff_match_started
+
+        # Only a winner change is refused then; the page can't tell, so it locks the result.
+        if await later_playoff_match_started(db, match_id=match.id):
+            return "This playoff result can't change once a later match has started."
+    return None
+
+
+async def get_match_result_view(
+    db: ResultDbSession,
+    *,
+    season_id: uuid.UUID,
+    match_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...],
+) -> MatchResultView:
     season = await _load_season(db, season_id=season_id)
     if season is None:
         raise ResultNotFoundError()
@@ -1781,8 +1825,9 @@ async def get_match_result_context(
         actor_global_roles=actor_global_roles,
     )
     result = await _load_match_result(db, match_id=match.id)
+    locked_reason = await _locked_reason(db, season=season, schedule=schedule, match=match)
     if result is None:
-        raise ResultNotFoundError()
+        return MatchResultView(context=None, locked_reason=locked_reason)
     submissions = await _load_attempt_submissions(
         db,
         match_id=match.id,
@@ -1797,12 +1842,12 @@ async def get_match_result_context(
         actor_is_manager=_is_manager(actor_global_roles, actor_participant),
     )
     entry = _entry_of(context.visible_submissions)
-    if result.status is not SeasonMatchResultStatus.PENDING or entry is None:
-        return context
-    # The deadline shows to whoever sees the unanswered entry: the players and managers.
-    return replace(
-        context, auto_confirm_at=await _entry_auto_confirm_at(db, match=match, entry=entry)
-    )
+    if result.status is SeasonMatchResultStatus.PENDING and entry is not None:
+        # The deadline shows to whoever sees the unanswered entry: the players and managers.
+        context = replace(
+            context, auto_confirm_at=await _entry_auto_confirm_at(db, match=match, entry=entry)
+        )
+    return MatchResultView(context=context, locked_reason=locked_reason)
 
 
 async def resolve_match_result(
@@ -2302,6 +2347,7 @@ __all__ = [
     "LATE_ENTRY_ANSWER_WINDOW",
     "MatchResultContext",
     "MatchResultScore",
+    "MatchResultView",
     "ResultConflictError",
     "ResultDbSession",
     "ResultForbiddenError",
@@ -2317,6 +2363,7 @@ __all__ = [
     "edit_match_result",
     "forfeit_match",
     "get_match_result_context",
+    "get_match_result_view",
     "get_regular_season_standings",
     "reset_match_result",
     "resolve_match_result",

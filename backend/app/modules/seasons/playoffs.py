@@ -1660,6 +1660,25 @@ async def _later_match_started(db: PlayoffDbSession, *, result: SeasonMatchResul
     )
 
 
+async def later_playoff_match_started(db: PlayoffDbSession, *, match_id: uuid.UUID) -> bool:
+    """A match this one's winner or loser moved on to has started, so its winner is fixed."""
+    playoff_match = await _load_playoff_match_by_match_id(db, match_id=match_id)
+    if playoff_match is None or playoff_match.winner_user_id is None:
+        return False
+    for destination_id in (playoff_match.winner_to_match_id, playoff_match.loser_to_match_id):
+        destination = (
+            await _load_playoff_match(db, playoff_match_id=destination_id)
+            if destination_id is not None
+            else None
+        )
+        if destination is None or destination.match_id is None:
+            continue
+        later_result = await _load_match_result(db, match_id=destination.match_id)
+        if later_result is not None and await _later_match_started(db, result=later_result):
+            return True
+    return False
+
+
 async def rewind_playoff_match_result(
     db: PlayoffDbSession,
     *,
@@ -1967,6 +1986,7 @@ __all__ = [
     "get_playoff_bracket",
     "get_playoff_bracket_by_id",
     "get_regular_season_snapshot_for_playoff",
+    "later_playoff_match_started",
     "publish_playoff_bracket",
     "reopen_playoff_bracket",
     "rewind_playoff_match_result",
