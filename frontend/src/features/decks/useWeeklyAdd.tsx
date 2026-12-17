@@ -197,7 +197,8 @@ export function useWeeklyAdd(
 
   // The saved picks and allowance as the server has them now; picks the player changed and has not saved stay.
   // A refresh answer older than the last refresh or save taken in is stale, and dropped. With `followNewestWeek`
-  // (the Weekly Add shut) it moves to a week opened since, as the first load does.
+  // it moves to a week opened since, as the first load does, unless the Weekly Add is open or holds unsaved picks
+  // by the time it answers: those keep their week (#704).
   function refreshOpenSubmission(refreshSeasonId: string, followNewestWeek = false) {
     const period = weeklyPeriodRef.current;
     const sequence = ++submissionSequenceRef.current;
@@ -207,9 +208,12 @@ export function useWeeklyAdd(
           return;
         }
         submissionTakenRef.current = sequence;
+        setWeeklySubmissionError(null);
         showWeeks(submission.allowance);
         const newestWeek = newestWeekNumber(submission.allowance);
-        if (followNewestWeek && !weekChosenRef.current && newestWeek > 0 && newestWeek !== currentWeekNumber) {
+        const mayMoveWeek =
+          followNewestWeek && !weekChosenRef.current && !isWeeklyAddOpenRef.current && !picksDifferRef.current;
+        if (mayMoveWeek && newestWeek > 0 && newestWeek !== currentWeekNumber) {
           setCurrentWeekNumber(newestWeek);
           return;
         }
@@ -291,10 +295,13 @@ export function useWeeklyAdd(
   const picksDiffer = Object.keys({ ...savedPicks, ...weeklyDraftItems }).some(
     (key) => (weeklyDraftItems[key]?.quantity ?? 0) !== (savedPicks[key]?.quantity ?? 0)
   );
-  // Read when a reload lands, so it never replaces picks the player changed while it was out.
+  // Read when a reload lands, so it never replaces picks the player changed while it was out,
+  // nor moves a Weekly Add opened while it was out to another week.
   const picksDifferRef = useRef(false);
+  const isWeeklyAddOpenRef = useRef(isWeeklyAddOpen);
   useEffect(() => {
     picksDifferRef.current = picksDiffer;
+    isWeeklyAddOpenRef.current = isWeeklyAddOpen;
   });
 
   // Its own window (#475); the in-page dialog when the browser blocks it or the screen is narrow.

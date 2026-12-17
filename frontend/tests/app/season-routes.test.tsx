@@ -7803,6 +7803,123 @@ describe("season page redesign (#704)", () => {
     expect(screen.getByRole("dialog", { name: "Weekly Add" })).toBe(dialog);
   });
 
+  it("keeps a Weekly Add opened and edited while a focus refresh is out, on its week, when a newer week opens (#704)", async () => {
+    const [poolItem] = (cardPoolEnvelope() as { pool: { items: Array<{ card: unknown }> } }).pool.items;
+    const twoHunters = [{ card: poolItem.card, finish: "nonfoil", quantity: 2 }];
+    const weekTwoOpen = { week_number: 2, closes_at: null, closes_with: "next_match", eligible: true, submitted_cards: 2 };
+    const answers: { season: unknown; submission: unknown } = {
+      season: seasonWith({}),
+      submission: weeklyAddStatusWith({ submitted_cards: 2, remaining_cards: 12, open_weeks: [weekTwoOpen] }, twoHunters)
+    };
+    const fetchMock = seasonPageFetch(answers);
+    // The next Weekly Add status load waits until the test lets it answer; saves are kept to read.
+    let holdNextStatus = false;
+    let releaseStatus: () => void = () => undefined;
+    const savedBodies: unknown[] = [];
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const isStatus = String(input).includes("/weekly-submission");
+      if (isStatus && init?.method === "PUT") {
+        savedBodies.push(JSON.parse(String(init.body)));
+      }
+      if (holdNextStatus && isStatus && (init?.method ?? "GET") === "GET") {
+        holdNextStatus = false;
+        return new Promise<Response>((resolve) => {
+          releaseStatus = () => resolve(fetchMock(input));
+        });
+      }
+      return fetchMock(input);
+    }) as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1");
+
+    const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
+    await within(weeklyAdd).findByText("Week 1: 2 of 14 used");
+    // Back on the page with the Weekly Add shut: its refresh is out.
+    holdNextStatus = true;
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(holdNextStatus).toBe(false));
+    // Meanwhile the player opens it here, as on a phone or with windows blocked, and changes a quantity.
+    await user.click(within(weeklyAdd).getByRole("button", { name: "Weekly Add" }));
+    const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    const quantity = () =>
+      within(within(dialog).getByRole("table", { name: "Weekly Add picks" })).getByRole("spinbutton", {
+        name: /^Helpful Hunter.* quantity$/
+      }) as HTMLInputElement;
+    fireEvent.change(await waitFor(quantity), { target: { value: "1" } });
+    expect(within(dialog).getByText("Selected: 1 card.")).toBeTruthy();
+
+    // The refresh answers with this week still open and a newer one (a catch-up week) open too.
+    answers.submission = weeklyAddStatusWith(
+      {
+        submitted_cards: 2,
+        remaining_cards: 12,
+        season_submitted_cards: 7,
+        season_remaining_cards: 77,
+        open_weeks: [weekTwoOpen, { ...weekTwoOpen, week_number: 3, submitted_cards: 0 }]
+      },
+      twoHunters
+    );
+    await act(async () => {
+      releaseStatus();
+    });
+
+    // The dialog keeps its week and the edit, with the allowance as the server has it now.
+    expect(await within(dialog).findByText("Season: 7 used, 77 left.")).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Weekly Add" })).toBe(dialog);
+    expect(quantity().value).toBe("1");
+    expect(within(dialog).getByText("Selected: 1 card.")).toBeTruthy();
+    // Its save goes to the week it was opened on.
+    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    const step = await findStepDialog("Save Weekly Add");
+    expect(within(step).getByText("Save Weekly Add for Week 1? 1 of 14 cards.")).toBeTruthy();
+    await confirmStep(user, "Save Weekly Add");
+    await waitFor(() => {
+      expect(savedBodies).toEqual([expect.objectContaining({ week_number: 2 })]);
+    });
+  });
+
+  it("clears the Weekly Add card's error once a focus refresh loads its week (#704)", async () => {
+    const answers = { season: seasonWith({}) };
+    const fetchMock = seasonPageFetch(answers);
+    // The Weekly Add status fails to load until the page comes back.
+    let failStatus = true;
+    const statusRequests: string[] = [];
+    globalThis.fetch = ((input: RequestInfo | URL) => {
+      if (String(input).includes("/weekly-submission")) {
+        statusRequests.push(String(input));
+        if (failStatus) {
+          return Promise.reject(new TypeError("Failed to fetch"));
+        }
+      }
+      return fetchMock(input);
+    }) as typeof fetch;
+
+    renderAt("/seasons/season-1");
+
+    const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
+    // The season's own week, stored week 2, is the one that failed.
+    await waitFor(() => {
+      expect(statusRequests.at(-1)).toBe("/api/v1/seasons/season-1/card-pool/weekly-submission?week_number=2");
+    });
+    expect(await within(weeklyAdd).findByText("Weekly Add status is unavailable.")).toBeTruthy();
+    const requestsBefore = statusRequests.length;
+    failStatus = false;
+
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    expect(await within(weeklyAdd).findByText("Week 1: 5 of 14 used")).toBeTruthy();
+    expect(within(weeklyAdd).queryByText("Weekly Add status is unavailable.")).toBeNull();
+    // One refresh of the same week, not a fresh load of another.
+    expect(statusRequests.slice(requestsBefore)).toEqual([
+      "/api/v1/seasons/season-1/card-pool/weekly-submission?week_number=2"
+    ]);
+  });
+
   it("shows someone outside the season neither Your week nor My season pool and decks, and loads neither (#680)", async () => {
     // Member leads these standings.
     const fetchMock = seasonPageFetch({ season: seasonWith({}, null), standings: weekTwoStandingsEnvelope() });
