@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { useParams } from "react-router-dom";
 
-import { loadMatchResult, type ResultSubmission, type SubmittedDeck } from "../../api/seasons";
+import { loadMatchResult, loadSeason, type ResultSubmission, type SubmittedDeck } from "../../api/seasons";
 import { ViewerWindowFrame, WindowBlockedNote } from "../../app/viewerWindows";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { useSeasonPlayerName } from "../seasons/useSeasonPlayerName";
@@ -72,6 +72,7 @@ function submittedDeckStacks(deck: SubmittedDeck): DeckCardStack[] {
 export function SubmittedDeckModal({
   deck,
   inWindow = false,
+  minimumCardCount = null,
   onClose,
   playerName,
   windowBlocked = false
@@ -79,6 +80,8 @@ export function SubmittedDeckModal({
   deck: SubmittedDeck;
   // In its own window (#475): the deck alone, without the pop-up around it.
   inWindow?: boolean;
+  // The season's deck minimum: a deck entered with fewer cards says so (#756). Null while unknown.
+  minimumCardCount?: number | null;
   onClose: () => void;
   playerName: string;
   // The pop-up stands in for a window the browser blocked.
@@ -170,7 +173,14 @@ export function SubmittedDeckModal({
     }
   }
 
-  const cardCountLine = <p className="psl-card-modal-set-line">{`${cardCount} card${cardCount === 1 ? "" : "s"}`}</p>;
+  const cardCountLine = (
+    <p className="psl-card-modal-set-line">
+      {`${cardCount} card${cardCount === 1 ? "" : "s"}`}
+      {minimumCardCount !== null && cardCount < minimumCardCount ? (
+        <span className="psl-deck-short-note">{`Entered with ${cardCount} of ${minimumCardCount} cards.`}</span>
+      ) : null}
+    </p>
+  );
   // Beside the deck, not in it, so each keeps its own Tab trap. No usage: the signed-in player's copies,
   // decks and record do not belong next to a played deck (#328).
   const cardPopUp = inspectedCard ? (
@@ -381,6 +391,7 @@ export function SubmittedDeckWindow() {
   const { matchId, seasonId, submissionId } = useParams();
   const [submission, setSubmission] = useState<ResultSubmission | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [minimumCardCount, setMinimumCardCount] = useState<number | null>(null);
   const playerName = useSeasonPlayerName(seasonId, submission?.userId);
   const deck = submission?.submittedDeck ?? null;
 
@@ -391,8 +402,9 @@ export function SubmittedDeckWindow() {
     let isMounted = true;
     loadMatchResult(seasonId, matchId).then(
       (result) => {
+        // A match with no result has no deck played (#740).
         const played =
-          result.status === "forfeit" || result.status === "cancelled"
+          result === null || result.status === "forfeit" || result.status === "cancelled"
             ? undefined
             : result.submissions.find((item) => item.id === submissionId && item.submittedDeck);
         if (isMounted) {
@@ -405,6 +417,15 @@ export function SubmittedDeckWindow() {
           setError(safeSeasonError(caught, "We could not load this deck."));
         }
       }
+    );
+    // The deck shows without the minimum note if the season doesn't load.
+    loadSeason(seasonId).then(
+      (season) => {
+        if (isMounted) {
+          setMinimumCardCount(season.deckMinimumSize);
+        }
+      },
+      () => undefined
     );
     return () => {
       isMounted = false;
@@ -420,7 +441,13 @@ export function SubmittedDeckWindow() {
       }
     >
       {deck ? (
-        <SubmittedDeckModal deck={deck} inWindow onClose={() => window.close()} playerName={playerName ?? "Player"} />
+        <SubmittedDeckModal
+          deck={deck}
+          inWindow
+          minimumCardCount={minimumCardCount}
+          onClose={() => window.close()}
+          playerName={playerName ?? "Player"}
+        />
       ) : null}
     </ViewerWindowFrame>
   );

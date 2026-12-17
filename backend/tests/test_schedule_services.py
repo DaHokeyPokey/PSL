@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import inspect as sa_inspect
 
 from app.modules.audit.models import AuditLog
+from app.modules.auth.models import GlobalRole
 from app.modules.seasons import schedules as schedule_services
 from app.modules.seasons.models import (
     Notification,
@@ -20,6 +21,8 @@ from app.modules.seasons.models import (
     SeasonInvite,
     SeasonInviteStatus,
     SeasonMatch,
+    SeasonMatchResult,
+    SeasonMatchResultStatus,
     SeasonMatchStatus,
     SeasonParticipant,
     SeasonParticipantRole,
@@ -1455,6 +1458,8 @@ def test_set_agreed_match_time_notifies_opponent_managers_and_audits(
             [actor_participant],
             [match],
             [schedule],
+            # No result yet, so the time can still change (#737).
+            [],
             *managers,
             *notice,
             [round_record],
@@ -1578,6 +1583,121 @@ def test_set_agreed_match_time_refuses_playoff_match(
             "This playoff match is still waiting for a player. "
             "Set a time once both players are known.",
         )
+    assert db.commit_count == 0
+    assert not [item for item in db.added if isinstance(item, Notification)]
+
+
+# The match's result, and its current attempt's entry if any: once either stands, the time is
+# fixed (#737). A withdrawn entry or a reset leaves no entry on the current attempt.
+_AGREED_TIME_RESULTS: dict[str, tuple[SeasonMatchResultStatus | None, tuple[int, ...]]] = {
+    "no-result": (None, ()),
+    "entry-withdrawn": (SeasonMatchResultStatus.PENDING, ()),
+    "reset": (SeasonMatchResultStatus.PENDING, (1,)),
+    "entry-waiting": (SeasonMatchResultStatus.PENDING, (2,)),
+    "confirmed": (SeasonMatchResultStatus.CONFIRMED, ()),
+    "disputed": (SeasonMatchResultStatus.DISPUTED, ()),
+    "forfeit": (SeasonMatchResultStatus.FORFEIT, ()),
+    "cancelled": (SeasonMatchResultStatus.CANCELLED, ()),
+}
+
+
+@pytest.mark.parametrize("actor_is_admin", [False, True], ids=["player", "admin"])
+@pytest.mark.parametrize("state", list(_AGREED_TIME_RESULTS))
+def test_set_agreed_match_time_is_fixed_once_a_result_is_entered(
+    state: str, actor_is_admin: bool
+) -> None:
+    # Moving the time later would lock the page again while the entry's deadline runs (#737).
+    player = _user(username="player")
+    opponent = _user(username="opponent")
+    admin = _user(username="admin")
+    actor = admin if actor_is_admin else player
+    # A catch-up season sends no notices, so a saved time takes no more lookups.
+    season = _season(player.id, status=SeasonStatus.ACTIVE, catch_up=True)
+    schedule = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        kind=SeasonScheduleKind.REGULAR_SEASON,
+        status=SeasonScheduleStatus.PUBLISHED,
+        version=1,
+    )
+    round_record = SeasonScheduleRound(
+        id=uuid.uuid4(),
+        schedule_id=schedule.id,
+        round_number=1,
+        label="Round 1",
+        round_start_date=date(2099, 6, 1),
+    )
+    match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        round_id=round_record.id,
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_user_id=player.id,
+        player_two_user_id=opponent.id,
+    )
+    status, entry_attempts = _AGREED_TIME_RESULTS[state]
+    result_rows: list[list[Any]] = (
+        [[]]
+        if status is None
+        else [
+            [
+                SeasonMatchResult(
+                    id=uuid.uuid4(),
+                    season_id=season.id,
+                    schedule_id=schedule.id,
+                    match_id=match.id,
+                    status=status,
+                    attempt_number=2,
+                )
+            ],
+            *(
+                [[(match.id, attempt) for attempt in entry_attempts]]
+                if status is SeasonMatchResultStatus.PENDING
+                else []
+            ),
+        ]
+    )
+    fixed = state not in {"no-result", "entry-withdrawn", "reset"}
+    db = FakeScheduleQuerySession(
+        execute_results=[
+            [season],
+            [] if actor_is_admin else [_participant(season.id, player.id, 1)],
+            [match],
+            [schedule],
+            *result_rows,
+            [round_record],
+            [opponent, player],
+        ]
+    )
+    agreed_time = datetime(2099, 6, 2, 23, 0, tzinfo=UTC)
+
+    def save() -> object:
+        return asyncio.run(
+            set_agreed_match_time(
+                db,
+                season_id=season.id,
+                match_id=match.id,
+                actor_user_id=actor.id,
+                actor_global_roles=(GlobalRole.ADMIN,) if actor_is_admin else (),
+                agreed_match_time_at=agreed_time,
+            )
+        )
+
+    if not fixed:
+        save()
+        assert match.agreed_match_time_at == agreed_time
+        assert db.commit_count == 1
+        return
+    with pytest.raises(ScheduleValidationError) as raised:
+        save()
+    assert raised.value.blockers == ("agreed_time_fixed",)
+    assert (raised.value.code, raised.value.message) == (
+        "agreed_time_fixed",
+        "The match time can't change once a result is entered.",
+    )
+    assert match.agreed_match_time_at is None
     assert db.commit_count == 0
     assert not [item for item in db.added if isinstance(item, Notification)]
 

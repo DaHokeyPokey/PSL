@@ -19,8 +19,9 @@ export interface ConfirmActionRequest {
   title: string;
 }
 
-// The shared confirm step and success message for every action that changes data (#361).
-export function useConfirmAction() {
+// The shared confirm step and success message for every action that changes data (#361). fallbackFocus takes
+// focus when the step closes and the button that opened it is gone (#738).
+export function useConfirmAction({ fallbackFocus }: { fallbackFocus?: () => HTMLElement | null } = {}) {
   const headingId = useId();
   const [request, setRequest] = useState<ConfirmActionRequest | null>(null);
   // Per request, so an action still running never disables or closes a newer confirm step.
@@ -88,6 +89,7 @@ export function useConfirmAction() {
             </button>
           </>
         }
+        fallbackFocus={fallbackFocus}
         headingId={headingId}
         isOpen={request !== null}
         isPending={isPending}

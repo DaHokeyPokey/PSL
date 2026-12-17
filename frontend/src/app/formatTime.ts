@@ -78,6 +78,11 @@ export function formatDate(value: string): string {
   return formatCalendarDate(value, FULL_DATE);
 }
 
+// A day in a week: "Sat, Jun 6".
+export function formatMatchDate(value: string): string {
+  return formatCalendarDate(value, MATCH_DATE);
+}
+
 // Compact, where space is tight: "Jun 6".
 export function formatShortDate(value: string): string {
   return formatCalendarDate(value, SHORT_DATE);

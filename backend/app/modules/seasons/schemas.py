@@ -32,6 +32,7 @@ from app.modules.seasons.playoffs import PlayoffBracketResult
 from app.modules.seasons.results import (
     MatchResultContext,
     MatchResultScore,
+    MatchResultView,
 )
 from app.modules.seasons.schedules import (
     ScheduleMatchDraft,
@@ -1206,6 +1207,16 @@ class MatchResultResponse(BaseModel):
     auto_confirm_at: datetime | None = Field(
         description="When the unanswered entry confirms itself, for those who see it."
     )
+    resolved_by_user_id: uuid.UUID | None = Field(
+        description="The commissioner or admin who settled it; None when the players did."
+    )
+    resolved_at: datetime | None
+    resolution_source: str | None = Field(
+        description=(
+            "How it became final: player_confirm, deadline_confirm, submission_chosen, "
+            "corrected, forfeit or cancelled."
+        )
+    )
     submissions: list[ResultSubmissionResponse]
 
     @classmethod
@@ -1220,6 +1231,9 @@ class MatchResultResponse(BaseModel):
             player_two_game_wins=result.player_two_game_wins,
             attempt_number=result.attempt_number,
             auto_confirm_at=context.auto_confirm_at,
+            resolved_by_user_id=result.resolved_by_user_id,
+            resolved_at=result.resolved_at,
+            resolution_source=result.resolution_source,
             submissions=[
                 ResultSubmissionResponse(
                     id=submission.id,
@@ -1275,11 +1289,21 @@ class MatchResultResponse(BaseModel):
 
 
 class MatchResultEnvelope(BaseModel):
-    result: MatchResultResponse
+    result: MatchResultResponse | None = Field(description="None while the match has no result.")
+    locked_reason: str | None = Field(
+        default=None, description="Why the result can't change; None when it can."
+    )
 
     @classmethod
     def from_context(cls, context: MatchResultContext) -> Self:
         return cls(result=MatchResultResponse.from_context(context))
+
+    @classmethod
+    def from_view(cls, view: MatchResultView) -> Self:
+        return cls(
+            result=MatchResultResponse.from_context(view.context) if view.context else None,
+            locked_reason=view.locked_reason,
+        )
 
 
 class StandingsMemberResponse(BaseModel):
@@ -1404,6 +1428,12 @@ class PlayoffMatchResponse(BaseModel):
     loser_user_id: uuid.UUID | None
     winner_place: int | None
     loser_place: int | None
+    # The bracket match (by this list's id) and slot, player_one or player_two, that this match's winner
+    # and loser go to; None when they go nowhere.
+    winner_to_match_id: uuid.UUID | None
+    winner_to_slot: str | None
+    loser_to_match_id: uuid.UUID | None
+    loser_to_slot: str | None
     agreed_match_time_at: datetime | None
     agreed_match_date: date | None
     agreed_match_time_set_by_user_id: uuid.UUID | None
@@ -1487,6 +1517,10 @@ class PlayoffBracketResponse(BaseModel):
                     loser_user_id=match.loser_user_id,
                     winner_place=match.winner_place,
                     loser_place=match.loser_place,
+                    winner_to_match_id=match.winner_to_match_id,
+                    winner_to_slot=match.winner_to_slot,
+                    loser_to_match_id=match.loser_to_match_id,
+                    loser_to_slot=match.loser_to_slot,
                     agreed_match_time_at=(
                         linked.agreed_match_time_at if linked is not None else None
                     ),

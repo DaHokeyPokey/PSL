@@ -2570,8 +2570,28 @@
       },
       "MatchResultEnvelope": {
         "properties": {
+          "locked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the result can't change; None when it can.",
+            "title": "Locked Reason"
+          },
           "result": {
-            "$ref": "#/components/schemas/MatchResultResponse"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MatchResultResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None while the match has no result."
           }
         },
         "required": [
@@ -2631,6 +2651,43 @@
             ],
             "title": "Player Two Game Wins"
           },
+          "resolution_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How it became final: player_confirm, deadline_confirm, submission_chosen, corrected, forfeit or cancelled.",
+            "title": "Resolution Source"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by_user_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The commissioner or admin who settled it; None when the players did.",
+            "title": "Resolved By User Id"
+          },
           "status": {
             "$ref": "#/components/schemas/SeasonMatchResultStatus"
           },
@@ -2663,6 +2720,9 @@
           "player_two_game_wins",
           "attempt_number",
           "auto_confirm_at",
+          "resolved_by_user_id",
+          "resolved_at",
+          "resolution_source",
           "submissions"
         ],
         "title": "MatchResultResponse",
@@ -3211,6 +3271,29 @@
             ],
             "title": "Loser Place"
           },
+          "loser_to_match_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loser To Match Id"
+          },
+          "loser_to_slot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loser To Slot"
+          },
           "loser_user_id": {
             "anyOf": [
               {
@@ -3311,6 +3394,29 @@
             ],
             "title": "Winner Place"
           },
+          "winner_to_match_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Winner To Match Id"
+          },
+          "winner_to_slot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Winner To Slot"
+          },
           "winner_user_id": {
             "anyOf": [
               {
@@ -3339,6 +3445,10 @@
           "loser_user_id",
           "winner_place",
           "loser_place",
+          "winner_to_match_id",
+          "winner_to_slot",
+          "loser_to_match_id",
+          "loser_to_slot",
           "agreed_match_time_at",
           "agreed_match_date",
           "agreed_match_time_set_by_user_id"

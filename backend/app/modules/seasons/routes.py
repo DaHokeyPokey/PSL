@@ -1230,7 +1230,7 @@ async def get_match_result(
     db: result_services.ResultDbSession = Depends(get_db_session),
 ) -> MatchResultEnvelope:
     try:
-        result = await result_services.get_match_result_context(
+        view = await result_services.get_match_result_view(
             db,
             season_id=season_id,
             match_id=match_id,
@@ -1239,7 +1239,7 @@ async def get_match_result(
         )
     except result_services.ResultServiceError as exc:
         _raise_result_api_error(exc)
-    return MatchResultEnvelope.from_context(result)
+    return MatchResultEnvelope.from_view(view)
 
 
 @router.post(

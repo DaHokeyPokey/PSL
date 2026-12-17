@@ -4191,17 +4191,6 @@ h3,
   gap: 0.65rem;
 }
 
-.psl-match-detail-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-  gap: 0.75rem;
-}
-
-.psl-result-panel,
-.psl-result-stack,
-.psl-result-form,
-.psl-result-submission-list,
-.psl-result-manager,
 .psl-season-standings-content,
 .psl-season-playoff-content,
 .psl-playoff-surface,
@@ -4212,29 +4201,6 @@ h3,
   display: grid;
   min-width: 0;
   gap: 0.75rem;
-}
-
-.psl-result-form,
-.psl-result-manager-grid {
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-  align-items: end;
-}
-
-.psl-result-submission {
-  display: grid;
-  gap: 0.45rem;
-  padding: 0.75rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  background: var(--psl-surface-raised);
-}
-
-.psl-result-submission h3 {
-  margin: 0 0 0.2rem;
-  color: var(--psl-text-strong);
-  /* The text font its h4 had, not the h3 heading font (#684). */
-  font-family: inherit;
-  font-size: 0.95rem;
 }
 
 .psl-result-note {
@@ -4256,18 +4222,6 @@ h3,
 .psl-result-deck-link:hover,
 .psl-result-deck-link:focus-visible {
   text-decoration-thickness: 2px;
-}
-
-.psl-result-manager {
-  padding-top: 0.25rem;
-  border-top: 1px solid var(--psl-border-soft);
-}
-
-.psl-result-manager-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
 }
 
 .psl-playoff-manager-actions,
@@ -4956,6 +4910,757 @@ h3,
   border-color: var(--psl-red);
   background: var(--psl-red-soft);
   color: var(--psl-text-strong);
+}
+
+/* The match page (#733): a band with both players, the steps, then the result and its side cards. */
+.psl-match-band {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-bottom: 0;
+  padding: 0.9rem 1.1rem;
+}
+
+.psl-match-crumb {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--psl-text-muted);
+  font-size: 0.82rem;
+}
+
+.psl-match-back {
+  color: var(--psl-gold);
+}
+
+.psl-match-faceoff {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 1.1rem;
+}
+
+.psl-match-player {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.psl-match-player.is-right {
+  flex-direction: row-reverse;
+  text-align: right;
+}
+
+.psl-match-player.is-loser {
+  opacity: 0.7;
+}
+
+.psl-match-avatar {
+  flex: 0 0 3.25rem;
+  width: 3.25rem;
+  height: 3.25rem;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.psl-match-player-name {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.psl-match-player-name b {
+  overflow-wrap: anywhere;
+  color: var(--psl-text-strong);
+  font-family: var(--psl-font-display);
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.psl-match-player.is-winner .psl-match-player-name b {
+  color: var(--psl-gold);
+}
+
+.psl-match-player-name small {
+  color: var(--psl-text-muted);
+  font-size: 0.82rem;
+}
+
+.psl-match-winner-tag {
+  align-self: flex-start;
+  padding: 0 0.4rem;
+  border-radius: 4px;
+  background: var(--psl-gold);
+  color: var(--psl-black);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.psl-match-player.is-right .psl-match-winner-tag {
+  align-self: flex-end;
+}
+
+.psl-match-mid {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 10rem;
+}
+
+.psl-match-score {
+  color: var(--psl-text-strong);
+  font-family: var(--psl-font-display);
+  font-size: 2.25rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  line-height: 1;
+}
+
+.psl-match-vs {
+  color: var(--psl-text-muted);
+  font-family: var(--psl-font-display);
+  font-size: 1.25rem;
+  letter-spacing: 0.1em;
+}
+
+.psl-match-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.1rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--psl-border);
+  color: var(--psl-text-muted);
+  font-size: 0.82rem;
+}
+
+.psl-match-meta b {
+  color: var(--psl-text);
+  font-weight: 600;
+}
+
+.psl-match-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.psl-match-meta-season {
+  margin-left: auto;
+}
+
+.psl-match-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--psl-border);
+  border-radius: 12px;
+  list-style: none;
+}
+
+.psl-match-steps li {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+  padding: 0.6rem 0.9rem;
+  background: var(--psl-surface);
+  color: var(--psl-text-muted);
+  font-size: 0.8rem;
+}
+
+.psl-match-steps li + li {
+  border-left: 1px solid var(--psl-border);
+}
+
+.psl-match-steps i {
+  display: grid;
+  flex: 0 0 1.5rem;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 1px solid var(--psl-border);
+  border-radius: 50%;
+  font-size: 0.75rem;
+  font-style: normal;
+  font-weight: 700;
+}
+
+.psl-match-steps b {
+  display: block;
+  color: var(--psl-text);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.psl-match-steps small {
+  display: block;
+}
+
+.psl-match-steps .is-done i {
+  border-color: var(--psl-green);
+  background: var(--psl-green-soft);
+  color: var(--psl-text-strong);
+}
+
+.psl-match-steps .is-now {
+  background: var(--psl-gold-soft);
+  box-shadow: inset 0 -2px 0 var(--psl-gold);
+}
+
+.psl-match-steps .is-now i {
+  border-color: var(--psl-gold);
+  background: var(--psl-gold);
+  color: var(--psl-black);
+}
+
+.psl-match-steps .is-bad i {
+  border-color: var(--psl-red);
+  background: var(--psl-red-soft);
+  color: var(--psl-text-strong);
+}
+
+.psl-match-step-short {
+  display: none;
+}
+
+.psl-match-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  align-items: start;
+  gap: 1rem;
+}
+
+.psl-match-column {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.psl-match-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-bottom: 0;
+  padding: 0.9rem 1.1rem;
+}
+
+.psl-match-panel.is-next,
+.psl-match-panel.is-commissioner {
+  border: 1px solid var(--psl-gold);
+}
+
+.psl-match-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.65rem;
+}
+
+.psl-match-panel-title {
+  margin: 0;
+  color: var(--psl-text-strong);
+  font-size: 1.05rem;
+}
+
+.psl-match-panel-head .psl-season-status,
+.psl-match-panel-note,
+.psl-match-link {
+  margin-left: auto;
+}
+
+.psl-match-panel-note {
+  color: var(--psl-text-muted);
+  font-size: 0.8rem;
+}
+
+.psl-match-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--psl-gold);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+.psl-match-lead {
+  margin: 0;
+  color: var(--psl-text-muted);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.psl-match-lead b {
+  color: var(--psl-text);
+  font-weight: 600;
+}
+
+.psl-match-body,
+.psl-match-time-form,
+.psl-match-commissioner-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.psl-match-time-form {
+  flex-flow: row wrap;
+  align-items: flex-start;
+}
+
+.psl-match-foot {
+  margin: 0;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--psl-border);
+}
+
+.psl-match-hint,
+.psl-match-help {
+  color: var(--psl-text-muted);
+  font-size: 0.8rem;
+}
+
+.psl-match-hint.is-warning,
+.psl-match-help.is-warning {
+  color: var(--psl-gold);
+}
+
+.psl-match-optional {
+  color: var(--psl-text-disabled);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
+.psl-match-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--psl-text-muted);
+  font-size: 0.85rem;
+}
+
+.psl-match-field legend {
+  margin-bottom: 0.3rem;
+}
+
+/* A fixed width for the date and time, so the pickers line up and never stretch across the panel. */
+.psl-match-date-field {
+  width: 12.5rem;
+}
+
+.psl-match-time-field {
+  width: 9.5rem;
+}
+
+.psl-match-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.65rem;
+}
+
+.psl-match-time-form .psl-match-actions {
+  align-self: flex-end;
+}
+
+.psl-match-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--psl-red);
+  border-radius: 8px;
+  background: var(--psl-red-soft);
+  color: var(--psl-text-strong);
+  font-size: 0.85rem;
+}
+
+.psl-match-inline.is-info {
+  border-color: var(--psl-blue);
+  background: var(--psl-blue-soft);
+}
+
+.psl-match-winner-pick {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+.psl-match-winner-option {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--psl-border);
+  border-radius: 10px;
+  background: var(--psl-surface);
+  color: var(--psl-text);
+  cursor: pointer;
+}
+
+.psl-match-winner-option.is-picked {
+  border-color: var(--psl-gold);
+  background: var(--psl-gold-soft);
+}
+
+.psl-match-winner-option small {
+  margin-left: auto;
+  color: var(--psl-text-muted);
+  font-size: 0.75rem;
+}
+
+.psl-match-score-switch {
+  display: inline-flex;
+  align-self: flex-start;
+  overflow: hidden;
+  border: 1px solid var(--psl-border);
+  border-radius: 8px;
+  background: var(--psl-surface);
+}
+
+.psl-match-score-switch label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 1.1rem;
+  color: var(--psl-text-muted);
+  cursor: pointer;
+  font-family: var(--psl-font-display);
+  font-weight: 700;
+}
+
+.psl-match-score-switch label + label {
+  border-left: 1px solid var(--psl-border);
+}
+
+.psl-match-score-switch label.is-picked {
+  background: var(--psl-gold-soft);
+  color: var(--psl-gold);
+}
+
+.psl-match-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--psl-border);
+  border-radius: 10px;
+  background: var(--psl-surface-raised);
+}
+
+.psl-match-entry.is-final {
+  border-color: var(--psl-green);
+  background: var(--psl-green-soft);
+}
+
+.psl-match-entry.is-disputed {
+  border-color: var(--psl-red);
+  background: var(--psl-red-soft);
+}
+
+.psl-match-entry-who {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--psl-text-muted);
+  font-size: 0.8rem;
+}
+
+.psl-match-entry-result {
+  color: var(--psl-text-strong);
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.psl-match-entry-text {
+  color: var(--psl-text);
+}
+
+.psl-match-entry-note {
+  padding-left: 0.6rem;
+  border-left: 2px solid var(--psl-border);
+  color: var(--psl-text);
+  font-size: 0.85rem;
+  font-style: italic;
+}
+
+.psl-match-duo {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.psl-match-trail {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.psl-match-trail li {
+  display: grid;
+  grid-template-columns: 1.4rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--psl-border-soft);
+  font-size: 0.85rem;
+}
+
+.psl-match-trail li:last-child {
+  border-bottom: 0;
+}
+
+.psl-match-trail small {
+  color: var(--psl-text-muted);
+  font-size: 0.78rem;
+}
+
+.psl-match-trail .is-note {
+  color: var(--psl-text-muted);
+  font-style: italic;
+}
+
+.psl-match-dot {
+  justify-self: center;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--psl-gold);
+}
+
+.psl-match-trail .is-good .psl-match-dot {
+  background: var(--psl-green);
+}
+
+.psl-match-trail .is-bad .psl-match-dot {
+  background: var(--psl-red);
+}
+
+.psl-match-trail .is-note .psl-match-dot {
+  visibility: hidden;
+}
+
+.psl-match-facts {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.psl-match-facts > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--psl-border-soft);
+  font-size: 0.85rem;
+}
+
+.psl-match-facts > div:last-child {
+  border-bottom: 0;
+}
+
+.psl-match-facts dt {
+  color: var(--psl-text-muted);
+  white-space: nowrap;
+}
+
+.psl-match-facts dd {
+  margin: 0;
+  color: var(--psl-text);
+  font-weight: 600;
+  text-align: right;
+}
+
+.psl-match-facts dd.is-muted {
+  color: var(--psl-text-muted);
+  font-weight: 400;
+}
+
+.psl-match-lock {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px dashed var(--psl-border);
+  border-radius: 10px;
+  color: var(--psl-text-muted);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.psl-match-lock svg {
+  flex: 0 0 auto;
+  margin-top: 0.1rem;
+  color: var(--psl-gold);
+}
+
+.psl-match-lock b {
+  display: block;
+  margin-bottom: 0.1rem;
+  color: var(--psl-text);
+  font-weight: 600;
+}
+
+.psl-match-label {
+  color: var(--psl-gold);
+  font-family: var(--psl-font-display);
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+}
+
+.psl-match-danger-zone {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.75rem;
+  border: 1px solid var(--psl-red);
+  border-radius: 10px;
+}
+
+.psl-match-danger-zone > div {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.psl-match-danger-zone > div > span {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.psl-match-danger-zone small {
+  color: var(--psl-text-muted);
+  font-size: 0.78rem;
+}
+
+.psl-match-skeleton {
+  width: 70%;
+  height: 0.9rem;
+  border-radius: 0.45rem;
+  background: var(--psl-gold-soft);
+}
+
+.psl-match-skeleton.is-wide {
+  width: 100%;
+}
+
+.psl-match-skeleton.is-short {
+  width: 40%;
+}
+
+.psl-match-bye {
+  gap: 0.6rem;
+}
+
+/* A played deck under the season's minimum says so beside its card count (#756). */
+.psl-deck-short-note {
+  margin-left: 0.5rem;
+  color: var(--psl-gold);
+}
+
+@media screen and (max-width: 768px) {
+  .psl-match-band {
+    padding: 0.75rem;
+  }
+
+  .psl-match-faceoff {
+    gap: 0.5rem;
+  }
+
+  .psl-match-player,
+  .psl-match-player.is-right {
+    flex-direction: column;
+    gap: 0.35rem;
+    text-align: center;
+  }
+
+  .psl-match-player-name b {
+    font-size: 1rem;
+  }
+
+  .psl-match-winner-tag,
+  .psl-match-player.is-right .psl-match-winner-tag {
+    align-self: center;
+  }
+
+  .psl-match-avatar {
+    flex-basis: 2.6rem;
+    width: 2.6rem;
+    height: 2.6rem;
+  }
+
+  .psl-match-mid {
+    min-width: 4rem;
+  }
+
+  .psl-match-score {
+    font-size: 1.6rem;
+  }
+
+  .psl-match-meta-season {
+    margin-left: 0;
+  }
+
+  .psl-match-steps li {
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.5rem 0.25rem;
+    text-align: center;
+  }
+
+  .psl-match-steps small {
+    display: none;
+  }
+
+  /* Hidden from sight only: screen readers still hear each step's full name. */
+  .psl-match-step-long {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .psl-match-step-short {
+    display: inline;
+  }
+
+  .psl-match-grid,
+  .psl-match-winner-pick,
+  .psl-match-duo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .psl-match-date-field,
+  .psl-match-time-field {
+    width: 100%;
+  }
+
+  .psl-match-actions .button {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
 }
 
 /* Phones fold the top bar's links behind this button (#691); wider screens show the links. */
@@ -10699,11 +11404,6 @@ td > .psl-included-tag {
 
   .psl-season-schedule-card {
     grid-column: auto;
-  }
-
-  .psl-result-form,
-  .psl-result-manager-grid {
-    grid-template-columns: 1fr;
   }
 
   .psl-season-playoff-page {

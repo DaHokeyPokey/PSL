@@ -5,6 +5,8 @@ interface ConfirmationDialogProps {
   children: ReactNode;
   closeAriaLabel?: string;
   descriptionId?: string;
+  // Where focus goes on close when the button that opened the dialog is gone, such as an action's own button.
+  fallbackFocus?: () => HTMLElement | null;
   headingId: string;
   // In a viewer's own window (#475): the content and actions alone, without the pop-up around them.
   inWindow?: boolean;
@@ -19,6 +21,7 @@ export function ConfirmationDialog({
   children,
   closeAriaLabel,
   descriptionId,
+  fallbackFocus,
   headingId,
   inWindow = false,
   isOpen,
@@ -27,6 +30,10 @@ export function ConfirmationDialog({
   title
 }: ConfirmationDialogProps) {
   const dialogRef = useRef<HTMLElement>(null);
+  const fallbackFocusRef = useRef(fallbackFocus);
+  useEffect(() => {
+    fallbackFocusRef.current = fallbackFocus;
+  });
 
   useEffect(() => {
     if (!isOpen) {
@@ -37,7 +44,13 @@ export function ConfirmationDialog({
     const focusable = getFocusableElements(dialogRef.current);
     (focusable[0] ?? dialogRef.current)?.focus();
 
-    return () => opener?.focus();
+    return () => {
+      if (opener?.isConnected) {
+        opener.focus();
+      } else {
+        fallbackFocusRef.current?.()?.focus();
+      }
+    };
   }, [isOpen]);
 
   if (!isOpen) {

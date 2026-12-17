@@ -123,6 +123,9 @@ function matchResult(status: MatchResult["status"]): MatchResult {
     matchId: "match-1",
     playerOneGameWins: 2,
     playerTwoGameWins: 1,
+    resolutionSource: null,
+    resolvedAt: null,
+    resolvedByUserId: null,
     status,
     submissions: [
       {
@@ -515,6 +518,24 @@ describe("viewer window routes", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "Member's deck: Red Deck (Red Aggro)" })).toBeTruthy();
     await waitFor(() => expect(document.title).toBe("Member's deck: Red Deck (Red Aggro) · PSL"));
+  });
+
+  it("say a played deck under the season's minimum was entered short, with its snapshot as it was (#756)", async () => {
+    vi.mocked(loadMatchResult).mockResolvedValue(matchResult("confirmed"));
+
+    renderAt("/window/seasons/season-1/matches/match-1/decks/submission-2");
+
+    expect(await screen.findByText("Entered with 1 of 40 cards.")).toBeTruthy();
+    expect(screen.getByText("1 card")).toBeTruthy();
+    expect(loadSeason).toHaveBeenCalledWith("season-1");
+  });
+
+  it("show no deck for a match with no result (#740)", async () => {
+    vi.mocked(loadMatchResult).mockResolvedValue(null);
+
+    renderAt("/window/seasons/season-1/matches/match-1/decks/submission-2");
+
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "This deck is not available.");
   });
 
   it("show no deck for a forfeit, as Deck used does", async () => {
