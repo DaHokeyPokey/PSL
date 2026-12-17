@@ -3394,7 +3394,7 @@ describe("AppShell", () => {
     expect(cssRule("td:has(> .psl-row-checkbox)")).toContain("padding-block: 0;");
     // The filter menus' Clear button and the set group's expand button are 36px too.
     expect(cssRule(".button.psl-filter-clear-option")).toContain("min-height: var(--control-size);");
-    expect(cssRule(".psl-set-filter-expand")).toContain("width: var(--control-size);\n  height: var(--control-size);");
+    expect(cssRule(".button.psl-set-filter-expand")).toContain("width: var(--control-size);\n  height: var(--control-size);");
     expect(cssRule(".psl-set-filter-group-header")).toContain("grid-template-columns: minmax(0, 1fr) var(--control-size);");
   });
 
@@ -4770,7 +4770,7 @@ describe("Home page (#742, #744)", () => {
     expect(link.textContent).toBe("Open Weekly Add ›");
     expect(link.querySelector('[aria-hidden="true"]')?.textContent).toBe(" ›");
     expect(link.className).toBe(leagueTable.className);
-    // The button-size rule's 44px and 14px don't reach it: it keeps the card links' 24px target and 13px text.
+    // The button rule's 36px minimum doesn't reach it: it keeps the card links' 24px target and 13px text.
     for (const property of ["color", "cursor", "display", "font-size", "font-weight", "line-height", "padding"]) {
       expect(cascadedValue(link, property), property).toBe(cascadedValue(leagueTable, property));
     }

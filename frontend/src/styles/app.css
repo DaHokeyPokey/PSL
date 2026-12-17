@@ -208,6 +208,13 @@ a:focus-visible,
   outline: 2px solid var(--focus-ring);
 }
 
+/* Keyboard focus lights a button's border gold over Bulma's blue focus border and glow (Bulma's rule is as specific and
+   loads first); the outline above stays, and a variant's or component's own focus rule, later in this file, wins. */
+.button:focus-visible {
+  border-color: var(--accent-gold);
+  box-shadow: none;
+}
+
 a {
   color: var(--psl-cream);
 }
@@ -573,7 +580,8 @@ textarea,
   position: relative;
 }
 
-.psl-avatar-button {
+/* .button too, so its look wins over the shared button style later in this file. */
+.button.psl-avatar-button {
   width: 2.5rem;
   height: 2.5rem;
   justify-content: center;
@@ -925,7 +933,6 @@ textarea,
 
 .psl-profile-sidebar-item {
   width: 100%;
-  padding: 0.55rem 0.65rem;
   cursor: pointer;
   font: inherit;
 }
@@ -1309,7 +1316,7 @@ textarea,
 .button.psl-filter-clear-option {
   justify-content: flex-start;
   width: 100%;
-  /* A 44px target, like every other control in the menu (#684). */
+  /* A 36px target, like every other control in the menu (#684). */
   min-height: var(--control-size);
   margin-bottom: 0.4rem;
   padding: 0 0 0.5rem;
@@ -1367,8 +1374,8 @@ textarea,
   cursor: not-allowed;
 }
 
-/* A 44px target (#684). */
-.psl-set-filter-expand {
+/* A 36px target (#684); .button too, so its look wins over the shared button style later in this file. */
+.button.psl-set-filter-expand {
   width: var(--control-size);
   height: var(--control-size);
   justify-content: center;
@@ -2061,8 +2068,8 @@ textarea,
     transform var(--motion-fast) var(--motion-ease-out);
 }
 
-/* The pointer and the keyboard light the border; :where() leaves each variant's and component's own hover in charge. */
-.button:where(:hover, :focus-visible) {
+/* The pointer lights the border; :where() leaves each variant's and component's own hover in charge. */
+.button:where(:hover) {
   border-color: var(--accent-gold);
 }
 
@@ -3050,7 +3057,7 @@ a.button:where(:hover, :focus-visible) {
   width: 100%;
 }
 
-/* Before you can publish (#688): a row per check, with a 44px Go to each unmet field. */
+/* Before you can publish (#688): a row per check, with a 36px Go to each unmet field. */
 .psl-create-season-publish-checklist-head {
   display: flex;
   align-items: baseline;
@@ -4616,15 +4623,17 @@ a.button:where(:hover, :focus-visible) {
   background: var(--psl-surface-raised);
 }
 
+/* The mockup's .seg2: 28px buttons with 13px text. */
 .psl-season-toggle-button {
-  padding: 0.3rem 0.7rem;
+  min-block-size: 1.75rem;
+  padding: 0 0.6875rem;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--psl-text-muted);
   cursor: pointer;
   font: inherit;
-  font-size: 0.82rem;
+  font-size: 0.8125rem;
 }
 
 .psl-season-toggle-button[aria-pressed="true"] {
@@ -7643,7 +7652,7 @@ html.psl-document-vault {
   cursor: default;
 }
 
-/* Weekly Add's link has role="button": it keeps the card links' size over the 44px, 14px button rule (#783). */
+/* Weekly Add's link has role="button": it keeps the card links' size over the 36px button minimum (#783). */
 .psl-home-week-go[role="button"] {
   min-block-size: 1.5rem;
   font-size: 0.8125rem;
@@ -8183,6 +8192,7 @@ html.psl-document-vault {
 
 .psl-profile-sidebar-item {
   min-height: 2.8rem;
+  padding: 0.55rem 0.65rem;
   border: 1px solid rgba(184, 134, 47, 0.72);
   border-radius: 14px;
   background: rgba(44, 34, 31, 0.82);
@@ -11796,7 +11806,7 @@ td > .psl-included-tag {
   }
 
   .psl-upcoming-season-participants,
-  .button.psl-upcoming-collapse-button,
+  .psl-upcoming-season-collapse-row > .button.psl-upcoming-collapse-button,
   .psl-upcoming-search-button {
     width: 100%;
     justify-content: center;
@@ -12282,7 +12292,7 @@ textarea.textarea:focus-visible,
   display: grid;
   gap: 0.35rem;
   min-width: 10rem;
-  /* Its 44px rows scroll, as the filter menus' do (#684). */
+  /* Its 36px rows scroll, as the filter menus' do (#684). */
   max-height: 18rem;
   overflow: auto;
   padding: 0.6rem 0.75rem;

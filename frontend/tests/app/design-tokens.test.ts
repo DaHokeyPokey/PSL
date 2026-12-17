@@ -302,7 +302,8 @@ describe("mockup fonts and buttons (#784)", () => {
   function sourceFiles(directory = "src"): string[] {
     return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
       const path = join(directory, entry.name);
-      return entry.isDirectory() ? sourceFiles(path) : /\.tsx?$/.test(entry.name) ? [path] : [];
+      // Only real files: a link or special file isn't source to read.
+      return entry.isDirectory() ? sourceFiles(path) : entry.isFile() && /\.tsx?$/.test(entry.name) ? [path] : [];
     });
   }
 
@@ -319,6 +320,19 @@ describe("mockup fonts and buttons (#784)", () => {
     }
     return classes;
   }
+
+  // Drawn as something other than a mockup button, so they keep their own look.
+  const otherComponents = [
+    ".psl-avatar-button", // the navbar avatar (the mockups' .avatar)
+    ".psl-navbar-burger", // the phone menu toggle
+    ".psl-profile-sidebar-item", // the profile's side navigation (Profile redesign, #707)
+    ".psl-filter-dropdown-trigger", // a select field (the mockups' .field.select)
+    ".psl-filter-clear-option", // a dropdown menu's Clear row
+    ".psl-create-season-set-option", // a dropdown menu's set row
+    ".psl-set-filter-expand", // a set group's disclosure arrow
+    ".psl-create-season-check-go", // a checklist row's link
+    ".psl-season-week-picker-step" // the Season page's own buttons move in #785
+  ];
 
   function renderButtons(markup: string): (id: string) => Element {
     document.body.innerHTML = markup;
@@ -508,7 +522,7 @@ describe("mockup fonts and buttons (#784)", () => {
       <div class="select"><select id="select"></select></div>
       <input class="input is-small" id="small-input" />
       <div class="select is-small"><select id="small-select"></select></div>
-      <button role="tab" id="tab">Standings</button>
+      <button role="tab" id="tab">Disputes</button>
       <button role="menuitem" id="item">Log out</button>
       <button id="plain">Open</button>`);
     for (const id of ["input", "select"]) {
@@ -665,9 +679,17 @@ describe("mockup fonts and buttons (#784)", () => {
         ).toBeGreaterThanOrEqual(4.5);
       }
     }
-    // The pointer and the keyboard both show which button they are on.
-    expect(cascadedValue(byId("default"), "border-color", [":hover"])).toBe("var(--accent-gold)");
-    expect(cascadedValue(byId("default"), "border-color", [":focus-visible"])).toBe("var(--accent-gold)");
+    // The pointer and the keyboard both show which button they are on, over Bulma's blue focus border and glow, and the
+    // focus outline stays.
+    for (const state of [":hover", ":focus-visible"]) {
+      expect(browserCascadedValue(byId("default"), ["border-color", "border"], [state]), state).toBe("var(--accent-gold)");
+    }
+    for (const id of Object.keys(fills)) {
+      expect(browserCascadedValue(byId(id), "box-shadow", [":focus-visible"]), id).toBe("none");
+      expect(browserCascadedValue(byId(id), ["outline", "outline-style"], [":focus-visible"]), id).toBe(
+        "2px solid var(--focus-ring)"
+      );
+    }
     // ...without taking over a variant's or another component's own hover, or turning a link button's text link-blue.
     document.body.insertAdjacentHTML(
       "beforeend",
@@ -675,10 +697,63 @@ describe("mockup fonts and buttons (#784)", () => {
        <button class="button psl-avatar-button" id="avatar">AB</button>
        <a class="button" href="/seasons" id="link">Back to season page</a>`
     );
-    expect(cascadedValue(byId("expand"), "border-color", [":hover"])).toBe("transparent");
-    expect(cascadedValue(byId("avatar"), "border-color", [":hover"])).toBe("var(--psl-green)");
-    expect(cascadedValue(byId("ghost"), "border-color", [":hover"])).toBe("transparent");
-    expect(cascadedValue(byId("link"), "color", [":hover"])).toBe("var(--text-primary)");
+    for (const state of [":hover", ":focus-visible"]) {
+      expect(browserCascadedValue(byId("expand"), "border-color", [state]), state).toBe("transparent");
+      expect(browserCascadedValue(byId("avatar"), "border-color", [state]), state).toBe("var(--psl-green)");
+      expect(browserCascadedValue(byId("ghost"), "border-color", [state]), state).toBe("transparent");
+      expect(browserCascadedValue(byId("link"), "color", [state]), state).toBe("var(--text-primary)");
+    }
+  });
+
+  it("keeps each other component's own look over the shared button style, and a photo fills the avatar", () => {
+    // The shared .button rule sits later in app.css than some of these, so a plain class rule of theirs loses to it.
+    const look = [
+      ["padding"],
+      ["border-color", "border"],
+      ["border-radius"],
+      ["background", "background-color"],
+      ["color"],
+      ["font-size", "font"],
+      ["font-weight", "font"]
+    ];
+    const differences: string[] = [];
+    try {
+      for (const theme of ["dark", "light"]) {
+        document.documentElement.setAttribute("data-psl-theme", theme);
+        for (const name of otherComponents.filter((component) => component !== ".psl-filter-dropdown-trigger")) {
+          const element = renderButtons(`<button class="button ${name.slice(1)}" id="component">AB</button>`)("component");
+          // Its own rules name it alone or with .button; the last value they give is the one it should show.
+          const own = cssRules().filter((rule) =>
+            selectors(rule.selector).some((selector) => selector === name || selector === `.button${name}`)
+          );
+          for (const properties of look) {
+            const expected = own.flatMap((rule) => declarations(rule.body, properties)).pop();
+            const actual = browserCascadedValue(element, properties);
+            if (expected !== undefined && actual !== expected) {
+              differences.push(`${name} (${theme}) ${properties[0]}: ${actual}, its own ${expected}`);
+            }
+          }
+        }
+      }
+    } finally {
+      document.documentElement.removeAttribute("data-psl-theme");
+    }
+    expect(differences).toEqual([]);
+
+    // The navbar avatar with a photo, as AppShell draws it: no padding, so the square photo fills the round 40px button
+    // inside its border (38×38) instead of a 10×28 strip.
+    const byId = renderButtons(`
+      <div class="psl-profile-menu"><button class="button psl-avatar-button" id="avatar">
+        <img alt="" class="psl-avatar-image" id="photo" src="/api/profile/avatar.png" />
+      </button></div>`);
+    expect(browserCascadedValue(byId("avatar"), ["padding", "padding-left", "padding-inline"])).toBe("0");
+    expect(browserCascadedValue(byId("avatar"), "box-sizing")).toBe("border-box");
+    expect(browserCascadedValue(byId("avatar"), ["width", "inline-size"])).toBe("2.5rem");
+    expect(browserCascadedValue(byId("avatar"), ["height", "block-size"])).toBe("2.5rem");
+    expect(browserCascadedValue(byId("avatar"), "border-radius")).toBe("999px");
+    expect(browserCascadedValue(byId("photo"), ["width", "inline-size"])).toBe("100%");
+    expect(browserCascadedValue(byId("photo"), ["height", "block-size"])).toBe("100%");
+    expect(browserCascadedValue(byId("photo"), "object-fit")).toBe("cover");
   });
 
   it("keeps the Home band's buttons readable in the light theme, where the band stays dark", () => {
@@ -740,18 +815,6 @@ describe("mockup fonts and buttons (#784)", () => {
       });
       return selector.slice(start);
     };
-    // Drawn as something other than a mockup button, so they keep their own look.
-    const otherComponents = [
-      ".psl-avatar-button", // the navbar avatar (the mockups' .avatar)
-      ".psl-navbar-burger", // the phone menu toggle
-      ".psl-profile-sidebar-item", // the profile's side navigation (Profile redesign, #707)
-      ".psl-filter-dropdown-trigger", // a select field (the mockups' .field.select)
-      ".psl-filter-clear-option", // a dropdown menu's Clear row
-      ".psl-create-season-set-option", // a dropdown menu's set row
-      ".psl-set-filter-expand", // a set group's disclosure arrow
-      ".psl-create-season-check-go", // a checklist row's link
-      ".psl-season-week-picker-step" // the Season page's own buttons move in #785
-    ];
     const classes = pageButtonClasses();
     const offenders = cssRules().flatMap((rule) => {
       const pageButtons = selectors(rule.selector).filter((selector) => {
