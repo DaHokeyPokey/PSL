@@ -582,7 +582,7 @@ export function AppShell() {
 // A window's loading line sits in the window's frame, under its title (#755).
 function RouteLoadingState({ windowTitle }: { windowTitle: string | null }) {
   const status = (
-    <div aria-label="Loading page…" aria-live="polite" className="notification is-info is-light" role="status">
+    <div aria-label="Loading page…" aria-live="polite" className="box psl-route-loading" role="status">
       Loading page…
     </div>
   );

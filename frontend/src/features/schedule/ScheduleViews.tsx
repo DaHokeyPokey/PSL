@@ -20,6 +20,7 @@ import {
 } from "../../api/seasons";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { scoreText } from "../../app/matchScore";
 import { slotPlayerName } from "../../app/playerName";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
 import {
@@ -294,7 +295,9 @@ export function SeasonMatchPage() {
       (standings) => {
         if (isMounted) {
           setStandingNotes(
-            Object.fromEntries(standings.map((row) => [row.member.id, `${ordinal(row.rank)} · ${row.matchRecord}`]))
+            Object.fromEntries(
+              standings.map((row) => [row.member.id, `${ordinal(row.rank)} · ${scoreText(row.matchRecord)}`])
+            )
           );
         }
       },

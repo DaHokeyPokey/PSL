@@ -860,7 +860,7 @@ describe("app header, phone menu and shared pieces (#790)", () => {
   // AppShell's top bar for a signed-in player on Home, with its menu open, and the page frame under it.
   const shell = `
     <nav class="navbar league-navbar psl-navbar psl-navbar-page" id="nav">
-      <div class="navbar-brand">
+      <div class="navbar-brand" id="brand">
         <a class="navbar-item psl-navbar-brand-link" href="/home" id="logo-link">
           <img alt="PSL league symbol" class="psl-navbar-brand-image" id="logo" src="/psl-symbol.png" />
         </a>
@@ -986,6 +986,9 @@ describe("app header, phone menu and shared pieces (#790)", () => {
         ["nav", ["padding"], "0 1rem"],
         ["nav", ["column-gap", "gap"], "0.625rem"],
         ["logo-link", "display", "none"],
+        // The burger sits in the middle of the 60px row, not at the top of Bulma's 52px brand box (round 2).
+        ["brand", "min-height", "0"],
+        ["brand", "align-items", "center"],
         ["burger", "display", "inline-flex"],
         ["burger", ["width"], "2.375rem"],
         ["burger", ["height"], "2.375rem"],
@@ -1003,13 +1006,15 @@ describe("app header, phone menu and shared pieces (#790)", () => {
         ["menu", ["padding"], "0"],
         ["menu", "box-shadow", "none"],
         ["links", "position", "absolute"],
-        ["links", "top", "calc(100% + 0.75rem)"],
+        // 12px under the header's 60px, its border included.
+        ["links", "top", "calc(var(--psl-header-height) + 0.75rem)"],
         ["links", "left", "0.75rem"],
         ["links", "right", "0.75rem"],
         ["links", ["padding"], "0.375rem"],
         ["links", ["border"], "1px solid var(--border-color-strong)"],
         ["links", "border-radius", "var(--radius-panel)"],
-        ["links", ["background", "background-color"], "var(--psl-panel-bg)"],
+        // The see-through panel over the page's own background, so the page under it never shows through.
+        ["links", ["background", "background-color"], "linear-gradient(var(--psl-panel-bg), var(--psl-panel-bg)), var(--bg-primary)"],
         ["link", "display", "block"],
         ["link", ["padding"], "0.625rem"],
         ["link", "border-radius", "var(--radius-panel)"],
@@ -1038,6 +1043,11 @@ describe("app header, phone menu and shared pieces (#790)", () => {
       <section class="box psl-match-band" id="match-band"></section>
       <article class="psl-season-card" id="card"></article>
       <div class="psl-home-week-card" id="week-card"></div>
+      <span class="psl-season-stage is-regular" id="stage">Regular season · Week 3 of 9</span>
+      <span class="psl-season-stage is-upcoming" id="stage-up">Upcoming</span>
+      <span class="psl-season-stage is-playoffs" id="stage-po">Playoffs · Quarterfinals</span>
+      <span class="psl-season-stage is-finished" id="stage-done">Completed</span>
+      <span class="psl-home-band-chip" id="active">Active</span>
       <a class="psl-match-back" href="/seasons/season-1" id="back">Season</a>
       <a class="psl-season-match-link" href="/seasons/season-1/matches/match-1" id="details">Match details</a>
       <button class="psl-match-link" id="match-link" type="button">How results work</button>
@@ -1061,6 +1071,13 @@ describe("app header, phone menu and shared pieces (#790)", () => {
       [id, ["border-color", "border"], "var(--border-color-strong)"],
       [id, "border-radius", radius],
       [id, ["background", "background-color"], "var(--psl-panel-bg)"]
+    ];
+    const status = (id: string): Array<[string, string | string[], string]> => [
+      [id, ["min-height", "height"], "1.625rem"],
+      [id, ["padding"], "0 0.625rem"],
+      [id, "border-radius", "13px"],
+      [id, ["font-size", "font"], "0.78125rem"],
+      [id, ["font-weight", "font"], "400"]
     ];
     const head = (id: string): Array<[string, string | string[], string | undefined]> => [
       [id, ["border-bottom"], "1px solid var(--border-color)"],
@@ -1090,6 +1107,20 @@ describe("app header, phone menu and shared pieces (#790)", () => {
         ...panel("match-band", "var(--radius-panel)"),
         ...panel("card", "12px"),
         ["week-card", ["background", "background-color"], "var(--psl-panel-bg)"],
+        // The mockups' .status: the Season band's stage and Home's Active chip, green, with .up, .po and .done.
+        ...status("stage"),
+        ...status("active"),
+        ...green("stage"),
+        ...green("active"),
+        ["stage-up", ["background", "background-color"], "var(--psl-blue-soft)"],
+        ["stage-up", ["border-color", "border"], "var(--psl-chip-blue-border)"],
+        ["stage-up", "color", "var(--psl-info-text)"],
+        ["stage-po", ["background", "background-color"], "var(--psl-chip-purple-bg)"],
+        ["stage-po", ["border-color", "border"], "var(--psl-chip-purple-border)"],
+        ["stage-po", "color", "var(--psl-chip-purple-text)"],
+        ["stage-done", ["background", "background-color"], "var(--psl-chip-done-bg)"],
+        ["stage-done", ["border-color", "border"], "var(--accent-gold)"],
+        ["stage-done", "color", "var(--accent-gold-hover)"],
         // 18: links and highlights in the lighter gold.
         ["back", "color", "var(--accent-gold-hover)"],
         ["details", "color", "var(--accent-gold-hover)"],
@@ -1130,7 +1161,12 @@ describe("app header, phone menu and shared pieces (#790)", () => {
       "--psl-error-text": "#f3cdbf",
       "--psl-info-bg": "rgba(77, 143, 201, 0.14)",
       "--psl-info-border": "rgba(91, 155, 213, 0.5)",
-      "--psl-info-text": "#d3e6f7"
+      "--psl-info-text": "#d3e6f7",
+      "--psl-chip-blue-border": "rgba(91, 155, 213, 0.55)",
+      "--psl-chip-purple-bg": "rgba(141, 104, 204, 0.2)",
+      "--psl-chip-purple-border": "rgba(141, 104, 204, 0.6)",
+      "--psl-chip-purple-text": "#e2d6f6",
+      "--psl-chip-done-bg": "rgba(201, 163, 95, 0.16)"
     };
     for (const [token, value] of Object.entries(mockup)) {
       expect(dark.get(token), token).toBe(value);
@@ -1140,7 +1176,7 @@ describe("app header, phone menu and shared pieces (#790)", () => {
       expect(lightOwn.has(token), token).toBe(true);
     }
     // The light theme's text tokens read on its cream panels.
-    for (const token of ["--psl-chip-green-text", "--psl-error-text", "--psl-info-text"]) {
+    for (const token of ["--psl-chip-green-text", "--psl-chip-purple-text", "--psl-error-text", "--psl-info-text"]) {
       expect(contrast(resolveColor(`var(${token})`, light), "#fff8e6"), token).toBeGreaterThanOrEqual(4.5);
     }
   });

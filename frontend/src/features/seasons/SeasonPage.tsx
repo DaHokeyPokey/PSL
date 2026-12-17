@@ -1899,11 +1899,13 @@ function matchStatus(match: ScheduleMatch): [string, "bad" | "done" | "muted" | 
       match.resultSummary.winnerUserId === match.playerOne?.id
         ? slotPlayerName(match.playerOne)
         : slotPlayerName(match.playerTwo);
+    // A hyphen, as the Season mockup draws every score (AID-692).
     const score = winnerFirstScore(
       match.resultSummary.winnerUserId,
       match.playerTwo?.id,
       match.resultSummary.playerOneGameWins,
-      match.resultSummary.playerTwoGameWins
+      match.resultSummary.playerTwoGameWins,
+      "-"
     );
     return [`${winnerName} won ${score}`, "done"];
   }

@@ -2753,8 +2753,8 @@ describe("season routes", () => {
     // The same text the schedule rows and the match page show for this match's agreed time.
     expect(within(matchTableRegion).getByText("Sun, Jun 7, 4:00 PM EDT")).toBeTruthy();
     expect(within(matchTableRegion).queryByText("(EST)")).toBeNull();
-    // The winner's games first (#676).
-    expect(within(matchTableRegion).getByText("Planeswalker won 2–1")).toBeTruthy();
+    // The winner's games first (#676), with a hyphen as the Season mockup draws scores (AID-692).
+    expect(within(matchTableRegion).getByText("Planeswalker won 2-1")).toBeTruthy();
     expect(within(matchTableRegion).queryByText("Match record 1-0")).toBeNull();
     const standingsTable = within(players).getByRole("table", { name: "Current standings" });
     expect(within(standingsTable).getByText("Games won")).toBeTruthy();
@@ -7673,8 +7673,8 @@ describe("season page weekly board match details", () => {
       within(board)
         .getByRole("article", { name: new RegExp(`: ${pairing}$`) })
         .querySelector(".psl-season-status")?.textContent;
-    expect(resultOf("Lee vs Max")).toBe("Max won 2–0");
-    expect(resultOf("Ana vs Ben")).toBe("Ana won 2–1");
+    expect(resultOf("Lee vs Max")).toBe("Max won 2-0");
+    expect(resultOf("Ana vs Ben")).toBe("Ana won 2-1");
   });
 
   it("applies the same rule to every week in the week picker", async () => {
@@ -9477,8 +9477,9 @@ describe("match page redesign (#733)", () => {
     renderAt("/seasons/season-1/matches/match-1");
 
     const band = await findBand();
-    expect(await within(band).findByText("You · 1st · 1-0")).toBeTruthy();
-    expect(within(band).getByText("2nd · 0-1")).toBeTruthy();
+    // Records with an en dash, as the Match mockup draws them (#790).
+    expect(await within(band).findByText("You · 1st · 1–0")).toBeTruthy();
+    expect(within(band).getByText("2nd · 0–1")).toBeTruthy();
     expect(within(band).getByText("VS")).toBeTruthy();
     expect(await within(band).findByText("Time not set")).toBeTruthy();
     expect(within(band).getByText("Week 1").parentElement?.textContent).toBe("Week 1 · Sat, Jun 6 – Fri, Jun 12");

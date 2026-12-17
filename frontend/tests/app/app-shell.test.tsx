@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { AppShell, SEASON_LINK_STORAGE_KEY } from "../../src/app/AppShell";
 import { timeZoneName } from "../../src/app/formatTime";
 import { AppRoutes } from "../../src/routes/AppRoutes";
-import { cascadedValue, cssRules, declarations } from "../cssCascade";
+import { browserCascadedValue, cascadedValue, cssRules, declarations } from "../cssCascade";
 import { headingProblems } from "../headings";
 import { switchTimeZone } from "../timeZone";
 
@@ -823,7 +823,13 @@ describe("AppShell", () => {
     );
 
     expect(await screen.findByRole("navigation", { name: "main navigation" })).toBeTruthy();
-    expect(screen.getByRole("status", { name: "Loading page…" })).toBeTruthy();
+    const loading = screen.getByRole("status", { name: "Loading page…" });
+    // The mockups' panel with muted text, not Bulma's blue info box (#790).
+    expect(loading.className).toBe("box psl-route-loading");
+    expect(browserCascadedValue(loading, ["border-color", "border"])).toBe("var(--border-color-strong)");
+    expect(browserCascadedValue(loading, "border-radius")).toBe("var(--radius-panel)");
+    expect(browserCascadedValue(loading, ["background", "background-color"])).toBe("var(--psl-panel-bg)");
+    expect(browserCascadedValue(loading, "color")).toBe("var(--text-secondary)");
 
     resolveLazyRoute?.({ default: () => <h1>Pending route</h1> });
     expect(await screen.findByRole("heading", { name: "Pending route" })).toBeTruthy();
