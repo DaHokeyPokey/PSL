@@ -2,6 +2,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { confirmStep, findStepDialog } from "../confirmStep";
+import { cascadedValue } from "../cssCascade";
 
 import {
   BASE_LIGHTNING_BOLT_CARD,
@@ -487,9 +488,13 @@ describe("Active deck workspace", () => {
     for (const step of switcher.querySelectorAll(".psl-vault-mobile-pane-step")) {
       expect(step.getAttribute("aria-hidden")).toBe("true");
     }
-    expect(cssAtRuleBlock("@media screen and (max-width: 1050px)")).toMatch(
-      /\n {2}\.psl-vault-context-row \.button \{\n {4}min-height: var\(--control-size\);/
+    // The context rows' buttons are the shared 36px button on phones too: no phone rule resizes them (#784).
+    expect(cssAtRuleBlock("@media screen and (max-width: 1050px)")).not.toContain(".psl-vault-context-row .button");
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<div class="psl-vault-context-row"><button class="button" id="context-action">Import</button></div>'
     );
+    expect(cascadedValue(document.getElementById("context-action")!, "min-block-size")).toBe("var(--control-size)");
   });
 
   it("numbers the mobile steps from the open panes when the deck sits on the left", async () => {
@@ -662,7 +667,7 @@ describe("Active deck workspace", () => {
       expect(within(deckStatus(deckPanel)).getByText("3 of 60 cards")).toBeTruthy();
     });
 
-    // The 24px box sits in a 44px label, and a click on the label toggles it too (#684).
+    // The 24px box sits in a 36px label, and a click on the label toggles it too (#684).
     const counterspellBox = within(deckListRow(deckPanel, "Counterspell")).getByRole("checkbox", {
       name: "Select Counterspell"
     });

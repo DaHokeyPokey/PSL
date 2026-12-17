@@ -35,7 +35,7 @@ export function DeckActionButtons({
   const action = (label: string, title: string, icon: ReactNode, onClick: () => void, disabled = false) => (
     <button
       aria-label={label}
-      className="button psl-vault-icon-button psl-deck-action-button"
+      className="button psl-button-icon"
       disabled={disabled}
       onClick={(event) => {
         // A row or deck box opens its deck on click; its actions don't.

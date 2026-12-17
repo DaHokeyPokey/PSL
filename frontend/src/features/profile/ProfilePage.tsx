@@ -1268,7 +1268,7 @@ function ProfileNotificationsPanel({
                       Accept invite
                     </button>
                     <button
-                      className="button psl-vault-action-button psl-vault-danger-button"
+                      className="button psl-vault-action-button is-danger is-outlined"
                       disabled={isSubmittingInviteAction}
                       onClick={() => onInviteAction("decline")}
                       type="button"

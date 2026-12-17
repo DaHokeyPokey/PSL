@@ -313,7 +313,7 @@ export function ImportPreviewReview({
                       </td>
                       <td>
                         {/* An unsupported section never imports, so it stays excluded; its reason is in this row. */}
-                        {/* The label is the box's 44px target (#684). */}
+                        {/* The label is the box's 36px target (#684). */}
                         <label className="psl-row-checkbox">
                           <input
                             aria-label={`Include ${label}`}

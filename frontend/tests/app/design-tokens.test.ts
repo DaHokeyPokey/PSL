@@ -1,4 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -147,7 +149,7 @@ describe("design tokens (#699)", () => {
       for (const words of label.querySelectorAll("span")) {
         expect(cascadedValue(words, "font-size")).toBeUndefined();
       }
-      // The select keeps its own size and the 44px hit target, and so does the label around it.
+      // The select keeps its own size and the 36px hit target, and so does the label around it.
       const select = label.querySelector("select")!;
       expect(cascadedValue(select, "font-size")).toBe("0.875rem");
       expect(cascadedValue(select, "min-block-size")).toBe("var(--control-size)");
@@ -278,5 +280,378 @@ describe("design tokens (#699)", () => {
       expect(onPageChange).toHaveBeenCalledTimes(1);
       expect(onPageChange).toHaveBeenCalledWith(1);
     }
+  });
+});
+
+// The mockups' fonts and buttons (#784, D-213): all 9 mockups share one type and button style.
+describe("mockup fonts and buttons (#784)", () => {
+  // A selector list's selectors; a comma inside :is(), :not() or :has() stays with its selector.
+  function selectors(list: string): string[] {
+    const parts = [""];
+    let depth = 0;
+    for (const character of list) {
+      if (character === "," && depth === 0) {
+        parts.push("");
+        continue;
+      }
+      depth += character === "(" ? 1 : character === ")" ? -1 : 0;
+      parts[parts.length - 1] += character;
+    }
+    return parts.map((part) => part.trim());
+  }
+
+  function sourceFiles(directory = "src"): string[] {
+    return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+      const path = join(directory, entry.name);
+      return entry.isDirectory() ? sourceFiles(path) : /\.tsx?$/.test(entry.name) ? [path] : [];
+    });
+  }
+
+  // The page classes that sit beside "button" in the markup, so a rule on one of them styles a button.
+  function pageButtonClasses(): Set<string> {
+    const classes = new Set<string>();
+    for (const file of sourceFiles()) {
+      for (const [, value] of readFileSync(file, "utf-8").matchAll(/["'`]([^"'`\n]*)["'`]/g)) {
+        const tokens = value.split(/\s+/);
+        if (tokens.includes("button")) {
+          tokens.filter((token) => /^(psl|login)-[\w-]+$/.test(token)).forEach((token) => classes.add(token));
+        }
+      }
+    }
+    return classes;
+  }
+
+  function renderButtons(markup: string): (id: string) => Element {
+    document.body.innerHTML = markup;
+    return (id) => document.getElementById(id)!;
+  }
+
+  it("loads Cinzel from 400 to 900, both faces, and Cormorant from 300 to 700, as the mockups do", () => {
+    const faces = cssRules().filter((rule) => rule.selector === "@font-face");
+    const weights = (family: string) =>
+      faces.filter((face) => face.body.includes(`font-family: "${family}";`)).map((face) => declarations(face.body, "font-weight"));
+    // The digits face (#675) keeps the main face's range, so the browser still joins them.
+    expect(weights("Cinzel")).toEqual([["400 900"], ["400 900"]]);
+    expect(weights("Cormorant Garamond")).toEqual([["300 700"]]);
+  });
+
+  it("draws nothing at 800 or 900, and Cormorant never above 700", () => {
+    const heavy = cssRules()
+      .filter((rule) => rule.selector !== "@font-face")
+      .filter((rule) => declarations(rule.body, "font-weight").some((weight) => /^(800|900|bolder)\b/.test(weight)))
+      .map((rule) => rule.selector);
+    expect(heavy).toEqual([]);
+    const heavyCormorant = cssRules()
+      .filter((rule) => declarations(rule.body, "font-family").includes("var(--psl-font-body)"))
+      .filter((rule) => declarations(rule.body, "font-weight").some((weight) => Number.parseInt(weight, 10) > 700))
+      .map((rule) => rule.selector);
+    expect(heavyCormorant).toEqual([]);
+  });
+
+  it("gives the Cinzel and Cormorant rules their mockup elements' weights and sizes", () => {
+    // [selector, weight, size]: no weight leaves the element's own; no size leaves the rule's size unchecked.
+    const fontRules: [string, string | undefined, string | undefined][] = [
+      // Labels and kickers, like the mockups' .mcard .k and .hm-k: Cinzel regular.
+      [".psl-current-season-message-head span", "400", "var(--psl-label-size)"],
+      [".psl-current-season-stage span", "400", "var(--psl-label-size)"],
+      [".psl-current-season-timeline span", "400", "var(--psl-label-size)"],
+      [".psl-create-season-stage::before", "400", "var(--psl-label-size)"],
+      [".psl-upcoming-queue-stage span,\n.psl-upcoming-queue-metrics span", "400", "var(--psl-label-size)"],
+      [".psl-season-kicker", "400", "var(--psl-section-cap-size)"],
+      [".psl-admin-role-flags small,\n.psl-admin-status-badge", "400", "0.72rem"],
+      [".psl-admin-role-summary dt", "400", "var(--psl-label-size)"],
+      [".psl-admin-member-pagination", "400", "0.82rem"],
+      [".psl-admin-health-card > span", "400", "var(--psl-label-size)"],
+      [".psl-home-band-eyebrow", "400", "var(--psl-label-size)"],
+      [".psl-profile-season-panel .psl-profile-season-kicker", "400", "var(--psl-section-cap-size)"],
+      [".psl-profile-season-stat dt", "400", "var(--psl-label-size)"],
+      [".psl-profile-league-stat dt", "400", "var(--psl-label-size)"],
+      [".psl-vault-inline-select-label", "400", "var(--psl-label-size)"],
+      [".psl-vault-inline-select", "400", undefined],
+      [".psl-vault-mana-choice", "400", undefined],
+      [".psl-folder-tab", "400", undefined],
+      // Copy, like the sign-in card's .ac-sub and the profile's .empty: Cormorant regular.
+      [".login-slogan", "400", "1.0625rem"],
+      [".psl-profile-league-insights-empty", "400", "1.08rem"],
+      // Panel titles, like the mockups' .ph3: Cinzel regular at 15px.
+      [".psl-season-panel-title", "400", "0.9375rem"],
+      [".psl-vault-pane-heading", "400", "0.9375rem"],
+      [".psl-vault-page .psl-library-heading-title", "400", "0.9375rem"],
+      // Table headers, like the mockups' th: 600.
+      [".psl-admin-rbac-table th", "600", undefined],
+      [".psl-admin-member-table th", "600", "0.78rem"],
+      [".psl-profile-history-table th", "600", "var(--psl-label-size)"],
+      [".psl-deck-library-table th", "600", "var(--psl-label-size)"],
+      // Values and button-like text, like the profile's .kv2 b and .bigav .cam: 600, and 500 under the win rate.
+      [".psl-profile-sidebar-item", "600", "0.82rem"],
+      [".psl-profile-picture-edit-overlay", "600", "0.85rem"],
+      [".psl-profile-season-stat dd", "600", "1.22rem"],
+      [".psl-profile-league-stat dd", "600", "1.3rem"],
+      [".psl-profile-win-rate-center span", "500", "1rem"],
+      // Page, band and card titles, names, scores and counts: 700.
+      [".psl-season-emblem", "700", "0.9375rem"],
+      [".psl-season-band-name", "700", "1.5rem"],
+      [".psl-season-champion-name", undefined, "1.125rem"],
+      [".psl-match-player-name b", "700", "1.375rem"],
+      [".psl-match-score", "700", "2.25rem"],
+      [".psl-navbar-page-title", "700", "clamp(0.9375rem, 2vw, 1.375rem)"],
+      [".psl-home-hero-name", "700", "1.625rem"],
+      [".psl-home-band-emblem", "700", "0.9375rem"],
+      [".psl-home-tile-title", "700", "1rem"],
+      [".psl-profile-stat-grid span", "700", undefined],
+      [".psl-profile-sidebar-panel h2", "700", "1.35rem"],
+      [".psl-profile-section-page h2", "700", "1.08rem"],
+      [".psl-profile-season-panel h3", "700", "clamp(1.65rem, 3vw, 2.25rem)"],
+      [".psl-profile-current-season-heading h3", "700", "1.55rem"],
+      [".psl-profile-win-rate-center strong", "700", "1.75rem"],
+      [".psl-profile-streak-chip", "700", undefined],
+      [".psl-deck-card-stack-count", "700", "0.82rem"],
+      [".psl-vault-search-card-image-empty", "700", "0.71875rem"],
+      [".psl-card-inspector .psl-card-inspector-name", "700", "1.35rem"],
+      [".psl-source-home-card,\n.psl-deck-home-card", "700", undefined],
+      [".psl-deck-builder-header h2", "700", "1.25rem"],
+      [".psl-deck-box-card-name", "700", "0.875rem"],
+      [".psl-card-image-fallback-name", "700", "0.71875rem"]
+    ];
+    for (const [selector, weight, size] of fontRules) {
+      // The rule that sets its font, not a phone layout's later size for it.
+      const rule =
+        cssRules().find(
+          (candidate) =>
+            candidate.selector === selector && /var\(--psl-font-(display|body)\)/.test(candidate.body)
+        )?.body ?? "";
+      expect(rule, selector).not.toBe("");
+      expect(declarations(rule, "font-weight"), selector).toEqual(weight ? [weight] : []);
+      if (size) {
+        expect(declarations(rule, "font-size"), selector).toEqual([size]);
+      }
+    }
+  });
+
+  it("draws every .button as the mockups' .btn, with their small, in-line, icon and ghost sizes", () => {
+    const byId = renderButtons(`
+      <button class="button" id="default">Season rules</button>
+      <button class="button is-small" id="small">Weekly Add</button>
+      <button class="button psl-button-inline" id="inline">Search</button>
+      <button class="button psl-button-icon" id="icon">⋯</button>
+      <button class="button is-small psl-button-icon" id="pager">‹</button>
+      <button class="button is-ghost" id="ghost">Cancel</button>`);
+    expect(cssRule(DARK_THEME)).toContain("--control-size: 2.25rem;");
+
+    const button = byId("default");
+    expect(cascadedValue(button, "min-block-size")).toBe("var(--control-size)");
+    expect(cascadedValue(button, "padding")).toBe("0 0.875rem");
+    expect(cascadedValue(button, "gap")).toBe("0.4375rem");
+    expect(cascadedValue(button, "border-radius")).toBe("var(--radius-control)");
+    expect(cascadedValue(button, "font-family")).toBe("var(--psl-font-display)");
+    expect(cascadedValue(button, "font-size")).toBe("0.8125rem");
+    expect(cascadedValue(button, "font-weight")).toBe("600");
+    expect(cascadedValue(button, "letter-spacing")).toBe("0.03em");
+
+    // Small and in-line buttons keep their sizes: #684's 44px floor gave every button full size.
+    expect(cascadedValue(byId("small"), "min-block-size")).toBe("1.875rem");
+    expect(cascadedValue(byId("small"), "font-size")).toBe("0.75rem");
+    expect(cascadedValue(byId("small"), "padding")).toBe("0 0.625rem");
+    expect(cascadedValue(byId("inline"), "min-block-size")).toBe("1.75rem");
+    expect(cascadedValue(byId("inline"), "height")).toBe("1.75rem");
+    expect(cascadedValue(byId("inline"), "font-size")).toBe("0.75rem");
+    // Icon buttons are square: 36px, and 30px for a pager's small ones.
+    expect(cascadedValue(byId("icon"), "width")).toBe("var(--control-size)");
+    expect(cascadedValue(byId("icon"), "padding")).toBe("0");
+    expect(cascadedValue(byId("icon"), "justify-content")).toBe("center");
+    // A crowded row doesn't squeeze it out of square.
+    expect(cascadedValue(byId("icon"), "flex-shrink")).toBe("0");
+    expect(cascadedValue(byId("pager"), "width")).toBe("1.875rem");
+    expect(cascadedValue(byId("pager"), "min-block-size")).toBe("1.875rem");
+
+    const ghost = byId("ghost");
+    expect(cascadedValue(ghost, "padding")).toBe("0 0.375rem");
+    expect(cascadedValue(ghost, "font-family")).toBe("var(--psl-font-ui)");
+    expect(cascadedValue(ghost, "font-size")).toBe("0.84375rem");
+    expect(cascadedValue(ghost, "font-weight")).toBe("500");
+    expect(cascadedValue(ghost, "letter-spacing")).toBe("0");
+
+    // No minimum that would cancel those sizes again.
+    expect(cssRules().flatMap((rule) => declarations(rule.body, "font-size")).filter((size) => size.includes("max("))).toEqual(
+      []
+    );
+  });
+
+  it("sizes fields, tabs and menu items as the mockups draw them, and nothing below a 24px target", () => {
+    const byId = renderButtons(`
+      <input class="input" id="input" />
+      <div class="select"><select id="select"></select></div>
+      <input class="input is-small" id="small-input" />
+      <div class="select is-small"><select id="small-select"></select></div>
+      <button role="tab" id="tab">Standings</button>
+      <button role="menuitem" id="item">Log out</button>
+      <button id="plain">Open</button>`);
+    for (const id of ["input", "select"]) {
+      expect(cascadedValue(byId(id), "min-block-size"), id).toBe("var(--control-size)");
+      expect(cascadedValue(byId(id), "font-size"), id).toBe("0.875rem");
+    }
+    for (const id of ["small-input", "small-select"]) {
+      expect(cascadedValue(byId(id), "min-block-size"), id).toBe("1.875rem");
+      expect(cascadedValue(byId(id), "font-size"), id).toBe("0.75rem");
+    }
+    expect(cascadedValue(byId("tab"), "min-block-size")).toBe("1.75rem");
+    expect(cascadedValue(byId("tab"), "font-size")).toBe("0.8125rem");
+    expect(cascadedValue(byId("item"), "min-block-size")).toBe("1.875rem");
+    expect(cascadedValue(byId("item"), "font-size")).toBe("0.84375rem");
+    // A plain button keeps its text's size and is as tall as a mockup button.
+    expect(cascadedValue(byId("plain"), "min-block-size")).toBe("var(--control-size)");
+    expect(cascadedValue(byId("plain"), "font-size")).toBe("inherit");
+
+    // WCAG 2.2 AA: no rule lowers a button, field, tab or menu item's minimum height under 24px. Every one of them has a
+    // minimum from the rules above (a checkbox 24px), and a height can't go below it.
+    expect(cssRule('input[type="checkbox"]')).toContain("min-block-size: 1.5rem;");
+    const control = /(^|[\s>+~(,])(button|input|select|textarea)(?![\w-])|\.(button|input|textarea)(?![\w-])|\[role="(button|tab|menuitem)"\]/;
+    const tooSmall = cssRules()
+      .filter((rule) => control.test(rule.selector))
+      .flatMap((rule) =>
+        ["min-height", "min-block-size"].flatMap((property) =>
+          declarations(rule.body, property).map((value) => `${rule.selector} ${property}: ${value}`)
+        )
+      )
+      .filter((declaration) => {
+        const size = /: ([\d.]+)(rem|px)?$/.exec(declaration);
+        return size !== null && Number(size[1]) * (size[2] === "rem" ? 16 : 1) < 24;
+      });
+    expect(tooSmall).toEqual([]);
+  });
+
+  it("fills the shared button variants from the theme, readable in both themes", () => {
+    const byId = renderButtons(`
+      <button class="button" id="default">Season rules</button>
+      <button class="button is-light" id="light">Back</button>
+      <button class="button is-primary" id="primary">Weekly Add</button>
+      <button class="button" aria-pressed="true" id="on">⋯</button>
+      <button class="button is-ghost" id="ghost">Cancel</button>
+      <button class="button is-danger is-outlined" id="danger">Cancel season</button>`);
+    // [background, border, text]; a see-through fill reads against the panel behind it.
+    const fills: Record<string, [string, string, string]> = {
+      default: ["var(--bg-secondary)", "var(--border-color-strong)", "var(--text-primary)"],
+      light: ["var(--bg-secondary)", "var(--border-color-strong)", "var(--text-primary)"],
+      primary: ["var(--accent-gold)", "var(--accent-gold)", "var(--interactive-text)"],
+      on: ["var(--psl-gold-soft)", "var(--accent-gold)", "var(--accent-gold-hover)"],
+      ghost: ["transparent", "transparent", "var(--text-secondary)"],
+      danger: ["var(--bg-secondary)", "var(--danger-border)", "var(--danger-text)"]
+    };
+    for (const [id, [background, border, text]] of Object.entries(fills)) {
+      expect(cascadedValue(byId(id), "background"), id).toBe(background);
+      expect(cascadedValue(byId(id), "border-color"), id).toBe(border);
+      expect(cascadedValue(byId(id), "color"), id).toBe(text);
+      // Its colors come from the theme, so the light theme has its own.
+      expect(`${background} ${border} ${text}`, id).not.toMatch(colorLiteral);
+    }
+    for (const [theme, variables] of themes()) {
+      for (const [id, [background, , text]] of Object.entries(fills)) {
+        const behind = /^var\(--(bg-secondary|accent-gold)\)$/.test(background) ? background : "var(--bg-secondary)";
+        expect(
+          contrast(resolveColor(text, variables), resolveColor(behind, variables)),
+          `${id}, ${theme} theme`
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    // The pointer and the keyboard both show which button they are on.
+    expect(cascadedValue(byId("default"), "border-color", [":hover"])).toBe("var(--accent-gold)");
+    expect(cascadedValue(byId("default"), "border-color", [":focus-visible"])).toBe("var(--accent-gold)");
+    // ...without taking over a variant's or another component's own hover, or turning a link button's text link-blue.
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<button class="button psl-set-filter-expand" id="expand">▸</button>
+       <button class="button psl-avatar-button" id="avatar">AB</button>
+       <a class="button" href="/seasons" id="link">Back to season page</a>`
+    );
+    expect(cascadedValue(byId("expand"), "border-color", [":hover"])).toBe("transparent");
+    expect(cascadedValue(byId("avatar"), "border-color", [":hover"])).toBe("var(--psl-green)");
+    expect(cascadedValue(byId("ghost"), "border-color", [":hover"])).toBe("transparent");
+    expect(cascadedValue(byId("link"), "color", [":hover"])).toBe("var(--text-primary)");
+  });
+
+  it("keeps the Home band's buttons readable in the light theme, where the band stays dark", () => {
+    const light = themes()[1][1];
+    const band = new Map([...light, ...themeVariables(':root[data-psl-theme="light"] .psl-home-band')]);
+    // Try again is a default button, Continue season a primary one.
+    for (const [text, fill] of [
+      ["var(--text-primary)", "var(--bg-secondary)"],
+      ["var(--interactive-text)", "var(--accent-gold)"]
+    ]) {
+      expect(contrast(resolveColor(text, band), resolveColor(fill, band)), `${text} on ${fill}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("keeps one button style: page rules only place their buttons, and the Vault's copies are gone (D-211)", () => {
+    const vaultCopies = [
+      "psl-vault-row-button",
+      "psl-vault-primary-button",
+      "psl-vault-icon-button",
+      "psl-vault-page-button",
+      "psl-vault-danger-button"
+    ];
+    expect(vaultCopies.filter((name) => appStyles.includes(`.${name}`))).toEqual([]);
+    expect(
+      sourceFiles().filter((file) => vaultCopies.some((name) => readFileSync(file, "utf-8").includes(name)))
+    ).toEqual([]);
+
+    // A button's size, weight and fill belong to the shared style.
+    const look = [
+      "background",
+      "background-color",
+      "border",
+      "border-color",
+      "color",
+      "font-family",
+      "font-size",
+      "font-weight",
+      "letter-spacing",
+      "line-height",
+      "height",
+      "min-height",
+      "min-block-size",
+      "padding",
+      "padding-inline",
+      "padding-left",
+      "padding-right"
+    ];
+    const shared =
+      /^a?\.button(\.is-[\w-]+|\.psl-button-[\w-]+|\[(disabled|aria-disabled="true"|aria-pressed="true")\]|:(hover|focus-visible|active|disabled)|:(not|where)\([^)]*\))*$/;
+    // The selector's last compound: a combinator inside :where() or :not() doesn't start one.
+    const subjectOf = (selector: string) => {
+      let depth = 0;
+      let start = 0;
+      [...selector].forEach((character, index) => {
+        depth += character === "(" ? 1 : character === ")" ? -1 : 0;
+        if (depth === 0 && /[\s>+~]/.test(character)) {
+          start = index + 1;
+        }
+      });
+      return selector.slice(start);
+    };
+    // Drawn as something other than a mockup button, so they keep their own look.
+    const otherComponents = [
+      ".psl-avatar-button", // the navbar avatar (the mockups' .avatar)
+      ".psl-navbar-burger", // the phone menu toggle
+      ".psl-profile-sidebar-item", // the profile's side navigation (Profile redesign, #707)
+      ".psl-filter-dropdown-trigger", // a select field (the mockups' .field.select)
+      ".psl-filter-clear-option", // a dropdown menu's Clear row
+      ".psl-create-season-set-option", // a dropdown menu's set row
+      ".psl-set-filter-expand", // a set group's disclosure arrow
+      ".psl-create-season-check-go", // a checklist row's link
+      ".psl-season-week-picker-step" // the Season page's own buttons move in #785
+    ];
+    const classes = pageButtonClasses();
+    const offenders = cssRules().flatMap((rule) => {
+      const pageButtons = selectors(rule.selector).filter((selector) => {
+        const subject = subjectOf(selector);
+        const isButton =
+          /\.button(?![\w-])/.test(subject) ||
+          [...subject.matchAll(/\.([\w-]+)/g)].some(([, name]) => classes.has(name));
+        return isButton && !shared.test(selector) && !otherComponents.some((name) => subject.includes(name));
+      });
+      const set = look.filter((property) => declarations(rule.body, property).length > 0);
+      return pageButtons.length > 0 && set.length > 0 ? [`${pageButtons.join(", ")}: ${set.join(", ")}`] : [];
+    });
+    expect(offenders).toEqual([]);
   });
 });

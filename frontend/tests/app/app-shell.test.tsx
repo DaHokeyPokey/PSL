@@ -3376,21 +3376,21 @@ describe("AppShell", () => {
     // Its eyebrow sits on the blue glow's peak, where the gold is 4.34:1; the lighter gold is 5.71:1.
     expect(cssRule(".psl-home-band-eyebrow")).toContain("color: var(--accent-gold-hover);");
     expect(cssRule('input[type="checkbox"]')).toContain("min-inline-size: 1.5rem;\n  min-block-size: 1.5rem;");
-    // The permission tree's expander is 44px wide too: the label beside it doesn't open it.
+    // The permission tree's expander is 36px wide too: the label beside it doesn't open it.
     expect(cssRule(".psl-admin-permission-tree-expander")).toContain("min-inline-size: var(--control-size);");
-    // A checkbox's label in a list is its 44px target; the menus holding them scroll past 18rem.
+    // A checkbox's label in a list is its 36px target; the menus holding them scroll past 18rem.
     expect(
       cssRule(".psl-filter-option,\n.psl-deck-library-columns-menu .checkbox,\n.psl-upcoming-candidate-select")
     ).toContain("min-block-size: var(--control-size);");
     expect(cssRule(".psl-filter-option")).not.toContain("min-height");
     expect(cssRule(".psl-filter-dropdown-menu")).toContain("max-height: 18rem;\n  padding: 0.5rem;\n  overflow: auto;");
     expect(cssRule(".psl-deck-library-columns-menu")).toContain("max-height: 18rem;\n  overflow: auto;");
-    // A row checkbox with no label text gets a 44px label around its 24px box; its cell drops its vertical padding.
+    // A row checkbox with no label text gets a 36px label around its 24px box; its cell drops its vertical padding.
     expect(
       cssRule(".psl-commissioner-main-table-checkbox,\n.psl-admin-role-pill-list button,\n.psl-row-checkbox")
     ).toContain("min-inline-size: var(--control-size);\n  min-block-size: var(--control-size);");
     expect(cssRule("td:has(> .psl-row-checkbox)")).toContain("padding-block: 0;");
-    // The filter menus' Clear button and the set group's expand button are 44px too.
+    // The filter menus' Clear button and the set group's expand button are 36px too.
     expect(cssRule(".button.psl-filter-clear-option")).toContain("min-height: var(--control-size);");
     expect(cssRule(".psl-set-filter-expand")).toContain("width: var(--control-size);\n  height: var(--control-size);");
     expect(cssRule(".psl-set-filter-group-header")).toContain("grid-template-columns: minmax(0, 1fr) var(--control-size);");
@@ -3993,7 +3993,8 @@ describe("AppShell", () => {
     expect(appStyles).toContain("--card-bg: #18120f;");
     expect(appStyles).toContain("--accent-gold: #c9a35f;");
     expect(appStyles).toContain("--accent-red: #873b2c;");
-    expect(appStyles).toContain("--control-size: 2.75rem;");
+    // The mockups' 36px controls (#784; #684's 44px before them).
+    expect(appStyles).toContain("--control-size: 2.25rem;");
     expect(appStyles.match(/--control-size:/g)).toHaveLength(1);
     expect(appStyles).toContain(':root[data-psl-theme="light"]');
     expect(appStyles).not.toContain("Example theme alignment");

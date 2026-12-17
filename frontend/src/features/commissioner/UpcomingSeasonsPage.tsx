@@ -542,7 +542,7 @@ export function UpcomingSeasonsPage() {
                 aria-label={
                   isSeasonExpanded ? "Collapse upcoming season" : "Expand upcoming season"
                 }
-                className="button psl-vault-action-button psl-upcoming-collapse-button"
+                className="button psl-vault-action-button psl-button-icon psl-upcoming-collapse-button"
                 onClick={() => toggleSeasonCollapsed(selectedSeason)}
                 type="button"
               >
@@ -639,7 +639,7 @@ export function UpcomingSeasonsPage() {
                         <span>Edit rules</span>
                       </button>
                       <button
-                        className="button psl-vault-action-button psl-upcoming-cancel-season-button"
+                        className="button psl-vault-action-button is-danger is-outlined"
                         disabled={isCancelingSeason}
                         onClick={requestCancelSeason}
                         type="button"
@@ -786,7 +786,7 @@ export function UpcomingSeasonsPage() {
                         aria-controls={`upcoming-schedule-details-${selectedSeason.id}`}
                         aria-expanded={!isScheduleCollapsed}
                         aria-label={isScheduleCollapsed ? "Expand schedule" : "Collapse schedule"}
-                        className="button psl-vault-action-button psl-upcoming-collapse-button"
+                        className="button psl-vault-action-button psl-button-icon psl-upcoming-collapse-button"
                         onClick={toggleScheduleCollapsed}
                         type="button"
                       >

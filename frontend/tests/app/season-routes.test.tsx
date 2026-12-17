@@ -2888,8 +2888,9 @@ describe("season routes", () => {
     const css = readFileSync("src/styles/app.css", "utf8");
     const controlsRule = css.match(/\.psl-season-vault-back-link,\s*\.psl-season-vault-weekly-add-button \{[^}]+\}/)?.[0] ?? "";
     expect(controlsRule).not.toContain("position: absolute");
-    expect(controlsRule).toContain("background: transparent");
-    expect(controlsRule).toContain("border: 1px solid");
+    // The strip's buttons take the shared button look, not a fill of their own (#784, D-211).
+    expect(controlsRule).not.toContain("background");
+    expect(controlsRule).not.toContain("border");
     expect(controlsRule).toContain("transition: none");
     expect(controlsRule).toContain("appearance: none");
     // One strip above the workspace (#674): ‹ Back to season page, then Weekly Add with its note or error beside it.
