@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useCallback, useId, useState, type ReactNode } from "react";
 
 import { ConfirmationDialog } from "./ConfirmationDialog";
 import { ToastNotification } from "./ToastNotification";
@@ -38,10 +38,10 @@ export function useConfirmAction() {
     setSuccess((current) => ({ id: (current?.id ?? 0) + 1, message }));
   }
 
-  function cancel() {
+  const cancel = useCallback(() => {
     setRequest(null);
     setError(null);
-  }
+  }, []);
 
   async function confirm(chooseAlternative = false) {
     const current = request;
@@ -109,5 +109,13 @@ export function useConfirmAction() {
     </>
   );
 
-  return { confirmAction, confirmElements, showSuccess };
+  return {
+    // Closes the open step without running its action, as its Cancel button does (#735).
+    cancelAction: cancel,
+    confirmAction,
+    confirmElements,
+    // A step is open and its action not yet running, so cancelAction can still stop it.
+    isAwaitingConfirm: request !== null && !isPending,
+    showSuccess
+  };
 }

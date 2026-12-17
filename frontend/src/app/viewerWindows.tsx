@@ -50,6 +50,8 @@ export type PslAnnouncement =
   | { type: "profile-deck-imported"; deck: ProfileDeckSummary }
   // A deck renamed (#466), so open pages and windows show its new name. A season deck carries its season.
   | { type: "deck-renamed"; deckId: string; name: string; seasonId?: string }
+  // A match's result or agreed time changed on its match page, so that match's other open pages reload it (#735).
+  | { type: "match-result-changed"; seasonId: string; matchId: string }
   // An Import window asks the page that opened it whether its Vault has unsaved changes; the page answers.
   | { type: "vault-draft-query"; pageId: string }
   | { type: "vault-draft"; pageId: string; dirty: boolean }
