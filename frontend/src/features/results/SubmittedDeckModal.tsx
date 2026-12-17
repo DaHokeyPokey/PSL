@@ -376,15 +376,27 @@ export function SubmittedDeckModal({
   );
 }
 
+// The played deck under the newest name a rename gave it, by its season deck id.
+function withRename(played: ResultSubmission, renames: Map<string, string>): ResultSubmission {
+  const deck = played.submittedDeck;
+  const name = deck?.seasonDeckId ? renames.get(deck.seasonDeckId) : undefined;
+  return deck && name !== undefined ? { ...played, submittedDeck: { ...deck, currentDeckName: name } } : played;
+}
+
 // A match's played deck in its own window (#475). The server decides which decks this viewer may see (#452),
 // and a forfeit or cancelled match has no deck played, as in Deck used.
 export function SubmittedDeckWindow() {
   const { matchId, seasonId, submissionId } = useParams();
   const [searchParams] = useSearchParams();
-  const [submission, setSubmission] = useState<ResultSubmission | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // The deck shown, or why there is none; never both.
+  const [{ error, submission }, setView] = useState<{ error: string | null; submission: ResultSubmission | null }>({
+    error: null,
+    submission: null
+  });
   // Bumped when this match's result changes in another page (#755); a reload that finds no deck closes the window.
   const [resultChanges, setResultChanges] = useState(0);
+  // Every rename heard for this season, by deck id: a read already on its way carries the older name (#755).
+  const renamesRef = useRef(new Map<string, string>());
   // The page that opened the window names the player (#755); the League Table only for an address without it.
   const openerName = searchParams.get("player");
   const standingsName = useSeasonPlayerName(seasonId, openerName ? undefined : submission?.userId);
@@ -395,12 +407,12 @@ export function SubmittedDeckWindow() {
   useAnnouncements((message) => {
     if (message.type === "match-result-changed" && message.seasonId === seasonId && message.matchId === matchId) {
       setResultChanges((count) => count + 1);
-    } else if (message.type === "deck-renamed" && message.seasonId === seasonId && message.deckId === deck?.seasonDeckId) {
-      setSubmission((current) =>
-        current?.submittedDeck
-          ? { ...current, submittedDeck: { ...current.submittedDeck, currentDeckName: message.name } }
-          : current
-      );
+    } else if (message.type === "deck-renamed" && message.seasonId === seasonId) {
+      renamesRef.current.set(message.deckId, message.name);
+      setView((current) => ({
+        ...current,
+        submission: current.submission && withRename(current.submission, renamesRef.current)
+      }));
     }
   });
 
@@ -409,6 +421,14 @@ export function SubmittedDeckWindow() {
       return;
     }
     let isMounted = true;
+    // No deck to show any more: a reset, cancel, forfeit or denial. The window closes, as the in-page viewer does
+    // after a change, and shows why in case the browser keeps it open.
+    const showNoDeck = (message: string) => {
+      setView({ error: message, submission: null });
+      if (resultChanges > 0) {
+        window.close();
+      }
+    };
     loadMatchResult(seasonId, matchId).then(
       (result) => {
         const played =
@@ -418,26 +438,23 @@ export function SubmittedDeckWindow() {
         if (!isMounted) {
           return;
         }
-        // A reset, cancel or forfeit took the shown deck away: the window closes, as the in-page viewer does.
-        if (!played && resultChanges > 0) {
-          window.close();
-          return;
+        if (played) {
+          setView({ error: null, submission: withRename(played, renamesRef.current) });
+        } else {
+          showNoDeck("This deck is not available.");
         }
-        setSubmission(played ?? null);
-        setError(played ? null : "This deck is not available.");
       },
       (caught: unknown) => {
         if (!isMounted) {
           return;
         }
-        if (resultChanges > 0) {
-          // A reset leaves no result; any other failed reload keeps the deck shown.
-          if (caught instanceof ApiClientError && caught.status === 404) {
-            window.close();
-          }
+        const message = safeSeasonWindowError(caught, "This deck is not available.", "We could not load this deck.");
+        if (caught instanceof ApiClientError && (caught.status === 403 || caught.status === 404)) {
+          showNoDeck(message);
           return;
         }
-        setError(safeSeasonWindowError(caught, "This deck is not available.", "We could not load this deck."));
+        // Any other failed reload keeps a shown deck; with none yet, the window says it couldn't load.
+        setView((current) => (current.submission ? current : { error: message, submission: null }));
       }
     );
     return () => {

@@ -17,6 +17,7 @@ import {
   ANNOUNCEMENT_LOST_NOTE,
   announce,
   askOpener,
+  OPEN_DECK_REPLY_TIMEOUT_MS,
   OPENER_UNREACHABLE,
   type OpenerRequest,
   useAnnouncements,
@@ -62,6 +63,7 @@ function safeImportPreviewError(error: unknown): string {
 }
 
 const NOTHING_CHANGED = "Import could not be completed. No changes were made.";
+const OPEN_DECK_REFUSED = "The PSL page that opened this window couldn't open the deck. Try again, or open it from there.";
 const OUTCOME_UNKNOWN =
   "We couldn't confirm whether the import finished. Reload the page to see your current Vault and decks before importing again.";
 
@@ -86,6 +88,8 @@ function commitFailure(error: unknown): CommitError {
 type ProfileImport = {
   // The page takes what a commit returned, so it never shows or saves a stale Vault or deck list (AID-097).
   onDeckImported: (deck: ProfileDeckSummary) => void;
+  // The Import window waits for the page that opened it to open the deck (#755).
+  isOpeningDeck?: boolean;
   onOpenDeck: (deckId: string) => void;
   // The Import window reloads the page that opened it after an unknown outcome, never itself (#755).
   onReloadPage?: () => void;
@@ -332,8 +336,14 @@ export function ImportWizardDialog(
             Open Vault
           </button>
         ) : (
-          <button className="button psl-vault-action-button" onClick={() => props.onOpenDeck(result.deck.id)} type="button">
-            Open Deck
+          <button
+            aria-busy={props.isOpeningDeck || undefined}
+            className="button psl-vault-action-button"
+            disabled={props.isOpeningDeck}
+            onClick={() => props.onOpenDeck(result.deck.id)}
+            type="button"
+          >
+            {props.isOpeningDeck ? "Opening the deck…" : "Open Deck"}
           </button>
         )}
       </>
@@ -713,8 +723,10 @@ export function ImportWindow() {
   const [vaultIsDirty, setVaultIsDirty] = useState(false);
   // The import saved, but the other pages could not be told about it.
   const [wasAnnouncementLost, setWasAnnouncementLost] = useState(false);
-  // Open Deck or Reload page found no page that opened the window (#755).
+  // Open Deck or Reload page found no page that opened the window, or that page couldn't open the deck (#755).
   const [openerError, setOpenerError] = useState<string | null>(null);
+  // Open Deck is out: its button is busy, so a second click can't send it again.
+  const [isOpeningDeck, setIsOpeningDeck] = useState(false);
 
   useAnnouncements((message) => {
     if (message.type === "vault-draft" && message.pageId === openerId) {
@@ -729,17 +741,30 @@ export function ImportWindow() {
   }, [openerId]);
 
   // Closes only once the page that opened the window answers that it took the command (#755).
-  async function askOpenerOrSay(request: OpenerRequest | null, whatToDo: string): Promise<boolean> {
+  async function askOpenerOrSay(request: OpenerRequest | null, whatToDo: string, timeoutMs?: number): Promise<boolean> {
     setOpenerError(null);
-    if (request && (await askOpener(request))) {
-      return true;
+    const reply = request ? await askOpener(request, timeoutMs) : null;
+    if (!reply) {
+      setOpenerError(`${OPENER_UNREACHABLE} ${whatToDo}`);
+      return false;
     }
-    setOpenerError(`${OPENER_UNREACHABLE} ${whatToDo}`);
-    return false;
+    // The page answered but couldn't load the deck, so nothing opened there.
+    if (reply.refused) {
+      setOpenerError(OPEN_DECK_REFUSED);
+      return false;
+    }
+    return true;
   }
 
   async function openDeck(deckId: string) {
-    if (await askOpenerOrSay(openerId ? { deckId, pageId: openerId, type: "open-deck" } : null, "Open the deck from there.")) {
+    setIsOpeningDeck(true);
+    const isOpen = await askOpenerOrSay(
+      openerId ? { deckId, pageId: openerId, type: "open-deck" } : null,
+      "Open the deck from there.",
+      OPEN_DECK_REPLY_TIMEOUT_MS
+    );
+    setIsOpeningDeck(false);
+    if (isOpen) {
       window.close();
     }
   }
@@ -762,6 +787,7 @@ export function ImportWindow() {
       ) : null}
       <ImportWizardDialog
         inWindow
+        isOpeningDeck={isOpeningDeck}
         onClose={() => window.close()}
         onDeckImported={(deck) => setWasAnnouncementLost(!announce({ deck, type: "profile-deck-imported" }))}
         onOpenDeck={(deckId) => void openDeck(deckId)}

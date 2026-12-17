@@ -191,15 +191,20 @@ export function ActiveDeckHeader({
         <span className="psl-vault-row-spacer" />
         {deck ? (
           <>
-            <details className="psl-active-deck-menu" ref={menuRef}>
+            <details
+              className="psl-active-deck-menu"
+              // Escape closes the menu from ⋯ or any item, and focus goes back to ⋯.
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && menuRef.current?.open) {
+                  menuRef.current.open = false;
+                  menuRef.current.querySelector("summary")?.focus();
+                }
+              }}
+              ref={menuRef}
+            >
               <summary
                 aria-label="More deck actions"
                 className="button psl-vault-row-button psl-vault-icon-button"
-                onKeyDown={(event) => {
-                  if (event.key === "Escape" && menuRef.current) {
-                    menuRef.current.open = false;
-                  }
-                }}
                 title="More deck actions"
               >
                 <MoreHorizontal aria-hidden="true" className="psl-vault-icon" size={16} />

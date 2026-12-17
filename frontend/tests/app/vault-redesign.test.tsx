@@ -1,14 +1,21 @@
-import { describe, expect, it } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import {
+  addSearchCardToDeck,
   BASE_LIGHTNING_BOLT_CARD,
   createDeckFromHome,
   dragSelectedTileToTarget,
   findNamedCardTile,
+  generatedSearchCards,
+  jsonResponse,
   normalizedAppStyles,
+  openDeckFromHome,
+  profileVaultCardFixture,
+  profileVaultEnvelope,
   renderVaultRoute,
+  requestUrl,
   searchPaneCards,
   vaultRouteFetch
 } from "./vault-test-support";
@@ -93,6 +100,97 @@ describe("Vault / Deck Builder panes (#674, #682)", () => {
     expect(within(pane("right")).getByRole("tab", { name: "Decks" }).className).not.toContain("drop");
   });
 
+  // An open deck's tabs sit inside the deck, but a card let go on its Vault tab goes to the Vault only (#682).
+  it("adds cards let go on an open deck's Vault tab to the Vault only, and cards let go on the deck to the deck", async () => {
+    const user = userEvent.setup();
+    await renderPanes(user, "Card search", "Decks");
+    await createDeckFromHome(user, "Burn");
+    await searchPaneCards(user, pane("left"), "Lightning");
+    const selectBolt = async () => {
+      const tile = await findNamedCardTile(pane("left"), BASE_LIGHTNING_BOLT_CARD);
+      await user.click(within(tile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+      return tile;
+    };
+
+    // A pointer drag, let go on the tab.
+    fireEvent.mouseDown(await selectBolt(), { clientX: 10, clientY: 10 });
+    fireEvent.mouseUp(within(pane("right")).getByRole("tab", { name: "Vault" }), { clientX: 80, clientY: 80 });
+    await waitFor(() => expect(pane("right").getAttribute("aria-label")).toBe("Vault"));
+    expect(await within(pane("right")).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    expect(within(await openDeckFromHome(user, "Burn")).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
+
+    // A browser drag, dropped on the tab.
+    dragSelectedTileToTarget(await selectBolt(), within(pane("right")).getByRole("tab", { name: "Vault" }));
+    expect(pane("right").getAttribute("aria-label")).toBe("Vault");
+    expect(within(await openDeckFromHome(user, "Burn")).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
+
+    // On the deck itself, both still add to the deck.
+    fireEvent.mouseDown(await selectBolt(), { clientX: 10, clientY: 10 });
+    fireEvent.mouseUp(within(pane("right")).getByRole("toolbar", { name: "Library toolbar" }), { clientX: 80, clientY: 80 });
+    expect(await within(screen.getByRole("region", { name: "Burn" })).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    dragSelectedTileToTarget(await selectBolt(), pane("right"));
+    await waitFor(() => expect(within(screen.getByRole("region", { name: "Burn" })).getByText("2 of 60 cards")).toBeTruthy());
+  });
+
+  // With the Vault not loaded, its tab refuses the cards, and the deck around it doesn't take them either (#627, #682).
+  it("adds nothing when cards let go on an open deck's Vault tab are refused by an unloaded Vault", async () => {
+    const user = userEvent.setup();
+    const routeFetch = vaultRouteFetch();
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      requestUrl(input).pathname.endsWith("/profile/me/vault") ? new Promise<Response>(() => undefined) : routeFetch(input, init)
+    ) as unknown as typeof fetch;
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await openTile(user, "left", "Card search");
+    await openTile(user, "right", "Decks");
+    await createDeckFromHome(user, "Burn");
+    await searchPaneCards(user, pane("left"), "Lightning");
+    const tile = await findNamedCardTile(pane("left"), BASE_LIGHTNING_BOLT_CARD);
+    await user.click(within(tile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    const vaultTab = within(pane("right")).getByRole("tab", { name: "Vault" });
+
+    fireEvent.mouseDown(tile, { clientX: 10, clientY: 10 });
+    fireEvent.mouseUp(vaultTab, { clientX: 80, clientY: 80 });
+    dragSelectedTileToTarget(tile, vaultTab);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const deck = screen.getByRole("region", { name: "Burn" });
+    expect(within(deck).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
+    expect(within(deck).getByText("0 of 60 cards")).toBeTruthy();
+    expect(within(deck).queryByText("Unsaved changes")).toBeNull();
+  });
+
+  // Clear all is a new look at the whole Vault, so it starts again on the first page, as Search does.
+  it("goes back to the Vault's first page when Clear all drops its filters", async () => {
+    const user = userEvent.setup();
+    const routeFetch = vaultRouteFetch();
+    const items = [
+      ...generatedSearchCards("eoe", "Edge of Eternities", "EOE Fixture Card"),
+      ...generatedSearchCards("tle", "Avatar: The Last Airbender Eternal", "TLE Fixture Card")
+    ].map((card) => ({ card: profileVaultCardFixture(card), personalQuantity: 1, seasonFloorQuantity: 0 }));
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      requestUrl(input).pathname.endsWith("/profile/me/vault")
+        ? jsonResponse(profileVaultEnvelope({ items }))
+        : routeFetch(input, init)
+    ) as unknown as typeof fetch;
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await openTile(user, "left", "Vault");
+    const vault = pane("left");
+    await user.selectOptions(await within(vault).findByLabelText("Cards per page"), "25");
+    expect(await within(vault).findByText("1-25 out of 150 cards")).toBeTruthy();
+
+    await user.click(within(vault).getByRole("button", { name: "Set" }));
+    await user.click(within(vault).getByRole("checkbox", { name: "Edge of Eternities (EOE)" }));
+    await user.click(within(vault).getByRole("button", { name: "Search" }));
+    expect(await within(vault).findByText("1-25 out of 75 cards")).toBeTruthy();
+    await user.click(within(vault).getByRole("button", { name: "Last source page" }));
+    expect(await within(vault).findByText("51-75 out of 75 cards")).toBeTruthy();
+
+    await user.click(within(vault).getByRole("button", { name: "Clear all" }));
+    expect(await within(vault).findByText("1-25 out of 150 cards")).toBeTruthy();
+  });
+
   it("keeps one filter row, the filter chips with Clear all, one results bar and a selection bar", async () => {
     const user = userEvent.setup();
     await renderPanes(user, "Card search", "Decks");
@@ -116,6 +214,16 @@ describe("Vault / Deck Builder panes (#674, #682)", () => {
     expect(within(chips).getByRole("button", { name: "Remove filter: White or blue" })).toBeTruthy();
     await user.click(within(chips).getByRole("button", { name: "Remove filter: White or blue" }));
     expect(within(left).queryByRole("group", { name: "Active filters" })).toBeNull();
+
+    // A set chip keeps the set's name while the set search hides it from the list.
+    await user.click(within(left).getByRole("button", { name: "Set" }));
+    await user.click(await within(left).findByRole("checkbox", { name: "Magic 2010 (M10)" }));
+    await user.type(within(left).getByLabelText("Search sets"), "Dominaria");
+    await waitFor(() => expect(within(left).queryByRole("checkbox", { name: "Magic 2010 (M10)" })).toBeNull());
+    const setChips = within(left).getByRole("group", { name: "Active filters" });
+    expect(within(setChips).getByRole("button", { name: "Remove filter: Set: Magic 2010" })).toBeTruthy();
+    await user.click(within(setChips).getByRole("button", { name: "Remove filter: Set: Magic 2010" }));
+    expect(within(left).queryByRole("button", { name: "Remove filter: Set: Magic 2010" })).toBeNull();
 
     // Count, then Sort, Show and the pager, in one bar.
     const order = within(left).getByLabelText("Order source cards");
@@ -201,6 +309,14 @@ describe("Vault / Deck Builder panes (#674, #682)", () => {
     expect(
       [...menu.querySelectorAll(".psl-active-deck-menu-item")].map((item) => item.textContent)
     ).toEqual(["Change cover", "Export", "Copy deck", "Delete deck"]);
+    // Escape closes the menu from any of its items, and focus goes back to ⋯.
+    const summary = menu.querySelector("summary") as HTMLElement;
+    await user.click(summary);
+    expect((menu as HTMLDetailsElement).open).toBe(true);
+    (menu.querySelectorAll(".psl-active-deck-menu-item")[1] as HTMLElement).focus();
+    await user.keyboard("{Escape}");
+    expect((menu as HTMLDetailsElement).open).toBe(false);
+    expect(document.activeElement).toBe(summary);
 
     const status = within(deckPanel).getByRole("list", { name: "Deck status" });
     expect(within(status).getByText("0 of 40 cards")).toBeTruthy();
@@ -210,6 +326,31 @@ describe("Vault / Deck Builder panes (#674, #682)", () => {
 
     await user.selectOptions(switcher, "Burn");
     expect(await screen.findByRole("region", { name: "Burn" })).toBeTruthy();
+  });
+
+  // Each deck keeps its own unsaved draft while the deck name switches between decks (#674).
+  it("keeps a deck's unsaved cards when switching to another deck and back", async () => {
+    const user = userEvent.setup();
+    await renderPanes(user, "Card search", "Decks");
+    await createDeckFromHome(user, "Alpha");
+    await createDeckFromHome(user, "Bravo");
+    const openDeck = async (name: string) => {
+      await user.selectOptions(within(pane("right")).getByRole("combobox", { name: "Open deck" }), name);
+      return screen.findByRole("region", { name });
+    };
+
+    const alpha = await openDeck("Alpha");
+    await addSearchCardToDeck(user, pane("left"), alpha, BASE_LIGHTNING_BOLT_CARD);
+    expect(within(alpha).getByText("Unsaved changes")).toBeTruthy();
+
+    const bravo = await openDeck("Bravo");
+    expect(within(bravo).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
+    expect(within(bravo).queryByText("Unsaved changes")).toBeNull();
+
+    const alphaAgain = await openDeck("Alpha");
+    expect(within(alphaAgain).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    expect(within(alphaAgain).getByText("Unsaved changes")).toBeTruthy();
+    expect(within(alphaAgain).getByText("1 of 60 cards")).toBeTruthy();
   });
 
   it("gives each deck box rename, cover, export, copy and delete, a + New deck tile, and no match sorts", async () => {

@@ -671,6 +671,7 @@ export function VaultCardFilterBar({
   selectedManaValues,
   selectedRarities,
   selectedSetCodes,
+  setCatalog,
   setFilterAriaLabel,
   setFilterItems,
   setFilterQuery,
@@ -729,6 +730,8 @@ export function VaultCardFilterBar({
   selectedManaValues: string[];
   selectedRarities: string[];
   selectedSetCodes: string[];
+  // Every set the filter offers before its set search, which names the set chips.
+  setCatalog?: readonly VaultSetSearchItem[];
   setFilterAriaLabel?: string;
   setFilterItems: VaultSetFilterItem[];
   setFilterQuery: string;
@@ -929,7 +932,7 @@ export function VaultCardFilterBar({
       selectedManaValues,
       selectedRarities,
       selectedSetCodes,
-      setFilterItems
+      sets: setCatalog ?? setFilterItems.flatMap((item) => (item.kind === "group" ? item.sets : [item.set]))
     });
     return (
       <>
@@ -1028,7 +1031,7 @@ function vaultFilterChips({
   selectedManaValues,
   selectedRarities,
   selectedSetCodes,
-  setFilterItems
+  sets
 }: {
   onClearManaColors: () => void;
   onClearManaValues: () => void;
@@ -1039,13 +1042,9 @@ function vaultFilterChips({
   selectedManaValues: string[];
   selectedRarities: string[];
   selectedSetCodes: string[];
-  setFilterItems: VaultSetFilterItem[];
+  sets: readonly VaultSetSearchItem[];
 }): Array<{ key: string; label: string; onClear: () => void }> {
-  const setNames = new Map(
-    setFilterItems
-      .flatMap((item) => (item.kind === "group" ? item.sets : [item.set]))
-      .map((set) => [set.code, set.name] as const)
-  );
+  const setNames = new Map(sets.map((set) => [set.code, set.name] as const));
   const chips: Array<{ key: string; label: string; onClear: () => void }> = [];
   if (selectedSetCodes.length > 0) {
     const names = selectedSetCodes.map((code) => setNames.get(code) ?? code.toLocaleUpperCase());

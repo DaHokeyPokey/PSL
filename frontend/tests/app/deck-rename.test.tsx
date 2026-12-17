@@ -348,9 +348,13 @@ describe("Renaming decks (#466)", () => {
       seasonId: "season-1",
       type: "deck-renamed"
     });
+    // Nor is a deck this page doesn't have.
+    otherPage.channel.postMessage({ deckId: "deck-elsewhere", from: "other-page", name: "Elsewhere", type: "deck-renamed" });
     otherPage.channel.postMessage({ deckId: "deck-angels", from: "other-page", name: "Angel Wings", type: "deck-renamed" });
 
     expect(await within(library).findByRole("button", { name: "Rename Angel Wings" })).toBeTruthy();
     expect(within(library).getByRole("button", { name: "Rename Burn" })).toBeTruthy();
+    expect(within(library).queryByRole("button", { name: "Rename Elsewhere" })).toBeNull();
+    expect(within(library).getAllByRole("button", { name: /^Rename / })).toHaveLength(2);
   });
 });

@@ -263,6 +263,9 @@ describe("Collections (#283)", () => {
     await user.hover(within(panel).getByRole("article", { name: "Lightning Bolt" }));
     expect(within(panel).queryByRole("checkbox", { name: "Select Lightning Bolt" })).toBeNull();
     expect(within(panel).queryByRole("button", { name: "Delete Lightning Bolt" })).toBeNull();
+    // Nor the deck tiles' selection stepper (AID-669).
+    expect(within(panel).queryByRole("button", { name: "Add one Lightning Bolt" })).toBeNull();
+    expect(within(panel).queryByLabelText(/selected Lightning Bolt card/)).toBeNull();
     await user.click(within(panel).getByRole("button", { name: "List view" }));
     const list = within(panel).getByRole("region", { name: "Deck list" });
     expect(within(list).getByText("Lightning Bolt")).toBeTruthy();

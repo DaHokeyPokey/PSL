@@ -60,15 +60,18 @@ export type PslAnnouncement =
   | { type: "vault-draft"; pageId: string; dirty: boolean }
   // The page that opened a window answers its commands and questions below with the request's id (#755).
   | OpenerRequest
-  | { type: "opener-reply"; requestId: string; dirty?: boolean };
+  // dirty and draftId answer a rules-editor-query; refused says the page didn't take a command, so the window stays.
+  | { type: "opener-reply"; requestId: string; dirty?: boolean; draftId?: string; refused?: boolean };
 
 // What a window asks of the page that opened it (pageId), sent with askOpener (#755).
 export type OpenerRequest =
   // An Import window asks the page that opened it to open one of that page's decks. A season deck carries
   // its season, since a page can show profile and season modules side by side (#471).
   | { type: "open-deck"; pageId: string; requestId?: string; deckId: string; seasonId?: string }
-  | { type: "rules-version-restore"; pageId: string; requestId?: string; seasonId: string; rulesText: string }
-  // A rules version window asks whether the editor has unsaved changes; the answer carries dirty.
+  // A restore names the editor it was confirmed against: the draftId of the page's answer to its query.
+  | { type: "rules-version-restore"; pageId: string; requestId?: string; seasonId: string; rulesText: string; draftId?: string }
+  // A rules version window asks whether the editor has unsaved changes; the answer carries dirty, and a draftId only
+  // from an editor that can take a version.
   | { type: "rules-editor-query"; pageId: string; requestId?: string; seasonId: string }
   // After an unknown import outcome the Import window reloads the page that opened it, not itself.
   | { type: "reload-page"; pageId: string; requestId?: string };
@@ -138,10 +141,12 @@ export function useAnnouncements(onAnnouncement: (message: PslAnnouncement) => v
 
 // How long a window waits for the page that opened it to answer. That page answers at once if it is still there.
 export const OPENER_REPLY_TIMEOUT_MS = 1500;
+// Open Deck is answered only once that page has read the deck, so its wait allows for a slow deck read.
+export const OPEN_DECK_REPLY_TIMEOUT_MS = 15_000;
 
 // Sends a window's command or question to the page that opened it (#755), and resolves with that page's answer,
 // or null when no page answers in time: it was closed, reloaded (a new PAGE_ID), moved away or switched season.
-export function askOpener(request: OpenerRequest): Promise<OpenerReply | null> {
+export function askOpener(request: OpenerRequest, timeoutMs = OPENER_REPLY_TIMEOUT_MS): Promise<OpenerReply | null> {
   const requestId = Math.random().toString(36).slice(2);
   return new Promise((resolve) => {
     const stop = listen((message) => {
@@ -149,7 +154,7 @@ export function askOpener(request: OpenerRequest): Promise<OpenerReply | null> {
         finish(message);
       }
     });
-    const timer = window.setTimeout(() => finish(null), OPENER_REPLY_TIMEOUT_MS);
+    const timer = window.setTimeout(() => finish(null), timeoutMs);
     function finish(reply: OpenerReply | null) {
       window.clearTimeout(timer);
       stop();
@@ -162,7 +167,7 @@ export function askOpener(request: OpenerRequest): Promise<OpenerReply | null> {
 }
 
 // The opener's answer to a window's request; a request sent without an id waits for none.
-export function answerOpenerRequest(request: OpenerRequest, answer: { dirty?: boolean } = {}) {
+export function answerOpenerRequest(request: OpenerRequest, answer: Omit<OpenerReply, "requestId" | "type"> = {}) {
   if (request.requestId) {
     announce({ ...answer, requestId: request.requestId, type: "opener-reply" });
   }

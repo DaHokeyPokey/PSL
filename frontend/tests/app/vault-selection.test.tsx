@@ -217,6 +217,65 @@ describe("Vault selection and quantities", () => {
     });
   }, 10000);
 
+  // An editable deck's grid tiles get the Vault tiles' selection stepper (AID-669): it picks how many of the stack's
+  // copies a drag out removes, from 1 up to the copies in the deck, and never changes the deck's count.
+  it("shows a selected deck tile's stepper, up to the stack's copies, and a drag out removes that many", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const deckPanel = await createDeckFromHome(user, "Stepper Deck");
+    await addSearchCardToDeck(user, searchPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD, 3);
+    await addSearchCardToDeck(user, searchPanel, deckPanel, AVATAR_AANG_CARD);
+    const deck = () => screen.getByRole("region", { name: "Stepper Deck" });
+    const deckTile = (card: typeof BASE_LIGHTNING_BOLT_CARD) => getNamedCardTile(deck(), card);
+    const aang = AVATAR_AANG_CARD.name;
+    expect(within(deck()).getByText("4 of 60 cards")).toBeTruthy();
+
+    // A single copy: the stepper shows 1, and + goes no higher; − at 1 lets the card go.
+    await user.click(within(deckTile(AVATAR_AANG_CARD)).getByRole("checkbox", { name: `Select ${aang}` }));
+    await user.unhover(deckTile(AVATAR_AANG_CARD));
+    expect(within(deckTile(AVATAR_AANG_CARD)).getByLabelText(`1 selected ${aang} card`).textContent).toBe("1");
+    expect(within(deckTile(AVATAR_AANG_CARD)).getByRole("button", { name: `Delete ${aang}` })).toBeTruthy();
+    fireEvent.click(within(deckTile(AVATAR_AANG_CARD)).getByRole("button", { name: `Add one ${aang}` }));
+    expect(within(deckTile(AVATAR_AANG_CARD)).getByLabelText(`1 selected ${aang} card`)).toBeTruthy();
+    fireEvent.click(within(deckTile(AVATAR_AANG_CARD)).getByRole("button", { name: `Remove one ${aang}` }));
+    await waitFor(() => {
+      expect((within(deckTile(AVATAR_AANG_CARD)).getByRole("checkbox", { name: `Select ${aang}` }) as HTMLInputElement).checked).toBe(false);
+    });
+    expect(within(deckTile(AVATAR_AANG_CARD)).queryByRole("button", { name: `Add one ${aang}` })).toBeNull();
+
+    // Three copies: + stops at 3; the deck keeps its count.
+    await user.click(within(deckTile(BASE_LIGHTNING_BOLT_CARD)).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    await user.unhover(deckTile(BASE_LIGHTNING_BOLT_CARD));
+    for (let index = 0; index < 3; index += 1) {
+      fireEvent.click(within(deckTile(BASE_LIGHTNING_BOLT_CARD)).getByRole("button", { name: "Add one Lightning Bolt" }));
+    }
+    await waitFor(() => {
+      expect(within(deckTile(BASE_LIGHTNING_BOLT_CARD)).getByLabelText("3 selected Lightning Bolt cards").textContent).toBe("3");
+    });
+    fireEvent.click(within(deckTile(BASE_LIGHTNING_BOLT_CARD)).getByRole("button", { name: "Remove one Lightning Bolt" }));
+    await waitFor(() => {
+      expect(within(deckTile(BASE_LIGHTNING_BOLT_CARD)).getByLabelText("2 selected Lightning Bolt cards").textContent).toBe("2");
+    });
+    expect(within(deck()).getByText("4 of 60 cards")).toBeTruthy();
+
+    // A drag out of the deck removes the 2 selected copies.
+    const boltTile = deckTile(BASE_LIGHTNING_BOLT_CARD);
+    const deckDrag = dragEventInit();
+    fireEvent.dragStart(boltTile, deckDrag);
+    fireEvent.mouseDown(boltTile, { clientX: 10, clientY: 10 });
+    fireEvent.mouseUp(searchPanel, { clientX: 80, clientY: 80 });
+    fireEvent.dragEnd(boltTile, deckDrag);
+    const removeDialog = await findStepDialog("Remove 2 cards");
+    expect(within(removeDialog).getByText("Remove 2 cards from Stepper Deck?")).toBeTruthy();
+    await confirmStep(user, "Remove 2 cards");
+    expect(await screen.findByText("2 cards removed from Stepper Deck. Save Deck to keep this.")).toBeTruthy();
+    await waitFor(() => expect(within(deck()).getByText("2 of 60 cards")).toBeTruthy());
+    expect(within(deckTile(BASE_LIGHTNING_BOLT_CARD)).queryByLabelText(/cards in Lightning Bolt stack/)).toBeNull();
+  }, 20000);
+
   it("removes deck cards when dragged outside the deck instead of touching Vault", async () => {
     globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
     const user = userEvent.setup();

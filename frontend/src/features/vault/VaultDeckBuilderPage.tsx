@@ -66,6 +66,7 @@ import {
   cardMatchesVaultFilters,
   collectionCardStacks,
   deckCardSelectionKey,
+  deckCardStackKey,
   deckCardFromDraftCard,
   deckCardStackFromGroup,
   deckCardSummaryFromVaultCard,
@@ -722,6 +723,7 @@ function useVaultWorkspace({
   const [vaultSelectedCardIds, setVaultSelectedCardIds] = useState<string[]>([]);
   const [vaultSelectedCardQuantities, setVaultSelectedCardQuantities] = useState<Record<string, number>>({});
   const [deckSelectedCardIds, setDeckSelectedCardIds] = useState<string[]>([]);
+  const [deckSelectedCardQuantities, setDeckSelectedCardQuantities] = useState<Record<string, number>>({});
   const [sourceDragSelectionIds, setSourceDragSelectionIds] = useState<string[]>([]);
   const [deckDragSelectionIds, setDeckDragSelectionIds] = useState<string[]>([]);
   const [sourceDragModule, setSourceDragModule] = useState<Extract<VaultModule, "Search" | "Vault"> | null>(null);
@@ -965,6 +967,18 @@ function useVaultWorkspace({
     );
   }, [ownedCards, vaultSelectedCardIds]);
 
+  // A deck tile's stepper picks up to the copies of its stack in the deck (AID-669).
+  useEffect(() => {
+    const stackCopies = new Map<string, number>();
+    for (const deckCard of activeDeck?.cards ?? []) {
+      const selectionId = deckCardSelectionKey(activeDeck?.deckId ?? "", deckCardStackKey(deckCard.card));
+      stackCopies.set(selectionId, (stackCopies.get(selectionId) ?? 0) + 1);
+    }
+    setDeckSelectedCardQuantities((currentQuantities) =>
+      syncSelectedCardQuantities(currentQuantities, deckSelectedCardIds, stackCopies)
+    );
+  }, [activeDeck, deckSelectedCardIds]);
+
   useEffect(() => {
     setDeckPage(1);
   }, [
@@ -1066,9 +1080,10 @@ function useVaultWorkspace({
     // any other in the profile ones.
     if (message.type === "open-deck" && message.pageId === PAGE_ID) {
       if (isSeasonWorkspace ? Boolean(seasonId) && message.seasonId === seasonId : message.seasonId === undefined) {
-        showDeck(message.deckId);
-        // The window closes only once this page says it opened the deck (#755).
-        answerOpenerRequest(message);
+        // The window closes only once this page shows the deck with its cards; a refusal keeps it open (#755).
+        void openDeckForWindow(message.deckId).then((isOpen) =>
+          answerOpenerRequest(message, isOpen ? {} : { refused: true })
+        );
       }
       return;
     }
@@ -1227,12 +1242,43 @@ function useVaultWorkspace({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [savedOwnedCards]);
 
-  function openDeck(deckId: string) {
+  // Answers the deck's load failure message, as ensureDeckDetailLoaded does.
+  function openDeck(deckId: string): Promise<string | undefined> {
     setActiveDeckId(deckId);
     setDeckPaneView("workspace");
     setDeckSelectedCardIds([]);
     // A Collection has no draft and follows the saved Vault, so it is read again each time it opens (#283).
-    void ensureDeckDetailLoaded(deckId, { reload: decks.some((deck) => deck.deckId === deckId && deck.isCollection) });
+    return ensureDeckDetailLoaded(deckId, { reload: decks.some((deck) => deck.deckId === deckId && deck.isCollection) });
+  }
+
+  // An Import window's Open Deck (#755): true once the deck shows here with its cards. This page may have missed the
+  // import's announcement (it showed another page then), so a deck it doesn't know is loaded by its id first; one it
+  // can't load opens nothing.
+  async function openDeckForWindow(deckId: string): Promise<boolean> {
+    if (decks.some((deck) => deck.deckId === deckId)) {
+      return (await showDeck(deckId)) === undefined;
+    }
+    // Import windows make profile decks only.
+    if (isSeasonWorkspace) {
+      return false;
+    }
+    try {
+      const detail = await loadProfileDeck(deckId);
+      setDecks((currentDecks) => {
+        const knownDeck = currentDecks.find((deck) => deck.deckId === deckId);
+        if (knownDeck?.isLoaded) {
+          return currentDecks;
+        }
+        const loadedDeck = profileVaultDeckFromDetail(knownDeck ?? profileVaultDeckFromSummary(detail), detail);
+        return knownDeck
+          ? currentDecks.map((deck) => (deck.deckId === deckId ? loadedDeck : deck))
+          : [...currentDecks, loadedDeck];
+      });
+    } catch {
+      return false;
+    }
+    void showDeck(deckId);
+    return true;
   }
 
   // The import returns the whole saved Vault; taking it as saved and draft, like the first load,
@@ -1272,7 +1318,7 @@ function useVaultWorkspace({
   }
 
   // The deck takes the pane that isn't showing the Vault, unless one already shows Decks.
-  function showDeck(deckId: string) {
+  function showDeck(deckId: string): Promise<string | undefined> {
     const openDeckPane: VaultPane | null =
       panes.module("left") === "Deck" ? "left" : panes.module("right") === "Deck" ? "right" : null;
     const deckPane = openDeckPane ?? (panes.module("left") === "Vault" ? "right" : "left");
@@ -1281,7 +1327,7 @@ function useVaultWorkspace({
     }
     // Small screens show only the active pane, so the deck's pane becomes it.
     panes.show(deckPane);
-    openDeck(deckId);
+    return openDeck(deckId);
   }
 
   function sourceFilterStateForModule(
@@ -2069,7 +2115,9 @@ function useVaultWorkspace({
     setVaultSelectedCardIds,
     setVaultSelectedCardQuantities,
     deckSelectedCardIds,
+    deckSelectedCardQuantities,
     setDeckSelectedCardIds,
+    setDeckSelectedCardQuantities,
     setDeckDragSelectionIds,
     sourceDragSelectionIds,
     setSourceDragSelectionIds,
@@ -2418,6 +2466,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     deckSelectionMode,
     deckSetFilterItems,
     deckSetFilterQuery,
+    setCatalogs: { Deck: setsForCards(deckCardsForFilters), Search: availableSets, Vault: vaultSetFilterSets },
     deckSuccess,
     decks,
     deleteDeckCardStack,
