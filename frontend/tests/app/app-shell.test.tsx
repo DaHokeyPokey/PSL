@@ -4438,10 +4438,12 @@ describe("Home page (#742, #744)", () => {
     expect(within(match).queryByRole("link", { name: "Confirm or dispute" })).toBeNull();
   });
 
-  // R3: once the regular season is over, Home shows the playoffs, never the last regular match.
+  // R3: once the regular season is over, Home shows the playoffs, never the last regular match; after the playoff
+  // window with no published bracket (none, or a draft), no match at all (AID-660).
   it.each([
     [
       "an assigned playoff match",
+      "playoffs",
       homePlayoffBracket([
         homePlayoffMatch({ match_id: "match-p1", player_one_user_id: "user-1", player_two_user_id: "user-3" })
       ]),
@@ -4451,6 +4453,7 @@ describe("Home page (#742, #744)", () => {
     ],
     [
       "a bracket slot still waiting for its opponent",
+      "playoffs",
       homePlayoffBracket([
         homePlayoffMatch({
           match_id: "match-p1",
@@ -4472,12 +4475,14 @@ describe("Home page (#742, #744)", () => {
       ["Waiting for your opponent", "Championship"],
       null
     ],
-    ["no published bracket yet", null, "Playoffs", ["Waiting for the playoff bracket"], null]
-  ])("shows %s in the playoffs, not the last regular match", async (_case, bracket, band, card, link) => {
+    ["no published bracket yet", "playoffs", null, "Playoffs", ["Waiting for the playoff bracket"], null],
+    ["the playoff window over with no published bracket", "archive_ready", null, "Season over", ["No match to play"], null],
+    ["an overdue archive with no published bracket", "archive_overdue", null, "Season over", ["No match to play"], null]
+  ])("shows %s (%s), not the last regular match", async (_case, phase, bracket, band, card, link) => {
     mockHome({
       bracket,
       currentSeason: HOME_PLAYER_SEASON,
-      phase: "playoffs",
+      phase,
       pinToday: true,
       // Week 3 against Troi is over; the regular schedule's roster names the playoff opponent.
       schedule: () =>
@@ -4500,6 +4505,7 @@ describe("Home page (#742, #744)", () => {
 
     const season = await screen.findByRole("region", { name: "Season 4" });
     expect(await within(season).findByText(band)).toBeTruthy();
+    expect(season.querySelector(".psl-home-band-detail")?.textContent).toBe(band);
     expect(season.textContent).not.toMatch(/Regular season|Week 3/);
     const match = screen.getByRole("article", { name: "Your match" });
     for (const text of card) {

@@ -57,6 +57,7 @@ type SeasonPlay = { bracket: PlayoffBracket | null; phase: string; schedule: Sea
 // null when the viewer has no current season.
 type PlayLoad = "loading" | "error" | SeasonPlay | null;
 type HomeWeek = { count: number; roundNumber: number; roundStartDate: string | null };
+type SeasonStage = "Playoffs" | "Regular season" | "Season over";
 // The viewer's match this week, or a line saying why there is none.
 type YourMatch =
   | { kind: "match"; label: string; match: ScheduleMatch }
@@ -179,9 +180,9 @@ export function HomePage() {
 
   const userId = session.user.id;
   const seasonPlay = play !== null && typeof play === "object" ? play : null;
-  const isPlayoffs = seasonPlay !== null && isPlayoffStage(seasonPlay);
-  const week = seasonPlay?.schedule && !isPlayoffs ? currentWeek(seasonPlay.schedule) : null;
-  const yourMatch = seasonPlay ? findYourMatch(seasonPlay, userId, week) : null;
+  const stage = seasonPlay ? seasonStage(seasonPlay) : null;
+  const week = seasonPlay?.schedule && stage === "Regular season" ? currentWeek(seasonPlay.schedule) : null;
+  const yourMatch = seasonPlay && stage ? findYourMatch(seasonPlay, stage, userId, week) : null;
   const unread = notifications !== null && notifications !== "error" ? notifications : null;
   // Only the first page is loaded, so more than that shows as "25+" (#641).
   const unreadBadge =
@@ -258,9 +259,9 @@ export function HomePage() {
         <SeasonBand
           isAdmin={session.user.roles.includes("admin")}
           isPlaying={playingSeasonId !== undefined}
-          playoffLabel={isPlayoffs ? (yourMatch?.label ?? null) : null}
+          playoffLabel={stage === "Playoffs" ? (yourMatch?.label ?? null) : null}
           season={seasonLoad.season}
-          stage={seasonPlay === null ? null : isPlayoffs ? "Playoffs" : "Regular season"}
+          stage={stage}
           week={week}
         />
       )}
@@ -310,7 +311,7 @@ function SeasonBand({
   isPlaying: boolean;
   playoffLabel: string | null;
   season: ProfileCurrentSeason;
-  stage: "Playoffs" | "Regular season" | null;
+  stage: SeasonStage | null;
   week: HomeWeek | null;
 }) {
   const titleId = useId();
@@ -342,11 +343,11 @@ function SeasonBand({
   const isUpcoming = season.state === "upcoming";
   // The profile gives a player an upcoming season only when they joined it; an admin gets the next one either way (#743).
   const eyebrow = !isUpcoming ? "Current season" : isAdmin ? "Upcoming season" : "Your next season";
-  // The playoffs have no weeks: the band names the viewer's playoff match instead.
-  const isPlayoffs = stage === "Playoffs";
-  const weekLabel = week && !isPlayoffs ? `Week ${week.roundNumber} of ${week.count}` : null;
+  // Only the regular season has a current week; the playoffs name the viewer's playoff match instead.
+  const isRegularSeason = stage === "Regular season";
+  const weekLabel = week && isRegularSeason ? `Week ${week.roundNumber} of ${week.count}` : null;
   const weekDates =
-    week?.roundStartDate && !isPlayoffs
+    week?.roundStartDate && isRegularSeason
       ? `${formatShortDate(week.roundStartDate)} – ${formatShortDate(addDays(week.roundStartDate, 6))}`
       : null;
   const detail = isUpcoming
@@ -355,7 +356,7 @@ function SeasonBand({
       : null
     : isPlaying
       ? [stage, playoffLabel, weekLabel, weekDates].filter(Boolean).join(" · ")
-      : [isPlayoffs ? stage : weekLabel, "You're not playing; you can view it as an admin"].filter(Boolean).join(" · ");
+      : [isRegularSeason ? weekLabel : stage, "You're not playing; you can view it as an admin"].filter(Boolean).join(" · ");
 
   return (
     <section aria-labelledby={titleId} className="psl-home-season">
@@ -663,13 +664,24 @@ function UnreadBadge({ count }: { count: string }) {
   );
 }
 
-// A published bracket, or a phase past the regular season, means the playoffs: no regular week is current then.
-function isPlayoffStage(play: SeasonPlay): boolean {
-  return play.bracket !== null || play.phase === "pre_playoffs" || play.phase === "playoffs";
+// The season's lifecycle phases after the regular season (_lifecycle_state, seasons/shared.py).
+const PLAYOFF_PHASES = ["pre_playoffs", "playoffs"];
+const ENDED_PHASES = ["archive_ready", "archive_overdue", "archived"];
+
+// A published bracket, or the playoff phases, mean the playoffs. Past the playoff window with no published bracket,
+// the season has no match left to show. Only in the regular season (or before it starts) is a regular week current.
+function seasonStage(play: SeasonPlay): SeasonStage {
+  if (play.bracket !== null || PLAYOFF_PHASES.includes(play.phase)) {
+    return "Playoffs";
+  }
+  return ENDED_PHASES.includes(play.phase) ? "Season over" : "Regular season";
 }
 
-function findYourMatch(play: SeasonPlay, userId: string, week: HomeWeek | null): YourMatch {
-  if (isPlayoffStage(play)) {
+function findYourMatch(play: SeasonPlay, stage: SeasonStage, userId: string, week: HomeWeek | null): YourMatch {
+  if (stage === "Season over") {
+    return { detail: null, kind: "note", label: null, text: "No match to play" };
+  }
+  if (stage === "Playoffs") {
     if (play.bracket === null) {
       return { detail: null, kind: "note", label: null, text: "Waiting for the playoff bracket" };
     }
