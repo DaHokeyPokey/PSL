@@ -4877,6 +4877,327 @@ describe("season routes", () => {
     });
   });
 
+  // The match page catches up by itself (#735): at the agreed time, when the tab comes back, when another
+  // PSL window changes the match or a season deck, and at an entry's deadline.
+  describe("keeping the match page current (#735)", () => {
+    type LiveServer = {
+      agreedAt: string;
+      decks: unknown;
+      matchStatus: "completed" | "scheduled";
+      result: () => Response | Promise<Response>;
+    };
+
+    function liveServer(overrides: Partial<LiveServer> = {}): LiveServer {
+      return {
+        agreedAt: "2026-06-07T20:00:00Z",
+        decks: seasonDecksEnvelope(),
+        matchStatus: "scheduled",
+        result: resultNotFoundResponse,
+        ...overrides
+      };
+    }
+
+    // Answers each request from the server's state at that moment, so a test changes it as another browser would.
+    function renderLiveMatch(
+      server: LiveServer,
+      answer: (method: string, url: string) => Response | undefined = () => undefined
+    ) {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(verifiedUserResponse())
+        .mockImplementation((url: string, init?: RequestInit) =>
+          Promise.resolve().then(() => {
+            const method = init?.method ?? "GET";
+            const answered = answer(method, url);
+            if (answered) {
+              return answered;
+            }
+            if (url.endsWith("/seasons/season-1")) {
+              return jsonResponse(seasonEnvelope("member", "scheduled"));
+            }
+            if (url.includes("/schedule")) {
+              return jsonResponse(
+                buildScheduleEnvelope("published", "Planeswalker", "Member", server.agreedAt, server.matchStatus)
+              );
+            }
+            if (url.includes("/decks/")) {
+              return jsonResponse(server.decks);
+            }
+            if (method === "GET" && url.endsWith("/matches/match-1/result")) {
+              return server.result();
+            }
+            throw new Error(`Unexpected request: ${method} ${url}`);
+          })
+        );
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      renderAt("/seasons/season-1/matches/match-1");
+      return fetchMock;
+    }
+
+    function loadCount(fetchMock: ReturnType<typeof vi.fn>, path: string): number {
+      return fetchMock.mock.calls.filter(([url]) => (url as string).includes(path)).length;
+    }
+
+    function otherWindow(): BroadcastChannel {
+      const channel = new BroadcastChannel("psl");
+      onTestFinished(() => channel.close());
+      return channel;
+    }
+
+    function renamedDecks(): unknown {
+      const { decks } = seasonDecksEnvelope() as { decks: Record<string, unknown>[] };
+      return { decks: decks.map((deck) => ({ ...deck, name: "Week One Control" })) };
+    }
+
+    function agreedTimeShown(): string | undefined {
+      return screen.getByText("Agreed time").nextElementSibling?.textContent?.replace(/\s/g, " ");
+    }
+
+    // A real wait, long enough for a reload that should not happen to have landed.
+    function settle(): Promise<void> {
+      return act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+    }
+
+    it("opens result entry when the agreed time arrives, without a reload", async () => {
+      vi.useFakeTimers({ now: new Date("2026-06-07T19:59:00Z"), shouldAdvanceTime: true });
+      const fetchMock = renderLiveMatch(liveServer());
+
+      expect(await screen.findByText("Results unlock after the scheduled match time.")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Submit result" })).toBeNull();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+
+      expect(await screen.findByRole("button", { name: "Submit result" })).toBeTruthy();
+      expect(screen.queryByText("Results unlock after the scheduled match time.")).toBeNull();
+      // The timer only shows the page again: the match and its result loaded once.
+      expect(loadCount(fetchMock, "/schedule")).toBe(1);
+      expect(loadCount(fetchMock, "/matches/match-1/result")).toBe(1);
+    });
+
+    it.each([
+      ["comes back into focus", () => window.dispatchEvent(new Event("focus"))],
+      [
+        "comes back into view",
+        () => {
+          vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+          return document.dispatchEvent(new Event("visibilitychange"));
+        }
+      ]
+    ])("reloads the match and its result, without a loading state, when the tab %s", async (_, returnToTab) => {
+      const server = liveServer();
+      const fetchMock = renderLiveMatch(server);
+      expect(await screen.findByRole("button", { name: "Submit result" })).toBeTruthy();
+
+      // Meanwhile Member entered the result and moved the agreed time an hour later, in their own browser.
+      let answerReload: () => void = () => undefined;
+      server.result = () =>
+        new Promise<Response>((resolve) => {
+          answerReload = () => resolve(jsonResponse(matchResultEnvelope("pending", [memberEntry()])));
+        });
+      server.agreedAt = "2026-06-07T21:00:00Z";
+      act(() => {
+        returnToTab();
+      });
+
+      await waitFor(() => expect(loadCount(fetchMock, "/matches/match-1/result")).toBe(2));
+      // What was shown stays up while the result reloads.
+      expect(screen.getByRole("button", { name: "Submit result" })).toBeTruthy();
+      await act(async () => answerReload());
+
+      expect(await screen.findByText("Member entered the result: Planeswalker won 2-0")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Submit result" })).toBeNull();
+      expect(agreedTimeShown()).toBe("Sun, Jun 7, 5:00 PM EDT");
+      expect((screen.getByLabelText(/Agreed match time/) as HTMLInputElement).value).toBe("17:00");
+    });
+
+    it("reloads when another PSL window changes this match, and only this match", async () => {
+      const server = liveServer();
+      const fetchMock = renderLiveMatch(server);
+      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
+
+      server.result = () => jsonResponse(matchResultEnvelope("pending", [memberEntry()]));
+      const channel = otherWindow();
+      channel.postMessage({ from: "other-window", matchId: "match-2", seasonId: "season-1", type: "match-result-changed" });
+      channel.postMessage({ from: "other-window", matchId: "match-1", seasonId: "season-2", type: "match-result-changed" });
+      channel.postMessage({ deckId: "deck-9", from: "other-window", name: "Elsewhere", seasonId: "season-2", type: "deck-renamed" });
+      channel.postMessage({ deckIds: [], from: "other-window", seasonId: "season-2", type: "season-pool-changed" });
+      await settle();
+
+      expect(loadCount(fetchMock, "/schedule")).toBe(1);
+      expect(loadCount(fetchMock, "/matches/match-1/result")).toBe(1);
+      expect(loadCount(fetchMock, "/decks/")).toBe(1);
+
+      channel.postMessage({ from: "other-window", matchId: "match-1", seasonId: "season-1", type: "match-result-changed" });
+
+      expect(await screen.findByText("Member entered the result: Planeswalker won 2-0")).toBeTruthy();
+      expect(loadCount(fetchMock, "/schedule")).toBe(2);
+    });
+
+    it("reloads the match and its result when the entry's deadline passes, so its automatic confirm shows", async () => {
+      vi.useFakeTimers({ now: new Date("2026-06-08T03:59:00Z"), shouldAdvanceTime: true });
+      const server = liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [memberEntry()])) });
+      renderLiveMatch(server);
+      expect(await screen.findByRole("button", { name: "Confirm" })).toBeTruthy();
+
+      server.result = () => jsonResponse(matchResultEnvelope("confirmed", [memberEntry()]));
+      server.matchStatus = "completed";
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+
+      expect(await screen.findByText("Final result")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+      expect(screen.getByText("Status").nextElementSibling?.textContent).toBe("Completed");
+    });
+
+    // The server's auto-confirm job runs every 5 minutes, so an entry is often still pending right at its deadline.
+    async function passTheDeadlineStillPending(fetchMock: ReturnType<typeof vi.fn>) {
+      expect(await screen.findByRole("button", { name: "Confirm" })).toBeTruthy();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      await waitFor(() => expect(loadCount(fetchMock, "/matches/match-1/result")).toBe(2));
+      expect(screen.getByRole("button", { name: "Confirm" })).toBeTruthy();
+    }
+
+    it("reloads once more 5 minutes after the deadline when the entry is still pending, then stops", async () => {
+      vi.useFakeTimers({ now: new Date("2026-06-08T03:59:00Z"), shouldAdvanceTime: true });
+      const server = liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [memberEntry()])) });
+      const fetchMock = renderLiveMatch(server);
+      await passTheDeadlineStillPending(fetchMock);
+
+      // The job's next run confirmed it.
+      server.result = () => jsonResponse(matchResultEnvelope("confirmed", [memberEntry()]));
+      server.matchStatus = "completed";
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+      });
+
+      expect(await screen.findByText("Final result")).toBeTruthy();
+      expect(screen.getByText("Status").nextElementSibling?.textContent).toBe("Completed");
+      expect(loadCount(fetchMock, "/matches/match-1/result")).toBe(3);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30 * 60_000);
+      });
+      expect(loadCount(fetchMock, "/matches/match-1/result")).toBe(3);
+    });
+
+    it("checks a pending entry only once after its deadline, never polling", async () => {
+      vi.useFakeTimers({ now: new Date("2026-06-08T03:59:00Z"), shouldAdvanceTime: true });
+      const fetchMock = renderLiveMatch(
+        liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [memberEntry()])) })
+      );
+      await passTheDeadlineStillPending(fetchMock);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+      });
+      await waitFor(() => expect(loadCount(fetchMock, "/matches/match-1/result")).toBe(3));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30 * 60_000);
+      });
+
+      expect(loadCount(fetchMock, "/matches/match-1/result")).toBe(3);
+      expect(screen.getByRole("button", { name: "Confirm" })).toBeTruthy();
+    });
+
+    it("tells other PSL windows when it changes the result or the agreed time", async () => {
+      const confirmation = resultSubmissionEnvelope(null, {
+        id: "submission-3",
+        kind: "confirm",
+        season_deck_id: null,
+        updated_at: "2026-06-07T22:00:00Z"
+      });
+      const server = liveServer({ result: () => jsonResponse(matchResultEnvelope("pending", [memberEntry()])) });
+      renderLiveMatch(server, (method, url) => {
+        if (method === "POST" && url.endsWith("/result/confirm")) {
+          return jsonResponse(matchResultEnvelope("confirmed", [memberEntry(), confirmation]));
+        }
+        if (method === "PUT" && url.endsWith("/agreed-time")) {
+          return jsonResponse(matchEnvelope("2026-06-07T21:00:00Z"));
+        }
+        return undefined;
+      });
+      const heard: unknown[] = [];
+      otherWindow().onmessage = (event: MessageEvent) => heard.push(event.data);
+      const changed = expect.objectContaining({ matchId: "match-1", seasonId: "season-1", type: "match-result-changed" });
+      const user = userEvent.setup();
+
+      await user.click(await screen.findByRole("button", { name: "Confirm" }));
+      await confirmStep(user, "Confirm result");
+      expect(await screen.findByText("Result confirmed.")).toBeTruthy();
+      await waitFor(() => expect(heard).toEqual([changed]));
+
+      fireEvent.change(screen.getByLabelText(/Agreed match time/), { target: { value: "17:00" } });
+      await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+      await confirmStep(user, "Save agreed time");
+      expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+      await waitFor(() => expect(heard).toEqual([changed, changed]));
+    });
+
+    it.each([
+      [
+        "a deck renamed in this season",
+        (channel: BroadcastChannel) =>
+          channel.postMessage({
+            deckId: "deck-1",
+            from: "vault-window",
+            name: "Week One Control",
+            seasonId: "season-1",
+            type: "deck-renamed"
+          })
+      ],
+      [
+        "a Weekly Add saved for this season",
+        (channel: BroadcastChannel) =>
+          channel.postMessage({ deckIds: ["deck-1"], from: "weekly-add-window", seasonId: "season-1", type: "season-pool-changed" })
+      ],
+      ["the tab comes back into focus", () => window.dispatchEvent(new Event("focus"))]
+    ])("reloads the season decks after %s", async (_, change) => {
+      const server = liveServer();
+      renderLiveMatch(server);
+      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
+
+      server.decks = renamedDecks();
+      const channel = otherWindow();
+      act(() => {
+        change(channel);
+      });
+
+      expect(await screen.findByRole("option", { name: "Week One Control" })).toBeTruthy();
+    });
+
+    it("keeps unsaved typing through a background reload, then shows the reload once nothing is unsaved", async () => {
+      const server = liveServer();
+      renderLiveMatch(server);
+      const user = userEvent.setup();
+      await user.type(await screen.findByLabelText("Result note"), "Close one.");
+      const agreedTimeInput = screen.getByLabelText(/Agreed match time/) as HTMLInputElement;
+      fireEvent.change(agreedTimeInput, { target: { value: "18:30" } });
+
+      server.result = () => jsonResponse(matchResultEnvelope("pending", [memberEntry()]));
+      server.agreedAt = "2026-06-07T21:00:00Z";
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      await settle();
+
+      // The result form being typed in stays, and so does the match it was opened for.
+      expect((screen.getByLabelText("Result note") as HTMLTextAreaElement).value).toBe("Close one.");
+      expect(screen.getByRole("button", { name: "Submit result" })).toBeTruthy();
+      expect(agreedTimeShown()).toBe("Sun, Jun 7, 4:00 PM EDT");
+
+      await user.clear(screen.getByLabelText("Result note"));
+
+      expect(await screen.findByText("Member entered the result: Planeswalker won 2-0")).toBeTruthy();
+      await waitFor(() => expect(agreedTimeShown()).toBe("Sun, Jun 7, 5:00 PM EDT"));
+      // The agreed time being typed stays.
+      expect(agreedTimeInput.value).toBe("18:30");
+    });
+  });
+
   it.each([
     {
       name: "with season decks",

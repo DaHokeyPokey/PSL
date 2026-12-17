@@ -39,10 +39,12 @@ import {
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { formatMatchTime } from "../../app/formatTime";
 import { winnerFirstScore } from "../../app/matchScore";
-import { openViewerWindow } from "../../app/viewerWindows";
+import { appNow } from "../../app/sandboxClock";
+import { announce, openViewerWindow, useAnnouncements } from "../../app/viewerWindows";
 import { playerName } from "../../app/playerName";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
 import { CANNOT_UNDO, useConfirmAction, type ConfirmActionRequest } from "../../components/useConfirmAction";
+import { useTimerAt } from "../../components/useTimerAt";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { ResultDeckCurrentName } from "./ResultDeckName";
 import { SubmittedDeckModal } from "./SubmittedDeckModal";
@@ -56,15 +58,22 @@ const RELOAD_MESSAGES: Record<string, string> = {
   result_entry_changed: "The result was changed. Check it again."
 };
 
+// How often the server confirms due entries: RESULT_AUTO_CONFIRM_INTERVAL_SECONDS in backend/app/jobs/result_auto_confirm.py.
+const AUTO_CONFIRM_JOB_INTERVAL_MS = 5 * 60 * 1000;
+
 interface MatchResultPanelProps {
   allowManagerControls?: boolean;
   currentUserId: string | null;
   isResultEntryLocked?: boolean;
   match: ScheduleMatch;
+  // Asks the page to reload the match and its result, when an entry's deadline passes (#735).
+  onRefresh?: () => void;
   // Gets the saved result after a result action succeeds; the server sets the match's status from it (#649).
   onResultChanged?: (saved: MatchResult) => void;
   // Whether a result form here holds unsaved edits, for the page's one leave warning (#361).
   onUnsavedChange?: (hasUnsavedChanges: boolean) => void;
+  // Grows each time the page reloads in the background: the result and the season decks reload too (#735).
+  refreshKey?: number;
   season: SeasonDetail;
 }
 
@@ -84,8 +93,10 @@ export function MatchResultPanel({
   currentUserId,
   isResultEntryLocked = false,
   match,
+  onRefresh,
   onResultChanged,
   onUnsavedChange,
+  refreshKey = 0,
   season
 }: MatchResultPanelProps) {
   const [dirtyForms, setDirtyForms] = useState<ReadonlySet<string>>(new Set());
@@ -149,6 +160,51 @@ export function MatchResultPanel({
     };
   }, [match.id, match.isBye, season.id]);
 
+  // Counts this panel's result actions, so a background reload begun before one never shows an older result.
+  const ownActions = useRef(0);
+  const shownRefresh = useRef(refreshKey);
+  // A background reload (#735) shows no loading state; while a form holds unsaved input it keeps the result
+  // that form was opened for, and the reload runs once the form is saved or closed.
+  useEffect(() => {
+    if (refreshKey === shownRefresh.current || match.isBye || hasUnsavedChanges) {
+      return;
+    }
+
+    let isCurrent = true;
+    const actionsBefore = ownActions.current;
+    void loadOptionalMatchResult(season.id, match.id).then(
+      (loadedResult) => {
+        if (isCurrent && actionsBefore === ownActions.current) {
+          shownRefresh.current = refreshKey;
+          setResult(loadedResult);
+        }
+      },
+      // Keep what is shown; the next focus tries again.
+      () => undefined
+    );
+
+    return () => {
+      isCurrent = false;
+    };
+  }, [hasUnsavedChanges, match.id, match.isBye, refreshKey, season.id]);
+
+  // At an entry's deadline the server confirms it (#638): the match and its result reload then, and once more one
+  // job run later while the result is still pending (#735). The reload at the deadline renders this again, which
+  // moves the timer to the follow-up; a settled result has no deadline, so nothing more.
+  const deadline = result?.status === "pending" && result.autoConfirmAt ? Date.parse(result.autoConfirmAt) : null;
+  useTimerAt(
+    deadline === null || appNow() < deadline ? deadline : deadline + AUTO_CONFIRM_JOB_INTERVAL_MS,
+    () => onRefresh?.()
+  );
+
+  // A season deck made or renamed in another window shows in Deck played (#735).
+  const [deckChanges, setDeckChanges] = useState(0);
+  useAnnouncements((message) => {
+    if ((message.type === "deck-renamed" || message.type === "season-pool-changed") && message.seasonId === season.id) {
+      setDeckChanges((count) => count + 1);
+    }
+  });
+
   useEffect(() => {
     if (!currentUserId || isResultEntryLocked || match.isBye) {
       setSeasonDecks([]);
@@ -174,7 +230,8 @@ export function MatchResultPanel({
     return () => {
       isMounted = false;
     };
-  }, [currentUserId, isResultEntryLocked, match.isBye, season.id]);
+    // deckChanges and refreshKey reload the decks in place (#735).
+  }, [currentUserId, deckChanges, isResultEntryLocked, match.isBye, refreshKey, season.id]);
 
   const canManageResults = allowManagerControls && canManageSeasonResults(session, season);
 
@@ -199,6 +256,8 @@ export function MatchResultPanel({
           setResult(saved);
           onSaved?.();
           onResultChanged?.(saved);
+          // This match's other open pages reload it; one that misses this reloads on its next focus (#735).
+          announce({ matchId: match.id, seasonId: season.id, type: "match-result-changed" });
           return typeof message === "string" ? message : message(saved);
         } catch (caught) {
           const reloadMessage = caught instanceof ApiClientError ? RELOAD_MESSAGES[caught.code ?? ""] : undefined;
@@ -215,6 +274,7 @@ export function MatchResultPanel({
           setResult(reloaded);
           return null;
         } finally {
+          ownActions.current += 1;
           setIsMutating(false);
         }
       }

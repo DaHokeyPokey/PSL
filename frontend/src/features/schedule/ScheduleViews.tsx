@@ -1,5 +1,5 @@
 import { CalendarDays, Clock } from "lucide-react";
-import { FormEvent, useContext, useEffect, useState } from "react";
+import { FormEvent, useCallback, useContext, useEffect, useReducer, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
@@ -33,7 +33,9 @@ import {
   viewerWallClock
 } from "../../app/formatTime";
 import { appDate, appNow } from "../../app/sandboxClock";
+import { announce, useAnnouncements } from "../../app/viewerWindows";
 import { useConfirmAction } from "../../components/useConfirmAction";
+import { useTimerAt } from "../../components/useTimerAt";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { MatchResultPanel } from "../results/ResultsViews";
 import { safeSeasonError } from "../seasons/seasonErrors";
@@ -135,10 +137,20 @@ export function SeasonMatchPage() {
   const [hasUnsavedResult, setHasUnsavedResult] = useState(false);
   // A typed but unsaved agreed date or time, or result, warns before leaving (#361).
   const [savedDate, savedTime] = agreedInputs(match);
-  const leaveWarning = useUnsavedChangesWarning(
-    (match !== null && (agreedDateInput !== savedDate || agreedTimeInput !== savedTime)) || hasUnsavedResult,
-    "this form"
-  );
+  const isAgreedTimeTyped = match !== null && (agreedDateInput !== savedDate || agreedTimeInput !== savedTime);
+  const leaveWarning = useUnsavedChangesWarning(isAgreedTimeTyped || hasUnsavedResult, "this form");
+  // Read when a background reload lands, so an agreed time being typed stays (#735).
+  const isAgreedTimeTypedRef = useRef(isAgreedTimeTyped);
+  useEffect(() => {
+    isAgreedTimeTypedRef.current = isAgreedTimeTyped;
+  });
+  // Counts this page's own saves, so a background reload begun before one never shows older data.
+  const ownSaves = useRef(0);
+  const shownRefresh = useRef(0);
+  const [refreshKey, refresh] = useMatchRefresh(seasonId, matchId);
+  // Shows the page again when the match starts, so result entry opens without a reload (#735).
+  const [, showAgain] = useReducer((count: number) => count + 1, 0);
+  useTimerAt(match ? (agreedMatchStart(match)?.getTime() ?? null) : null, showAgain);
 
   function showAgreed(shown: ScheduleMatch | null) {
     const [date, time] = agreedInputs(shown);
@@ -156,19 +168,15 @@ export function SeasonMatchPage() {
     let isMounted = true;
     setIsLoading(true);
     setError(null);
-    void Promise.all([loadSeason(seasonId), loadSeasonSchedule(seasonId, "published")])
-      .then(async ([loadedSeason, loadedSchedule]) => {
-        let loadedMatch = loadedSchedule.matches.find((item) => item.id === matchId) ?? null;
-        if (!loadedMatch) {
-          loadedMatch = await loadPlayoffScheduleMatch(seasonId, matchId);
-        }
+    void loadMatchPage(seasonId, matchId)
+      .then((loaded) => {
         if (!isMounted) {
           return;
         }
-        setSeason(loadedSeason);
-        setSchedule(loadedSchedule);
-        setMatch(loadedMatch);
-        showAgreed(loadedMatch);
+        setSeason(loaded.season);
+        setSchedule(loaded.schedule);
+        setMatch(loaded.match);
+        showAgreed(loaded.match);
       })
       .catch((caught) => {
         if (isMounted) {
@@ -185,6 +193,37 @@ export function SeasonMatchPage() {
       isMounted = false;
     };
   }, [matchId, seasonId]);
+
+  // A background reload (#735) shows no loading state and loses nothing being typed: while a result form holds
+  // unsaved input the match it was opened for stays, and the reload runs once that form is saved or closed.
+  useEffect(() => {
+    if (!seasonId || !matchId || refreshKey === shownRefresh.current || hasUnsavedResult) {
+      return;
+    }
+
+    let isCurrent = true;
+    const savesBefore = ownSaves.current;
+    void loadMatchPage(seasonId, matchId).then(
+      (loaded) => {
+        if (!isCurrent || savesBefore !== ownSaves.current) {
+          return;
+        }
+        shownRefresh.current = refreshKey;
+        setSeason(loaded.season);
+        setSchedule(loaded.schedule);
+        setMatch(loaded.match);
+        if (!isAgreedTimeTypedRef.current) {
+          showAgreed(loaded.match);
+        }
+      },
+      // Keep what is shown; the next focus tries again.
+      () => undefined
+    );
+
+    return () => {
+      isCurrent = false;
+    };
+  }, [hasUnsavedResult, matchId, refreshKey, seasonId]);
 
   useEffect(() => {
     if (!season?.name) {
@@ -238,6 +277,9 @@ export function SeasonMatchPage() {
           );
           setMatch(updatedMatch);
           showAgreed(updatedMatch);
+          ownSaves.current += 1;
+          // This match's other open pages reload it; one that misses this reloads on its next focus.
+          announce({ matchId, seasonId, type: "match-result-changed" });
         } catch (caught) {
           throw new Error(safeSeasonError(caught, "We could not save the agreed match time."));
         } finally {
@@ -389,13 +431,16 @@ export function SeasonMatchPage() {
           currentUserId={currentUserId}
           isResultEntryLocked={!matchHasStarted}
           match={match}
+          onRefresh={refresh}
           // A result saved after leaving for another match on this page must not change that match.
-          onResultChanged={(saved) =>
+          onResultChanged={(saved) => {
+            ownSaves.current += 1;
             setMatch((current) =>
               current?.id === saved.matchId ? { ...current, status: MATCH_STATUS_BY_RESULT[saved.status] } : current
-            )
-          }
+            );
+          }}
           onUnsavedChange={setHasUnsavedResult}
+          refreshKey={refreshKey}
           season={season}
         />
       </div>
@@ -403,6 +448,44 @@ export function SeasonMatchPage() {
       {leaveWarning}
     </section>
   );
+}
+
+// The match page's season, published schedule and match: a regular-season match, or else a bracket match.
+async function loadMatchPage(seasonId: string, matchId: string) {
+  const [season, schedule] = await Promise.all([loadSeason(seasonId), loadSeasonSchedule(seasonId, "published")]);
+  const match =
+    schedule.matches.find((item) => item.id === matchId) ?? (await loadPlayoffScheduleMatch(seasonId, matchId));
+  return { match, schedule, season };
+}
+
+// Counts the times the match page reloads in the background (#735): the tab comes back into focus or into view,
+// or another PSL window changed this match. refresh() counts one more.
+function useMatchRefresh(seasonId: string | undefined, matchId: string | undefined): [number, () => void] {
+  const [refreshKey, setRefreshKey] = useState(0);
+  const refresh = useCallback(() => setRefreshKey((key) => key + 1), []);
+
+  useEffect(() => {
+    function refreshWhenShown() {
+      if (document.visibilityState === "visible") {
+        refresh();
+      }
+    }
+
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refreshWhenShown);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refreshWhenShown);
+    };
+  }, [refresh]);
+
+  useAnnouncements((message) => {
+    if (message.type === "match-result-changed" && message.seasonId === seasonId && message.matchId === matchId) {
+      refresh();
+    }
+  });
+
+  return [refreshKey, refresh];
 }
 
 function ScheduleTable({
