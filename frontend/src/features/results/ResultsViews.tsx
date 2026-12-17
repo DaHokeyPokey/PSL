@@ -657,6 +657,7 @@ export function MatchResultPanel({
 
   const view: MatchView = {
     agreedTime,
+    canSeeEntries: isPlayer || canManageResults,
     currentUserId,
     deckLoadError: hasDeckLoadError,
     entry,
@@ -678,6 +679,8 @@ export function MatchResultPanel({
   // A failed read can't tell whether a result fixed the saved time, so it doesn't open for a change; one being typed
   // while the result loads stays (#780).
   const canChangeSavedTime = hasReadResult || isLoading || !hasAgreedTime || Boolean(agreedTime?.isDirty);
+  // Typing never sends: a change to a saved time goes out only once a read showed no result fixing it (#780).
+  const canSendTime = hasReadResult || !hasAgreedTime;
   const [isChangingTime, setIsChangingTime] = useState(false);
   // Read when the agreement changes: a time being typed keeps the form open through a background reload (#735).
   const latestTimeForm = useRef(agreedTime);
@@ -743,6 +746,7 @@ export function MatchResultPanel({
         <div className="psl-match-column">
           {showTimeCard && timeForm ? (
             <AgreeTimeCard
+              canSend={canSendTime}
               form={timeForm}
               isChanging={isChangingTime}
               match={match}
@@ -762,6 +766,7 @@ export function MatchResultPanel({
             <CommissionerPanel
               actions={actions}
               adminTimeForm={adminTimeForm}
+              canSendTime={canSendTime}
               reportDirty={reportDirty}
               view={view}
               viewerName={session.status === "authenticated" ? playerName(session.user) : null}
@@ -787,6 +792,8 @@ export function MatchResultPanel({
 // What the match's parts read: the match and its result, and who is looking.
 interface MatchView {
   agreedTime: AgreedTimeForm | null;
+  // The server shows this viewer every pending entry: a player or a manager.
+  canSeeEntries: boolean;
   currentUserId: string | null;
   deckLoadError: boolean;
   entry: ResultSubmission | undefined;
@@ -850,7 +857,8 @@ function ActionButton({
 type ChipTone = "is-done" | "is-wait" | "is-bad" | "";
 
 // The band's status chip (#649): the result's state, or for the players what comes next.
-function matchChip({ currentUserId, entry, isPlayer, isResultKnown, match, result }: MatchView): [string, ChipTone] | null {
+function matchChip(view: MatchView): [string, ChipTone] | null {
+  const { currentUserId, entry, isPlayer, isResultKnown, match, result } = view;
   if (!match.playerOne || !match.playerTwo) {
     return ["Waiting for a player", ""];
   }
@@ -870,7 +878,7 @@ function matchChip({ currentUserId, entry, isPlayer, isResultKnown, match, resul
   if (entry && isPlayer && entry.userId !== currentUserId) {
     return ["Your answer", "is-wait"];
   }
-  if (!entry && !hasHiddenEntry(match, result) && !match.agreedMatchDate && !match.agreedMatchTimeAt) {
+  if (!entry && !hasHiddenEntry(view) && !match.agreedMatchDate && !match.agreedMatchTimeAt) {
     return ["Time not set", "is-wait"];
   }
   return ["Waiting for a result", "is-wait"];
@@ -1052,6 +1060,7 @@ function MatchSteps({ view }: { view: MatchView }) {
 }
 
 function AgreeTimeCard({
+  canSend,
   form,
   isChanging,
   match,
@@ -1059,6 +1068,7 @@ function AgreeTimeCard({
   round,
   viewerId
 }: {
+  canSend: boolean;
   form: AgreedTimeForm;
   isChanging: boolean;
   match: ScheduleMatch;
@@ -1080,7 +1090,7 @@ function AgreeTimeCard({
         Result entry opens at the time you agree, so <b>set it first</b>. Pick a day in {round.label}. The time is optional:
         with a date alone, entry opens at the start of that day (New York time).
       </p>
-      <AgreedTimeFields form={form} onCancel={isChanging ? onClose : undefined} round={round} />
+      <AgreedTimeFields canSend={canSend} form={form} onCancel={isChanging ? onClose : undefined} round={round} />
       <p className="psl-match-foot psl-match-hint">
         Only you, {opponentName} or an admin can set it. Either of you can change or clear it until a result is
         entered; {opponentName} gets a notification.
@@ -1098,7 +1108,17 @@ function weekInputDays(firstDay: string, lastDay: string): [string, string] {
   return [viewerFirst < firstDay ? viewerFirst : firstDay, viewerLast > lastDay ? viewerLast : lastDay];
 }
 
-function AgreedTimeFields({ form, onCancel, round }: { form: AgreedTimeForm; onCancel?: () => void; round: MatchRound }) {
+function AgreedTimeFields({
+  canSend,
+  form,
+  onCancel,
+  round
+}: {
+  canSend: boolean;
+  form: AgreedTimeForm;
+  onCancel?: () => void;
+  round: MatchRound;
+}) {
   const id = useId();
   const isBusy = form.isSaving || form.isClearing;
   const [minDay, maxDay] = round.firstDay && round.lastDay ? weekInputDays(round.firstDay, round.lastDay) : [];
@@ -1107,7 +1127,9 @@ function AgreedTimeFields({ form, onCancel, round }: { form: AgreedTimeForm; onC
       className="psl-match-time-form"
       onSubmit={(event) => {
         event.preventDefault();
-        form.onSave();
+        if (canSend) {
+          form.onSave();
+        }
       }}
     >
       <div className="psl-match-field psl-match-date-field">
@@ -1121,7 +1143,7 @@ function AgreedTimeFields({ form, onCancel, round }: { form: AgreedTimeForm; onC
           type="date"
           value={form.date}
         />
-        {round.dates ? <span className="psl-match-help">{round.dates} only</span> : null}
+        {round.dates ? <span className="psl-match-help">New York week: {round.dates}</span> : null}
       </div>
       <div className="psl-match-field psl-match-time-field">
         <label htmlFor={`${id}-time`}>
@@ -1141,7 +1163,7 @@ function AgreedTimeFields({ form, onCancel, round }: { form: AgreedTimeForm; onC
         <ActionButton
           busyLabel="Saving agreed time"
           className="button is-primary"
-          disabled={isBusy || (!form.date && !form.time)}
+          disabled={isBusy || !canSend || (!form.date && !form.time)}
           icon={<CheckCircle2 aria-hidden="true" size={17} />}
           isBusy={form.isSaving}
           type="submit"
@@ -1149,7 +1171,7 @@ function AgreedTimeFields({ form, onCancel, round }: { form: AgreedTimeForm; onC
           Save agreed time
         </ActionButton>
         {form.date || form.time ? (
-          <ActionButton busyLabel="Clearing time" disabled={isBusy} isBusy={form.isClearing} onClick={form.onClear}>
+          <ActionButton busyLabel="Clearing time" disabled={isBusy || !canSend} isBusy={form.isClearing} onClick={form.onClear}>
             Clear time
           </ActionButton>
         ) : null}
@@ -1159,6 +1181,7 @@ function AgreedTimeFields({ form, onCancel, round }: { form: AgreedTimeForm; onC
           </button>
         ) : null}
       </div>
+      {canSend ? null : <p className="psl-match-hint">You can save it once the result loads.</p>}
       {form.error ? (
         <p className="psl-match-inline is-error" id={`${id}-error`} role="alert">
           <AlertTriangle aria-hidden="true" size={16} />
@@ -1206,7 +1229,7 @@ function ResultPanel({
       : result?.status === "confirmed"
         ? "How it was decided"
         : "Result";
-  const tag = isResultKnown ? resultTag(result, entry !== undefined || hasHiddenEntry(match, result)) : null;
+  const tag = isResultKnown ? resultTag(result, entry !== undefined || hasHiddenEntry(view)) : null;
   const deckWarning = view.deckLoadError ? (
     <p className="psl-match-inline is-error">
       <AlertTriangle aria-hidden="true" size={16} />
@@ -1325,8 +1348,9 @@ function resultTag(result: MatchResult | null, isEntered: boolean): [string, Chi
 }
 
 // A pending entry this viewer can't see (#494): the schedule still says one is waiting, with no who or what (#780).
-function hasHiddenEntry(match: ScheduleMatch, result: MatchResult | null): boolean {
-  return result?.status === "pending" && match.resultSummary?.status === "entered";
+// Players and managers see every pending entry, so for them none means none, even under an older schedule (#780 R8).
+function hasHiddenEntry({ canSeeEntries, match, result }: MatchView): boolean {
+  return !canSeeEntries && result?.status === "pending" && match.resultSummary?.status === "entered";
 }
 
 function LockNote({ children, title }: { children: ReactNode; title: string }) {
@@ -1427,7 +1451,7 @@ function ResultSummary({ onOpenDeck, view }: { onOpenDeck: OpenDeck; view: Match
   }
 
   // A member who isn't playing doesn't see the entry, only that there is one (#494, #734).
-  if (hasHiddenEntry(match, result)) {
+  if (hasHiddenEntry(view)) {
     return (
       <div className="psl-match-body">
         <div className="psl-match-entry">
@@ -2056,12 +2080,14 @@ function ResultSubmissionForm({
 function CommissionerPanel({
   actions,
   adminTimeForm,
+  canSendTime,
   reportDirty,
   view,
   viewerName
 }: {
   actions: ResultActions;
   adminTimeForm: AgreedTimeForm | null;
+  canSendTime: boolean;
   reportDirty: ReportDirty;
   view: MatchView;
   viewerName: string | null;
@@ -2071,13 +2097,14 @@ function CommissionerPanel({
   const [correctionWinnerUserId, setCorrectionWinnerUserId] = useState("");
   const [correctionScore, setCorrectionScore] = useState<ScoreChoice | "">("");
   const [forfeitWinnerUserId, setForfeitWinnerUserId] = useState("");
-  useReportDirty(reportDirty, "correction", correctionWinnerUserId !== "" || correctionScore !== "");
-  // A picked forfeit winner is unsaved too (#780).
-  useReportDirty(reportDirty, "forfeit", forfeitWinnerUserId !== "");
+  const isWaitingForPlayer = !match.playerOne || !match.playerTwo;
+  // A pick counts as unsaved only while its controls show; a lock or a missing player hides them (#780).
+  const showsActions = !lockedReason && !isWaitingForPlayer && isResultKnown;
+  useReportDirty(reportDirty, "correction", showsActions && (correctionWinnerUserId !== "" || correctionScore !== ""));
+  useReportDirty(reportDirty, "forfeit", showsActions && forfeitWinnerUserId !== "");
   const correctionScoreValues = correctionScore
     ? scoreForWinner(match, correctionWinnerUserId, correctionScore)
     : null;
-  const isWaitingForPlayer = !match.playerOne || !match.playerTwo;
   const players = [match.playerOne, match.playerTwo].filter((player): player is SchedulePlayer => player !== null);
   const entries =
     result?.status === "disputed" ? result.submissions.filter((submission) => submission.kind === "entry") : [];
@@ -2094,7 +2121,7 @@ function CommissionerPanel({
       {adminTimeForm ? (
         <div className="psl-match-commissioner-group">
           <span className="psl-match-label">MATCH TIME</span>
-          <AgreedTimeFields form={adminTimeForm} round={round} />
+          <AgreedTimeFields canSend={canSendTime} form={adminTimeForm} round={round} />
           <span className="psl-match-hint">Admins can set the time for both players; both get a notification.</span>
         </div>
       ) : null}

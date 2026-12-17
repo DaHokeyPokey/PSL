@@ -9472,7 +9472,7 @@ describe("match page redesign (#733)", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Agree a time with Member" })).toBeTruthy();
     const date = screen.getByLabelText("Match date") as HTMLInputElement;
     expect([date.min, date.max]).toEqual(["2026-06-06", "2026-06-12"]);
-    expect(screen.getByText("Sat, Jun 6 – Fri, Jun 12 only")).toBeTruthy();
+    expect(screen.getByText("New York week: Sat, Jun 6 – Fri, Jun 12")).toBeTruthy();
     expect(screen.getByLabelText("Time optional · EDT")).toBeTruthy();
     expect(
       screen.getByText(
@@ -9818,6 +9818,7 @@ describe("match page redesign (#733)", () => {
     expect(within(result).getByText("The score shows once it's confirmed.")).toBeTruthy();
     // The tag says the same, from the schedule's public status, and nothing says who entered it or what (#780 R5).
     expect(within(result).getByText("Entered")).toBeTruthy();
+    expect(matchChip()).toBe("Waiting for a result");
     expect(screen.queryByText("Not entered")).toBeNull();
     expect(screen.queryByText("Time not set")).toBeNull();
     expect(screen.queryByText(/won 2-|Member entered|Rival entered|on its own on/)).toBeNull();
@@ -10330,7 +10331,22 @@ describe("match page redesign (#733)", () => {
     expect(screen.queryByText("This result changed. Review its current status.")).toBeNull();
   });
 
-  it("keeps a Save agreed time step open after the player withdrew their result (#780)", async () => {
+  // The schedule says a result is entered, as it does while an entry waits (#780 R8).
+  function enteredSchedule(playerOne = "Planeswalker", playerTwo = "Member"): unknown {
+    const schedule = buildScheduleEnvelope("published", playerOne, playerTwo) as {
+      schedule: { matches: Array<Record<string, unknown>> };
+    };
+    schedule.schedule.matches[0].result_summary = {
+      status: "entered",
+      winner_user_id: null,
+      player_one_game_wins: null,
+      player_two_game_wins: null,
+      display_text: "Awaiting confirmation"
+    };
+    return schedule;
+  }
+
+  it("keeps a Save agreed time step open after the player withdrew their result, and shows the empty result as it is (#780)", async () => {
     const fetchMock = answerMatchPage({
       onRequest: (method, path) =>
         method === "DELETE" && path.endsWith("/matches/match-1/result")
@@ -10338,7 +10354,8 @@ describe("match page redesign (#733)", () => {
           : method === "PUT"
             ? jsonResponse(matchEnvelope("2026-06-07T21:00:00Z"))
             : undefined,
-      result: withResult(matchResultEnvelope("pending", [resultSubmissionEnvelope("Close games.")]))
+      result: withResult(matchResultEnvelope("pending", [resultSubmissionEnvelope("Close games.")])),
+      schedule: enteredSchedule()
     });
     const user = userEvent.setup();
 
@@ -10347,6 +10364,12 @@ describe("match page redesign (#733)", () => {
     await user.click(await screen.findByRole("button", { name: "Withdraw" }));
     await confirmStep(user, "Withdraw result");
     expect(await screen.findByText("Result withdrawn.")).toBeTruthy();
+    // The withdrawal emptied the result; the schedule's older "entered" doesn't count for a player (#780 R8).
+    expect(within(resultPanel()).getByText("Not entered")).toBeTruthy();
+    expect(screen.queryByText("Entered")).toBeNull();
+    expect(screen.queryByText(/Waiting for the other player to confirm|Result entered/)).toBeNull();
+    expect(screen.getByRole("heading", { level: 2, name: "Enter the result" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Submit result" })).toBeTruthy();
     await user.click(await screen.findByRole("button", { name: "Change time" }));
     fireEvent.change(screen.getByLabelText(/^Time optional/), { target: { value: "17:00" } });
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
@@ -10592,6 +10615,172 @@ describe("match page redesign (#733)", () => {
     await confirmStep(user, "Record forfeit");
     expect(await screen.findByText("Forfeit recorded.")).toBeTruthy();
     await waitFor(() => expect(currentUnsavedChanges()).toBeNull());
+  });
+
+  it("shows a commissioner who isn't playing an empty result once they reset an entered match (#780)", async () => {
+    answerMatchPage({
+      onRequest: (method, path) =>
+        method === "POST" && path.endsWith("/result/reset") ? jsonResponse(matchResultEnvelope("pending")) : undefined,
+      result: withResult(matchResultEnvelope("pending", [memberEntry({ user_id: "user-2", winner_user_id: "user-2" })])),
+      role: "commissioner",
+      schedule: (() => {
+        const schedule = enteredSchedule("Member", "Rival") as { schedule: { matches: Array<Record<string, unknown>> } };
+        schedule.schedule.matches[0].player_one = { id: "user-2", username: "member", display_name: "Member" };
+        schedule.schedule.matches[0].player_two = { id: "user-3", username: "rival", display_name: "Rival" };
+        return schedule;
+      })()
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    await user.click(await screen.findByRole("button", { name: "Reset result" }));
+    await confirmStep(user, "Reset result");
+    expect(await screen.findByText("Result reset.")).toBeTruthy();
+    expect(within(resultPanel()).getByText("Not entered")).toBeTruthy();
+    expect(within(resultPanel()).getByText("No result entered yet.")).toBeTruthy();
+    expect(screen.queryByText(/Waiting for the other player to confirm|Result entered/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Reset result" })).toBeTruthy();
+  });
+
+  it.each([
+    { retry: "an entered result", answer: () => withResult(matchResultEnvelope("pending", [memberEntry()])) },
+    { retry: "an empty result", answer: () => ({ result: null, locked_reason: null }) }
+  ])("sends no change to a saved time until the result reads, then follows $retry (#780)", async ({ answer, retry }) => {
+    const fetchMock = answerMatchPage({
+      onRequest: (method, path) =>
+        method === "PUT"
+          ? jsonResponse(matchEnvelope("2026-06-07T21:00:00Z"))
+          : method === "GET" && path.endsWith("/result")
+            ? jsonResponse(answer())
+            : undefined
+    });
+    const release = holdFirstResultRead();
+    const user = userEvent.setup();
+    const sendButtons = () =>
+      ["Save agreed time", "Clear time"].map((name) => (screen.getByRole("button", { name }) as HTMLButtonElement).disabled);
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    // A time can be typed while the result loads, but not sent: an entered result may have fixed it.
+    await user.click(await screen.findByRole("button", { name: "Change time" }));
+    fireEvent.change(screen.getByLabelText(/^Time optional/), { target: { value: "17:00" } });
+    expect(sendButtons()).toEqual([true, true]);
+    expect(screen.getByText("You can save it once the result loads.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear time" }));
+    fireEvent.submit(screen.getByLabelText(/^Time optional/).closest("form") as HTMLFormElement);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await release(failedRead());
+    expect(await screen.findByText("We couldn't load this match result.")).toBeTruthy();
+    expect((screen.getByLabelText(/^Time optional/) as HTMLInputElement).value).toBe("17:00");
+    expect(sendButtons()).toEqual([true, true]);
+    fireEvent.click(screen.getByRole("button", { name: "Clear time" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(sentRequests(fetchMock, "PUT")).toEqual([]);
+
+    await user.click(within(resultPanel()).getByRole("button", { name: "Try again" }));
+    if (retry === "an entered result") {
+      expect(await screen.findByRole("button", { name: "Confirm result" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Save agreed time" })).toBeNull();
+      expect(
+        within(screen.getByRole("region", { name: "Match time" })).getByText("The time is fixed once a result is entered.")
+      ).toBeTruthy();
+      expect(sentRequests(fetchMock, "PUT")).toEqual([]);
+    } else {
+      await waitFor(() => expect(sendButtons()).toEqual([false, false]));
+      await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+      await confirmStep(user, "Save agreed time");
+      expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+      expect(sentRequests(fetchMock, "PUT")).toHaveLength(1);
+    }
+  });
+
+  it("closes a Save agreed time step whose save failed after a result fixed the time, so it can't be sent again (#780)", async () => {
+    let shown: unknown = { result: null, locked_reason: null };
+    const fetchMock = answerMatchPage({
+      onRequest: (method, path) =>
+        method === "PUT"
+          ? jsonResponse({ code: "service_unavailable" }, { status: 503 })
+          : method === "GET" && path.endsWith("/result")
+            ? jsonResponse(shown)
+            : undefined
+    });
+    // The save answers only when the test lets it.
+    let answerSave: () => void = () => undefined;
+    const saveHeld = new Promise<void>((resolve) => {
+      answerSave = resolve;
+    });
+    const pageFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        await saveHeld;
+      }
+      return pageFetch(input, init);
+    }) as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    await waitFor(() => expect(matchChip()).toBe("Waiting for a result"));
+    await user.click(screen.getByRole("button", { name: "Change time" }));
+    fireEvent.change(screen.getByLabelText(/^Time optional/), { target: { value: "17:00" } });
+    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+    await confirmStep(user, "Save agreed time");
+    // While the save runs, a refresh shows an entry: the time is fixed now.
+    shown = withResult(matchResultEnvelope("pending", [memberEntry()]));
+    refocus();
+    expect(await screen.findByRole("button", { name: "Confirm result" })).toBeTruthy();
+    await act(async () => {
+      answerSave();
+      await saveHeld;
+    });
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      within(screen.getByRole("region", { name: "Match time" })).getByText("The time is fixed once a result is entered.")
+    ).toBeTruthy();
+    expect(sentRequests(fetchMock, "PUT")).toHaveLength(1);
+  });
+
+  it("lets go of a commissioner's hidden forfeit pick when their own answer's reload locks the result (#780)", async () => {
+    const reason = "Regular-season results can't change once the playoff bracket is published.";
+    let shown: unknown = withResult(matchResultEnvelope("pending", [memberEntry()]));
+    let reads = 0;
+    answerMatchPage({
+      onRequest: (method, path) => {
+        if (method === "GET" && path.endsWith("/result")) {
+          reads += 1;
+          return jsonResponse(shown);
+        }
+        if (method !== "POST" || !path.endsWith("/result/confirm")) {
+          return undefined;
+        }
+        shown = withResult(matchResultEnvelope("pending", [memberEntry()]), {}, reason);
+        return jsonResponse(
+          { error: { code: "result_entry_changed", message: "The result was changed. Check it again." } },
+          { status: 409 }
+        );
+      },
+      role: "commissioner"
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1/matches/match-1");
+
+    const panel = await screen.findByRole("region", { name: "Commissioner" });
+    await user.selectOptions(await within(panel).findByLabelText("Forfeit winner"), "user-2");
+    await waitFor(() => expect(currentUnsavedChanges()).not.toBeNull());
+    await user.click(screen.getByRole("button", { name: "Confirm result" }));
+    await confirmStep(user, "Confirm result");
+
+    expect(await screen.findAllByText(reason)).toHaveLength(2);
+    expect(within(panel).queryByLabelText("Forfeit winner")).toBeNull();
+    // Nothing left to save: leaving doesn't warn, and the page still catches up.
+    await waitFor(() => expect(currentUnsavedChanges()).toBeNull());
+    const readsBefore = reads;
+    refocus();
+    await waitFor(() => expect(reads).toBeGreaterThan(readsBefore));
   });
 
   it("lays the page out for phones: one column, full-width buttons and short step names (#733)", () => {

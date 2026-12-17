@@ -264,15 +264,20 @@ export function SeasonMatchPage() {
   }, [hasUnsavedResult, isLoading, matchId, refreshKey, seasonId]);
 
   // The open Save or Clear time step and the agreement it was opened against: once the page shows another agreement,
-  // it would overwrite one the player hasn't seen, so it closes unsent and says why (#780).
-  const timeStep = useRef<{ agreement: string; request: ConfirmActionRequest } | null>(null);
+  // it would overwrite one the player hasn't seen, so it closes unsent and says why (#780). Once a result fixed the
+  // time it closes too, also when that happened while it ran and it comes back for a retry after a failure.
+  const timeStep = useRef<{ agreement: string; isFixed: boolean; request: ConfirmActionRequest } | null>(null);
   const agreementShown = match ? `${match.agreedMatchDate}|${match.agreedMatchTimeAt}` : "";
   useEffect(() => {
-    if (awaitingRequest !== null && awaitingRequest === timeStep.current?.request) {
-      if (timeStep.current.agreement !== agreementShown) {
-        cancelAction();
-        setAgreedTimeError(AGREEMENT_CHANGED);
-      }
+    const step = timeStep.current;
+    if (awaitingRequest === null || awaitingRequest !== step?.request) {
+      return;
+    }
+    if (step.isFixed) {
+      cancelAction();
+    } else if (step.agreement !== agreementShown) {
+      cancelAction();
+      setAgreedTimeError(AGREEMENT_CHANGED);
     }
   }, [agreementShown, awaitingRequest, cancelAction]);
 
@@ -513,7 +518,7 @@ export function SeasonMatchPage() {
       },
       success
     };
-    timeStep.current = { agreement: agreementShown, request };
+    timeStep.current = { agreement: agreementShown, isFixed: false, request };
     confirmAction(request);
   }
 
@@ -532,6 +537,9 @@ export function SeasonMatchPage() {
             setAgreedTimeError(null);
           },
           onFixed: () => {
+            if (timeStep.current) {
+              timeStep.current.isFixed = true;
+            }
             if (awaitingRequest !== null && awaitingRequest === timeStep.current?.request) {
               cancelAction();
             }
