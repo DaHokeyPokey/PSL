@@ -1,31 +1,19 @@
-/// <reference types="node" />
+import { fireEvent, render, screen } from "@testing-library/react";
+import { createElement } from "react";
+import { describe, expect, it, vi } from "vitest";
 
-import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { RowPager } from "../../src/features/vault/ImportPreviewReview";
+import { SourceResultControls } from "../../src/features/vault/VaultCardPresentation";
+import { VAULT_DEFAULT_CARD_ORDER, VAULT_DEFAULT_PAGE_SIZE } from "../../src/features/vault/vaultDeckBuilderTypes";
+import { appStyles, cascadedValue, cssRules, declarations } from "../cssCascade";
 
-const appStyles = readFileSync("src/styles/app.css", "utf-8").replace(/\r\n/g, "\n");
 const DARK_THEME = ':root,\n:root[data-psl-theme="dark"]';
 const LIGHT_THEME = ':root[data-psl-theme="light"]';
-
-type CssRule = { body: string; selector: string };
-
-// Every innermost rule, so rules inside @media blocks count too; a statement like @import before a rule is not its selector.
-function cssRules(): CssRule[] {
-  const source = appStyles.replace(/\/\*[\s\S]*?\*\//g, "");
-  return [...source.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
-    body: match[2],
-    selector: (match[1].split(";").pop() ?? "").trim()
-  }));
-}
+// A rule this change touches takes its colors from the theme, so it reads in both themes.
+const colorLiteral = /#[0-9a-f]{3,8}\b|rgba?\(/i;
 
 function cssRule(selector: string): string {
   return cssRules().filter((rule) => rule.selector === selector).pop()?.body ?? "";
-}
-
-function declarations(body: string, property: string): string[] {
-  return [...body.matchAll(new RegExp(`(?<![-\\w])${property}:\\s*([^;]+);`, "g"))].map((match) =>
-    match[1].trim()
-  );
 }
 
 function themeVariables(selector: string): Map<string, string> {
@@ -61,6 +49,15 @@ function luminance(hex: string): number {
 function contrast(foreground: string, background: string): number {
   const [lighter, darker] = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
   return (lighter + 0.05) / (darker + 0.05);
+}
+
+// Each theme's variables; the light theme sets only what differs from the dark one.
+function themes(): [string, Map<string, string>][] {
+  const dark = themeVariables(DARK_THEME);
+  return [
+    ["dark", dark],
+    ["light", new Map([...dark, ...themeVariables(LIGHT_THEME)])]
+  ];
 }
 
 describe("design tokens (#699)", () => {
@@ -107,8 +104,6 @@ describe("design tokens (#699)", () => {
       ".psl-vault-inline-select-label",
       ".psl-deck-library-table th"
     ];
-    // A rule this change touches takes its colors from the theme, so it reads in both themes.
-    const colorLiteral = /#[0-9a-f]{3,8}\b|rgba?\(/i;
     for (const selector of labels) {
       const rule = cssRule(selector);
       expect(declarations(rule, "font-size"), selector).toEqual(["var(--psl-label-size)"]);
@@ -116,11 +111,82 @@ describe("design tokens (#699)", () => {
       expect(rule, selector).not.toMatch(colorLiteral);
     }
 
-    for (const selector of [".psl-section-kicker", ".psl-profile-season-kicker"]) {
+    // The profile's cap is scoped to its panel, so the page's own paragraph rule doesn't win over it.
+    for (const selector of [".psl-section-kicker", ".psl-profile-season-panel .psl-profile-season-kicker"]) {
       const rule = cssRule(selector);
       expect(declarations(rule, "font-size"), selector).toEqual(["var(--psl-section-cap-size)"]);
       expect(declarations(rule, "letter-spacing"), selector).toEqual(["var(--psl-label-tracking)"]);
       expect(rule, selector).not.toMatch(colorLiteral);
+    }
+  });
+
+  it("keeps the label size on the vault's Display, page and Order by labels, apart from their controls' size", () => {
+    render(
+      createElement(SourceResultControls, {
+        currentPage: 1,
+        onOrderChange: vi.fn(),
+        onPageChange: vi.fn(),
+        onPageSizeChange: vi.fn(),
+        order: VAULT_DEFAULT_CARD_ORDER,
+        pageSize: VAULT_DEFAULT_PAGE_SIZE,
+        rangeText: "1–25 of 60",
+        totalPages: 3
+      })
+    );
+    const labels = [...document.querySelectorAll(".psl-vault-inline-select-label")];
+    expect(labels.map((label) => label.querySelector("span")?.textContent)).toEqual(["Display", "of 3", "Order by"]);
+    for (const label of labels) {
+      expect(cascadedValue(label, "font-size")).toBe("var(--psl-label-size)");
+      expect(cascadedValue(label, "letter-spacing")).toBe("var(--psl-label-tracking)");
+      // The words take the label's size rather than one of their own.
+      for (const words of label.querySelectorAll("span")) {
+        expect(cascadedValue(words, "font-size")).toBeUndefined();
+      }
+      // The select keeps its own size and the 44px hit target, and so does the label around it.
+      const select = label.querySelector("select")!;
+      expect(cascadedValue(select, "font-size")).toBe("0.875rem");
+      expect(cascadedValue(select, "min-block-size")).toBe("var(--control-size)");
+      expect(cascadedValue(label, "min-block-size")).toBe("var(--control-size)");
+    }
+  });
+
+  it("draws the profile's win rate, Record and Decks Created values from the theme, so they read in both themes", () => {
+    for (const selector of [
+      ".psl-profile-win-rate-center strong",
+      ".psl-profile-win-rate-center span",
+      ".psl-profile-league-stat dd"
+    ]) {
+      const rule = cssRule(selector);
+      expect(rule, selector).not.toMatch(colorLiteral);
+      // The page and panel fills; the light theme's card fill is a see-through cream between the two.
+      for (const [theme, variables] of themes()) {
+        const text = resolveColor(declarations(rule, "color")[0] ?? "", variables);
+        for (const surface of ["var(--bg-primary)", "var(--bg-secondary)"]) {
+          expect(contrast(text, resolveColor(surface, variables)), `${selector}, ${theme} ${surface}`).toBeGreaterThanOrEqual(
+            4.5
+          );
+        }
+      }
+    }
+  });
+
+  it("keeps the shared focus ring on the edit toggles, also while the pointer is over them", () => {
+    const toggleRules = cssRules().filter((rule) =>
+      /\.psl-(profile|profile-sidebar|upcoming-season)-edit-button(?![\w-])/.test(rule.selector)
+    );
+    expect(toggleRules.length).toBeGreaterThan(0);
+    for (const rule of toggleRules) {
+      for (const property of ["outline", "outline-style", "outline-width"]) {
+        const hidden = declarations(rule.body, property).filter((value) => /^(none|0[a-z]*)(\s|$)/.test(value));
+        expect(hidden, `${rule.selector} ${property}`).toEqual([]);
+      }
+    }
+    // The ring stands out from the page and panel fills in both themes.
+    for (const [theme, variables] of themes()) {
+      for (const surface of ["var(--bg-primary)", "var(--bg-secondary)"]) {
+        const ring = resolveColor("var(--focus-ring)", variables);
+        expect(contrast(ring, resolveColor(surface, variables)), `${theme} ${surface}`).toBeGreaterThanOrEqual(3);
+      }
     }
   });
 
@@ -132,9 +198,10 @@ describe("design tokens (#699)", () => {
     expect(declarations(cssRule("body"), "font-variant-numeric")).toEqual(["lining-nums tabular-nums"]);
     const numericVariants = cssRules().flatMap((rule) => declarations(rule.body, "font-variant-numeric"));
     expect(numericVariants.length).toBeGreaterThan(1);
-    expect(numericVariants.filter((variant) => variant !== "inherit" && !variant.includes("lining-nums"))).toEqual(
-      []
-    );
+    // Lining figures at one width, so digits line up in columns too.
+    expect(
+      numericVariants.filter((variant) => variant !== "inherit" && variant !== "lining-nums tabular-nums")
+    ).toEqual([]);
     // Form controls reset the font shorthand, so they take the page's figures explicitly.
     expect(declarations(cssRule("button,\ninput,\nselect,\ntextarea"), "font-variant-numeric")).toEqual(["inherit"]);
 
@@ -158,7 +225,7 @@ describe("design tokens (#699)", () => {
       /\.button[^,]*(:disabled|\[disabled\]|\[aria-disabled="true"\])/.test(rule.selector.replace(/:not\([^)]*\)/g, ""))
     );
     expect(disabledButtonRules.map((rule) => rule.selector)).toEqual([
-      '.button[disabled],\n.button:disabled,\na.button[aria-disabled="true"]'
+      '.button[disabled],\n.button:disabled,\n.button[aria-disabled="true"]'
     ]);
 
     const body = disabledButtonRules[0].body;
@@ -168,17 +235,40 @@ describe("design tokens (#699)", () => {
     }
     expect(declarations(body, "opacity")).toEqual(["1 !important"]);
 
-    const dark = themeVariables(DARK_THEME);
-    const light = new Map([...dark, ...themeVariables(LIGHT_THEME)]);
-    for (const [theme, variables] of [
-      ["dark", dark],
-      ["light", light]
-    ] as const) {
+    for (const [theme, variables] of themes()) {
       const text = resolveColor(declarations(body, "color")[0], variables);
       const fill = resolveColor(declarations(body, "background")[0], variables);
       expect(contrast(text, fill), `${theme} theme`).toBeGreaterThanOrEqual(4.5);
       expect(text, `${theme} theme`).not.toBe(resolveColor("var(--accent-gold)", variables));
       expect(fill, `${theme} theme`).not.toBe(resolveColor("var(--accent-gold)", variables));
+    }
+  });
+
+  it("gives the import pager's button at either end that disabled look, and keeps it focusable (#685)", () => {
+    const onPageChange = vi.fn();
+    const disabledFill = "var(--psl-surface-soft) !important";
+    const { rerender } = render(createElement(RowPager, { onPageChange, page: 0, pageSize: 25, total: 60 }));
+    const previous = screen.getByRole("button", { name: "Previous" });
+    const next = screen.getByRole("button", { name: "Next" });
+
+    for (const [stuck, moving, page] of [
+      [previous, next, 0],
+      [next, previous, 2]
+    ] as const) {
+      rerender(createElement(RowPager, { onPageChange, page, pageSize: 25, total: 60 }));
+      expect(stuck.getAttribute("aria-disabled")).toBe("true");
+      // Hovered or not, it shows the disabled look and cursor.
+      for (const states of [[], [":hover", ":focus-visible"]]) {
+        expect(cascadedValue(stuck, "background", states)).toBe(disabledFill);
+        expect(cascadedValue(stuck, "color", states)).toBe("var(--psl-text-muted) !important");
+      }
+      expect(cascadedValue(stuck, "cursor")).toBe("default");
+      expect(cascadedValue(moving, "background")).not.toBe(disabledFill);
+      // aria-disabled, not disabled, so focus stays on it, and the other button still moves.
+      stuck.focus();
+      expect(document.activeElement).toBe(stuck);
+      fireEvent.click(moving);
+      expect(onPageChange).toHaveBeenLastCalledWith(1);
     }
   });
 });

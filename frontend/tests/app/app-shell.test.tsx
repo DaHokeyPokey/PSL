@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { AppShell, SEASON_LINK_STORAGE_KEY } from "../../src/app/AppShell";
 import { timeZoneName } from "../../src/app/formatTime";
 import { AppRoutes } from "../../src/routes/AppRoutes";
+import { cascadedValue } from "../cssCascade";
 import { headingProblems } from "../headings";
 import { switchTimeZone } from "../timeZone";
 
@@ -728,6 +729,10 @@ describe("AppShell", () => {
     expect(profileSummaryEditButton).toBeTruthy();
     expect(profileSummaryEditButton.querySelector(".lucide-pencil")).toBeTruthy();
     expect(profileSummaryEditButton.querySelector(".lucide-save")).toBeNull();
+    // The shared focus ring shows on the toggle, also while the pointer is over it (#699).
+    expect(cascadedValue(profileSummaryEditButton, "outline", [":hover", ":focus-visible"])).toBe(
+      "2px solid var(--focus-ring)"
+    );
     const mainNavigation = screen.getByRole("navigation", { name: "main navigation" });
     expect(within(mainNavigation).getByRole("heading", { name: "Profile" }).className).toContain(
       "psl-navbar-page-title"
@@ -2730,6 +2735,25 @@ describe("AppShell", () => {
 
     expect(screen.getByRole("menuitem", { name: "Season" })).toBeTruthy();
     expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/new.png");
+  });
+
+  it("sizes the profile's Season status as a section cap, over the page's paragraph style (#699)", async () => {
+    const baseFetch = createProfileRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === "/api/v1/profile/me" && (init?.method ?? "GET") === "GET"
+        ? profileResponse({
+            currentSeason: { state: "not_participating", season_id: null, season_name: null, message: null }
+          })
+        : baseFetch(input, init)
+    ) as unknown as typeof fetch;
+
+    renderProfileShell();
+    const seasonStatus = await screen.findByText("Season status");
+
+    expect(cascadedValue(seasonStatus, "font-size")).toBe("var(--psl-section-cap-size)");
+    expect(cascadedValue(seasonStatus, "letter-spacing")).toBe("var(--psl-label-tracking)");
+    expect(cascadedValue(seasonStatus, "font-family")).toBe("var(--psl-font-display)");
+    expect(cascadedValue(seasonStatus, "color")).toBe("var(--psl-text-strong)");
   });
 
   it("shows a signed-in player's picture in the menu button without opening the menu", async () => {

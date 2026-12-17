@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { confirmStep, fireConfirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
+import { cascadedValue } from "../cssCascade";
 import { MemoryDataRouter } from "../dataRouter";
 import { headingProblems } from "../headings";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -2761,6 +2762,8 @@ describe("Commissioner portal routes", () => {
 
     const editButton = screen.getByRole("button", { name: "Edit upcoming season settings" });
     expect(editButton.querySelector(".lucide-pencil")).toBeTruthy();
+    // The shared focus ring shows on the toggle, also while the pointer is over it (#699).
+    expect(cascadedValue(editButton, "outline", [":hover", ":focus-visible"])).toBe("2px solid var(--focus-ring)");
     fireEvent.click(editButton);
     expect(screen.getByRole("button", { name: "Close upcoming season settings editor" }).querySelector(".lucide-x")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();

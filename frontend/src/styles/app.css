@@ -2154,10 +2154,10 @@ h3,
 
 /* One disabled look for every button in both themes (#685): muted text on the soft fill, 4.5:1 or better.
    !important because variant fills outrank a plain .button rule (Bulma's .button.is-primary[disabled] keeps its gold).
-   A link has no disabled state, so a link button that cannot act takes this look from aria-disabled (#522). */
+   A link has no disabled state (#522), and a pager button at the end of its pages keeps focus, so both take this look from aria-disabled. */
 .button[disabled],
 .button:disabled,
-a.button[aria-disabled="true"] {
+.button[aria-disabled="true"] {
   border-color: var(--psl-border-soft) !important;
   background: var(--psl-surface-soft) !important;
   color: var(--psl-text-muted) !important;
@@ -7113,7 +7113,6 @@ html.psl-document-vault {
   background: transparent;
   box-shadow: none;
   color: var(--text-primary);
-  outline: none;
 }
 
 .psl-profile-edit-button:hover .psl-mana-token-icon,
@@ -7160,7 +7159,8 @@ html.psl-document-vault {
   align-content: center;
 }
 
-.psl-profile-season-kicker {
+/* Scoped to its panel so it outranks .psl-profile-section-page p (#699). */
+.psl-profile-season-panel .psl-profile-season-kicker {
   margin: 0;
   color: var(--psl-text-strong);
   font-family: var(--psl-font-display);
@@ -7331,7 +7331,7 @@ html.psl-document-vault {
 }
 
 .psl-profile-win-rate-center strong {
-  color: #fff8e6;
+  color: var(--psl-text-strong);
   font-family: var(--psl-font-display);
   font-size: 1.75rem;
   font-weight: 800;
@@ -7339,7 +7339,7 @@ html.psl-document-vault {
 }
 
 .psl-profile-win-rate-center span {
-  color: #f3dca7;
+  color: var(--psl-text-strong);
   font-family: var(--psl-font-body);
   font-size: 1rem;
   font-weight: 800;
@@ -7390,7 +7390,7 @@ html.psl-document-vault {
 }
 
 .psl-profile-league-stat dd {
-  color: #fff8e6;
+  color: var(--psl-text-strong);
   font-family: var(--psl-font-body);
   font-size: 1.3rem;
   font-weight: 800;
@@ -8025,6 +8025,7 @@ html.psl-document-vault {
 }
 
 .psl-vault-inline-select-label {
+  min-block-size: var(--control-size);
   color: var(--psl-text-muted);
   font-family: var(--psl-font-display);
   font-size: var(--psl-label-size);
@@ -10461,7 +10462,6 @@ textarea,
 .psl-admin-permission-tree-menu label,
 .psl-admin-permission-tree-expander,
 .button.psl-vault-toolbar-button,
-.psl-vault-inline-select-label,
 .psl-vault-inline-select,
 .button.psl-vault-page-button,
 .psl-vault-mana-choice,
