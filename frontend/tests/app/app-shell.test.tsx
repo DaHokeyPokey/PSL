@@ -1,7 +1,7 @@
 /// <reference types="node" />
 
 import { lazy, useEffect, type ReactNode } from "react";
-import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Route, Routes, useLocation, useNavigate, type InitialEntry } from "react-router-dom";
 import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -303,7 +303,7 @@ function createProfileRouteFetch({
   });
 }
 
-function renderProfileShell(path = "/profile") {
+function renderProfileShell(path: InitialEntry = "/profile") {
   return render(
     <MemoryDataRouter initialEntries={[path]}>
       <AppRoutes />
@@ -5386,6 +5386,52 @@ describe("The navbar during the session check (#770)", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "Log in" })).toBeTruthy();
     expect(screen.queryByRole("navigation", { name: "main navigation" })).toBeNull();
+  });
+
+  // The season page opens its workspace with the season's name in the history entry, and a reload keeps that entry.
+  const SAVED_WORKSPACE_ENTRY = {
+    pathname: "/seasons/season-1/season-vault-deck-builder",
+    search: "?open=pool",
+    state: { seasonName: "Saved Spring League" }
+  };
+
+  function pageTitles(): string[] {
+    return screen.getAllByRole("heading", { level: 1 }).map((heading) => heading.textContent ?? "");
+  }
+
+  it("titles a reloaded season workspace by its route, not the season name saved in its history entry, while the check is pending", () => {
+    holdEveryRequest();
+
+    renderProfileShell(SAVED_WORKSPACE_ENTRY);
+
+    expect(screen.getByRole("navigation", { name: "main navigation" })).toBeTruthy();
+    expect(pageTitles()).toEqual(["Season Pool / Decks"]);
+    expect(document.body.textContent).not.toContain("Saved Spring League");
+  });
+
+  it("never shows a signed-out visitor the season name saved in a reloaded workspace's history entry", async () => {
+    const answerSession = holdSessionCheck();
+
+    renderProfileShell(SAVED_WORKSPACE_ENTRY);
+
+    expect(pageTitles()).toEqual(["Season Pool / Decks"]);
+    expect(document.body.textContent).not.toContain("Saved Spring League");
+
+    answerSession(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Log in" })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "main navigation" })).toBeNull();
+    expect(document.body.textContent).not.toContain("Saved Spring League");
+  });
+
+  it("titles a reloaded season workspace with its saved season name once the check says signed in, as before", async () => {
+    const answerSession = holdSessionCheck();
+
+    renderProfileShell(SAVED_WORKSPACE_ENTRY);
+    answerSession(verifiedUserResponse());
+
+    const navbar = screen.getByRole("navigation", { name: "main navigation" });
+    expect(await within(navbar).findByRole("heading", { level: 1, name: "Saved Spring League" })).toBeTruthy();
   });
 
   it.each([

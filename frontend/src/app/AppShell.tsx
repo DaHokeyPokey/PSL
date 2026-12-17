@@ -312,8 +312,10 @@ export function AppShell() {
   // The season page names its season in its own header band, so its top bar says just "Season" (#704).
   const seasonRouteTitle =
     isSeasonRoutePath(location.pathname) && !isSeasonPagePath(location.pathname) ? routeSeasonName : null;
-  const navbarTitle =
-    navbarTitleOverride && navbarTitleOverride.pathname === location.pathname
+  // Until the check answers, the route's title only: a reload keeps the history entry's saved season name (#770).
+  const navbarTitle = isSessionPending
+    ? navbarPage?.title
+    : navbarTitleOverride && navbarTitleOverride.pathname === location.pathname
       ? navbarTitleOverride.title
       : seasonVaultTitle ?? seasonRouteTitle ?? navbarPage?.title;
   const navbarShortTitle = navbarTitle === navbarPage?.title ? navbarPage?.shortTitle : undefined;
