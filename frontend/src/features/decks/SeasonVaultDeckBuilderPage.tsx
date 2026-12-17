@@ -1,3 +1,4 @@
+import { ChevronLeft } from "lucide-react";
 import { useContext, useEffect } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 
@@ -37,12 +38,15 @@ export function SeasonVaultDeckBuilderPage() {
 
   return (
     <>
-      <Link className="button is-light psl-season-vault-back-link" state={{ seasonName }} to={`/seasons/${seasonId}`}>
-        Back to season page
-      </Link>
-      {/* The Weekly Add button, then its note or status error, in rows above the workspace (#522). */}
-      <div className="psl-season-vault-weekly-add">
-        {weeklyAdd.renderButton("button is-light psl-season-vault-weekly-add-button")}
+      {/* One strip above the workspace (#674): ‹ Back to season page, then the Weekly Add button with its note. */}
+      <div className="psl-season-vault-strip">
+        <Link className="button is-light psl-season-vault-back-link" state={{ seasonName }} to={`/seasons/${seasonId}`}>
+          <ChevronLeft aria-hidden="true" className="psl-vault-icon" size={15} />
+          <span>Back to season page</span>
+        </Link>
+        <div className="psl-season-vault-weekly-add">
+          {weeklyAdd.renderButton("button is-light psl-season-vault-weekly-add-button")}
+        </div>
       </div>
       {weeklyAdd.dialogs}
       {/* Keyed by season: another season's workspace starts fresh, without this season's pool, decks or loads. */}

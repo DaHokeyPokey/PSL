@@ -868,16 +868,24 @@ export const AVATAR_AANG_CARD: TestCardTarget = {
 };
 
 export async function openPaneModule(user: ReturnType<typeof userEvent.setup>, pane: VaultPane, moduleName: VaultModule) {
-  // The season workspace names its decks module Season Decks.
+  // The season workspace names its decks module Season Decks. An empty pane opens it from its tile, an open one from its tab (#674).
   const trigger = screen.queryByRole("button", { name: new RegExp(`open ${pane} (season )?${moduleName}`, "i") });
   if (trigger) {
     await user.click(trigger);
+    return;
+  }
+  const paneElement = document.getElementById(pane === "left" ? "vault-workspace-pane" : "deck-builder-workspace-pane");
+  const tab = paneElement
+    ? within(paneElement).queryByRole("tab", { name: new RegExp(`^(season )?${moduleName}$`, "i") })
+    : null;
+  if (tab && tab.getAttribute("aria-selected") !== "true") {
+    await user.click(tab);
   }
 }
 
 export async function openDeckFromHome(user: ReturnType<typeof userEvent.setup>, deckName: string, pane: VaultPane = "right") {
   await openPaneModule(user, pane, "Decks");
-  const deckHomeButton = screen.queryByRole("button", { name: "Deck home" });
+  const deckHomeButton = screen.queryByRole("button", { name: /^Back to (Season )?decks$/i });
   if (deckHomeButton && screen.queryByRole("button", { name: new RegExp(`^${deckName}.*cards`) }) === null) {
     await user.click(deckHomeButton);
   }
@@ -891,11 +899,21 @@ export async function openSourceFromHome(
   pane: VaultPane = "left"
 ) {
   await openPaneModule(user, pane, sourceName);
-  return screen.getByRole("region", { name: sourceName });
+  return screen.getByRole("region", { name: new RegExp(`^${sourceName}$`, "i") });
 }
 
+// The pane holds its module's rows and cards (#674); the region is the pane itself.
 export function paneContent(panel: HTMLElement): HTMLElement {
-  return panel.parentElement as HTMLElement;
+  return panel;
+}
+
+// A pane is named for the module it shows (#682), so its id finds it whatever it shows.
+export function workspacePane(pane: VaultPane): HTMLElement {
+  const element = document.getElementById(pane === "left" ? "vault-workspace-pane" : "deck-builder-workspace-pane");
+  if (!element) {
+    throw new Error(`Unable to find the ${pane} pane.`);
+  }
+  return element;
 }
 
 export function paneHeading(container: HTMLElement, label: string) {
@@ -951,7 +969,7 @@ export function getNamedCardTile(panel: HTMLElement, card: TestCardTarget) {
 }
 
 export async function searchPaneCards(user: ReturnType<typeof userEvent.setup>, panel: HTMLElement, query = "") {
-  const searchInput = within(paneContent(panel)).getByLabelText("Card search") as HTMLInputElement;
+  const searchInput = within(paneContent(panel)).getByLabelText("Card search", { selector: "input" }) as HTMLInputElement;
   await user.clear(searchInput);
   if (query.length > 0) {
     await user.type(searchInput, query);
@@ -959,12 +977,25 @@ export async function searchPaneCards(user: ReturnType<typeof userEvent.setup>, 
   await submitPaneSearch(user, panel);
 }
 
+// Waits until the pane shows the named module (#682), and returns the pane.
+export async function paneShowing(pane: HTMLElement, moduleName: string): Promise<HTMLElement> {
+  await waitFor(() => expect(pane.getAttribute("aria-label")).toBe(moduleName));
+  return pane;
+}
+
+// A pane is the region its module is named for (#682); its module panel inside takes the drop.
+export function paneDropTarget(target: HTMLElement): HTMLElement {
+  const isPane = target.id === "vault-workspace-pane" || target.id === "deck-builder-workspace-pane";
+  return isPane ? (target.querySelector<HTMLElement>(".psl-vault-module-panel") ?? target) : target;
+}
+
 export function dragSelectedTileToTarget(tile: HTMLElement, target: HTMLElement) {
   const drag = dragEventInit();
+  const dropTarget = paneDropTarget(target);
   fireEvent.dragStart(tile, drag);
-  fireEvent.dragEnter(target, drag);
-  fireEvent.dragOver(target, drag);
-  fireEvent.drop(target, drag);
+  fireEvent.dragEnter(dropTarget, drag);
+  fireEvent.dragOver(dropTarget, drag);
+  fireEvent.drop(dropTarget, drag);
   fireEvent.dragEnd(tile, drag);
 }
 
@@ -1047,7 +1078,11 @@ export async function createDeckFromHome(
   deckSize = "60"
 ) {
   await openPaneModule(user, pane, "Decks");
-  await user.click(screen.getByRole("button", { name: "Create deck" }));
+  const deckHomeButton = screen.queryByRole("button", { name: /^Back to (Season )?decks$/i });
+  if (deckHomeButton) {
+    await user.click(deckHomeButton);
+  }
+  await user.click(screen.getByRole("button", { name: /^New (season )?deck$/i }));
   await user.type(screen.getByLabelText("Deck name"), deckName);
   await user.selectOptions(screen.getByLabelText("Deck size"), deckSize);
   await user.click(screen.getByRole("button", { name: "Save" }));

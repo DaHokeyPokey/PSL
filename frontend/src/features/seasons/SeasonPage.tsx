@@ -39,7 +39,7 @@ import { MemberPlayoffPanel } from "../playoffs/PlayoffViews";
 import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
 import { ScheduleWeekTable, buildScheduleWeeks, formatScheduleWeekLabel } from "../schedule/ScheduleWeekTable";
 import { CatchUpBanner } from "./CatchUpBanner";
-import { safeSeasonError } from "./seasonErrors";
+import { safeSeasonError, safeSeasonWindowError } from "./seasonErrors";
 import { SeasonPlayerPoolModal } from "./SeasonPlayerPoolModal";
 import { formatLifecyclePhase } from "./seasonSettings";
 import { hasSavedRules, SeasonRulesMarkdown } from "./SeasonRulesMarkdown";
@@ -243,11 +243,11 @@ export function SeasonPage() {
           onClick={(event) => {
             // Safari does not focus a clicked button; the pop-up returns focus to the focused element.
             event.currentTarget.focus();
+            // The window names the player as this page does (#755).
+            const query = new URLSearchParams({ player: name, ...(weekNumber === null ? {} : { week: String(weekNumber) }) });
             const outcome = openViewerWindow(
               "pool",
-              `/window/seasons/${encodeURIComponent(seasonId ?? "")}/pools/${encodeURIComponent(userId)}${
-                weekNumber === null ? "" : `?week=${weekNumber}`
-              }`
+              `/window/seasons/${encodeURIComponent(seasonId ?? "")}/pools/${encodeURIComponent(userId)}?${query}`
             );
             if (outcome !== "window") {
               setPoolPlayer({ id: userId, name, week: weekNumber, windowBlocked: outcome === "blocked" });
@@ -1599,7 +1599,7 @@ export function SeasonRulesWindow() {
       },
       (caught: unknown) => {
         if (isMounted) {
-          setError(safeSeasonError(caught, "We could not load this season."));
+          setError(safeSeasonWindowError(caught, "We could not find this season.", "We could not load this season."));
         }
       }
     );

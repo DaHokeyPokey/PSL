@@ -412,15 +412,17 @@ export function MatchResultPanel({
   const openSubmittedDeck: OpenDeck = (event, submission) => {
     // Safari does not focus a clicked button; the pop-up returns focus to the focused element.
     event.currentTarget.focus();
+    const name = playerNameById(match, submission.userId);
+    // The window names the player as this page does (#755).
     const outcome = openViewerWindow(
       "deck",
       `/window/seasons/${encodeURIComponent(season.id)}/matches/${encodeURIComponent(match.id)}/decks/${encodeURIComponent(
         submission.id
-      )}`
+      )}?${new URLSearchParams({ player: name })}`
     );
     if (outcome !== "window") {
       setOpenDeck({
-        playerName: playerNameById(match, submission.userId),
+        playerName: name,
         submissionId: submission.id,
         windowBlocked: outcome === "blocked"
       });

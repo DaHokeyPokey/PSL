@@ -28,7 +28,7 @@ import {
   addSearchCardToDeck,
   addVaultCardToDeck,
   createDeckFromHome,
-
+  workspacePane,
 } from "./vault-test-support";
 
 describe("Vault drag and drop", () => {
@@ -44,32 +44,31 @@ describe("Vault drag and drop", () => {
     const vaultPanel = await openSourceFromHome(user, "Vault", "right");
     await addSearchCardToVault(user, searchPanel, vaultPanel, ORNITHOPTER_CARD);
     await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD);
-    await user.click(screen.getByRole("button", { name: "Right home" }));
     const deckPanel = await createDeckFromHome(user, "Colorless Deck");
-    await user.click(within(searchPanel).getByRole("button", { name: "Vault" }));
+    await user.click(within(searchPanel).getByRole("tab", { name: "Vault" }));
     const leftVaultPanel = screen.getByRole("region", { name: "Vault" });
     await addVaultCardToDeck(user, leftVaultPanel, deckPanel, ORNITHOPTER_CARD);
     await addVaultCardToDeck(user, leftVaultPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD);
 
-    await user.click(within(leftVaultPanel).getByRole("button", { name: "Card Search" }));
-    const refreshedSearchPanel = screen.getByRole("region", { name: "Card Search" });
+    await user.click(within(leftVaultPanel).getByRole("tab", { name: "Card search" }));
+    const refreshedSearchPanel = screen.getByRole("region", { name: "Card search" });
     await searchPaneCards(user, refreshedSearchPanel);
-    await user.click(within(paneContent(refreshedSearchPanel)).getByRole("button", { name: "Mana" }));
+    await user.click(within(paneContent(refreshedSearchPanel)).getByRole("button", { name: "Colors" }));
     await user.click(within(paneContent(refreshedSearchPanel)).getByRole("checkbox", { name: "C" }));
     await submitPaneSearch(user, refreshedSearchPanel);
     expect(await within(refreshedSearchPanel).findByRole("img", { name: ORNITHOPTER_CARD.name })).toBeTruthy();
     expect(within(refreshedSearchPanel).queryByRole("img", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeNull();
 
-    await user.click(within(refreshedSearchPanel).getByRole("button", { name: "Vault" }));
+    await user.click(within(refreshedSearchPanel).getByRole("tab", { name: "Vault" }));
     const refreshedVaultPanel = screen.getByRole("region", { name: "Vault" });
     await searchPaneCards(user, refreshedVaultPanel);
-    await user.click(within(paneContent(refreshedVaultPanel)).getByRole("button", { name: "Mana" }));
+    await user.click(within(paneContent(refreshedVaultPanel)).getByRole("button", { name: "Colors" }));
     await user.click(within(paneContent(refreshedVaultPanel)).getByRole("checkbox", { name: "C" }));
     await submitPaneSearch(user, refreshedVaultPanel);
     expect(await within(refreshedVaultPanel).findByRole("img", { name: ORNITHOPTER_CARD.name })).toBeTruthy();
     expect(within(refreshedVaultPanel).queryByRole("img", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Deck mana" }));
+    await user.click(screen.getByRole("button", { name: "Deck colors" }));
     await user.click(screen.getByRole("checkbox", { name: "C" }));
     expect(within(deckPanel).getByRole("img", { name: ORNITHOPTER_CARD.name })).toBeTruthy();
     expect(within(deckPanel).queryByRole("img", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeNull();
@@ -249,8 +248,9 @@ describe("Vault drag and drop", () => {
     expect((within(avatarTile).getByRole("checkbox", { name: `Select ${AVATAR_AANG_CARD.name}` }) as HTMLInputElement).checked).toBe(false);
 
 
-    await user.click(screen.getByRole("button", { name: "Right home" }));
-    await user.click(within(searchPanel).getByRole("button", { name: "Vault" }));
+    // The tabs replace the pane's home button (#674): the right pane switches to Decks.
+    await user.click(within(workspacePane("right")).getByRole("tab", { name: "Decks" }));
+    await user.click(within(searchPanel).getByRole("tab", { name: "Vault" }));
     const leftVaultPanel = screen.getByRole("region", { name: "Vault" });
     const vaultAvatarTile = within(leftVaultPanel).getByRole("article", { name: AVATAR_AANG_CARD.name });
     await user.click(within(vaultAvatarTile).getByRole("checkbox", { name: `Select ${AVATAR_AANG_CARD.name}` }));
@@ -259,8 +259,8 @@ describe("Vault drag and drop", () => {
     expect(deckOnePanel.className).toContain("psl-deck-drop-target");
     await addVaultCardToDeck(user, leftVaultPanel, deckOnePanel, AVATAR_AANG_CARD);
 
-    await user.click(within(leftVaultPanel).getByRole("button", { name: "Card Search" }));
-    const leftSearchPanel = screen.getByRole("region", { name: "Card Search" });
+    await user.click(within(leftVaultPanel).getByRole("tab", { name: "Card search" }));
+    const leftSearchPanel = screen.getByRole("region", { name: "Card search" });
     await addSearchCardToDeck(user, leftSearchPanel, deckOnePanel, COUNTERSPELL_CARD);
 
     expect(within(deckOnePanel).getByRole("article", { name: COUNTERSPELL_CARD.name })).toBeTruthy();
@@ -344,6 +344,7 @@ describe("Vault drag and drop", () => {
     expect(within(deckPanel).queryByRole("button", { name: "Delete selected deck cards" })).toBeNull();
   }, 10000);
 
+  // A selected tile shows its ✕ without hover (#674).
   it("shows tile delete actions for selected Vault and deck cards", async () => {
     globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -383,8 +384,6 @@ describe("Vault drag and drop", () => {
     await user.click(within(vaultLightningTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
     vaultLightningTile = within(getVaultPanel()).getByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name });
     await user.unhover(vaultLightningTile);
-    expect(within(vaultLightningTile).queryByRole("button", { name: "Delete Lightning Bolt" })).toBeNull();
-    await user.hover(vaultLightningTile);
     const deleteVaultLightningButton = within(vaultLightningTile).getByRole("button", {
       name: "Delete Lightning Bolt"
     });
@@ -398,7 +397,7 @@ describe("Vault drag and drop", () => {
     });
     expect(within(getVaultPanel()).getByRole("article", { name: SERRA_ANGEL_CARD.name })).toBeTruthy();
 
-    await user.click(within(vaultPanel).getByRole("button", { name: "Decks" }));
+    await user.click(within(vaultPanel).getByRole("tab", { name: "Decks" }));
     const deckPanel = await createDeckFromHome(user, "Deck 1");
     await addSearchCardToDeck(user, searchPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD, 4);
     await addSearchCardToDeck(user, searchPanel, deckPanel, SERRA_ANGEL_CARD);
@@ -410,8 +409,6 @@ describe("Vault drag and drop", () => {
     await user.click(within(deckLightningTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
     deckLightningTile = within(getDeckPanel()).getByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name });
     await user.unhover(deckLightningTile);
-    expect(within(deckLightningTile).queryByRole("button", { name: "Delete Lightning Bolt" })).toBeNull();
-    await user.hover(deckLightningTile);
     const deleteDeckLightningButton = within(deckLightningTile).getByRole("button", {
       name: "Delete Lightning Bolt"
     });

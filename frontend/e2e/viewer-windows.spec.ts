@@ -57,9 +57,10 @@ test("member opens viewers in their own windows", async ({ context, page }) => {
 
   await test.step("opens a card from the Vault in the in-page pop-up, never its own window (#523)", async () => {
     await page.goto("/vault");
-    const leftPane = page.getByRole("region", { name: "Left pane", exact: true });
-    await leftPane.getByRole("button", { name: "Open left Card Search", exact: true }).click();
-    const searchPanel = leftPane.getByRole("region", { name: "Card Search", exact: true });
+    // The pane is named for the module it shows (#682).
+    const leftPane = page.locator("#vault-workspace-pane");
+    await leftPane.getByRole("button", { name: "Open left Card search", exact: true }).click();
+    const searchPanel = page.getByRole("region", { name: "Card search", exact: true });
     await searchPanel.getByLabel("Card search", { exact: true }).fill(emberScout);
     await leftPane.getByRole("button", { name: "Search", exact: true }).click();
     await searchPanel.getByRole("button", { name: `View details for ${emberScout}` }).click();
@@ -78,7 +79,7 @@ test("member opens viewers in their own windows", async ({ context, page }) => {
     const poolLoads = countLoads(page, /\/card-pools\/[^/]+$/);
 
     await page.goto(`${seasonHref}/season-vault-deck-builder`);
-    await page.getByRole("button", { name: "Open left Season Pool" }).click();
+    await page.getByRole("button", { name: "Open left Season pool" }).click();
     await expect.poll(poolLoads).toBeGreaterThan(0);
     const weeklyAddButton = page.getByRole("button", { name: "Weekly Add" });
     await expect(weeklyAddButton).toHaveAttribute("aria-disabled", "false");

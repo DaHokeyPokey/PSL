@@ -87,6 +87,7 @@ export interface VaultCardInteractionModel {
   vaultSelectedCardIds: string[];
   vaultSelectedCardQuantities: Record<string, number>;
   deckSelectedCardIds: string[];
+  deckSelectedCardQuantities: Record<string, number>;
   sourceDragSelectionIds: string[];
   sourceDropModule: SourceModule | null;
   sourceDropTargetIsAvailable: boolean;
@@ -109,6 +110,7 @@ export interface VaultCardInteractionModel {
   setVaultSelectedCardIds: StateSetter<string[]>;
   setVaultSelectedCardQuantities: StateSetter<Record<string, number>>;
   setDeckSelectedCardIds: StateSetter<string[]>;
+  setDeckSelectedCardQuantities: StateSetter<Record<string, number>>;
   setDeckDragSelectionIds: StateSetter<string[]>;
   setSourceDragSelectionIds: StateSetter<string[]>;
   setSourceDragModule: StateSetter<SourceModule | null>;
@@ -136,7 +138,7 @@ export interface VaultCardInteractionModel {
 }
 
 export function createVaultCardInteractions(model: VaultCardInteractionModel) {
-  const { activeDeck, activeDeckDropTargetId, activeVaultDropTargetPane, isSeasonWorkspace, ownedCards, paginatedSearchCards, searchSelectedCardIds, searchSelectedCardQuantities, setSearchSelectedCardIds, setSearchSelectedCardQuantities, vaultSelectedCardIds, vaultSelectedCardQuantities, setVaultSelectedCardIds, setVaultSelectedCardQuantities, deckSelectedCardIds, setDeckSelectedCardIds, setDeckDragSelectionIds, sourceDragSelectionIds, setSourceDragSelectionIds, setSourceDragModule, setActiveDeckDropTargetId, setActiveVaultDropTargetPane, sourceDragSelectionIdsRef, sourceDragModuleRef, sourceDropHandledRef, sourceDragFinishedRef, sourcePointerDragStartRef, deckDragSelectionIdsRef, deckDragFinishedRef, deckPointerDragStartRef, sourceDropModule, sourceDropTargetIsAvailable, vaultDropTargetIsAvailable, visibleSearchSelectionIds, visibleVaultSelectionIds, visibleDeckSelectionIds, currentVaultFilters, submittedVaultFilters, setSubmittedVaultFilters, setOwnedCards, setSavedOwnedCards, savedVaultVersion, setSavedVaultVersion, vaultWriteRef, isWorkspaceVaultLoaded, setIsWorkspaceVaultLoaded, setProfileVaultError, setVaultNotice, setIsSavingProfileVault, setVaultPage, confirmAction, setDecks, addCardsToDeck, setPaneModule, paneModule } = model;
+  const { activeDeck, activeDeckDropTargetId, activeVaultDropTargetPane, isSeasonWorkspace, ownedCards, paginatedSearchCards, searchSelectedCardIds, searchSelectedCardQuantities, setSearchSelectedCardIds, setSearchSelectedCardQuantities, vaultSelectedCardIds, vaultSelectedCardQuantities, setVaultSelectedCardIds, setVaultSelectedCardQuantities, deckSelectedCardIds, deckSelectedCardQuantities, setDeckSelectedCardIds, setDeckSelectedCardQuantities, setDeckDragSelectionIds, sourceDragSelectionIds, setSourceDragSelectionIds, setSourceDragModule, setActiveDeckDropTargetId, setActiveVaultDropTargetPane, sourceDragSelectionIdsRef, sourceDragModuleRef, sourceDropHandledRef, sourceDragFinishedRef, sourcePointerDragStartRef, deckDragSelectionIdsRef, deckDragFinishedRef, deckPointerDragStartRef, sourceDropModule, sourceDropTargetIsAvailable, vaultDropTargetIsAvailable, visibleSearchSelectionIds, visibleVaultSelectionIds, visibleDeckSelectionIds, currentVaultFilters, submittedVaultFilters, setSubmittedVaultFilters, setOwnedCards, setSavedOwnedCards, savedVaultVersion, setSavedVaultVersion, vaultWriteRef, isWorkspaceVaultLoaded, setIsWorkspaceVaultLoaded, setProfileVaultError, setVaultNotice, setIsSavingProfileVault, setVaultPage, confirmAction, setDecks, addCardsToDeck, setPaneModule, paneModule } = model;
 
 function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     setSearchSelectedCardIds((currentSelectionIds) =>
@@ -156,49 +158,46 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     );
   }
 
-  function selectedSourceCardQuantity(
-    module: Extract<VaultModule, "Search" | "Vault">,
-    selectionId: string,
-    maxQuantity?: number
-  ): number {
+  // How many copies of a selected card its tile's stepper picked; deck tiles have one too (AID-669).
+  function selectedSourceCardQuantity(module: VaultModule, selectionId: string, maxQuantity?: number): number {
     const selectedCardQuantities =
-      module === "Search" ? searchSelectedCardQuantities : vaultSelectedCardQuantities;
+      module === "Search"
+        ? searchSelectedCardQuantities
+        : module === "Vault"
+          ? vaultSelectedCardQuantities
+          : deckSelectedCardQuantities;
     return normalizeSelectedCardQuantity(selectedCardQuantities[selectionId], maxQuantity);
   }
 
-  function adjustSourceCardQuantity(
-    module: Extract<VaultModule, "Search" | "Vault">,
-    selectionId: string,
-    delta: number,
-    maxQuantity?: number
-  ) {
+  function adjustSourceCardQuantity(module: VaultModule, selectionId: string, delta: number, maxQuantity?: number) {
+    const [setSelectedCardIds, setSelectedCardQuantities] =
+      module === "Search"
+        ? [setSearchSelectedCardIds, setSearchSelectedCardQuantities]
+        : module === "Vault"
+          ? [setVaultSelectedCardIds, setVaultSelectedCardQuantities]
+          : [setDeckSelectedCardIds, setDeckSelectedCardQuantities];
     const currentQuantity = selectedSourceCardQuantity(module, selectionId, maxQuantity);
     if (delta < 0 && currentQuantity <= 1) {
-      if (module === "Search") {
-        setSearchSelectedCardIds((currentSelectionIds) =>
-          currentSelectionIds.filter((currentSelectionId) => currentSelectionId !== selectionId)
-        );
-      } else {
-        setVaultSelectedCardIds((currentSelectionIds) =>
-          currentSelectionIds.filter((currentSelectionId) => currentSelectionId !== selectionId)
-        );
-      }
+      setSelectedCardIds((currentSelectionIds) =>
+        currentSelectionIds.filter((currentSelectionId) => currentSelectionId !== selectionId)
+      );
       return;
     }
 
     const nextQuantity = normalizeSelectedCardQuantity(currentQuantity + delta, maxQuantity);
-    if (module === "Search") {
-      setSearchSelectedCardQuantities((currentQuantities) => ({
-        ...currentQuantities,
-        [selectionId]: nextQuantity
-      }));
-      return;
-    }
-
-    setVaultSelectedCardQuantities((currentQuantities) => ({
+    setSelectedCardQuantities((currentQuantities) => ({
       ...currentQuantities,
       [selectionId]: nextQuantity
     }));
+  }
+
+  // Each stack's key once per copy its stepper picked; a stack dragged without being selected gives one (AID-669).
+  function selectedDeckStackKeys(selectionIds: string[]): string[] {
+    return selectionIds.flatMap((selectionId) =>
+      deckStackKeys([selectionId]).flatMap((stackKey) =>
+        Array.from({ length: selectedSourceCardQuantity("Deck", selectionId) }, () => stackKey)
+      )
+    );
   }
 
   function deleteVaultCards(ownershipIds: string[]) {
@@ -340,7 +339,7 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
       return;
     }
 
-    const stackKeys = deckStackKeys(selectionIds);
+    const stackKeys = selectedDeckStackKeys(selectionIds);
     if (stackKeys.length === 0) {
       return;
     }
@@ -474,7 +473,7 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
 
   function confirmSubtractDeckCardStacks(selectionIds: string[]) {
     const copies = activeDeck
-      ? activeDeck.cards.length - removeOneDeckCardPerStack(activeDeck.cards, deckStackKeys(selectionIds)).length
+      ? activeDeck.cards.length - removeOneDeckCardPerStack(activeDeck.cards, selectedDeckStackKeys(selectionIds)).length
       : 0;
     if (copies === 0) {
       return;
@@ -758,13 +757,14 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
   }
 
   function enterVaultDropTarget(event: DragEvent<HTMLElement>, pane: VaultPane) {
+    // Over the Vault the card is no deck's, even when the Vault refuses it: a deck's Vault tab sits inside it (#682).
+    setActiveDeckDropTargetId(null);
     if (!vaultDropTargetIsAvailable) {
       return;
     }
 
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
-    setActiveDeckDropTargetId(null);
     setActiveVaultDropTargetPane(pane);
   }
 

@@ -377,9 +377,9 @@ describe("Profile import wizard entry", () => {
 
     renderSeasonVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
-    await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
+    await user.click(screen.getByRole("button", { name: "Open left Season pool" }));
 
-    expect(screen.getByRole("region", { name: "Season Pool" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Season pool" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Import" })).toBeNull();
   });
 });
@@ -2011,7 +2011,7 @@ describe("Profile import wizard on the Vault page", () => {
 
     // One more Lightning Bolt from Card Search, then the full-replacement save.
     const searchPanel = await openSourceFromHome(user, "Card Search", "right");
-    await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    await user.click(within(vaultPanel).getByRole("button", { name: "Search" }));
     await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD);
     await user.click(namedButton(vaultPanel, "Save Vault"));
     await confirmStep(user, "Save Vault");
@@ -2088,6 +2088,360 @@ describe("Profile import wizard on the Vault page", () => {
     expect(await screen.findByRole("region", { name: "Burn" })).toBeTruthy();
   });
 
+  it("answers the Import window's commands, reloads for it, and tells it the Vault is clean when the page closes (#755)", async () => {
+    const routeFetch = vaultRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (requestUrl(input).pathname.endsWith("/profile/me/decks/deck-9")) {
+        return jsonResponse(profileDeckDetailEnvelope({ deckId: "deck-9", name: "Burn" }));
+      }
+      return routeFetch(input, init);
+    }) as unknown as typeof fetch;
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const importWindow = listenAsAnotherPage();
+    const page = renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    // The page subscribes in an effect after it shows, and a message posted before that never reaches it.
+    importWindow.channel.postMessage({ from: "import-window", pageId: PAGE_ID, type: "vault-draft-query" });
+    await waitFor(() => {
+      expect(importWindow.heard).toHaveBeenCalledWith(expect.objectContaining({ pageId: PAGE_ID, type: "vault-draft" }));
+    });
+
+    // Open Deck is answered once the deck is open, so the window can close (#755).
+    importWindow.channel.postMessage({
+      deck: normalizeProfileDeckEnvelope(profileDeckEnvelope({ cardCount: 4, deckId: "deck-9", name: "Burn" })),
+      from: "import-window",
+      type: "profile-deck-imported"
+    });
+    importWindow.channel.postMessage({ deckId: "deck-9", from: "import-window", pageId: PAGE_ID, requestId: "open-1", type: "open-deck" });
+    expect(await screen.findByRole("region", { name: "Burn" })).toBeTruthy();
+    await waitFor(() => {
+      expect(importWindow.heard).toHaveBeenCalledWith(expect.objectContaining({ requestId: "open-1", type: "opener-reply" }));
+    });
+
+    // Reload page after an unknown import outcome reloads this page, once, and only for the page it names.
+    importWindow.channel.postMessage({ from: "import-window", pageId: "another-page", requestId: "reload-other", type: "reload-page" });
+    importWindow.channel.postMessage({ from: "import-window", pageId: PAGE_ID, requestId: "reload-1", type: "reload-page" });
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(importWindow.heard).toHaveBeenCalledWith(expect.objectContaining({ requestId: "reload-1", type: "opener-reply" }));
+    expect(importWindow.heard).not.toHaveBeenCalledWith(expect.objectContaining({ requestId: "reload-other" }));
+
+    // Leaving the page drops its unsaved Vault changes, so an open Import window stops waiting on them.
+    importWindow.heard.mockClear();
+    page.unmount();
+    await waitFor(() => {
+      expect(importWindow.heard).toHaveBeenCalledWith(expect.objectContaining({ dirty: false, pageId: PAGE_ID, type: "vault-draft" }));
+    });
+  });
+
+  // This page can miss the import's announcement (it was on another page then), so Open Deck loads the deck by its
+  // id, with its cards, before it answers; a deck it can't load is refused and nothing opens (#755).
+  it("opens an imported deck it never heard about with its cards, and refuses one it can't load (#755)", async () => {
+    const routeFetch = vaultRouteFetch();
+    let releaseDeckList!: () => void;
+    const deckListHeld = new Promise<void>((resolve) => {
+      releaseDeckList = resolve;
+    });
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const { pathname } = requestUrl(input);
+      if (pathname.endsWith("/profile/me/decks") && !init?.method) {
+        await deckListHeld;
+      }
+      if (pathname.endsWith("/profile/me/decks/deck-9")) {
+        return jsonResponse(
+          profileDeckDetailEnvelope({
+            cards: [
+              {
+                ...PROFILE_VAULT_LIGHTNING_BOLT_CARD,
+                cardId: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id,
+                selectedCardId: "selected-bolt"
+              }
+            ],
+            deckId: "deck-9",
+            minimumLegalCardCount: 40,
+            name: "Burn"
+          })
+        );
+      }
+      if (pathname.endsWith("/profile/me/decks/deck-gone")) {
+        return jsonResponse({ error: { code: "profile_deck_not_found", message: "Deck not found." } }, { status: 404 });
+      }
+      return routeFetch(input, init);
+    }) as unknown as typeof fetch;
+    const importWindow = listenAsAnotherPage();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    importWindow.channel.postMessage({ from: "import-window", pageId: PAGE_ID, type: "vault-draft-query" });
+    await waitFor(() => {
+      expect(importWindow.heard).toHaveBeenCalledWith(expect.objectContaining({ pageId: PAGE_ID, type: "vault-draft" }));
+    });
+    const reply = (requestId: string) =>
+      importWindow.heard.mock.calls.map(([message]) => message).find((message) => message.requestId === requestId);
+
+    importWindow.channel.postMessage({ deckId: "deck-gone", from: "import-window", pageId: PAGE_ID, requestId: "gone-1", type: "open-deck" });
+    await waitFor(() => expect(reply("gone-1")).toEqual(expect.objectContaining({ refused: true, type: "opener-reply" })));
+    expect(screen.queryByRole("region", { name: "Decks" })).toBeNull();
+
+    // No profile-deck-imported first, and the deck list still loading.
+    importWindow.channel.postMessage({ deckId: "deck-9", from: "import-window", pageId: PAGE_ID, requestId: "open-1", type: "open-deck" });
+    const deckPanel = await screen.findByRole("region", { name: "Burn" });
+    expect(await within(deckPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    await waitFor(() => expect(reply("open-1")).toEqual(expect.objectContaining({ type: "opener-reply" })));
+    expect(reply("open-1")?.refused).toBeUndefined();
+    expect(within(deckPanel).queryByText("Empty deck")).toBeNull();
+
+    releaseDeckList();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(within(screen.getByRole("region", { name: "Burn" })).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+  });
+
+  // Open Deck is answered as taken only by the workspace that shows the deck (#755): a page that left the Vault while
+  // the deck loaded, an Open Deck whose load a newer one overtook, or one another deck replaced, is refused, so the
+  // Import window stays open to try again. The imported deck is never touched.
+  describe("Open Deck answered only for the deck the workspace shows (#755)", () => {
+    function burnDetail(deckId = "deck-9", name = "Burn") {
+      return jsonResponse(
+        profileDeckDetailEnvelope({
+          cards: [
+            { ...PROFILE_VAULT_LIGHTNING_BOLT_CARD, cardId: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id, selectedCardId: "selected-bolt" }
+          ],
+          deckId,
+          name
+        })
+      );
+    }
+
+    const deckLoadFailure = () => jsonResponse({ error: { code: "server_error", message: "Down." } }, { status: 500 });
+    const leftPane = () => document.getElementById("vault-workspace-pane") as HTMLElement;
+    const rightPane = () => document.getElementById("deck-builder-workspace-pane") as HTMLElement;
+
+    // Each deck's detail loads wait for the test to answer them, in order.
+    async function openVaultWithHeldDecks() {
+      const routeFetch = vaultRouteFetch();
+      const heldLoads: Record<string, Array<(response: Response) => void>> = {};
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const deckId = /\/profile\/me\/decks\/(deck-[^/]+)$/.exec(requestUrl(input).pathname)?.[1];
+        if (deckId && !init?.method) {
+          return new Promise<Response>((resolve) => {
+            heldLoads[deckId] = [...(heldLoads[deckId] ?? []), resolve];
+          });
+        }
+        return routeFetch(input, init);
+      });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const importWindow = listenAsAnotherPage();
+      const page = renderVaultRoute();
+      await screen.findByRole("group", { name: "Workspace panes" });
+      importWindow.channel.postMessage({ from: "import-window", pageId: PAGE_ID, type: "vault-draft-query" });
+      await waitFor(() => {
+        expect(importWindow.heard).toHaveBeenCalledWith(expect.objectContaining({ pageId: PAGE_ID, type: "vault-draft" }));
+      });
+      const reply = (requestId: string) =>
+        importWindow.heard.mock.calls.map(([message]) => message).find((message) => message.requestId === requestId);
+      // The page lists the deck before the window asks to open it.
+      const announceImported = async (deckId: string, name: string) => {
+        importWindow.channel.postMessage({
+          deck: normalizeProfileDeckEnvelope(profileDeckEnvelope({ cardCount: 4, deckId, name })),
+          from: "import-window",
+          type: "profile-deck-imported"
+        });
+        await settleMessages();
+      };
+      const askOpenDeck = (deckId: string, requestId: string) =>
+        importWindow.channel.postMessage({ deckId, from: "import-window", pageId: PAGE_ID, requestId, type: "open-deck" });
+      const loadsOf = (deckId: string) => heldLoads[deckId] ?? [];
+      const deckWrites = () =>
+        fetchMock.mock.calls.filter(([input, init]) => init?.method && requestUrl(input).pathname.includes("/decks"));
+      return { announceImported, askOpenDeck, deckWrites, loadsOf, page, reply };
+    }
+
+    const settleMessages = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+    it.each([
+      ["it heard about", true],
+      ["it never heard about", false]
+    ])("refuses Open Deck for a deck %s once the page left the Vault while it loaded", async (_case, isAnnounced) => {
+      const { announceImported, askOpenDeck, deckWrites, loadsOf, page, reply } = await openVaultWithHeldDecks();
+      if (isAnnounced) {
+        await announceImported("deck-9", "Burn");
+      }
+      askOpenDeck("deck-9", "open-1");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(1));
+
+      // The commissioner navigates away in this tab, then the deck answers.
+      page.unmount();
+      loadsOf("deck-9")[0](burnDetail());
+      await settleMessages();
+
+      expect(reply("open-1")).toEqual(expect.objectContaining({ refused: true, type: "opener-reply" }));
+      expect(deckWrites()).toEqual([]);
+    });
+
+    it("refuses an Open Deck whose load a newer one overtook and that one failed, and takes a retry", async () => {
+      const { announceImported, askOpenDeck, deckWrites, loadsOf, reply } = await openVaultWithHeldDecks();
+      await announceImported("deck-9", "Burn");
+      askOpenDeck("deck-9", "open-1");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(1));
+      askOpenDeck("deck-9", "open-2");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(2));
+
+      // The newer load fails, then the overtaken one answers: neither Open Deck is taken.
+      loadsOf("deck-9")[1](jsonResponse({ error: { code: "server_error", message: "Down." } }, { status: 500 }));
+      await waitFor(() => expect(reply("open-2")).toEqual(expect.objectContaining({ refused: true, type: "opener-reply" })));
+      loadsOf("deck-9")[0](burnDetail());
+      await settleMessages();
+      expect(reply("open-1")).toEqual(expect.objectContaining({ refused: true, type: "opener-reply" }));
+
+      // The window tries again, and that load opens the deck.
+      askOpenDeck("deck-9", "open-3");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(3));
+      loadsOf("deck-9")[2](burnDetail());
+      await waitFor(() => expect(reply("open-3")).toEqual(expect.objectContaining({ type: "opener-reply" })));
+      expect(reply("open-3")?.refused).toBeUndefined();
+      expect(await screen.findByRole("region", { name: "Burn" })).toBeTruthy();
+      expect(deckWrites()).toEqual([]);
+    });
+
+    it("refuses an Open Deck once another deck opened while it loaded", async () => {
+      const { announceImported, askOpenDeck, loadsOf, reply } = await openVaultWithHeldDecks();
+      await announceImported("deck-9", "Burn");
+      await announceImported("deck-8", "Ramp");
+      askOpenDeck("deck-9", "open-1");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(1));
+      askOpenDeck("deck-8", "open-2");
+      await waitFor(() => expect(loadsOf("deck-8")).toHaveLength(1));
+      loadsOf("deck-8")[0](burnDetail("deck-8", "Ramp"));
+      await waitFor(() => expect(reply("open-2")).toEqual(expect.objectContaining({ type: "opener-reply" })));
+      expect(reply("open-2")?.refused).toBeUndefined();
+
+      loadsOf("deck-9")[0](burnDetail());
+      await settleMessages();
+      expect(reply("open-1")).toEqual(expect.objectContaining({ refused: true, type: "opener-reply" }));
+      expect(screen.getByRole("region", { name: "Ramp" })).toBeTruthy();
+    });
+
+    // A collapsed desktop pane hides its module, so the pane the deck opens in expands, as on small screens it becomes
+    // the shown one.
+    it("expands the collapsed pane it opens the deck in", async () => {
+      const { announceImported, askOpenDeck, loadsOf, reply } = await openVaultWithHeldDecks();
+      const user = userEvent.setup();
+      await openSourceFromHome(user, "Vault");
+      await user.click(screen.getByRole("button", { name: "Collapse right pane" }));
+      expect(screen.getByRole("button", { name: /^Expand right pane/ }).getAttribute("aria-expanded")).toBe("false");
+
+      await announceImported("deck-9", "Burn");
+      askOpenDeck("deck-9", "open-1");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(1));
+      loadsOf("deck-9")[0](burnDetail());
+      await waitFor(() => expect(reply("open-1")).toEqual(expect.objectContaining({ type: "opener-reply" })));
+
+      expect(reply("open-1")?.refused).toBeUndefined();
+      const toggle = screen.getByRole("button", { name: "Collapse right pane" });
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(toggle.closest(".psl-deck-builder-pane")?.contains(screen.getByRole("region", { name: "Burn" }))).toBe(true);
+      expect(toggle.closest(".psl-deck-builder-pane")?.className).not.toContain("psl-vault-pane-collapsed");
+    });
+
+    // Leaving the deck while it loads, by ‹ Decks or by switching its pane to another module, means it never showed:
+    // that Open Deck is refused, and the window's retry opens it (AID-681).
+    it("refuses an Open Deck whose deck was left for the deck library while it loaded, and takes a retry", async () => {
+      const { announceImported, askOpenDeck, deckWrites, loadsOf, reply } = await openVaultWithHeldDecks();
+      const user = userEvent.setup();
+      await announceImported("deck-9", "Burn");
+      askOpenDeck("deck-9", "open-1");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(1));
+
+      await user.click(await screen.findByRole("button", { name: "Back to Decks" }));
+      loadsOf("deck-9")[0](burnDetail());
+      await settleMessages();
+      expect(reply("open-1")).toEqual(expect.objectContaining({ refused: true, type: "opener-reply" }));
+      expect(screen.queryByRole("region", { name: "Burn" })).toBeNull();
+
+      askOpenDeck("deck-9", "open-2");
+      await waitFor(() => expect(reply("open-2")).toEqual(expect.objectContaining({ type: "opener-reply" })));
+      expect(reply("open-2")?.refused).toBeUndefined();
+      expect(await within(screen.getByRole("region", { name: "Burn" })).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+      expect(deckWrites()).toEqual([]);
+    });
+
+    it("refuses an Open Deck whose pane switched off Decks while it loaded", async () => {
+      const { announceImported, askOpenDeck, loadsOf, reply } = await openVaultWithHeldDecks();
+      const user = userEvent.setup();
+      await announceImported("deck-9", "Burn");
+      askOpenDeck("deck-9", "open-1");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(1));
+
+      await user.click(within(await screen.findByRole("region", { name: "Burn" })).getByRole("tab", { name: "Card search" }));
+      loadsOf("deck-9")[0](burnDetail());
+      await settleMessages();
+      expect(reply("open-1")).toEqual(expect.objectContaining({ refused: true, type: "opener-reply" }));
+      expect(screen.queryByRole("region", { name: "Burn" })).toBeNull();
+      expect(screen.getByRole("region", { name: "Card search" })).toBeTruthy();
+    });
+
+    // A deck the page never heard about, asked for twice because the window stopped waiting on the first: only the
+    // newer Open Deck may answer yes and open it, whichever load answers first (AID-681).
+    it.each([
+      ["the first load answers first, then the newer one", [0, 1], "ok"],
+      ["the newer load answers first, then the first one", [1, 0], "ok"],
+      ["the newer load fails first, then the first one answers", [1, 0], "newer fails"]
+    ])("answers only the newer of two Open Decks for an unannounced deck when %s", async (_case, order, outcome) => {
+      const { askOpenDeck, deckWrites, loadsOf, reply } = await openVaultWithHeldDecks();
+      askOpenDeck("deck-9", "open-a");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(1));
+      askOpenDeck("deck-9", "open-b");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(2));
+
+      for (const index of order) {
+        loadsOf("deck-9")[index](index === 1 && outcome === "newer fails" ? deckLoadFailure() : burnDetail());
+        await settleMessages();
+      }
+
+      expect(reply("open-a")).toEqual(expect.objectContaining({ refused: true, type: "opener-reply" }));
+      if (outcome === "newer fails") {
+        expect(reply("open-b")).toEqual(expect.objectContaining({ refused: true, type: "opener-reply" }));
+        expect(screen.queryByRole("region", { name: "Burn" })).toBeNull();
+      } else {
+        expect(reply("open-b")).toEqual(expect.objectContaining({ type: "opener-reply" }));
+        expect(reply("open-b")?.refused).toBeUndefined();
+        expect(screen.getAllByRole("region", { name: "Burn" })).toHaveLength(1);
+      }
+      expect(document.querySelectorAll("#deck-builder-panel").length).toBeLessThanOrEqual(1);
+      expect(deckWrites()).toEqual([]);
+    });
+
+    // The panes may change while an unannounced deck loads: the deck never lands in a second Decks pane, and the
+    // other pane stays as the player left it (AID-681).
+    it("never opens a second Decks pane when one opened while an unannounced deck loaded", async () => {
+      const { askOpenDeck, loadsOf, reply } = await openVaultWithHeldDecks();
+      const user = userEvent.setup();
+      askOpenDeck("deck-9", "open-1");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(1));
+
+      await user.click(screen.getByRole("button", { name: "Open right Decks" }));
+      loadsOf("deck-9")[0](burnDetail());
+      await waitFor(() => expect(reply("open-1")).toEqual(expect.objectContaining({ type: "opener-reply" })));
+      if (reply("open-1")?.refused) {
+        // The window tries again, and that load opens the deck.
+        askOpenDeck("deck-9", "open-2");
+        await waitFor(() => expect(loadsOf("deck-9").length).toBeGreaterThan(1));
+        loadsOf("deck-9")[1](burnDetail());
+        await waitFor(() => expect(reply("open-2")).toEqual(expect.objectContaining({ type: "opener-reply" })));
+        expect(reply("open-2")?.refused).toBeUndefined();
+      }
+
+      expect(document.querySelectorAll("#deck-builder-panel")).toHaveLength(1);
+      const deck = await within(rightPane()).findByRole("region", { name: "Burn" });
+      expect(await within(deck).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+      expect(leftPane().getAttribute("aria-label")).toBe("Left home");
+      await user.click(within(leftPane()).getByRole("button", { name: "Open left Card search" }));
+      expect(leftPane().getAttribute("aria-label")).toBe("Card search");
+    });
+  });
+
   it("keeps unsaved Vault changes when another window changes the saved Vault, and says the Vault has them", async () => {
     const routeFetch = vaultRouteFetch();
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => routeFetch(input, init));
@@ -2101,7 +2455,7 @@ describe("Profile import wizard on the Vault page", () => {
     await screen.findByRole("group", { name: "Workspace panes" });
     const vaultPanel = await openSourceFromHome(user, "Vault");
     const searchPanel = await openSourceFromHome(user, "Card Search", "right");
-    await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    await user.click(within(vaultPanel).getByRole("button", { name: "Search" }));
     await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD);
 
     await waitFor(() => {
@@ -2141,7 +2495,7 @@ describe("Profile import wizard on the Vault page", () => {
     await screen.findByRole("group", { name: "Workspace panes" });
     const vaultPanel = await openSourceFromHome(user, "Vault");
     const searchPanel = await openSourceFromHome(user, "Card Search", "right");
-    await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    await user.click(within(vaultPanel).getByRole("button", { name: "Search" }));
 
     await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query ?? "");
     importWindow.channel.postMessage({ from: "import-window", type: "vault-changed" });
@@ -2189,7 +2543,7 @@ describe("Profile import wizard on the Vault page", () => {
     await screen.findByRole("group", { name: "Workspace panes" });
     const vaultPanel = await openSourceFromHome(user, "Vault");
     const searchPanel = await openSourceFromHome(user, "Card Search", "right");
-    await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    await user.click(within(vaultPanel).getByRole("button", { name: "Search" }));
     await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query ?? "");
 
     importWindow.channel.postMessage({ from: "import-window", type: "vault-changed" });
@@ -2213,6 +2567,41 @@ describe("Profile import wizard on the Vault page", () => {
     await user.click(namedButton(vaultPanel, "Save Vault"));
     await confirmStep(user, "Save Vault");
     await waitFor(() => expect(sentVersions).toEqual(["vault-v1", "vault-v2"]));
+  });
+
+  // The page that opened the window couldn't load the deck: the window says so, stays open, and a retry can work (#755).
+  it("keeps the Import window open when the page that opened it refuses Open Deck, and closes on a retry it takes", async () => {
+    const opener = listenAsAnotherPage();
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    onTestFinished(() => close.mockRestore());
+    const user = userEvent.setup();
+    const panel = await importInWindow(user, "profile_deck", () =>
+      jsonResponse(profileDeckEnvelope({ cardCount: 4, deckId: "deck-9", name: "Burn" }), { status: 201 })
+    );
+    await user.type(within(panel).getByRole("textbox", { name: "Deck name" }), "Burn");
+    await user.click(namedButton(panel, "Create Profile Deck"));
+    let openDeckAsks = 0;
+    opener.channel.onmessage = (event: MessageEvent) => {
+      const message = event.data as { requestId?: string; type: string };
+      if (message.type === "open-deck") {
+        openDeckAsks += 1;
+        opener.channel.postMessage({
+          from: "opener-page",
+          requestId: message.requestId,
+          type: "opener-reply",
+          ...(openDeckAsks === 1 ? { refused: true } : {})
+        });
+      }
+    };
+
+    await user.click(await within(panel).findByRole("button", { name: "Open Deck" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The PSL page that opened this window couldn't open the deck. Try again, or open it from there."
+    );
+    expect(close).not.toHaveBeenCalled();
+
+    await user.click(within(panel).getByRole("button", { name: "Open Deck" }));
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
   });
 
   it("keeps the Import window open and says so when Open Deck cannot reach the page that opened it", async () => {
@@ -2283,6 +2672,14 @@ describe("Profile import wizard on the Vault page", () => {
 
     await user.type(within(panel).getByRole("textbox", { name: "Deck name" }), "Burn");
     await user.click(namedButton(panel, "Create Profile Deck"));
+    // The page that opened the window answers once it has opened the deck (#755).
+    opener.channel.onmessage = (event: MessageEvent) => {
+      const message = event.data as { requestId?: string; type: string };
+      opener.heard(message);
+      if (message.type === "open-deck") {
+        opener.channel.postMessage({ from: "opener-page", requestId: message.requestId, type: "opener-reply" });
+      }
+    };
     await user.click(await within(panel).findByRole("button", { name: "Open Deck" }));
 
     await waitFor(() => {
@@ -2290,6 +2687,7 @@ describe("Profile import wizard on the Vault page", () => {
         expect.objectContaining({ deckId: "deck-9", pageId: "opener-page", type: "open-deck" })
       );
     });
+    await waitFor(() => expect(close).toHaveBeenCalled());
     expect(opener.heard).toHaveBeenCalledWith(
       expect.objectContaining({ deck: expect.objectContaining({ id: "deck-9", name: "Burn" }), type: "profile-deck-imported" })
     );

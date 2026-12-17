@@ -10,3 +10,13 @@ export function safeSeasonError(error: unknown, fallback: string): string {
 
   return fallback;
 }
+
+// A window's address names what it shows (#755): an id the server can't find, or can't even read, gets the window's
+// not-found message, never a form's "Check the highlighted fields".
+export function safeSeasonWindowError(error: unknown, notFound: string, fallback = notFound): string {
+  if (error instanceof ApiClientError && (error.kind === "validation" || error.status === 404)) {
+    return notFound;
+  }
+
+  return safeSeasonError(error, fallback);
+}

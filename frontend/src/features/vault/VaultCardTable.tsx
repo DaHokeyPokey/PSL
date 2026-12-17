@@ -59,8 +59,23 @@ const VAULT_CARD_OPTIONAL_COLUMN_IDS = VAULT_CARD_OPTIONAL_COLUMNS.map((column) 
 const VAULT_CARD_COLUMNS_KEY = "psl.vaultCards.columns";
 const NUMBER_COLUMNS: ReadonlySet<VaultCardColumnId> = new Set(["manaValue", "quantity"]);
 
+// The table's remembered Columns choice. The Vault pane keeps it, so its chooser sits beside the view toggle (#674).
+export function useVaultCardColumns() {
+  return useStoredHiddenColumns(VAULT_CARD_COLUMNS_KEY, VAULT_CARD_OPTIONAL_COLUMN_IDS);
+}
+
+export type VaultCardColumnChoice = ReturnType<typeof useVaultCardColumns>;
+
+export function VaultCardColumnChooser({ columnChoice: [hiddenColumns, toggleColumn] }: { columnChoice: VaultCardColumnChoice }) {
+  return (
+    <LibraryColumnChooser columns={VAULT_CARD_OPTIONAL_COLUMNS} hiddenColumns={hiddenColumns} onToggleColumn={toggleColumn} />
+  );
+}
+
 export interface VaultCardTableProps {
   ariaLabel: string;
+  // Kept by the caller, which shows the Columns chooser itself; without it the table shows its own.
+  columnChoice?: VaultCardColumnChoice;
   // Owned cards, plus unowned ones (dimmed, quantity 0) when the list shows them.
   cards: readonly OwnedVaultCard[];
   isSelected: (card: OwnedVaultCard) => boolean;
@@ -88,6 +103,7 @@ function stopRowPointerDrag(event: MouseEvent<HTMLElement>) {
 export function VaultCardTable({
   ariaLabel,
   cards,
+  columnChoice,
   isSelected,
   onAdjustQuantity,
   onDelete,
@@ -100,7 +116,8 @@ export function VaultCardTable({
   order,
   selectedQuantity
 }: VaultCardTableProps) {
-  const [hiddenColumns, toggleColumn] = useStoredHiddenColumns(VAULT_CARD_COLUMNS_KEY, VAULT_CARD_OPTIONAL_COLUMN_IDS);
+  const ownColumnChoice = useVaultCardColumns();
+  const [hiddenColumns] = columnChoice ?? ownColumnChoice;
   const columns = VAULT_CARD_COLUMNS.filter((column) => column.fixed || !hiddenColumns.includes(column.id));
   const isAscending = order.endsWith("_asc");
 
@@ -241,13 +258,11 @@ export function VaultCardTable({
 
   return (
     <>
-      <div className="psl-deck-library-table-toolbar">
-        <LibraryColumnChooser
-          columns={VAULT_CARD_OPTIONAL_COLUMNS}
-          hiddenColumns={hiddenColumns}
-          onToggleColumn={toggleColumn}
-        />
-      </div>
+      {columnChoice ? null : (
+        <div className="psl-deck-library-table-toolbar">
+          <VaultCardColumnChooser columnChoice={ownColumnChoice} />
+        </div>
+      )}
       <div className="psl-deck-library-table-scroll">
         <table aria-label={ariaLabel} className="psl-deck-library-table psl-vault-card-table">
           <thead>

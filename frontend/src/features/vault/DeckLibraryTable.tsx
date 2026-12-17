@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Copy, Pencil, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, Download, ImageIcon, Pencil, Trash2 } from "lucide-react";
 import type { DragEvent, MouseEvent, ReactNode } from "react";
 
 import { formatCount } from "../../app/formatCount";
@@ -10,21 +10,89 @@ import type { DeckLibraryColumn, DeckLibraryColumnId, DeckLibrarySortDirection, 
 import { CardImage, vaultCardImageUri, vaultDeckTotalCardCount } from "./VaultCardPresentation";
 import type { VaultDeck } from "./vaultDeckBuilderTypes";
 
-export interface DeckLibraryTableProps {
+// What each deck box and table row offers (#674): rename, change cover (not on a Collection), export, copy, delete.
+export interface DeckActionHandlers {
+  handleCopyDeck: (deckToCopy: VaultDeck) => void;
+  isCopyingDeck: boolean;
+  isDeletingDeck: boolean;
+  openDeckCoverDialog: (deckToCover: VaultDeck) => void;
+  openDeckExport: (deckToExport: VaultDeck) => void;
+  openDeleteDeckDialog: (deckToDelete: VaultDeck) => void;
+  openRenameDeckDialog: (deckToRename: VaultDeck) => void;
+}
+
+export function DeckActionButtons({
+  className,
+  deck,
+  handleCopyDeck,
+  isCopyingDeck,
+  isDeletingDeck,
+  openDeckCoverDialog,
+  openDeckExport,
+  openDeleteDeckDialog,
+  openRenameDeckDialog
+}: DeckActionHandlers & { className: string; deck: VaultDeck }) {
+  const action = (label: string, title: string, icon: ReactNode, onClick: () => void, disabled = false) => (
+    <button
+      aria-label={label}
+      className="button psl-vault-icon-button psl-deck-action-button"
+      disabled={disabled}
+      onClick={(event) => {
+        // A row or deck box opens its deck on click; its actions don't.
+        event.stopPropagation();
+        onClick();
+      }}
+      title={title}
+      type="button"
+    >
+      {icon}
+    </button>
+  );
+  return (
+    <div className={className}>
+      {action(`Rename ${deck.name}`, "Rename", <Pencil aria-hidden="true" className="psl-vault-icon" size={14} />, () =>
+        openRenameDeckDialog(deck)
+      )}
+      {/* A Collection keeps the default cover (#283). */}
+      {deck.isCollection
+        ? null
+        : action(
+            `Change cover of ${deck.name}`,
+            "Change cover",
+            <ImageIcon aria-hidden="true" className="psl-vault-icon" size={14} />,
+            () => openDeckCoverDialog(deck)
+          )}
+      {action(`Export ${deck.name}`, "Export", <Download aria-hidden="true" className="psl-vault-icon" size={14} />, () =>
+        openDeckExport(deck)
+      )}
+      {action(
+        `Copy ${deck.name}`,
+        isCopyingDeck ? "Copying…" : "Copy",
+        <Copy aria-hidden="true" className="psl-vault-icon" size={14} />,
+        () => void handleCopyDeck(deck),
+        isCopyingDeck
+      )}
+      {action(
+        `Delete ${deck.name}`,
+        isDeletingDeck ? "Deleting…" : "Delete",
+        <Trash2 aria-hidden="true" className="psl-vault-icon" size={14} />,
+        () => openDeleteDeckDialog(deck),
+        isDeletingDeck
+      )}
+    </div>
+  );
+}
+
+export interface DeckLibraryTableProps extends DeckActionHandlers {
   // Visible optional columns, in display order; Deck and Actions always show.
   columns: readonly DeckLibraryColumn[];
   deckDropTargetClassName: (deckId: string) => string;
   decks: VaultDeck[];
   dropSourceCardsIntoDeck: (event: DragEvent<HTMLElement>, deckId: string) => void;
   enterDeckDropTarget: (event: DragEvent<HTMLElement>, deckId: string) => void;
-  handleCopyDeck: (deckToCopy: VaultDeck) => void;
-  isCopyingDeck: boolean;
-  isDeletingDeck: boolean;
   leaveDeckDropTarget: (event: DragEvent<HTMLElement>, deckId: string) => void;
   onSort: (field: DeckLibrarySortField) => void;
   openDeck: (deckId: string) => void;
-  openDeleteDeckDialog: (deckToDelete: VaultDeck) => void;
-  openRenameDeckDialog: (deckToRename: VaultDeck) => void;
   releaseSourceCardsIntoDeck: (event: MouseEvent<HTMLElement>, deckId: string) => void;
   sortDirection: DeckLibrarySortDirection;
   sortField: DeckLibrarySortField;
@@ -53,7 +121,6 @@ function ManaCurve({ curve }: { curve: number[] }) {
 }
 
 function deckCell(columnId: DeckLibraryColumnId, deck: VaultDeck): ReactNode {
-  const stats = deck.stats;
   switch (columnId) {
     case "colors": {
       const symbols = deckBoxIdentitySymbols(deck.colorIdentity);
@@ -103,30 +170,10 @@ function deckCell(columnId: DeckLibraryColumnId, deck: VaultDeck): ReactNode {
       return deck.deckSize ?? "Collection";
     case "updated":
       return <time dateTime={deck.updatedAt}>{formatLocalDate(deck.updatedAt)}</time>;
-    case "matches":
-      return stats ? stats.matchesPlayed : "—";
-    case "record":
-      return stats ? `${stats.matchWins}-${stats.matchLosses}` : "—";
-    case "winRate":
-      // Match win rate is the main number, with the game win rate beside it (#253).
-      return (
-        <>
-          {stats?.matchWinRate ?? "—"}
-          {stats?.matchWinRate && stats.gameWinRate ? (
-            <span className="psl-deck-library-table-subtext"> {stats.gameWinRate} games</span>
-          ) : null}
-        </>
-      );
-    case "lastPlayed":
-      return stats?.lastPlayedAt ? (
-        <time dateTime={stats.lastPlayedAt}>{formatLocalDate(stats.lastPlayedAt)}</time>
-      ) : (
-        "—"
-      );
   }
 }
 
-const NUMBER_COLUMNS: ReadonlySet<DeckLibraryColumnId> = new Set(["cards", "minimum", "matches", "record"]);
+const NUMBER_COLUMNS: ReadonlySet<DeckLibraryColumnId> = new Set(["cards", "minimum"]);
 
 export function DeckLibraryTable({
   columns,
@@ -134,17 +181,13 @@ export function DeckLibraryTable({
   decks,
   dropSourceCardsIntoDeck,
   enterDeckDropTarget,
-  handleCopyDeck,
-  isCopyingDeck,
-  isDeletingDeck,
   leaveDeckDropTarget,
   onSort,
   openDeck,
-  openDeleteDeckDialog,
-  openRenameDeckDialog,
   releaseSourceCardsIntoDeck,
   sortDirection,
-  sortField
+  sortField,
+  ...actions
 }: DeckLibraryTableProps) {
   const sortableHeader = (label: string, field: DeckLibrarySortField | undefined, key?: string) => {
     if (!field) {
@@ -224,46 +267,7 @@ export function DeckLibraryTable({
                 </td>
               ))}
               <td>
-                <div className="psl-deck-library-table-actions">
-                  <button
-                    aria-label={`Rename ${deck.name}`}
-                    className="button psl-vault-toolbar-button psl-deck-home-action-button"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      openRenameDeckDialog(deck);
-                    }}
-                    type="button"
-                  >
-                    <Pencil aria-hidden="true" size={14} />
-                    <span>Rename</span>
-                  </button>
-                  <button
-                    aria-label={`Copy ${deck.name}`}
-                    className="button psl-vault-toolbar-button psl-deck-home-action-button"
-                    disabled={isCopyingDeck}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void handleCopyDeck(deck);
-                    }}
-                    type="button"
-                  >
-                    <Copy aria-hidden="true" size={14} />
-                    <span>{isCopyingDeck ? "Copying…" : "Copy"}</span>
-                  </button>
-                  <button
-                    aria-label={`Delete ${deck.name}`}
-                    className="button psl-vault-toolbar-button psl-deck-home-action-button"
-                    disabled={isDeletingDeck}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      openDeleteDeckDialog(deck);
-                    }}
-                    type="button"
-                  >
-                    <Trash2 aria-hidden="true" size={14} />
-                    <span>{isDeletingDeck ? "Deleting…" : "Delete"}</span>
-                  </button>
-                </div>
+                <DeckActionButtons {...actions} className="psl-deck-library-table-actions" deck={deck} />
               </td>
             </tr>
           );

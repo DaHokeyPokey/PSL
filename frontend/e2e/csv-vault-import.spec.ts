@@ -91,8 +91,9 @@ test("adds an uploaded CSV to My Vault after a required printing choice, merging
     window.open = () => null;
   });
   await page.goto("/vault");
-  const leftPane = page.getByRole("region", { name: "Left pane", exact: true });
-  const vaultPanel = leftPane.getByRole("region", { name: "Vault", exact: true });
+  // The pane is named for the module it shows (#682), so its id finds it whatever it shows.
+  const leftPane = page.locator("#vault-workspace-pane");
+  const vaultPanel = page.getByRole("region", { name: "Vault", exact: true });
   await leftPane.getByRole("button", { name: "Open left Vault", exact: true }).click();
   await vaultPanel.getByRole("button", { name: "Import", exact: true }).click();
 

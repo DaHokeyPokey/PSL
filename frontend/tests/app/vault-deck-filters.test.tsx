@@ -56,12 +56,12 @@ describe("Active deck filters", () => {
     expect(within(deckPanel).getByText("1 out of 1 card")).toBeTruthy();
 
     await user.clear(screen.getByLabelText("Deck search"));
-    await user.click(screen.getByRole("button", { name: "Deck mana" }));
+    await user.click(screen.getByRole("button", { name: "Deck colors" }));
     await user.click(screen.getByRole("checkbox", { name: "R" }));
     expect(within(deckPanel).getByRole("img", { name: "Lightning Bolt" })).toBeTruthy();
     expect(within(deckPanel).queryByRole("img", { name: "Serra Angel" })).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Reset deck filters" }));
+    await user.click(screen.getByRole("button", { name: "Clear all deck filters" }));
     expect(within(deckPanel).getByRole("img", { name: "Lightning Bolt" })).toBeTruthy();
     expect(within(deckPanel).getByRole("img", { name: "Serra Angel" })).toBeTruthy();
     expect(within(deckPanel).getByText("1-2 out of 2 cards")).toBeTruthy();
@@ -80,11 +80,11 @@ describe("Active deck filters", () => {
     await addSearchCardToDeck(user, searchPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD);
     await addSearchCardToDeck(user, searchPanel, deckPanel, SERRA_ANGEL_CARD);
 
-    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(screen.getByRole("button", { name: /^Back to (Season )?decks$/i }));
     const deckTwoPanel = await createDeckFromHome(user, "Deck 2");
     await addSearchCardToDeck(user, searchPanel, deckTwoPanel, COUNTERSPELL_CARD);
 
-    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(screen.getByRole("button", { name: /^Back to (Season )?decks$/i }));
     deckPanel = await openDeckFromHome(user, "Deck 1");
     expect(within(deckPanel).getByRole("img", { name: "Lightning Bolt" })).toBeTruthy();
     expect(within(deckPanel).getByRole("img", { name: "Serra Angel" })).toBeTruthy();
@@ -98,18 +98,18 @@ describe("Active deck filters", () => {
     expect(within(deckPanel).getByRole("img", { name: "Lightning Bolt" })).toBeTruthy();
     expect(within(deckPanel).queryByRole("img", { name: "Serra Angel" })).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Deck mana" }));
+    await user.click(screen.getByRole("button", { name: "Deck colors" }));
     expect(screen.getByRole("checkbox", { name: "R" })).toBeTruthy();
     expect(screen.queryByRole("checkbox", { name: "W" })).toBeNull();
     expect(screen.queryByRole("checkbox", { name: "U" })).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(screen.getByRole("button", { name: /^Back to (Season )?decks$/i }));
     deckPanel = await openDeckFromHome(user, "Deck 2");
     await waitFor(() => {
       expect(within(deckPanel).getByRole("img", { name: "Counterspell" })).toBeTruthy();
     });
 
-    await user.click(screen.getByRole("button", { name: "Deck mana" }));
+    await user.click(screen.getByRole("button", { name: "Deck colors" }));
     expect(screen.getByRole("checkbox", { name: "U" })).toBeTruthy();
     expect(screen.queryByRole("checkbox", { name: "R" })).toBeNull();
     expect(screen.queryByRole("checkbox", { name: "W" })).toBeNull();

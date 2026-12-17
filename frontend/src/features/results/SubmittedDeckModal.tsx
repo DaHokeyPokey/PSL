@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 
+import { ApiClientError } from "../../api/client";
 import { loadMatchResult, loadSeason, type ResultSubmission, type SubmittedDeck } from "../../api/seasons";
-import { ViewerWindowFrame, WindowBlockedNote } from "../../app/viewerWindows";
-import { safeSeasonError } from "../seasons/seasonErrors";
+import { useAnnouncements, ViewerWindowFrame, WindowBlockedNote } from "../../app/viewerWindows";
+import { safeSeasonWindowError } from "../seasons/seasonErrors";
 import { useSeasonPlayerName } from "../seasons/useSeasonPlayerName";
 import { resultDeckTitle } from "./ResultDeckName";
 import { DeckAnalyticsPanel } from "../vault/DeckAnalyticsPanel";
@@ -385,21 +386,73 @@ export function SubmittedDeckModal({
   );
 }
 
+interface HeardRename {
+  name: string;
+  // The last read sent when the rename was heard: only reads up to it can carry the older name.
+  read: number;
+}
+
+// The played deck, read by `read`, under the name a rename heard while that read was out gave it, by its season
+// deck id. A read sent after the rename has the server's name, which wins (#755).
+function withRename(played: ResultSubmission, renames: Map<string, HeardRename>, read: number): ResultSubmission {
+  const deck = played.submittedDeck;
+  const rename = deck?.seasonDeckId ? renames.get(deck.seasonDeckId) : undefined;
+  return deck && rename && rename.read >= read
+    ? { ...played, submittedDeck: { ...deck, currentDeckName: rename.name } }
+    : played;
+}
+
 // A match's played deck in its own window (#475). The server decides which decks this viewer may see (#452),
 // and a forfeit or cancelled match has no deck played, as in Deck used.
 export function SubmittedDeckWindow() {
   const { matchId, seasonId, submissionId } = useParams();
-  const [submission, setSubmission] = useState<ResultSubmission | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [searchParams] = useSearchParams();
+  // The deck shown, or why there is none; never both.
+  const [{ error, submission }, setView] = useState<{ error: string | null; submission: ResultSubmission | null }>({
+    error: null,
+    submission: null
+  });
+  // Bumped when this match's result changes in another page (#755); a reload that finds no deck closes the window.
+  const [resultChanges, setResultChanges] = useState(0);
+  // The latest rename heard for each deck of this season: a read already on its way carries the older name (#755).
+  const renamesRef = useRef(new Map<string, HeardRename>());
+  // Bumped by each read of the match's result.
+  const readRef = useRef(0);
   const [minimumCardCount, setMinimumCardCount] = useState<number | null>(null);
-  const playerName = useSeasonPlayerName(seasonId, submission?.userId);
+  // The page that opened the window names the player (#755); the League Table only for an address without it.
+  const openerName = searchParams.get("player");
+  const standingsName = useSeasonPlayerName(seasonId, openerName ? undefined : submission?.userId);
+  const playerName = openerName || standingsName;
   const deck = submission?.submittedDeck ?? null;
+
+  // The window follows its deck's rename and its match's result, as the in-page viewer does (#755).
+  useAnnouncements((message) => {
+    if (message.type === "match-result-changed" && message.seasonId === seasonId && message.matchId === matchId) {
+      setResultChanges((count) => count + 1);
+    } else if (message.type === "deck-renamed" && message.seasonId === seasonId) {
+      renamesRef.current.set(message.deckId, { name: message.name, read: readRef.current });
+      // The shown deck takes the name at once.
+      setView((current) => ({
+        ...current,
+        submission: current.submission && withRename(current.submission, renamesRef.current, readRef.current)
+      }));
+    }
+  });
 
   useEffect(() => {
     if (!seasonId || !matchId) {
       return;
     }
     let isMounted = true;
+    const read = ++readRef.current;
+    // No deck to show any more: a reset, cancel, forfeit or denial. The window closes, as the in-page viewer does
+    // after a change, and shows why in case the browser keeps it open.
+    const showNoDeck = (message: string) => {
+      setView({ error: message, submission: null });
+      if (resultChanges > 0) {
+        window.close();
+      }
+    };
     loadMatchResult(seasonId, matchId).then(
       (result) => {
         // A match with no result has no deck played (#740).
@@ -407,15 +460,26 @@ export function SubmittedDeckWindow() {
           result === null || result.status === "forfeit" || result.status === "cancelled"
             ? undefined
             : result.submissions.find((item) => item.id === submissionId && item.submittedDeck);
-        if (isMounted) {
-          setSubmission(played ?? null);
-          setError(played ? null : "This deck is not available.");
+        if (!isMounted) {
+          return;
+        }
+        if (played) {
+          setView({ error: null, submission: withRename(played, renamesRef.current, read) });
+        } else {
+          showNoDeck("This deck is not available.");
         }
       },
       (caught: unknown) => {
-        if (isMounted) {
-          setError(safeSeasonError(caught, "We could not load this deck."));
+        if (!isMounted) {
+          return;
         }
+        const message = safeSeasonWindowError(caught, "This deck is not available.", "We could not load this deck.");
+        if (caught instanceof ApiClientError && (caught.status === 403 || caught.status === 404)) {
+          showNoDeck(message);
+          return;
+        }
+        // Any other failed reload keeps a shown deck; with none yet, the window says it couldn't load.
+        setView((current) => (current.submission ? current : { error: message, submission: null }));
       }
     );
     // The deck shows without the minimum note if the season doesn't load.
@@ -430,7 +494,7 @@ export function SubmittedDeckWindow() {
     return () => {
       isMounted = false;
     };
-  }, [matchId, seasonId, submissionId]);
+  }, [matchId, resultChanges, seasonId, submissionId]);
 
   return (
     <ViewerWindowFrame

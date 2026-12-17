@@ -18,9 +18,8 @@ import {
   COUNTERSPELL_CARD,
   openPaneModule,
   openSourceFromHome,
-  paneContent,
-  paneHeading,
   queryPaneHeading,
+  workspacePane,
   searchPaneCards,
   addSearchCardToVault,
   addSearchCardToDeck,
@@ -39,10 +38,11 @@ describe("Vault navigation and home", () => {
     await screen.findByRole("group", { name: "Workspace panes" });
 
     const paneSwitcher = screen.getByRole("group", { name: "Workspace panes" });
-    const vaultButton = within(paneSwitcher).getByRole("button", { name: "Vault workspace" });
-    const deckButton = within(paneSwitcher).getByRole("button", { name: "Deck Builder workspace" });
-    const vaultPane = screen.getByRole("region", { name: "Left pane" });
-    const deckPane = screen.getByRole("region", { name: "Right pane" });
+    // Each pane, and its button, is named for what it shows: an empty one for its home (#682).
+    const vaultButton = within(paneSwitcher).getByRole("button", { name: "Left home workspace" });
+    const deckButton = within(paneSwitcher).getByRole("button", { name: "Right home workspace" });
+    const vaultPane = screen.getByRole("region", { name: "Left home" });
+    const deckPane = screen.getByRole("region", { name: "Right home" });
 
     expect(vaultButton.getAttribute("aria-pressed")).toBe("true");
     expect(deckButton.getAttribute("aria-pressed")).toBe("false");
@@ -166,8 +166,11 @@ describe("Vault navigation and home", () => {
     expect(screen.getByRole("button", { name: /open right card search/i }).className).toContain("psl-source-home-card");
     expect(screen.getByRole("button", { name: /open right vault/i }).className).toContain("psl-source-home-card");
     expect(screen.getByRole("button", { name: /open right decks/i }).className).toContain("psl-source-home-card");
-    expect(screen.getByText("Left pane", { selector: ".psl-deck-builder-heading-label" })).toBeTruthy();
-    expect(screen.getByText("Right pane", { selector: ".psl-deck-builder-heading-label" })).toBeTruthy();
+    // An empty pane is named for its home, with no "Left pane" / "Right pane" label (#682).
+    expect(screen.getByRole("region", { name: "Left home" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Right home" })).toBeTruthy();
+    expect(screen.queryByText("Left pane")).toBeNull();
+    expect(screen.queryByText("Right pane")).toBeNull();
     expect(normalizedAppStyles).toContain(".psl-source-home-grid {\n  --psl-source-home-columns: 3;");
     expect(normalizedAppStyles).toContain("--psl-source-home-columns: 3;");
     expect(normalizedAppStyles).toContain("grid-template-columns: repeat(var(--psl-source-home-columns), minmax(0, 1fr));");
@@ -175,55 +178,55 @@ describe("Vault navigation and home", () => {
     expect(normalizedAppStyles).toContain("align-items: center;");
     expect(normalizedAppStyles).toContain("justify-content: center;");
     expect(normalizedAppStyles).toContain("scrollbar-gutter: auto;");
-    expect(screen.queryByLabelText("Card search")).toBeNull();
+    expect(screen.queryByLabelText("Card search", { selector: "input" })).toBeNull();
     expect(screen.queryByLabelText("Deck search")).toBeNull();
 
     const searchPanel = await openSourceFromHome(user, "Card Search", "left");
-    const leftPaneContent = paneContent(searchPanel);
-    expect(paneHeading(leftPaneContent, "Card Search")).toBeTruthy();
-    expect(queryPaneHeading(leftPaneContent, "Left pane")).toBeNull();
-    expect(screen.getByLabelText("Card search")).toBeTruthy();
+    // The pane takes its module's name and opens on its tab row (#674, #682).
+    expect(searchPanel).toBe(workspacePane("left"));
+    expect(within(searchPanel).getByRole("tab", { name: "Card search" }).getAttribute("aria-selected")).toBe("true");
+    expect(within(searchPanel).getByLabelText("Card search", { selector: "input" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /open right card search/i })).toBeNull();
     expect(screen.getByRole("button", { name: /open right vault/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /open right decks/i })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Set" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Mana" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Rarity" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Total mana" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Search" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Reset" })).toBeTruthy();
+    expect(within(searchPanel).getByRole("button", { name: "Set" })).toBeTruthy();
+    expect(within(searchPanel).getByRole("button", { name: "Colors" })).toBeTruthy();
+    expect(within(searchPanel).getByRole("button", { name: "Rarity" })).toBeTruthy();
+    expect(within(searchPanel).getByRole("button", { name: "Mana value" })).toBeTruthy();
+    expect(within(searchPanel).getByRole("button", { name: "Search" })).toBeTruthy();
+    // Clear all comes with the filter chips, only while a filter is on (#674).
+    expect(within(searchPanel).queryByRole("button", { name: "Clear all" })).toBeNull();
     expect(screen.getByLabelText("Cards per page")).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Vault source pages" })).toBeTruthy();
     expect(screen.getByLabelText("Order source cards")).toBeTruthy();
     expect(within(searchPanel).getByText("Search to show cards.")).toBeTruthy();
-    expect(within(paneContent(searchPanel)).getByText("Card Search").className).toContain("psl-vault-pane-heading-label");
     expect(within(searchPanel).queryByText("Results", { selector: ".psl-vault-result-heading" })).toBeNull();
-    const sourceHomeButton = within(searchPanel).getByRole("button", { name: "Left home" });
-    expect(sourceHomeButton.closest(".psl-vault-source-panel-header")).toBeTruthy();
-    expect(sourceHomeButton.closest(".psl-vault-search-panel")).toBeTruthy();
-    expect(sourceHomeButton.closest(".psl-vault-card-scroll-area")).toBeNull();
-    expect(searchPanel.parentElement?.className).toContain("psl-vault-source-content");
+    // The tabs replace the pane's home button and the module heading.
+    expect(within(searchPanel).queryByRole("button", { name: "Left home" })).toBeNull();
+    expect(queryPaneHeading(searchPanel, "Card Search")).toBeNull();
+    const tabs = within(searchPanel).getByRole("tablist", { name: "Modules" });
+    expect(tabs.closest(".psl-vault-search-panel")).toBeTruthy();
+    expect(tabs.closest(".psl-vault-card-scroll-area")).toBeNull();
     expect(within(searchPanel).queryByRole("heading", { name: "Search" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Deck 1" })).toBeNull();
-    expect(screen.queryByRole("tab", { name: "Create deck" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Create deck" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "New deck" })).toBeNull();
 
     const vaultPanel = await openSourceFromHome(user, "Vault", "right");
-    const rightPaneContent = paneContent(vaultPanel);
-    expect(rightPaneContent.querySelector(".psl-vault-search-panel")?.className).toContain("psl-deck-search-panel");
-    expect(paneHeading(rightPaneContent, "Vault")).toBeTruthy();
-    expect(queryPaneHeading(rightPaneContent, "Right pane")).toBeNull();
-    expect(paneHeading(leftPaneContent, "Card Search")).toBeTruthy();
+    expect(vaultPanel).toBe(workspacePane("right"));
+    expect(vaultPanel.querySelector(".psl-vault-search-panel")?.className).toContain("psl-deck-search-panel");
+    expect(searchPanel.getAttribute("aria-label")).toBe("Card search");
     // The Vault lists on open, with no search, so an empty one says so straight away.
     expect(await within(vaultPanel).findByText("Your Vault is empty.")).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Right home" }));
-    expect(paneHeading(rightPaneContent, "Right pane")).toBeTruthy();
-    expect(paneHeading(leftPaneContent, "Card Search")).toBeTruthy();
-    await openPaneModule(user, "right", "Decks");
-    expect(paneHeading(rightPaneContent, "Decks")).toBeTruthy();
+    // The other pane's module stays in the tab row, dimmed (#674).
+    const dimmedSearchTab = within(vaultPanel).getByRole("tab", { name: "Card search" }) as HTMLButtonElement;
+    expect(dimmedSearchTab.disabled).toBe(true);
+    expect(dimmedSearchTab.className).toContain("is-dimmed");
+    await user.click(within(vaultPanel).getByRole("tab", { name: "Decks" }));
+    expect(vaultPanel.getAttribute("aria-label")).toBe("Decks");
+    expect(searchPanel.getAttribute("aria-label")).toBe("Card search");
     expect(screen.queryByRole("button", { name: /open left decks/i })).toBeNull();
-    expect(screen.getByRole("button", { name: "Create deck" }).querySelector(".lucide-wallet-cards")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "New deck" }).className).toContain("psl-deck-home-create-card");
     expect(screen.queryByText("Deck 1", { selector: ".psl-deck-box-card-name" })).toBeNull();
     expect(screen.queryByLabelText("Deck search")).toBeNull();
     expect(screen.queryByRole("navigation", { name: "Deck pages" })).toBeNull();
@@ -237,12 +240,9 @@ describe("Vault navigation and home", () => {
     expect(normalizedAppStyles).toContain(
       ".psl-deck-home-grid {\n  --psl-deck-home-card-min: 13.5rem;\n\n  display: grid;\n  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--psl-deck-home-card-min)), var(--psl-deck-home-card-min)));\n  gap: 1rem;\n  align-content: start;\n  align-items: start;\n  justify-content: center;"
     );
-    expect(normalizedAppStyles).toContain(".psl-deck-home-card-actions {\n  display: grid;");
+    expect(normalizedAppStyles).toContain(".psl-deck-home-card-actions {\n  display: flex;");
     expect(normalizedAppStyles).toContain(".psl-toast-notification {\n  position: fixed;");
     expect(normalizedAppStyles).toContain("top: 1rem;\n  right: 1rem;");
-
-    await user.click(screen.getByRole("button", { name: "Left home" }));
-    expect(paneHeading(leftPaneContent, "Left pane")).toBeTruthy();
   });
 
   it("uses unique search field and source region ids when Search and Vault are open together", async () => {
@@ -256,12 +256,12 @@ describe("Vault navigation and home", () => {
     await openSourceFromHome(user, "Card Search", "left");
     await openSourceFromHome(user, "Vault", "right");
 
-    const cardSearchFields = screen.getAllByLabelText("Card search") as HTMLInputElement[];
+    const cardSearchFields = screen.getAllByLabelText("Card search", { selector: "input" }) as HTMLInputElement[];
     expect(cardSearchFields).toHaveLength(2);
     expect(new Set(cardSearchFields.map((input) => input.id)).size).toBe(cardSearchFields.length);
 
     const sourceRegions = [
-      screen.getByRole("region", { name: "Card Search" }),
+      screen.getByRole("region", { name: "Card search" }),
       screen.getByRole("region", { name: "Vault" })
     ];
     expect(new Set(sourceRegions.map((region) => region.id)).size).toBe(sourceRegions.length);
@@ -343,7 +343,7 @@ describe("Vault navigation and home", () => {
     expect(screen.getByText("12 / 40 cards")).toBeTruthy();
   });
 
-  it("keeps deck copy and delete actions on deck home instead of the active deck workspace", async () => {
+  it("keeps deck copy and delete on each deck box, and in the open deck's ⋯ menu (#674)", async () => {
     const fetchMock = vaultRouteFetch();
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -353,15 +353,18 @@ describe("Vault navigation and home", () => {
     await screen.findByRole("group", { name: "Workspace panes" });
 
     const deckPanel = await createDeckFromHome(user, "Deck 1");
-    const deckHomeButton = screen.getByRole("button", { name: "Deck home" });
-    expect(deckHomeButton.querySelector(".lucide-wallet-cards")).toBeTruthy();
+    // ‹ Decks goes back to the library (#674).
+    const deckHomeButton = screen.getByRole("button", { name: "Back to Decks" });
+    expect(deckHomeButton.textContent).toBe("Decks");
+    expect(deckHomeButton.querySelector(".lucide-chevron-left")).toBeTruthy();
     expect(deckHomeButton.querySelector(".lucide-home")).toBeNull();
-    expect(within(deckPanel).queryByRole("button", { name: "Copy Deck" })).toBeNull();
-    expect(within(deckPanel).queryByRole("button", { name: "Delete Deck" })).toBeNull();
+    const deckMenu = deckPanel.querySelector(".psl-active-deck-menu") as HTMLElement;
+    expect(within(deckMenu).getByRole("button", { name: "Copy deck" })).toBeTruthy();
+    expect(within(deckMenu).getByRole("button", { name: "Delete deck" }).className).toContain("is-danger");
     expect(within(deckPanel).queryByRole("button", { name: "Move Earlier" })).toBeNull();
     expect(within(deckPanel).queryByRole("button", { name: "Move Later" })).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(screen.getByRole("button", { name: /^Back to (Season )?decks$/i }));
     expect(screen.getByText("1 deck", { selector: ".psl-deck-builder-subheading" })).toBeTruthy();
     expect(screen.getByText("Deck 1", { selector: ".psl-deck-box-card-name" })).toBeTruthy();
     const deckOneCard = screen.getByText("Deck 1", { selector: ".psl-deck-box-card-name" }).closest(".psl-deck-home-card");
@@ -425,7 +428,7 @@ describe("Vault navigation and home", () => {
     await screen.findByRole("group", { name: "Workspace panes" });
 
     await openPaneModule(user, "right", "Decks");
-    await user.click(screen.getByRole("button", { name: "Create deck" }));
+    await user.click(screen.getByRole("button", { name: /^New (season )?deck$/i }));
 
     const deckSizeSelect = screen.getByLabelText("Deck size") as HTMLSelectElement;
     expect(deckSizeSelect.value).toBe("40");
@@ -471,7 +474,7 @@ describe("Vault navigation and home", () => {
     );
     await screen.findByRole("group", { name: "Workspace panes" });
     await openPaneModule(user, "right", "Decks");
-    await user.click(screen.getByRole("button", { name: "Create deck" }));
+    await user.click(screen.getByRole("button", { name: /^New (season )?deck$/i }));
     expect(leaveWarns()).toBe(false);
     await user.type(screen.getByLabelText("Deck name"), "Sixty Deck");
     await user.selectOptions(screen.getByLabelText("Deck size"), "60");
@@ -508,7 +511,7 @@ describe("Vault navigation and home", () => {
     renderVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
     await openPaneModule(user, "right", "Decks");
-    await user.click(screen.getByRole("button", { name: "Create deck" }));
+    await user.click(screen.getByRole("button", { name: /^New (season )?deck$/i }));
     await user.type(screen.getByLabelText("Deck name"), "Sixty Deck");
     await user.click(within(screen.getByRole("dialog", { name: "Create Deck" })).getByRole("button", { name: "Cancel" }));
     await user.click(screen.getByRole("link", { name: "Go to Profile" }));
@@ -524,17 +527,15 @@ describe("Vault navigation and home", () => {
 
     await screen.findByRole("group", { name: "Workspace panes" });
 
-    let searchPanel = await openSourceFromHome(user, "Card Search");
-    expect(within(searchPanel).queryByRole("button", { name: "Card Search" })).toBeNull();
-    expect(within(searchPanel).getByRole("button", { name: "Vault" })).toBeTruthy();
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    // The pane switches modules by its tabs (#674).
+    expect(within(searchPanel).getByRole("tab", { name: "Card search" }).getAttribute("aria-selected")).toBe("true");
+    await user.click(within(searchPanel).getByRole("tab", { name: "Vault" }));
+    expect(searchPanel.getAttribute("aria-label")).toBe("Vault");
+    expect(within(searchPanel).getByRole("tab", { name: "Vault" }).getAttribute("aria-selected")).toBe("true");
 
-    await user.click(within(searchPanel).getByRole("button", { name: "Vault" }));
-    const sourceSwitchVaultPanel = screen.getByRole("region", { name: "Vault" });
-    expect(within(sourceSwitchVaultPanel).getByRole("button", { name: "Card Search" })).toBeTruthy();
-    expect(within(sourceSwitchVaultPanel).queryByRole("button", { name: "Vault" })).toBeNull();
-
-    await user.click(within(sourceSwitchVaultPanel).getByRole("button", { name: "Card Search" }));
-    searchPanel = screen.getByRole("region", { name: "Card Search" });
+    await user.click(within(searchPanel).getByRole("tab", { name: "Card search" }));
+    expect(searchPanel.getAttribute("aria-label")).toBe("Card search");
     await searchPaneCards(user, searchPanel, COUNTERSPELL_CARD.query);
     const counterspellImage = await within(searchPanel).findByRole("img", { name: COUNTERSPELL_CARD.name });
     expect(counterspellImage.getAttribute("src")).toContain("counterspell");
@@ -563,17 +564,22 @@ describe("Vault navigation and home", () => {
     expect(within(dialog).getByText("Magic 2010 (M10) #146")).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Close card details" }));
 
-    await user.click(within(vaultPanel).getByRole("button", { name: "Decks" }));
+    await user.click(within(vaultPanel).getByRole("tab", { name: "Decks" }));
     const deckOnePanel = await createDeckFromHome(user, "Deck 1");
-    expect(paneContent(deckOnePanel).querySelector(".psl-vault-search-panel")?.className).toContain("psl-deck-search-panel");
-    expect(screen.getByRole("button", { name: "Reset deck filters" }).closest(".psl-deck-reset-action-field")).toBeTruthy();
-    expect(paneHeading(paneContent(deckOnePanel), "Decks")).toBeTruthy();
+    const deckPane = workspacePane("right");
+    expect(deckOnePanel.querySelector(".psl-vault-search-panel")?.className).toContain("psl-deck-search-panel");
+    // Clear all deck filters shows with the filter chips, only while a deck filter is on (#674).
+    expect(screen.queryByRole("button", { name: "Clear all deck filters" })).toBeNull();
+    expect(deckPane.getAttribute("aria-label")).toBe("Decks");
+    expect(within(deckOnePanel).getByRole("tab", { name: "Decks" }).getAttribute("aria-selected")).toBe("true");
     expect(within(deckOnePanel).queryByText("Deck", { selector: ".psl-deck-builder-heading-label" })).toBeNull();
     expect(within(deckOnePanel).getByRole("heading", { name: "Deck 1" })).toBeTruthy();
-    expect(within(within(deckOnePanel).getByRole("list", { name: "Deck status" })).getByText("0 / 60 cards")).toBeTruthy();
+    expect(within(within(deckOnePanel).getByRole("list", { name: "Deck status" })).getByText("0 of 60 cards")).toBeTruthy();
     expect(within(deckOnePanel).getByText("0 total cards")).toBeTruthy();
-    expect(within(deckOnePanel).getByRole("button", { name: "Deck home" }).closest(".psl-vault-source-panel-header")).toBeTruthy();
-    expect(within(deckOnePanel).getByRole("navigation", { name: "Deck pages" }).closest(".psl-vault-search-panel")).toBeTruthy();
+    expect(
+      within(deckOnePanel).getByRole("button", { name: "Back to Decks" }).closest(".psl-vault-context-row")
+    ).toBeTruthy();
+    expect(within(deckOnePanel).getByRole("navigation", { name: "Deck pages" }).closest(".psl-vault-results-bar")).toBeTruthy();
     await addSearchCardToDeck(user, searchPanel, deckOnePanel, COUNTERSPELL_CARD);
     expect(within(deckOnePanel).queryByRole("img", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeNull();
     expect(within(deckOnePanel).getByRole("img", { name: COUNTERSPELL_CARD.name })).toBeTruthy();
@@ -583,14 +589,14 @@ describe("Vault navigation and home", () => {
     expect(deckDialog).toBeTruthy();
     await user.click(within(deckDialog).getByRole("button", { name: "Close card details" }));
 
-    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(screen.getByRole("button", { name: /^Back to (Season )?decks$/i }));
     const deckTwoPanel = await createDeckFromHome(user, "Deck 2");
     await addSearchCardToDeck(user, searchPanel, deckTwoPanel, COUNTERSPELL_CARD);
     expect(within(deckTwoPanel).getByRole("img", { name: COUNTERSPELL_CARD.name })).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Deck home" }));
-    expect(screen.getByRole("button", { name: "Create deck" }).querySelector(".lucide-wallet-cards")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Create deck" }));
+    await user.click(screen.getByRole("button", { name: /^Back to (Season )?decks$/i }));
+    expect(screen.getByRole("button", { name: "New deck" }).querySelector(".lucide-plus")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /^New (season )?deck$/i }));
     expect(screen.getByRole("dialog", { name: "Create Deck" })).toBeTruthy();
     const saveButton = screen.getByRole("button", { name: "Save" });
     expect(saveButton).toHaveProperty("disabled", true);
@@ -639,7 +645,7 @@ describe("Leaving the Vault with unsaved changes (#361)", () => {
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const deckPanel = await createDeckFromHome(user, "Deck 1");
     await addSearchCardToDeck(user, searchPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD);
-    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(screen.getByRole("button", { name: /^Back to (Season )?decks$/i }));
 
     await user.click(screen.getByRole("link", { name: "Go to Profile" }));
     const leaveDialog = await findLeaveDialog();
@@ -697,9 +703,11 @@ describe("Card list controls row (#525)", () => {
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const deckPanel = await createDeckFromHome(user, "Deck 1");
 
+    // In the panes the row is the results bar (#674); it follows its module panel, as the row did.
     for (const panel of [searchPanel, deckPanel]) {
-      const controls = panel.querySelector(row);
-      expect(controls?.closest(rowContainers.join(", "))).toBe(panel);
+      const modulePanel = panel.matches(".psl-vault-module-panel") ? panel : panel.querySelector(".psl-vault-module-panel");
+      const controls = panel.querySelector(".psl-vault-results-bar");
+      expect(controls?.closest(rowContainers.join(", "))).toBe(modulePanel);
     }
   });
 

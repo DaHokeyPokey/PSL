@@ -218,7 +218,7 @@ describe("Deck Library table view", () => {
       "Actions"
     ]);
     expect(library.querySelectorAll(".psl-deck-box-card")).toHaveLength(0);
-    expect(within(library).getByRole("button", { name: "Create deck" })).toBeTruthy();
+    expect(within(library).getByRole("button", { name: /^New (season )?deck$/i })).toBeTruthy();
 
     await user.click(within(viewToggle(library)).getByRole("button", { name: "Grid view" }));
     expect(within(library).queryByRole("table")).toBeNull();
@@ -336,7 +336,7 @@ describe("Deck Library table view", () => {
     expect(await screen.findByRole("region", { name: "Burn" })).toBeTruthy();
     expect(deckDetailRequests(fetchMock)).toEqual(["/api/v1/profile/me/decks/deck-burn"]);
 
-    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(screen.getByRole("button", { name: /^Back to (Season )?decks$/i }));
     const libraryAfterReturn = await screen.findByRole("region", { name: "Decks" });
     expect(within(libraryAfterReturn).getByRole("table", { name: "Decks table" })).toBeTruthy();
 
@@ -399,14 +399,14 @@ describe("Deck Library table view", () => {
     expect(within(withDecks.library).queryByRole("table")).toBeNull();
     const message = within(withDecks.library).getByText("No decks match your search.");
     expect(message.closest(".psl-deck-library-table-region")).not.toBeNull();
-    expect(within(withDecks.library).getByRole("button", { name: "Create deck" })).toBeTruthy();
+    expect(within(withDecks.library).getByRole("button", { name: /^New (season )?deck$/i })).toBeTruthy();
     withDecks.view.unmount();
 
     const empty = await openDeckLibrary(tableFetch([]), null);
     await empty.user.click(within(viewToggle(empty.library)).getByRole("button", { name: "Table view" }));
     expect(within(empty.library).queryByRole("table")).toBeNull();
     expect(within(empty.library).queryByText(/No decks match/)).toBeNull();
-    expect(within(empty.library).getByRole("button", { name: "Create deck" })).toBeTruthy();
+    expect(within(empty.library).getByRole("button", { name: /^New (season )?deck$/i })).toBeTruthy();
   });
 
   it("keeps every table row a deck drop target for selected source cards", async () => {
@@ -418,7 +418,7 @@ describe("Deck Library table view", () => {
     const searchPanel = await openSourceFromHome(user, "Card Search");
     await searchPaneCards(user, searchPanel, COUNTERSPELL_CARD.query);
     await createDeckFromHome(user, "Deck 1");
-    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(screen.getByRole("button", { name: /^Back to (Season )?decks$/i }));
     const library = await screen.findByRole("region", { name: "Decks" });
     await user.click(within(viewToggle(library)).getByRole("button", { name: "Table view" }));
 
@@ -451,7 +451,7 @@ describe("Deck Library table view", () => {
     const searchPanel = await openSourceFromHome(user, "Card Search");
     await searchPaneCards(user, searchPanel, COUNTERSPELL_CARD.query);
     await createDeckFromHome(user, "Deck 1");
-    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(screen.getByRole("button", { name: /^Back to (Season )?decks$/i }));
     const library = await screen.findByRole("region", { name: "Decks" });
     await user.click(within(viewToggle(library)).getByRole("button", { name: "Table view" }));
     const detailRequestsBeforeDrop = deckDetailRequests(fetchMock as unknown as ReturnType<typeof tableFetch>);
@@ -489,7 +489,7 @@ describe("Deck Library table view", () => {
   it("names the season table create button by its visible text", () => {
     renderPanel({ decks: [], isSeasonWorkspace: true });
 
-    expect(screen.getByRole("button", { name: "Create season deck" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "New season deck" })).toBeTruthy();
   });
 });
 
@@ -566,7 +566,6 @@ function renderPanel({
       dropSourceCardsIntoDeck={vi.fn()}
       enterDeckDropTarget={vi.fn()}
       handleCopyDeck={vi.fn()}
-      headerActions={null}
       isCopyingDeck={isCopyingDeck}
       isDeletingDeck={isDeletingDeck}
       isLoadingDecks={false}
@@ -579,13 +578,16 @@ function renderPanel({
       openCreateDeckDialog={vi.fn()}
       openDeck={vi.fn()}
       openDeckCoverDialog={vi.fn()}
+      openDeckExport={vi.fn()}
       openDeleteDeckDialog={vi.fn()}
       openRenameDeckDialog={openRenameDeckDialog}
+      paneTabs={null}
       releaseSourceCardsIntoDeck={vi.fn()}
       setDeckSuccess={vi.fn()}
     />
   );
-  return { library: screen.getByRole("region", { name: "Decks" }), view };
+  // The pane around it is named Decks (#682); rendered alone, the library surface is the container.
+  return { library: view.container.querySelector(".psl-deck-home-surface") as HTMLElement, view };
 }
 
 function columnHeaders(library: HTMLElement): (string | null)[] {
@@ -608,6 +610,14 @@ const SEASON_DECKS = [
   panelDeck(4, { name: "Brawl", stats: seasonStats(1, 3, "25%", "33%", "2026-06-20T20:00:00Z") })
 ];
 
+// Persisted order is by none of the sorts, so every sort is observable.
+const SORT_DECKS = [
+  panelDeck(1, { name: "Control", cardCount: 41, updatedAt: "2026-06-03T12:00:00Z" }),
+  panelDeck(2, { name: "Aggro", cardCount: 38, updatedAt: "2026-06-05T12:00:00Z" }),
+  panelDeck(3, { name: "Delver", cardCount: 40, updatedAt: "2026-06-01T12:00:00Z" }),
+  panelDeck(4, { name: "Brawl", cardCount: 45, updatedAt: "2026-06-04T12:00:00Z" })
+];
+
 const COLUMNS_STORAGE_KEY = "psl.deckLibrary.columns";
 
 describe("Deck Library table columns, sorting, and pages", () => {
@@ -615,11 +625,12 @@ describe("Deck Library table columns, sorting, and pages", () => {
     window.localStorage.removeItem(COLUMNS_STORAGE_KEY);
   });
 
-  it("labels Rename, Copy and Delete briefly in both views, keeping the deck name for screen readers (#466)", () => {
+  // The deck box and row actions are icons with brief titles (#674); their names keep the deck name (#466).
+  it("titles Rename, Change cover, Export, Copy and Delete briefly in both views, keeping the deck name for screen readers (#466)", () => {
     for (const libraryView of ["grid", "table"] as const) {
       for (const [isBusy, labels] of [
-        [false, ["Rename", "Copy", "Delete"]],
-        [true, ["Rename", "Copying…", "Deleting…"]]
+        [false, ["Rename", "Change cover", "Export", "Copy", "Delete"]],
+        [true, ["Rename", "Change cover", "Export", "Copying…", "Deleting…"]]
       ] as const) {
         const openRenameDeckDialog = vi.fn();
         const { library, view } = renderPanel({
@@ -630,11 +641,12 @@ describe("Deck Library table columns, sorting, and pages", () => {
           openRenameDeckDialog
         });
 
-        expect(
-          ["Rename Burn", "Copy Burn", "Delete Burn"].map(
-            (name) => within(library).getByRole("button", { name }).textContent
-          )
-        ).toEqual(labels);
+        const actions = ["Rename Burn", "Change cover of Burn", "Export Burn", "Copy Burn", "Delete Burn"].map((name) =>
+          within(library).getByRole("button", { name })
+        );
+        expect(actions.map((action) => action.title)).toEqual(labels);
+        expect(actions.map((action) => action.textContent)).toEqual(["", "", "", "", ""]);
+        expect(actions.map((action) => (action as HTMLButtonElement).disabled)).toEqual([false, false, false, isBusy, isBusy]);
         fireEvent.click(within(library).getByRole("button", { name: "Rename Burn" }));
         expect(openRenameDeckDialog).toHaveBeenCalledWith(expect.objectContaining({ deckId: "deck-1", name: "Burn" }));
         view.unmount();
@@ -642,7 +654,8 @@ describe("Deck Library table columns, sorting, and pages", () => {
     }
   });
 
-  it("shows the season stats columns in the season workspace only", () => {
+  // The owner's decision in #674: no match columns or sorts, season decks included.
+  it("shows the same columns and sorts for season and profile decks, with no match information", () => {
     const season = renderPanel({ decks: SEASON_DECKS, isSeasonWorkspace: true });
 
     expect(columnHeaders(season.library)).toEqual([
@@ -653,25 +666,15 @@ describe("Deck Library table columns, sorting, and pages", () => {
       "Cards",
       "Minimum",
       "Updated",
-      "Matches",
-      "W-L",
-      "Win rate",
-      "Last played",
       "Actions"
     ]);
-    const statCells = (deckName: string) =>
-      within(tableRow(season.library, deckName))
-        .getAllByRole("cell")
-        .slice(7, 11)
-        .map((cell) => cell.textContent);
-    // Match win rate is the main number, with the game win rate beside it.
-    expect(statCells("Aggro")).toEqual(["3", "2-1", "67% 57% games", "Jun 27, 2026"]);
-    expect(statCells("Control")).toEqual(["0", "0-0", "—", "—"]);
+    expect(within(tableRow(season.library, "Aggro")).getAllByRole("cell")).toHaveLength(8);
+    expect(tableRow(season.library, "Aggro").textContent).not.toContain("2-1");
     expect(
       within(within(season.library).getByRole("combobox", { name: "Sort decks" }))
         .getAllByRole("option")
         .map((option) => option.textContent)
-    ).toEqual(["Library order", "Deck name", "Card count", "Last updated", "Matches", "W-L", "Win rate", "Last played"]);
+    ).toEqual(["Library order", "Deck name", "Card count", "Last updated"]);
     season.view.unmount();
 
     const profile = renderPanel({ decks: SEASON_DECKS.map((deck) => ({ ...deck, stats: null })) });
@@ -692,14 +695,14 @@ describe("Deck Library table columns, sorting, and pages", () => {
     ).toEqual(["Library order", "Deck name", "Card count", "Last updated"]);
   });
 
-  it("shows the record and match win rate on played season deck boxes only", () => {
+  it("shows no record on deck boxes, played or not (#674)", () => {
     const boxText = (library: HTMLElement, deckName: string) =>
       within(library).getByRole("button", { name: new RegExp(`^${deckName}.*cards`) }).textContent;
     const season = renderPanel({ decks: SEASON_DECKS, isSeasonWorkspace: true, libraryView: "grid" });
 
-    expect(boxText(season.library, "Aggro")).toContain("2-1 · 67%");
-    expect(boxText(season.library, "Delver")).toContain("3-0 · 100%");
-    // No matches, no record.
+    expect(boxText(season.library, "Aggro")).not.toContain("2-1");
+    expect(boxText(season.library, "Aggro")).not.toContain("67%");
+    expect(boxText(season.library, "Delver")).not.toContain("3-0");
     expect(boxText(season.library, "Control")).not.toContain("·");
     season.view.unmount();
 
@@ -709,7 +712,7 @@ describe("Deck Library table columns, sorting, and pages", () => {
 
   it("sorts from headers in both directions, sets aria-sort, and keeps the sort dropdown in step", async () => {
     const user = userEvent.setup();
-    const { library } = renderPanel({ decks: SEASON_DECKS, isSeasonWorkspace: true });
+    const { library } = renderPanel({ decks: SORT_DECKS, isSeasonWorkspace: true });
     const sortSelect = within(library).getByRole("combobox", { name: "Sort decks" }) as HTMLSelectElement;
     const header = (name: string) => within(library).getByRole("columnheader", { name });
     const clickHeader = (name: string) => user.click(within(header(name)).getByRole("button", { name }));
@@ -727,23 +730,21 @@ describe("Deck Library table columns, sorting, and pages", () => {
     expect(header("Deck").getAttribute("aria-sort")).toBe("descending");
     expect(within(library).getByRole("button", { name: "Sort direction: descending" })).toBeTruthy();
 
-    // A new header starts ascending; win rate comes from match wins and losses, and decks with no matches stay last.
-    await clickHeader("Win rate");
-    expect(sortSelect.value).toBe("winRate");
-    expect(sortedHeaders(library)).toEqual([header("Win rate")]);
-    expect(header("Win rate").getAttribute("aria-sort")).toBe("ascending");
-    expect(tableDeckNames(library)).toEqual(["Brawl", "Aggro", "Delver", "Control"]);
-    await clickHeader("Win rate");
-    expect(header("Win rate").getAttribute("aria-sort")).toBe("descending");
-    expect(tableDeckNames(library)).toEqual(["Delver", "Aggro", "Brawl", "Control"]);
+    // A new header starts ascending.
+    await clickHeader("Cards");
+    expect(sortSelect.value).toBe("cardCount");
+    expect(sortedHeaders(library)).toEqual([header("Cards")]);
+    expect(header("Cards").getAttribute("aria-sort")).toBe("ascending");
+    expect(tableDeckNames(library)).toEqual(["Aggro", "Delver", "Control", "Brawl"]);
+    await clickHeader("Cards");
+    expect(header("Cards").getAttribute("aria-sort")).toBe("descending");
+    expect(tableDeckNames(library)).toEqual(["Brawl", "Control", "Delver", "Aggro"]);
 
     // The dropdown moves the header state too.
-    await user.selectOptions(sortSelect, "record");
-    expect(sortedHeaders(library)).toEqual([header("W-L")]);
-    expect(header("W-L").getAttribute("aria-sort")).toBe("descending");
-    expect(tableDeckNames(library)).toEqual(["Delver", "Aggro", "Brawl", "Control"]);
-    await user.selectOptions(sortSelect, "lastPlayed");
-    expect(tableDeckNames(library)).toEqual(["Aggro", "Delver", "Brawl", "Control"]);
+    await user.selectOptions(sortSelect, "updatedAt");
+    expect(sortedHeaders(library)).toEqual([header("Updated")]);
+    expect(header("Updated").getAttribute("aria-sort")).toBe("descending");
+    expect(tableDeckNames(library)).toEqual(["Aggro", "Brawl", "Control", "Delver"]);
 
     // Library order has no header.
     await user.selectOptions(sortSelect, "position");

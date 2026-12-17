@@ -25,7 +25,14 @@ import { loadProfileVault, type ProfileVaultDetail } from "../../api/profile";
 import { loadSeason } from "../../api/seasons";
 import { changeCardPoolFinish, loadCompleteCardPool, type CardFinish, type CardPoolEntry } from "../../api/vault";
 import { useAuthSession, useCurrentSeason, type CurrentSeason } from "../../app/AuthSessionContext";
-import { ANNOUNCEMENT_LOST_NOTE, announce, openViewerWindow, PAGE_ID, useAnnouncements } from "../../app/viewerWindows";
+import {
+  ANNOUNCEMENT_LOST_NOTE,
+  announce,
+  answerOpenerRequest,
+  openViewerWindow,
+  PAGE_ID,
+  useAnnouncements
+} from "../../app/viewerWindows";
 import { ToastNotification } from "../../components/ToastNotification";
 import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
 import { leaveWarningMessage, useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
@@ -59,6 +66,7 @@ import {
   cardMatchesVaultFilters,
   collectionCardStacks,
   deckCardSelectionKey,
+  deckCardStackKey,
   deckCardFromDraftCard,
   deckCardStackFromGroup,
   deckCardSummaryFromVaultCard,
@@ -93,8 +101,10 @@ import {
   vaultDeckTotalCardCount,
   vaultPagination,
   vaultSearchPagination,
-  withMovedVaultFinish
+  withMovedVaultFinish,
+  type VaultPaneTab
 } from "./VaultCardPresentation";
+import { useVaultCardColumns } from "./VaultCardTable";
 
 import {
   PROFILE_WORKSPACE_MODULES,
@@ -161,11 +171,16 @@ interface VaultWorkspacePanes {
   open: (pane: VaultPane, module: VaultModule) => void;
   // Puts one of this workspace's modules in the pane, or empties it, and nothing more.
   set: (pane: VaultPane, module: VaultModule | null) => void;
-  // Shows the pane on small screens.
+  // Shows the pane: expanded on desktop, and the active one on small screens.
   show: (pane: VaultPane) => void;
-  // Every module on the page that the pane's home or a module's switch buttons offer.
+  // What the panes show, as a number every change moves on: a pane switching module, or a workspace opening, leaving
+  // or deleting its deck. A window's Open Deck keeps the number it saw and answers yes only while it holds (#755).
+  view: () => number;
+  viewChanged: () => void;
+  // Every module on the page that an empty pane's tiles offer.
   homeOptions: (pane: VaultPane) => VaultModuleOption[];
-  switchOptions: (pane: VaultPane, currentModule: VaultModule) => VaultModuleOption[];
+  // Every module on the page as the pane's tabs (#674): its own, the free ones, and the other pane's, dimmed.
+  tabs: (pane: VaultPane) => VaultPaneTab[];
   openOption: (pane: VaultPane, id: VaultPaneModuleId) => void;
 }
 
@@ -195,11 +210,12 @@ export function VaultDeckBuilderPage({
   workspaceMode = "profile"
 }: VaultDeckBuilderPageProps) {
   const isSeasonWorkspace = workspaceMode === "season";
-  const sourceLabel = isSeasonWorkspace ? "Season Pool" : "Vault";
   const [leftPaneModule, setLeftPaneModule] = useState<VaultPaneModuleId | null>(null);
   const [rightPaneModule, setRightPaneModule] = useState<VaultPaneModuleId | null>(null);
   const [mobilePane, setMobilePane] = useState<VaultPane>("left");
   const [collapsedPane, setCollapsedPane] = useState<VaultPane | null>(null);
+  // Moved on by every change of what the panes show (#755): see VaultWorkspacePanes.view.
+  const paneViewRef = useRef(0);
   const [dropRefusal, setDropRefusal] = useState<string | null>(null);
   const currentSeason = useCurrentSeason();
   // Once a season module opens, the modules keep that season until the page reloads, so a menu reload that
@@ -253,7 +269,7 @@ export function VaultDeckBuilderPage({
     poolReloadKey: weeklyAdd.poolReloadKey,
     seasonId: moduleSeason?.seasonId,
     seasonSets: weeklyAdd.seasonSets ?? undefined,
-    sourceActions: weeklyAdd.renderButton("button psl-vault-toolbar-button"),
+    sourceActions: weeklyAdd.renderButton("button psl-vault-row-button"),
     workspaceMode: "season"
   });
   const unsavedChanges = [
@@ -278,21 +294,24 @@ export function VaultDeckBuilderPage({
     if (!openPane) {
       openPaneModuleId(pane, openModule);
     }
-    // A collapsed pane hides its module on desktop, so expand it.
-    if (collapsedPane === pane) {
-      setCollapsedPane(null);
-    }
-    // Small screens show only the active pane, so the module's pane becomes it.
-    setMobilePane(pane);
+    showPane(pane);
   // Runs for each link that asks for a module, even the same one again, not on every pane change.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openModule, openRequestKey]);
+
+  // A collapsed pane hides its module on desktop, so it expands; small screens show only the active pane, so it
+  // becomes that one.
+  function showPane(pane: VaultPane) {
+    setCollapsedPane((current) => (current === pane ? null : current));
+    setMobilePane(pane);
+  }
 
   function paneModuleId(pane: VaultPane): VaultPaneModuleId | null {
     return pane === "left" ? leftPaneModule : rightPaneModule;
   }
 
   function setPaneModuleId(pane: VaultPane, id: VaultPaneModuleId | null) {
+    paneViewRef.current += 1;
     if (pane === "left") {
       setLeftPaneModule(id);
       return;
@@ -309,16 +328,32 @@ export function VaultDeckBuilderPage({
     return vaultModuleLabel(moduleOfId(id), isSeasonWorkspace || isSeasonModuleId(id));
   }
 
-  function moduleOptions(pane: VaultPane, currentId: VaultPaneModuleId | null): VaultModuleOption[] {
+  function moduleOption(id: VaultPaneModuleId): VaultModuleOption {
+    return {
+      detail: isSeasonModuleId(id) ? (moduleSeason?.seasonName ?? undefined) : undefined,
+      id,
+      label: moduleLabel(id),
+      module: moduleOfId(id)
+    };
+  }
+
+  function moduleOptions(pane: VaultPane): VaultModuleOption[] {
     const blockedId = paneModuleId(otherVaultPane(pane));
-    return pageModules
-      .filter((id) => id !== currentId && id !== blockedId)
-      .map((id) => ({
-        detail: isSeasonModuleId(id) ? (moduleSeason?.seasonName ?? undefined) : undefined,
-        id,
-        label: moduleLabel(id),
-        module: moduleOfId(id)
-      }));
+    return pageModules.filter((id) => id !== paneModuleId(pane) && id !== blockedId).map(moduleOption);
+  }
+
+  function paneTabs(pane: VaultPane, ownVaultId: VaultPaneModuleId): VaultPaneTab[] {
+    return pageModules.map((id) => ({
+      ...moduleOption(id),
+      acceptsDrops: id === ownVaultId,
+      state: id === paneModuleId(pane) ? "current" : id === paneModuleId(otherVaultPane(pane)) ? "other" : "open"
+    }));
+  }
+
+  // A pane is named for the module it shows (#682), on desktop and phones alike; an empty pane for its home.
+  function paneName(pane: VaultPane): string {
+    const id = paneModuleId(pane);
+    return id ? moduleLabel(id) : vaultPaneHomeLabel(pane);
   }
 
   function openPaneModuleId(pane: VaultPane, id: VaultPaneModuleId) {
@@ -342,7 +377,7 @@ export function VaultDeckBuilderPage({
     const idOf = (module: VaultModule) =>
       (isSeasonModules ? `${SEASON_MODULE_PREFIX}${module}` : module) as VaultPaneModuleId;
     return {
-      homeOptions: (pane) => moduleOptions(pane, null),
+      homeOptions: moduleOptions,
       module: (pane) => {
         const id = paneModuleId(pane);
         return id !== null && isSeasonModuleId(id) === isSeasonModules ? moduleOfId(id) : null;
@@ -350,8 +385,12 @@ export function VaultDeckBuilderPage({
       open: (pane, module) => openPaneModuleId(pane, idOf(module)),
       openOption: openPaneModuleId,
       set: (pane, module) => setPaneModuleId(pane, module === null ? null : idOf(module)),
-      show: setMobilePane,
-      switchOptions: (pane, currentModule) => moduleOptions(pane, idOf(currentModule))
+      show: showPane,
+      tabs: (pane) => paneTabs(pane, idOf("Vault")),
+      view: () => paneViewRef.current,
+      viewChanged: () => {
+        paneViewRef.current += 1;
+      }
     };
   }
 
@@ -423,18 +462,6 @@ export function VaultDeckBuilderPage({
   };
   const mobileDeckPane: VaultPane = isDeckPane("left") ? "left" : "right";
   const mobileStepPanes: VaultPane[] = mobileDeckPane === "left" ? ["right", "left"] : ["left", "right"];
-  function mobilePaneLabel(pane: VaultPane): string {
-    const id = paneModuleId(pane);
-    if (isDeckPane(pane) || (id === null && pane === mobileDeckPane)) {
-      return "Deck";
-    }
-    if (id) {
-      return moduleLabel(id);
-    }
-    // An empty pane must not borrow the source name while the other pane shows the source.
-    const otherId = paneModuleId(otherVaultPane(pane));
-    return otherId !== null && moduleOfId(otherId) === "Vault" ? vaultPaneHomeLabel(pane) : sourceLabel;
-  }
 
   // Desktop only (CSS): one button per pane collapses it and then becomes its edge bar, so focus stays put.
   function renderPaneToggle(pane: VaultPane) {
@@ -443,7 +470,7 @@ export function VaultDeckBuilderPage({
       return null;
     }
     const Chevron = (pane === "left") !== isCollapsed ? ChevronLeft : ChevronRight;
-    const label = mobilePaneLabel(pane);
+    const label = paneName(pane);
     return (
       <button
         aria-controls={pane === "left" ? "vault-workspace-pane" : "deck-builder-workspace-pane"}
@@ -472,11 +499,11 @@ export function VaultDeckBuilderPage({
     >
       <div aria-label="Workspace panes" className="psl-vault-mobile-pane-switcher" role="group">
         {mobileStepPanes.map((pane, index) => {
-          const label = mobilePaneLabel(pane);
+          const label = paneName(pane);
           return (
             <button
               aria-controls={pane === "left" ? "vault-workspace-pane" : "deck-builder-workspace-pane"}
-              aria-label={label === "Deck" ? "Deck Builder workspace" : `${label} workspace`}
+              aria-label={`${label} workspace`}
               aria-pressed={mobilePane === pane}
               className="button psl-vault-mobile-pane-button"
               key={pane}
@@ -495,7 +522,7 @@ export function VaultDeckBuilderPage({
         }`}
       >
         <section
-          aria-label="Left pane"
+          aria-label={paneName("left")}
           className={`psl-vault-source-pane${mobilePane === "left" ? " psl-vault-mobile-pane-active" : ""}${
             collapsedPane === "left" ? " psl-vault-pane-collapsed" : ""
           }`}
@@ -515,7 +542,7 @@ export function VaultDeckBuilderPage({
         </section>
 
         <section
-          aria-label="Right pane"
+          aria-label={paneName("right")}
           className={`psl-deck-builder-pane${mobilePane === "right" ? " psl-vault-mobile-pane-active" : ""}${
             collapsedPane === "right" ? " psl-vault-pane-collapsed" : ""
           }`}
@@ -660,6 +687,14 @@ function useVaultWorkspace({
   const deckNameReloadRef = useRef(0);
   // The request number of each deck's detail load still out; a Weekly Add reset moves the counter past it.
   const deckDetailLoadOutRef = useRef<Record<string, number>>({});
+  // False once the workspace unmounts, so a load answering later tells no window its deck shows here (#755).
+  const isMountedRef = useRef(false);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
   // Cards dropped on a deck before its detail loaded; its latest load adds them when it lands (#440).
   const droppedDeckCardsRef = useRef<Record<string, VaultCardSummary[]>>({});
   // One finish change at a time, across pop-ups, so their answers cannot land out of order (#334).
@@ -687,6 +722,8 @@ function useVaultWorkspace({
   const [isImportWizardOpen, setIsImportWizardOpen] = useState(false);
   // The export dialog (#274) and what it exports.
   const [exportDialog, setExportDialog] = useState<Omit<ExportDialogProps, "onClose"> | null>(null);
+  // The Vault table's Columns choice, whose chooser sits beside the view toggle (#674).
+  const vaultColumnChoice = useVaultCardColumns();
   // Set when the in-page Import stands in for a window the browser blocked (#475).
   const [isImportWindowBlocked, setIsImportWindowBlocked] = useState(false);
   // Bumped when another PSL page or window changed the saved Vault (#475), so it loads again.
@@ -707,6 +744,7 @@ function useVaultWorkspace({
   const [vaultSelectedCardIds, setVaultSelectedCardIds] = useState<string[]>([]);
   const [vaultSelectedCardQuantities, setVaultSelectedCardQuantities] = useState<Record<string, number>>({});
   const [deckSelectedCardIds, setDeckSelectedCardIds] = useState<string[]>([]);
+  const [deckSelectedCardQuantities, setDeckSelectedCardQuantities] = useState<Record<string, number>>({});
   const [sourceDragSelectionIds, setSourceDragSelectionIds] = useState<string[]>([]);
   const [deckDragSelectionIds, setDeckDragSelectionIds] = useState<string[]>([]);
   const [sourceDragModule, setSourceDragModule] = useState<Extract<VaultModule, "Search" | "Vault"> | null>(null);
@@ -950,6 +988,18 @@ function useVaultWorkspace({
     );
   }, [ownedCards, vaultSelectedCardIds]);
 
+  // A deck tile's stepper picks up to the copies of its stack in the deck (AID-669).
+  useEffect(() => {
+    const stackCopies = new Map<string, number>();
+    for (const deckCard of activeDeck?.cards ?? []) {
+      const selectionId = deckCardSelectionKey(activeDeck?.deckId ?? "", deckCardStackKey(deckCard.card));
+      stackCopies.set(selectionId, (stackCopies.get(selectionId) ?? 0) + 1);
+    }
+    setDeckSelectedCardQuantities((currentQuantities) =>
+      syncSelectedCardQuantities(currentQuantities, deckSelectedCardIds, stackCopies)
+    );
+  }, [activeDeck, deckSelectedCardIds]);
+
   useEffect(() => {
     setDeckPage(1);
   }, [
@@ -1051,7 +1101,10 @@ function useVaultWorkspace({
     // any other in the profile ones.
     if (message.type === "open-deck" && message.pageId === PAGE_ID) {
       if (isSeasonWorkspace ? Boolean(seasonId) && message.seasonId === seasonId : message.seasonId === undefined) {
-        showDeck(message.deckId);
+        // The window closes only once this page shows the deck with its cards; a refusal keeps it open (#755).
+        void openDeckForWindow(message.deckId).then((isOpen) =>
+          answerOpenerRequest(message, isOpen ? {} : { refused: true })
+        );
       }
       return;
     }
@@ -1079,8 +1132,25 @@ function useVaultWorkspace({
       addImportedDeck(message.deck);
     } else if (message.type === "vault-draft-query" && message.pageId === PAGE_ID) {
       announce({ dirty: vaultIsDirty, pageId: PAGE_ID, type: "vault-draft" });
+    } else if (message.type === "reload-page" && message.pageId === PAGE_ID) {
+      // An Import window this page opened could not tell whether its import went through (#755).
+      answerOpenerRequest(message);
+      window.location.reload();
     }
   });
+
+  // Leaving or closing the page drops its unsaved Vault changes, so an Import window stops waiting on them (#755).
+  useEffect(() => {
+    if (isSeasonWorkspace) {
+      return;
+    }
+    const announceClean = () => announce({ dirty: false, pageId: PAGE_ID, type: "vault-draft" });
+    window.addEventListener("pagehide", announceClean);
+    return () => {
+      window.removeEventListener("pagehide", announceClean);
+      announceClean();
+    };
+  }, [isSeasonWorkspace]);
 
   // An Import window this page opened waits on unsaved Vault edits before a Vault import, as the in-page one does.
   useEffect(() => {
@@ -1193,12 +1263,57 @@ function useVaultWorkspace({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [savedOwnedCards]);
 
-  function openDeck(deckId: string) {
+  // Answers as ensureDeckDetailLoaded does.
+  function openDeck(deckId: string): Promise<string | null | undefined> {
+    panes.viewChanged();
     setActiveDeckId(deckId);
     setDeckPaneView("workspace");
     setDeckSelectedCardIds([]);
     // A Collection has no draft and follows the saved Vault, so it is read again each time it opens (#283).
-    void ensureDeckDetailLoaded(deckId, { reload: decks.some((deck) => deck.deckId === deckId && deck.isCollection) });
+    return ensureDeckDetailLoaded(deckId, { reload: decks.some((deck) => deck.deckId === deckId && deck.isCollection) });
+  }
+
+  // An Import window's Open Deck (#755): true once the deck shows here with its cards. This page may have missed the
+  // import's announcement (it showed another page then), so a deck it doesn't know is loaded by its id first; one it
+  // can't load opens nothing.
+  async function openDeckForWindow(deckId: string): Promise<boolean> {
+    // Only the newest Open Deck answers yes, with its deck shown: a newer one, the deck left for its library, another
+    // deck opened or deleted, a pane switching module, or this workspace closing makes it stale (#755, AID-681).
+    const isLive = (view: number) => isMountedRef.current && panes.view() === view;
+    if (decks.some((deck) => deck.deckId === deckId)) {
+      const loaded = showDeck(deckId);
+      const view = panes.view();
+      // A load another one overtook or skipped (null) is no answer either.
+      return (await loaded) === undefined && isLive(view);
+    }
+    // Import windows make profile decks only.
+    if (isSeasonWorkspace) {
+      return false;
+    }
+    // Taken before the load, so an older Open Deck still loading is stale from now on.
+    panes.viewChanged();
+    const view = panes.view();
+    try {
+      const detail = await loadProfileDeck(deckId);
+      // A stale one neither adds the deck nor shows it, so it never lands in panes that changed meanwhile.
+      if (!isLive(view)) {
+        return false;
+      }
+      setDecks((currentDecks) => {
+        const knownDeck = currentDecks.find((deck) => deck.deckId === deckId);
+        if (knownDeck?.isLoaded) {
+          return currentDecks;
+        }
+        const loadedDeck = profileVaultDeckFromDetail(knownDeck ?? profileVaultDeckFromSummary(detail), detail);
+        return knownDeck
+          ? currentDecks.map((deck) => (deck.deckId === deckId ? loadedDeck : deck))
+          : [...currentDecks, loadedDeck];
+      });
+    } catch {
+      return false;
+    }
+    void showDeck(deckId);
+    return true;
   }
 
   // The import returns the whole saved Vault; taking it as saved and draft, like the first load,
@@ -1237,17 +1352,22 @@ function useVaultWorkspace({
       : undefined;
   }
 
+  // ‹ Decks: the deck editor is left, so a window's Open Deck still loading has no deck shown any more (#755).
+  function showDeckLibrary() {
+    panes.viewChanged();
+    setDeckPaneView("home");
+  }
+
   // The deck takes the pane that isn't showing the Vault, unless one already shows Decks.
-  function showDeck(deckId: string) {
+  function showDeck(deckId: string): Promise<string | null | undefined> {
     const openDeckPane: VaultPane | null =
       panes.module("left") === "Deck" ? "left" : panes.module("right") === "Deck" ? "right" : null;
     const deckPane = openDeckPane ?? (panes.module("left") === "Vault" ? "right" : "left");
     if (!openDeckPane) {
       panes.open(deckPane, "Deck");
     }
-    // Small screens show only the active pane, so the deck's pane becomes it.
     panes.show(deckPane);
-    openDeck(deckId);
+    return openDeck(deckId);
   }
 
   function sourceFilterStateForModule(
@@ -1287,14 +1407,6 @@ function useVaultWorkspace({
     if (module === "Vault" && isSeasonWorkspace) {
       void ensureWorkspaceVaultLoaded();
     }
-  }
-
-  function setPaneHome(pane: VaultPane) {
-    const currentModule = panes.module(pane);
-    if (currentModule) {
-      clearModuleSelection(currentModule);
-    }
-    panes.set(pane, null);
   }
 
   async function ensureWorkspaceVaultLoaded() {
@@ -1403,13 +1515,16 @@ function useVaultWorkspace({
     }
   }
 
-  // Answers this load's failure message, which the cover gallery shows (#467).
-  async function ensureDeckDetailLoaded(deckId: string, { reload = false } = {}): Promise<string | undefined> {
+  // Answers undefined once the deck is loaded, this load's failure message, which the cover gallery shows (#467), or
+  // null when this load was skipped or a newer load of the deck overtook it, so its outcome is that load's (#755).
+  async function ensureDeckDetailLoaded(deckId: string, { reload = false } = {}): Promise<string | null | undefined> {
     const deck = decks.find((candidate) => candidate.deckId === deckId);
-    // A deck's own save loads it when it answers; a load landing first would hide what that save stored.
-    const isSaving = savingDeckIdsRef.current.has(deckId);
-    if (!deck || (!reload && (isSaving || deck.isLoaded))) {
+    if (!deck || (!reload && deck.isLoaded)) {
       return;
+    }
+    // A deck's own save loads it when it answers; a load landing first would hide what that save stored.
+    if (!reload && savingDeckIdsRef.current.has(deckId)) {
+      return null;
     }
     // Latest load wins per deck: a reload after a Weekly Add save overtakes a load sent before it.
     const request = (deckDetailRequestRef.current[deckId] ?? 0) + 1;
@@ -1435,7 +1550,7 @@ function useVaultWorkspace({
     if (isSeasonWorkspace) {
       await ensureWorkspaceVaultLoaded();
       if (!isLatest()) {
-        return;
+        return null;
       }
       if (!seasonId || !deck.ownerUserId) {
         takeDroppedCards();
@@ -1451,23 +1566,24 @@ function useVaultWorkspace({
       if (isSeasonWorkspace) {
         const detail = await loadSeasonDeck(seasonId!, deck.ownerUserId!, deckId);
         if (!isLatest()) {
-          return;
+          return null;
         }
         takeLoadedDeck((currentDeck) => seasonVaultDeckFromDetail(currentDeck, detail));
       } else {
         const detail = await loadProfileDeck(deckId);
         if (!isLatest()) {
-          return;
+          return null;
         }
         takeLoadedDeck((currentDeck) => profileVaultDeckFromDetail(currentDeck, detail));
       }
     } catch (caught) {
-      if (isLatest()) {
-        takeDroppedCards();
-        const message = safeDeckPersistenceError(caught, "We could not load this deck.");
-        setDeckError(message);
-        return message;
+      if (!isLatest()) {
+        return null;
       }
+      takeDroppedCards();
+      const message = safeDeckPersistenceError(caught, "We could not load this deck.");
+      setDeckError(message);
+      return message;
     } finally {
       if (isLatest()) {
         setIsLoadingActiveDeck(false);
@@ -1556,6 +1672,7 @@ function useVaultWorkspace({
       nextDeck.isLoaded = !nextDeck.isCollection || nextDeck.collection !== null;
       setDecks((currentDecks) => [...currentDecks, nextDeck]);
       setAreDecksLoaded(true);
+      panes.viewChanged();
       setActiveDeckId(nextDeck.deckId);
       setDeckPaneView("workspace");
       closeCreateDeckDialog();
@@ -1709,6 +1826,7 @@ function useVaultWorkspace({
         currentDecks.filter((currentDeck) => currentDeck.deckId !== deckToDelete.deckId)
       );
       if (activeDeckId === deckToDelete.deckId) {
+        panes.viewChanged();
         setActiveDeckId(null);
         setDeckPaneView("home");
       }
@@ -1758,6 +1876,18 @@ function useVaultWorkspace({
       run: discardDeckDraft,
       success: "Deck changes discarded.",
       title: "Discard Deck"
+    });
+  }
+
+  function openDeckExportFor(deck: VaultDeck) {
+    setExportDialog({
+      asCollection: deck.isCollection,
+      name: deck.name,
+      note: unsavedChangesLeftOut(deck).trim(),
+      target:
+        isSeasonWorkspace && seasonId
+          ? { kind: "season-deck", seasonId, deckId: deck.deckId }
+          : { kind: "profile-deck", deckId: deck.deckId }
     });
   }
 
@@ -2031,7 +2161,9 @@ function useVaultWorkspace({
     setVaultSelectedCardIds,
     setVaultSelectedCardQuantities,
     deckSelectedCardIds,
+    deckSelectedCardQuantities,
     setDeckSelectedCardIds,
+    setDeckSelectedCardQuantities,
     setDeckDragSelectionIds,
     sourceDragSelectionIds,
     setSourceDragSelectionIds,
@@ -2349,6 +2481,8 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     allVisibleDeckCardsSelected,
     allVisibleVaultCardsSelected,
     availableModulesForPaneHome: panes.homeOptions,
+    paneTabs: panes.tabs,
+    vaultColumnChoice,
     clearModuleManaColors,
     clearModuleManaValues,
     clearModuleRarities,
@@ -2378,6 +2512,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     deckSelectionMode,
     deckSetFilterItems,
     deckSetFilterQuery,
+    setCatalogs: { Deck: setsForCards(deckCardsForFilters), Search: availableSets, Vault: vaultSetFilterSets },
     deckSuccess,
     decks,
     deleteDeckCardStack,
@@ -2430,19 +2565,12 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     openDeckCoverDialog,
     // The deck saved on the server, as Copy Deck and Export to Profile take it (#548).
     openDeckExport: () => {
-      if (!activeDeck) {
-        return;
+      if (activeDeck) {
+        openDeckExportFor(activeDeck);
       }
-      setExportDialog({
-        asCollection: activeDeck.isCollection,
-        name: activeDeck.name,
-        note: unsavedChangesLeftOut(activeDeck).trim(),
-        target:
-          isSeasonWorkspace && seasonId
-            ? { kind: "season-deck", seasonId, deckId: activeDeck.deckId }
-            : { kind: "profile-deck", deckId: activeDeck.deckId }
-      });
     },
+    // Export on a library deck box (#674).
+    openDeckExportFor,
     openDeckFilter,
     openDeleteDeckDialog,
     openDeleteSelectedDeckCardsDialog,
@@ -2486,12 +2614,10 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     searchModuleCards,
     searchQuery,
     selectAllVisibleDeckCards,
-    setPaneHome,
     startDeckCardDrag,
     startDeckCardPointerDrag,
     startSourceCardDrag,
     startSourceCardPointerDrag,
-    switchableModules: panes.switchOptions,
     sourceActions,
     toggleDeckCardSelection,
     toggleDeckExpandedSetGroup,
@@ -2541,7 +2667,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     allVisibleSearchCardsSelected,
     selectAllVisibleSearchCards,
     selectAllVisibleVaultCards,
-    setDeckPaneView,
+    showDeckLibrary,
     setDeckSelectedCardIds,
     setDeckSuccess,
     setListError,

@@ -15,6 +15,7 @@ import { AuthSessionContext, currentOrUpcomingSeason, type MenuProfile } from ".
 import { setViewerTimeZone } from "./formatTime";
 import { playerName } from "./playerName";
 import { useReloadOnNewBuild } from "./reloadOnNewBuild";
+import { ViewerWindowFrame, viewerWindowTitle } from "./viewerWindows";
 import { buildKey } from "./reloadOnPreloadError";
 import { SandboxToolbar, SandboxToolbarPlaceholder } from "./SandboxToolbar";
 import { syncSandboxClock } from "./sandboxClock";
@@ -537,7 +538,7 @@ export function AppShell() {
         <main className={mainClassName}>
           <div className="container">
             <NavbarTitleContext.Provider value={setNavbarTitle}>
-              <Suspense fallback={<RouteLoadingState />}>
+              <Suspense fallback={<RouteLoadingState windowTitle={isViewerWindow ? viewerWindowTitle(location.pathname) : null} />}>
                 <NavigationSuccessToast />
                 <Outlet />
                 {/* After the page, so Sign out's confirm step opens over any dialog the page has open (#361). */}
@@ -551,17 +552,18 @@ export function AppShell() {
   );
 }
 
-function RouteLoadingState() {
-  return (
+// A window's loading line sits in the window's frame, under its title (#755).
+function RouteLoadingState({ windowTitle }: { windowTitle: string | null }) {
+  const status = (
+    <div aria-label="Loading page…" aria-live="polite" className="notification is-info is-light" role="status">
+      Loading page…
+    </div>
+  );
+  return windowTitle ? (
+    <ViewerWindowFrame title={windowTitle}>{status}</ViewerWindowFrame>
+  ) : (
     <section aria-busy="true" className="section psl-page-section">
-      <div
-        aria-label="Loading page…"
-        aria-live="polite"
-        className="notification is-info is-light"
-        role="status"
-      >
-        Loading page…
-      </div>
+      {status}
     </section>
   );
 }

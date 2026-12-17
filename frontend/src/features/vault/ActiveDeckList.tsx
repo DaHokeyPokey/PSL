@@ -15,6 +15,8 @@ interface ActiveDeckListProps {
   onSelectionChange: (stack: DeckCardStack, isSelected: boolean) => void;
   // A Collection's list (#283): no drag handle, selection or delete, since its cards come from the Vault.
   readOnly?: boolean;
+  // How many of a selected stack's copies a drag out moves, as the grid tile's stepper picked them (AID-669).
+  selectedQuantity: (stack: DeckCardStack) => number;
   stacks: readonly DeckCardStack[];
 }
 
@@ -38,6 +40,7 @@ export function ActiveDeckList({
   onSelect,
   onSelectionChange,
   readOnly = false,
+  selectedQuantity,
   stacks
 }: ActiveDeckListProps) {
   const headingIdPrefix = useId();
@@ -58,6 +61,7 @@ export function ActiveDeckList({
             <ul className="psl-active-deck-list-rows" role="list">
               {group.items.map((stack) => {
                 const { card } = stack;
+                const selectedCopies = !readOnly && isSelected(stack) ? selectedQuantity(stack) : 0;
                 return (
                   <li className="psl-active-deck-list-row" key={stack.stackKey}>
                     {readOnly ? null : (
@@ -99,6 +103,11 @@ export function ActiveDeckList({
                       {card.name}
                     </button>
                     <ManaCost manaCost={card.manaCost} />
+                    {selectedCopies > 0 ? (
+                      <span aria-label={`${selectedCopies} selected ${card.name} card${selectedCopies === 1 ? "" : "s"}`}>
+                        {selectedCopies} selected
+                      </span>
+                    ) : null}
                     {stack.hasCopyLimitWarning ? <DeckListWarning label="Copy limit" /> : null}
                     {stack.hasOwnershipWarning ? <DeckListWarning label="Ownership" /> : null}
                     {readOnly ? null : (

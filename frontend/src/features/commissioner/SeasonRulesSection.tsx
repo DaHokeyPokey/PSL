@@ -13,7 +13,8 @@ import {
 } from "../../api/seasons";
 import { formatLocalDate, formatLogTime } from "../../app/formatTime";
 import {
-  announce,
+  answerOpenerRequest,
+  askOpener,
   OPENER_UNREACHABLE,
   openViewerWindow,
   PAGE_ID,
@@ -24,7 +25,7 @@ import {
 import { ToastNotification } from "../../components/ToastNotification";
 import { useConfirmAction } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
-import { safeSeasonError } from "../seasons/seasonErrors";
+import { safeSeasonError, safeSeasonWindowError } from "../seasons/seasonErrors";
 import { SeasonRulesMarkdown } from "../seasons/SeasonRulesMarkdown";
 import { SeasonRulesEditor } from "./SeasonRulesEditor";
 
@@ -48,6 +49,8 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
   const [success, setSuccess] = useState<string | null>(null);
   // Only the newest history refresh may set the list; an older one can answer last.
   const historyRequestRef = useRef(0);
+  // The editor each version window asked about, by its query's id: its text and whether it was saved (#755).
+  const askedDraftsRef = useRef(new Map<string, { dirty: boolean; rulesText: string }>());
   const isArchived = season?.status === "archived";
   const isUnchanged = rulesText === (savedRules?.rulesText ?? "");
   const { confirmAction, confirmElements, showSuccess } = useConfirmAction();
@@ -91,6 +94,8 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
     setSuccess(null);
     try {
       setSavedRules(await saveSeasonRules(seasonId, rulesText));
+      // A new saved baseline changes what every earlier answer said about unsaved edits: windows ask again.
+      askedDraftsRef.current.clear();
       setSuccess("Rules saved.");
     } catch (caught) {
       throw new Error(safeSeasonError(caught, "We could not save the rules."));
@@ -118,19 +123,45 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
     }
   }
 
-  // A version's own Restore, from its window: only for this page and this season. The window asked first and closes,
-  // so this page says it worked (#361).
+  // A version's own Restore, from its window: only for this page and this season. The window asked first and closes
+  // once this page answers, so this page says it worked (#361, #755). It also asks whether the editor has unsaved
+  // changes, so its confirm can warn about them as the in-page restore does.
+  // Only loaded, editable rules take a version: this section can mount again on the same page, still loading (#755).
+  const canTakeVersion = season !== null && savedRules !== null && !isArchived;
   useAnnouncements((message) => {
+    if (message.type === "rules-editor-query" && message.pageId === PAGE_ID && message.seasonId === seasonId) {
+      if (!canTakeVersion || !message.requestId) {
+        answerOpenerRequest(message);
+        return;
+      }
+      // The query's id names the editor as it is now; the window's restore sends it back.
+      askedDraftsRef.current.set(message.requestId, { dirty: !isUnchanged, rulesText });
+      answerOpenerRequest(message, { dirty: !isUnchanged, draftId: message.requestId });
+    }
     if (message.type === "rules-version-restore" && message.pageId === PAGE_ID && message.seasonId === seasonId) {
+      const askedDraft = message.draftId === undefined ? undefined : askedDraftsRef.current.get(message.draftId);
+      // Typing or saving since the window asked, or a restore already taken, refuses it: the window asks again (#755).
+      if (
+        !canTakeVersion ||
+        message.draftId === undefined ||
+        askedDraft === undefined ||
+        askedDraft.rulesText !== rulesText ||
+        askedDraft.dirty !== !isUnchanged
+      ) {
+        answerOpenerRequest(message, { refused: true });
+        return;
+      }
+      askedDraftsRef.current.delete(message.draftId);
       setRulesText(message.rulesText);
       showSuccess(RULES_VERSION_RESTORED);
+      answerOpenerRequest(message);
     }
   });
 
   // Its own window (#475); the in-page pop-up when the browser blocks it or the screen is narrow.
   async function viewVersion(version: SeasonRulesVersion) {
     const outcome = openViewerWindow(
-      "rules",
+      "rules-version",
       `/window/seasons/${encodeURIComponent(seasonId)}/rules/versions/${encodeURIComponent(version.id)}?opener=${PAGE_ID}`
     );
     if (outcome === "window") {
@@ -284,6 +315,9 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
 }
 
 const RULES_VERSION_RESTORED = "Rules version restored. Save rules to keep this.";
+const EDITOR_NOT_READY =
+  "The editor that opened this window isn't ready for a version. Try again once it shows the season's rules.";
+const EDITOR_CHANGED = "The editor that opened this window changed.";
 
 function RulesVersionText({ rulesText }: { rulesText: string }) {
   return (
@@ -302,6 +336,8 @@ export function SeasonRulesVersionWindow() {
     null
   );
   const [error, setError] = useState<string | null>(null);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [isAsking, setIsAsking] = useState(false);
   const { confirmAction, confirmElements } = useConfirmAction();
 
   useEffect(() => {
@@ -322,7 +358,7 @@ export function SeasonRulesVersionWindow() {
       })
       .catch((caught: unknown) => {
         if (isMounted) {
-          setError(safeSeasonError(caught, "We could not load that version."));
+          setError(safeSeasonWindowError(caught, "We could not load that version."));
         }
       });
     return () => {
@@ -330,22 +366,60 @@ export function SeasonRulesVersionWindow() {
     };
   }, [seasonId, versionId]);
 
-  // Asks first; the page that opened the window says it worked, and an unreachable one keeps the step open (#361).
-  function restore() {
-    if (viewed && openerId && seasonId) {
+  // Asks the editor that opened the window about unsaved changes, then confirms, in red over them as the in-page
+  // restore does. The window closes only once that page answers that it took the text; otherwise it stays (#361, #755).
+  async function restore() {
+    if (!viewed || !openerId || !seasonId) {
+      return;
+    }
+    const { rulesText } = viewed;
+    const unreachable = `${OPENER_UNREACHABLE} Restore this version from there.`;
+    // The editor's answer, or what to say when it can't take a version.
+    const askEditor = async (): Promise<{ dirty: boolean; draftId: string } | string> => {
+      const editor = await askOpener({ pageId: openerId, seasonId, type: "rules-editor-query" });
+      if (!editor) {
+        return unreachable;
+      }
+      return editor.draftId ? { dirty: editor.dirty === true, draftId: editor.draftId } : EDITOR_NOT_READY;
+    };
+    // The confirm is bound to the editor it asked about: a changed editor refuses it, and the window asks again.
+    const confirmRestore = (editor: { dirty: boolean; draftId: string }, hasChanged: boolean) => {
+      const question = editor.dirty
+        ? "Replace the rules text in the editor that opened this window with this version? Its unsaved changes are lost. Save rules there to keep this version."
+        : "Replace the rules text in the editor that opened this window with this version? Save rules there to keep it.";
       confirmAction({
         confirmLabel: "Restore",
-        message: "Replace the rules text in the editor that opened this window with this version? Save rules there to keep it.",
-        run: () => {
-          if (!announce({ pageId: openerId, rulesText: viewed.rulesText, seasonId, type: "rules-version-restore" })) {
-            throw new Error(`${OPENER_UNREACHABLE} Restore this version from there.`);
+        danger: editor.dirty,
+        message: hasChanged ? `${EDITOR_CHANGED} ${question}` : question,
+        run: async () => {
+          const reply = await askOpener({ draftId: editor.draftId, pageId: openerId, rulesText, seasonId, type: "rules-version-restore" });
+          if (!reply) {
+            throw new Error(unreachable);
+          }
+          if (reply.refused) {
+            const fresh = await askEditor();
+            if (typeof fresh === "string") {
+              throw new Error(fresh);
+            }
+            confirmRestore(fresh, true);
+            return null;
           }
           window.close();
           return null;
         },
         title: "Restore rules version"
       });
+    };
+
+    setRestoreError(null);
+    setIsAsking(true);
+    const editor = await askEditor();
+    setIsAsking(false);
+    if (typeof editor === "string") {
+      setRestoreError(editor);
+      return;
     }
+    confirmRestore(editor, false);
   }
 
   return (
@@ -354,6 +428,11 @@ export function SeasonRulesVersionWindow() {
       loadError={error}
       title={viewed ? `Version from ${formatLogTime(viewed.version.createdAt)}` : "Rules version"}
     >
+      {restoreError ? (
+        <p className="notification is-warning is-light" role="alert">
+          {restoreError}
+        </p>
+      ) : null}
       {viewed ? (
         <section className="box psl-playoff-rules-content">
           {/* The rules' headings start at h3, under the pop-up's h2 title; here this h2 takes its place (#684). */}
@@ -362,7 +441,7 @@ export function SeasonRulesVersionWindow() {
           <div className="buttons">
             {/* Restore fills the editor that opened this window, so it needs one. */}
             {viewed.isArchived || !openerId ? null : (
-              <button className="button psl-vault-action-button" onClick={restore} type="button">
+              <button className="button psl-vault-action-button" disabled={isAsking} onClick={() => void restore()} type="button">
                 Restore
               </button>
             )}
