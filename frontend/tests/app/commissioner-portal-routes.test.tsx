@@ -601,29 +601,64 @@ describe("Commissioner portal routes", () => {
     expect(cascadedValue(reason, "color")).toBe("var(--psl-text-muted)");
   });
 
-  it("points an empty Upcoming Seasons list to Create a Season (#701)", async () => {
+  it.each([
+    { viewer: "Season settings write", permissions: ["season_overview.read", "season_settings.write"], roles: ["member"], showsLink: true },
+    { viewer: "the Admin role with no grants", permissions: [], roles: ["admin"], showsLink: true },
+    // Gets through the portal's guard, but can't create a season.
+    { viewer: "only Season overview write", permissions: ["season_overview.write"], roles: ["member"], showsLink: false }
+  ])("points an empty Upcoming Seasons list to Create a Season only for a viewer who can create one: $viewer (#701)", async ({ permissions, roles, showsLink }) => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(verifiedUserResponse(permissions, roles))
       .mockResolvedValueOnce(upcomingListResponse([]));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/commissioner/upcoming-seasons");
 
     expect(await screen.findByText("No upcoming seasons.")).toBeTruthy();
-    const createLink = screen.getByRole("link", { name: "Create a season" });
-    expect(createLink.getAttribute("href")).toBe("/commissioner/create-season");
+    const createLink = screen.queryByRole("link", { name: "Create a season" });
+    if (showsLink) {
+      expect(createLink?.getAttribute("href")).toBe("/commissioner/create-season");
+    } else {
+      expect(createLink).toBeNull();
+    }
   });
 
-  it("shows no Create a season link to a viewer who can't create a season (#701)", async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(verifiedUserResponse());
+  it("shows no empty Upcoming Seasons state while the list loads (#701)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockImplementationOnce(() => new Promise(() => undefined));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/commissioner/upcoming-seasons");
 
-    expect(await screen.findByText("You do not have permission to view this page.")).toBeTruthy();
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.queryByText("No upcoming seasons.")).toBeNull();
     expect(screen.queryByRole("link", { name: "Create a season" })).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows no empty Upcoming Seasons state after the list fails to load, also once the error is dismissed (#701)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    expect(await screen.findByText("Upcoming seasons could not be loaded.")).toBeTruthy();
+    expect(screen.queryByText("No upcoming seasons.")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Create a season" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Dismiss notification" }));
+
+    expect(screen.queryByText("Upcoming seasons could not be loaded.")).toBeNull();
+    expect(screen.queryByText("No upcoming seasons.")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Create a season" })).toBeNull();
   });
 
   it("renders Dashboard as the Commissioner landing action above Create a Season", async () => {
