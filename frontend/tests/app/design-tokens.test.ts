@@ -115,16 +115,15 @@ describe("design tokens (#699)", () => {
     }
 
     // The profile's cap is scoped to its panel, so the page's own paragraph rule doesn't win over it.
-    for (const selector of [
-      ".psl-season-kicker",
-      ".psl-profile-season-panel .psl-profile-season-kicker",
-      ".psl-home-section-label"
-    ]) {
+    for (const selector of [".psl-season-kicker", ".psl-profile-season-panel .psl-profile-season-kicker"]) {
       const rule = cssRule(selector);
       expect(declarations(rule, "font-size"), selector).toEqual(["var(--psl-section-cap-size)"]);
       expect(declarations(rule, "letter-spacing"), selector).toEqual(["var(--psl-label-tracking)"]);
       expect(rule, selector).not.toMatch(colorLiteral);
     }
+    // Home's section names are the home mockup's .hm-sect, a little larger and wider: its size is in the weight test below.
+    expect(declarations(cssRule(".psl-home-section-label"), "letter-spacing")).toEqual(["0.08em"]);
+    expect(cssRule(".psl-home-section-label")).not.toMatch(colorLiteral);
   });
 
   it("keeps the label size on the vault's Display, page and Order by labels, apart from their controls' size", () => {
@@ -363,6 +362,8 @@ describe("mockup fonts and buttons (#784)", () => {
       [".psl-admin-member-pagination", "400", "0.82rem"],
       [".psl-admin-health-card > span", "400", "var(--psl-label-size)"],
       [".psl-home-band-eyebrow", "400", "var(--psl-label-size)"],
+      [".psl-home-section-label", "400", "0.8125rem"],
+      [".psl-home-week-key h3", "400", "var(--psl-label-size)"],
       [".psl-profile-season-panel .psl-profile-season-kicker", "400", "var(--psl-section-cap-size)"],
       [".psl-profile-season-stat dt", "400", "var(--psl-label-size)"],
       [".psl-profile-league-stat dt", "400", "var(--psl-label-size)"],
@@ -413,12 +414,13 @@ describe("mockup fonts and buttons (#784)", () => {
       [".psl-card-image-fallback-name", "700", "0.71875rem"]
     ];
     for (const [selector, weight, size] of fontRules) {
-      // The rule that sets its font, not a phone layout's later size for it.
+      // The rule that sets its font, not a phone layout's later size for it; a heading takes Cinzel from the shared
+      // heading rule, so its own rule is the one with its selector.
       const rule =
         cssRules().find(
           (candidate) =>
             candidate.selector === selector && /var\(--psl-font-(display|body)\)/.test(candidate.body)
-        )?.body ?? "";
+        )?.body ?? cssRule(selector);
       expect(rule, selector).not.toBe("");
       expect(declarations(rule, "font-weight"), selector).toEqual(weight ? [weight] : []);
       if (size) {

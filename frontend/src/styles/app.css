@@ -7534,9 +7534,9 @@ html.psl-document-vault {
 .psl-home-section-label {
   margin: 0.25rem 0.125rem 0;
   color: var(--text-secondary);
-  font-size: var(--psl-section-cap-size);
-  font-weight: 700;
-  letter-spacing: var(--psl-label-tracking);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
@@ -7573,7 +7573,7 @@ html.psl-document-vault {
   margin: 0;
   color: var(--accent-gold);
   font-size: var(--psl-label-size);
-  font-weight: 700;
+  font-weight: 400;
   letter-spacing: var(--psl-label-tracking);
   text-transform: uppercase;
 }
