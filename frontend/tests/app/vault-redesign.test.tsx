@@ -6,12 +6,14 @@ import {
   addSearchCardToDeck,
   BASE_LIGHTNING_BOLT_CARD,
   createDeckFromHome,
+  dragEventInit,
   dragSelectedTileToTarget,
   findNamedCardTile,
   generatedSearchCards,
   jsonResponse,
   normalizedAppStyles,
   openDeckFromHome,
+  paneDropTarget,
   profileVaultCardFixture,
   profileVaultEnvelope,
   renderVaultRoute,
@@ -132,9 +134,8 @@ describe("Vault / Deck Builder panes (#674, #682)", () => {
     await waitFor(() => expect(within(screen.getByRole("region", { name: "Burn" })).getByText("2 of 60 cards")).toBeTruthy());
   });
 
-  // With the Vault not loaded, its tab refuses the cards, and the deck around it doesn't take them either (#627, #682).
-  it("adds nothing when cards let go on an open deck's Vault tab are refused by an unloaded Vault", async () => {
-    const user = userEvent.setup();
+  // An open deck Burn beside Card search, Lightning Bolt selected there, and a Vault that never loads.
+  async function selectBoltBesideDeckWithUnloadedVault(user: User) {
     const routeFetch = vaultRouteFetch();
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
       requestUrl(input).pathname.endsWith("/profile/me/vault") ? new Promise<Response>(() => undefined) : routeFetch(input, init)
@@ -147,7 +148,13 @@ describe("Vault / Deck Builder panes (#674, #682)", () => {
     await searchPaneCards(user, pane("left"), "Lightning");
     const tile = await findNamedCardTile(pane("left"), BASE_LIGHTNING_BOLT_CARD);
     await user.click(within(tile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
-    const vaultTab = within(pane("right")).getByRole("tab", { name: "Vault" });
+    return { tile, vaultTab: within(pane("right")).getByRole("tab", { name: "Vault" }) };
+  }
+
+  // With the Vault not loaded, its tab refuses the cards, and the deck around it doesn't take them either (#627, #682).
+  it("adds nothing when cards let go on an open deck's Vault tab are refused by an unloaded Vault", async () => {
+    const user = userEvent.setup();
+    const { tile, vaultTab } = await selectBoltBesideDeckWithUnloadedVault(user);
 
     fireEvent.mouseDown(tile, { clientX: 10, clientY: 10 });
     fireEvent.mouseUp(vaultTab, { clientX: 80, clientY: 80 });
@@ -158,6 +165,27 @@ describe("Vault / Deck Builder panes (#674, #682)", () => {
     expect(within(deck).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
     expect(within(deck).getByText("0 of 60 cards")).toBeTruthy();
     expect(within(deck).queryByText("Unsaved changes")).toBeNull();
+  });
+
+  // Over its Vault tab a card is not the deck's, so the deck it crossed stops looking like the drop target, also while
+  // the tab refuses the card and after the refused drop (#682).
+  it("stops marking the deck as the drop target over its Vault tab, also when the tab refuses the card", async () => {
+    const user = userEvent.setup();
+    const { tile, vaultTab } = await selectBoltBesideDeckWithUnloadedVault(user);
+    const drag = dragEventInit();
+    const deckTarget = paneDropTarget(pane("right"));
+
+    fireEvent.dragStart(tile, drag);
+    fireEvent.dragEnter(deckTarget, drag);
+    fireEvent.dragOver(deckTarget, drag);
+    expect(deckTarget.className).toContain("psl-deck-drop-target-active");
+
+    fireEvent.dragEnter(vaultTab, drag);
+    fireEvent.dragOver(vaultTab, drag);
+    expect(document.querySelector(".psl-deck-drop-target-active")).toBeNull();
+    fireEvent.drop(vaultTab, drag);
+    expect(document.querySelector(".psl-deck-drop-target-active")).toBeNull();
+    fireEvent.dragEnd(tile, drag);
   });
 
   // Clear all is a new look at the whole Vault, so it starts again on the first page, as Search does.

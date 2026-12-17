@@ -261,6 +261,17 @@ describe("Vault selection and quantities", () => {
     });
     expect(within(deck()).getByText("4 of 60 cards")).toBeTruthy();
 
+    // The List keeps the selection, and says how many of the row's copies are picked; back in Grid the stepper has it.
+    const deckCardView = () => within(deck()).getByRole("group", { name: "Deck card view" });
+    await user.click(within(deckCardView()).getByRole("button", { name: "List view" }));
+    const boltRow = within(within(deck()).getByRole("region", { name: "Deck list" }))
+      .getByRole("button", { name: "View details for Lightning Bolt" })
+      .closest("li") as HTMLElement;
+    expect((within(boltRow).getByRole("checkbox", { name: "Select Lightning Bolt" }) as HTMLInputElement).checked).toBe(true);
+    expect(within(boltRow).getByLabelText("2 selected Lightning Bolt cards").textContent).toBe("2 selected");
+    await user.click(within(deckCardView()).getByRole("button", { name: "Grid view" }));
+    expect(within(deckTile(BASE_LIGHTNING_BOLT_CARD)).getByLabelText("2 selected Lightning Bolt cards").textContent).toBe("2");
+
     // A drag out of the deck removes the 2 selected copies.
     const boltTile = deckTile(BASE_LIGHTNING_BOLT_CARD);
     const deckDrag = dragEventInit();

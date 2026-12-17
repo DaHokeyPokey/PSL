@@ -757,13 +757,14 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
   }
 
   function enterVaultDropTarget(event: DragEvent<HTMLElement>, pane: VaultPane) {
+    // Over the Vault the card is no deck's, even when the Vault refuses it: a deck's Vault tab sits inside it (#682).
+    setActiveDeckDropTargetId(null);
     if (!vaultDropTargetIsAvailable) {
       return;
     }
 
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
-    setActiveDeckDropTargetId(null);
     setActiveVaultDropTargetPane(pane);
   }
 

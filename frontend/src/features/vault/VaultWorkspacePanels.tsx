@@ -1092,6 +1092,9 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
                       onSelectionChange={(stack, isSelected) =>
                         toggleDeckCardSelection(stackSelectionId(stack), isSelected)
                       }
+                      selectedQuantity={(stack) =>
+                        selectedSourceCardQuantity("Deck", stackSelectionId(stack), stack.quantity)
+                      }
                       stacks={stacks}
                     />
                   )

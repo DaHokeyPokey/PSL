@@ -26,7 +26,6 @@ import {
   announce,
   askOpener,
   openViewerWindow,
-  OPEN_DECK_REPLY_TIMEOUT_MS,
   OPENER_REPLY_TIMEOUT_MS,
   useAnnouncements,
   type PslAnnouncement
@@ -972,13 +971,14 @@ describe("viewer window routes", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  // Pinned at 15 s here, not read from the code, so a changed wait fails this test (#755).
   it("say the page can't be reached only once the longer Open Deck wait is over (#755)", async () => {
     const opener = answerAsOpener(() => null);
     const user = userEvent.setup();
     const panel = await deckImportedInWindow(user);
 
     await user.click(within(panel).getByRole("button", { name: "Open Deck" }));
-    await waitPast(OPEN_DECK_REPLY_TIMEOUT_MS - 1000);
+    await waitPast(14_000);
     expect(screen.queryByRole("alert")).toBeNull();
     await waitPast(1500);
     expect((await screen.findByRole("alert")).textContent).toBe(
@@ -1021,7 +1021,7 @@ describe("viewer window routes", () => {
     const user = userEvent.setup();
     const panel = await deckImportedInWindow(user);
     await user.click(within(panel).getByRole("button", { name: "Open Deck" }));
-    await waitPast(OPEN_DECK_REPLY_TIMEOUT_MS + 500);
+    await waitPast(15_500);
 
     expect((await screen.findByRole("alert")).textContent).toBe(
       "Couldn't reach the PSL page that opened this window. Open the deck from there."
@@ -1282,6 +1282,22 @@ describe("viewer window routes", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(screen.getByRole("heading", { level: 1, name: "Member's deck: Red Deck (Red Aggro)" })).toBeTruthy();
     expect(document.title).toBe("Member's deck: Red Deck (Red Aggro) · PSL");
+
+    // Renamed to Bravo, then Charlie, whose announcement arrives first: the window shows the last one heard at once,
+    // but a read sent after both has the server's name, and that wins.
+    otherPage.channel.postMessage({ deckId: "deck-2", from: "other-page", name: "Charlie", seasonId: "season-1", type: "deck-renamed" });
+    otherPage.channel.postMessage({ deckId: "deck-2", from: "other-page", name: "Bravo", seasonId: "season-1", type: "deck-renamed" });
+    expect(await screen.findByRole("heading", { level: 1, name: "Member's deck: Red Deck (Bravo)" })).toBeTruthy();
+    const serverNamed = matchResult("confirmed");
+    vi.mocked(loadMatchResult).mockResolvedValueOnce({
+      ...serverNamed,
+      submissions: serverNamed.submissions.map((item) =>
+        item.submittedDeck ? { ...item, submittedDeck: { ...item.submittedDeck, currentDeckName: "Charlie" } } : item
+      )
+    });
+    otherPage.channel.postMessage(changed);
+    expect(await screen.findByRole("heading", { level: 1, name: "Member's deck: Red Deck (Charlie)" })).toBeTruthy();
+    await waitFor(() => expect(document.title).toBe("Member's deck: Red Deck (Charlie) · PSL"));
 
     vi.mocked(loadMatchResult).mockResolvedValue(matchResult("forfeit"));
     otherPage.channel.postMessage(changed);

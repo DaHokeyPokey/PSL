@@ -49,8 +49,8 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
   const [success, setSuccess] = useState<string | null>(null);
   // Only the newest history refresh may set the list; an older one can answer last.
   const historyRequestRef = useRef(0);
-  // The editor's text each version window asked about, by its query's id (#755).
-  const askedDraftsRef = useRef(new Map<string, string>());
+  // The editor each version window asked about, by its query's id: its text and whether it was saved (#755).
+  const askedDraftsRef = useRef(new Map<string, { dirty: boolean; rulesText: string }>());
   const isArchived = season?.status === "archived";
   const isUnchanged = rulesText === (savedRules?.rulesText ?? "");
   const { confirmAction, confirmElements, showSuccess } = useConfirmAction();
@@ -94,6 +94,8 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
     setSuccess(null);
     try {
       setSavedRules(await saveSeasonRules(seasonId, rulesText));
+      // A new saved baseline changes what every earlier answer said about unsaved edits: windows ask again.
+      askedDraftsRef.current.clear();
       setSuccess("Rules saved.");
     } catch (caught) {
       throw new Error(safeSeasonError(caught, "We could not save the rules."));
@@ -133,13 +135,19 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
         return;
       }
       // The query's id names the editor as it is now; the window's restore sends it back.
-      askedDraftsRef.current.set(message.requestId, rulesText);
+      askedDraftsRef.current.set(message.requestId, { dirty: !isUnchanged, rulesText });
       answerOpenerRequest(message, { dirty: !isUnchanged, draftId: message.requestId });
     }
     if (message.type === "rules-version-restore" && message.pageId === PAGE_ID && message.seasonId === seasonId) {
       const askedDraft = message.draftId === undefined ? undefined : askedDraftsRef.current.get(message.draftId);
-      // Typing since the window asked, or a restore already taken, refuses it: the window asks again (#755).
-      if (!canTakeVersion || message.draftId === undefined || askedDraft !== rulesText) {
+      // Typing or saving since the window asked, or a restore already taken, refuses it: the window asks again (#755).
+      if (
+        !canTakeVersion ||
+        message.draftId === undefined ||
+        askedDraft === undefined ||
+        askedDraft.rulesText !== rulesText ||
+        askedDraft.dirty !== !isUnchanged
+      ) {
         answerOpenerRequest(message, { refused: true });
         return;
       }

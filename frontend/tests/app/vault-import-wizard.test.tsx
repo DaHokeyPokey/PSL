@@ -2198,6 +2198,142 @@ describe("Profile import wizard on the Vault page", () => {
     expect(within(screen.getByRole("region", { name: "Burn" })).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
   });
 
+  // Open Deck is answered as taken only by the workspace that shows the deck (#755): a page that left the Vault while
+  // the deck loaded, an Open Deck whose load a newer one overtook, or one another deck replaced, is refused, so the
+  // Import window stays open to try again. The imported deck is never touched.
+  describe("Open Deck answered only for the deck the workspace shows (#755)", () => {
+    function burnDetail(deckId = "deck-9", name = "Burn") {
+      return jsonResponse(profileDeckDetailEnvelope({ deckId, name }));
+    }
+
+    // Each deck's detail loads wait for the test to answer them, in order.
+    async function openVaultWithHeldDecks() {
+      const routeFetch = vaultRouteFetch();
+      const heldLoads: Record<string, Array<(response: Response) => void>> = {};
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const deckId = /\/profile\/me\/decks\/(deck-[^/]+)$/.exec(requestUrl(input).pathname)?.[1];
+        if (deckId && !init?.method) {
+          return new Promise<Response>((resolve) => {
+            heldLoads[deckId] = [...(heldLoads[deckId] ?? []), resolve];
+          });
+        }
+        return routeFetch(input, init);
+      });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const importWindow = listenAsAnotherPage();
+      const page = renderVaultRoute();
+      await screen.findByRole("group", { name: "Workspace panes" });
+      importWindow.channel.postMessage({ from: "import-window", pageId: PAGE_ID, type: "vault-draft-query" });
+      await waitFor(() => {
+        expect(importWindow.heard).toHaveBeenCalledWith(expect.objectContaining({ pageId: PAGE_ID, type: "vault-draft" }));
+      });
+      const reply = (requestId: string) =>
+        importWindow.heard.mock.calls.map(([message]) => message).find((message) => message.requestId === requestId);
+      // The page lists the deck before the window asks to open it.
+      const announceImported = async (deckId: string, name: string) => {
+        importWindow.channel.postMessage({
+          deck: normalizeProfileDeckEnvelope(profileDeckEnvelope({ cardCount: 4, deckId, name })),
+          from: "import-window",
+          type: "profile-deck-imported"
+        });
+        await settleMessages();
+      };
+      const askOpenDeck = (deckId: string, requestId: string) =>
+        importWindow.channel.postMessage({ deckId, from: "import-window", pageId: PAGE_ID, requestId, type: "open-deck" });
+      const loadsOf = (deckId: string) => heldLoads[deckId] ?? [];
+      const deckWrites = () =>
+        fetchMock.mock.calls.filter(([input, init]) => init?.method && requestUrl(input).pathname.includes("/decks"));
+      return { announceImported, askOpenDeck, deckWrites, loadsOf, page, reply };
+    }
+
+    const settleMessages = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+    it.each([
+      ["it heard about", true],
+      ["it never heard about", false]
+    ])("refuses Open Deck for a deck %s once the page left the Vault while it loaded", async (_case, isAnnounced) => {
+      const { announceImported, askOpenDeck, deckWrites, loadsOf, page, reply } = await openVaultWithHeldDecks();
+      if (isAnnounced) {
+        await announceImported("deck-9", "Burn");
+      }
+      askOpenDeck("deck-9", "open-1");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(1));
+
+      // The commissioner navigates away in this tab, then the deck answers.
+      page.unmount();
+      loadsOf("deck-9")[0](burnDetail());
+      await settleMessages();
+
+      expect(reply("open-1")).toEqual(expect.objectContaining({ refused: true, type: "opener-reply" }));
+      expect(deckWrites()).toEqual([]);
+    });
+
+    it("refuses an Open Deck whose load a newer one overtook and that one failed, and takes a retry", async () => {
+      const { announceImported, askOpenDeck, deckWrites, loadsOf, reply } = await openVaultWithHeldDecks();
+      await announceImported("deck-9", "Burn");
+      askOpenDeck("deck-9", "open-1");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(1));
+      askOpenDeck("deck-9", "open-2");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(2));
+
+      // The newer load fails, then the overtaken one answers: neither Open Deck is taken.
+      loadsOf("deck-9")[1](jsonResponse({ error: { code: "server_error", message: "Down." } }, { status: 500 }));
+      await waitFor(() => expect(reply("open-2")).toEqual(expect.objectContaining({ refused: true, type: "opener-reply" })));
+      loadsOf("deck-9")[0](burnDetail());
+      await settleMessages();
+      expect(reply("open-1")).toEqual(expect.objectContaining({ refused: true, type: "opener-reply" }));
+
+      // The window tries again, and that load opens the deck.
+      askOpenDeck("deck-9", "open-3");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(3));
+      loadsOf("deck-9")[2](burnDetail());
+      await waitFor(() => expect(reply("open-3")).toEqual(expect.objectContaining({ type: "opener-reply" })));
+      expect(reply("open-3")?.refused).toBeUndefined();
+      expect(await screen.findByRole("region", { name: "Burn" })).toBeTruthy();
+      expect(deckWrites()).toEqual([]);
+    });
+
+    it("refuses an Open Deck once another deck opened while it loaded", async () => {
+      const { announceImported, askOpenDeck, loadsOf, reply } = await openVaultWithHeldDecks();
+      await announceImported("deck-9", "Burn");
+      await announceImported("deck-8", "Ramp");
+      askOpenDeck("deck-9", "open-1");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(1));
+      askOpenDeck("deck-8", "open-2");
+      await waitFor(() => expect(loadsOf("deck-8")).toHaveLength(1));
+      loadsOf("deck-8")[0](burnDetail("deck-8", "Ramp"));
+      await waitFor(() => expect(reply("open-2")).toEqual(expect.objectContaining({ type: "opener-reply" })));
+      expect(reply("open-2")?.refused).toBeUndefined();
+
+      loadsOf("deck-9")[0](burnDetail());
+      await settleMessages();
+      expect(reply("open-1")).toEqual(expect.objectContaining({ refused: true, type: "opener-reply" }));
+      expect(screen.getByRole("region", { name: "Ramp" })).toBeTruthy();
+    });
+
+    // A collapsed desktop pane hides its module, so the pane the deck opens in expands, as on small screens it becomes
+    // the shown one.
+    it("expands the collapsed pane it opens the deck in", async () => {
+      const { announceImported, askOpenDeck, loadsOf, reply } = await openVaultWithHeldDecks();
+      const user = userEvent.setup();
+      await openSourceFromHome(user, "Vault");
+      await user.click(screen.getByRole("button", { name: "Collapse right pane" }));
+      expect(screen.getByRole("button", { name: /^Expand right pane/ }).getAttribute("aria-expanded")).toBe("false");
+
+      await announceImported("deck-9", "Burn");
+      askOpenDeck("deck-9", "open-1");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(1));
+      loadsOf("deck-9")[0](burnDetail());
+      await waitFor(() => expect(reply("open-1")).toEqual(expect.objectContaining({ type: "opener-reply" })));
+
+      expect(reply("open-1")?.refused).toBeUndefined();
+      const toggle = screen.getByRole("button", { name: "Collapse right pane" });
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(toggle.closest(".psl-deck-builder-pane")?.contains(screen.getByRole("region", { name: "Burn" }))).toBe(true);
+      expect(toggle.closest(".psl-deck-builder-pane")?.className).not.toContain("psl-vault-pane-collapsed");
+    });
+  });
+
   it("keeps unsaved Vault changes when another window changes the saved Vault, and says the Vault has them", async () => {
     const routeFetch = vaultRouteFetch();
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => routeFetch(input, init));

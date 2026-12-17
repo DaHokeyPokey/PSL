@@ -5493,6 +5493,46 @@ describe("Commissioner season rules", () => {
     expect(rulesWrites(fetchMock)).toHaveLength(0);
   });
 
+  // The window's answer names the editor's text and whether it was saved (#755): the same text, unsaved after a save
+  // in this page, is an unsaved draft the window never warned about, so its restore is refused and it asks again.
+  it("refuses a window's Restore when the same text became unsaved after a save in this page", async () => {
+    const fetchMock = rulesFetchMock({}, (method, path, body) =>
+      method === "PUT" && path === "/api/v1/seasons/season-1/rules"
+        ? jsonResponse({
+            rules_text: (body as { rules_text: string }).rules_text,
+            rules_updated_at: "2026-12-01T17:00:00Z",
+            rules_updated_by_name: "Commissioner"
+          })
+        : undefined
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const editor = await openRulesEditor();
+    const versionWindow = versionWindowChannel();
+
+    const clean = await versionWindow.ask({ type: "rules-editor-query" });
+    expect(clean.dirty).toBe(false);
+    // Meanwhile the commissioner saves other rules, then puts the old text back without saving it.
+    fireEvent.change(editor, { target: { value: "# New rules" } });
+    await user.click(screen.getByRole("button", { name: "Save rules" }));
+    await confirmStep(user, "Save rules");
+    expect(await screen.findByText("Rules saved.")).toBeTruthy();
+    fireEvent.change(editor, { target: { value: oldRules } });
+    const stale = await versionWindow.ask({ draftId: clean.draftId, rulesText: "# First rules", type: "rules-version-restore" });
+
+    expect(stale.refused).toBe(true);
+    expect(editor.value).toBe(oldRules);
+    expect(screen.queryByText("Rules version restored. Save rules to keep this.")).toBeNull();
+
+    // Asked again, the window hears of the unsaved edits, and that answer's restore goes through.
+    const fresh = await versionWindow.ask({ type: "rules-editor-query" });
+    expect(fresh.dirty).toBe(true);
+    const taken = await versionWindow.ask({ draftId: fresh.draftId, rulesText: "# First rules", type: "rules-version-restore" });
+    expect(taken.refused).toBeUndefined();
+    expect(editor.value).toBe("# First rules");
+    expect(rulesWrites(fetchMock)).toHaveLength(1);
+  });
+
   // A Rules section mounted again on the same page (PAGE_ID survives navigation) takes a window's Restore only once
   // its rules are loaded and editable (#755).
   it("refuses a window's Restore until the rules have loaded, then keeps exactly one restore", async () => {

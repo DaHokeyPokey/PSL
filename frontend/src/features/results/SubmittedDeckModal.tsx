@@ -386,11 +386,20 @@ export function SubmittedDeckModal({
   );
 }
 
-// The played deck under the newest name a rename gave it, by its season deck id.
-function withRename(played: ResultSubmission, renames: Map<string, string>): ResultSubmission {
+interface HeardRename {
+  name: string;
+  // The last read sent when the rename was heard: only reads up to it can carry the older name.
+  read: number;
+}
+
+// The played deck, read by `read`, under the name a rename heard while that read was out gave it, by its season
+// deck id. A read sent after the rename has the server's name, which wins (#755).
+function withRename(played: ResultSubmission, renames: Map<string, HeardRename>, read: number): ResultSubmission {
   const deck = played.submittedDeck;
-  const name = deck?.seasonDeckId ? renames.get(deck.seasonDeckId) : undefined;
-  return deck && name !== undefined ? { ...played, submittedDeck: { ...deck, currentDeckName: name } } : played;
+  const rename = deck?.seasonDeckId ? renames.get(deck.seasonDeckId) : undefined;
+  return deck && rename && rename.read >= read
+    ? { ...played, submittedDeck: { ...deck, currentDeckName: rename.name } }
+    : played;
 }
 
 // A match's played deck in its own window (#475). The server decides which decks this viewer may see (#452),
@@ -405,8 +414,10 @@ export function SubmittedDeckWindow() {
   });
   // Bumped when this match's result changes in another page (#755); a reload that finds no deck closes the window.
   const [resultChanges, setResultChanges] = useState(0);
-  // Every rename heard for this season, by deck id: a read already on its way carries the older name (#755).
-  const renamesRef = useRef(new Map<string, string>());
+  // The latest rename heard for each deck of this season: a read already on its way carries the older name (#755).
+  const renamesRef = useRef(new Map<string, HeardRename>());
+  // Bumped by each read of the match's result.
+  const readRef = useRef(0);
   const [minimumCardCount, setMinimumCardCount] = useState<number | null>(null);
   // The page that opened the window names the player (#755); the League Table only for an address without it.
   const openerName = searchParams.get("player");
@@ -419,10 +430,11 @@ export function SubmittedDeckWindow() {
     if (message.type === "match-result-changed" && message.seasonId === seasonId && message.matchId === matchId) {
       setResultChanges((count) => count + 1);
     } else if (message.type === "deck-renamed" && message.seasonId === seasonId) {
-      renamesRef.current.set(message.deckId, message.name);
+      renamesRef.current.set(message.deckId, { name: message.name, read: readRef.current });
+      // The shown deck takes the name at once.
       setView((current) => ({
         ...current,
-        submission: current.submission && withRename(current.submission, renamesRef.current)
+        submission: current.submission && withRename(current.submission, renamesRef.current, readRef.current)
       }));
     }
   });
@@ -432,6 +444,7 @@ export function SubmittedDeckWindow() {
       return;
     }
     let isMounted = true;
+    const read = ++readRef.current;
     // No deck to show any more: a reset, cancel, forfeit or denial. The window closes, as the in-page viewer does
     // after a change, and shows why in case the browser keeps it open.
     const showNoDeck = (message: string) => {
@@ -451,7 +464,7 @@ export function SubmittedDeckWindow() {
           return;
         }
         if (played) {
-          setView({ error: null, submission: withRename(played, renamesRef.current) });
+          setView({ error: null, submission: withRename(played, renamesRef.current, read) });
         } else {
           showNoDeck("This deck is not available.");
         }
