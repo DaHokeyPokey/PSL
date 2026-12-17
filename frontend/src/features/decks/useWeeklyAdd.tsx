@@ -535,7 +535,10 @@ export function useWeeklyAdd(
   );
 
   return {
+    // The Weekly Add week's allowance and, while it is open, when it closes: the season page's Weekly Add card (#704).
+    allowance,
     changedDeckIds,
+    deadline: openWeek === null ? null : weekDeadline(openWeek),
     dialogs,
     // An open Weekly Add whose picks differ from the saved ones warns before leaving (#361).
     isDirty: isWeeklyAddOpen && picksDiffer,

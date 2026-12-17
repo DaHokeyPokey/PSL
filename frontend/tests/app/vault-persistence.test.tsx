@@ -4461,8 +4461,25 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     // The season's name sits under the module name.
     expect(within(poolCard).getByText("Week Two Season").className).toBe("psl-source-home-card-detail");
     expect(normalizedAppStyles).toMatch(/\.psl-source-home-card-text \{\n {2}display: grid;/);
-    // The season's data loads only when one of its modules first opens.
-    expect(seasonRequests(fetchMock)).toEqual([]);
+    // Only the season itself loads, to check the viewer is in it (#680); its pool and decks wait for a module to open.
+    await waitFor(() => {
+      expect(seasonRequests(fetchMock)).toEqual(["/api/v1/seasons/season-1"]);
+    });
+  });
+
+  it("shows the season's Season Pool and Season Decks cards only to its members (#680)", async () => {
+    // An admin outside the season: the profile still names it as the current season.
+    const { fetchMock } = renderVaultWithSeason({ season: { userIsParticipant: false } });
+    const home = await screen.findByRole("region", { name: "left module home" });
+
+    // The season says the viewer isn't in it, so its cards go; none of its pool or decks loads.
+    await waitFor(() => {
+      expect(seasonRequests(fetchMock)).toEqual(["/api/v1/seasons/season-1"]);
+    });
+    await waitFor(() => {
+      expect(homeCardNames(home)).toEqual(["Open left Card Search", "Open left Vault", "Open left Decks"]);
+    });
+    expect(screen.queryByRole("button", { name: /Season Pool|Season Decks/ })).toBeNull();
   });
 
   it("follows the shell's current season until a season module opens", async () => {
@@ -4483,7 +4500,8 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     menuSeason.value = NO_SEASON;
     await reloadShellSeason(user, null);
     expect(homeCardNames(home)).toEqual(["Open left Card Search", "Open left Vault", "Open left Decks"]);
-    expect(seasonRequests(fetchMock)).toEqual([]);
+    // Each season loads only to check the viewer is in it (#680); no pool or decks load.
+    expect(seasonRequests(fetchMock)).toEqual(["/api/v1/seasons/season-1", "/api/v1/seasons/season-2"]);
   });
 
   it("keeps the season a module opened with when the shell's current season changes", async () => {

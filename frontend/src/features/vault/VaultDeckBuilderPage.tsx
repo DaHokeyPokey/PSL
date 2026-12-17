@@ -22,6 +22,7 @@ import {
   type ProfileDeckSummary
 } from "../../api/decks";
 import { loadProfileVault, type ProfileVaultDetail } from "../../api/profile";
+import { loadSeason } from "../../api/seasons";
 import { changeCardPoolFinish, loadCompleteCardPool, type CardFinish, type CardPoolEntry } from "../../api/vault";
 import { useAuthSession, useCurrentSeason, type CurrentSeason } from "../../app/AuthSessionContext";
 import { ANNOUNCEMENT_LOST_NOTE, announce, openViewerWindow, PAGE_ID, useAnnouncements } from "../../app/viewerWindows";
@@ -206,9 +207,34 @@ export function VaultDeckBuilderPage({
   const [openedSeason, setOpenedSeason] = useState<CurrentSeason | null>(null);
   const moduleSeason = isSeasonWorkspace ? null : (openedSeason ?? currentSeason);
   const weeklyAdd = useWeeklyAdd(openedSeason?.seasonId, openedSeason?.seasonName ?? null);
+  // The season's modules are for its members only (#680): an admin outside the season still has it as the current
+  // season. Only the season itself loads to ask; its pool and decks still wait for a module to open (#471).
+  const [nonMemberSeasonId, setNonMemberSeasonId] = useState<string | null>(null);
+  const moduleSeasonId = moduleSeason?.seasonId;
+  useEffect(() => {
+    if (!moduleSeasonId) {
+      return;
+    }
+    let isMounted = true;
+    loadSeason(moduleSeasonId).then(
+      (season) => {
+        if (isMounted && !season.userIsParticipant) {
+          setNonMemberSeasonId(season.id);
+        }
+      },
+      // Unknown, so the modules stay; the server still refuses a pool or decks the viewer has none of.
+      () => undefined
+    );
+    return () => {
+      isMounted = false;
+    };
+  }, [moduleSeasonId]);
   const pageModules: VaultPaneModuleId[] = isSeasonWorkspace
     ? SEASON_WORKSPACE_MODULES
-    : [...PROFILE_WORKSPACE_MODULES, ...(moduleSeason ? SEASON_MODULE_IDS : [])];
+    : [
+        ...PROFILE_WORKSPACE_MODULES,
+        ...(moduleSeason && moduleSeason.seasonId !== nonMemberSeasonId ? SEASON_MODULE_IDS : [])
+      ];
   const workspace = useVaultWorkspace({
     changedDeckIds,
     panes: panesFor(false),
