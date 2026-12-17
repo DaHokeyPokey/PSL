@@ -4477,7 +4477,18 @@ describe("Home page (#742, #744)", () => {
     ],
     ["no published bracket yet", "playoffs", null, "Playoffs", ["Waiting for the playoff bracket"], null],
     ["the playoff window over with no published bracket", "archive_ready", null, "Season over", ["No match to play"], null],
-    ["an overdue archive with no published bracket", "archive_overdue", null, "Season over", ["No match to play"], null]
+    ["an overdue archive with no published bracket", "archive_overdue", null, "Season over", ["No match to play"], null],
+    // A bracket published late still wins over the phase (AID-661).
+    [
+      "a playoff match from a bracket published after the window",
+      "archive_ready",
+      homePlayoffBracket([
+        homePlayoffMatch({ match_id: "match-p1", player_one_user_id: "user-1", player_two_user_id: "user-3" })
+      ]),
+      "Playoffs · Semifinal 1",
+      ["vs Worf", "Semifinal 1", "Time not set"],
+      { name: "Agree a time", href: "/seasons/season-1/matches/match-p1" }
+    ]
   ])("shows %s (%s), not the last regular match", async (_case, phase, bracket, band, card, link) => {
     mockHome({
       bracket,
@@ -4507,6 +4518,8 @@ describe("Home page (#742, #744)", () => {
     expect(await within(season).findByText(band)).toBeTruthy();
     expect(season.querySelector(".psl-home-band-detail")?.textContent).toBe(band);
     expect(season.textContent).not.toMatch(/Regular season|Week 3/);
+    // A season whose play is over isn't called Active, though the profile still gives the player a record.
+    expect(season.querySelector(".psl-home-band-chip")?.textContent ?? null).toBe(band === "Season over" ? null : "Active");
     const match = screen.getByRole("article", { name: "Your match" });
     for (const text of card) {
       expect(await within(match).findByText(text)).toBeTruthy();

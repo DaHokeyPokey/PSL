@@ -371,7 +371,8 @@ function SeasonBand({
           </h2>
           {detail ? <p className="psl-home-band-detail">{detail}</p> : null}
         </div>
-        {isPlaying ? <span className="psl-home-band-chip">Active</span> : null}
+        {/* The profile can still give a record once the playoff window is over; that season isn't Active. */}
+        {isPlaying && stage !== "Season over" ? <span className="psl-home-band-chip">Active</span> : null}
         {link ? (
           <Link
             className="button is-primary psl-home-band-action"
