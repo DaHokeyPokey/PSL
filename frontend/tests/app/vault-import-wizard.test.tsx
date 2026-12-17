@@ -2203,8 +2203,20 @@ describe("Profile import wizard on the Vault page", () => {
   // Import window stays open to try again. The imported deck is never touched.
   describe("Open Deck answered only for the deck the workspace shows (#755)", () => {
     function burnDetail(deckId = "deck-9", name = "Burn") {
-      return jsonResponse(profileDeckDetailEnvelope({ deckId, name }));
+      return jsonResponse(
+        profileDeckDetailEnvelope({
+          cards: [
+            { ...PROFILE_VAULT_LIGHTNING_BOLT_CARD, cardId: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id, selectedCardId: "selected-bolt" }
+          ],
+          deckId,
+          name
+        })
+      );
     }
+
+    const deckLoadFailure = () => jsonResponse({ error: { code: "server_error", message: "Down." } }, { status: 500 });
+    const leftPane = () => document.getElementById("vault-workspace-pane") as HTMLElement;
+    const rightPane = () => document.getElementById("deck-builder-workspace-pane") as HTMLElement;
 
     // Each deck's detail loads wait for the test to answer them, in order.
     async function openVaultWithHeldDecks() {
@@ -2331,6 +2343,102 @@ describe("Profile import wizard on the Vault page", () => {
       expect(toggle.getAttribute("aria-expanded")).toBe("true");
       expect(toggle.closest(".psl-deck-builder-pane")?.contains(screen.getByRole("region", { name: "Burn" }))).toBe(true);
       expect(toggle.closest(".psl-deck-builder-pane")?.className).not.toContain("psl-vault-pane-collapsed");
+    });
+
+    // Leaving the deck while it loads, by ‹ Decks or by switching its pane to another module, means it never showed:
+    // that Open Deck is refused, and the window's retry opens it (AID-681).
+    it("refuses an Open Deck whose deck was left for the deck library while it loaded, and takes a retry", async () => {
+      const { announceImported, askOpenDeck, deckWrites, loadsOf, reply } = await openVaultWithHeldDecks();
+      const user = userEvent.setup();
+      await announceImported("deck-9", "Burn");
+      askOpenDeck("deck-9", "open-1");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(1));
+
+      await user.click(await screen.findByRole("button", { name: "Back to Decks" }));
+      loadsOf("deck-9")[0](burnDetail());
+      await settleMessages();
+      expect(reply("open-1")).toEqual(expect.objectContaining({ refused: true, type: "opener-reply" }));
+      expect(screen.queryByRole("region", { name: "Burn" })).toBeNull();
+
+      askOpenDeck("deck-9", "open-2");
+      await waitFor(() => expect(reply("open-2")).toEqual(expect.objectContaining({ type: "opener-reply" })));
+      expect(reply("open-2")?.refused).toBeUndefined();
+      expect(await within(screen.getByRole("region", { name: "Burn" })).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+      expect(deckWrites()).toEqual([]);
+    });
+
+    it("refuses an Open Deck whose pane switched off Decks while it loaded", async () => {
+      const { announceImported, askOpenDeck, loadsOf, reply } = await openVaultWithHeldDecks();
+      const user = userEvent.setup();
+      await announceImported("deck-9", "Burn");
+      askOpenDeck("deck-9", "open-1");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(1));
+
+      await user.click(within(await screen.findByRole("region", { name: "Burn" })).getByRole("tab", { name: "Card search" }));
+      loadsOf("deck-9")[0](burnDetail());
+      await settleMessages();
+      expect(reply("open-1")).toEqual(expect.objectContaining({ refused: true, type: "opener-reply" }));
+      expect(screen.queryByRole("region", { name: "Burn" })).toBeNull();
+      expect(screen.getByRole("region", { name: "Card search" })).toBeTruthy();
+    });
+
+    // A deck the page never heard about, asked for twice because the window stopped waiting on the first: only the
+    // newer Open Deck may answer yes and open it, whichever load answers first (AID-681).
+    it.each([
+      ["the first load answers first, then the newer one", [0, 1], "ok"],
+      ["the newer load answers first, then the first one", [1, 0], "ok"],
+      ["the newer load fails first, then the first one answers", [1, 0], "newer fails"]
+    ])("answers only the newer of two Open Decks for an unannounced deck when %s", async (_case, order, outcome) => {
+      const { askOpenDeck, deckWrites, loadsOf, reply } = await openVaultWithHeldDecks();
+      askOpenDeck("deck-9", "open-a");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(1));
+      askOpenDeck("deck-9", "open-b");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(2));
+
+      for (const index of order) {
+        loadsOf("deck-9")[index](index === 1 && outcome === "newer fails" ? deckLoadFailure() : burnDetail());
+        await settleMessages();
+      }
+
+      expect(reply("open-a")).toEqual(expect.objectContaining({ refused: true, type: "opener-reply" }));
+      if (outcome === "newer fails") {
+        expect(reply("open-b")).toEqual(expect.objectContaining({ refused: true, type: "opener-reply" }));
+        expect(screen.queryByRole("region", { name: "Burn" })).toBeNull();
+      } else {
+        expect(reply("open-b")).toEqual(expect.objectContaining({ type: "opener-reply" }));
+        expect(reply("open-b")?.refused).toBeUndefined();
+        expect(screen.getAllByRole("region", { name: "Burn" })).toHaveLength(1);
+      }
+      expect(document.querySelectorAll("#deck-builder-panel").length).toBeLessThanOrEqual(1);
+      expect(deckWrites()).toEqual([]);
+    });
+
+    // The panes may change while an unannounced deck loads: the deck never lands in a second Decks pane, and the
+    // other pane stays as the player left it (AID-681).
+    it("never opens a second Decks pane when one opened while an unannounced deck loaded", async () => {
+      const { askOpenDeck, loadsOf, reply } = await openVaultWithHeldDecks();
+      const user = userEvent.setup();
+      askOpenDeck("deck-9", "open-1");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(1));
+
+      await user.click(screen.getByRole("button", { name: "Open right Decks" }));
+      loadsOf("deck-9")[0](burnDetail());
+      await waitFor(() => expect(reply("open-1")).toEqual(expect.objectContaining({ type: "opener-reply" })));
+      if (reply("open-1")?.refused) {
+        // The window tries again, and that load opens the deck.
+        askOpenDeck("deck-9", "open-2");
+        await waitFor(() => expect(loadsOf("deck-9").length).toBeGreaterThan(1));
+        loadsOf("deck-9")[1](burnDetail());
+        await waitFor(() => expect(reply("open-2")).toEqual(expect.objectContaining({ type: "opener-reply" })));
+        expect(reply("open-2")?.refused).toBeUndefined();
+      }
+
+      expect(document.querySelectorAll("#deck-builder-panel")).toHaveLength(1);
+      const deck = await within(rightPane()).findByRole("region", { name: "Burn" });
+      expect(await within(deck).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+      expect(leftPane().getAttribute("aria-label")).toBe("Left home");
+      await user.click(within(leftPane()).getByRole("button", { name: "Open left Card search" }));
+      expect(leftPane().getAttribute("aria-label")).toBe("Card search");
     });
   });
 

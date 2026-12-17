@@ -173,6 +173,10 @@ interface VaultWorkspacePanes {
   set: (pane: VaultPane, module: VaultModule | null) => void;
   // Shows the pane: expanded on desktop, and the active one on small screens.
   show: (pane: VaultPane) => void;
+  // What the panes show, as a number every change moves on: a pane switching module, or a workspace opening, leaving
+  // or deleting its deck. A window's Open Deck keeps the number it saw and answers yes only while it holds (#755).
+  view: () => number;
+  viewChanged: () => void;
   // Every module on the page that an empty pane's tiles offer.
   homeOptions: (pane: VaultPane) => VaultModuleOption[];
   // Every module on the page as the pane's tabs (#674): its own, the free ones, and the other pane's, dimmed.
@@ -210,6 +214,8 @@ export function VaultDeckBuilderPage({
   const [rightPaneModule, setRightPaneModule] = useState<VaultPaneModuleId | null>(null);
   const [mobilePane, setMobilePane] = useState<VaultPane>("left");
   const [collapsedPane, setCollapsedPane] = useState<VaultPane | null>(null);
+  // Moved on by every change of what the panes show (#755): see VaultWorkspacePanes.view.
+  const paneViewRef = useRef(0);
   const [dropRefusal, setDropRefusal] = useState<string | null>(null);
   const currentSeason = useCurrentSeason();
   // Once a season module opens, the modules keep that season until the page reloads, so a menu reload that
@@ -305,6 +311,7 @@ export function VaultDeckBuilderPage({
   }
 
   function setPaneModuleId(pane: VaultPane, id: VaultPaneModuleId | null) {
+    paneViewRef.current += 1;
     if (pane === "left") {
       setLeftPaneModule(id);
       return;
@@ -379,7 +386,11 @@ export function VaultDeckBuilderPage({
       openOption: openPaneModuleId,
       set: (pane, module) => setPaneModuleId(pane, module === null ? null : idOf(module)),
       show: showPane,
-      tabs: (pane) => paneTabs(pane, idOf("Vault"))
+      tabs: (pane) => paneTabs(pane, idOf("Vault")),
+      view: () => paneViewRef.current,
+      viewChanged: () => {
+        paneViewRef.current += 1;
+      }
     };
   }
 
@@ -678,8 +689,6 @@ function useVaultWorkspace({
   const deckDetailLoadOutRef = useRef<Record<string, number>>({});
   // False once the workspace unmounts, so a load answering later tells no window its deck shows here (#755).
   const isMountedRef = useRef(false);
-  // Bumped each time another deck becomes the open one, so a window's Open Deck knows one took its place (#755).
-  const deckOpenRef = useRef(0);
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -1256,7 +1265,7 @@ function useVaultWorkspace({
 
   // Answers as ensureDeckDetailLoaded does.
   function openDeck(deckId: string): Promise<string | null | undefined> {
-    deckOpenRef.current += 1;
+    panes.viewChanged();
     setActiveDeckId(deckId);
     setDeckPaneView("workspace");
     setDeckSelectedCardIds([]);
@@ -1268,21 +1277,28 @@ function useVaultWorkspace({
   // import's announcement (it showed another page then), so a deck it doesn't know is loaded by its id first; one it
   // can't load opens nothing.
   async function openDeckForWindow(deckId: string): Promise<boolean> {
-    // Taken only while this workspace shows and no other deck opened since; the window tries again otherwise (#755).
-    const isStillOpen = (open: number) => isMountedRef.current && deckOpenRef.current === open;
+    // Only the newest Open Deck answers yes, with its deck shown: a newer one, the deck left for its library, another
+    // deck opened or deleted, a pane switching module, or this workspace closing makes it stale (#755, AID-681).
+    const isLive = (view: number) => isMountedRef.current && panes.view() === view;
     if (decks.some((deck) => deck.deckId === deckId)) {
       const loaded = showDeck(deckId);
-      const open = deckOpenRef.current;
+      const view = panes.view();
       // A load another one overtook or skipped (null) is no answer either.
-      return (await loaded) === undefined && isStillOpen(open);
+      return (await loaded) === undefined && isLive(view);
     }
     // Import windows make profile decks only.
     if (isSeasonWorkspace) {
       return false;
     }
-    const open = deckOpenRef.current;
+    // Taken before the load, so an older Open Deck still loading is stale from now on.
+    panes.viewChanged();
+    const view = panes.view();
     try {
       const detail = await loadProfileDeck(deckId);
+      // A stale one neither adds the deck nor shows it, so it never lands in panes that changed meanwhile.
+      if (!isLive(view)) {
+        return false;
+      }
       setDecks((currentDecks) => {
         const knownDeck = currentDecks.find((deck) => deck.deckId === deckId);
         if (knownDeck?.isLoaded) {
@@ -1294,9 +1310,6 @@ function useVaultWorkspace({
           : [...currentDecks, loadedDeck];
       });
     } catch {
-      return false;
-    }
-    if (!isStillOpen(open)) {
       return false;
     }
     void showDeck(deckId);
@@ -1337,6 +1350,12 @@ function useVaultWorkspace({
     return isSeasonWorkspace && card && "ownershipId" in card
       ? ownedCards.find((owned) => owned.ownershipId === card.ownershipId)?.poolEntry
       : undefined;
+  }
+
+  // ‹ Decks: the deck editor is left, so a window's Open Deck still loading has no deck shown any more (#755).
+  function showDeckLibrary() {
+    panes.viewChanged();
+    setDeckPaneView("home");
   }
 
   // The deck takes the pane that isn't showing the Vault, unless one already shows Decks.
@@ -1653,7 +1672,7 @@ function useVaultWorkspace({
       nextDeck.isLoaded = !nextDeck.isCollection || nextDeck.collection !== null;
       setDecks((currentDecks) => [...currentDecks, nextDeck]);
       setAreDecksLoaded(true);
-      deckOpenRef.current += 1;
+      panes.viewChanged();
       setActiveDeckId(nextDeck.deckId);
       setDeckPaneView("workspace");
       closeCreateDeckDialog();
@@ -1807,7 +1826,7 @@ function useVaultWorkspace({
         currentDecks.filter((currentDeck) => currentDeck.deckId !== deckToDelete.deckId)
       );
       if (activeDeckId === deckToDelete.deckId) {
-        deckOpenRef.current += 1;
+        panes.viewChanged();
         setActiveDeckId(null);
         setDeckPaneView("home");
       }
@@ -2648,7 +2667,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     allVisibleSearchCardsSelected,
     selectAllVisibleSearchCards,
     selectAllVisibleVaultCards,
-    setDeckPaneView,
+    showDeckLibrary,
     setDeckSelectedCardIds,
     setDeckSuccess,
     setListError,

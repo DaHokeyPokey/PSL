@@ -5493,10 +5493,9 @@ describe("Commissioner season rules", () => {
     expect(rulesWrites(fetchMock)).toHaveLength(0);
   });
 
-  // The window's answer names the editor's text and whether it was saved (#755): the same text, unsaved after a save
-  // in this page, is an unsaved draft the window never warned about, so its restore is refused and it asks again.
-  it("refuses a window's Restore when the same text became unsaved after a save in this page", async () => {
-    const fetchMock = rulesFetchMock({}, (method, path, body) =>
+  // The Rules section's loads, and a save that stores what it is sent.
+  function savingRulesFetchMock() {
+    return rulesFetchMock({}, (method, path, body) =>
       method === "PUT" && path === "/api/v1/seasons/season-1/rules"
         ? jsonResponse({
             rules_text: (body as { rules_text: string }).rules_text,
@@ -5505,6 +5504,19 @@ describe("Commissioner season rules", () => {
           })
         : undefined
     );
+  }
+
+  async function saveRulesText(user: ReturnType<typeof userEvent.setup>, editor: HTMLTextAreaElement, rulesText: string) {
+    fireEvent.change(editor, { target: { value: rulesText } });
+    await user.click(screen.getByRole("button", { name: "Save rules" }));
+    await confirmStep(user, "Save rules");
+    await waitFor(() => expect((screen.getByRole("button", { name: "Save rules" }) as HTMLButtonElement).disabled).toBe(true));
+  }
+
+  // The window's answer names the editor's text and whether it was saved (#755): the same text, unsaved after a save
+  // in this page, is an unsaved draft the window never warned about, so its restore is refused and it asks again.
+  it("refuses a window's Restore when the same text became unsaved after a save in this page", async () => {
+    const fetchMock = savingRulesFetchMock();
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
     const editor = await openRulesEditor();
@@ -5530,6 +5542,28 @@ describe("Commissioner season rules", () => {
     const taken = await versionWindow.ask({ draftId: fresh.draftId, rulesText: "# First rules", type: "rules-version-restore" });
     expect(taken.refused).toBeUndefined();
     expect(editor.value).toBe("# First rules");
+    expect(rulesWrites(fetchMock)).toHaveLength(1);
+  });
+
+  // A save alone ends every answer the windows had (#755): unsaved B, then C saved, then B typed again has the same text
+  // and the same unsaved state the window was told about, but over other saved rules, so the window asks again.
+  it("refuses a window's Restore asked before a save, even when the editor holds the same unsaved text again", async () => {
+    const fetchMock = savingRulesFetchMock();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const editor = await openRulesEditor();
+    const versionWindow = versionWindowChannel();
+
+    fireEvent.change(editor, { target: { value: "# Draft B" } });
+    const dirtyB = await versionWindow.ask({ type: "rules-editor-query" });
+    expect(dirtyB.dirty).toBe(true);
+    await saveRulesText(user, editor, "# Saved C");
+    fireEvent.change(editor, { target: { value: "# Draft B" } });
+    const stale = await versionWindow.ask({ draftId: dirtyB.draftId, rulesText: "# First rules", type: "rules-version-restore" });
+
+    expect(stale.refused).toBe(true);
+    expect(editor.value).toBe("# Draft B");
+    expect(screen.queryByText("Rules version restored. Save rules to keep this.")).toBeNull();
     expect(rulesWrites(fetchMock)).toHaveLength(1);
   });
 

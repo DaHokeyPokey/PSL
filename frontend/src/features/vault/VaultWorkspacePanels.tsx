@@ -292,7 +292,8 @@ export interface VaultWorkspaceRendererModel {
   allVisibleSearchCardsSelected: boolean;
   selectAllVisibleSearchCards: () => void;
   selectAllVisibleVaultCards: () => void;
-  setDeckPaneView: StateSetter<DeckPaneView>;
+  // ‹ Decks: back to the deck library.
+  showDeckLibrary: () => void;
   setDeckSelectedCardIds: StateSetter<string[]>;
   // Opens a card in the in-page pop-up, never its own window (#523).
   inspectCard: (card: VaultCardSummary) => void;
@@ -337,7 +338,7 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
     searchSelectedSetCodes, searchSetFilterItems, searchSetFilterQuery, searchFiltersAreActive,
     searchSelectionMode,
     allVisibleSearchCardsSelected, selectAllVisibleSearchCards, selectAllVisibleVaultCards,
-    setDeckPaneView, setDeckSelectedCardIds, setDeckSuccess, setListError, setSearchSelectedCardIds,
+    showDeckLibrary, setDeckSelectedCardIds, setDeckSuccess, setListError, setSearchSelectedCardIds,
     inspectCard, setVaultSelectedCardIds, selectedSourceCardQuantity, sourceSearchError,
     submittedSearchFilters, vaultSearchQuery,
     vaultExpandedSetGroups, vaultOpenFilter, vaultOrder, vaultPageSize, vaultSelectedCardIds,
@@ -896,7 +897,7 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
                 void handleCopyDeck(activeDeck);
               }
             }}
-            onDeckHome={() => setDeckPaneView("home")}
+            onDeckHome={showDeckLibrary}
             onDelete={() => {
               if (activeDeck) {
                 openDeleteDeckDialog(activeDeck);
