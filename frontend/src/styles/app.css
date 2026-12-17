@@ -601,6 +601,11 @@ textarea,
   object-fit: cover;
 }
 
+/* Bulma's .navbar-item img caps images at 1.75rem, which made the photo a 38×28 oval in the round button. */
+.psl-avatar-button .psl-avatar-image {
+  max-height: none;
+}
+
 .psl-avatar-initials {
   letter-spacing: 0.04em;
 }

@@ -740,12 +740,12 @@ describe("mockup fonts and buttons (#784)", () => {
     }
     expect(differences).toEqual([]);
 
-    // The navbar avatar with a photo, as AppShell draws it: no padding, so the square photo fills the round 40px button
-    // inside its border (38×38) instead of a 10×28 strip.
+    // The navbar avatar with a photo, as AppShell draws it in its navbar item: no padding and no navbar image cap, so the
+    // square photo fills the round 40px button inside its border (38×38) instead of a 10×28 strip or a 38×28 oval.
     const byId = renderButtons(`
-      <div class="psl-profile-menu"><button class="button psl-avatar-button" id="avatar">
+      <div class="navbar-item"><div class="psl-profile-menu"><button class="button psl-avatar-button" id="avatar">
         <img alt="" class="psl-avatar-image" id="photo" src="/api/profile/avatar.png" />
-      </button></div>`);
+      </button></div></div>`);
     expect(browserCascadedValue(byId("avatar"), ["padding", "padding-left", "padding-inline"])).toBe("0");
     expect(browserCascadedValue(byId("avatar"), "box-sizing")).toBe("border-box");
     expect(browserCascadedValue(byId("avatar"), ["width", "inline-size"])).toBe("2.5rem");
@@ -754,6 +754,8 @@ describe("mockup fonts and buttons (#784)", () => {
     expect(browserCascadedValue(byId("photo"), ["width", "inline-size"])).toBe("100%");
     expect(browserCascadedValue(byId("photo"), ["height", "block-size"])).toBe("100%");
     expect(browserCascadedValue(byId("photo"), "object-fit")).toBe("cover");
+    // Bulma caps a navbar item's images at 1.75rem.
+    expect(browserCascadedValue(byId("photo"), ["max-height", "max-block-size"])).toBe("none");
   });
 
   it("keeps the Home band's buttons readable in the light theme, where the band stays dark", () => {
