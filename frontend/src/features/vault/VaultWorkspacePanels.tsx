@@ -1,8 +1,6 @@
 import {
   Archive,
   Download,
-  Home,
-  Save,
   Search,
   Trash2,
   Upload,
@@ -23,18 +21,15 @@ import { ActiveDeckHeader, type DeckNameDraft } from "./ActiveDeckHeader";
 import { ActiveDeckList } from "./ActiveDeckList";
 import { CollectionSetsPanel } from "./CollectionSetsPanel";
 import { DeckAnalyticsPanel } from "./DeckAnalyticsPanel";
-import { DeckMatchesPanel } from "./DeckMatchesPanel";
 import { DeckLibraryPanel } from "./DeckLibraryPanel";
 import {
   LibraryDensityToggle,
-  LibraryHeadingRow,
-  LibraryToolbar,
   LibraryViewToggle,
   type LibraryDensity,
   type LibraryView
 } from "./LibraryPrimitives";
 import {
-      SourceResultControls,
+  SourceResultControls,
   formatDisplayLabel,
   isUnownedVaultCard,
   totalCardCountLabel,
@@ -44,12 +39,13 @@ import {
   vaultPagination,
   vaultSearchPagination,
   VaultCardFilterBar,
-  VaultModuleSwitchButtons,
+  VaultPaneTabs,
   VaultSearchCardTile,
-  VaultSelectionActions
+  VaultSelectionBar,
+  type VaultPaneTab
 } from "./VaultCardPresentation";
 import { VaultCardResultSurface } from "./VaultCardResultSurface";
-import { VaultCardTable } from "./VaultCardTable";
+import { VaultCardColumnChooser, VaultCardTable, type VaultCardColumnChoice } from "./VaultCardTable";
 import type { DeckDraftSummary } from "../decks/deckDrafts";
 import type { VaultCardFilterState } from "./useVaultCardFilters";
 import {
@@ -74,14 +70,15 @@ import {
   type VaultSetSearchItem
 } from "./vaultDeckBuilderTypes";
 
+// The pane tab and pane names (#674, #682); messages keep naming the Season Pool as before.
 export function vaultModuleLabel(module: VaultModule, isSeasonWorkspace = false): string {
   switch (module) {
     case "Search":
-      return "Card Search";
+      return "Card search";
     case "Vault":
-      return isSeasonWorkspace ? "Season Pool" : "Vault";
+      return isSeasonWorkspace ? "Season pool" : "Vault";
     case "Deck":
-      return isSeasonWorkspace ? "Season Decks" : "Decks";
+      return isSeasonWorkspace ? "Season decks" : "Decks";
   }
 }
 
@@ -111,6 +108,10 @@ export interface VaultWorkspaceRendererModel {
   allVisibleDeckCardsSelected: boolean;
   allVisibleVaultCardsSelected: boolean;
   availableModulesForPaneHome: (pane: VaultPane) => VaultModuleOption[];
+  paneTabs: (pane: VaultPane) => VaultPaneTab[];
+  vaultColumnChoice: VaultCardColumnChoice;
+  /** Opens the export dialog for a library deck (#674). */
+  openDeckExportFor: (deckToExport: VaultDeck) => void;
   clearModuleManaColors: (module: SourceModule) => void;
   clearModuleManaValues: (module: SourceModule) => void;
   clearModuleRarities: (module: SourceModule) => void;
@@ -221,7 +222,6 @@ export interface VaultWorkspaceRendererModel {
   searchModuleCards: (module: SourceModule) => void;
   searchQuery: string;
   selectAllVisibleDeckCards: () => void;
-  setPaneHome: (pane: VaultPane) => void;
   startDeckCardDrag: (event: DragEvent<HTMLElement>, selectionId: string, card: VaultCardSummary) => void;
   startDeckCardPointerDrag: (event: MouseEvent<HTMLElement>, selectionId: string) => void;
   startSourceCardDrag: (
@@ -235,7 +235,6 @@ export interface VaultWorkspaceRendererModel {
     selectionId: string,
     module: SourceModule
   ) => void;
-  switchableModules: (pane: VaultPane, currentModule: VaultModule) => VaultModuleOption[];
   // More Season Pool toolbar controls: the Weekly Add on /vault (#471).
   sourceActions?: ReactNode;
   toggleDeckCardSelection: (selectionId: string, isSelected: boolean) => void;
@@ -325,7 +324,7 @@ export interface VaultWorkspaceRendererModel {
 }
 
 export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel) {
-  const { activeDeck, activeDeckChangedByWeeklyAdd, activeDeckIdOrFallback, activeDeckStacks, activeDeckSummary, activeDeckTotalCardCount, adjustSourceCardQuantity, allVisibleDeckCardsSelected, allVisibleVaultCardsSelected, availableModulesForPaneHome, clearModuleManaColors, clearModuleManaValues, clearModuleRarities, clearModuleSetCodes, closeDeckFilter, closeModuleFilter, deckCardSelectionKey, deckDropTargetClassName, deckError, deckExpandedSetGroups, deckFilters, deckFiltersAreActive, deckIsDirty, deckManaFilterOptions, deckManaValueOptions, deckOrder, deckPageSize, deckPagination, deckPaneView, deckRarityOptions, deckRename, deckSearchQuery, deckSelectedCardIds, deckSelectedManaColors, deckSelectedManaValues, deckSelectedRarities, deckSelectedSetCodes, deckSelectionMode, deckSetFilterItems, deckSetFilterQuery, deckSuccess, decks, deleteDeckCardStack, deleteSelectedVaultCards, deleteVaultCard, discardDeckDraft, dropSourceCardsIntoDeck, dropSourceCardsIntoVault, enterDeckDropTarget, enterVaultDropTarget, filteredDeckCardTotal, finishDeckCardDrag, finishSourceCardDrag, handleCopyDeck, handleExportDeck, handleSaveDeck, handleSaveVault, isCopyingDeck, isDeletingDeck, isExportingDeck, isLoadingActiveDeck, isLoadingDecks, isLoadingProfileVault, isSavingDeck, isSavingProfileVault, isSearchingSourceCards, isSeasonWorkspace, seasonId, libraryDensity, setLibraryDensity, vaultCardView, setVaultCardView, deckLibraryView, setDeckLibraryView, deckLibraryDensity, setDeckLibraryDensity, deckCardView, setDeckCardView, leaveDeckDropTarget, leaveVaultDropTarget, openCreateDeckDialog, openDeck, openDeckCoverDialog, openDeckExport, openDeckFilter, openDeleteDeckDialog, openDeleteSelectedDeckCardsDialog, openImportWizard, openPaneModule, openSourceExport, ownedCards, paginatedDeckCardStacks, paginatedSearchCards, paginatedVaultCards, paneModule, profileVaultError, vaultNotice, setVaultNotice, releaseSourceCardsIntoDeck, releaseSourceCardsIntoVault, reloadActiveDeck, reloadProfileVault, resetDeckFilters, resetModuleFilters, searchModuleCards, searchQuery, selectAllVisibleDeckCards, setPaneHome, startDeckCardDrag, startDeckCardPointerDrag, startSourceCardDrag, startSourceCardPointerDrag, switchableModules, toggleDeckCardSelection, toggleDeckExpandedSetGroup, toggleDeckFilter, toggleDeckManaColor, toggleDeckManaValue, toggleDeckRarity, toggleDeckSetCode, toggleDeckSetGroup, toggleModuleExpandedSetGroup, toggleModuleFilter, toggleModuleManaColor, toggleModuleManaValue, toggleModuleRarity, toggleModuleSetCode, toggleModuleSetGroup, toggleSearchCardSelection, toggleVaultCardSelection, updateDeckOrder, updateDeckPage, updateDeckPageSize, updateDeckSearchQuery, updateModuleOrder, updateModulePage, updateModulePageSize, updateModuleSearchQuery, updateModuleSetFilterQuery, vaultFiltersAreActive, vaultIsDirty, vaultPaginationState, vaultSelectionMode, vaultSetFilterItems,
+  const { activeDeck, activeDeckChangedByWeeklyAdd, activeDeckIdOrFallback, activeDeckStacks, activeDeckSummary, activeDeckTotalCardCount, adjustSourceCardQuantity, allVisibleDeckCardsSelected, allVisibleVaultCardsSelected, availableModulesForPaneHome, paneTabs, vaultColumnChoice, openDeckExportFor, clearModuleManaColors, clearModuleManaValues, clearModuleRarities, clearModuleSetCodes, closeDeckFilter, closeModuleFilter, deckCardSelectionKey, deckDropTargetClassName, deckError, deckExpandedSetGroups, deckFilters, deckFiltersAreActive, deckIsDirty, deckManaFilterOptions, deckManaValueOptions, deckOrder, deckPageSize, deckPagination, deckPaneView, deckRarityOptions, deckRename, deckSearchQuery, deckSelectedCardIds, deckSelectedManaColors, deckSelectedManaValues, deckSelectedRarities, deckSelectedSetCodes, deckSelectionMode, deckSetFilterItems, deckSetFilterQuery, deckSuccess, decks, deleteDeckCardStack, deleteSelectedVaultCards, deleteVaultCard, discardDeckDraft, dropSourceCardsIntoDeck, dropSourceCardsIntoVault, enterDeckDropTarget, enterVaultDropTarget, filteredDeckCardTotal, finishDeckCardDrag, finishSourceCardDrag, handleCopyDeck, handleExportDeck, handleSaveDeck, handleSaveVault, isCopyingDeck, isDeletingDeck, isExportingDeck, isLoadingActiveDeck, isLoadingDecks, isLoadingProfileVault, isSavingDeck, isSavingProfileVault, isSearchingSourceCards, isSeasonWorkspace, libraryDensity, setLibraryDensity, vaultCardView, setVaultCardView, deckLibraryView, setDeckLibraryView, deckLibraryDensity, setDeckLibraryDensity, deckCardView, setDeckCardView, leaveDeckDropTarget, leaveVaultDropTarget, openCreateDeckDialog, openDeck, openDeckCoverDialog, openDeckExport, openDeckFilter, openDeleteDeckDialog, openDeleteSelectedDeckCardsDialog, openImportWizard, openPaneModule, openSourceExport, ownedCards, paginatedDeckCardStacks, paginatedSearchCards, paginatedVaultCards, paneModule, profileVaultError, vaultNotice, setVaultNotice, releaseSourceCardsIntoDeck, releaseSourceCardsIntoVault, reloadActiveDeck, reloadProfileVault, resetDeckFilters, resetModuleFilters, searchModuleCards, searchQuery, selectAllVisibleDeckCards, startDeckCardDrag, startDeckCardPointerDrag, startSourceCardDrag, startSourceCardPointerDrag, toggleDeckCardSelection, toggleDeckExpandedSetGroup, toggleDeckFilter, toggleDeckManaColor, toggleDeckManaValue, toggleDeckRarity, toggleDeckSetCode, toggleDeckSetGroup, toggleModuleExpandedSetGroup, toggleModuleFilter, toggleModuleManaColor, toggleModuleManaValue, toggleModuleRarity, toggleModuleSetCode, toggleModuleSetGroup, toggleSearchCardSelection, toggleVaultCardSelection, updateDeckOrder, updateDeckPage, updateDeckPageSize, updateDeckSearchQuery, updateModuleOrder, updateModulePage, updateModulePageSize, updateModuleSearchQuery, updateModuleSetFilterQuery, vaultFiltersAreActive, vaultIsDirty, vaultPaginationState, vaultSelectionMode, vaultSetFilterItems,
     searchExpandedSetGroups, searchOpenFilter, searchOrder, searchPageSize, searchPagination,
     searchSelectedCardIds, searchSelectedManaColors, searchSelectedManaValues, searchSelectedRarities,
     searchSelectedSetCodes, searchSetFilterItems, searchSetFilterQuery, searchFiltersAreActive,
@@ -339,16 +338,42 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
     vaultSetFilterQuery, vaultDropTargetClassName, vaultTotalsText, showUnownedCards, setShowUnownedCards,
     hideLands, updateHideLands, unownedCardsStatus, sourceActions } = model;
 
-function renderPaneHome(pane: VaultPane): ReactNode {
+  // The pane's tabs (#674); its own Vault tab takes dropped cards, as the Vault tile does.
+  function renderPaneTabs(pane: VaultPane): ReactNode {
+    return (
+      <VaultPaneTabs
+        dropTarget={{
+          className: vaultDropTargetClassName(pane),
+          onDragEnter: (event) => enterVaultDropTarget(event, pane),
+          onDragLeave: (event) => leaveVaultDropTarget(event, pane),
+          onDragOver: (event) => enterVaultDropTarget(event, pane),
+          onDrop: (event) => dropSourceCardsIntoVault(event, pane),
+          onMouseUp: (event) => releaseSourceCardsIntoVault(event, pane)
+        }}
+        onOpenModule={(nextModule) => openPaneModule(pane, nextModule)}
+        tabs={paneTabs(pane)}
+      />
+    );
+  }
+
+  // The tab row, with the view toggles at its right end.
+  function renderPaneHead(pane: VaultPane, tools: ReactNode): ReactNode {
+    return (
+      <div className="psl-vault-pane-head">
+        {renderPaneTabs(pane)}
+        <div aria-label="Library toolbar" className="psl-vault-pane-head-tools" role="toolbar">
+          {tools}
+        </div>
+      </div>
+    );
+  }
+
+  // An empty pane shows the module tiles (#674).
+  function renderPaneHome(pane: VaultPane): ReactNode {
     const availableModules = availableModulesForPaneHome(pane);
 
     return (
       <section className="psl-source-home-surface" aria-label={`${pane} module home`}>
-        <div className="psl-deck-builder-header">
-          <p className="psl-eyebrow psl-deck-builder-heading-label">
-            {pane === "left" ? "Left pane" : "Right pane"}
-          </p>
-        </div>
         <div
           className="psl-source-home-grid"
           style={{ "--psl-source-home-columns": availableModules.length } as CSSProperties}
@@ -375,11 +400,11 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                 type="button"
               >
                 {module === "Search" ? (
-                  <Search aria-hidden="true" size={24} />
+                  <Search aria-hidden="true" className="psl-vault-icon" size={24} />
                 ) : module === "Vault" ? (
-                  <Archive aria-hidden="true" size={24} />
+                  <Archive aria-hidden="true" className="psl-vault-icon" size={24} />
                 ) : (
-                  <WalletCards aria-hidden="true" size={24} />
+                  <WalletCards aria-hidden="true" className="psl-vault-icon" size={24} />
                 )}
                 {detail ? (
                   <span className="psl-source-home-card-text">
@@ -399,7 +424,8 @@ function renderPaneHome(pane: VaultPane): ReactNode {
 
   function renderSearchVaultModule(pane: VaultPane, module: Extract<VaultModule, "Search" | "Vault">): ReactNode {
     const isSearchModule = module === "Search";
-    const regionLabel = vaultModuleLabel(module, isSeasonWorkspace);
+    // What messages call this list, as before the tabs' sentence-case names (#674).
+    const sourceNoun = isSearchModule ? "Card Search" : isSeasonWorkspace ? "Season Pool" : "Vault";
     const moduleDomId = `${pane}-${module.toLowerCase()}`;
     const searchInputId = `vault-card-search-${moduleDomId}`;
     const sourcePanelId = `vault-source-panel-${moduleDomId}`;
@@ -418,7 +444,10 @@ function renderPaneHome(pane: VaultPane): ReactNode {
     const selectionMode = isSearchModule ? searchSelectionMode : vaultSelectionMode;
     const selectedCardIds = isSearchModule ? searchSelectedCardIds : vaultSelectedCardIds;
     const allVisibleCardsSelected = isSearchModule ? allVisibleSearchCardsSelected : allVisibleVaultCardsSelected;
-    const paneHomeLabel = vaultPaneHomeLabel(pane);
+    const selectedCopies = selectedCardIds.reduce(
+      (total, selectionId) => total + selectedSourceCardQuantity(module, selectionId),
+      0
+    );
     // Card Search keeps the grid; #89 adds table view to Vault and Season Pool only.
     const showVaultCardTable = !isSearchModule && vaultCardView === "table";
     const cardScrollAreaClassName = [
@@ -428,7 +457,6 @@ function renderPaneHome(pane: VaultPane): ReactNode {
 
     return (
       <section
-        aria-label={regionLabel}
         className="psl-vault-module-panel"
         id={sourcePanelId}
         onDragEnter={!isSearchModule ? (event) => enterVaultDropTarget(event, pane) : undefined}
@@ -437,106 +465,71 @@ function renderPaneHome(pane: VaultPane): ReactNode {
         onDrop={!isSearchModule ? (event) => dropSourceCardsIntoVault(event, pane) : undefined}
         onMouseUp={!isSearchModule ? (event) => releaseSourceCardsIntoVault(event, pane) : undefined}
         onMouseUpCapture={!isSearchModule ? (event) => releaseSourceCardsIntoVault(event, pane) : undefined}
-        role="region"
       >
-        <div className={`psl-vault-search-panel ${isSearchModule ? "psl-source-search-panel" : "psl-deck-search-panel"}`}>
-          <div className="psl-vault-source-panel-header">
-            <LibraryHeadingRow
-              actions={
-                <LibraryToolbar>
-                  <div className="psl-vault-card-header-actions">
-              {!isSearchModule ? sourceActions : null}
-              {!isSearchModule && !isSeasonWorkspace ? (
-                <>
-                  <button
-                    className="button psl-vault-toolbar-button"
-                    disabled={!vaultIsDirty || isSavingProfileVault}
-                    onClick={() => {
-                      handleSaveVault();
-                    }}
-                    type="button"
-                  >
-                    <Save aria-hidden="true" size={15} />
-                    <span>{isSavingProfileVault ? "Saving Vault" : "Save Vault"}</span>
-                  </button>
-                  <button
-                    aria-label="Bulk delete selected Vault cards"
-                    className="button psl-vault-toolbar-button"
-                    disabled={vaultSelectedCardIds.length === 0 || isSavingProfileVault}
-                    onClick={deleteSelectedVaultCards}
-                    type="button"
-                  >
-                    <Trash2 aria-hidden="true" size={15} />
-                    <span>Bulk Delete</span>
-                  </button>
-                  <button className="button psl-vault-toolbar-button" onClick={openImportWizard} type="button">
-                    <Upload aria-hidden="true" size={15} />
-                    <span>Import</span>
-                  </button>
-                </>
-              ) : null}
+        <div className={`psl-vault-search-panel psl-vault-pane-rows ${isSearchModule ? "psl-source-search-panel" : "psl-deck-search-panel"}`}>
+          {renderPaneHead(
+            pane,
+            <>
+              {/* Card Search keeps the grid; #89 adds table view to Vault and Season Pool only. */}
               {!isSearchModule ? (
-                <button className="button psl-vault-toolbar-button" onClick={openSourceExport} type="button">
-                  <Download aria-hidden="true" size={15} />
-                  <span>Export</span>
+                <LibraryViewToggle ariaLabel={`${sourceNoun} card view`} onChange={setVaultCardView} value={vaultCardView} />
+              ) : null}
+              {showVaultCardTable ? <VaultCardColumnChooser columnChoice={vaultColumnChoice} /> : null}
+              <LibraryDensityToggle disabled={showVaultCardTable} onChange={setLibraryDensity} value={libraryDensity} />
+            </>
+          )}
+
+          {!isSearchModule ? (
+            // The view's actions in one row (#674). The Season Pool has no Save, Import or Delete.
+            <div aria-label={`${sourceNoun} actions`} className="psl-vault-context-row" role="group">
+              <label className="checkbox psl-vault-unowned-toggle">
+                <input
+                  checked={showUnownedCards}
+                  onChange={(event) => setShowUnownedCards(event.currentTarget.checked)}
+                  type="checkbox"
+                />{" "}
+                Show unowned cards
+              </label>
+              {isSeasonWorkspace ? (
+                <label className="checkbox psl-vault-hide-lands-toggle">
+                  <input
+                    checked={hideLands}
+                    onChange={(event) => updateHideLands(event.currentTarget.checked)}
+                    type="checkbox"
+                  />{" "}
+                  Hide lands
+                </label>
+              ) : vaultIsDirty ? (
+                <span className="psl-vault-chip">Unsaved changes</span>
+              ) : null}
+              <span className="psl-vault-row-spacer" />
+              {sourceActions}
+              {!isSeasonWorkspace ? (
+                <button className="button psl-vault-row-button" onClick={openImportWizard} type="button">
+                  <Upload aria-hidden="true" className="psl-vault-icon" size={15} />
+                  <span>Import</span>
                 </button>
               ) : null}
-              {selectionMode ? (
-                <VaultSelectionActions
-                  allSelected={allVisibleCardsSelected}
-                  onSelectAll={isSearchModule ? selectAllVisibleSearchCards : selectAllVisibleVaultCards}
-                  onSelectNone={isSearchModule ? () => setSearchSelectedCardIds([]) : () => setVaultSelectedCardIds([])}
-                  selectAllLabel="Select all source cards"
-                  selectNoneLabel="Select none source cards"
-                />
-              ) : null}
-              {!isSearchModule ? (
-                <>
-                  <label className="checkbox psl-vault-unowned-toggle">
-                    <input
-                      checked={showUnownedCards}
-                      onChange={(event) => setShowUnownedCards(event.currentTarget.checked)}
-                      type="checkbox"
-                    />{" "}
-                    Show unowned cards
-                  </label>
-                  <LibraryViewToggle
-                    ariaLabel={`${regionLabel} card view`}
-                    onChange={setVaultCardView}
-                    value={vaultCardView}
-                  />
-                </>
-              ) : null}
-              <LibraryDensityToggle
-                disabled={showVaultCardTable}
-                onChange={setLibraryDensity}
-                value={libraryDensity}
-              />
-              <VaultModuleSwitchButtons
-                modules={switchableModules(pane, module)}
-                onOpenModule={(nextModule) => openPaneModule(pane, nextModule)}
-              />
-              <button
-                aria-label={paneHomeLabel}
-                className="button psl-vault-toolbar-button psl-deck-home-button"
-                onClick={() => setPaneHome(pane)}
-                type="button"
-              >
-                <Home aria-hidden="true" size={15} />
+              <button className="button psl-vault-row-button" onClick={openSourceExport} type="button">
+                <Download aria-hidden="true" className="psl-vault-icon" size={15} />
+                <span>Export</span>
               </button>
-                  </div>
-                </LibraryToolbar>
-              }
-              title={<span className="psl-vault-pane-heading-label">{regionLabel}</span>}
-            />
-          </div>
+              {!isSeasonWorkspace ? (
+                <button
+                  className="button psl-vault-row-button psl-vault-primary-button"
+                  disabled={!vaultIsDirty || isSavingProfileVault}
+                  onClick={handleSaveVault}
+                  type="button"
+                >
+                  {isSavingProfileVault ? "Saving Vault" : "Save Vault"}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
 
           <VaultCardFilterBar
             expandedSetGroups={expandedSetGroups}
             filterState={openFilter}
-            hideLandsToggle={
-              !isSearchModule && isSeasonWorkspace ? { checked: hideLands, onChange: updateHideLands } : undefined
-            }
             manaOptions={VAULT_MANA_FILTERS}
             manaValueOptions={VAULT_MANA_VALUE_OPTIONS}
             onClearManaColors={() => clearModuleManaColors(module)}
@@ -553,15 +546,17 @@ function renderPaneHome(pane: VaultPane): ReactNode {
             onToggleRarity={(rarity) => toggleModuleRarity(module, rarity)}
             onToggleSetCode={(setCode) => toggleModuleSetCode(module, setCode)}
             onToggleSetGroup={(sets) => toggleModuleSetGroup(module, sets)}
+            paneLayout
             rarityOptions={VAULT_RARITY_OPTIONS}
             resetAction={{
               disabled: !filtersAreActive,
-              label: "Reset",
+              label: "Clear all",
               onClick: () => resetModuleFilters(module)
             }}
             resultControls={
               <SourceResultControls
                 currentPage={pagination.currentPage}
+                layout="bar"
                 onOrderChange={(event) => updateModuleOrder(module, event.target.value as VaultCardOrder)}
                 onPageChange={(nextPage) => updateModulePage(module, nextPage)}
                 onPageSizeChange={(event) => updateModulePageSize(module, event)}
@@ -571,7 +566,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                 pageSelectAriaLabel={isSeasonWorkspace ? "Season Pool source page" : undefined}
                 pageSize={pageSize}
                 rangeText={
-                  !isSearchModule && hideLands ? `${pagination.rangeText} (lands hidden)` : pagination.rangeText
+                  !isSearchModule && hideLands ? `${pagination.rangeText} · lands hidden` : pagination.rangeText
                 }
                 totalCardCountText={!isSearchModule ? vaultTotalsText : undefined}
                 totalPages={pagination.totalPages}
@@ -584,7 +579,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
             }}
             searchAriaLabel="Card search"
             searchInputId={searchInputId}
-            searchPlaceholder={isSearchModule ? "Search all cards" : `Search ${regionLabel}`}
+            searchPlaceholder={isSearchModule ? "Search all cards" : `Search ${sourceNoun}`}
             searchQuery={isSearchModule ? searchQuery : vaultSearchQuery}
             selectedManaColors={selectedManaColors}
             selectedManaValues={selectedManaValues}
@@ -594,6 +589,32 @@ function renderPaneHome(pane: VaultPane): ReactNode {
             setFilterQuery={setFilterQuery}
             setListError={isSearchModule ? setListError : null}
           />
+          {selectedCardIds.length > 0 ? (
+            <VaultSelectionBar
+              allSelected={allVisibleCardsSelected}
+              bulkAction={
+                !isSearchModule && !isSeasonWorkspace ? (
+                  <button
+                    aria-label="Bulk delete selected Vault cards"
+                    className="button psl-vault-row-button psl-vault-danger-button"
+                    disabled={isSavingProfileVault}
+                    onClick={deleteSelectedVaultCards}
+                    type="button"
+                  >
+                    <Trash2 aria-hidden="true" className="psl-vault-icon" size={14} />
+                    <span>Delete selected</span>
+                  </button>
+                ) : undefined
+              }
+              copies={selectedCopies}
+              count={selectedCardIds.length}
+              hint={isSearchModule ? "Drag onto a deck or the Vault tab" : "Drag onto a deck"}
+              onSelectAll={isSearchModule ? selectAllVisibleSearchCards : selectAllVisibleVaultCards}
+              onSelectNone={isSearchModule ? () => setSearchSelectedCardIds([]) : () => setVaultSelectedCardIds([])}
+              selectAllLabel="Select all source cards"
+              selectNoneLabel="Select none source cards"
+            />
+          ) : null}
         </div>
 
         <div
@@ -643,6 +664,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                         : undefined
                     }
                     selectionMode={selectionMode}
+                    showActions
                   />
                 );
               }}
@@ -660,14 +682,14 @@ function renderPaneHome(pane: VaultPane): ReactNode {
               className={cardScrollAreaClassName}
               fallback={
                 isLoadingProfileVault ? (
-                  <p className="psl-vault-empty-state">{`Loading ${regionLabel}.`}</p>
+                  <p className="psl-vault-empty-state">{`Loading ${sourceNoun}.`}</p>
                 ) : profileVaultError ? (
                   <p className="psl-vault-empty-state">{profileVaultError}</p>
                 ) : ownedCards.length > 0 || showUnownedCards ? (
-                  <p className="psl-vault-empty-state">{`No ${regionLabel} cards match this search.`}</p>
+                  <p className="psl-vault-empty-state">{`No ${sourceNoun} cards match this search.`}</p>
                 ) : (
                   <div className="psl-vault-empty-state">
-                    <p>{`Your ${regionLabel} is empty.`}</p>
+                    <p>{`Your ${sourceNoun} is empty.`}</p>
                     {/* Import fills the profile Vault only, not a Season Pool (#701). */}
                     {!isSeasonWorkspace ? (
                       <button className="button psl-vault-action-button" onClick={openImportWizard} type="button">
@@ -683,8 +705,9 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                 showVaultCardTable
                   ? (cards) => (
                       <VaultCardTable
-                        ariaLabel={`${regionLabel} cards`}
+                        ariaLabel={`${sourceNoun} cards`}
                         cards={cards}
+                        columnChoice={vaultColumnChoice}
                         isSelected={(card) => selectedCardIds.includes(vaultCardSelectionKey(card))}
                         onAdjustQuantity={(card, delta) =>
                           adjustSourceCardQuantity("Vault", vaultCardSelectionKey(card), delta, vaultCardSelectionLimit(card))
@@ -752,6 +775,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                         : undefined
                     }
                     selectionMode={selectionMode}
+                    showActions
                     stackCount={ownedCard.quantity}
                   />
                 );
@@ -764,7 +788,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
   }
 
   function renderDeckModule(pane: VaultPane): ReactNode {
-    const paneHomeLabel = vaultPaneHomeLabel(pane);
+    const homeLabel = vaultModuleLabel("Deck", isSeasonWorkspace);
     const stackSelectionId = (stack: DeckCardStack) => deckCardSelectionKey(activeDeckIdOrFallback, stack.stackKey);
     // A Collection's cards are its sets' saved Vault cards (#283): shown, filtered and exported, never edited here.
     const isCollection = activeDeck?.isCollection ?? false;
@@ -779,22 +803,6 @@ function renderPaneHome(pane: VaultPane): ReactNode {
           dropSourceCardsIntoDeck={dropSourceCardsIntoDeck}
           enterDeckDropTarget={enterDeckDropTarget}
           handleCopyDeck={handleCopyDeck}
-          headerActions={
-            <>
-              <VaultModuleSwitchButtons
-                modules={switchableModules(pane, "Deck")}
-                onOpenModule={(nextModule) => openPaneModule(pane, nextModule)}
-              />
-              <button
-                aria-label={paneHomeLabel}
-                className="button psl-vault-toolbar-button psl-deck-home-button"
-                onClick={() => setPaneHome(pane)}
-                type="button"
-              >
-                <Home aria-hidden="true" size={15} />
-              </button>
-            </>
-          }
           isCopyingDeck={isCopyingDeck}
           libraryDensity={deckLibraryDensity}
           libraryView={deckLibraryView}
@@ -807,8 +815,10 @@ function renderPaneHome(pane: VaultPane): ReactNode {
           openCreateDeckDialog={openCreateDeckDialog}
           openDeck={openDeck}
           openDeckCoverDialog={openDeckCoverDialog}
+          openDeckExport={openDeckExportFor}
           openDeleteDeckDialog={openDeleteDeckDialog}
           openRenameDeckDialog={(deck) => deckRename.start(deck, false)}
+          paneTabs={renderPaneTabs(pane)}
           releaseSourceCardsIntoDeck={releaseSourceCardsIntoDeck}
           setDeckSuccess={setDeckSuccess}
         />
@@ -831,7 +841,11 @@ function renderPaneHome(pane: VaultPane): ReactNode {
         onMouseUpCapture={(event) => releaseSourceCardsIntoDeck(event, activeDeckIdOrFallback)}
         role="region"
       >
-        <div className="psl-vault-search-panel psl-deck-search-panel">
+        <div className="psl-vault-search-panel psl-vault-pane-rows psl-deck-search-panel">
+          {renderPaneHead(
+            pane,
+            <LibraryViewToggle alternateView="list" ariaLabel="Deck card view" onChange={setDeckCardView} value={deckCardView} />
+          )}
           <ActiveDeckHeader
             deck={
               activeDeck
@@ -842,8 +856,13 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                   }
                 : null
             }
+            deckId={activeDeckIdOrFallback}
+            deckOptions={decks.map((deck) => ({ id: deck.deckId, name: deck.name }))}
             hasCopyLimitWarning={activeDeckSummary?.hasCopyLimitWarnings ?? false}
             hasOwnershipWarning={activeDeckSummary?.hasOwnershipWarnings ?? false}
+            homeLabel={homeLabel}
+            isCopying={isCopyingDeck}
+            isDeleting={isDeletingDeck}
             ownershipCheckStatus={activeDeckSummary?.ownershipCheckStatus ?? null}
             isDirty={deckIsDirty}
             isExporting={isExportingDeck}
@@ -862,36 +881,17 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                 openDeckCoverDialog(activeDeck);
               }
             }}
-            navigation={
-              <>
-                <LibraryViewToggle
-                  alternateView="list"
-                  ariaLabel="Deck card view"
-                  onChange={setDeckCardView}
-                  value={deckCardView}
-                />
-                <VaultModuleSwitchButtons
-                  modules={switchableModules(pane, "Deck")}
-                  onOpenModule={(nextModule) => openPaneModule(pane, nextModule)}
-                />
-                <button
-                  aria-label="Deck home"
-                  className="button psl-vault-toolbar-button psl-deck-home-button"
-                  onClick={() => setDeckPaneView("home")}
-                  type="button"
-                >
-                  <WalletCards aria-hidden="true" size={15} />
-                </button>
-                <button
-                  aria-label={paneHomeLabel}
-                  className="button psl-vault-toolbar-button psl-deck-home-button"
-                  onClick={() => setPaneHome(pane)}
-                  type="button"
-                >
-                  <Home aria-hidden="true" size={15} />
-                </button>
-              </>
-            }
+            onCopy={() => {
+              if (activeDeck) {
+                void handleCopyDeck(activeDeck);
+              }
+            }}
+            onDeckHome={() => setDeckPaneView("home")}
+            onDelete={() => {
+              if (activeDeck) {
+                openDeleteDeckDialog(activeDeck);
+              }
+            }}
             onDiscard={discardDeckDraft}
             onDownload={openDeckExport}
             onExport={
@@ -904,29 +904,14 @@ function renderPaneHome(pane: VaultPane): ReactNode {
             onSave={() => {
               void handleSaveDeck();
             }}
-            selectionActions={
-              deckSelectionMode ? (
-                <VaultSelectionActions
-                  allSelected={allVisibleDeckCardsSelected}
-                  extraAction={
-                    <button
-                      aria-label="Delete selected deck cards"
-                      className="button psl-vault-toolbar-button psl-vault-selection-button"
-                      onClick={openDeleteSelectedDeckCardsDialog}
-                      type="button"
-                    >
-                      <Trash2 aria-hidden="true" size={14} />
-                      <span>Delete</span>
-                    </button>
-                  }
-                  onSelectAll={selectAllVisibleDeckCards}
-                  onSelectNone={() => setDeckSelectedCardIds([])}
-                  selectAllLabel="Select all deck cards"
-                  selectNoneLabel="Select none deck cards"
-                />
-              ) : null
-            }
+            onSwitchDeck={openDeck}
           />
+          {/* The whole draft, not the filtered page the cards below show; collapsible (#674). */}
+          {activeDeck?.collection ? (
+            <CollectionSetsPanel collection={activeDeck.collection} />
+          ) : isCollection ? null : (
+            <DeckAnalyticsPanel stacks={activeDeckStacks} />
+          )}
 
           <VaultCardFilterBar
             emptyManaMessage="No mana colors in this deck."
@@ -934,9 +919,9 @@ function renderPaneHome(pane: VaultPane): ReactNode {
             emptyRarityMessage="No rarities in this deck."
             expandedSetGroups={deckExpandedSetGroups}
             filterState={openDeckFilter}
-            manaFilterAriaLabel="Deck mana"
+            manaFilterAriaLabel="Deck colors"
             manaOptions={deckManaFilterOptions}
-            manaValueFilterAriaLabel="Deck total mana"
+            manaValueFilterAriaLabel="Deck mana value"
             manaValueOptions={deckManaValueOptions}
             onClearManaColors={deckFilters.clearManaColors}
             onClearManaValues={deckFilters.clearManaValues}
@@ -952,18 +937,19 @@ function renderPaneHome(pane: VaultPane): ReactNode {
             onToggleRarity={toggleDeckRarity}
             onToggleSetCode={toggleDeckSetCode}
             onToggleSetGroup={toggleDeckSetGroup}
+            paneLayout
             rarityFilterAriaLabel="Deck rarity"
             rarityOptions={deckRarityOptions}
             resetAction={{
-              ariaLabel: "Reset deck filters",
-              className: "psl-deck-reset-action-field",
+              ariaLabel: "Clear all deck filters",
               disabled: !deckFiltersAreActive,
-              label: "Reset",
+              label: "Clear all",
               onClick: resetDeckFilters
             }}
             resultControls={
               <SourceResultControls
                 currentPage={deckPagination.currentPage}
+                layout="bar"
                 firstPageLabel="First deck page"
                 lastPageLabel="Last deck page"
                 nextPageLabel="Next deck page"
@@ -984,7 +970,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
             }
             searchAriaLabel="Deck search"
             searchInputId="deck-card-search"
-            searchPlaceholder="Search deck"
+            searchPlaceholder="Search this deck"
             searchQuery={deckSearchQuery}
             selectedManaColors={deckSelectedManaColors}
             selectedManaValues={deckSelectedManaValues}
@@ -995,6 +981,27 @@ function renderPaneHome(pane: VaultPane): ReactNode {
             setFilterQuery={deckSetFilterQuery}
             setSearchAriaLabel="Search deck sets"
           />
+          {deckSelectionMode && !isCollection ? (
+            <VaultSelectionBar
+              allSelected={allVisibleDeckCardsSelected}
+              bulkAction={
+                <button
+                  aria-label="Delete selected deck cards"
+                  className="button psl-vault-row-button psl-vault-danger-button"
+                  onClick={openDeleteSelectedDeckCardsDialog}
+                  type="button"
+                >
+                  <Trash2 aria-hidden="true" className="psl-vault-icon" size={14} />
+                  <span>Delete selected</span>
+                </button>
+              }
+              count={deckSelectedCardIds.length}
+              onSelectAll={selectAllVisibleDeckCards}
+              onSelectNone={() => setDeckSelectedCardIds([])}
+              selectAllLabel="Select all deck cards"
+              selectNoneLabel="Select none deck cards"
+            />
+          ) : null}
         </div>
 
         <div
@@ -1024,20 +1031,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                     This deck exceeds the configured copy limit for at least one card.
                   </div>
                 ) : null}
-                {/* The whole draft, not the filtered page the cards below show. */}
-                {activeDeck?.collection ? (
-                  <CollectionSetsPanel collection={activeDeck.collection} />
-                ) : isCollection ? null : (
-                  <DeckAnalyticsPanel stacks={activeDeckStacks} />
-                )}
-                {/* matches stays null until the detail loads, so a failed load never reads as unplayed. */}
-                {isSeasonWorkspace && seasonId && activeDeck?.matches && !isLoadingActiveDeck ? (
-                  <DeckMatchesPanel
-                    matches={activeDeck.matches}
-                    seasonId={seasonId}
-                    stats={activeDeck.stats}
-                  />
-                ) : null}
+                {/* No "Matches with this deck": the owner's decision in #674. */}
               </>
             }
             className="psl-vault-card-scroll-area psl-deck-card-scroll-area"
@@ -1121,6 +1115,7 @@ function renderPaneHome(pane: VaultPane): ReactNode {
                   onSelect={inspectCard}
                   onSelectionChange={(isSelected) => toggleDeckCardSelection(selectionId, isSelected)}
                   selectionMode={deckSelectionMode}
+                  showActions
                   stackCount={deckCardStack.quantity}
                 />
               );

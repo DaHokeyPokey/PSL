@@ -30,7 +30,8 @@ import {
   requestUrl,
   searchSetFixture,
   verifiedUserResponse,
-  type SearchCardFixture
+  type SearchCardFixture,
+  workspacePane,
 } from "./vault-test-support";
 
 function cardSearchRequests(fetchMock: ReturnType<typeof vaultRouteFetch>): URL[] {
@@ -86,12 +87,12 @@ describe("Vault search and filters", () => {
     await screen.findByRole("group", { name: "Workspace panes" });
     const searchPanel = await openSourceFromHome(user, "Card Search");
 
-    await user.type(screen.getByLabelText("Card search"), "Serra");
-    await user.click(screen.getByRole("button", { name: "Mana" }));
+    await user.type(screen.getByLabelText("Card search", { selector: "input" }), "Serra");
+    await user.click(screen.getByRole("button", { name: "Colors" }));
     await user.click(screen.getByRole("checkbox", { name: "W" }));
     await user.click(screen.getByRole("button", { name: "Rarity" }));
     await user.click(screen.getByRole("checkbox", { name: "Uncommon" }));
-    await user.click(screen.getByRole("button", { name: "Total mana" }));
+    await user.click(screen.getByRole("button", { name: "Mana value" }));
     await user.click(screen.getByRole("checkbox", { name: "5" }));
 
     expect(cardSearchRequests(fetchMock)).toHaveLength(0);
@@ -118,7 +119,7 @@ describe("Vault search and filters", () => {
     expect(within(searchPanel).getByText("Search to show cards.")).toBeTruthy();
     expect(within(searchPanel).queryByText("No cards match this search.")).toBeNull();
 
-    await user.type(screen.getByLabelText("Card search"), "no such card anywhere");
+    await user.type(screen.getByLabelText("Card search", { selector: "input" }), "no such card anywhere");
     await user.click(screen.getByRole("button", { name: "Search" }));
 
     expect(await within(searchPanel).findByText("No cards match this search.")).toBeTruthy();
@@ -136,7 +137,7 @@ describe("Vault search and filters", () => {
     await openSourceFromHome(user, "Card Search");
 
     // "Edge" matches the two Edge of Eternities fixture sets: 150 cards, all rare.
-    const searchInput = screen.getByLabelText("Card search");
+    const searchInput = screen.getByLabelText("Card search", { selector: "input" });
     await user.type(searchInput, "Edge");
     await user.click(screen.getByRole("button", { name: "Rarity" }));
     await user.click(screen.getByRole("checkbox", { name: "Rare" }));
@@ -187,28 +188,28 @@ describe("Vault search and filters", () => {
     const rightVaultPanel = await openSourceFromHome(user, "Vault", "right");
     await addSearchCardToVault(user, sourcePanel, rightVaultPanel, BASE_LIGHTNING_BOLT_CARD);
     await addSearchCardToVault(user, sourcePanel, rightVaultPanel, SERRA_ANGEL_CARD);
-    await user.click(screen.getByRole("button", { name: "Right home" }));
+    // The tabs replace the pane's home button (#674): the right pane switches to Decks.
+    await user.click(within(workspacePane("right")).getByRole("tab", { name: "Decks" }));
 
-    sourcePanel = screen.getByRole("region", { name: "Card Search" });
+    sourcePanel = screen.getByRole("region", { name: "Card search" });
     expect(within(sourcePanel).queryByRole("img", { name: COUNTERSPELL_CARD.name })).toBeNull();
-    await user.clear(within(paneContent(sourcePanel)).getByLabelText("Card search"));
-    await user.type(within(paneContent(sourcePanel)).getByLabelText("Card search"), "Counterspell");
-    await user.click(within(paneContent(sourcePanel)).getByRole("button", { name: "Mana" }));
+    await user.clear(within(paneContent(sourcePanel)).getByLabelText("Card search", { selector: "input" }));
+    await user.type(within(paneContent(sourcePanel)).getByLabelText("Card search", { selector: "input" }), "Counterspell");
+    await user.click(within(paneContent(sourcePanel)).getByRole("button", { name: "Colors" }));
     await user.click(within(paneContent(sourcePanel)).getByRole("checkbox", { name: "U" }));
     expect(within(sourcePanel).queryByRole("img", { name: COUNTERSPELL_CARD.name })).toBeNull();
     await submitPaneSearch(user, sourcePanel);
     expect(await within(sourcePanel).findByRole("img", { name: COUNTERSPELL_CARD.name })).toBeTruthy();
     expect(within(sourcePanel).queryByRole("img", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Left home" }));
     sourcePanel = await openSourceFromHome(user, "Vault");
-    expect((within(paneContent(sourcePanel)).getByLabelText("Card search") as HTMLInputElement).value).toBe("");
-    expect(within(paneContent(sourcePanel)).getByRole("button", { name: "Mana" }).textContent).toContain("Any");
+    expect((within(paneContent(sourcePanel)).getByLabelText("Card search", { selector: "input" }) as HTMLInputElement).value).toBe("");
+    expect(within(paneContent(sourcePanel)).getByRole("button", { name: "Colors" }).textContent).toContain("Any");
     expect(within(sourcePanel).getByRole("img", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeTruthy();
     expect(within(sourcePanel).getByRole("img", { name: SERRA_ANGEL_CARD.name })).toBeTruthy();
 
-    await user.type(within(paneContent(sourcePanel)).getByLabelText("Card search"), "Serra");
-    await user.click(within(paneContent(sourcePanel)).getByRole("button", { name: "Mana" }));
+    await user.type(within(paneContent(sourcePanel)).getByLabelText("Card search", { selector: "input" }), "Serra");
+    await user.click(within(paneContent(sourcePanel)).getByRole("button", { name: "Colors" }));
     await user.click(within(paneContent(sourcePanel)).getByRole("checkbox", { name: "W" }));
     expect(within(sourcePanel).getByRole("img", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeTruthy();
     expect(within(sourcePanel).getByRole("img", { name: SERRA_ANGEL_CARD.name })).toBeTruthy();
@@ -217,19 +218,17 @@ describe("Vault search and filters", () => {
     expect(within(sourcePanel).queryByRole("img", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeNull();
     expect(within(sourcePanel).getByRole("img", { name: SERRA_ANGEL_CARD.name })).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Left home" }));
     sourcePanel = await openSourceFromHome(user, "Card Search");
-    expect((within(paneContent(sourcePanel)).getByLabelText("Card search") as HTMLInputElement).value).toBe(
+    expect((within(paneContent(sourcePanel)).getByLabelText("Card search", { selector: "input" }) as HTMLInputElement).value).toBe(
       "Counterspell"
     );
-    expect(within(paneContent(sourcePanel)).getByRole("button", { name: "Mana" }).textContent).toContain("1");
+    expect(within(paneContent(sourcePanel)).getByRole("button", { name: "Colors" }).textContent).toContain("1");
     expect(within(sourcePanel).getByRole("img", { name: COUNTERSPELL_CARD.name })).toBeTruthy();
     expect(within(sourcePanel).queryByRole("img", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Left home" }));
     sourcePanel = await openSourceFromHome(user, "Vault");
-    expect((within(paneContent(sourcePanel)).getByLabelText("Card search") as HTMLInputElement).value).toBe("Serra");
-    expect(within(paneContent(sourcePanel)).getByRole("button", { name: "Mana" }).textContent).toContain("1");
+    expect((within(paneContent(sourcePanel)).getByLabelText("Card search", { selector: "input" }) as HTMLInputElement).value).toBe("Serra");
+    expect(within(paneContent(sourcePanel)).getByRole("button", { name: "Colors" }).textContent).toContain("1");
     expect(within(sourcePanel).queryByRole("img", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeNull();
     expect(within(sourcePanel).getByRole("img", { name: SERRA_ANGEL_CARD.name })).toBeTruthy();
   }, 20000);
@@ -246,7 +245,8 @@ describe("Vault search and filters", () => {
     const vaultPanel = await openSourceFromHome(user, "Vault", "right");
     await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD);
     await addSearchCardToVault(user, searchPanel, vaultPanel, SERRA_ANGEL_CARD);
-    await user.click(screen.getByRole("button", { name: "Left home" }));
+    // The tabs replace the pane's home button (#674): the left pane switches to Decks.
+    await user.click(within(workspacePane("left")).getByRole("tab", { name: "Decks" }));
     const pageSizeSelect = screen.getByLabelText("Cards per page") as HTMLSelectElement;
     const pageSelect = screen.getByLabelText("Vault source page") as HTMLSelectElement;
     const orderSelect = screen.getByLabelText("Order source cards") as HTMLSelectElement;
@@ -283,8 +283,11 @@ describe("Vault search and filters", () => {
     });
 
     const pageSizeSelect = within(searchPanel).getByLabelText("Cards per page") as HTMLSelectElement;
-    expect(within(searchPanel).getByRole("heading", { name: "Card Search" })).toBeTruthy();
-    expect(within(searchPanel).getByRole("toolbar", { name: "Library toolbar" })).toBeTruthy();
+    // The tab row names the module, with the view toggles at its right end (#674).
+    expect(within(searchPanel).getByRole("tab", { name: "Card search" }).getAttribute("aria-selected")).toBe("true");
+    expect(
+      within(searchPanel).getByRole("toolbar", { name: "Library toolbar" }).closest(".psl-vault-pane-head")
+    ).toBeTruthy();
     const densityGroup = within(searchPanel).getByRole("group", { name: "Library density" });
     const smallButton = within(densityGroup).getByRole("button", { name: "Small density" });
     const largeButton = within(densityGroup).getByRole("button", { name: "Large density" });
@@ -311,30 +314,32 @@ describe("Vault search and filters", () => {
     await screen.findByRole("group", { name: "Workspace panes" });
 
     const searchPanel = await openSourceFromHome(user, "Card Search");
-    const resetButton = screen.getByRole("button", { name: "Reset" }) as HTMLButtonElement;
-    expect(resetButton.disabled).toBe(true);
+    // Clear all (today's Reset) shows with the filter chips, only while a filter is on (#674).
+    const clearAll = () => within(searchPanel).queryByRole("button", { name: "Clear all" }) as HTMLButtonElement | null;
+    expect(clearAll()).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Set" }));
     expect(screen.getByLabelText("Search sets")).toBeTruthy();
     await user.type(screen.getByLabelText("Search sets"), "Magic");
-    expect(resetButton.disabled).toBe(false);
-    await user.click(resetButton);
+    expect(clearAll()?.disabled).toBe(false);
+    await user.click(clearAll() as HTMLButtonElement);
     expect(screen.queryByLabelText("Search sets")).toBeNull();
+    expect(clearAll()).toBeNull();
 
-    await user.type(screen.getByLabelText("Card search"), "Counterspell");
-    await user.click(screen.getByRole("button", { name: "Mana" }));
+    await user.type(screen.getByLabelText("Card search", { selector: "input" }), "Counterspell");
+    await user.click(screen.getByRole("button", { name: "Colors" }));
     await user.click(screen.getByRole("checkbox", { name: "U" }));
     await user.click(screen.getByRole("button", { name: "Search" }));
     expect(await within(searchPanel).findByRole("img", { name: "Counterspell" })).toBeTruthy();
     expect(within(searchPanel).queryByRole("img", { name: "Lightning Bolt" })).toBeNull();
-    expect(resetButton.disabled).toBe(false);
+    expect(clearAll()?.disabled).toBe(false);
 
     await createDeckFromHome(user, "Reset Deck");
     await user.type(screen.getByLabelText("Deck search"), "Serra");
-    await user.click(resetButton);
+    await user.click(clearAll() as HTMLButtonElement);
 
-    expect((screen.getByLabelText("Card search") as HTMLInputElement).value).toBe("");
-    expect(screen.getByRole("button", { name: "Mana" }).textContent).toContain("Any");
+    expect((screen.getByLabelText("Card search", { selector: "input" }) as HTMLInputElement).value).toBe("");
+    expect(screen.getByRole("button", { name: "Colors" }).textContent).toContain("Any");
     expect(within(searchPanel).getByText("Search to show cards.")).toBeTruthy();
     expect(within(searchPanel).queryByRole("img", { name: "Lightning Bolt" })).toBeNull();
     expect(within(searchPanel).queryByRole("img", { name: "Serra Angel" })).toBeNull();
@@ -428,14 +433,14 @@ describe("Vault search and filters", () => {
     renderVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
     const searchPanel = await openSourceFromHome(user, "Card Search");
-    await user.type(screen.getByLabelText("Card search"), "Serra");
+    await user.type(screen.getByLabelText("Card search", { selector: "input" }), "Serra");
     await user.click(screen.getByRole("button", { name: "Search" }));
     expect(await within(searchPanel).findByRole("img", { name: "Serra Angel" })).toBeTruthy();
 
-    // The next search is still out when the player presses Reset.
+    // The next search is still out when the player presses Clear all.
     await user.click(screen.getByRole("button", { name: "Search" }));
     await waitFor(() => expect(heldSearches).toHaveLength(1));
-    await user.click(screen.getByRole("button", { name: "Reset" }));
+    await user.click(screen.getByRole("button", { name: "Clear all" }));
     expect(within(searchPanel).getByText("Search to show cards.")).toBeTruthy();
 
     await answerCardSearch(heldSearches[0]);
@@ -544,15 +549,15 @@ describe("Vault search and filters", () => {
     expect(await within(searchPanel).findByRole("img", { name: "Lightning Bolt" })).toBeTruthy();
     expect(within(searchPanel).queryByRole("img", { name: "Serra Angel" })).toBeNull();
     expect(within(searchPanel).queryByRole("img", { name: "Counterspell" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Reset" }));
+    await user.click(screen.getByRole("button", { name: "Clear all" }));
 
-    await user.click(screen.getByRole("button", { name: "Mana" }));
+    await user.click(screen.getByRole("button", { name: "Colors" }));
     await user.click(screen.getByRole("checkbox", { name: "U" }));
     await user.click(screen.getByRole("button", { name: "Search" }));
     expect(within(searchPanel).queryByRole("img", { name: "Lightning Bolt" })).toBeNull();
     expect(within(searchPanel).queryByRole("img", { name: "Serra Angel" })).toBeNull();
     expect(await within(searchPanel).findByRole("img", { name: "Counterspell" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Reset" }));
+    await user.click(screen.getByRole("button", { name: "Clear all" }));
 
     await user.click(screen.getByRole("button", { name: "Rarity" }));
     await user.click(screen.getByRole("checkbox", { name: "Uncommon" }));
@@ -560,9 +565,9 @@ describe("Vault search and filters", () => {
     expect(within(searchPanel).queryByRole("img", { name: "Lightning Bolt" })).toBeNull();
     expect(await within(searchPanel).findByRole("img", { name: "Serra Angel" })).toBeTruthy();
     expect(within(searchPanel).getByRole("img", { name: "Counterspell" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Reset" }));
+    await user.click(screen.getByRole("button", { name: "Clear all" }));
 
-    await user.click(screen.getByRole("button", { name: "Total mana" }));
+    await user.click(screen.getByRole("button", { name: "Mana value" }));
     await user.click(screen.getByRole("checkbox", { name: "5" }));
     await user.click(screen.getByRole("button", { name: "Search" }));
     expect(within(searchPanel).queryByRole("img", { name: "Lightning Bolt" })).toBeNull();
@@ -599,7 +604,7 @@ describe("Vault search and filters", () => {
     await user.click(screen.getByRole("checkbox", { name: "Edge of Eternities (EOE)" }));
     await user.click(screen.getByRole("button", { name: "Search" }));
 
-    const searchPanel = screen.getByRole("region", { name: "Card Search" });
+    const searchPanel = screen.getByRole("region", { name: "Card search" });
     expect(await within(searchPanel).findByRole("img", { name: "EOE Fixture Card 001" })).toBeTruthy();
     expect(within(searchPanel).queryByRole("img", { name: "Avatar Aang" })).toBeNull();
   });
@@ -671,7 +676,7 @@ describe("Enter in the card search box", () => {
     await screen.findByRole("group", { name: "Workspace panes" });
     const searchPanel = await openSourceFromHome(user, "Card Search");
 
-    await user.type(screen.getByLabelText("Card search"), "Serra{Enter}");
+    await user.type(screen.getByLabelText("Card search", { selector: "input" }), "Serra{Enter}");
 
     expect(await within(searchPanel).findByRole("img", { name: "Serra Angel" })).toBeTruthy();
     const requests = cardSearchRequests(fetchMock);
@@ -700,7 +705,7 @@ describe("Enter in the card search box", () => {
     const vaultPanel = await openSourceFromHome(user, "Vault");
     expect(await within(vaultPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
 
-    await user.type(within(paneContent(vaultPanel)).getByLabelText("Card search"), "Serra{Enter}");
+    await user.type(within(paneContent(vaultPanel)).getByLabelText("Card search", { selector: "input" }), "Serra{Enter}");
 
     expect(within(vaultPanel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
     expect(within(vaultPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
@@ -724,7 +729,7 @@ describe("Enter in the card search box", () => {
     renderVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
     const searchPanel = await openSourceFromHome(user, "Card Search");
-    const searchInput = screen.getByLabelText("Card search");
+    const searchInput = screen.getByLabelText("Card search", { selector: "input" });
     await user.type(searchInput, "Serra");
     await user.click(screen.getByRole("button", { name: "Search" }));
     expect(screen.getByRole("button", { name: "Searching" })).toHaveProperty("disabled", true);
@@ -763,7 +768,7 @@ describe("Enter in the card search box", () => {
     renderVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
     const searchPanel = await openSourceFromHome(user, "Card Search");
-    const searchInput = screen.getByLabelText("Card search");
+    const searchInput = screen.getByLabelText("Card search", { selector: "input" });
     await user.type(searchInput, "Serra");
 
     // The IME needs this Enter to commit the composed text, so it keeps its default action.
@@ -960,8 +965,8 @@ describe("Vault ordering, totals, and unowned cards", () => {
 
     renderSeasonVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
-    await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
-    const poolPanel = screen.getByRole("region", { name: "Season Pool" });
+    await user.click(screen.getByRole("button", { name: "Open left Season pool" }));
+    const poolPanel = screen.getByRole("region", { name: "Season pool" });
     expect(await within(poolPanel).findAllByRole("article", { name: "Lightning Bolt" })).toHaveLength(2);
     expect(sourceTotal(poolPanel)).toBe("1 printing · 3 copies");
 
@@ -1005,8 +1010,8 @@ describe("Vault ordering, totals, and unowned cards", () => {
 
     renderSeasonVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
-    await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
-    const poolPanel = screen.getByRole("region", { name: "Season Pool" });
+    await user.click(screen.getByRole("button", { name: "Open left Season pool" }));
+    const poolPanel = screen.getByRole("region", { name: "Season pool" });
     await within(poolPanel).findAllByRole("article", { name: "Lightning Bolt" });
     const setFilterButton = within(paneContent(poolPanel)).getByRole("button", { name: "Set" });
     // The menu closes 120 ms after the pointer leaves it, and a trigger click cancels that pending close,
@@ -1073,7 +1078,6 @@ describe("Cards per page", () => {
     const deckPanel = await createDeckFromHome(user, "Page Size Deck");
     expect(pageSizeValue(deckPanel, "Deck cards per page")).toBe("100");
 
-    await user.click(screen.getByRole("button", { name: "Left home" }));
     const vaultPanel = await openSourceFromHome(user, "Vault");
     expect(pageSizeValue(vaultPanel, "Cards per page")).toBe("100");
   }, 20000);
@@ -1084,8 +1088,8 @@ describe("Cards per page", () => {
 
     renderSeasonVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
-    await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
-    const poolPanel = screen.getByRole("region", { name: "Season Pool" });
+    await user.click(screen.getByRole("button", { name: "Open left Season pool" }));
+    const poolPanel = screen.getByRole("region", { name: "Season pool" });
     await within(poolPanel).findAllByRole("article", { name: "Lightning Bolt" });
 
     expect(pageSizeValue(poolPanel, "Cards per page")).toBe("100");

@@ -377,9 +377,9 @@ describe("Profile import wizard entry", () => {
 
     renderSeasonVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
-    await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
+    await user.click(screen.getByRole("button", { name: "Open left Season pool" }));
 
-    expect(screen.getByRole("region", { name: "Season Pool" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Season pool" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Import" })).toBeNull();
   });
 });
@@ -2011,7 +2011,7 @@ describe("Profile import wizard on the Vault page", () => {
 
     // One more Lightning Bolt from Card Search, then the full-replacement save.
     const searchPanel = await openSourceFromHome(user, "Card Search", "right");
-    await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    await user.click(within(vaultPanel).getByRole("button", { name: "Search" }));
     await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD);
     await user.click(namedButton(vaultPanel, "Save Vault"));
     await confirmStep(user, "Save Vault");
@@ -2088,6 +2088,55 @@ describe("Profile import wizard on the Vault page", () => {
     expect(await screen.findByRole("region", { name: "Burn" })).toBeTruthy();
   });
 
+  it("answers the Import window's commands, reloads for it, and tells it the Vault is clean when the page closes (#755)", async () => {
+    const routeFetch = vaultRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (requestUrl(input).pathname.endsWith("/profile/me/decks/deck-9")) {
+        return jsonResponse(profileDeckDetailEnvelope({ deckId: "deck-9", name: "Burn" }));
+      }
+      return routeFetch(input, init);
+    }) as unknown as typeof fetch;
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const importWindow = listenAsAnotherPage();
+    const page = renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    // The page subscribes in an effect after it shows, and a message posted before that never reaches it.
+    importWindow.channel.postMessage({ from: "import-window", pageId: PAGE_ID, type: "vault-draft-query" });
+    await waitFor(() => {
+      expect(importWindow.heard).toHaveBeenCalledWith(expect.objectContaining({ pageId: PAGE_ID, type: "vault-draft" }));
+    });
+
+    // Open Deck is answered once the deck is open, so the window can close (#755).
+    importWindow.channel.postMessage({
+      deck: normalizeProfileDeckEnvelope(profileDeckEnvelope({ cardCount: 4, deckId: "deck-9", name: "Burn" })),
+      from: "import-window",
+      type: "profile-deck-imported"
+    });
+    importWindow.channel.postMessage({ deckId: "deck-9", from: "import-window", pageId: PAGE_ID, requestId: "open-1", type: "open-deck" });
+    expect(await screen.findByRole("region", { name: "Burn" })).toBeTruthy();
+    await waitFor(() => {
+      expect(importWindow.heard).toHaveBeenCalledWith(expect.objectContaining({ requestId: "open-1", type: "opener-reply" }));
+    });
+
+    // Reload page after an unknown import outcome reloads this page, once, and only for the page it names.
+    importWindow.channel.postMessage({ from: "import-window", pageId: "another-page", requestId: "reload-other", type: "reload-page" });
+    importWindow.channel.postMessage({ from: "import-window", pageId: PAGE_ID, requestId: "reload-1", type: "reload-page" });
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(importWindow.heard).toHaveBeenCalledWith(expect.objectContaining({ requestId: "reload-1", type: "opener-reply" }));
+    expect(importWindow.heard).not.toHaveBeenCalledWith(expect.objectContaining({ requestId: "reload-other" }));
+
+    // Leaving the page drops its unsaved Vault changes, so an open Import window stops waiting on them.
+    importWindow.heard.mockClear();
+    page.unmount();
+    await waitFor(() => {
+      expect(importWindow.heard).toHaveBeenCalledWith(expect.objectContaining({ dirty: false, pageId: PAGE_ID, type: "vault-draft" }));
+    });
+  });
+
   it("keeps unsaved Vault changes when another window changes the saved Vault, and says the Vault has them", async () => {
     const routeFetch = vaultRouteFetch();
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => routeFetch(input, init));
@@ -2101,7 +2150,7 @@ describe("Profile import wizard on the Vault page", () => {
     await screen.findByRole("group", { name: "Workspace panes" });
     const vaultPanel = await openSourceFromHome(user, "Vault");
     const searchPanel = await openSourceFromHome(user, "Card Search", "right");
-    await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    await user.click(within(vaultPanel).getByRole("button", { name: "Search" }));
     await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD);
 
     await waitFor(() => {
@@ -2141,7 +2190,7 @@ describe("Profile import wizard on the Vault page", () => {
     await screen.findByRole("group", { name: "Workspace panes" });
     const vaultPanel = await openSourceFromHome(user, "Vault");
     const searchPanel = await openSourceFromHome(user, "Card Search", "right");
-    await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    await user.click(within(vaultPanel).getByRole("button", { name: "Search" }));
 
     await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query ?? "");
     importWindow.channel.postMessage({ from: "import-window", type: "vault-changed" });
@@ -2189,7 +2238,7 @@ describe("Profile import wizard on the Vault page", () => {
     await screen.findByRole("group", { name: "Workspace panes" });
     const vaultPanel = await openSourceFromHome(user, "Vault");
     const searchPanel = await openSourceFromHome(user, "Card Search", "right");
-    await user.click(within(vaultPanel.parentElement as HTMLElement).getByRole("button", { name: "Search" }));
+    await user.click(within(vaultPanel).getByRole("button", { name: "Search" }));
     await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query ?? "");
 
     importWindow.channel.postMessage({ from: "import-window", type: "vault-changed" });
@@ -2283,6 +2332,14 @@ describe("Profile import wizard on the Vault page", () => {
 
     await user.type(within(panel).getByRole("textbox", { name: "Deck name" }), "Burn");
     await user.click(namedButton(panel, "Create Profile Deck"));
+    // The page that opened the window answers once it has opened the deck (#755).
+    opener.channel.onmessage = (event: MessageEvent) => {
+      const message = event.data as { requestId?: string; type: string };
+      opener.heard(message);
+      if (message.type === "open-deck") {
+        opener.channel.postMessage({ from: "opener-page", requestId: message.requestId, type: "opener-reply" });
+      }
+    };
     await user.click(await within(panel).findByRole("button", { name: "Open Deck" }));
 
     await waitFor(() => {
@@ -2290,6 +2347,7 @@ describe("Profile import wizard on the Vault page", () => {
         expect.objectContaining({ deckId: "deck-9", pageId: "opener-page", type: "open-deck" })
       );
     });
+    await waitFor(() => expect(close).toHaveBeenCalled());
     expect(opener.heard).toHaveBeenCalledWith(
       expect.objectContaining({ deck: expect.objectContaining({ id: "deck-9", name: "Burn" }), type: "profile-deck-imported" })
     );

@@ -51,6 +51,8 @@ export function ConfirmationDialog({
         aria-label={typeof title === "string" ? title : undefined}
         className="box psl-viewer-window-panel"
         ref={dialogRef}
+        // Holds focus while the window's controls are disabled, as the pop-up does (#755).
+        tabIndex={-1}
       >
         <div className="psl-vault-confirmation-copy">{children}</div>
         <div className="psl-vault-confirmation-actions">{actions}</div>

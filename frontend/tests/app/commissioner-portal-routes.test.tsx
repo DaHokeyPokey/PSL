@@ -5409,7 +5409,8 @@ describe("Commissioner season rules", () => {
 
     expect(window.open).toHaveBeenCalledWith(
       `/window/seasons/season-1/rules/versions/version-1?opener=${PAGE_ID}`,
-      "psl-rules",
+      // Its own window, so the season rules never replace a version waiting to be restored (#755).
+      "psl-rules-version",
       "popup,width=760,height=850"
     );
     expect(opened.focus).toHaveBeenCalled();
@@ -5425,6 +5426,21 @@ describe("Commissioner season rules", () => {
     });
     // The window confirmed the restore and closes, so this page says it worked (#361).
     expect(await screen.findByText("Rules version restored. Save rules to keep this.")).toBeTruthy();
+
+    // The window asks first whether this editor has unsaved edits, and hears back on each restore (#755). The
+    // restored text is not saved yet, so the editor has them; another season's window hears nothing.
+    const replies = vi.fn();
+    versionWindow.onmessage = (event: MessageEvent) => replies(event.data);
+    const ask = { from: "version-window", pageId: PAGE_ID, type: "rules-editor-query" };
+    versionWindow.postMessage({ ...ask, requestId: "ask-other-season", seasonId: "season-2" });
+    versionWindow.postMessage({ ...ask, requestId: "ask-1", seasonId: "season-1" });
+    versionWindow.postMessage({ ...restore, pageId: PAGE_ID, requestId: "restore-1", rulesText: "# Second rules" });
+    await waitFor(() => {
+      expect(replies).toHaveBeenCalledWith(expect.objectContaining({ dirty: true, requestId: "ask-1", type: "opener-reply" }));
+      expect(replies).toHaveBeenCalledWith(expect.objectContaining({ requestId: "restore-1", type: "opener-reply" }));
+    });
+    expect(editor.value).toBe("# Second rules");
+    expect(replies).not.toHaveBeenCalledWith(expect.objectContaining({ requestId: "ask-other-season" }));
     versionWindow.close();
     expect(rulesWrites(fetchMock)).toHaveLength(0);
   });

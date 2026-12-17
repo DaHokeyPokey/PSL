@@ -5,15 +5,8 @@ import type { LibraryDensity } from "./LibraryPrimitives";
 import { vaultDeckTotalCardCount, vaultPagination } from "./VaultCardPresentation";
 import type { VaultDeck } from "./vaultDeckBuilderTypes";
 
-export type DeckLibrarySortField =
-  | "position"
-  | "name"
-  | "cardCount"
-  | "updatedAt"
-  | "matches"
-  | "record"
-  | "winRate"
-  | "lastPlayed";
+// No match sorts or columns in the library: the owner's decision in #674.
+export type DeckLibrarySortField = "position" | "name" | "cardCount" | "updatedAt";
 export type DeckLibrarySortDirection = "asc" | "desc";
 
 export interface DeckLibrarySortOption {
@@ -30,30 +23,11 @@ export const DECK_LIBRARY_SORT_OPTIONS: readonly DeckLibrarySortOption[] = [
   { label: "Last updated", value: "updatedAt" }
 ];
 
-// Season decks only: profile decks have no match stats.
-export const DECK_LIBRARY_STATS_SORT_OPTIONS: readonly DeckLibrarySortOption[] = [
-  { label: "Matches", value: "matches" },
-  { label: "W-L", value: "record" },
-  { label: "Win rate", value: "winRate" },
-  { label: "Last played", value: "lastPlayed" }
-];
-
-export type DeckLibraryColumnId =
-  | "colors"
-  | "keyCards"
-  | "curve"
-  | "cards"
-  | "minimum"
-  | "updated"
-  | "matches"
-  | "record"
-  | "winRate"
-  | "lastPlayed";
+export type DeckLibraryColumnId = "colors" | "keyCards" | "curve" | "cards" | "minimum" | "updated";
 
 export interface DeckLibraryColumn {
   id: DeckLibraryColumnId;
   label: string;
-  seasonOnly?: boolean;
   sortField?: DeckLibrarySortField;
 }
 
@@ -64,11 +38,7 @@ export const DECK_LIBRARY_OPTIONAL_COLUMNS: readonly DeckLibraryColumn[] = [
   { id: "curve", label: "Curve" },
   { id: "cards", label: "Cards", sortField: "cardCount" },
   { id: "minimum", label: "Minimum" },
-  { id: "updated", label: "Updated", sortField: "updatedAt" },
-  { id: "matches", label: "Matches", seasonOnly: true, sortField: "matches" },
-  { id: "record", label: "W-L", seasonOnly: true, sortField: "record" },
-  { id: "winRate", label: "Win rate", seasonOnly: true, sortField: "winRate" },
-  { id: "lastPlayed", label: "Last played", seasonOnly: true, sortField: "lastPlayed" }
+  { id: "updated", label: "Updated", sortField: "updatedAt" }
 ];
 
 export const DECK_LIBRARY_PAGE_SIZE = 25;
@@ -123,21 +93,6 @@ function compareTimestamps(left: string, right: string): number {
   return leftTime - rightTime;
 }
 
-function matchesPlayed(deck: VaultDeck): number {
-  return (deck.stats?.matchWins ?? 0) + (deck.stats?.matchLosses ?? 0);
-}
-
-// Win rate and last played need a played match; decks without one have no value to sort by.
-function hasSortValue(deck: VaultDeck, field: DeckLibrarySortField): boolean {
-  if (field === "winRate") {
-    return matchesPlayed(deck) > 0;
-  }
-  if (field === "lastPlayed") {
-    return Boolean(deck.stats?.lastPlayedAt);
-  }
-  return true;
-}
-
 function compareDecks(left: VaultDeck, right: VaultDeck, field: Exclude<DeckLibrarySortField, "position">): number {
   switch (field) {
     case "name":
@@ -146,15 +101,6 @@ function compareDecks(left: VaultDeck, right: VaultDeck, field: Exclude<DeckLibr
       return vaultDeckTotalCardCount(left) - vaultDeckTotalCardCount(right);
     case "updatedAt":
       return compareTimestamps(left.updatedAt, right.updatedAt);
-    case "matches":
-      return matchesPlayed(left) - matchesPlayed(right);
-    case "record":
-      return (left.stats?.matchWins ?? 0) - (right.stats?.matchWins ?? 0);
-    case "winRate":
-      // Computed from wins and losses, not the rounded "67%" label.
-      return (left.stats?.matchWins ?? 0) / matchesPlayed(left) - (right.stats?.matchWins ?? 0) / matchesPlayed(right);
-    case "lastPlayed":
-      return compareTimestamps(left.stats?.lastPlayedAt ?? "", right.stats?.lastPlayedAt ?? "");
   }
 }
 
@@ -172,28 +118,10 @@ export function sortDecks(
   return decks
     .map((deck, index) => ({ deck, index }))
     .sort((left, right) => {
-      const leftMissing = !hasSortValue(left.deck, field);
-      const rightMissing = !hasSortValue(right.deck, field);
-      if (leftMissing || rightMissing) {
-        // Decks with no value stay last in both directions.
-        return leftMissing === rightMissing ? left.index - right.index : leftMissing ? 1 : -1;
-      }
       const comparison = compareDecks(left.deck, right.deck, field) * sign;
       return comparison !== 0 ? comparison : left.index - right.index;
     })
     .map((entry) => entry.deck);
-}
-
-export function deckLibrarySortSummary(field: DeckLibrarySortField, direction: DeckLibrarySortDirection): string {
-  const option = [...DECK_LIBRARY_SORT_OPTIONS, ...DECK_LIBRARY_STATS_SORT_OPTIONS].find(
-    (candidate) => candidate.value === field
-  );
-  const fieldLabel = (option?.label ?? field).toLocaleLowerCase();
-  if (field === "position") {
-    return `Sorted by ${fieldLabel}`;
-  }
-
-  return `Sorted by ${fieldLabel}, ${direction === "asc" ? "ascending" : "descending"}`;
 }
 
 const DECK_LIBRARY_DENSITY_KEY = "psl.deckLibrary.density";
@@ -226,7 +154,7 @@ export function useDeckLibraryDensity() {
   return [density, setDensity] as const;
 }
 
-export function useDeckLibraryView(decks: VaultDeck[], isSeasonWorkspace: boolean) {
+export function useDeckLibraryView(decks: VaultDeck[]) {
   // View state is intentionally in-memory only (resolved for #86); it must never
   // become server state or alter persisted deck positions.
   const [query, setQueryState] = useState("");
@@ -286,10 +214,7 @@ export function useDeckLibraryView(decks: VaultDeck[], isSeasonWorkspace: boolea
     },
     sortDirection,
     sortField,
-    sortOptions: isSeasonWorkspace
-      ? [...DECK_LIBRARY_SORT_OPTIONS, ...DECK_LIBRARY_STATS_SORT_OPTIONS]
-      : DECK_LIBRARY_SORT_OPTIONS,
-    sortSummary: deckLibrarySortSummary(sortField, sortDirection),
+    sortOptions: DECK_LIBRARY_SORT_OPTIONS,
     toggleColorFilter: (symbol: ColorIdentitySymbol) => {
       setColorFilter((current) => toggleColorFilterSymbol(current, symbol));
       setPage(1);

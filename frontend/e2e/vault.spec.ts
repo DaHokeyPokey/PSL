@@ -25,11 +25,12 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/vault");
-  await expect(page.getByRole("region", { name: "Left pane" })).toBeVisible();
+  // An empty pane is named for its home (#682).
+  await expect(page.getByRole("region", { name: "Left home" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Vault / Deck Builder" })).toBeVisible();
 
   await page.getByRole("button", { name: "Open right decks" }).click();
-  await page.getByRole("button", { name: "Create deck" }).click();
+  await page.getByRole("button", { name: "New deck", exact: true }).click();
 
   const createDialog = page.getByRole("dialog", { name: "Create Deck" });
   await expect(createDialog).toBeVisible();
@@ -52,26 +53,30 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
   // Reuse this login for the Deck Library layout check (#86) for the same rate-limit reason.
   await test.step("keeps the Deck Library grid as the flexing scroll area beside the search/sort toolbar", async () => {
     const assertDeckLibraryLayout = async () => {
-      const library = page.getByRole("region", { name: "Decks", exact: true });
+      // The pane is named Decks (#682); the library surface inside it holds the rows and the grid.
+      const library = page.getByRole("region", { name: "Decks", exact: true }).locator(".psl-deck-home-surface");
       await expect(library).toBeVisible();
       await expect(library).toHaveCSS("display", "flex");
       await expect(library).toHaveCSS("flex-direction", "column");
 
       const toolbar = library.getByRole("toolbar", { name: "Deck library toolbar" });
+      const resultsBar = library.locator(".psl-vault-results-bar");
       const grid = library.locator(".psl-deck-home-grid");
       await expect(toolbar).toBeVisible();
-      await expect(grid.getByRole("button", { name: "Create deck" })).toBeVisible();
+      await expect(grid.getByRole("button", { name: "New deck", exact: true })).toBeVisible();
 
       const libraryBox = await library.boundingBox();
       const toolbarBox = await toolbar.boundingBox();
+      const resultsBox = await resultsBar.boundingBox();
       const gridBox = await grid.boundingBox();
-      if (!libraryBox || !toolbarBox || !gridBox) {
+      if (!libraryBox || !toolbarBox || !resultsBox || !gridBox) {
         throw new Error("Deck Library layout boxes were not measurable.");
       }
 
-      // The toolbar is an intrinsic row: only the surface gap (0.85rem) separates it from the grid,
-      // so no stretched band can open up between the controls and the decks.
-      const toolbarToGridGap = gridBox.y - (toolbarBox.y + toolbarBox.height);
+      // The toolbar and the results bar are intrinsic rows (#674): only the surface gap (0.85rem) separates each from
+      // the next, so no stretched band can open up between the controls and the decks.
+      expect(resultsBox.y - (toolbarBox.y + toolbarBox.height), "toolbar-to-results gap").toBeLessThanOrEqual(24);
+      const toolbarToGridGap = gridBox.y - (resultsBox.y + resultsBox.height);
       expect(toolbarToGridGap, "toolbar-to-grid gap").toBeGreaterThanOrEqual(-1);
       expect(toolbarToGridGap, "toolbar-to-grid gap").toBeLessThanOrEqual(24);
       // The deck grid is the flexing region: it reaches the bottom of the surface, leaving only padding and border.
@@ -103,18 +108,19 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     // #87 table mode keeps the same contract: intrinsic toolbar, flexing region, and openable rows,
     // with the table scrolling inside its own container instead of squeezing or dropping columns.
     const assertDeckTableLayout = async ({ expectHorizontalScroll }: { expectHorizontalScroll: boolean }) => {
-      const library = page.getByRole("region", { name: "Decks", exact: true });
+      const library = page.getByRole("region", { name: "Decks", exact: true }).locator(".psl-deck-home-surface");
       await library.getByRole("group", { name: "Deck library view" }).getByRole("button", { name: "Table view" }).click();
       await expect(library.getByRole("table", { name: "Decks table" })).toBeVisible();
       await expect(library.getByRole("button", { name: `Open ${deckName}` })).toBeVisible();
 
-      const toolbarBox = await library.getByRole("toolbar", { name: "Deck library toolbar" }).boundingBox();
+      // The rows above the table end with the results bar (#674).
+      const toolbarBox = await library.locator(".psl-vault-results-bar").boundingBox();
       const regionBox = await library.locator(".psl-deck-library-table-region").boundingBox();
       const libraryBox = await library.boundingBox();
       if (!toolbarBox || !regionBox || !libraryBox) {
         throw new Error("Deck Library table layout boxes were not measurable.");
       }
-      expect(regionBox.y - (toolbarBox.y + toolbarBox.height), "toolbar-to-table gap").toBeLessThanOrEqual(24);
+      expect(regionBox.y - (toolbarBox.y + toolbarBox.height), "results-bar-to-table gap").toBeLessThanOrEqual(24);
       expect(libraryBox.y + libraryBox.height - (regionBox.y + regionBox.height), "table fills the surface").toBeLessThanOrEqual(24);
       expect(regionBox.x + regionBox.width, "table region stays inside the surface").toBeLessThanOrEqual(libraryBox.x + libraryBox.width + 1);
 
@@ -134,6 +140,7 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     // #96 Small density fits narrower deck boxes in the half-width pane without horizontal scrolling.
     const assertDeckDensityLayout = async () => {
       const library = page.getByRole("region", { name: "Decks", exact: true });
+      // The density buttons sit in the tab row, beside the view toggle (#674).
       const density = library.getByRole("group", { name: "Deck library density" });
       const grid = library.locator(".psl-deck-home-grid");
       const deckBox = library.getByRole("button", { name: new RegExp(`^${deckName}.*cards`) });
@@ -198,7 +205,8 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/vault");
-    await page.getByRole("button", { name: "Deck Builder workspace" }).click();
+    // The phone switcher names an empty pane for its home (#682).
+    await page.getByRole("button", { name: "Right home workspace" }).click();
     await page.getByRole("button", { name: "Open right decks" }).click();
     await assertDeckLibraryLayout();
     await assertDeckTableLayout({ expectHorizontalScroll: true });
@@ -281,8 +289,9 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     });
 
     await page.goto("/vault");
-    const leftPane = page.getByRole("region", { name: "Left pane", exact: true });
-    const rightPane = page.getByRole("region", { name: "Right pane", exact: true });
+    // The panes are named for the module they show (#682), so their ids find them whatever they show.
+    const leftPane = page.locator("#vault-workspace-pane");
+    const rightPane = page.locator("#deck-builder-workspace-pane");
     await expect(leftPane).toBeVisible();
     await expect(rightPane).toBeVisible();
     const leftWidth = await leftPane.evaluate((element) => element.getBoundingClientRect().width);
@@ -294,8 +303,8 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     expect(rightWidth / workspaceWidth).toBeGreaterThan(0.4);
     expect(rightWidth / workspaceWidth).toBeLessThan(0.6);
 
-    await leftPane.getByRole("button", { name: "Open left Card Search", exact: true }).click();
-    const searchPanel = leftPane.getByRole("region", { name: "Card Search", exact: true });
+    await leftPane.getByRole("button", { name: "Open left Card search", exact: true }).click();
+    const searchPanel = page.getByRole("region", { name: "Card search", exact: true });
     await leftPane.getByRole("button", { name: "Search", exact: true }).click();
     await expect(searchPanel.getByRole("img", { name: "Density Card 1", exact: true })).toBeVisible();
     await expect(searchPanel.locator(".psl-vault-search-card-tile")).toHaveCount(100);
@@ -372,13 +381,13 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     });
 
     await page.goto("/vault");
-    const leftPane = page.getByRole("region", { name: "Left pane", exact: true });
+    const leftPane = page.locator("#vault-workspace-pane");
     await expect(leftPane).toBeVisible();
     const paneWidth = () => leftPane.evaluate((element) => element.getBoundingClientRect().width);
     const gridPaneWidth = await paneWidth();
 
     await leftPane.getByRole("button", { name: "Open left Vault", exact: true }).click();
-    const vaultPanel = leftPane.getByRole("region", { name: "Vault", exact: true });
+    const vaultPanel = page.getByRole("region", { name: "Vault", exact: true });
     await leftPane.getByRole("button", { name: "Search", exact: true }).click();
     await expect(vaultPanel.getByRole("img", { name: "Table Card 01", exact: true })).toBeVisible();
     // 30 cards fit one 100-card page, so 25 per page puts Table Card 26 on page 2.
@@ -521,7 +530,8 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     await assertRowsReadable();
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole("button", { name: "Deck Builder workspace" }).click();
+    // The phone switcher names the pane for the module it shows (#682).
+    await page.getByRole("button", { name: "Decks workspace" }).click();
     await expect.poll(columnCount).toBe(1);
     await assertRowsReadable();
   });
@@ -582,9 +592,9 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
 
     await page.setViewportSize({ width: 1249, height: 1000 });
     await page.goto("/vault");
-    const leftPane = page.getByRole("region", { name: "Left pane", exact: true });
-    const rightPane = page.getByRole("region", { name: "Right pane", exact: true });
-    await leftPane.getByRole("button", { name: "Open left Card Search", exact: true }).click();
+    const leftPane = page.locator("#vault-workspace-pane");
+    const rightPane = page.locator("#deck-builder-workspace-pane");
+    await leftPane.getByRole("button", { name: "Open left Card search", exact: true }).click();
     await leftPane.getByRole("button", { name: "Search", exact: true }).click();
     await expect(leftPane.getByRole("img", { name: "Row Search 1", exact: true })).toBeVisible();
     await expect(leftPane.locator(".psl-vault-source-range")).toHaveText("1-100 out of 31,245 cards");
@@ -596,7 +606,8 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     // Only the window width changes: the rows follow their panes without a reload, which keeps this long test short.
     for (const width of [1249, 1440, 1920]) {
       await page.setViewportSize({ width, height: 1000 });
-      const rows = page.locator(".psl-vault-source-result-controls:visible");
+      // Each pane has one results bar (#674): the count, then Sort, Show and the pager.
+      const rows = page.locator(".psl-vault-results-bar:visible");
       await expect(rows).toHaveCount(2);
       const layouts = await rows.evaluateAll((elements) =>
         elements.map((row) => {
@@ -616,7 +627,7 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
           return {
             rowOverflow: row.scrollWidth - row.clientWidth,
             rangeOverflow: range ? range.scrollWidth - range.clientWidth : Number.NaN,
-            leftOverPageButtons: childBoxes(".psl-vault-source-control-left").some((item) =>
+            leftOverPageButtons: childBoxes(".psl-vault-results-count").some((item) =>
               pageButtons.some((button) => overlaps(item, button))
             ),
             orderPastPanel: orderBox && panelBox ? orderBox.right - panelBox.right : Number.NaN
@@ -627,8 +638,8 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
         const label = `${width}px, row ${index + 1}`;
         expect(layout.rowOverflow, `${label}: the row fits its width`).toBeLessThanOrEqual(0);
         expect(layout.rangeOverflow, `${label}: the range shows in full`).toBeLessThanOrEqual(0);
-        expect(layout.leftOverPageButtons, `${label}: the left group ends before the page buttons`).toBe(false);
-        expect(layout.orderPastPanel, `${label}: Order by ends inside the panel`).toBeLessThanOrEqual(0);
+        expect(layout.leftOverPageButtons, `${label}: the count ends before the page buttons`).toBe(false);
+        expect(layout.orderPastPanel, `${label}: Sort ends inside the panel`).toBeLessThanOrEqual(0);
       }
     }
   });

@@ -9,6 +9,7 @@ import { confirmStep } from "../confirmStep";
 import { headingProblems } from "../headings";
 
 import { loadCurrentUser, loginUser } from "../../src/api/auth";
+import { ApiClientError } from "../../src/api/client";
 import {
   listSeasonRulesVersions,
   loadMatchResult,
@@ -21,9 +22,17 @@ import {
 } from "../../src/api/seasons";
 import { loadSandboxStatus } from "../../src/api/sandbox";
 import { loadCompleteCardPool, type CardPoolCard } from "../../src/api/vault";
-import { announce, openViewerWindow, useAnnouncements, type PslAnnouncement } from "../../src/app/viewerWindows";
+import {
+  announce,
+  askOpener,
+  openViewerWindow,
+  OPENER_REPLY_TIMEOUT_MS,
+  useAnnouncements,
+  type PslAnnouncement
+} from "../../src/app/viewerWindows";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 import type { CurrentUser } from "../../src/types/auth";
+import { jsonResponse, originalFetch, profileDeckEnvelope } from "./vault-test-support";
 
 vi.mock("../../src/api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/api/auth")>()),
@@ -180,6 +189,26 @@ function renderAt(path: string) {
     </MemoryRouter>
   );
 }
+
+// The page that opened a window (#755): hears every message, and answers the commands and questions sent to it
+// ("opener-page") as that page would, or not at all when reply gives null.
+function answerAsOpener(reply: (message: Record<string, unknown>) => Record<string, unknown> | null = () => ({})) {
+  const channel = new BroadcastChannel("psl");
+  const heard = vi.fn();
+  channel.onmessage = (event: MessageEvent) => {
+    const message = event.data as Record<string, unknown>;
+    heard(message);
+    const answer = message.pageId === "opener-page" && typeof message.requestId === "string" ? reply(message) : null;
+    if (answer) {
+      channel.postMessage({ ...answer, from: "opener-page", requestId: message.requestId, type: "opener-reply" });
+    }
+  };
+  onTestFinished(() => channel.close());
+  return { channel, heard };
+}
+
+// Long enough for a window to give up on a page that never answers.
+const NO_ANSWER_WAIT = { timeout: OPENER_REPLY_TIMEOUT_MS + 2000 };
 
 beforeEach(() => {
   vi.mocked(loadCurrentUser).mockResolvedValue({ status: "authenticated", user: PLAYER });
@@ -533,9 +562,8 @@ describe("viewer window routes", () => {
     ]);
     vi.mocked(loadSeasonRulesVersionText).mockResolvedValue("# First rules");
     const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
-    const openerPage = new BroadcastChannel("psl");
-    const restored = vi.fn();
-    openerPage.onmessage = (event: MessageEvent) => restored(event.data);
+    // An editor with no unsaved changes, which takes the restore (#755).
+    const { heard: restored } = answerAsOpener((message) => (message.type === "rules-editor-query" ? { dirty: false } : {}));
     const user = userEvent.setup();
 
     renderAt("/window/seasons/season-1/rules/versions/version-1?opener=opener-page");
@@ -555,7 +583,12 @@ describe("viewer window routes", () => {
         "Replace the rules text in the editor that opened this window with this version? Save rules there to keep it."
       )
     ).toBeTruthy();
-    expect(restored).not.toHaveBeenCalled();
+    // It asked the opener about unsaved edits; an editor without them gets the plain confirm.
+    expect(restored).toHaveBeenCalledWith(
+      expect.objectContaining({ pageId: "opener-page", seasonId: "season-1", type: "rules-editor-query" })
+    );
+    expect(restored).not.toHaveBeenCalledWith(expect.objectContaining({ type: "rules-version-restore" }));
+    expect(within(restoreStep).getByRole("button", { name: "Restore" }).className).not.toContain("is-danger");
     expect(close).not.toHaveBeenCalled();
     await confirmStep(user, "Restore");
     await waitFor(() => {
@@ -568,8 +601,7 @@ describe("viewer window routes", () => {
         })
       );
     });
-    expect(close).toHaveBeenCalled();
-    openerPage.close();
+    await waitFor(() => expect(close).toHaveBeenCalled());
     close.mockRestore();
   });
 
@@ -586,13 +618,12 @@ describe("viewer window routes", () => {
 
     renderAt("/window/seasons/season-1/rules/versions/version-1?opener=opener-page");
     await user.click(await screen.findByRole("button", { name: "Restore" }));
-    await confirmStep(user, "Restore");
 
-    // The reason shows in the confirm step, which stays open (#361).
-    const restoreStep = screen.getByRole("dialog", { name: "Restore rules version" });
-    expect((await within(restoreStep).findByRole("alert")).textContent).toBe(
+    // Nothing can ask the editor about unsaved edits, so the window says so and stays open (#755).
+    expect((await screen.findByRole("alert")).textContent).toBe(
       "Couldn't reach the PSL page that opened this window. Restore this version from there."
     );
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(close).not.toHaveBeenCalled();
     expect(screen.getByRole("heading", { name: "First rules" })).toBeTruthy();
   });
@@ -611,11 +642,25 @@ describe("viewer window routes", () => {
     expect(headingProblems()).toEqual([]);
   });
 
-  it("keep a saved rules version from a player without the commissioner portal", async () => {
+  it("keep a saved rules version from a player without the commissioner portal, inside the window's frame (#755)", async () => {
     renderAt("/window/seasons/season-1/rules/versions/version-1?opener=opener-page");
 
     expect(await screen.findByText("You do not have permission to view this page.")).toBeTruthy();
     expect(loadSeasonRulesVersionText).not.toHaveBeenCalled();
+    // The window's header and title, not a bare message under the site's title.
+    expect(screen.getByRole("heading", { level: 1, name: "Rules version" })).toBeTruthy();
+    await waitFor(() => expect(document.title).toBe("Rules version · PSL"));
+    expect(headingProblems()).toEqual([]);
+  });
+
+  it("check the session inside the window's frame (#755)", async () => {
+    vi.mocked(loadCurrentUser).mockReturnValue(new Promise(() => undefined));
+
+    renderAt("/window/seasons/season-1/pools/user-2");
+
+    expect(await screen.findByText("Checking your PSL session...")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: "Card pool" })).toBeTruthy();
+    await waitFor(() => expect(document.title).toBe("Card pool · PSL"));
   });
 
   it("ask a signed-out visitor to sign in and come back to the window afterwards", async () => {
@@ -630,5 +675,368 @@ describe("viewer window routes", () => {
     await user.click(screen.getByRole("button", { name: "Log in" }));
 
     expect(await screen.findByRole("heading", { level: 1, name: "Season rules · Friday Sealed" })).toBeTruthy();
+  });
+  it("tell the page that opened it about each restore, and keep the window open when no page answers (#755)", async () => {
+    vi.mocked(loadCurrentUser).mockResolvedValue({ status: "authenticated", user: { ...PLAYER, roles: ["admin"] } });
+    vi.mocked(listSeasonRulesVersions).mockResolvedValue([
+      { createdAt: "2026-11-20T15:30:00Z", createdByName: "Admin Helper", id: "version-1" }
+    ]);
+    vi.mocked(loadSeasonRulesVersionText).mockResolvedValue("# First rules");
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    onTestFinished(() => close.mockRestore());
+    // The page that opened the window was reloaded or closed: the message goes out, but no page answers.
+    const otherPage = answerAsOpener(() => null);
+    const user = userEvent.setup();
+
+    renderAt("/window/seasons/season-1/rules/versions/version-1?opener=opener-page");
+    await user.click(await screen.findByRole("button", { name: "Restore" }));
+
+    expect((await screen.findByRole("alert", {}, NO_ANSWER_WAIT)).textContent).toBe(
+      "Couldn't reach the PSL page that opened this window. Restore this version from there."
+    );
+    expect(otherPage.heard).toHaveBeenCalledWith(expect.objectContaining({ type: "rules-editor-query" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it("confirm a restore over the opener's unsaved rules edits in red, saying they are lost (#755)", async () => {
+    vi.mocked(loadCurrentUser).mockResolvedValue({ status: "authenticated", user: { ...PLAYER, roles: ["admin"] } });
+    vi.mocked(listSeasonRulesVersions).mockResolvedValue([
+      { createdAt: "2026-11-20T15:30:00Z", createdByName: "Admin Helper", id: "version-1" }
+    ]);
+    vi.mocked(loadSeasonRulesVersionText).mockResolvedValue("# First rules");
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    onTestFinished(() => close.mockRestore());
+    // The editor has unsaved changes, then takes nothing: it was closed after answering.
+    let restores = 0;
+    answerAsOpener((message) => {
+      if (message.type === "rules-editor-query") {
+        return { dirty: true };
+      }
+      restores += 1;
+      return null;
+    });
+    const user = userEvent.setup();
+
+    renderAt("/window/seasons/season-1/rules/versions/version-1?opener=opener-page");
+    await user.click(await screen.findByRole("button", { name: "Restore" }));
+
+    const restoreStep = await screen.findByRole("dialog", { name: "Restore rules version" });
+    expect(
+      within(restoreStep).getByText(
+        "Replace the rules text in the editor that opened this window with this version? Its unsaved changes are lost. Save rules there to keep this version."
+      )
+    ).toBeTruthy();
+    expect(within(restoreStep).getByRole("button", { name: "Restore" }).className).toContain("is-danger");
+    await confirmStep(user, "Restore");
+
+    // The restore went out, but no page took it: the step stays open and says so.
+    expect((await within(restoreStep).findByRole("alert", {}, NO_ANSWER_WAIT)).textContent).toBe(
+      "Couldn't reach the PSL page that opened this window. Restore this version from there."
+    );
+    expect(restores).toBe(1);
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it("open a rules version in its own named window, apart from the season rules (#755)", () => {
+    vi.mocked(window.open).mockReturnValue({ focus: vi.fn() } as unknown as Window);
+
+    openViewerWindow("rules", "/window/seasons/season-1/rules");
+    openViewerWindow("rules-version", "/window/seasons/season-1/rules/versions/version-1?opener=page");
+
+    expect(vi.mocked(window.open).mock.calls).toEqual([
+      ["/window/seasons/season-1/rules", "psl-rules", "popup,width=760,height=850"],
+      ["/window/seasons/season-1/rules/versions/version-1?opener=page", "psl-rules-version", "popup,width=760,height=850"]
+    ]);
+  });
+
+  it("answer a window's question only once, with what the page that opened it said (#755)", async () => {
+    answerAsOpener((message) => (message.type === "rules-editor-query" ? { dirty: true } : null));
+
+    await expect(askOpener({ pageId: "opener-page", seasonId: "season-1", type: "rules-editor-query" })).resolves.toEqual(
+      expect.objectContaining({ dirty: true })
+    );
+    await expect(askOpener({ pageId: "another-page", seasonId: "season-1", type: "rules-editor-query" })).resolves.toBeNull();
+  });
+
+  // The Import window (#475) opened by page "opener-page", at the confirmation step of a one-card preview.
+  async function importInWindow(
+    user: ReturnType<typeof userEvent.setup>,
+    destination: "profile_deck" | "profile_vault",
+    commit: () => Response | Promise<Response>
+  ) {
+    const row = {
+      candidate_count: 0,
+      candidate_set: null,
+      card_name: "Lightning Bolt",
+      collector_number: null,
+      finish_hint: null,
+      issue: null,
+      line_number: 1,
+      printing: {
+        collector_number: "141",
+        finishes: ["nonfoil"],
+        id: "printing-bolt",
+        name: "Lightning Bolt",
+        rarity: "uncommon",
+        set: { code: "fdn", id: "set-1", name: "Foundations", released_at: null }
+      },
+      quantity: 4,
+      scryfall_id: null,
+      section: "mainboard",
+      set_code: null,
+      source_metadata: {},
+      source_text: "4 Lightning Bolt",
+      status: "exact"
+    };
+    const preview = {
+      preview: {
+        candidate_sets: [],
+        counts: { ambiguous: 0, exact: 1, inferred: 0, parse_error: 0, unresolved: 0, unsupported: 0 },
+        destination,
+        filename: null,
+        provider_hint: null,
+        rows: [row],
+        selected_worksheet: null,
+        source_format: "text",
+        status: "ready",
+        total_rows: 1,
+        worksheets: []
+      }
+    };
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      return url.includes("/imports/preview") ? jsonResponse(preview) : commit();
+    }) as unknown as typeof fetch;
+    onTestFinished(() => {
+      globalThis.fetch = originalFetch;
+    });
+    renderAt("/window/import?opener=opener-page");
+    const panel = await screen.findByRole("region", { name: "Import cards" });
+    await user.type(within(panel).getByRole("textbox", { name: "Card list" }), "4 Lightning Bolt");
+    await user.click(within(panel).getByRole("radio", { name: destination === "profile_vault" ? "My Vault" : "New Profile Deck" }));
+    await user.click(within(panel).getByRole("button", { name: "Preview import" }));
+    await within(panel).findByRole("heading", { name: "Review import preview" });
+    await user.click(within(panel).getByRole("button", { name: "Continue" }));
+    return panel;
+  }
+
+  it("keep the Import window open when no page answers Open Deck, and close it once the page opens the deck (#755)", async () => {
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    onTestFinished(() => close.mockRestore());
+    let opens = 0;
+    const opener = answerAsOpener((message) => {
+      if (message.type !== "open-deck") {
+        return null;
+      }
+      opens += 1;
+      // The first time the page is gone; the second time it opens the deck.
+      return opens === 1 ? null : {};
+    });
+    const user = userEvent.setup();
+    const panel = await importInWindow(user, "profile_deck", () =>
+      jsonResponse(profileDeckEnvelope({ cardCount: 4, deckId: "deck-9", name: "Burn" }), { status: 201 })
+    );
+    await user.type(within(panel).getByRole("textbox", { name: "Deck name" }), "Burn");
+    await user.click(within(panel).getByRole("button", { name: "Create Profile Deck" }));
+    await user.click(await within(panel).findByRole("button", { name: "Open Deck" }));
+
+    expect((await screen.findByRole("alert", {}, NO_ANSWER_WAIT)).textContent).toBe(
+      "Couldn't reach the PSL page that opened this window. Open the deck from there."
+    );
+    expect(opener.heard).toHaveBeenCalledWith(
+      expect.objectContaining({ deckId: "deck-9", pageId: "opener-page", type: "open-deck" })
+    );
+    expect(close).not.toHaveBeenCalled();
+
+    await user.click(within(panel).getByRole("button", { name: "Open Deck" }));
+    await waitFor(() => expect(close).toHaveBeenCalled());
+  });
+
+  it("reload the page that opened the Import window after an unknown outcome, keeping the window frozen (#755)", async () => {
+    const reload = vi.fn();
+    const user = userEvent.setup();
+    let reloads = 0;
+    const opener = answerAsOpener((message) => {
+      if (message.type !== "reload-page") {
+        return null;
+      }
+      reloads += 1;
+      // The first time no page answers; the second time the page reloads.
+      return reloads === 1 ? null : {};
+    });
+    const panel = await importInWindow(user, "profile_vault", () => Promise.reject(new TypeError("Failed to fetch")));
+    await user.click(within(panel).getByRole("button", { name: "Add to My Vault" }));
+    await within(panel).findByRole("button", { name: "Reload page" });
+    vi.stubGlobal("location", { ...window.location, reload });
+
+    await user.click(within(panel).getByRole("button", { name: "Reload page" }));
+    expect(
+      (await screen.findByText(/^Couldn't reach the PSL page that opened this window\./, {}, NO_ANSWER_WAIT)).textContent
+    ).toBe("Couldn't reach the PSL page that opened this window. Reload it to see what was imported before importing again.");
+
+    await user.click(within(panel).getByRole("button", { name: "Reload page" }));
+    await waitFor(() => expect(reloads).toBe(2));
+    expect(opener.heard).toHaveBeenCalledWith(expect.objectContaining({ pageId: "opener-page", type: "reload-page" }));
+    // The window never reloads itself, so the import can't be sent again from it.
+    expect(reload).not.toHaveBeenCalled();
+    expect(within(panel).queryByRole("button", { name: "Add to My Vault" })).toBeNull();
+    expect((panel.querySelector("fieldset.psl-import-wizard") as HTMLFieldSetElement).disabled).toBe(true);
+  });
+
+  it("keep focus inside the Import window while it is busy (#755)", async () => {
+    let answerPreview: (response: Response) => void = () => undefined;
+    globalThis.fetch = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          answerPreview = resolve;
+        })
+    ) as unknown as typeof fetch;
+    onTestFinished(() => {
+      globalThis.fetch = originalFetch;
+    });
+    const user = userEvent.setup();
+
+    renderAt("/window/import?opener=opener-page");
+    const panel = await screen.findByRole("region", { name: "Import cards" });
+    await user.type(within(panel).getByRole("textbox", { name: "Card list" }), "4 Lightning Bolt");
+    await user.click(within(panel).getByRole("radio", { name: "My Vault" }));
+    await user.click(within(panel).getByRole("button", { name: "Preview import" }));
+
+    // Every control is disabled while the preview loads; focus waits on the window's panel, not the page body.
+    expect(document.activeElement).toBe(panel);
+    answerPreview(new Response(null, { status: 500 }));
+    expect(await within(panel).findByRole("alert")).toBeTruthy();
+  });
+
+  it("clear the Import window's unsaved-Vault warning when the opener announces it's clean (#755)", async () => {
+    const user = userEvent.setup();
+    const opener = answerAsOpener(() => null);
+    const panel = await importInWindow(user, "profile_vault", () => jsonResponse({}));
+
+    opener.channel.postMessage({ dirty: true, from: "opener-page", pageId: "opener-page", type: "vault-draft" });
+    expect(await within(panel).findByText("Save your Vault changes before importing into My Vault.")).toBeTruthy();
+    // The page discarded its changes or closed.
+    opener.channel.postMessage({ dirty: false, from: "opener-page", pageId: "opener-page", type: "vault-draft" });
+    await waitFor(() => expect(within(panel).queryByText("Save your Vault changes before importing into My Vault.")).toBeNull());
+    expect((within(panel).getByRole("button", { name: "Add to My Vault" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("clear the card pool window's error after a good load, and say when a reload fails (#755)", async () => {
+    const poolEntry = (quantity: number) => ({
+      card: BOLT,
+      finish: "nonfoil" as const,
+      id: "entry-1",
+      includedBasicLand: false,
+      ownerUserId: "user-2",
+      quantity,
+      seasonId: "season-1",
+      updatedAt: "2026-06-07T20:30:00Z"
+    });
+    const poolChanged = { deckIds: [], from: "other-page", seasonId: "season-1", type: "season-pool-changed" };
+    vi.mocked(loadCompleteCardPool).mockRejectedValue(new TypeError("Failed to fetch"));
+    const otherPage = answerAsOpener(() => null);
+
+    renderAt("/window/seasons/season-1/pools/user-2");
+    expect(await screen.findByText("We could not load this card pool.")).toBeTruthy();
+
+    vi.mocked(loadCompleteCardPool).mockResolvedValue([]);
+    otherPage.channel.postMessage(poolChanged);
+    expect(await screen.findByText("No cards in this pool yet.")).toBeTruthy();
+    expect(screen.queryByText("We could not load this card pool.")).toBeNull();
+
+    vi.mocked(loadCompleteCardPool).mockResolvedValue([poolEntry(3)]);
+    otherPage.channel.postMessage(poolChanged);
+    expect(await screen.findByText("3 cards")).toBeTruthy();
+
+    // A reload that fails keeps the cards it had, and says they may be out of date.
+    vi.mocked(loadCompleteCardPool).mockRejectedValue(new TypeError("Failed to fetch"));
+    otherPage.channel.postMessage(poolChanged);
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "We could not reload this card pool, so it may be out of date."
+    );
+    expect(screen.getByText("3 cards")).toBeTruthy();
+    expect(loadCompleteCardPool).toHaveBeenCalledTimes(4);
+
+    // The next good load clears it.
+    vi.mocked(loadCompleteCardPool).mockResolvedValue([poolEntry(4)]);
+    otherPage.channel.postMessage(poolChanged);
+    expect(await screen.findByText("4 cards")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
+    ["a reset", () => Promise.reject(new ApiClientError(404, { error: { code: "result_not_found", message: "No result." } }))],
+    ["a forfeit", () => Promise.resolve(matchResult("forfeit"))],
+    ["a cancel", () => Promise.resolve(matchResult("cancelled"))]
+  ])("follow a rename of the played deck, and close the deck window on %s, as the in-page viewer does (#755)", async (_name, next) => {
+    vi.mocked(loadMatchResult).mockResolvedValue(matchResult("confirmed"));
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    onTestFinished(() => close.mockRestore());
+    const otherPage = answerAsOpener(() => null);
+
+    renderAt("/window/seasons/season-1/matches/match-1/decks/submission-2");
+    expect(await screen.findByRole("heading", { level: 1, name: "Member's deck: Red Deck" })).toBeTruthy();
+
+    const renamed = { from: "other-page", name: "Red Aggro", type: "deck-renamed" };
+    otherPage.channel.postMessage({ ...renamed, deckId: "deck-9", seasonId: "season-1" });
+    otherPage.channel.postMessage({ ...renamed, deckId: "deck-2", seasonId: "season-2" });
+    otherPage.channel.postMessage({ ...renamed, deckId: "deck-2", seasonId: "season-1" });
+    expect(await screen.findByRole("heading", { level: 1, name: "Member's deck: Red Deck (Red Aggro)" })).toBeTruthy();
+    await waitFor(() => expect(document.title).toBe("Member's deck: Red Deck (Red Aggro) · PSL"));
+
+    vi.mocked(loadMatchResult).mockImplementation(next);
+    const changed = { from: "other-page", type: "match-result-changed" };
+    otherPage.channel.postMessage({ ...changed, matchId: "match-2", seasonId: "season-1" });
+    otherPage.channel.postMessage({ ...changed, matchId: "match-1", seasonId: "season-1" });
+    await waitFor(() => expect(close).toHaveBeenCalled());
+    expect(vi.mocked(loadMatchResult).mock.calls).toEqual([
+      ["season-1", "match-1"],
+      ["season-1", "match-1"]
+    ]);
+  });
+
+  it("keep the deck window open when the match's result changes but the deck is still played (#755)", async () => {
+    vi.mocked(loadMatchResult).mockResolvedValue(matchResult("pending"));
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    onTestFinished(() => close.mockRestore());
+    const otherPage = answerAsOpener(() => null);
+
+    renderAt("/window/seasons/season-1/matches/match-1/decks/submission-2");
+    expect(await screen.findByRole("heading", { level: 1, name: "Member's deck: Red Deck" })).toBeTruthy();
+    vi.mocked(loadMatchResult).mockResolvedValue(matchResult("confirmed"));
+    otherPage.channel.postMessage({ from: "other-page", matchId: "match-1", seasonId: "season-1", type: "match-result-changed" });
+
+    await waitFor(() => expect(loadMatchResult).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.getByRole("heading", { level: 1, name: "Member's deck: Red Deck" })).toBeTruthy();
+  });
+
+  it("name the player as the page that opened the window does (#755)", async () => {
+    vi.mocked(loadCompleteCardPool).mockResolvedValue([]);
+    vi.mocked(loadMatchResult).mockResolvedValue(matchResult("confirmed"));
+    // The League Table has no row for them, as for a player who left.
+    vi.mocked(loadSeasonStandings).mockResolvedValue([]);
+
+    const pool = renderAt("/window/seasons/season-1/pools/user-2?player=Mira+Vance&week=2");
+    expect(await screen.findByRole("heading", { level: 1, name: "Mira Vance's card pool, Week 2" })).toBeTruthy();
+    pool.unmount();
+
+    renderAt("/window/seasons/season-1/matches/match-1/decks/submission-2?player=Mira%20Vance");
+    expect(await screen.findByRole("heading", { level: 1, name: "Mira Vance's deck: Red Deck" })).toBeTruthy();
+  });
+
+  it.each([
+    ["deck", "/window/seasons/not%20a%20season/matches/match-1/decks/submission-2", "This deck is not available."],
+    ["season rules", "/window/seasons/not%20a%20season/rules", "We could not find this season."]
+  ])("show the %s window's not-found message for a malformed id in its address (#755)", async (_name, path, message) => {
+    const malformed = new ApiClientError(422, { error: { code: "validation_error", message: "Invalid id." } });
+    vi.mocked(loadMatchResult).mockRejectedValue(malformed);
+    vi.mocked(loadSeason).mockRejectedValue(malformed);
+
+    renderAt(path);
+
+    expect((await screen.findByRole("alert")).textContent).toBe(message);
   });
 });

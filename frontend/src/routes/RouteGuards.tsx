@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Navigate, Outlet, useLocation, type Path } from "react-router-dom";
 
 import { useAuthSession, useAuthSessionActions } from "../app/AuthSessionContext";
+import { isViewerWindowPath, ViewerWindowFrame, viewerWindowTitle } from "../app/viewerWindows";
 import { hasAnyPermission } from "../auth/permissions";
 
 export function RequireAuthenticated() {
@@ -130,12 +131,18 @@ function RouteStatus({
   message: string;
   tone?: "danger" | "info" | "warning";
 }) {
-  return (
-    <section className="section psl-page-section">
+  const { pathname } = useLocation();
+  const status = (
+    <>
       <div className={`notification is-${tone} is-light`} role="status">
         {message}
       </div>
       {children}
-    </section>
+    </>
   );
+  // A window keeps its frame and title around the message, not a bare page (#755).
+  if (isViewerWindowPath(pathname)) {
+    return <ViewerWindowFrame title={viewerWindowTitle(pathname)}>{status}</ViewerWindowFrame>;
+  }
+  return <section className="section psl-page-section">{status}</section>;
 }

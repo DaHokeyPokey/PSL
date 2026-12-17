@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 
+import { ApiClientError } from "../../api/client";
 import { loadMatchResult, type ResultSubmission, type SubmittedDeck } from "../../api/seasons";
-import { ViewerWindowFrame, WindowBlockedNote } from "../../app/viewerWindows";
-import { safeSeasonError } from "../seasons/seasonErrors";
+import { useAnnouncements, ViewerWindowFrame, WindowBlockedNote } from "../../app/viewerWindows";
+import { safeSeasonWindowError } from "../seasons/seasonErrors";
 import { useSeasonPlayerName } from "../seasons/useSeasonPlayerName";
 import { resultDeckTitle } from "./ResultDeckName";
 import { DeckAnalyticsPanel } from "../vault/DeckAnalyticsPanel";
@@ -379,10 +380,29 @@ export function SubmittedDeckModal({
 // and a forfeit or cancelled match has no deck played, as in Deck used.
 export function SubmittedDeckWindow() {
   const { matchId, seasonId, submissionId } = useParams();
+  const [searchParams] = useSearchParams();
   const [submission, setSubmission] = useState<ResultSubmission | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const playerName = useSeasonPlayerName(seasonId, submission?.userId);
+  // Bumped when this match's result changes in another page (#755); a reload that finds no deck closes the window.
+  const [resultChanges, setResultChanges] = useState(0);
+  // The page that opened the window names the player (#755); the League Table only for an address without it.
+  const openerName = searchParams.get("player");
+  const standingsName = useSeasonPlayerName(seasonId, openerName ? undefined : submission?.userId);
+  const playerName = openerName || standingsName;
   const deck = submission?.submittedDeck ?? null;
+
+  // The window follows its deck's rename and its match's result, as the in-page viewer does (#755).
+  useAnnouncements((message) => {
+    if (message.type === "match-result-changed" && message.seasonId === seasonId && message.matchId === matchId) {
+      setResultChanges((count) => count + 1);
+    } else if (message.type === "deck-renamed" && message.seasonId === seasonId && message.deckId === deck?.seasonDeckId) {
+      setSubmission((current) =>
+        current?.submittedDeck
+          ? { ...current, submittedDeck: { ...current.submittedDeck, currentDeckName: message.name } }
+          : current
+      );
+    }
+  });
 
   useEffect(() => {
     if (!seasonId || !matchId) {
@@ -395,21 +415,35 @@ export function SubmittedDeckWindow() {
           result.status === "forfeit" || result.status === "cancelled"
             ? undefined
             : result.submissions.find((item) => item.id === submissionId && item.submittedDeck);
-        if (isMounted) {
-          setSubmission(played ?? null);
-          setError(played ? null : "This deck is not available.");
+        if (!isMounted) {
+          return;
         }
+        // A reset, cancel or forfeit took the shown deck away: the window closes, as the in-page viewer does.
+        if (!played && resultChanges > 0) {
+          window.close();
+          return;
+        }
+        setSubmission(played ?? null);
+        setError(played ? null : "This deck is not available.");
       },
       (caught: unknown) => {
-        if (isMounted) {
-          setError(safeSeasonError(caught, "We could not load this deck."));
+        if (!isMounted) {
+          return;
         }
+        if (resultChanges > 0) {
+          // A reset leaves no result; any other failed reload keeps the deck shown.
+          if (caught instanceof ApiClientError && caught.status === 404) {
+            window.close();
+          }
+          return;
+        }
+        setError(safeSeasonWindowError(caught, "This deck is not available.", "We could not load this deck."));
       }
     );
     return () => {
       isMounted = false;
     };
-  }, [matchId, seasonId, submissionId]);
+  }, [matchId, resultChanges, seasonId, submissionId]);
 
   return (
     <ViewerWindowFrame

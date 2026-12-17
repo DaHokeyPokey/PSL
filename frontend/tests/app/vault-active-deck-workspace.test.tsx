@@ -35,7 +35,8 @@ import {
   requestUrl,
   searchPaneCards,
   vaultRouteFetch,
-  verifiedUserResponse
+  verifiedUserResponse,
+  workspacePane,
 } from "./vault-test-support";
 
 type VaultResponse = "owned-bolt" | "empty" | "error";
@@ -352,13 +353,13 @@ describe("Active deck workspace", () => {
     expect(within(deckPanel).getByRole("heading", { name: "Burn" })).toBeTruthy();
     // Safari drops list semantics from an unstyled list unless the role is explicit; jsdom does not.
     expect(deckStatus(deckPanel).getAttribute("role")).toBe("list");
-    expect(within(deckStatus(deckPanel)).getByText("0 / 60 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText("0 of 60 cards")).toBeTruthy();
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
 
     await addSearchCardToDeck(user, searchPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD);
 
     const status = deckStatus(deckPanel);
-    expect(within(status).getByText("1 / 60 cards")).toBeTruthy();
+    expect(within(status).getByText("1 of 60 cards")).toBeTruthy();
     expect(within(status).getByText("Unsaved changes")).toBeTruthy();
     expect(within(status).queryByText("Ownership warning")).toBeNull();
     expect(status.textContent).not.toMatch(/legal/i);
@@ -368,11 +369,11 @@ describe("Active deck workspace", () => {
     await user.click(within(actions).getByRole("button", { name: "Discard Deck" }));
     await confirmStep(user, "Discard Deck");
 
-    expect(within(deckStatus(deckPanel)).getByText("0 / 60 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText("0 of 60 cards")).toBeTruthy();
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
   });
 
-  it("keeps Save and Discard as deck actions and Deck home as working secondary navigation", async () => {
+  it("starts the deck's context row with ‹ Decks and ends it with Discard and Save deck (#674)", async () => {
     globalThis.fetch = profileFetch("owned-bolt") as unknown as typeof fetch;
     const user = userEvent.setup();
 
@@ -381,12 +382,11 @@ describe("Active deck workspace", () => {
     const deckPanel = await createDeckFromHome(user, "Burn");
 
     const actions = within(deckPanel).getByRole("group", { name: "Deck actions" });
-    expect(within(actions).getByRole("button", { name: "Save Deck" })).toBeTruthy();
-    expect(within(actions).getByRole("button", { name: "Discard Deck" })).toBeTruthy();
-    expect(within(actions).queryByRole("button", { name: "Deck home" })).toBeNull();
+    const buttons = within(actions).getAllByRole("button");
+    expect(buttons[0]?.getAttribute("aria-label")).toBe("Back to Decks");
+    expect(buttons.slice(-2).map((button) => button.getAttribute("aria-label"))).toEqual(["Discard Deck", "Save Deck"]);
 
-    const navigation = within(deckPanel).getByRole("group", { name: "Deck navigation" });
-    await user.click(within(navigation).getByRole("button", { name: "Deck home" }));
+    await user.click(within(actions).getByRole("button", { name: "Back to Decks" }));
 
     expect(await screen.findByRole("button", { name: /^Burn.*cards/ })).toBeTruthy();
   });
@@ -402,7 +402,7 @@ describe("Active deck workspace", () => {
     const deckPanel = await createDeckFromHome(user, "Control");
     await addSearchCardToDeck(user, searchPanel, deckPanel, COUNTERSPELL_CARD);
 
-    expect(within(deckStatus(deckPanel)).getByText("1 / 60 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText("1 of 60 cards")).toBeTruthy();
     expect(await within(deckStatus(deckPanel)).findByText("Ownership warning")).toBeTruthy();
   });
 
@@ -416,7 +416,7 @@ describe("Active deck workspace", () => {
 
     expect(within(deckPanel).getByRole("heading", { name: "Copy Limit Deck" })).toBeTruthy();
     const status = deckStatus(deckPanel);
-    expect(within(status).getByText("3 / 40 cards")).toBeTruthy();
+    expect(within(status).getByText("3 of 40 cards")).toBeTruthy();
     expect(await within(status).findByText("Copy-limit warning")).toBeTruthy();
     expect(within(status).queryByText("Ownership warning")).toBeNull();
     expect(status.textContent).not.toMatch(/legal/i);
@@ -450,7 +450,7 @@ describe("Active deck workspace", () => {
     renderSeasonVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
-    await user.click(within(deckPanel).getByRole("button", { name: "Copy Limit Deck", description: "Rename deck" }));
+    await user.click(within(deckPanel).getByRole("button", { name: "Rename deck" }));
     const field = within(deckPanel).getByLabelText("Deck name");
     await user.clear(field);
     await user.type(field, "Bolt Tribal{Enter}");
@@ -464,7 +464,7 @@ describe("Active deck workspace", () => {
     const renamedPanel = screen.getByRole("region", { name: "Bolt Tribal" });
     expect(within(renamedPanel).getByRole("heading", { name: "Bolt Tribal" })).toBeTruthy();
     // The deck keeps its cards and status.
-    expect(within(deckStatus(renamedPanel)).getByText("3 / 40 cards")).toBeTruthy();
+    expect(within(deckStatus(renamedPanel)).getByText("3 of 40 cards")).toBeTruthy();
     await waitFor(() =>
       expect(heard).toHaveBeenCalledWith(
         expect.objectContaining({ deckId: "season-deck-1", name: "Bolt Tribal", seasonId: "season-1", type: "deck-renamed" })
@@ -479,15 +479,16 @@ describe("Active deck workspace", () => {
     const switcher = await screen.findByRole("group", { name: "Workspace panes" });
     const [sourceButton, deckButton] = within(switcher).getAllByRole("button");
 
-    expect(sourceButton?.getAttribute("aria-label")).toBe("Vault workspace");
-    expect(deckButton?.getAttribute("aria-label")).toBe("Deck Builder workspace");
-    expect(sourceButton?.textContent).toBe("1Vault");
-    expect(deckButton?.textContent).toBe("2Deck");
+    // Each pane is named for what it shows, on phones as on desktop: an empty one for its home (#682).
+    expect(sourceButton?.getAttribute("aria-label")).toBe("Left home workspace");
+    expect(deckButton?.getAttribute("aria-label")).toBe("Right home workspace");
+    expect(sourceButton?.textContent).toBe("1Left home");
+    expect(deckButton?.textContent).toBe("2Right home");
     for (const step of switcher.querySelectorAll(".psl-vault-mobile-pane-step")) {
       expect(step.getAttribute("aria-hidden")).toBe("true");
     }
     expect(cssAtRuleBlock("@media screen and (max-width: 1050px)")).toMatch(
-      /\n {2}\.psl-active-deck-actions \.button \{\n {4}min-height: var\(--control-size\);/
+      /\n {2}\.psl-vault-context-row \.button \{\n {4}min-height: var\(--control-size\);/
     );
   });
 
@@ -501,22 +502,22 @@ describe("Active deck workspace", () => {
     await openSourceFromHome(user, "Card Search", "right");
 
     const [sourceButton, deckButton] = within(switcher).getAllByRole("button");
-    expect(sourceButton?.getAttribute("aria-label")).toBe("Card Search workspace");
-    expect(sourceButton?.textContent).toBe("1Card Search");
+    expect(sourceButton?.getAttribute("aria-label")).toBe("Card search workspace");
+    expect(sourceButton?.textContent).toBe("1Card search");
     expect(sourceButton?.getAttribute("aria-controls")).toBe("deck-builder-workspace-pane");
-    expect(deckButton?.getAttribute("aria-label")).toBe("Deck Builder workspace");
-    expect(deckButton?.textContent).toBe("2Deck");
+    expect(deckButton?.getAttribute("aria-label")).toBe("Decks workspace");
+    expect(deckButton?.textContent).toBe("2Decks");
     expect(deckButton?.getAttribute("aria-controls")).toBe("vault-workspace-pane");
 
     await user.click(sourceButton as HTMLElement);
-    expect(screen.getByRole("region", { name: "Right pane" }).className).toContain("psl-vault-mobile-pane-active");
+    expect(workspacePane("right").className).toContain("psl-vault-mobile-pane-active");
     await user.click(deckButton as HTMLElement);
-    expect(screen.getByRole("region", { name: "Left pane" }).className).toContain("psl-vault-mobile-pane-active");
+    expect(workspacePane("left").className).toContain("psl-vault-mobile-pane-active");
   });
 
   it.each([
     { workspace: "profile", source: "Vault" },
-    { workspace: "season", source: "Season Pool" }
+    { workspace: "season", source: "Season pool" }
   ])("labels the empty left pane as home while the right pane shows the $workspace source", async ({ workspace, source }) => {
     const isSeason = workspace === "season";
     globalThis.fetch = (isSeason ? seasonFetch() : profileFetch("owned-bolt")) as unknown as typeof fetch;
@@ -562,7 +563,7 @@ describe("Active deck workspace", () => {
     await addSearchCardToDeck(user, searchPanel, deckPanel, COUNTERSPELL_CARD);
     expect(await within(deckStatus(deckPanel)).findByText("Ownership warning")).toBeTruthy();
 
-    await user.click(within(deckPanel).getByRole("button", { name: "Vault" }));
+    await user.click(within(deckPanel).getByRole("tab", { name: "Vault" }));
     const vaultPanel = screen.getByRole("region", { name: "Vault" });
     await addSearchCardToVault(user, searchPanel, vaultPanel, COUNTERSPELL_CARD);
     const saveVault = screen.getByRole("button", { name: "Save Vault" });
@@ -576,7 +577,7 @@ describe("Active deck workspace", () => {
       expect(checksAfterSave).toBe(1);
     });
 
-    await user.click(within(vaultPanel).getByRole("button", { name: "Decks" }));
+    await user.click(within(vaultPanel).getByRole("tab", { name: "Decks" }));
     const reopenedDeckPanel = await openDeckFromHome(user, "Control");
     await waitFor(() => {
       expect(within(deckStatus(reopenedDeckPanel)).queryByText("Ownership warning")).toBeNull();
@@ -619,7 +620,7 @@ describe("Active deck workspace", () => {
 
     expect(within(deckPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
     const status = deckStatus(deckPanel);
-    expect(within(status).getByText("3 / 40 cards")).toBeTruthy();
+    expect(within(status).getByText("3 of 40 cards")).toBeTruthy();
     expect(within(status).queryByText("Unsaved changes")).toBeNull();
   });
 
@@ -658,7 +659,7 @@ describe("Active deck workspace", () => {
     fireEvent.dragEnd(handle, drag);
     await confirmStep(user, "Remove card");
     await waitFor(() => {
-      expect(within(deckStatus(deckPanel)).getByText("3 / 60 cards")).toBeTruthy();
+      expect(within(deckStatus(deckPanel)).getByText("3 of 60 cards")).toBeTruthy();
     });
 
     // The 24px box sits in a 44px label, and a click on the label toggles it too (#684).
@@ -683,7 +684,7 @@ describe("Active deck workspace", () => {
     expect(await screen.findByText("1 card removed from Burn. Save Deck to keep this.")).toBeTruthy();
 
     expect(deckListGroupNames(deckPanel)).toEqual(["Instants"]);
-    expect(within(deckStatus(deckPanel)).getByText("1 / 60 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText("1 of 60 cards")).toBeTruthy();
   }, 15000);
 
   it("keeps Delete from squeezing the card name and wraps row controls in narrow columns", () => {
@@ -827,22 +828,21 @@ describe("Active deck workspace", () => {
     expect(chartRows(deckPanel, "Mana value curve")).toEqual(["0: 0", "1: 1", "2: 1", "3: 0", "4: 0", "5: 1", "6: 0", "7+: 0"]);
   });
 
-  it("lists the season deck's matches in week order, each linking to its match page", async () => {
+  // The owner's decision in #674: no match information in the deck editor, played or not.
+  it("shows no match information in a season deck, played or not (#674)", async () => {
     globalThis.fetch = seasonFetch({
-      // The API sends the matches in week order, regular season first.
       matches: [
         seasonDeckMatch("match-week-1", 1, "Rival", true, [2, 1]),
-        seasonDeckMatch("match-week-2", 2, "Other", false, [1, 2]),
-        seasonDeckMatch("match-playoff-1", 1, "Finalist", true, [2, 0], true)
+        seasonDeckMatch("match-week-2", 2, "Other", false, [1, 2])
       ],
       stats: {
-        matches_played: 3,
-        match_wins: 2,
+        matches_played: 2,
+        match_wins: 1,
         match_losses: 1,
-        game_wins: 5,
+        game_wins: 3,
         game_losses: 3,
-        match_win_rate: "67%",
-        game_win_rate: "63%",
+        match_win_rate: "50%",
+        game_win_rate: "50%",
         last_played_at: "2026-07-11T20:00:00Z"
       }
     }) as unknown as typeof fetch;
@@ -851,42 +851,17 @@ describe("Active deck workspace", () => {
     renderSeasonVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
-    const matches = await within(deckPanel).findByRole("region", { name: "Matches with this deck" });
+    expect(await within(deckPanel).findByText("3 of 40 cards")).toBeTruthy();
 
-    // Match win rate is the main number.
-    expect(within(matches).getByText("67%").className).toContain("psl-deck-matches-main-rate");
-    expect(within(matches).getByText("match win rate")).toBeTruthy();
-    expect(within(matches).getByText("2-1 record")).toBeTruthy();
-    expect(within(matches).getByText("63% game win rate")).toBeTruthy();
-    const links = within(matches).getAllByRole("link");
-    expect(links.map((link) => link.getAttribute("aria-label"))).toEqual([
-      "Week 1 vs Rival: won 2-1",
-      "Week 2 vs Other: lost 1-2",
-      "Playoff round 1 vs Finalist: won 2-0"
-    ]);
-    expect(links.map((link) => link.getAttribute("href"))).toEqual([
-      "/seasons/season-1/matches/match-week-1",
-      "/seasons/season-1/matches/match-week-2",
-      "/seasons/season-1/matches/match-playoff-1"
-    ]);
-    expect(within(links[1] as HTMLElement).getByText("Lost")).toBeTruthy();
-    expect(within(links[1] as HTMLElement).getByText("1-2")).toBeTruthy();
-    expect(within(matches).queryByText("This deck hasn't been played yet.")).toBeNull();
+    expect(within(deckPanel).queryByRole("region", { name: "Matches with this deck" })).toBeNull();
+    expect(within(deckPanel).queryByText("match win rate")).toBeNull();
+    expect(within(deckPanel).queryByText("1-1 record")).toBeNull();
+    expect(within(deckPanel).queryByText("This deck hasn't been played yet.")).toBeNull();
+    expect(within(deckPanel).queryAllByRole("link")).toEqual([]);
   });
 
-  it("doesn't call a played season deck unplayed when its detail fails to load", async () => {
-    const baseFetch = seasonFetch({
-      stats: {
-        matches_played: 3,
-        match_wins: 2,
-        match_losses: 1,
-        game_wins: 5,
-        game_losses: 3,
-        match_win_rate: "67%",
-        game_win_rate: "63%",
-        last_played_at: "2026-07-11T20:00:00Z"
-      }
-    });
+  it("shows the error when a season deck's detail fails to load", async () => {
+    const baseFetch = seasonFetch();
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
       requestUrl(input).pathname.endsWith("/seasons/season-1/decks/user-1/season-deck-1")
         ? jsonResponse({ error: { code: "server_error", message: "Deck unavailable." } }, { status: 500 })
@@ -899,27 +874,6 @@ describe("Active deck workspace", () => {
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
 
     expect(await within(deckPanel).findByText("The request could not be completed. Please try again.")).toBeTruthy();
-    expect(within(deckPanel).queryByText("This deck hasn't been played yet.")).toBeNull();
-  });
-
-  it("says so when a season deck hasn't been played, and leaves profile decks without a match list", async () => {
-    globalThis.fetch = seasonFetch() as unknown as typeof fetch;
-    const user = userEvent.setup();
-
-    const season = renderSeasonVaultRoute();
-    await screen.findByRole("group", { name: "Workspace panes" });
-    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
-    const matches = await within(deckPanel).findByRole("region", { name: "Matches with this deck" });
-
-    expect(within(matches).getByText("This deck hasn't been played yet.")).toBeTruthy();
-    expect(within(matches).queryAllByRole("link")).toEqual([]);
-    season.unmount();
-
-    globalThis.fetch = profileFetch("owned-bolt") as unknown as typeof fetch;
-    renderVaultRoute();
-    await screen.findByRole("group", { name: "Workspace panes" });
-    const profileDeck = await createDeckFromHome(user, "Burn");
-    expect(within(profileDeck).queryByRole("region", { name: "Matches with this deck" })).toBeNull();
   });
 
   it("flows whole type groups into 1, 2 or 3 columns by deck pane width", () => {
@@ -931,9 +885,10 @@ describe("Active deck workspace", () => {
 });
 
 describe("Workspace pane collapse", () => {
+  // Each pane's edge bar names its module (#682).
   const workspaces = [
-    { workspace: "profile", source: "Vault", deck: "Burn" },
-    { workspace: "season", source: "Season Pool", deck: "Copy Limit Deck" }
+    { workspace: "profile", source: "Vault", deck: "Burn", deckModule: "Decks" },
+    { workspace: "season", source: "Season pool", deck: "Copy Limit Deck", deckModule: "Season decks" }
   ] as const;
 
   async function renderWorkspace(workspace: "profile" | "season") {
@@ -945,8 +900,8 @@ describe("Workspace pane collapse", () => {
       renderVaultRoute();
     }
     const switcher = await screen.findByRole("group", { name: "Workspace panes" });
-    const leftPane = screen.getByRole("region", { name: "Left pane" });
-    const rightPane = screen.getByRole("region", { name: "Right pane" });
+    const leftPane = workspacePane("left");
+    const rightPane = workspacePane("right");
     return { leftPane, rightPane, switcher, user, workspaceGrid: leftPane.parentElement as HTMLElement };
   }
 
@@ -956,7 +911,7 @@ describe("Workspace pane collapse", () => {
       const { leftPane, rightPane, switcher, user, workspaceGrid } = await renderWorkspace(workspace);
       await user.click(screen.getByRole("button", { name: new RegExp(`^open left ${source}$`, "i") }));
       const sourcePanel = screen.getByRole("region", { name: source });
-      const searchInput = within(sourcePanel).getByLabelText("Card search") as HTMLInputElement;
+      const searchInput = within(sourcePanel).getByLabelText("Card search", { selector: "input" }) as HTMLInputElement;
       await user.type(searchInput, "Bolt");
 
       const toggle = within(leftPane).getByRole("button", { name: "Collapse left pane" });
@@ -976,7 +931,7 @@ describe("Workspace pane collapse", () => {
       expect(screen.queryByRole("button", { name: "Collapse right pane" })).toBeNull();
 
       // The small-screen switcher keeps choosing panes while the desktop layout has one collapsed.
-      await user.click(within(switcher).getByRole("button", { name: "Deck Builder workspace" }));
+      await user.click(within(switcher).getByRole("button", { name: "Right home workspace" }));
       expect(rightPane.className).toContain("psl-vault-mobile-pane-active");
       await user.click(within(switcher).getByRole("button", { name: `${source} workspace` }));
       expect(leftPane.className).toContain("psl-vault-mobile-pane-active");
@@ -992,8 +947,8 @@ describe("Workspace pane collapse", () => {
   );
 
   it.each(workspaces)(
-    "collapses the right pane to a Deck edge bar and keeps the active deck ($workspace)",
-    async ({ workspace, deck }) => {
+    "collapses the right pane to a $deckModule edge bar and keeps the active deck ($workspace)",
+    async ({ workspace, deck, deckModule }) => {
       const { leftPane, rightPane, user, workspaceGrid } = await renderWorkspace(workspace);
       const deckPanel = workspace === "season" ? await openDeckFromHome(user, deck) : await createDeckFromHome(user, deck);
 
@@ -1005,9 +960,9 @@ describe("Workspace pane collapse", () => {
       expect(rightPane.className).toContain("psl-vault-pane-collapsed");
       expect(leftPane.className).not.toContain("psl-vault-pane-collapsed");
       expect(workspaceGrid.className).toContain("psl-vault-deck-workspace-right-collapsed");
-      expect(within(rightPane).getByRole("button", { name: "Expand right pane: Deck" })).toBe(toggle);
+      expect(within(rightPane).getByRole("button", { name: `Expand right pane: ${deckModule}` })).toBe(toggle);
       expect(toggle.getAttribute("aria-expanded")).toBe("false");
-      expect(toggle.textContent).toBe("Deck");
+      expect(toggle.textContent).toBe(deckModule);
       expect(screen.queryByRole("button", { name: "Collapse left pane" })).toBeNull();
 
       await user.click(toggle);
@@ -1133,7 +1088,7 @@ describe("Card pop-up usage", () => {
 
     expect(screen.queryByRole("dialog", { name: "Lightning Bolt details" })).toBeNull();
     const deckPanel = await screen.findByRole("region", { name: "Burn" });
-    expect(await within(deckStatus(deckPanel)).findByText("2 / 60 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText("2 of 60 cards")).toBeTruthy();
     // The Vault pane stays open next to the deck.
     expect(screen.getByRole("region", { name: "Vault" })).toBe(vaultPanel);
   });
@@ -1145,8 +1100,8 @@ describe("Card pop-up usage", () => {
 
     renderSeasonVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
-    await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
-    const poolPanel = screen.getByRole("region", { name: "Season Pool" });
+    await user.click(screen.getByRole("button", { name: "Open left Season pool" }));
+    const poolPanel = screen.getByRole("region", { name: "Season pool" });
     const poolCard = await within(poolPanel).findByRole("article", { name: "Lightning Bolt" });
     await user.click(within(poolCard).getByRole("button", { name: "View details for Lightning Bolt" }));
 
@@ -1168,11 +1123,11 @@ describe("Card pop-up usage", () => {
 
     expect(screen.queryByRole("dialog", { name: "Lightning Bolt details" })).toBeNull();
     const deckPanel = await screen.findByRole("region", { name: "Copy Limit Deck" });
-    expect(await within(deckStatus(deckPanel)).findByText("3 / 40 cards")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Season Pool" })).toBe(poolPanel);
+    expect(await within(deckStatus(deckPanel)).findByText("3 of 40 cards")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Season pool" })).toBe(poolPanel);
     // Small screens show only the active pane, so the new Deck pane becomes it.
-    expect(screen.getByRole("region", { name: "Right pane" }).className).toContain("psl-vault-mobile-pane-active");
-    expect(screen.getByRole("button", { name: "Deck Builder workspace" }).getAttribute("aria-pressed")).toBe("true");
+    expect(workspacePane("right").className).toContain("psl-vault-mobile-pane-active");
+    expect(screen.getByRole("button", { name: "Season decks workspace" }).getAttribute("aria-pressed")).toBe("true");
   });
 
   it("opens a Vault card in the in-page pop-up with the Vault's usage, never in a window (#523)", async () => {
@@ -1201,8 +1156,8 @@ describe("Card pop-up usage", () => {
 
     renderSeasonVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
-    await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
-    const poolPanel = screen.getByRole("region", { name: "Season Pool" });
+    await user.click(screen.getByRole("button", { name: "Open left Season pool" }));
+    const poolPanel = screen.getByRole("region", { name: "Season pool" });
     const poolCard = await within(poolPanel).findByRole("article", { name: "Lightning Bolt" });
     await user.click(within(poolCard).getByRole("button", { name: "View details for Lightning Bolt" }));
 
@@ -1221,12 +1176,12 @@ describe("Card pop-up usage", () => {
     await screen.findByRole("group", { name: "Workspace panes" });
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck", "left");
     await within(deckPanel).findAllByRole("button", { name: "View details for Lightning Bolt" });
-    await user.click(screen.getByRole("button", { name: "Open right Season Pool" }));
+    await user.click(screen.getByRole("button", { name: "Open right Season pool" }));
     // On a phone, the player has switched to the Season Pool.
-    await user.click(screen.getByRole("button", { name: "Season Pool workspace" }));
-    const leftPane = screen.getByRole("region", { name: "Left pane" });
+    await user.click(screen.getByRole("button", { name: "Season pool workspace" }));
+    const leftPane = workspacePane("left");
     expect(leftPane.className).not.toContain("psl-vault-mobile-pane-active");
-    const poolPanel = screen.getByRole("region", { name: "Season Pool" });
+    const poolPanel = screen.getByRole("region", { name: "Season pool" });
     const poolCard = await within(poolPanel).findByRole("article", { name: "Lightning Bolt" });
     await user.click(within(poolCard).getByRole("button", { name: "View details for Lightning Bolt" }));
     const tag = await screen.findByRole("button", { name: "Open Copy Limit Deck, 3 copies" });
@@ -1237,7 +1192,7 @@ describe("Card pop-up usage", () => {
     await user.click(tag);
 
     expect(leftPane.className).toContain("psl-vault-mobile-pane-active");
-    expect(screen.getByRole("button", { name: "Deck Builder workspace" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Season decks workspace" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("region", { name: "Copy Limit Deck" })).toBe(deckPanel);
   });
 
@@ -1364,8 +1319,8 @@ describe("Season Pool ownership", () => {
     globalThis.fetch = includedPlainsPoolFetch(extraCards) as unknown as typeof fetch;
     renderSeasonVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
-    await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
-    const poolPanel = screen.getByRole("region", { name: "Season Pool" });
+    await user.click(screen.getByRole("button", { name: "Open left Season pool" }));
+    const poolPanel = screen.getByRole("region", { name: "Season pool" });
     await within(poolPanel).findByRole("article", { name: "Plains" });
     return poolPanel;
   }
@@ -1392,8 +1347,8 @@ describe("Season Pool ownership", () => {
 
     renderSeasonVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
-    await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
-    const poolPanel = screen.getByRole("region", { name: "Season Pool" });
+    await user.click(screen.getByRole("button", { name: "Open left Season pool" }));
+    const poolPanel = screen.getByRole("region", { name: "Season pool" });
     const plainsTile = await within(poolPanel).findByRole("article", { name: "Plains" });
     expect(within(plainsTile).getByText("Included")).toBeTruthy();
     // On a tile the tag sits over the card image, like the copy count.
@@ -1405,7 +1360,7 @@ describe("Season Pool ownership", () => {
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
     await addVaultCardToDeck(user, poolPanel, deckPanel, { name: "Plains", query: "Plains" }, 3);
 
-    expect(await within(deckStatus(deckPanel)).findByText("6 / 40 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText("6 of 40 cards")).toBeTruthy();
     expect(within(deckStatus(deckPanel)).queryByText("Ownership warning")).toBeNull();
     await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
     const plainsRow = deckListRow(deckPanel, "Plains");
@@ -1419,12 +1374,12 @@ describe("Season Pool ownership", () => {
     const poolPanel = await openIncludedPlainsPool(user);
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
     const plainsTile = await selectTileCopies(user, poolPanel, "Plains", 5);
-    expect(within(plainsTile).getByLabelText("6 selected Plains cards").textContent).toBe("x6");
+    expect(within(plainsTile).getByLabelText("6 selected Plains cards").textContent).toBe("6");
 
     dragSelectedTileToTarget(plainsTile, deckPanel);
 
     // The deck already plays 3 Lightning Bolt.
-    expect(await within(deckStatus(deckPanel)).findByText("9 / 40 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText("9 of 40 cards")).toBeTruthy();
     expect(within(deckStatus(deckPanel)).queryByText("Ownership warning")).toBeNull();
     await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
     const plainsRow = deckListRow(deckPanel, "Plains");
@@ -1455,14 +1410,14 @@ describe("Season Pool ownership", () => {
         .sort();
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
     await addVaultCardToDeck(user, poolPanel, deckPanel, { name: "Plains", query: "Plains" });
-    await user.click(within(poolPanel).getByRole("button", { name: "Reset" }));
+    await user.click(within(poolPanel).getByRole("button", { name: "Clear all" }));
     expect(within(poolPanel).getByText("1-6 out of 6 cards")).toBeTruthy();
     expect(within(poolPanel).getByText("5 printings · 7 copies")).toBeTruthy();
 
     await user.click(within(poolPanel).getByRole("checkbox", { name: "Hide lands" }));
 
     expect(shownCards()).toEqual(["Lightning Bolt", "Search for Azcanta"]);
-    expect(within(poolPanel).getByText("1-2 out of 2 cards (lands hidden)")).toBeTruthy();
+    expect(within(poolPanel).getByText("1-2 out of 2 cards · lands hidden")).toBeTruthy();
     expect(within(poolPanel).getByText("5 printings · 7 copies")).toBeTruthy();
     expect(within(deckPanel).getByRole("article", { name: "Plains" })).toBeTruthy();
     expect(window.localStorage.getItem("psl.seasonPool.hideLands")).toBe("true");
@@ -1475,10 +1430,10 @@ describe("Season Pool ownership", () => {
     const user = userEvent.setup();
     const poolPanel = await openIncludedPlainsPool(user);
     const plainsTile = await selectTileCopies(user, poolPanel, "Plains", 24);
-    expect(within(plainsTile).getByLabelText("20 selected Plains cards").textContent).toBe("x20");
+    expect(within(plainsTile).getByLabelText("20 selected Plains cards").textContent).toBe("20");
     // A new selection re-checks every selected count against its limit.
     await user.click(within(poolPanel).getByRole("checkbox", { name: "Select Lightning Bolt" }));
-    expect(within(plainsTile).getByLabelText("20 selected Plains cards").textContent).toBe("x20");
+    expect(within(plainsTile).getByLabelText("20 selected Plains cards").textContent).toBe("20");
 
     const viewGroup = within(poolPanel).getByRole("group", { name: "Season Pool card view" });
     await user.click(within(viewGroup).getByRole("button", { name: "Table view" }));
@@ -1508,7 +1463,7 @@ describe("Season Pool ownership", () => {
     // Nothing changes: the Plains stays included and keeps its selected copies.
     const keptPlains = within(poolPanel).getByRole("article", { name: "Plains" });
     expect(within(keptPlains).getByText("Included")).toBeTruthy();
-    expect(within(keptPlains).getByLabelText("3 selected Plains cards").textContent).toBe("x3");
+    expect(within(keptPlains).getByLabelText("3 selected Plains cards").textContent).toBe("3");
   });
 
   it.each([
@@ -1521,7 +1476,7 @@ describe("Season Pool ownership", () => {
     const poolPanel = await openIncludedPlainsPool(user);
     // The deck plays all 3 pooled Lightning Bolt.
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
-    expect(await within(deckStatus(deckPanel)).findByText("3 / 40 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText("3 of 40 cards")).toBeTruthy();
     const viewGroup = within(poolPanel).getByRole("group", { name: "Season Pool card view" });
     await user.click(within(viewGroup).getByRole("button", { name: view }));
     const checkbox = within(poolPanel).getByRole("checkbox", { name: "Select Lightning Bolt" });
@@ -1542,7 +1497,7 @@ describe("Season Pool ownership", () => {
 
     // A drop on the season deck still adds the card and leaves the pool as it is.
     dragSelectedTileToTarget(source, deckPanel);
-    expect(await within(deckStatus(deckPanel)).findByText("4 / 40 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText("4 of 40 cards")).toBeTruthy();
     expect(within(poolPanel).getByText("1 printing · 3 copies")).toBeTruthy();
   });
 
@@ -1580,7 +1535,7 @@ describe("Season Pool ownership", () => {
     const poolPanel = await openIncludedPlainsPool(user);
     const boltTile = await selectTileCopies(user, poolPanel, "Lightning Bolt", 4);
 
-    expect(within(boltTile).getByLabelText("3 selected Lightning Bolt cards").textContent).toBe("x3");
+    expect(within(boltTile).getByLabelText("3 selected Lightning Bolt cards").textContent).toBe("3");
   });
 
   it("still stops a profile Vault card at its owned copies", async () => {
@@ -1594,7 +1549,7 @@ describe("Season Pool ownership", () => {
     // 2 personal copies and 1 held by a season.
     const boltTile = await selectTileCopies(user, vaultPanel, "Lightning Bolt", 4);
 
-    expect(within(boltTile).getByLabelText("3 selected Lightning Bolt cards").textContent).toBe("x3");
+    expect(within(boltTile).getByLabelText("3 selected Lightning Bolt cards").textContent).toBe("3");
   });
   // Every finish counting toward ownership, and snow basics keeping both warnings, are the
   // server's rules now (#495): backend/tests/test_connected_areas.py checks them.
@@ -1679,7 +1634,7 @@ describe("Edits made while a save runs", () => {
 
       await within(deckPanel).findByRole("button", { name: "Save Deck" });
       const status = deckStatus(deckPanel);
-      expect(within(status).getByText(addedDuringSave ? "2 / 60 cards" : "1 / 60 cards")).toBeTruthy();
+      expect(within(status).getByText(addedDuringSave ? "2 of 60 cards" : "1 of 60 cards")).toBeTruthy();
       expect(within(status).queryByText("Unsaved changes") !== null).toBe(addedDuringSave);
     }
   );
@@ -1689,33 +1644,33 @@ describe("Edits made while a save runs", () => {
     const user = userEvent.setup();
     renderSeasonVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
-    await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
-    const poolPanel = screen.getByRole("region", { name: "Season Pool" });
+    await user.click(screen.getByRole("button", { name: "Open left Season pool" }));
+    const poolPanel = screen.getByRole("region", { name: "Season pool" });
     await within(poolPanel).findByRole("article", { name: "Lightning Bolt" });
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
-    expect(await within(deckStatus(deckPanel)).findByText("3 / 40 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText("3 of 40 cards")).toBeTruthy();
     const addPooledBolt = async () => {
       await user.click(within(poolPanel).getByRole("checkbox", { name: "Select Lightning Bolt" }));
       dragSelectedTileToTarget(within(poolPanel).getByRole("article", { name: "Lightning Bolt" }), deckPanel);
     };
 
     await addPooledBolt();
-    expect(await within(deckStatus(deckPanel)).findByText("4 / 40 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText("4 of 40 cards")).toBeTruthy();
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
     await confirmStep(user, "Save Deck");
     await waitFor(() => expect(save.answer).toBeDefined());
     await addPooledBolt();
-    expect(await within(deckStatus(deckPanel)).findByText("5 / 40 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText("5 of 40 cards")).toBeTruthy();
     await act(async () => save.answer?.(jsonResponse(seasonDeckDetail(4))));
 
     await within(deckPanel).findByRole("button", { name: "Save Deck" });
-    expect(within(deckStatus(deckPanel)).getByText("5 / 40 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText("5 of 40 cards")).toBeTruthy();
     expect(within(deckStatus(deckPanel)).getByText("Unsaved changes")).toBeTruthy();
 
     // Discard goes back to the deck the server acknowledged, not to the one from before the save.
     await user.click(within(deckPanel).getByRole("button", { name: "Discard Deck" }));
     await confirmStep(user, "Discard Deck");
-    expect(within(deckStatus(deckPanel)).getByText("4 / 40 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText("4 of 40 cards")).toBeTruthy();
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
   });
 
@@ -1732,7 +1687,7 @@ describe("Edits made while a save runs", () => {
     const searchPanel = await openSourceFromHome(user, "Card Search");
     await dropBoltOnDeckTile(user, searchPanel);
     const deckPanel = await openDeckFromHome(user, "Deck 1");
-    expect(await within(deckStatus(deckPanel)).findByText("2 / 60 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText("2 of 60 cards")).toBeTruthy();
     expect(within(deckStatus(deckPanel)).getByText("Unsaved changes")).toBeTruthy();
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
     await confirmStep(user, "Save Deck");
@@ -1747,7 +1702,7 @@ describe("Edits made while a save runs", () => {
     await act(async () => save.answer?.(jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_SERRA, SAVED_BOLT] }))));
 
     await within(deckPanel).findByRole("button", { name: "Save Deck" });
-    expect(within(deckStatus(deckPanel)).getByText("2 / 60 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText("2 of 60 cards")).toBeTruthy();
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
   });
 
@@ -1765,7 +1720,7 @@ describe("Edits made while a save runs", () => {
     // The saved Serra Angel and Lightning Bolt survive Discard; only the card added during the save goes.
     await user.click(within(deckPanel).getByRole("button", { name: "Discard Deck" }));
     await confirmStep(user, "Discard Deck");
-    expect(within(deckStatus(deckPanel)).getByText("2 / 60 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText("2 of 60 cards")).toBeTruthy();
     expect(within(deckPanel).queryByRole("article", { name: "Counterspell" })).toBeNull();
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
   });
@@ -1782,7 +1737,7 @@ describe("Edits made while a save runs", () => {
     await act(async () => save.answer?.(jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_SERRA, SAVED_BOLT] }))));
 
     await within(reopenedPanel).findByRole("button", { name: "Save Deck" });
-    expect(within(deckStatus(reopenedPanel)).getByText("1 / 60 cards")).toBeTruthy();
+    expect(within(deckStatus(reopenedPanel)).getByText("1 of 60 cards")).toBeTruthy();
     expect(within(reopenedPanel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
     expect(within(deckStatus(reopenedPanel)).getByText("Unsaved changes")).toBeTruthy();
 
@@ -1796,7 +1751,7 @@ describe("Edits made while a save runs", () => {
     await user.click(within(reopenedPanel).getByRole("button", { name: "Discard Deck" }));
     await confirmStep(user, "Discard Deck");
     expect(await screen.findByText("Deck changes discarded.")).toBeTruthy();
-    expect(within(deckStatus(reopenedPanel)).getByText("2 / 60 cards")).toBeTruthy();
+    expect(within(deckStatus(reopenedPanel)).getByText("2 of 60 cards")).toBeTruthy();
     expect(within(deckStatus(reopenedPanel)).queryByText("Unsaved changes")).toBeNull();
   });
 });
@@ -1820,7 +1775,7 @@ describe("Drops on a deck before it loads", () => {
     await dropBoltOnDeckTile(user, searchPanel);
 
     const deckPanel = await openDeckFromHome(user, "Deck 1");
-    expect(await within(deckStatus(deckPanel)).findByText("2 / 60 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText("2 of 60 cards")).toBeTruthy();
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
     await confirmStep(user, "Save Deck");
 
@@ -1855,7 +1810,7 @@ describe("Drops on a deck before it loads", () => {
 
     await act(async () => answerLoad?.(jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_SERRA] }))));
 
-    expect(await within(deckStatus(deckPanel)).findByText("2 / 60 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText("2 of 60 cards")).toBeTruthy();
     expect(within(deckPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
     expect(within(deckPanel).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
     // The drop waited for the load already out instead of sending another.
@@ -1886,7 +1841,7 @@ describe("Drops on a deck before it loads", () => {
     // Opening the deck loads it again, now without the dropped card: nothing to save.
     const deckPanel = await openDeckFromHome(user, "Deck 1");
     expect(await within(deckPanel).findByRole("article", { name: "Serra Angel" })).toBeTruthy();
-    expect(within(deckStatus(deckPanel)).getByText("1 / 60 cards")).toBeTruthy();
+    expect(within(deckStatus(deckPanel)).getByText("1 of 60 cards")).toBeTruthy();
     expect(within(deckPanel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
     expect(within(deckPanel).getByRole("button", { name: "Save Deck" })).toHaveProperty("disabled", true);
     expect(sentDeckCards(SAVE_PATH)).toBeUndefined();
@@ -1898,16 +1853,16 @@ describe("Drops on a deck before it loads", () => {
     const user = userEvent.setup();
     renderSeasonVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
-    await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
-    const poolPanel = screen.getByRole("region", { name: "Season Pool" });
+    await user.click(screen.getByRole("button", { name: "Open left Season pool" }));
+    const poolPanel = screen.getByRole("region", { name: "Season pool" });
     const boltTile = await within(poolPanel).findByRole("article", { name: "Lightning Bolt" });
-    await user.click(screen.getByRole("button", { name: "Open right Season Decks" }));
+    await user.click(screen.getByRole("button", { name: "Open right Season decks" }));
     const deckTile = await screen.findByRole("article", { name: "Copy Limit Deck deck" });
     await user.click(within(boltTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
     dragSelectedTileToTarget(boltTile, deckTile);
 
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
-    expect(await within(deckStatus(deckPanel)).findByText("4 / 40 cards")).toBeTruthy();
+    expect(await within(deckStatus(deckPanel)).findByText("4 of 40 cards")).toBeTruthy();
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
     await confirmStep(user, "Save Deck");
 
@@ -2135,8 +2090,8 @@ describe("Export buttons (#274)", () => {
 
     renderSeasonVaultRoute();
     await screen.findByRole("group", { name: "Workspace panes" });
-    await user.click(screen.getByRole("button", { name: "Open left Season Pool" }));
-    const poolPanel = screen.getByRole("region", { name: "Season Pool" });
+    await user.click(screen.getByRole("button", { name: "Open left Season pool" }));
+    const poolPanel = screen.getByRole("region", { name: "Season pool" });
     await within(poolPanel).findByRole("article", { name: "Lightning Bolt" });
 
     await user.click(within(poolPanel).getByRole("button", { name: "Export" }));

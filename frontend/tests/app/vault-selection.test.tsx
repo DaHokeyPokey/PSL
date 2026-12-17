@@ -19,7 +19,8 @@ import {
   addSearchCardToDeck,
   addVaultCardToDeck,
   createDeckFromHome,
-
+  workspacePane,
+  paneShowing,
 } from "./vault-test-support";
 
 describe("Vault selection and quantities", () => {
@@ -47,14 +48,14 @@ describe("Vault selection and quantities", () => {
     await user.click(sourceCheckbox);
 
     expect((sourceCheckbox as HTMLInputElement).checked).toBe(true);
-    expect(within(searchPanel).getByRole("button", { name: "Vault" })).toBeTruthy();
+    expect(within(searchPanel).getByRole("tab", { name: "Vault" })).toBeTruthy();
     expect(within(searchPanel).queryByRole("button", { name: "Card Search" })).toBeNull();
     const sourceSelectAllButton = within(searchPanel).getByRole("button", { name: "Select all source cards" });
     const sourceSelectNoneButton = within(searchPanel).getByRole("button", { name: "Select none source cards" });
-    expect(sourceSelectAllButton.textContent).toContain("All");
-    expect(sourceSelectAllButton.textContent).not.toContain("Select all");
-    expect(sourceSelectNoneButton.textContent).toContain("None");
-    expect(sourceSelectNoneButton.textContent).not.toContain("Select none");
+    // The selection bar spells its links out (#674).
+    expect(sourceSelectAllButton.textContent).toBe("Select all");
+    expect(sourceSelectNoneButton.textContent).toBe("Select none");
+    expect(sourceSelectAllButton.closest(".psl-vault-selection-bar")).toBeTruthy();
     expect(within(searchPanel).getAllByRole("checkbox", { name: /^Select / })).toHaveLength(100);
 
     await user.click(sourceSelectAllButton);
@@ -92,49 +93,32 @@ describe("Vault selection and quantities", () => {
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const rightVaultPanel = await openSourceFromHome(user, "Vault", "right");
     await addSearchCardToVault(user, searchPanel, rightVaultPanel, BASE_LIGHTNING_BOLT_CARD, 4);
-    await user.click(screen.getByRole("button", { name: "Right home" }));
     const deckPanel = await createDeckFromHome(user, "Quantity Deck");
 
     await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query);
-    const getSearchPanel = () => screen.getByRole("region", { name: "Card Search" });
+    const getSearchPanel = () => screen.getByRole("region", { name: "Card search" });
     const getSearchLightningTile = () => getNamedCardTile(getSearchPanel(), BASE_LIGHTNING_BOLT_CARD);
     let searchLightningTile = await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
     await user.click(within(searchLightningTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
     searchLightningTile = getSearchLightningTile();
+    // A selected tile shows its − / + stepper without hover (#674).
     const searchQuantityBadge = within(searchLightningTile).getByLabelText("1 selected Lightning Bolt card");
-    expect(searchQuantityBadge.textContent).toBe("x1");
+    expect(searchQuantityBadge.textContent).toBe("1");
     await user.unhover(searchLightningTile);
-    expect(within(searchLightningTile).queryByRole("button", { name: "Add one Lightning Bolt" })).toBeNull();
-    await user.hover(searchLightningTile);
-    await waitFor(() => {
-      expect(within(searchLightningTile).getByRole("button", { name: "Add one Lightning Bolt" })).toBeTruthy();
-    });
-    fireEvent.click(within(searchLightningTile).getByRole("button", { name: "Add one Lightning Bolt" }));
-    searchLightningTile = getSearchLightningTile();
-    await user.hover(searchLightningTile);
-    await waitFor(() => {
-      expect(within(searchLightningTile).getByRole("button", { name: "Add one Lightning Bolt" })).toBeTruthy();
-    });
-    fireEvent.click(within(searchLightningTile).getByRole("button", { name: "Add one Lightning Bolt" }));
-    searchLightningTile = getSearchLightningTile();
-    await user.hover(searchLightningTile);
-    await waitFor(() => {
-      expect(within(searchLightningTile).getByRole("button", { name: "Add one Lightning Bolt" })).toBeTruthy();
-    });
-    fireEvent.click(within(searchLightningTile).getByRole("button", { name: "Add one Lightning Bolt" }));
+    for (let index = 0; index < 3; index += 1) {
+      fireEvent.click(within(getSearchLightningTile()).getByRole("button", { name: "Add one Lightning Bolt" }));
+    }
     searchLightningTile = getSearchLightningTile();
     await waitFor(() => {
-      expect(within(searchLightningTile).getByLabelText("4 selected Lightning Bolt cards").textContent).toBe("x4");
+      expect(within(searchLightningTile).getByLabelText("4 selected Lightning Bolt cards").textContent).toBe("4");
     });
-    await user.unhover(searchLightningTile);
-    expect(within(searchLightningTile).queryByRole("button", { name: "Add one Lightning Bolt" })).toBeNull();
 
     dragSelectedTileToTarget(searchLightningTile, deckPanel);
     await waitFor(() => {
       expect(within(deckPanel).getByLabelText("4 cards in Lightning Bolt stack").textContent).toBe("x4");
     });
 
-    await user.click(within(searchPanel).getByRole("button", { name: "Vault" }));
+    await user.click(within(searchPanel).getByRole("tab", { name: "Vault" }));
     const leftVaultPanel = screen.getByRole("region", { name: "Vault" });
     await searchPaneCards(user, leftVaultPanel, BASE_LIGHTNING_BOLT_CARD.query);
     const getLeftVaultPanel = () => screen.getByRole("region", { name: "Vault" });
@@ -143,26 +127,15 @@ describe("Vault selection and quantities", () => {
     await user.click(within(vaultLightningTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
     vaultLightningTile = getVaultLightningTile();
     const vaultQuantityBadge = within(vaultLightningTile).getByLabelText("1 selected Lightning Bolt card");
-    expect(vaultQuantityBadge.textContent).toBe("x1");
+    expect(vaultQuantityBadge.textContent).toBe("1");
     await user.unhover(vaultLightningTile);
-    expect(within(vaultLightningTile).queryByRole("button", { name: "Add one Lightning Bolt" })).toBeNull();
-    await user.hover(vaultLightningTile);
-    await waitFor(() => {
-      expect(within(vaultLightningTile).getByRole("button", { name: "Add one Lightning Bolt" })).toBeTruthy();
-    });
-    fireEvent.click(within(vaultLightningTile).getByRole("button", { name: "Add one Lightning Bolt" }));
-    vaultLightningTile = getVaultLightningTile();
-    await user.hover(vaultLightningTile);
-    await waitFor(() => {
-      expect(within(vaultLightningTile).getByRole("button", { name: "Add one Lightning Bolt" })).toBeTruthy();
-    });
-    fireEvent.click(within(vaultLightningTile).getByRole("button", { name: "Add one Lightning Bolt" }));
+    for (let index = 0; index < 2; index += 1) {
+      fireEvent.click(within(getVaultLightningTile()).getByRole("button", { name: "Add one Lightning Bolt" }));
+    }
     vaultLightningTile = getVaultLightningTile();
     await waitFor(() => {
-      expect(within(vaultLightningTile).getByLabelText("3 selected Lightning Bolt cards").textContent).toBe("x3");
+      expect(within(vaultLightningTile).getByLabelText("3 selected Lightning Bolt cards").textContent).toBe("3");
     });
-    await user.unhover(vaultLightningTile);
-    expect(within(vaultLightningTile).queryByRole("button", { name: "Add one Lightning Bolt" })).toBeNull();
 
     dragSelectedTileToTarget(vaultLightningTile, deckPanel);
     await waitFor(() => {
@@ -195,7 +168,7 @@ describe("Vault selection and quantities", () => {
 
     lightningTile = getNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
     await waitFor(() => {
-      expect(within(lightningTile).getByLabelText("3 selected Lightning Bolt cards").textContent).toBe("x3");
+      expect(within(lightningTile).getByLabelText("3 selected Lightning Bolt cards").textContent).toBe("3");
     });
 
     dragSelectedTileToTarget(lightningTile, vaultHomeCard);
@@ -255,7 +228,6 @@ describe("Vault selection and quantities", () => {
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const vaultPanel = await openSourceFromHome(user, "Vault", "right");
     await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD, 3);
-    await user.click(screen.getByRole("button", { name: "Left home" }));
     const deckPanel = await createDeckFromHome(user, "Drag Out Deck", "left");
     await addVaultCardToDeck(user, vaultPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD, 3);
 
@@ -307,12 +279,13 @@ describe("Vault selection and quantities", () => {
     let vaultLightningTile = await findNamedCardTile(rightVaultPanel, BASE_LIGHTNING_BOLT_CARD);
     expect(vaultLightningTile).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Right home" }));
-    const reopenedVaultHomeCard = screen.getByRole("button", { name: /open right vault/i });
+    // Switched away by its tab, the Vault takes a card dropped on the Vault tab and opens again, as its tile did (#674).
+    await user.click(within(rightVaultPanel).getByRole("tab", { name: "Decks" }));
+    const vaultTab = within(workspacePane("right")).getByRole("tab", { name: "Vault" });
     await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query);
     lightningTile = await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
-    dragSelectedTileToTarget(lightningTile, reopenedVaultHomeCard);
-    const reopenedRightVaultPanel = await screen.findByRole("region", { name: "Vault" });
+    dragSelectedTileToTarget(lightningTile, vaultTab);
+    const reopenedRightVaultPanel = await paneShowing(workspacePane("right"), "Vault");
     await waitFor(() => {
       vaultLightningTile = getNamedCardTile(reopenedRightVaultPanel, BASE_LIGHTNING_BOLT_CARD);
       expect(within(vaultLightningTile).getByLabelText("2 cards in Lightning Bolt stack").textContent).toBe("x2");
@@ -332,7 +305,6 @@ describe("Vault selection and quantities", () => {
     expect(drag.dataTransfer.setDragImage).toHaveBeenCalledOnce();
     fireEvent.dragEnd(lightningTile, drag);
 
-    await user.click(screen.getByRole("button", { name: "Right home" }));
     await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query);
     lightningTile = await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
     const deckPanel = await createDeckFromHome(user, "Unselected Drag Deck");
@@ -342,7 +314,7 @@ describe("Vault selection and quantities", () => {
       expect(within(deckPanel).getByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeTruthy();
     });
 
-    await user.click(within(searchPanel).getByRole("button", { name: "Vault" }));
+    await user.click(within(searchPanel).getByRole("tab", { name: "Vault" }));
     const leftVaultPanel = screen.getByRole("region", { name: "Vault" });
     vaultLightningTile = await findNamedCardTile(leftVaultPanel, BASE_LIGHTNING_BOLT_CARD);
     dragSelectedTileToTarget(vaultLightningTile, deckPanel);
@@ -379,7 +351,7 @@ describe("Vault selection and quantities", () => {
       expect(screen.getByText("101-200 out of 305 cards")).toBeTruthy();
     });
     expect(
-      within(screen.getByRole("region", { name: "Card Search" })).queryByRole("button", {
+      within(screen.getByRole("region", { name: "Card search" })).queryByRole("button", {
         name: "Select all source cards"
       })
     ).toBeNull();

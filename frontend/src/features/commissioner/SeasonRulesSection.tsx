@@ -13,7 +13,8 @@ import {
 } from "../../api/seasons";
 import { formatLocalDate, formatLogTime } from "../../app/formatTime";
 import {
-  announce,
+  answerOpenerRequest,
+  askOpener,
   OPENER_UNREACHABLE,
   openViewerWindow,
   PAGE_ID,
@@ -24,7 +25,7 @@ import {
 import { ToastNotification } from "../../components/ToastNotification";
 import { useConfirmAction } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
-import { safeSeasonError } from "../seasons/seasonErrors";
+import { safeSeasonError, safeSeasonWindowError } from "../seasons/seasonErrors";
 import { SeasonRulesMarkdown } from "../seasons/SeasonRulesMarkdown";
 import { SeasonRulesEditor } from "./SeasonRulesEditor";
 
@@ -118,19 +119,24 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
     }
   }
 
-  // A version's own Restore, from its window: only for this page and this season. The window asked first and closes,
-  // so this page says it worked (#361).
+  // A version's own Restore, from its window: only for this page and this season. The window asked first and closes
+  // once this page answers, so this page says it worked (#361, #755). It also asks whether the editor has unsaved
+  // changes, so its confirm can warn about them as the in-page restore does.
   useAnnouncements((message) => {
+    if (message.type === "rules-editor-query" && message.pageId === PAGE_ID && message.seasonId === seasonId) {
+      answerOpenerRequest(message, { dirty: !isUnchanged });
+    }
     if (message.type === "rules-version-restore" && message.pageId === PAGE_ID && message.seasonId === seasonId) {
       setRulesText(message.rulesText);
       showSuccess(RULES_VERSION_RESTORED);
+      answerOpenerRequest(message);
     }
   });
 
   // Its own window (#475); the in-page pop-up when the browser blocks it or the screen is narrow.
   async function viewVersion(version: SeasonRulesVersion) {
     const outcome = openViewerWindow(
-      "rules",
+      "rules-version",
       `/window/seasons/${encodeURIComponent(seasonId)}/rules/versions/${encodeURIComponent(version.id)}?opener=${PAGE_ID}`
     );
     if (outcome === "window") {
@@ -302,6 +308,8 @@ export function SeasonRulesVersionWindow() {
     null
   );
   const [error, setError] = useState<string | null>(null);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [isAsking, setIsAsking] = useState(false);
   const { confirmAction, confirmElements } = useConfirmAction();
 
   useEffect(() => {
@@ -322,7 +330,7 @@ export function SeasonRulesVersionWindow() {
       })
       .catch((caught: unknown) => {
         if (isMounted) {
-          setError(safeSeasonError(caught, "We could not load that version."));
+          setError(safeSeasonWindowError(caught, "We could not load that version."));
         }
       });
     return () => {
@@ -330,22 +338,36 @@ export function SeasonRulesVersionWindow() {
     };
   }, [seasonId, versionId]);
 
-  // Asks first; the page that opened the window says it worked, and an unreachable one keeps the step open (#361).
-  function restore() {
-    if (viewed && openerId && seasonId) {
-      confirmAction({
-        confirmLabel: "Restore",
-        message: "Replace the rules text in the editor that opened this window with this version? Save rules there to keep it.",
-        run: () => {
-          if (!announce({ pageId: openerId, rulesText: viewed.rulesText, seasonId, type: "rules-version-restore" })) {
-            throw new Error(`${OPENER_UNREACHABLE} Restore this version from there.`);
-          }
-          window.close();
-          return null;
-        },
-        title: "Restore rules version"
-      });
+  // Asks the editor that opened the window about unsaved changes, then confirms, in red over them as the in-page
+  // restore does. The window closes only once that page answers that it took the text; otherwise it stays (#361, #755).
+  async function restore() {
+    if (!viewed || !openerId || !seasonId) {
+      return;
     }
+    const unreachable = `${OPENER_UNREACHABLE} Restore this version from there.`;
+    setRestoreError(null);
+    setIsAsking(true);
+    const editor = await askOpener({ pageId: openerId, seasonId, type: "rules-editor-query" });
+    setIsAsking(false);
+    if (!editor) {
+      setRestoreError(unreachable);
+      return;
+    }
+    confirmAction({
+      confirmLabel: "Restore",
+      danger: editor.dirty === true,
+      message: editor.dirty
+        ? "Replace the rules text in the editor that opened this window with this version? Its unsaved changes are lost. Save rules there to keep this version."
+        : "Replace the rules text in the editor that opened this window with this version? Save rules there to keep it.",
+      run: async () => {
+        if (!(await askOpener({ pageId: openerId, rulesText: viewed.rulesText, seasonId, type: "rules-version-restore" }))) {
+          throw new Error(unreachable);
+        }
+        window.close();
+        return null;
+      },
+      title: "Restore rules version"
+    });
   }
 
   return (
@@ -354,6 +376,11 @@ export function SeasonRulesVersionWindow() {
       loadError={error}
       title={viewed ? `Version from ${formatLogTime(viewed.version.createdAt)}` : "Rules version"}
     >
+      {restoreError ? (
+        <p className="notification is-warning is-light" role="alert">
+          {restoreError}
+        </p>
+      ) : null}
       {viewed ? (
         <section className="box psl-playoff-rules-content">
           {/* The rules' headings start at h3, under the pop-up's h2 title; here this h2 takes its place (#684). */}
@@ -362,7 +389,7 @@ export function SeasonRulesVersionWindow() {
           <div className="buttons">
             {/* Restore fills the editor that opened this window, so it needs one. */}
             {viewed.isArchived || !openerId ? null : (
-              <button className="button psl-vault-action-button" onClick={restore} type="button">
+              <button className="button psl-vault-action-button" disabled={isAsking} onClick={() => void restore()} type="button">
                 Restore
               </button>
             )}

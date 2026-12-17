@@ -8223,29 +8223,44 @@ html.psl-document-vault {
   transition: none;
 }
 
-.psl-season-vault-back-link {
-  position: absolute;
-  top: 0.75rem;
-  right: calc(50% - 50vw + 1rem);
-  z-index: 3;
-}
-
-/* The Weekly Add button, then its note or status error, in rows of their own above the workspace (#522). */
-.psl-season-vault-weekly-add {
-  display: grid;
-  justify-items: start;
+/* The season page version's one strip (#674): ‹ Back to season page, then the Weekly Add button and its note. */
+.psl-season-vault-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin-right: calc(50% - 50vw + 1rem);
   margin-left: calc(50% - 50vw + 1rem);
   padding-top: 0.75rem;
 }
 
-/* Those rows take the height they need and the workspace fills the rest, so a wrapped note never overlaps it. */
-.psl-main-vault > .container:has(> .psl-season-vault-weekly-add) {
+.psl-season-vault-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+/* The Weekly Add button with its note or status error beside it (#522). */
+.psl-season-vault-weekly-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  margin-left: auto;
+}
+
+.psl-season-vault-weekly-add .help {
+  margin: 0;
+}
+
+/* The strip takes the height it needs and the workspace fills the rest, so a wrapped note never overlaps it. */
+.psl-main-vault > .container:has(> .psl-season-vault-strip) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
 }
 
-.psl-season-vault-back-link ~ .psl-vault-page {
+.psl-season-vault-strip ~ .psl-vault-page {
   padding-top: 0.5rem;
 }
 
@@ -8541,6 +8556,466 @@ html.psl-document-vault {
   padding: 0.55rem 0 0;
   border-top: 1px solid rgba(184, 134, 47, 0.28);
   border-bottom: 0;
+}
+
+/* Vault / Deck Builder redesign (#674, #700): in every view the same rows, top to bottom: the pane tabs, the view's
+   context row, one filter row, the filter chips, one results bar, and the selection bar while cards are selected. */
+.psl-vault-search-panel.psl-vault-pane-rows {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 0.6rem;
+  padding: 0.75rem 1rem;
+}
+
+.psl-vault-pane-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+/* One row of tabs that scrolls sideways when the pane is narrow, as on phones (#674). */
+.psl-vault-pane-tabs {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  min-width: 0;
+  gap: 0.25rem;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.psl-vault-pane-tab {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2rem;
+  padding: 0.3rem 0.75rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.psl-vault-pane-tab:hover,
+.psl-vault-pane-tab:focus-visible {
+  border-color: var(--border-color-strong);
+  color: var(--text-primary);
+}
+
+.psl-vault-pane-tab.is-active {
+  border-color: var(--accent-gold);
+  background: var(--surface-overlay);
+  color: var(--accent-gold);
+  cursor: default;
+}
+
+/* A module open in the other pane stays in the row, dimmed (#674). */
+.psl-vault-pane-tab.is-dimmed {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.psl-vault-pane-tab.psl-vault-drop-target {
+  border-color: var(--accent-gold);
+  box-shadow: 0 0 0 2px rgba(214, 168, 73, 0.28);
+}
+
+.psl-vault-pane-head-tools {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+/* Icons keep their size when a label wraps or a row runs short (#682). */
+.psl-vault-page svg.lucide,
+.psl-season-vault-strip svg.lucide {
+  flex-shrink: 0;
+}
+
+.psl-vault-icon {
+  flex-shrink: 0;
+  width: var(--psl-vault-icon-size, 1rem);
+  height: var(--psl-vault-icon-size, 1rem);
+}
+
+.psl-source-home-card .psl-vault-icon {
+  --psl-vault-icon-size: 1.5rem;
+}
+
+.psl-vault-filter-chip .psl-vault-icon {
+  --psl-vault-icon-size: 0.75rem;
+}
+
+.psl-vault-context-row,
+.psl-vault-results-bar,
+.psl-vault-selection-bar,
+.psl-vault-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  align-items: center;
+  gap: 0.45rem 0.6rem;
+  font-size: 0.84rem;
+}
+
+.psl-vault-row-spacer {
+  flex: 1 1 0;
+}
+
+.psl-vault-context-row .checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.button.psl-vault-row-button {
+  display: inline-flex;
+  min-height: 2rem;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.3rem 0.7rem;
+  border-color: var(--border-color-strong);
+  background: var(--surface-overlay);
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.button.psl-vault-row-button:hover,
+.button.psl-vault-row-button:focus-visible {
+  border-color: var(--accent-gold);
+  color: var(--accent-gold);
+}
+
+.button.psl-vault-primary-button {
+  border-color: var(--accent-gold);
+  background: var(--accent-gold);
+  color: var(--interactive-text);
+}
+
+.button.psl-vault-primary-button:hover,
+.button.psl-vault-primary-button:focus-visible {
+  background: var(--accent-gold-hover);
+  color: var(--interactive-text);
+}
+
+.button.psl-vault-danger-button,
+.button.psl-vault-danger-button:hover {
+  color: var(--accent-red);
+}
+
+.button.psl-vault-icon-button {
+  display: inline-flex;
+  width: 2rem;
+  min-width: 2rem;
+  height: 2rem;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-color: var(--border-color-strong);
+  background: var(--surface-overlay);
+  color: var(--text-primary);
+}
+
+.button.psl-vault-icon-button:hover,
+.button.psl-vault-icon-button:focus-visible {
+  border-color: var(--accent-gold);
+  color: var(--accent-gold);
+}
+
+.psl-vault-chip,
+.psl-active-deck-chip,
+.psl-active-deck-short {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.6rem;
+  border: 1px solid var(--accent-gold);
+  border-radius: 999px;
+  color: var(--accent-gold);
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* The filter row: search is the widest field, at least 150px, and grows to fill the row (#682). */
+.psl-vault-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  align-items: end;
+  gap: 0.5rem;
+}
+
+.psl-vault-filter-row > .psl-vault-search-field {
+  flex: 1 1 12rem;
+  min-width: 150px;
+}
+
+.psl-vault-filter-row > .psl-filter-dropdown {
+  flex: 0 1 auto;
+  min-width: 6.5rem;
+}
+
+/* Search sits inside the search field; Enter still searches. */
+.psl-vault-search-field-with-action {
+  position: relative;
+}
+
+.psl-vault-search-field-with-action .input {
+  padding-right: 5.25rem;
+}
+
+.button.psl-vault-search-inner-button {
+  position: absolute;
+  top: 50%;
+  right: 0.2rem;
+  height: calc(100% - 0.4rem);
+  min-height: 0;
+  padding: 0 0.75rem;
+  border-color: var(--accent-gold);
+  background: var(--accent-gold);
+  color: var(--interactive-text);
+  font-size: 0.78rem;
+  font-weight: 800;
+  transform: translateY(-50%);
+}
+
+.psl-vault-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 1.65rem;
+  padding: 0.1rem 0.6rem;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 999px;
+  background: var(--surface-overlay);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.psl-vault-filter-chip:hover,
+.psl-vault-filter-chip:focus-visible {
+  border-color: var(--accent-gold);
+}
+
+.button.psl-vault-clear-all-button {
+  min-height: 1.65rem;
+  padding: 0.1rem 0.6rem;
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent-gold);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+/* One results bar: the count, then Sort, Show and the full pager (#674). */
+.psl-vault-results-bar {
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border-color);
+  color: var(--text-secondary);
+}
+
+.psl-vault-results-count {
+  display: inline-flex;
+  flex-wrap: wrap;
+  margin-right: auto;
+  gap: 0.2rem 0.6rem;
+}
+
+.psl-vault-results-hint {
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+}
+
+.psl-vault-selection-bar {
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--accent-gold);
+  border-radius: 8px;
+  background: var(--surface-overlay);
+  color: var(--text-primary);
+}
+
+.psl-vault-selection-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-gold);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.psl-vault-selection-link:disabled {
+  color: var(--text-disabled);
+  cursor: default;
+}
+
+.psl-vault-selection-hint {
+  color: var(--text-secondary);
+}
+
+/* Cards in the panes: the checkbox always shows, and a selected card has its stepper under it (#674). */
+.psl-vault-search-card-tile-actions-visible .psl-vault-card-selection-hotspot {
+  opacity: 1;
+}
+
+.psl-vault-card-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  margin-top: 0.45rem;
+  color: var(--text-primary);
+  font-weight: 800;
+}
+
+.psl-vault-card-step-button {
+  display: inline-grid;
+  width: 1.75rem;
+  height: 1.75rem;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--accent-gold);
+  border-radius: 999px;
+  background: var(--surface-overlay);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.psl-vault-card-step-button:hover,
+.psl-vault-card-step-button:focus-visible {
+  color: var(--accent-gold);
+}
+
+/* The deck editor's context row and status row (#674). */
+.psl-active-deck-header {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.psl-active-deck-switch {
+  min-width: 8rem;
+  max-width: 16rem;
+  font-weight: 700;
+}
+
+.psl-active-deck-menu {
+  position: relative;
+}
+
+.psl-active-deck-menu > summary {
+  list-style: none;
+}
+
+.psl-active-deck-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.psl-active-deck-menu-list {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 0.3rem);
+  right: 0;
+  display: grid;
+  min-width: 12rem;
+  padding: 0.35rem;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 8px;
+  background: var(--surface-overlay);
+  box-shadow: 0 12px 30px var(--shadow-color);
+}
+
+.psl-active-deck-menu-list hr {
+  margin: 0.3rem 0;
+  background: var(--border-color);
+}
+
+.psl-active-deck-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.6rem;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.86rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.psl-active-deck-menu-item:hover,
+.psl-active-deck-menu-item:focus-visible {
+  background: var(--bg-secondary);
+}
+
+.psl-active-deck-menu-item.is-danger {
+  color: var(--accent-red);
+}
+
+.psl-active-deck-header .psl-active-deck-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.psl-active-deck-meter {
+  position: relative;
+  flex: 1 1 6rem;
+  max-width: 14rem;
+  height: 0.45rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border-color);
+}
+
+.psl-active-deck-meter > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: var(--accent-gold);
+}
+
+.psl-deck-library-filters {
+  align-items: center;
+}
+
+.psl-deck-library-filters .psl-vault-search-field {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.psl-deck-library-filters .psl-vault-search-field .control {
+  flex: 1 1 auto;
+}
+
+.psl-deck-home-surface > .psl-vault-pane-head {
+  padding-bottom: 0.25rem;
+}
+
+.psl-deck-action-button.button {
+  width: 1.9rem;
+  min-width: 1.9rem;
+  height: 1.9rem;
 }
 
 .psl-vault-source-control-side,
@@ -9828,11 +10303,13 @@ td > .psl-included-tag {
   transform: none;
 }
 
+/* Rename, change cover, export, copy and delete on each deck box (#674). */
 .psl-deck-home-card-actions {
-  display: grid;
+  display: flex;
   width: 100%;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.35rem;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.3rem;
 }
 
 .button.psl-deck-home-action-button {
@@ -10345,7 +10822,8 @@ td > .psl-included-tag {
     justify-items: start;
   }
 
-  .psl-active-deck-actions .button {
+  /* The context rows' buttons stay touch-sized (#674). */
+  .psl-vault-context-row .button {
     min-height: var(--control-size);
   }
 
@@ -11041,7 +11519,7 @@ textarea.textarea:focus-visible,
   }
 
   /* The page scrolls here, so the season workspace keeps a screen's height rather than its content's. */
-  .psl-season-vault-back-link ~ .psl-vault-page .psl-vault-deck-workspace {
+  .psl-season-vault-strip ~ .psl-vault-page .psl-vault-deck-workspace {
     height: calc(100dvh - 7.3125rem);
     min-height: calc(100dvh - 7.3125rem);
   }

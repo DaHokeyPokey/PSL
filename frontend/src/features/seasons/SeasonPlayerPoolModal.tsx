@@ -102,6 +102,8 @@ export function SeasonPlayerPoolModal({
       (entries) => {
         if (isCurrent) {
           setCards(entries.map(ownedVaultCardFromSeasonCardPoolEntry));
+          // A good load clears an earlier failure (#755).
+          setLoadFailed(false);
         }
       },
       () => {
@@ -127,7 +129,9 @@ export function SeasonPlayerPoolModal({
   const pagination = vaultPagination(sortedCards.length, filters.pageSize, filters.page);
   const pageCards = paginateVaultCards(sortedCards, pagination);
   const submittedIsFiltered = Object.values(submittedFilters).some((value) => value.length > 0);
-  const fallbackMessage = loadFailed
+  // A failed reload keeps the cards it had and says so (#755).
+  const reloadFailed = loadFailed && cards !== null;
+  const fallbackMessage = loadFailed && cards === null
     ? "We could not load this card pool."
     : cards === null
       ? "Loading card pool."
@@ -174,6 +178,11 @@ export function SeasonPlayerPoolModal({
   const body = (
     <section className="modal-card-body psl-season-player-pool-body">
       {windowBlocked ? <WindowBlockedNote /> : null}
+      {reloadFailed ? (
+        <p className="notification is-warning is-light" role="alert">
+          We could not reload this card pool, so it may be out of date.
+        </p>
+      ) : null}
       <div className="psl-vault-search-panel psl-source-search-panel">
         <VaultCardFilterBar
           expandedSetGroups={filters.expandedSetGroups}
@@ -391,7 +400,10 @@ export function SeasonPlayerPoolWindow() {
   const weekParam = searchParams.get("week") ?? "";
   const weekNumber = /^[1-9]\d*$/.test(weekParam) ? Number(weekParam) : null;
   const week = weekNumber !== null && weekNumber <= 1000 ? weekNumber : null;
-  const playerName = useSeasonPlayerName(seasonId, userId);
+  // The page that opened the window names the player (#755); the League Table only for an address without it.
+  const openerName = searchParams.get("player");
+  const standingsName = useSeasonPlayerName(seasonId, openerName ? undefined : userId);
+  const playerName = openerName || standingsName;
   const title = playerName ? poolTitle(playerName, week) : "Card pool";
 
   return (

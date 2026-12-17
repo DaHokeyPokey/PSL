@@ -1,18 +1,16 @@
 import type { CSSProperties } from "react";
 
-import type { ProfileDeckSummary, SeasonDeckStats } from "../../api/decks";
+import type { ProfileDeckSummary } from "../../api/decks";
 import { MagicSymbol, type MagicSymbolClass } from "../../components/MagicSymbol";
 import { CardImage, deckCardCountLabel, vaultCardArtUri } from "./VaultCardPresentation";
 
 export type DeckBoxContext = "profile" | "season";
 
+// No match record on the box: the owner's decision in #674.
 export type DeckBoxCardDeck = Pick<
   ProfileDeckSummary,
   "id" | "name" | "cardCount" | "minimumLegalCardCount" | "representativeCard" | "colorIdentity"
-> & {
-  // Season decks only; profile decks have no match stats.
-  stats?: SeasonDeckStats | null;
-};
+>;
 
 export interface DeckBoxCardProps {
   context: DeckBoxContext;
@@ -83,7 +81,8 @@ export function DeckBoxCard({ context, deck, onOpen }: DeckBoxCardProps) {
   const imageUrl = coverCard ? vaultCardArtUri(coverCard.imageUris) : null;
   const identitySymbols = deckBoxIdentitySymbols(deck.colorIdentity);
   const identityLabel = deckBoxIdentityLabel(identitySymbols);
-  const contextLabel = context === "season" ? "Season" : "Profile";
+  // A Collection says so in place of Profile (#674).
+  const contextLabel = deck.minimumLegalCardCount === null ? "Collection" : context === "season" ? "Season" : "Profile";
 
   return (
     <button
@@ -121,12 +120,6 @@ export function DeckBoxCard({ context, deck, onOpen }: DeckBoxCardProps) {
             ? deckCardCountLabel(deck.cardCount)
             : `${deck.cardCount} / ${deck.minimumLegalCardCount} cards`}
         </span>
-        {deck.stats?.matchesPlayed ? (
-          // The same rounded rate the deck table shows.
-          <span className="psl-deck-box-card-record">
-            {deck.stats.matchWins}-{deck.stats.matchLosses} · {deck.stats.matchWinRate}
-          </span>
-        ) : null}
         <span className="psl-deck-box-card-context">{contextLabel}</span>
         <span className="psl-deck-box-card-identity">
           {identitySymbols.map((symbol) => (

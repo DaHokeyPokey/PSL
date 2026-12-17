@@ -1,5 +1,5 @@
-import { Download, ImageIcon, Pencil, RotateCcw, Save, Upload } from "lucide-react";
-import { useId, type FormEvent, type ReactNode } from "react";
+import { ChevronLeft, Copy, Download, ImageIcon, MoreHorizontal, Pencil, Save, Trash2, Upload } from "lucide-react";
+import { useId, useRef, type FormEvent, type ReactNode } from "react";
 
 import type { DeckOwnershipCheckStatus } from "../decks/deckDrafts";
 import { deckCardCountLabel } from "./VaultCardPresentation";
@@ -20,16 +20,25 @@ export interface DeckNameDraft {
 export interface ActiveDeckHeaderProps {
   /** Null until a deck is loaded: the header then shows a placeholder name and no actions. */
   deck: ActiveDeckHeaderDeck | null;
+  /** The open deck and the others its name dropdown switches to (#674). */
+  deckId: string;
+  deckOptions: Array<{ id: string; name: string }>;
   hasCopyLimitWarning: boolean;
   hasOwnershipWarning: boolean;
+  /** "Decks" or "Season decks": the deck library ‹ goes back to. */
+  homeLabel: string;
+  isCopying: boolean;
+  isDeleting: boolean;
   isDirty: boolean;
   isExporting: boolean;
   isSaving: boolean;
   /** The name being typed in place of the deck's name; null while the name shows. */
   nameDraft: DeckNameDraft | null;
-  navigation: ReactNode;
   /** Opens the gallery the deck's cover is chosen from (#467). */
   onChangeCover: () => void;
+  onCopy: () => void;
+  onDelete: () => void;
+  onDeckHome: () => void;
   onDiscard: () => void;
   /** Opens the export dialog (#274): the saved deck as a file or copied text. */
   onDownload: () => void;
@@ -41,21 +50,30 @@ export interface ActiveDeckHeaderProps {
   onRenameCancel: () => void;
   onRenameSubmit: () => void;
   onSave: () => void;
+  onSwitchDeck: (deckId: string) => void;
   /** The server's ownership check of the draft: still out, or failed (#495). */
   ownershipCheckStatus: DeckOwnershipCheckStatus;
-  selectionActions: ReactNode;
 }
 
+// The deck editor's context and status rows (#674): ‹ Decks, the name that also switches decks, rename, the ⋯ menu,
+// Discard and Save deck; then the card count with its meter and the status chips.
 export function ActiveDeckHeader({
   deck,
+  deckId,
+  deckOptions,
   hasCopyLimitWarning,
   hasOwnershipWarning,
+  homeLabel,
+  isCopying,
+  isDeleting,
   isDirty,
   isExporting,
   isSaving,
   nameDraft,
-  navigation,
   onChangeCover,
+  onCopy,
+  onDelete,
+  onDeckHome,
   onDiscard,
   onDownload,
   onExport,
@@ -64,22 +82,52 @@ export function ActiveDeckHeader({
   onRenameCancel,
   onRenameSubmit,
   onSave,
-  ownershipCheckStatus,
-  selectionActions
+  onSwitchDeck,
+  ownershipCheckStatus
 }: ActiveDeckHeaderProps) {
   const nameErrorId = useId();
+  const menuRef = useRef<HTMLDetailsElement>(null);
+  const isCollection = deck?.minimumCardCount === null;
+  const shortBy = deck && deck.minimumCardCount !== null ? Math.max(0, deck.minimumCardCount - deck.cardCount) : 0;
 
   function submitName(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     onRenameSubmit();
   }
 
+  // A menu item closes the menu before it runs.
+  function menuItem(label: string, icon: ReactNode, onClick: () => void, options: { danger?: boolean; disabled?: boolean } = {}) {
+    return (
+      <button
+        className={options.danger ? "psl-active-deck-menu-item is-danger" : "psl-active-deck-menu-item"}
+        disabled={options.disabled}
+        onClick={() => {
+          if (menuRef.current) {
+            menuRef.current.open = false;
+          }
+          onClick();
+        }}
+        type="button"
+      >
+        {icon}
+        <span>{label}</span>
+      </button>
+    );
+  }
+
   return (
-    <div className="psl-vault-source-panel-header psl-active-deck-header">
-      <div className="psl-deck-builder-title-block">
-        <label className="label psl-eyebrow psl-vault-pane-heading-label" htmlFor="deck-card-search">
-          Decks
-        </label>
+    <div className="psl-active-deck-header">
+      <div aria-label="Deck actions" className="psl-vault-context-row psl-active-deck-context" role="group">
+        <button
+          aria-label={`Back to ${homeLabel}`}
+          className="button psl-vault-row-button psl-deck-back-button"
+          onClick={onDeckHome}
+          type="button"
+        >
+          <ChevronLeft aria-hidden="true" className="psl-vault-icon" size={15} />
+          <span>{homeLabel}</span>
+        </button>
+        {deck ? <h2 className="is-sr-only">{deck.name}</h2> : null}
         {deck && nameDraft ? (
           // The name edits in place (#466); Escape or Cancel drops the typed name.
           <form className="psl-active-deck-rename" onSubmit={submitName}>
@@ -99,11 +147,11 @@ export function ActiveDeckHeader({
               type="text"
               value={nameDraft.name}
             />
-            <button className="button psl-vault-toolbar-button" disabled={!nameDraft.name.trim()} type="submit">
-              <Save aria-hidden="true" size={15} />
+            <button className="button psl-vault-row-button" disabled={!nameDraft.name.trim()} type="submit">
+              <Save aria-hidden="true" className="psl-vault-icon" size={15} />
               <span>Save name</span>
             </button>
-            <button className="button psl-vault-toolbar-button" onClick={onRenameCancel} type="button">
+            <button className="button psl-vault-row-button" onClick={onRenameCancel} type="button">
               Cancel
             </button>
             {nameDraft.error ? (
@@ -112,91 +160,128 @@ export function ActiveDeckHeader({
               </p>
             ) : null}
           </form>
+        ) : deck ? (
+          <>
+            {/* The name also switches decks (#674). */}
+            <select
+              aria-label="Open deck"
+              className="select psl-vault-inline-select psl-active-deck-switch"
+              onChange={(event) => onSwitchDeck(event.target.value)}
+              value={deckId}
+            >
+              {deckOptions.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.name}
+                </option>
+              ))}
+            </select>
+            <button
+              aria-label="Rename deck"
+              className="button psl-vault-row-button psl-vault-icon-button"
+              onClick={onRename}
+              title="Rename deck"
+              type="button"
+            >
+              <Pencil aria-hidden="true" className="psl-vault-icon" size={15} />
+            </button>
+          </>
         ) : (
-          <h2 className="psl-active-deck-name">
-            {deck ? (
-              <button className="psl-active-deck-name-button" onClick={onRename} title="Rename deck" type="button">
-                {deck.name}
-                <Pencil aria-hidden="true" size={15} />
-              </button>
-            ) : (
-              "Deck"
-            )}
-          </h2>
+          <span className="psl-active-deck-placeholder">Deck</span>
         )}
+        <span className="psl-vault-row-spacer" />
         {deck ? (
-          // Explicit role: Safari drops list semantics from an unstyled list.
-          <ul aria-label="Deck status" className="psl-active-deck-status" role="list">
-            <li className="psl-active-deck-count">
-              {deck.minimumCardCount === null
-                ? deckCardCountLabel(deck.cardCount)
-                : `${deck.cardCount} / ${deck.minimumCardCount} cards`}
-            </li>
-            {isDirty ? <li className="psl-active-deck-chip">Unsaved changes</li> : null}
-            {hasCopyLimitWarning ? (
-              <li className="psl-active-deck-chip psl-active-deck-chip-warning">Copy-limit warning</li>
-            ) : null}
-            {hasOwnershipWarning ? (
-              <li className="psl-active-deck-chip psl-active-deck-chip-warning">Ownership warning</li>
-            ) : null}
-            {ownershipCheckStatus === "checking" ? <li className="psl-active-deck-chip">Checking ownership</li> : null}
-            {ownershipCheckStatus === "failed" ? (
-              <li className="psl-active-deck-chip psl-active-deck-chip-warning">Ownership check failed</li>
-            ) : null}
-          </ul>
-        ) : null}
-      </div>
-      <div className="psl-active-deck-controls">
-        {deck ? (
-          <div aria-label="Deck actions" className="psl-active-deck-actions" role="group">
-            {deck.minimumCardCount === null ? null : (
+          <>
+            <details className="psl-active-deck-menu" ref={menuRef}>
+              <summary
+                aria-label="More deck actions"
+                className="button psl-vault-row-button psl-vault-icon-button"
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && menuRef.current) {
+                    menuRef.current.open = false;
+                  }
+                }}
+                title="More deck actions"
+              >
+                <MoreHorizontal aria-hidden="true" className="psl-vault-icon" size={16} />
+              </summary>
+              <div className="psl-active-deck-menu-list">
+                {/* A Collection keeps the default cover (#283). */}
+                {isCollection
+                  ? null
+                  : menuItem("Change cover", <ImageIcon aria-hidden="true" className="psl-vault-icon" size={15} />, onChangeCover)}
+                {menuItem("Export", <Download aria-hidden="true" className="psl-vault-icon" size={15} />, onDownload)}
+                {onExport
+                  ? menuItem(
+                      isExporting ? "Exporting Deck" : "Export to Profile",
+                      <Upload aria-hidden="true" className="psl-vault-icon" size={15} />,
+                      onExport,
+                      { disabled: isExporting }
+                    )
+                  : null}
+                {menuItem(isCopying ? "Copying…" : "Copy deck", <Copy aria-hidden="true" className="psl-vault-icon" size={15} />, onCopy, {
+                  disabled: isCopying
+                })}
+                <hr />
+                {menuItem(
+                  isDeleting ? "Deleting…" : "Delete deck",
+                  <Trash2 aria-hidden="true" className="psl-vault-icon" size={15} />,
+                  onDelete,
+                  { danger: true, disabled: isDeleting }
+                )}
+              </div>
+            </details>
+            {isCollection ? null : (
               <>
                 <button
-                  className="button psl-vault-toolbar-button"
-                  disabled={!isDirty || isSaving}
-                  onClick={onSave}
-                  type="button"
-                >
-                  <Save aria-hidden="true" size={15} />
-                  <span>{isSaving ? "Saving Deck" : "Save Deck"}</span>
-                </button>
-                <button
-                  className="button psl-vault-toolbar-button"
+                  aria-label="Discard Deck"
+                  className="button psl-vault-row-button"
                   disabled={!isDirty || isSaving}
                   onClick={onDiscard}
                   type="button"
                 >
-                  <RotateCcw aria-hidden="true" size={15} />
-                  <span>Discard Deck</span>
+                  Discard
                 </button>
-                <button className="button psl-vault-toolbar-button" onClick={onChangeCover} type="button">
-                  <ImageIcon aria-hidden="true" size={15} />
-                  <span>Change cover</span>
+                <button
+                  aria-label={isSaving ? "Saving Deck" : "Save Deck"}
+                  className="button psl-vault-row-button psl-vault-primary-button"
+                  disabled={!isDirty || isSaving}
+                  onClick={onSave}
+                  type="button"
+                >
+                  {isSaving ? "Saving deck" : "Save deck"}
                 </button>
               </>
             )}
-            <button className="button psl-vault-toolbar-button" onClick={onDownload} type="button">
-              <Download aria-hidden="true" size={15} />
-              <span>Export</span>
-            </button>
-            {onExport ? (
-              <button
-                className="button psl-vault-toolbar-button"
-                disabled={isExporting}
-                onClick={onExport}
-                type="button"
-              >
-                <Upload aria-hidden="true" size={15} />
-                <span>{isExporting ? "Exporting Deck" : "Export to Profile"}</span>
-              </button>
-            ) : null}
-          </div>
+          </>
         ) : null}
-        {selectionActions}
-        <div aria-label="Deck navigation" className="psl-active-deck-nav" role="group">
-          {navigation}
-        </div>
       </div>
+      {deck ? (
+        // Explicit role: Safari drops list semantics from an unstyled list.
+        <ul aria-label="Deck status" className="psl-active-deck-status" role="list">
+          <li className="psl-active-deck-count">
+            {deck.minimumCardCount === null
+              ? deckCardCountLabel(deck.cardCount)
+              : `${deck.cardCount} of ${deck.minimumCardCount} cards`}
+          </li>
+          {deck.minimumCardCount === null ? null : (
+            <li aria-hidden="true" className="psl-active-deck-meter">
+              <i style={{ width: `${Math.min(100, (deck.cardCount / Math.max(1, deck.minimumCardCount)) * 100)}%` }} />
+            </li>
+          )}
+          {shortBy > 0 ? <li className="psl-active-deck-short">{shortBy} short</li> : null}
+          {isDirty ? <li className="psl-active-deck-chip">Unsaved changes</li> : null}
+          {hasCopyLimitWarning ? (
+            <li className="psl-active-deck-chip psl-active-deck-chip-warning">Copy-limit warning</li>
+          ) : null}
+          {hasOwnershipWarning ? (
+            <li className="psl-active-deck-chip psl-active-deck-chip-warning">Ownership warning</li>
+          ) : null}
+          {ownershipCheckStatus === "checking" ? <li className="psl-active-deck-chip">Checking ownership</li> : null}
+          {ownershipCheckStatus === "failed" ? (
+            <li className="psl-active-deck-chip psl-active-deck-chip-warning">Ownership check failed</li>
+          ) : null}
+        </ul>
+      ) : null}
     </div>
   );
 }

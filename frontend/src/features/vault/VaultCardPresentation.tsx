@@ -149,6 +149,7 @@ export function VaultSearchCardTile({
   selectionMode,
   onSelect,
   selectedQuantity,
+  showActions = false,
   stackCount
 }: {
   card: VaultCardSummary;
@@ -174,9 +175,13 @@ export function VaultSearchCardTile({
   onSelect: (card: VaultCardSummary) => void;
   selectedQuantity?: number;
   selectionMode: boolean;
+  // The Vault / Deck Builder panes (#674): the checkbox always shows, and a selected card has its - N + stepper
+  // under it and ×N off its corner. Other windows keep the hover overlay.
+  showActions?: boolean;
   stackCount?: number;
 }) {
   const [isActionOverlayVisible, setIsActionOverlayVisible] = useState(false);
+  const showsStepper = showActions && isSelected && typeof selectedQuantity === "number" && selectedQuantity > 0;
   const [shownFaceIndex, setShownFaceIndex] = useState(0);
   const previewImageUrl = vaultCardFaceImageUri(card, 0);
   const canFlip = vaultCardFaceImageUri(card, 1) !== null;
@@ -198,6 +203,7 @@ export function VaultSearchCardTile({
     // A tile with a checkbox (and so a hover delete button) insets a failed picture's framed name below them (#683).
     onSelectionChange ? "psl-vault-search-card-tile-selectable" : null,
     selectionMode ? "psl-vault-search-card-tile-selection-mode" : null,
+    showActions ? "psl-vault-search-card-tile-actions-visible" : null,
     isSelected ? "psl-vault-search-card-tile-selected" : null,
     isUnowned ? "psl-vault-card-unowned" : null
   ]
@@ -254,6 +260,19 @@ export function VaultSearchCardTile({
           <span aria-label={`${card.name} not owned`} className="psl-deck-card-stack-count">
             x0
           </span>
+        ) : showActions ? (
+          <>
+            {isSelected && onDelete ? <VaultCardDeleteButton cardName={card.name} onDelete={onDelete} /> : null}
+            {showsStepper ? (
+              <span aria-hidden="true" className="psl-deck-card-stack-count">
+                x{selectedQuantity}
+              </span>
+            ) : typeof stackCount === "number" && stackCount > 1 ? (
+              <span aria-label={`${stackCount} cards in ${card.name} stack`} className="psl-deck-card-stack-count">
+                x{stackCount}
+              </span>
+            ) : null}
+          </>
         ) : (
           <VaultSelectedCardOverlay
             cardName={card.name}
@@ -278,8 +297,76 @@ export function VaultSearchCardTile({
           </button>
         ) : null}
       </div>
+      {showsStepper ? (
+        <div className="psl-vault-card-stepper">
+          <VaultCardStepButton
+            label={`Remove one ${card.name}`}
+            onClick={onDecreaseQuantity}
+            symbol={<Minus aria-hidden="true" className="psl-vault-icon" size={14} />}
+          />
+          <span aria-label={`${selectedQuantity} selected ${card.name} card${selectedQuantity === 1 ? "" : "s"}`}>
+            {selectedQuantity}
+          </span>
+          <VaultCardStepButton
+            label={`Add one ${card.name}`}
+            onClick={onIncreaseQuantity}
+            symbol={<Plus aria-hidden="true" className="psl-vault-icon" size={14} />}
+          />
+        </div>
+      ) : null}
       {finishLabel ? <span className="psl-vault-card-finish">{finishLabel}</span> : null}
     </article>
+  );
+}
+
+// A card control never starts the card's drag (mouse or HTML5) nor opens its details.
+function stopCardControlDragStart(event: DragEvent<HTMLElement>) {
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+function stopCardControlMouseEvent(event: MouseEvent<HTMLElement>) {
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+function VaultCardStepButton({ label, onClick, symbol }: { label: string; onClick?: () => void; symbol: ReactNode }) {
+  return (
+    <button
+      aria-label={label}
+      className="psl-vault-card-step-button"
+      draggable={false}
+      onClick={(event) => {
+        event.stopPropagation();
+        onClick?.();
+      }}
+      onDragStart={stopCardControlDragStart}
+      onMouseDown={stopCardControlMouseEvent}
+      onMouseUp={stopCardControlMouseEvent}
+      type="button"
+    >
+      {symbol}
+    </button>
+  );
+}
+
+function VaultCardDeleteButton({ cardName, onDelete }: { cardName: string; onDelete: () => void }) {
+  return (
+    <button
+      aria-label={`Delete ${cardName}`}
+      className="psl-profile-edit-button psl-vault-card-delete-button"
+      draggable={false}
+      onClick={(event) => {
+        event.stopPropagation();
+        onDelete();
+      }}
+      onDragStart={stopCardControlDragStart}
+      onMouseDown={stopCardControlMouseEvent}
+      onMouseUp={stopCardControlMouseEvent}
+      type="button"
+    >
+      <VaultDeleteIcon />
+    </button>
   );
 }
 
@@ -385,37 +472,118 @@ export function VaultSelectedCardOverlay({
   );
 }
 
-export function VaultModuleSwitchButtons({
-  modules,
-  onOpenModule
-}: {
-  modules: VaultModuleOption[];
-  onOpenModule: (module: VaultPaneModuleId) => void;
-}) {
-  if (modules.length === 0) {
-    return null;
-  }
+// One of the page's modules as a pane tab (#674): the pane's own, one it can open, or one the other pane shows.
+export interface VaultPaneTab extends VaultModuleOption {
+  state: "current" | "open" | "other";
+  // The workspace's own Vault tab takes dropped cards, as its home tile did.
+  acceptsDrops?: boolean;
+}
 
+export interface VaultPaneTabDropTarget {
+  className: string;
+  onDragEnter: (event: DragEvent<HTMLElement>) => void;
+  onDragLeave: (event: DragEvent<HTMLElement>) => void;
+  onDragOver: (event: DragEvent<HTMLElement>) => void;
+  onDrop: (event: DragEvent<HTMLElement>) => void;
+  onMouseUp: (event: MouseEvent<HTMLElement>) => void;
+}
+
+// The tabs at the top of a pane (#674): they replace the module switch buttons and the pane's home button. A module
+// open in the other pane stays in the row, dimmed.
+export function VaultPaneTabs({
+  dropTarget,
+  onOpenModule,
+  tabs
+}: {
+  dropTarget?: VaultPaneTabDropTarget;
+  onOpenModule: (module: VaultPaneModuleId) => void;
+  tabs: VaultPaneTab[];
+}) {
   return (
-    <>
-      {modules.map(({ id, label, module }) => (
-        <button
-          className="button psl-vault-toolbar-button psl-vault-source-switch-button"
-          key={id}
-          onClick={() => onOpenModule(id)}
-          type="button"
-        >
-          {module === "Search" ? (
-            <Search aria-hidden="true" size={15} />
-          ) : module === "Vault" ? (
-            <Archive aria-hidden="true" size={15} />
-          ) : (
-            <WalletCards aria-hidden="true" size={15} />
-          )}
-          <span>{label}</span>
-        </button>
-      ))}
-    </>
+    <div aria-label="Modules" className="psl-vault-pane-tabs" role="tablist">
+      {tabs.map(({ acceptsDrops, detail, id, label, module, state }) => {
+        const drop = acceptsDrops && state === "open" ? dropTarget : undefined;
+        return (
+          <button
+            aria-selected={state === "current"}
+            className={[
+              "psl-vault-pane-tab",
+              state === "current" ? "is-active" : null,
+              state === "other" ? "is-dimmed" : null,
+              drop?.className
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            disabled={state === "other"}
+            key={id}
+            onClick={state === "open" ? () => onOpenModule(id) : undefined}
+            onDragEnter={drop?.onDragEnter}
+            onDragLeave={drop?.onDragLeave}
+            onDragOver={drop?.onDragOver}
+            onDrop={drop?.onDrop}
+            onMouseUp={drop?.onMouseUp}
+            role="tab"
+            title={state === "other" ? `${label} is open in the other pane` : detail}
+            type="button"
+          >
+            {module === "Search" ? (
+              <Search aria-hidden="true" className="psl-vault-icon" size={15} />
+            ) : module === "Vault" ? (
+              <Archive aria-hidden="true" className="psl-vault-icon" size={15} />
+            ) : (
+              <WalletCards aria-hidden="true" className="psl-vault-icon" size={15} />
+            )}
+            <span>{label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// A row that shows only while cards are selected (#674): the count, Select all, Select none, then a drag hint and
+// the bulk action where the view has one.
+export function VaultSelectionBar({
+  allSelected,
+  bulkAction,
+  copies,
+  count,
+  hint,
+  onSelectAll,
+  onSelectNone,
+  selectAllLabel,
+  selectNoneLabel
+}: {
+  allSelected: boolean;
+  bulkAction?: ReactNode;
+  copies?: number;
+  count: number;
+  hint?: string;
+  onSelectAll: () => void;
+  onSelectNone: () => void;
+  selectAllLabel: string;
+  selectNoneLabel: string;
+}) {
+  return (
+    <div aria-label="Selection" className="psl-vault-selection-bar" role="group">
+      <strong>{count} selected</strong>
+      {copies === undefined ? null : <span>{countLabel(copies, "copy", "copies")}</span>}
+      <button
+        aria-label={selectAllLabel}
+        className="psl-vault-selection-link"
+        disabled={allSelected}
+        onClick={onSelectAll}
+        type="button"
+      >
+        Select all
+      </button>
+      <button aria-label={selectNoneLabel} className="psl-vault-selection-link" onClick={onSelectNone} type="button">
+        Select none
+      </button>
+      <span className="psl-vault-row-spacer" />
+      {hint ? <span className="psl-vault-selection-hint">{hint}</span> : null}
+      {bulkAction}
+    </div>
   );
 }
 
@@ -489,6 +657,7 @@ export function VaultCardFilterBar({
   onToggleRarity,
   onToggleSetCode,
   onToggleSetGroup,
+  paneLayout = false,
   rarityFilterAriaLabel,
   rarityOptions,
   resetAction,
@@ -534,6 +703,9 @@ export function VaultCardFilterBar({
   onToggleRarity: (rarity: string) => void;
   onToggleSetCode: (setCode: string) => void;
   onToggleSetGroup: (sets: VaultSetSearchItem[]) => void;
+  // The Vault / Deck Builder panes (#674): one filter row (search with Search inside, Set, Colors, Rarity, Mana
+  // value), then the filter chips with Clear all while a filter is on, then the results bar.
+  paneLayout?: boolean;
   rarityFilterAriaLabel?: string;
   rarityOptions: readonly VaultRarityFilterOption[];
   resetAction: {
@@ -564,9 +736,19 @@ export function VaultCardFilterBar({
   setSearchAriaLabel?: string;
   totalManaSummaryOptionCount?: number;
 }) {
-  return (
-    <>
-      <div className="field psl-vault-search-field">
+  const searchButton = searchAction ? (
+    <button
+      className={paneLayout ? "button psl-vault-search-inner-button" : "button psl-vault-toolbar-button"}
+      disabled={searchAction.disabled}
+      onClick={searchAction.onClick}
+      type="button"
+    >
+      {paneLayout ? null : <Search aria-hidden="true" size={14} />}
+      <span>{searchAction.label}</span>
+    </button>
+  ) : null;
+  const searchField = (
+      <div className={paneLayout && searchButton ? "field psl-vault-search-field psl-vault-search-field-with-action" : "field psl-vault-search-field"}>
         <div className="control has-icons-left">
           <input
             aria-label={searchAriaLabel}
@@ -588,11 +770,14 @@ export function VaultCardFilterBar({
             value={searchQuery}
           />
           <span className="icon is-left">
-            <Search aria-hidden="true" size={16} />
+            <Search aria-hidden="true" className="psl-vault-icon" size={16} />
           </span>
         </div>
+        {paneLayout ? searchButton : null}
       </div>
-
+  );
+  const facetDropdowns = (
+    <>
       <VaultFilterDropdown
         ariaLabel={setFilterAriaLabel}
         className="psl-vault-set-filter"
@@ -647,7 +832,7 @@ export function VaultCardFilterBar({
         ariaLabel={manaFilterAriaLabel}
         className="psl-vault-mana-filter"
         isOpen={filterState === "mana"}
-        label="Mana"
+        label={paneLayout ? "Colors" : "Mana"}
         onClose={() => onCloseFilter("mana")}
         onToggle={() => onToggleFilter("mana")}
         summary={filterSummary("Any", selectedManaColors.length)}
@@ -707,7 +892,7 @@ export function VaultCardFilterBar({
         ariaLabel={manaValueFilterAriaLabel}
         className="psl-vault-total-mana-filter"
         isOpen={filterState === "totalMana"}
-        label="Total mana"
+        label={paneLayout ? "Mana value" : "Total mana"}
         onClose={() => onCloseFilter("totalMana")}
         onToggle={() => onToggleFilter("totalMana")}
         summary={filterSummary("Any", selectedManaValues.length, totalManaSummaryOptionCount, "All")}
@@ -730,20 +915,64 @@ export function VaultCardFilterBar({
           ) : null}
         </div>
       </VaultFilterDropdown>
+    </>
+  );
 
-      {searchAction ? (
-        <div className="field psl-vault-search-action-field">
-          <button
-            className="button psl-vault-toolbar-button"
-            disabled={searchAction.disabled}
-            onClick={searchAction.onClick}
-            type="button"
-          >
-            <Search aria-hidden="true" size={14} />
-            <span>{searchAction.label}</span>
-          </button>
+  if (paneLayout) {
+    const chips = vaultFilterChips({
+      onClearManaColors,
+      onClearManaValues,
+      onClearRarities,
+      onClearSetCodes,
+      rarityOptions,
+      selectedManaColors,
+      selectedManaValues,
+      selectedRarities,
+      selectedSetCodes,
+      setFilterItems
+    });
+    return (
+      <>
+        <div className="psl-vault-filter-row">
+          {searchField}
+          {facetDropdowns}
         </div>
-      ) : null}
+        {/* Today's Reset: shown only while a filter is on. */}
+        {resetAction.disabled ? null : (
+          <div aria-label="Active filters" className="psl-vault-filter-chips" role="group">
+            {chips.map((chip) => (
+              <button
+                aria-label={`Remove filter: ${chip.label}`}
+                className="psl-vault-filter-chip"
+                key={chip.key}
+                onClick={chip.onClear}
+                type="button"
+              >
+                <span>{chip.label}</span>
+                <X aria-hidden="true" className="psl-vault-icon" size={12} />
+              </button>
+            ))}
+            <button
+              aria-label={resetAction.ariaLabel}
+              className="button psl-vault-clear-all-button"
+              onClick={resetAction.onClick}
+              type="button"
+            >
+              Clear all
+            </button>
+          </div>
+        )}
+        {resultControls}
+      </>
+    );
+  }
+
+  return (
+    <>
+      {searchField}
+      {facetDropdowns}
+
+      {searchButton ? <div className="field psl-vault-search-action-field">{searchButton}</div> : null}
 
       <div className={`field psl-vault-search-action-field ${resetAction.className ?? ""}`.trim()}>
         <button
@@ -772,6 +1001,70 @@ export function VaultCardFilterBar({
       {resultControls}
     </>
   );
+}
+
+const MANA_COLOR_NAMES: Record<string, string> = {
+  B: "black",
+  C: "colorless",
+  G: "green",
+  R: "red",
+  U: "blue",
+  W: "white"
+};
+
+// "White or blue", "Rare or mythic": a chip names its choices as the mockup does (#674).
+function choiceList(choices: string[]): string {
+  const text = choices.map((choice) => choice.toLocaleLowerCase()).join(" or ");
+  return text.charAt(0).toLocaleUpperCase() + text.slice(1);
+}
+
+function vaultFilterChips({
+  onClearManaColors,
+  onClearManaValues,
+  onClearRarities,
+  onClearSetCodes,
+  rarityOptions,
+  selectedManaColors,
+  selectedManaValues,
+  selectedRarities,
+  selectedSetCodes,
+  setFilterItems
+}: {
+  onClearManaColors: () => void;
+  onClearManaValues: () => void;
+  onClearRarities: () => void;
+  onClearSetCodes: () => void;
+  rarityOptions: readonly VaultRarityFilterOption[];
+  selectedManaColors: string[];
+  selectedManaValues: string[];
+  selectedRarities: string[];
+  selectedSetCodes: string[];
+  setFilterItems: VaultSetFilterItem[];
+}): Array<{ key: string; label: string; onClear: () => void }> {
+  const setNames = new Map(
+    setFilterItems
+      .flatMap((item) => (item.kind === "group" ? item.sets : [item.set]))
+      .map((set) => [set.code, set.name] as const)
+  );
+  const chips: Array<{ key: string; label: string; onClear: () => void }> = [];
+  if (selectedSetCodes.length > 0) {
+    const names = selectedSetCodes.map((code) => setNames.get(code) ?? code.toLocaleUpperCase());
+    chips.push({ key: "set", label: `Set: ${names.join(", ")}`, onClear: onClearSetCodes });
+  }
+  if (selectedManaColors.length > 0) {
+    const names = selectedManaColors.map((symbol) => MANA_COLOR_NAMES[symbol] ?? symbol);
+    chips.push({ key: "colors", label: choiceList(names), onClear: onClearManaColors });
+  }
+  if (selectedRarities.length > 0) {
+    const names = selectedRarities.map(
+      (rarity) => rarityOptions.find((option) => option.value === rarity)?.label ?? rarity
+    );
+    chips.push({ key: "rarity", label: choiceList(names), onClear: onClearRarities });
+  }
+  if (selectedManaValues.length > 0) {
+    chips.push({ key: "manaValue", label: `Mana value ${selectedManaValues.join(" or ")}`, onClear: onClearManaValues });
+  }
+  return chips;
 }
 
 export function VaultCardImage({
@@ -1122,6 +1415,7 @@ export function SourceResultControls({
   currentPage,
   firstPageLabel = "First source page",
   lastPageLabel = "Last source page",
+  layout = "controls",
   nextPageLabel = "Next source page",
   onOrderChange,
   onPageChange,
@@ -1141,6 +1435,8 @@ export function SourceResultControls({
   currentPage: number;
   firstPageLabel?: string;
   lastPageLabel?: string;
+  // The Vault / Deck Builder panes' one results bar (#674): the count, then Sort, Show and the pager.
+  layout?: "bar" | "controls";
   nextPageLabel?: string;
   onOrderChange: (event: ChangeEvent<HTMLSelectElement>) => void;
   onPageChange: (page: number) => void;
@@ -1157,102 +1453,127 @@ export function SourceResultControls({
   totalCardCountText?: string;
   totalPages: number;
 }) {
+  const isBar = layout === "bar";
+  const pageSizeControl = (
+    <label className="psl-vault-inline-select-label">
+      <span>{isBar ? "Show" : "Display"}</span>
+      <select
+        aria-label={pageSizeAriaLabel}
+        className="select psl-vault-inline-select psl-vault-page-size-select"
+        onChange={onPageSizeChange}
+        style={{ width: vaultNumericSelectWidth(VAULT_PAGE_SIZE_OPTIONS[VAULT_PAGE_SIZE_OPTIONS.length - 1]) }}
+        value={pageSize}
+      >
+        {VAULT_PAGE_SIZE_OPTIONS.map((option) => (
+          <option key={option} value={option}>
+            {option}
+          </option>
+        ))}
+      </select>
+      {isBar ? null : <span>cards</span>}
+    </label>
+  );
+  const counts = (
+    <>
+      <span className="psl-vault-source-range">{rangeText}</span>
+      {totalCardCountText ? <span className="psl-vault-source-total">{totalCardCountText}</span> : null}
+    </>
+  );
+  const pagination = (
+    <nav aria-label={pageNavLabel} className="psl-vault-source-pagination">
+      <button
+        aria-label={firstPageLabel}
+        className="button psl-vault-page-button"
+        disabled={currentPage <= 1}
+        onClick={() => onPageChange(1)}
+        type="button"
+      >
+        &lt;&lt;
+      </button>
+      <button
+        aria-label={previousPageLabel}
+        className="button psl-vault-page-button"
+        disabled={currentPage <= 1}
+        onClick={() => onPageChange(currentPage - 1)}
+        type="button"
+      >
+        &lt;
+      </button>
+      <label className="psl-vault-inline-select-label psl-vault-page-select-label">
+        <select
+          aria-label={pageSelectAriaLabel}
+          className="select psl-vault-inline-select psl-vault-page-select"
+          onChange={(event) => onPageChange(Number(event.target.value))}
+          style={{ width: vaultNumericSelectWidth(totalPages) }}
+          value={currentPage}
+        >
+          {Array.from({ length: totalPages }, (_, index) => index + 1).map((page) => (
+            <option key={page} value={page}>
+              {page}
+            </option>
+          ))}
+        </select>
+        <span>of {totalPages}</span>
+      </label>
+      <button
+        aria-label={nextPageLabel}
+        className="button psl-vault-page-button"
+        disabled={currentPage >= totalPages}
+        onClick={() => onPageChange(currentPage + 1)}
+        type="button"
+      >
+        &gt;
+      </button>
+      <button
+        aria-label={lastPageLabel}
+        className="button psl-vault-page-button"
+        disabled={currentPage >= totalPages}
+        onClick={() => onPageChange(totalPages)}
+        type="button"
+      >
+        &gt;&gt;
+      </button>
+    </nav>
+  );
+  const orderControl = (
+    <label className="psl-vault-inline-select-label psl-vault-order-control">
+      <span>{isBar ? "Sort" : "Order by"}</span>
+      <select
+        aria-label={orderAriaLabel}
+        className="select psl-vault-inline-select psl-vault-order-select"
+        onChange={onOrderChange}
+        value={order}
+      >
+        {orderOptions.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+
+  if (isBar) {
+    return (
+      <div className="psl-vault-results-bar">
+        <div className="psl-vault-results-count">{counts}</div>
+        {orderControl}
+        {pageSizeControl}
+        {pagination}
+      </div>
+    );
+  }
+
   return (
     <div className="psl-vault-source-result-controls">
       <div className="psl-vault-source-control-side psl-vault-source-control-left">
-        <label className="psl-vault-inline-select-label">
-          <span>Display</span>
-          <select
-            aria-label={pageSizeAriaLabel}
-            className="select psl-vault-inline-select psl-vault-page-size-select"
-            onChange={onPageSizeChange}
-            style={{ width: vaultNumericSelectWidth(VAULT_PAGE_SIZE_OPTIONS[VAULT_PAGE_SIZE_OPTIONS.length - 1]) }}
-            value={pageSize}
-          >
-            {VAULT_PAGE_SIZE_OPTIONS.map((option) => (
-              <option key={option} value={option}>
-                {option}
-              </option>
-            ))}
-          </select>
-          <span>cards</span>
-        </label>
-        <span className="psl-vault-source-range">{rangeText}</span>
-        {totalCardCountText ? <span className="psl-vault-source-total">{totalCardCountText}</span> : null}
+        {pageSizeControl}
+        {counts}
       </div>
 
-      <nav aria-label={pageNavLabel} className="psl-vault-source-pagination">
-        <button
-          aria-label={firstPageLabel}
-          className="button psl-vault-page-button"
-          disabled={currentPage <= 1}
-          onClick={() => onPageChange(1)}
-          type="button"
-        >
-          &lt;&lt;
-        </button>
-        <button
-          aria-label={previousPageLabel}
-          className="button psl-vault-page-button"
-          disabled={currentPage <= 1}
-          onClick={() => onPageChange(currentPage - 1)}
-          type="button"
-        >
-          &lt;
-        </button>
-        <label className="psl-vault-inline-select-label psl-vault-page-select-label">
-          <select
-            aria-label={pageSelectAriaLabel}
-            className="select psl-vault-inline-select psl-vault-page-select"
-            onChange={(event) => onPageChange(Number(event.target.value))}
-            style={{ width: vaultNumericSelectWidth(totalPages) }}
-            value={currentPage}
-          >
-            {Array.from({ length: totalPages }, (_, index) => index + 1).map((page) => (
-              <option key={page} value={page}>
-                {page}
-              </option>
-            ))}
-          </select>
-          <span>of {totalPages}</span>
-        </label>
-        <button
-          aria-label={nextPageLabel}
-          className="button psl-vault-page-button"
-          disabled={currentPage >= totalPages}
-          onClick={() => onPageChange(currentPage + 1)}
-          type="button"
-        >
-          &gt;
-        </button>
-        <button
-          aria-label={lastPageLabel}
-          className="button psl-vault-page-button"
-          disabled={currentPage >= totalPages}
-          onClick={() => onPageChange(totalPages)}
-          type="button"
-        >
-          &gt;&gt;
-        </button>
-      </nav>
+      {pagination}
 
-      <div className="psl-vault-source-control-side psl-vault-source-control-right">
-        <label className="psl-vault-inline-select-label psl-vault-order-control">
-          <span>Order by</span>
-          <select
-            aria-label={orderAriaLabel}
-            className="select psl-vault-inline-select psl-vault-order-select"
-            onChange={onOrderChange}
-            value={order}
-          >
-            {orderOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+      <div className="psl-vault-source-control-side psl-vault-source-control-right">{orderControl}</div>
     </div>
   );
 }

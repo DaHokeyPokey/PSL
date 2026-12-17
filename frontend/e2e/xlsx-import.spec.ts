@@ -57,9 +57,10 @@ test("previews only the chosen worksheet of a multi-sheet workbook and closes wi
     window.open = () => null;
   });
   await page.goto("/vault");
-  const leftPane = page.getByRole("region", { name: "Left pane", exact: true });
+  // The pane is named for the module it shows (#682), so its id finds it whatever it shows.
+  const leftPane = page.locator("#vault-workspace-pane");
   await leftPane.getByRole("button", { name: "Open left Vault", exact: true }).click();
-  await leftPane
+  await page
     .getByRole("region", { name: "Vault", exact: true })
     .getByRole("button", { name: "Import", exact: true })
     .click();

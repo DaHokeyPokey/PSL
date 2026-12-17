@@ -400,8 +400,8 @@ describe("Season Pool Hide lands: the same lands hidden in every Season Pool lis
     routeFetch("regular_season");
     renderAt("/seasons/season-1/season-vault-deck-builder");
 
-    await user.click(await screen.findByRole("button", { name: "Open left Season Pool" }));
-    const pool = screen.getByRole("region", { name: "Season Pool" });
+    await user.click(await screen.findByRole("button", { name: "Open left Season pool" }));
+    const pool = screen.getByRole("region", { name: "Season pool" });
     await within(pool).findByRole("article", { name: "Helpful Hunter" });
     expect(within(pool).getByRole("checkbox", { name: "Hide lands" })).toHaveProperty("checked", true);
     expect(within(pool).getAllByRole("article").map((card) => card.getAttribute("aria-label"))).toEqual(shownCards);

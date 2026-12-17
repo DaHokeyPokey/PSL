@@ -119,7 +119,7 @@ describe("Deck Library search and sort controls", () => {
     await user.type(within(library).getByRole("searchbox", { name: "Search decks" }), "ANG");
 
     expect(visibleDeckNames(library)).toEqual(["Angels"]);
-    expect(within(library).getByRole("button", { name: "Create deck" })).toBeTruthy();
+    expect(within(library).getByRole("button", { name: /^New (season )?deck$/i })).toBeTruthy();
     expect(fetchMock.mock.calls.length).toBe(requestCountBeforeTyping);
 
     await user.click(within(library).getByRole("button", { name: "Clear deck search" }));
@@ -154,7 +154,7 @@ describe("Deck Library search and sort controls", () => {
     expect(within(library).queryAllByRole("article")).toHaveLength(0);
     const noMatchMessage = within(library).getByText("No decks match your search.");
     expect(noMatchMessage.parentElement?.className).toContain("psl-deck-home-grid");
-    expect(within(library).getByRole("button", { name: "Create deck" })).toBeTruthy();
+    expect(within(library).getByRole("button", { name: /^New (season )?deck$/i })).toBeTruthy();
     // The deck count follows the filters (#256); the no-match message, absent with no decks, keeps the states apart.
     expect(within(library).getByText("0 decks")).toBeTruthy();
     expect(within(library).queryByText("Loading decks.")).toBeNull();
@@ -204,11 +204,13 @@ describe("Deck Library search and sort controls", () => {
 
     await user.selectOptions(sortSelect, "name");
     expect(visibleDeckNames(library)).toEqual(["Angels", "Burn", "control deck"]);
-    expect(within(library).getByText("Sorted by deck name, ascending")).toBeTruthy();
+    // The Sort field itself says how the library is sorted; the "Sorted by" line is gone (#674).
+    expect((sortSelect as HTMLSelectElement).value).toBe("name");
+    expect(within(library).queryByText(/^Sorted by/)).toBeNull();
 
     await user.click(within(library).getByRole("button", { name: "Sort direction: ascending" }));
     expect(visibleDeckNames(library)).toEqual(["control deck", "Burn", "Angels"]);
-    expect(within(library).getByText("Sorted by deck name, descending")).toBeTruthy();
+    expect(within(library).getByRole("button", { name: "Sort direction: descending" })).toBeTruthy();
 
     await user.selectOptions(sortSelect, "cardCount");
     expect(visibleDeckNames(library)).toEqual(["control deck", "Burn", "Angels"]);
@@ -359,7 +361,7 @@ describe("Deck Library color-identity filter", () => {
     expect(visibleDeckNames(library)).toEqual([]);
     const message = within(library).getByText("No decks match the selected colors.");
     expect(message.parentElement?.className).toContain("psl-deck-home-grid");
-    expect(within(library).getByRole("button", { name: "Create deck" })).toBeTruthy();
+    expect(within(library).getByRole("button", { name: /^New (season )?deck$/i })).toBeTruthy();
   });
 
   it("uses neutral empty-state copy when search matches but the color filter removes every result", async () => {
@@ -469,7 +471,7 @@ describe("Deck Library density", () => {
 
     await user.click(within(library).getByRole("button", { name: /^Boros Aggro.*cards/ }));
     expect(await screen.findByRole("region", { name: "Boros Aggro" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Deck home" }));
+    await user.click(screen.getByRole("button", { name: /^Back to (Season )?decks$/i }));
     const libraryAfterReturn = await screen.findByRole("region", { name: "Decks" });
     expect(densityButton(libraryAfterReturn, "Small density").getAttribute("aria-pressed")).toBe("true");
     expect(deckGridClassName(libraryAfterReturn)).toContain("psl-deck-home-grid-density-small");

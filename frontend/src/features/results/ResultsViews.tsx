@@ -599,7 +599,7 @@ function MatchDeckUsedPanel({
                           "deck",
                           `/window/seasons/${encodeURIComponent(seasonId)}/matches/${encodeURIComponent(
                             match.id
-                          )}/decks/${encodeURIComponent(submission.id)}`
+                          )}/decks/${encodeURIComponent(submission.id)}?${new URLSearchParams({ player: name })}`
                         );
                         if (outcome !== "window") {
                           setOpenDeck({

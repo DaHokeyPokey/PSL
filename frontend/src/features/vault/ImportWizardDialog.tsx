@@ -16,7 +16,9 @@ import type { ProfileVaultDetail } from "../../api/profile";
 import {
   ANNOUNCEMENT_LOST_NOTE,
   announce,
+  askOpener,
   OPENER_UNREACHABLE,
+  type OpenerRequest,
   useAnnouncements,
   ViewerWindowFrame,
   WindowBlockedNote
@@ -45,6 +47,8 @@ type ImportResult =
 type CommitError = { messages: string[]; outcomeUnknown: boolean };
 
 const SUPPORTED_EXTENSIONS = [".txt", ".csv", ".tsv", ".xlsx"];
+// Where focus waits while every control is disabled: the pop-up, or the Import window's panel (#755).
+const PARKING_PANEL = '[role="dialog"], .psl-viewer-window-panel';
 const DESTINATIONS: { label: string; value: ImportDestination }[] = [
   { label: "My Vault", value: "profile_vault" },
   { label: "New Profile Deck", value: "profile_deck" }
@@ -83,6 +87,8 @@ type ProfileImport = {
   // The page takes what a commit returned, so it never shows or saves a stale Vault or deck list (AID-097).
   onDeckImported: (deck: ProfileDeckSummary) => void;
   onOpenDeck: (deckId: string) => void;
+  // The Import window reloads the page that opened it after an unknown outcome, never itself (#755).
+  onReloadPage?: () => void;
   onVaultImported: (vault: ProfileVaultDetail) => void;
   // A Vault save replaces the whole Vault, so a Vault import waits until unsaved edits are saved.
   vaultIsDirty: boolean;
@@ -214,7 +220,7 @@ export function ImportWizardDialog(
       return;
     }
     // Every control is about to be disabled, so park focus on the dialog instead of letting it drop to the page.
-    event.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus();
+    event.currentTarget.closest<HTMLElement>(PARKING_PANEL)?.focus();
     setIsPending(true);
     setPreviewError(null);
     try {
@@ -265,7 +271,7 @@ export function ImportWizardDialog(
       return;
     }
     // Every control is about to be disabled, so park focus on the dialog instead of letting it drop to the page.
-    event.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus();
+    event.currentTarget.closest<HTMLElement>(PARKING_PANEL)?.focus();
     setIsPending(true);
     setCommitError(null);
     try {
@@ -408,7 +414,11 @@ export function ImportWizardDialog(
         <button className="button psl-vault-action-button" onClick={onClose} type="button">
           Close
         </button>
-        <button className="button psl-vault-action-button" onClick={() => window.location.reload()} type="button">
+        <button
+          className="button psl-vault-action-button"
+          onClick={() => ("onReloadPage" in props && props.onReloadPage ? props.onReloadPage() : window.location.reload())}
+          type="button"
+        >
           Reload page
         </button>
       </>
@@ -703,7 +713,8 @@ export function ImportWindow() {
   const [vaultIsDirty, setVaultIsDirty] = useState(false);
   // The import saved, but the other pages could not be told about it.
   const [wasAnnouncementLost, setWasAnnouncementLost] = useState(false);
-  const [openDeckError, setOpenDeckError] = useState<string | null>(null);
+  // Open Deck or Reload page found no page that opened the window (#755).
+  const [openerError, setOpenerError] = useState<string | null>(null);
 
   useAnnouncements((message) => {
     if (message.type === "vault-draft" && message.pageId === openerId) {
@@ -717,27 +728,44 @@ export function ImportWindow() {
     }
   }, [openerId]);
 
-  function openDeck(deckId: string) {
-    if (openerId && !announce({ deckId, pageId: openerId, type: "open-deck" })) {
-      setOpenDeckError(`${OPENER_UNREACHABLE} Open the deck from there.`);
-      return;
+  // Closes only once the page that opened the window answers that it took the command (#755).
+  async function askOpenerOrSay(request: OpenerRequest | null, whatToDo: string): Promise<boolean> {
+    setOpenerError(null);
+    if (request && (await askOpener(request))) {
+      return true;
     }
-    window.close();
+    setOpenerError(`${OPENER_UNREACHABLE} ${whatToDo}`);
+    return false;
+  }
+
+  async function openDeck(deckId: string) {
+    if (await askOpenerOrSay(openerId ? { deckId, pageId: openerId, type: "open-deck" } : null, "Open the deck from there.")) {
+      window.close();
+    }
+  }
+
+  // The window keeps its frozen result, so nothing can send the import again from here.
+  function reloadOpener() {
+    void askOpenerOrSay(
+      openerId ? { pageId: openerId, type: "reload-page" } : null,
+      "Reload it to see what was imported before importing again."
+    );
   }
 
   return (
     <ViewerWindowFrame title="Import cards">
       {wasAnnouncementLost ? <p className="notification is-warning is-light">{ANNOUNCEMENT_LOST_NOTE}</p> : null}
-      {openDeckError ? (
+      {openerError ? (
         <p className="notification is-warning is-light" role="alert">
-          {openDeckError}
+          {openerError}
         </p>
       ) : null}
       <ImportWizardDialog
         inWindow
         onClose={() => window.close()}
         onDeckImported={(deck) => setWasAnnouncementLost(!announce({ deck, type: "profile-deck-imported" }))}
-        onOpenDeck={openDeck}
+        onOpenDeck={(deckId) => void openDeck(deckId)}
+        onReloadPage={reloadOpener}
         onVaultImported={() => setWasAnnouncementLost(!announce({ type: "vault-changed" }))}
         vaultIsDirty={vaultIsDirty}
       />

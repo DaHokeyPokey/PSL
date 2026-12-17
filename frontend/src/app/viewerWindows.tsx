@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { matchPath } from "react-router-dom";
 
 import type { ProfileDeckSummary } from "../api/decks";
 
@@ -9,6 +10,8 @@ const VIEWER_WINDOW_SIZES = {
   import: [900, 850],
   pool: [1200, 850],
   rules: [760, 850],
+  // A saved rules version waiting on its Restore keeps a window apart from the season rules (#755).
+  "rules-version": [760, 850],
   "weekly-add": [1200, 900]
 } as const;
 
@@ -55,10 +58,22 @@ export type PslAnnouncement =
   // An Import window asks the page that opened it whether its Vault has unsaved changes; the page answers.
   | { type: "vault-draft-query"; pageId: string }
   | { type: "vault-draft"; pageId: string; dirty: boolean }
+  // The page that opened a window answers its commands and questions below with the request's id (#755).
+  | OpenerRequest
+  | { type: "opener-reply"; requestId: string; dirty?: boolean };
+
+// What a window asks of the page that opened it (pageId), sent with askOpener (#755).
+export type OpenerRequest =
   // An Import window asks the page that opened it to open one of that page's decks. A season deck carries
   // its season, since a page can show profile and season modules side by side (#471).
-  | { type: "open-deck"; pageId: string; deckId: string; seasonId?: string }
-  | { type: "rules-version-restore"; pageId: string; seasonId: string; rulesText: string };
+  | { type: "open-deck"; pageId: string; requestId?: string; deckId: string; seasonId?: string }
+  | { type: "rules-version-restore"; pageId: string; requestId?: string; seasonId: string; rulesText: string }
+  // A rules version window asks whether the editor has unsaved changes; the answer carries dirty.
+  | { type: "rules-editor-query"; pageId: string; requestId?: string; seasonId: string }
+  // After an unknown import outcome the Import window reloads the page that opened it, not itself.
+  | { type: "reload-page"; pageId: string; requestId?: string };
+
+export type OpenerReply = Extract<PslAnnouncement, { type: "opener-reply" }>;
 
 const CHANNEL_NAME = "psl";
 
@@ -87,6 +102,30 @@ export function announce(message: PslAnnouncement): boolean {
   }
 }
 
+// Hears what other PSL pages and windows announce until the returned stop is called.
+function listen(onAnnouncement: (message: PslAnnouncement) => void): () => void {
+  function receive(data: unknown) {
+    const message = data as (PslAnnouncement & { from?: string }) | null;
+    if (message?.type && message.from !== PAGE_ID) {
+      onAnnouncement(message);
+    }
+  }
+
+  if (typeof BroadcastChannel === "function") {
+    const channel = new BroadcastChannel(CHANNEL_NAME);
+    channel.onmessage = (event: MessageEvent) => receive(event.data);
+    return () => channel.close();
+  }
+
+  function onStorage(event: StorageEvent) {
+    if (event.key === CHANNEL_NAME && event.newValue) {
+      receive(JSON.parse(event.newValue));
+    }
+  }
+  window.addEventListener("storage", onStorage);
+  return () => window.removeEventListener("storage", onStorage);
+}
+
 // Calls onAnnouncement with what other PSL pages and windows announce.
 export function useAnnouncements(onAnnouncement: (message: PslAnnouncement) => void) {
   const handlerRef = useRef(onAnnouncement);
@@ -94,28 +133,65 @@ export function useAnnouncements(onAnnouncement: (message: PslAnnouncement) => v
     handlerRef.current = onAnnouncement;
   });
 
-  useEffect(() => {
-    function receive(data: unknown) {
-      const message = data as (PslAnnouncement & { from?: string }) | null;
-      if (message?.type && message.from !== PAGE_ID) {
-        handlerRef.current(message);
-      }
-    }
+  useEffect(() => listen((message) => handlerRef.current(message)), []);
+}
 
-    if (typeof BroadcastChannel === "function") {
-      const channel = new BroadcastChannel(CHANNEL_NAME);
-      channel.onmessage = (event: MessageEvent) => receive(event.data);
-      return () => channel.close();
-    }
+// How long a window waits for the page that opened it to answer. That page answers at once if it is still there.
+export const OPENER_REPLY_TIMEOUT_MS = 1500;
 
-    function onStorage(event: StorageEvent) {
-      if (event.key === CHANNEL_NAME && event.newValue) {
-        receive(JSON.parse(event.newValue));
+// Sends a window's command or question to the page that opened it (#755), and resolves with that page's answer,
+// or null when no page answers in time: it was closed, reloaded (a new PAGE_ID), moved away or switched season.
+export function askOpener(request: OpenerRequest): Promise<OpenerReply | null> {
+  const requestId = Math.random().toString(36).slice(2);
+  return new Promise((resolve) => {
+    const stop = listen((message) => {
+      if (message.type === "opener-reply" && message.requestId === requestId) {
+        finish(message);
       }
+    });
+    const timer = window.setTimeout(() => finish(null), OPENER_REPLY_TIMEOUT_MS);
+    function finish(reply: OpenerReply | null) {
+      window.clearTimeout(timer);
+      stop();
+      resolve(reply);
     }
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
-  }, []);
+    if (!announce({ ...request, requestId })) {
+      finish(null);
+    }
+  });
+}
+
+// The opener's answer to a window's request; a request sent without an id waits for none.
+export function answerOpenerRequest(request: OpenerRequest, answer: { dirty?: boolean } = {}) {
+  if (request.requestId) {
+    announce({ ...answer, requestId: request.requestId, type: "opener-reply" });
+  }
+}
+
+// A viewer's own window (#475): any /window/ path, in any case (#684).
+export function isViewerWindowPath(pathname: string): boolean {
+  return matchPath({ path: "/window", end: false }, pathname) !== null;
+}
+
+// A window's title before its own content names it (#755): its guard, session and loading screens use it.
+export function viewerWindowTitle(pathname: string): string {
+  const path = pathname.toLowerCase();
+  if (path.startsWith("/window/import")) {
+    return "Import cards";
+  }
+  if (/\/rules\/versions\//.test(path)) {
+    return "Rules version";
+  }
+  if (path.endsWith("/rules")) {
+    return "Season rules";
+  }
+  if (path.includes("/pools/")) {
+    return "Card pool";
+  }
+  if (path.includes("/decks/")) {
+    return "Deck";
+  }
+  return path.endsWith("/weekly-add") ? "Weekly Add" : "PSL";
 }
 
 // A viewer's own window: a slim PSL header with the window's title, then only the viewer.

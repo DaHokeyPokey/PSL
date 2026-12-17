@@ -206,7 +206,7 @@ describe("Renaming decks (#466)", () => {
     const { user } = await openDeckLibrary(fetchMock);
     const deckPanel = await openDeckFromHome(user, "Burn");
     const startRename = () =>
-      user.click(within(deckPanel).getByRole("button", { name: "Burn", description: "Rename deck" }));
+      user.click(within(deckPanel).getByRole("button", { name: "Rename deck" }));
 
     // Escape drops the typed name.
     await startRename();
@@ -248,11 +248,11 @@ describe("Renaming decks (#466)", () => {
     const { user } = await openDeckLibrary(fetchMock);
     const typeHeaderName = async () => {
       const deckPanel = await openDeckFromHome(user, "Burn");
-      await user.click(within(deckPanel).getByRole("button", { name: "Burn", description: "Rename deck" }));
+      await user.click(within(deckPanel).getByRole("button", { name: "Rename deck" }));
       await user.clear(within(deckPanel).getByLabelText("Deck name"));
       await user.type(within(deckPanel).getByLabelText("Deck name"), "Red Burn");
       // Deck home only switches the view: the typed name is held.
-      await user.click(screen.getByRole("button", { name: "Deck home" }));
+      await user.click(screen.getByRole("button", { name: /^Back to (Season )?decks$/i }));
       return screen.getByRole("region", { name: "Decks" });
     };
 
@@ -314,7 +314,7 @@ describe("Renaming decks (#466)", () => {
     const searchPanel = await openSourceFromHome(user, "Card Search");
     const deckPanel = await openDeckFromHome(user, "Burn");
     await addSearchCardToDeck(user, searchPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD);
-    await user.click(within(deckPanel).getByRole("button", { name: "Burn", description: "Rename deck" }));
+    await user.click(within(deckPanel).getByRole("button", { name: "Rename deck" }));
     await user.clear(within(deckPanel).getByLabelText("Deck name"));
     await user.type(within(deckPanel).getByLabelText("Deck name"), "Red Burn");
     const listLoadsBefore = deckListRequests(fetchMock);
