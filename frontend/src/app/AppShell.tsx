@@ -249,13 +249,13 @@ export function AppShell() {
   }, [isUserMenuOpen]);
 
   // The phone menu lies over the page (#790): a tap outside it or Escape shuts it, as the user menu does. Escape from
-  // inside it gives the keyboard back to the menu button.
+  // inside it gives the keyboard back to the menu button. Pointer events, so a finger's tap counts as a mouse's.
   useEffect(() => {
     if (!isNavOpen) {
       return;
     }
 
-    function handlePointerDown(event: MouseEvent) {
+    function handlePointerDown(event: PointerEvent) {
       const target = event.target;
       if (
         target instanceof Node &&
@@ -275,11 +275,11 @@ export function AppShell() {
       }
     }
 
-    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("pointerdown", handlePointerDown);
     document.addEventListener("keydown", handleEscape);
 
     return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleEscape);
     };
   }, [isNavOpen]);
@@ -361,6 +361,8 @@ export function AppShell() {
   async function handleUserMenuToggle() {
     const isOpening = !isUserMenuOpen;
     setIsUserMenuOpen(isOpening);
+    // One menu at a time: a keyboard press opens this one without the tap outside that shuts the phone menu (#790).
+    setNavOpenLocation(null);
 
     // Every open loads the profile again, so a season joined or a picture changed since shows.
     if (isOpening && session.status === "authenticated") {
@@ -415,14 +417,18 @@ export function AppShell() {
                   width="96"
                 />
               </Link>
-              {/* Phones fold the links below behind this button (#691); wider screens hide it. */}
+              {/* Screens under 1024px fold the links below behind this button (#691, AID-703); wider ones hide it. */}
               {session.status === "authenticated" ? (
                 <button
                   aria-controls="psl-primary-destinations"
                   aria-expanded={isNavOpen}
                   aria-label="Menu"
                   className="button psl-navbar-burger"
-                  onClick={() => setNavOpenLocation(isNavOpen ? null : location)}
+                  onClick={() => {
+                    setNavOpenLocation(isNavOpen ? null : location);
+                    // One menu at a time, as the user menu's button does (#790).
+                    setIsUserMenuOpen(false);
+                  }}
                   ref={navButtonRef}
                   type="button"
                 >

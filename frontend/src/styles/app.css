@@ -5705,14 +5705,6 @@ a.button:where(:hover, :focus-visible) {
 }
 
 @media screen and (max-width: 768px) {
-  .psl-navbar-burger {
-    display: inline-flex;
-  }
-
-  .psl-navbar .navbar-start:not(.is-open) {
-    display: none;
-  }
-
   .psl-season-band-actions {
     width: 100%;
     margin-left: 0;
@@ -7050,10 +7042,8 @@ html.psl-document-vault {
 }
 
 .psl-navbar-page-title {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  max-width: min(46rem, calc(100% - 25rem));
+  align-self: center;
+  max-width: 46rem;
   margin: 0;
   overflow: hidden;
   color: var(--text-primary);
@@ -7064,7 +7054,6 @@ html.psl-document-vault {
   text-align: center;
   text-overflow: ellipsis;
   text-transform: uppercase;
-  transform: translate(-50%, -50%);
   white-space: nowrap;
   pointer-events: none;
 }
@@ -7078,6 +7067,44 @@ html.psl-document-vault {
 /* Phones show the short title (Home's "PSL"); screen readers hear the full one. */
 .psl-navbar-title-short {
   display: none;
+}
+
+/* The desktop bar (AID-704): the title sits between equal side columns, so it is centered while there is room. Plain 1fr
+   never drops below the links' or the avatar's width, so a narrower bar moves the title right and then shortens it with
+   its ellipsis; it never covers them. */
+@media screen and (min-width: 1024px) {
+  .psl-navbar {
+    display: grid;
+    grid-template-columns: 1fr minmax(0, auto) 1fr;
+  }
+
+  .psl-navbar .navbar-menu {
+    display: contents;
+  }
+
+  .psl-navbar .navbar-brand {
+    grid-area: 1 / 1;
+    justify-self: start;
+  }
+
+  /* The links share the first column after the 38px logo and the bar's gap: x 76, as before. */
+  .psl-navbar .navbar-start {
+    grid-area: 1 / 1;
+    margin-left: calc(2.375rem + 1.375rem);
+  }
+
+  .psl-navbar .navbar-start .navbar-item {
+    white-space: nowrap;
+  }
+
+  .psl-navbar-page-title {
+    grid-area: 1 / 2;
+  }
+
+  .psl-navbar .navbar-end {
+    grid-area: 1 / 3;
+    justify-self: end;
+  }
 }
 
 /* 24px in from the sides, as the mockups' .page (#790). */
@@ -11522,34 +11549,7 @@ td > .psl-included-tag {
     flex: 1 1 12rem;
   }
 
-  /* One 60px row: the menu button, the page's short title and the avatar, as the mockups' phone header (#790). */
-  .psl-navbar,
-  .league-navbar {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 0.625rem;
-  }
-
-  /* Bulma's brand box is 52px and stretches the burger to its top; the row centers it (round 2). */
-  .psl-navbar .navbar-brand {
-    grid-column: 1;
-    align-items: center;
-    min-height: 0;
-  }
-
-  .psl-navbar .navbar-brand .psl-navbar-brand-link {
-    display: none;
-  }
-
-  .psl-navbar-page-title {
-    position: static;
-    grid-column: 2;
-    max-width: 100%;
-    font-size: 0.9375rem;
-    transform: none;
-  }
-
+  /* Phones name Home "PSL"; the compact header's wider screens have room for the full name. */
   .psl-navbar-title-short {
     display: inline;
   }
@@ -11647,7 +11647,43 @@ td > .psl-included-tag {
   }
 }
 
-@media (max-width: 768px) {
+/* The compact header through 1023px, Bulma's navbar breakpoint (AID-703): one 60px row with the burger, and the links in
+   the menu it opens. The page frame keeps its own 768px breakpoint. */
+@media screen and (max-width: 1023px) {
+  .psl-navbar-burger {
+    display: inline-flex;
+  }
+
+  .psl-navbar .navbar-start:not(.is-open) {
+    display: none;
+  }
+
+  /* One 60px row: the menu button, the page's title and the avatar, as the mockups' phone header (#790). */
+  .psl-navbar,
+  .league-navbar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.625rem;
+  }
+
+  /* Bulma's brand box is 52px and stretches the burger to its top; the row centers it (round 2). */
+  .psl-navbar .navbar-brand {
+    grid-column: 1;
+    align-items: center;
+    min-height: 0;
+  }
+
+  .psl-navbar .navbar-brand .psl-navbar-brand-link {
+    display: none;
+  }
+
+  .psl-navbar-page-title {
+    grid-column: 2;
+    max-width: 100%;
+    font-size: 0.9375rem;
+  }
+
   .psl-navbar .navbar-menu,
   .league-navbar .navbar-menu {
     display: block;
@@ -11696,6 +11732,14 @@ td > .psl-included-tag {
     right: 0.75rem;
   }
 
+  /* The :focus rule above drops the outline; keyboard focus rings a menu row in the site's gold focus ring (#784). */
+  .psl-navbar .navbar-start .navbar-item:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+}
+
+@media (max-width: 768px) {
   .psl-profile-hero {
     grid-template-columns: 5.5rem minmax(0, 1fr);
     gap: 0.85rem;

@@ -874,6 +874,7 @@ describe("app header, phone menu and shared pieces (#790)", () => {
         <div class="navbar-start is-open" id="links">
           <a aria-current="page" class="navbar-item" href="/home" id="current">Home</a>
           <a class="navbar-item" href="/profile" id="link">Profile</a>
+          <a class="navbar-item" href="/seasons/season-1" id="season">Season</a>
         </div>
         <div class="navbar-end" id="end"><div class="navbar-item" id="avatar-item"><div class="psl-profile-menu">
           <button class="button psl-avatar-button" id="avatar"><span class="psl-avatar-initials">D</span></button>
@@ -960,6 +961,104 @@ describe("app header, phone menu and shared pieces (#790)", () => {
     expect(appStyles).not.toContain(".psl-navbar .navbar-item .psl-home-badge");
   });
 
+  it("keeps the compact phone header through 1023px, Bulma's navbar breakpoint, and the desktop row from 1024px (AID-703)", () => {
+    const closed = shell.replace("navbar-start is-open", "navbar-start");
+    for (const viewport of [
+      { height: 900, width: 768 },
+      { height: 900, width: 769 },
+      { height: 390, width: 844 },
+      { height: 768, width: 1023 }
+    ]) {
+      // One 60px row: the burger, the title and the avatar; the links only in the menu the burger opens.
+      expect(
+        differences(closed, viewport, [
+          ["nav", ["min-height"], "var(--psl-header-height)"],
+          ["nav", "display", "grid"],
+          ["nav", "grid-template-columns", "auto minmax(0, 1fr) auto"],
+          ["brand", "align-items", "center"],
+          ["brand", "min-height", "0"],
+          ["logo-link", "display", "none"],
+          ["burger", "display", "inline-flex"],
+          ["title", "position", undefined],
+          ["title", "grid-column", "2"],
+          ["menu", "grid-column", "3"],
+          ["menu", "box-shadow", "none"],
+          ["links", "display", "none"],
+          ["end", "display", "flex"]
+        ]),
+        `${viewport.width}px`
+      ).toEqual([]);
+      expect(
+        differences(shell, viewport, [
+          ["links", "position", "absolute"],
+          ["links", "top", "calc(var(--psl-header-height) + 0.75rem)"],
+          ["season", "display", "block"],
+          ["season", ["padding"], "0.625rem"],
+          ["season", ["font-family", "font"], "var(--psl-font-display)"]
+        ]),
+        `${viewport.width}px, open`
+      ).toEqual([]);
+    }
+    const desktop = look(closed, { height: 768, width: 1024 });
+    expect(desktop("nav", "grid-template-columns")).toBe("1fr minmax(0, auto) 1fr");
+    expect(desktop("burger", "display")).toBe("none");
+    expect(desktop("links", "display")).toBe("flex");
+    expect(desktop("logo-link", "display")).not.toBe("none");
+    expect(desktop("season", ["padding"])).toBe("1.1875rem 0 1.0625rem");
+    // The page frame keeps its own breakpoint: 24px sides from 769px.
+    expect(look(closed, { height: 390, width: 844 })("main", ["padding", "padding-left"])).toBe("0 1.5rem 3rem");
+  });
+
+  it("centers the desktop title between equal side columns that keep their content's width, so it never covers the links or the avatar (AID-704)", () => {
+    for (const width of [1024, 1100, 1180, 1440]) {
+      expect(
+        differences(shell, { height: 768, width }, [
+          // Equal side columns center the title; plain 1fr never drops below the links' or the avatar's width, so a
+          // narrow bar moves the title right, then shortens it with its ellipsis.
+          ["nav", "display", "grid"],
+          ["nav", "grid-template-columns", "1fr minmax(0, auto) 1fr"],
+          ["nav", ["column-gap", "gap"], "1.375rem"],
+          ["menu", "display", "contents"],
+          ["brand", "grid-area", "1 / 1"],
+          ["brand", "justify-self", "start"],
+          // The links share the first column after the 38px logo and the bar's gap: x 76, as before.
+          ["links", "grid-area", "1 / 1"],
+          ["links", "margin-left", "calc(2.375rem + 1.375rem)"],
+          ["current", "white-space", "nowrap"],
+          ["season", "white-space", "nowrap"],
+          ["title", "grid-area", "1 / 2"],
+          ["title", "align-self", "center"],
+          ["title", "position", undefined],
+          ["title", "transform", undefined],
+          ["title", "max-width", "46rem"],
+          ["title", "white-space", "nowrap"],
+          ["title", "text-overflow", "ellipsis"],
+          ["end", "grid-area", "1 / 3"],
+          ["end", "justify-self", "end"]
+        ]),
+        `${width}px`
+      ).toEqual([]);
+    }
+  });
+
+  it("rings the menu's links in the gold focus ring under the keyboard, the current page's too, in both themes", () => {
+    const rings: string[] = [];
+    try {
+      for (const viewport of [PHONE_VIEWPORT, { height: 768, width: 1023 }]) {
+        const value = look(shell, viewport);
+        for (const theme of ["dark", "light"]) {
+          document.documentElement.setAttribute("data-psl-theme", theme);
+          for (const id of ["current", "link", "season"]) {
+            rings.push(`${id} ${viewport.width}px ${theme}: ${value(id, "outline", [":focus", ":focus-visible"])}`);
+          }
+        }
+      }
+    } finally {
+      document.documentElement.removeAttribute("data-psl-theme");
+    }
+    expect(rings.filter((ring) => !ring.endsWith(": 2px solid var(--focus-ring)"))).toEqual([]);
+  });
+
   it("frames every page 24px from the sides and 18px under the header, the full width (12px on phones)", () => {
     const desktop = look(shell, DESKTOP_VIEWPORT);
     // Bulma's .is-fluid lifts every width cap; nothing else pads the frame.
@@ -997,8 +1096,8 @@ describe("app header, phone menu and shared pieces (#790)", () => {
         ["burger", ["border-color", "border"], "var(--border-color-strong)"],
         ["burger", ["background", "background-color"], "transparent"],
         ["burger", "color", "var(--text-secondary)"],
-        ["title", "position", "static"],
-        ["title", "transform", "none"],
+        ["title", "position", undefined],
+        ["title", "transform", undefined],
         ["title", ["font-size", "font"], "0.9375rem"],
         ["title-long", "position", "absolute"],
         ["title-short", "display", "inline"],

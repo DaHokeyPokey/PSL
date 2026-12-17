@@ -4075,14 +4075,17 @@ describe("Season link and the user menu's Season entry", () => {
     const primaryNavigation = await screen.findByRole("navigation", { name: "Primary destinations" });
     const menuButton = screen.getByRole("button", { name: "Menu" });
 
-    // A tap inside the menu keeps it open; a tap on the page shuts it.
+    // A tap inside the menu keeps it open; a tap on the page shuts it, a finger's (pointer events only) as a mouse's.
     await user.click(menuButton);
     expect(primaryNavigation.className).toContain("is-open");
-    fireEvent.mouseDown(within(primaryNavigation).getByRole("link", { name: "Go to Home" }));
+    fireEvent.pointerDown(within(primaryNavigation).getByRole("link", { name: "Go to Home" }), { pointerType: "touch" });
     expect(primaryNavigation.className).toContain("is-open");
-    fireEvent.mouseDown(document.body);
+    fireEvent.pointerDown(screen.getByRole("main"), { pointerType: "touch" });
     expect(primaryNavigation.className).not.toContain("is-open");
     expect(menuButton.getAttribute("aria-expanded")).toBe("false");
+    await user.click(menuButton);
+    fireEvent.pointerDown(document.body, { pointerType: "mouse" });
+    expect(primaryNavigation.className).not.toContain("is-open");
 
     // Escape from a link in the menu shuts it and puts the keyboard on the menu button.
     await user.click(menuButton);
@@ -4096,6 +4099,37 @@ describe("Season link and the user menu's Season entry", () => {
     expect(primaryNavigation.className).toContain("is-open");
     await user.click(menuButton);
     expect(primaryNavigation.className).not.toContain("is-open");
+  });
+
+  it("keeps one menu open at a time when the keyboard opens the phone menu or the user menu (#790)", async () => {
+    mockShellSeason({ state: "current", season_id: "season-1", season_name: "League Season Alpha" });
+    const user = userEvent.setup();
+
+    renderShellAt("/profile");
+
+    const primaryNavigation = await screen.findByRole("navigation", { name: "Primary destinations" });
+    const menuButton = screen.getByRole("button", { name: "Menu" });
+    const avatarButton = screen.getByRole("button", { name: "Open user menu" });
+
+    // The phone menu, then Tab on to the avatar and Enter: a press without a tap outside the phone menu.
+    menuButton.focus();
+    await user.keyboard("{Enter}");
+    expect(primaryNavigation.className).toContain("is-open");
+    avatarButton.focus();
+    await user.keyboard("{Enter}");
+    expect(avatarButton.getAttribute("aria-expanded")).toBe("true");
+    expect(within(await screen.findByRole("menu")).getAllByRole("menuitem").length).toBeGreaterThan(0);
+    expect(menuButton.getAttribute("aria-expanded")).toBe("false");
+    expect(primaryNavigation.className).not.toContain("is-open");
+
+    // And back: Space on the menu button opens the phone menu and shuts the user menu.
+    menuButton.focus();
+    await user.keyboard(" ");
+    expect(menuButton.getAttribute("aria-expanded")).toBe("true");
+    expect(primaryNavigation.className).toContain("is-open");
+    expect(within(primaryNavigation).getByRole("link", { name: "Go to Home" })).toBeTruthy();
+    expect(avatarButton.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
   it("names Home PSL on phones, as the mockups' header does, and spans the page frame (#790)", async () => {
