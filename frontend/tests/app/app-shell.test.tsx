@@ -3762,7 +3762,7 @@ describe("AppShell", () => {
     // One row of tiles, two by two on phones.
     expect(cssRule(".psl-home-tiles")).toContain("grid-auto-flow: column;\n  grid-auto-columns: minmax(0, 1fr);");
     expect(normalizedAppStyles).toContain(
-      "@media screen and (max-width: 768px) {\n  .psl-home-tiles {\n    grid-auto-flow: row;\n    grid-template-columns: repeat(2, minmax(0, 1fr));\n  }"
+      "@media screen and (max-width: 768px) {\n  .psl-home-tiles {\n    grid-auto-flow: row;\n    grid-template-columns: repeat(2, minmax(0, 1fr));\n    gap: 0.625rem;\n  }"
     );
     expect(normalizedAppStyles).toContain(
       ".psl-avatar-button {\n  width: 2.5rem;\n  height: 2.5rem;\n  justify-content: center;\n  padding: 0;\n  border-color: var(--border-color-strong);\n  border-radius: 8px;\n  background: transparent;\n  color: var(--text-primary);\n  font-family: var(--psl-font-display);\n  font-size: 1rem;\n  font-weight: 700;\n  letter-spacing: 0;\n}"
@@ -5405,6 +5405,15 @@ describe("Home as its mockup (#791)", () => {
     expect(browserCascadedValue(tagline, ["font-family", "font"])).toBe("var(--psl-font-body)");
     expect(browserCascadedValue(tagline, ["font-size", "font"])).toBe("1.1875rem");
     expect(inheritedValue(tagline, "line-height")).toBe("normal");
+    // The hero 6px down and 4px in, as the mockup's .hm-hero (flush on phones, as frame 4); its name and the band's
+    // title on their fonts' own line heights at both sizes.
+    const hero = document.querySelector(".psl-home-hero")!;
+    expect(browserCascadedValue(hero, ["padding", "padding-top"])).toBe("0.375rem 0.25rem 0");
+    expect(browserCascadedValue(hero, ["padding", "padding-top"], [], PHONE_VIEWPORT)).toBe("0");
+    for (const viewport of [DESKTOP_VIEWPORT, PHONE_VIEWPORT]) {
+      expect(inheritedValue(document.querySelector(".psl-home-hero-name")!, "line-height", viewport)).toBe("normal");
+      expect(inheritedValue(season.querySelector(".psl-home-band-title")!, "line-height", viewport)).toBe("normal");
+    }
     // 3: 16px between the header, the band and each section, and the mockup's 10px from a section's name to its cards
     // (12px between them on phones, as frame 4).
     expect(browserCascadedValue(document.querySelector(".psl-home-page")!, ["gap", "row-gap"])).toBe("1rem");
@@ -5433,6 +5442,9 @@ describe("Home as its mockup (#791)", () => {
     expect(browserCascadedValue(button, ["border-width", "border"])).toBe("1px");
     expect(browserCascadedValue(button, ["border-color", "border"])).toBe("var(--accent-gold)");
     expect(browserCascadedValue(button, ["margin-left", "margin"])).toBe("auto");
+    // The arrow one plain space after the words, as the mockup's one "Continue season ›": the button's 7px flex gap
+    // would part an arrow that is its own flex item.
+    expect(Array.from(button.childNodes, (node) => node.textContent)).toEqual(["Continue season ›"]);
   });
 
   it("draws Your week as frame 1: labels with icons, see-through cards, card links, the gold badge and short times", async () => {
@@ -5646,6 +5658,10 @@ describe("Home as its mockup (#791)", () => {
     });
     expect(views(vault.querySelector(".psl-home-tile-title")!)).toEqual(["Vault / Deck Builder", "Vault"]);
     expect(vault.querySelector(".psl-home-tile-symbol")).not.toBeNull();
+    // The tiles 10px apart on phones, like Your week's cards; 14px on wider screens.
+    const tiles = document.querySelector(".psl-home-tiles")!;
+    expect(browserCascadedValue(tiles, ["gap", "row-gap"])).toBe("0.875rem");
+    expect(browserCascadedValue(tiles, ["gap", "row-gap"], [], PHONE_VIEWPORT)).toBe("0.625rem");
 
     // Screen readers on a phone still hear every word: the short forms are hidden from them, the full ones only from sight.
     for (const short of document.querySelectorAll(".psl-home-short")) {

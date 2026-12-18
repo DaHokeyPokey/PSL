@@ -403,8 +403,11 @@ function SeasonBand({
             state={linkState}
             to={`/seasons/${link.seasonId}`}
           >
-            {isUpcoming ? "View season" : "Continue season"}
-            <span aria-hidden="true"> ›</span>
+            {/* One flex item, so the arrow sits a plain space after the words, not the button's gap away (#791). */}
+            <span>
+              {isUpcoming ? "View season" : "Continue season"}
+              <span aria-hidden="true"> ›</span>
+            </span>
           </Link>
         ) : null}
       </div>

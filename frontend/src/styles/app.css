@@ -7507,6 +7507,7 @@ html.psl-document-vault {
   align-items: center;
   gap: 1.125rem;
   min-width: 0;
+  padding: 0.375rem 0.25rem 0;
 }
 
 .psl-home-hero-logo {
@@ -7524,7 +7525,6 @@ html.psl-document-vault {
   font-size: 1.625rem;
   font-weight: 700;
   letter-spacing: 0.04em;
-  line-height: 1.2;
 }
 
 .psl-home-hero-tagline {
@@ -7622,7 +7622,6 @@ html.psl-document-vault {
   font-size: 1.5rem;
   font-weight: 700;
   letter-spacing: 0.03em;
-  line-height: 1.2;
   overflow-wrap: anywhere;
 }
 
@@ -7926,6 +7925,7 @@ html.psl-document-vault {
   .psl-home-tiles {
     grid-auto-flow: row;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.625rem;
   }
 
   .psl-home-page {
@@ -7935,6 +7935,7 @@ html.psl-document-vault {
 
   .psl-home-hero {
     gap: 0.75rem;
+    padding: 0;
   }
 
   /* Frame 4 draws no Active chip and no label icons, and Standing and Weekly Add without their links (D-216). */
