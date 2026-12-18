@@ -421,7 +421,7 @@ export function SubmittedDeckWindow() {
   const [minimumCardCount, setMinimumCardCount] = useState<number | null>(null);
   // The League Table names the deck's owner; the opener's ?player= name (#755) is only the first paint, and the name
   // for an owner the table doesn't list, since an address can name anyone (#797).
-  const openerName = searchParams.get("player");
+  const openerName = searchParams.get("player")?.trim() || null;
   const standingsName = useSeasonPlayerName(seasonId, submission?.userId);
   const playerName = standingsName || openerName;
   const deck = submission?.submittedDeck ?? null;

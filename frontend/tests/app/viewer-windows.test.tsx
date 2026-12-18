@@ -124,6 +124,17 @@ const MEMBER_STANDING: StandingRow = {
   totalPoints: 3
 };
 
+const poolEntry = (quantity: number) => ({
+  card: BOLT,
+  finish: "nonfoil" as const,
+  id: "entry-1",
+  includedBasicLand: false,
+  ownerUserId: "user-2",
+  quantity,
+  seasonId: "season-1",
+  updatedAt: "2026-06-07T20:30:00Z"
+});
+
 function matchResult(status: MatchResult["status"]): MatchResult {
   return {
     attemptNumber: 1,
@@ -488,16 +499,6 @@ describe("viewer window routes", () => {
   });
 
   it("load the card pool again when this season's pool changes elsewhere, not another season's", async () => {
-    const poolEntry = (quantity: number) => ({
-      card: BOLT,
-      finish: "nonfoil" as const,
-      id: "entry-1",
-      includedBasicLand: false,
-      ownerUserId: "user-2",
-      quantity,
-      seasonId: "season-1",
-      updatedAt: "2026-06-07T20:30:00Z"
-    });
     vi.mocked(loadCompleteCardPool).mockResolvedValue([poolEntry(3)]);
     const otherPage = listenAsAnotherPage();
 
@@ -1105,16 +1106,6 @@ describe("viewer window routes", () => {
   });
 
   it("clear the card pool window's error after a good load, and say when a reload fails (#755)", async () => {
-    const poolEntry = (quantity: number) => ({
-      card: BOLT,
-      finish: "nonfoil" as const,
-      id: "entry-1",
-      includedBasicLand: false,
-      ownerUserId: "user-2",
-      quantity,
-      seasonId: "season-1",
-      updatedAt: "2026-06-07T20:30:00Z"
-    });
     const poolChanged = { deckIds: [], from: "other-page", seasonId: "season-1", type: "season-pool-changed" };
     vi.mocked(loadCompleteCardPool).mockRejectedValue(new TypeError("Failed to fetch"));
     const otherPage = answerAsOpener(() => null);
@@ -1358,6 +1349,28 @@ describe("viewer window routes", () => {
 
     renderAt("/window/seasons/season-1/matches/match-1/decks/submission-2?player=Mira%20Vance");
     await keepsName("Mira Vance's deck: Red Deck");
+  });
+
+  // A blank ?player= names no one, so an owner the League Table doesn't list is "Player", never "'s deck" (#797).
+  it.each([
+    ["pool", "empty", "/window/seasons/season-1/pools/user-2?player=&week=2", "Card pool"],
+    ["pool", "only spaces", "/window/seasons/season-1/pools/user-2?player=%20%20&week=2", "Card pool"],
+    ["deck", "empty", "/window/seasons/season-1/matches/match-1/decks/submission-2?player=", "Player's deck: Red Deck"],
+    ["deck", "only spaces", "/window/seasons/season-1/matches/match-1/decks/submission-2?player=%20", "Player's deck: Red Deck"]
+  ])("call an unlisted owner Player in the %s window when the address's name is %s", async (viewer, _blank, path, title) => {
+    vi.mocked(loadCompleteCardPool).mockResolvedValue([poolEntry(3)]);
+    vi.mocked(loadMatchResult).mockResolvedValue(matchResult("confirmed"));
+    vi.mocked(loadSeasonStandings).mockResolvedValue([]);
+
+    renderAt(path);
+
+    expect(await screen.findByRole("heading", { level: 1, name: title })).toBeTruthy();
+    await waitFor(() => expect(loadSeasonStandings).toHaveBeenCalledWith("season-1"));
+    expect(document.body.innerHTML).not.toMatch(/[>"]\s*['’]s (card pool|cards|deck)/);
+    if (viewer === "pool") {
+      await userEvent.click(await screen.findByRole("button", { name: "Table view" }));
+      expect(screen.getByRole("table", { name: "Player's cards" })).toBeTruthy();
+    }
   });
 
   it.each([

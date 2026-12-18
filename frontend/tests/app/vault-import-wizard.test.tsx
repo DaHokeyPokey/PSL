@@ -21,6 +21,7 @@ import {
   findNamedCardTile,
   jsonResponse,
   normalizedAppStyles,
+  openDeckFromHome,
   openSourceFromHome,
   PROFILE_VAULT_LIGHTNING_BOLT_CARD,
   PROFILE_VAULT_SERRA_ANGEL_CARD,
@@ -2509,6 +2510,29 @@ describe("Profile import wizard on the Vault page", () => {
       expect(leftPane().getAttribute("aria-label")).toBe("Left home");
       await user.click(within(leftPane()).getByRole("button", { name: "Open left Card search" }));
       expect(leftPane().getAttribute("aria-label")).toBe("Card search");
+    });
+
+    // The player opened the same deck from the list while its unannounced load was out, so it may well show: the
+    // stale load can't confirm it, and its older details never land over the ones the player opened (#797).
+    it("can't confirm an unannounced Open Deck whose deck the player opened from the list meanwhile", async () => {
+      const { announceImported, askOpenDeck, deckWrites, loadsOf, reply } = await openVaultWithHeldDecks();
+      const user = userEvent.setup();
+      askOpenDeck("deck-9", "open-1");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(1));
+      await announceImported("deck-9", "Burn");
+
+      await openDeckFromHome(user, "Burn");
+      await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(2));
+      loadsOf("deck-9")[1](burnDetail("deck-9", "Burn", PROFILE_VAULT_SERRA_ANGEL_CARD));
+      const deck = await screen.findByRole("region", { name: "Burn" });
+      expect(await within(deck).findByRole("article", { name: "Serra Angel" })).toBeTruthy();
+      loadsOf("deck-9")[0](burnDetail());
+      await settleMessages();
+
+      expect(reply("open-1")).toEqual(expect.objectContaining({ refused: true, type: "opener-reply", unconfirmed: true }));
+      expect(within(screen.getByRole("region", { name: "Burn" })).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
+      expect(within(screen.getByRole("region", { name: "Burn" })).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
+      expect(deckWrites()).toEqual([]);
     });
   });
 

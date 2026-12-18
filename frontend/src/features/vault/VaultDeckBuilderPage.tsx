@@ -736,10 +736,13 @@ function useVaultWorkspace({
   const [isCopyingDeck, setIsCopyingDeck] = useState(false);
   const [isDeletingDeck, setIsDeletingDeck] = useState(false);
   const [isExportingDeck, setIsExportingDeck] = useState(false);
-  // A failed deck load names its deck, so it shows on that deck and in the deck list, never over another deck (#797).
-  const [deckErrorState, setDeckErrorState] = useState<{ deckId?: string; message: string } | null>(null);
+  // Newest last. A failed deck load names its deck, so it shows on that deck and in the deck list, never over another
+  // deck, and another deck's load never takes it away (#797).
+  const [deckErrors, setDeckErrors] = useState<{ deckId?: string; message: string }[]>([]);
   const setDeckError = (message: string | null, deckId?: string) =>
-    setDeckErrorState(message === null ? null : { deckId, message });
+    setDeckErrors((errors) =>
+      message === null ? [] : [...errors.filter((error) => error.deckId !== deckId), { deckId, message }]
+    );
   const [deckSuccess, setDeckSuccess] = useState<string | null>(null);
   const [activeDeckId, setActiveDeckId] = useState<string | null>(null);
   const [deckPaneView, setDeckPaneView] = useState<DeckPaneView>("home");
@@ -810,9 +813,8 @@ function useVaultWorkspace({
   const activeDeck = activeDeckId ? decks.find((deck) => deck.deckId === activeDeckId) ?? null : null;
   const isLoadingActiveDeck = activeDeckId !== null && loadingDeckIds.includes(activeDeckId);
   const deckError =
-    deckErrorState && (!deckErrorState.deckId || deckPaneView === "home" || deckErrorState.deckId === activeDeckId)
-      ? deckErrorState.message
-      : null;
+    deckErrors.filter((error) => !error.deckId || deckPaneView === "home" || error.deckId === activeDeckId).at(-1)
+      ?.message ?? null;
   const activeDeckCards = activeDeck?.cards ?? [];
   const activeDeckIdOrFallback = activeDeck?.deckId ?? "";
   const activeDeckDraftCards = activeDeckCards.map(deckDraftCardFromDeckCard);
@@ -1329,9 +1331,10 @@ function useVaultWorkspace({
     const view = panes.view();
     try {
       const detail = await loadProfileDeck(deckId);
-      // A stale one neither adds the deck nor shows it, so it never lands in panes that changed meanwhile.
+      // A stale one neither adds the deck nor shows it, so it never lands in panes that changed meanwhile. The player may
+      // have opened that deck from the library since, so this page can only say it can't confirm (#797).
       if (!isLive(view)) {
-        return { refused: true };
+        return { refused: true, unconfirmed: true };
       }
       setDecks((currentDecks) => {
         const knownDeck = currentDecks.find((deck) => deck.deckId === deckId);
@@ -1595,7 +1598,8 @@ function useVaultWorkspace({
     }
 
     setLoadingDeckIds((deckIds) => (deckIds.includes(deckId) ? deckIds : [...deckIds, deckId]));
-    setDeckError(null);
+    // Only this deck's own failure goes; another deck's stays until that deck loads again.
+    setDeckErrors((errors) => errors.filter((error) => error.deckId && error.deckId !== deckId));
     try {
       if (isSeasonWorkspace) {
         const detail = await loadSeasonDeck(seasonId!, deck.ownerUserId!, deckId);

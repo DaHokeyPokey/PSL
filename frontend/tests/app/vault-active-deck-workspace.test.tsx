@@ -1973,6 +1973,38 @@ describe("Each deck's own load", () => {
     expect(within(deckTwo).queryByText("Loading deck.")).toBeNull();
     expect(within(deckTwo).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
   });
+
+  // Neither deck cached: a later failure of another deck never takes a deck's own failure away (#797).
+  it("keeps a deck's load failure when another deck's load fails later, until the deck loads again", async () => {
+    const user = userEvent.setup();
+    const loadsOf = holdTwoDeckLoads();
+    const fail = (deckId: string) =>
+      act(async () =>
+        loadsOf(deckId)[0]!(jsonResponse({ error: { code: "server_error", message: "Deck unavailable." } }, { status: 500 }))
+      );
+    const deckTwo = () => screen.getByRole("region", { name: "Deck 2" });
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await openDeckFromHome(user, "Deck 1");
+    await waitFor(() => expect(loadsOf("deck-1")).toHaveLength(1));
+    await switchDeck(user, "Deck 2");
+    await waitFor(() => expect(loadsOf("deck-2")).toHaveLength(1));
+
+    await fail("deck-2");
+    expect(await within(deckTwo()).findByText(LOAD_FAILURE)).toBeTruthy();
+    await fail("deck-1");
+    expect(within(deckTwo()).getByText(LOAD_FAILURE)).toBeTruthy();
+
+    // Opening Deck 2 again loads it again, and that load clears its failure.
+    await switchDeck(user, "Deck 1");
+    await switchDeck(user, "Deck 2");
+    await waitFor(() => expect(loadsOf("deck-2")).toHaveLength(2));
+    await act(async () =>
+      loadsOf("deck-2")[1]!(jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_BOLT], deckId: "deck-2", name: "Deck 2" })))
+    );
+    expect(await within(deckTwo()).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    expect(within(deckTwo()).queryByText(LOAD_FAILURE)).toBeNull();
+  });
 });
 
 describe("Ownership tags from the server's check (#495)", () => {
