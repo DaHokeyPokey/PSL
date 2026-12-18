@@ -419,7 +419,7 @@ describe("mockup fonts and buttons (#784)", () => {
       // Page, band and card titles, names, scores and counts: 700.
       [".psl-season-emblem,\n.psl-home-band-emblem", "700", "0.9375rem"],
       [".psl-season-band-name", "700", "1.5rem"],
-      [".psl-season-champion-name", undefined, "1.125rem"],
+      [".psl-season-champion-name", "700", "1.125rem"],
       [".psl-match-player-name b", "700", "1.375rem"],
       [".psl-match-score", "700", "2.25rem"],
       [".psl-navbar-page-title", "700", "clamp(0.9375rem, 2vw, 1.375rem)"],
