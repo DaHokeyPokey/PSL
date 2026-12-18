@@ -1594,6 +1594,29 @@ describe("Vault / Deck Builder after the PR review (#788)", () => {
     }
   });
 
+  it("stacks a Small deck box's count over its Profile, Season or Collection tag, and keeps Large's one row (R6)", async () => {
+    const user = userEvent.setup();
+    await renderPanes(user, "Card search", "Decks");
+    await createDeckFromHome(user, "Burn");
+    await user.click(screen.getByRole("button", { name: "Back to Decks" }));
+    const library = await screen.findByRole("region", { name: "Decks" });
+    const sub = within(library).getByRole("article", { name: "Burn deck" }).querySelector(
+      ".psl-deck-box-card-sub"
+    ) as HTMLElement;
+    // The density is remembered per browser, so an earlier test may have left Small on.
+    await user.click(within(library).getByRole("button", { name: "Large density" }));
+    for (const viewport of [DESKTOP_VIEWPORT, PHONE_VIEWPORT]) {
+      expect(cascadedValue(sub, "flex-direction", [], viewport)).toBeUndefined();
+    }
+
+    await user.click(within(library).getByRole("button", { name: "Small density" }));
+    for (const viewport of [DESKTOP_VIEWPORT, PHONE_VIEWPORT]) {
+      // A 116px box has ~94px for the row: "38 / 40 cards" and the tag can't share it, so the tag goes under the count.
+      expect(cascadedValue(sub, "flex-direction", [], viewport)).toBe("column");
+      expect(cascadedValue(sub, "align-items", [], viewport)).toBe("flex-start");
+    }
+  });
+
   it("wraps the filter rows, results bars and pager only where they don't fit, so a phone's pane holds them (R4)", async () => {
     const user = userEvent.setup();
     await renderPanes(user, "Card search", "Decks");

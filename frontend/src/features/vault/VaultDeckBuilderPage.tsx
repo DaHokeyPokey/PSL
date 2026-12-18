@@ -187,6 +187,9 @@ interface VaultWorkspacePanes {
 interface VaultWorkspaceOptions
   extends Pick<VaultDeckBuilderPageProps, "changedDeckIds" | "poolReloadKey" | "seasonId" | "seasonSets" | "workspaceMode"> {
   panes: VaultWorkspacePanes;
+  // An open deck's Grid or List, one choice for the page's profile and season decks (AID-717).
+  deckCardView: LibraryView;
+  setDeckCardView: (view: LibraryView) => void;
   // More Season Pool toolbar controls: the Weekly Add on /vault.
   sourceActions?: ReactNode;
   // On /vault, a season deck exported to the profile joins the profile Decks beside it.
@@ -254,21 +257,27 @@ export function VaultDeckBuilderPage({
   const pageModules: VaultPaneModuleId[] = isSeasonWorkspace
     ? SEASON_WORKSPACE_MODULES
     : [...PROFILE_WORKSPACE_MODULES, ...(isSeasonMember ? SEASON_MODULE_IDS : [])];
+  // One Grid or List for both workspaces' open decks, so switching one switches the other (AID-717).
+  const [deckCardView, setDeckCardView] = useDeckCardView();
   const workspace = useVaultWorkspace({
     changedDeckIds,
+    deckCardView,
     panes: panesFor(false),
     poolReloadKey,
     seasonId,
     seasonSets,
+    setDeckCardView,
     workspaceMode
   });
   const seasonModules = useVaultWorkspace({
     changedDeckIds: weeklyAdd.changedDeckIds,
+    deckCardView,
     onDeckExported: workspace.addProfileDeck,
     panes: panesFor(true),
     poolReloadKey: weeklyAdd.poolReloadKey,
     seasonId: moduleSeason?.seasonId,
     seasonSets: weeklyAdd.seasonSets ?? undefined,
+    setDeckCardView,
     sourceActions: weeklyAdd.renderButton("button is-small"),
     workspaceMode: "season"
   });
@@ -578,11 +587,13 @@ export function VaultDeckBuilderPage({
 // One world of the Vault and deck builder: the profile Vault and decks, or a season's Season Pool and season decks.
 function useVaultWorkspace({
   changedDeckIds = [],
+  deckCardView,
   onDeckExported,
   panes,
   poolReloadKey = 0,
   seasonId,
   seasonSets,
+  setDeckCardView,
   sourceActions,
   workspaceMode = "profile"
 }: VaultWorkspaceOptions) {
@@ -594,7 +605,6 @@ function useVaultWorkspace({
   const [vaultCardView, setVaultCardView] = useState<LibraryView>("grid");
   // Page-level (like density) so table mode survives opening and closing decks; in-memory per #86/#87.
   const [deckLibraryView, setDeckLibraryView] = useState<LibraryView>("grid");
-  const [deckCardView, setDeckCardView] = useDeckCardView();
   const [deckLibraryDensity, setDeckLibraryDensity] = useDeckLibraryDensity();
   const searchFilters = useVaultCardFilters();
   const vaultFilters = useVaultCardFilters();

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 
 import { expectComputedDisplay, expectGridLayout, loginAs, users } from "./helpers";
 
@@ -6,6 +6,8 @@ import { expectComputedDisplay, expectGridLayout, loginAs, users } from "./helpe
 test.use({ locale: "en-US" });
 
 const deckName = "Issue 11 E2E Deck";
+// A stand-in Collection the deck list answers with, beside the E2E deck (#788 review).
+const collectionName = "E2E Collection";
 
 test("navigates into Vault and creates, reloads, and removes a persisted profile deck", async ({ page }) => {
   // Every step below reuses this one login (the auth rate limit), so the journey needs more than the 30 s default.
@@ -144,28 +146,49 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
       const density = library.getByRole("group", { name: "Deck library density" });
       const grid = library.locator(".psl-deck-home-grid");
       const deckBox = library.getByRole("button", { name: new RegExp(`^${deckName}.*cards`) });
+      const collectionBox = library.getByRole("button", { name: new RegExp(`^${collectionName}.*cards`) });
 
-      // overflow: hidden clips at the deck box's padding edge, so every pip must sit inside the border.
-      const assertIdentityPipsInsideDeckBox = async (densityName: string) => {
-        const pips = deckBox.locator(".psl-deck-box-card-identity-pip");
-        await expect(pips).toHaveCount(5);
-        const box = await deckBox.boundingBox();
-        for (const pip of await pips.all()) {
-          const pipBox = await pip.boundingBox();
-          if (!box || !pipBox) {
-            throw new Error("Identity pips were not measurable.");
+      // overflow: hidden clips at the box's padding edge, so every part must sit inside its border.
+      const assertInside = async (parts: Locator, container: Locator, label: string) => {
+        const box = await container.boundingBox();
+        for (const part of await parts.all()) {
+          const partBox = await part.boundingBox();
+          if (!box || !partBox) {
+            throw new Error(`${label} was not measurable.`);
           }
-          expect(pipBox.x, `${densityName} pip left edge`).toBeGreaterThanOrEqual(box.x + 1);
-          expect(pipBox.x + pipBox.width, `${densityName} pip right edge`).toBeLessThanOrEqual(box.x + box.width - 1);
+          expect(partBox.x, `${label} left edge`).toBeGreaterThanOrEqual(box.x + 1);
+          expect(partBox.x + partBox.width, `${label} right edge`).toBeLessThanOrEqual(box.x + box.width - 1);
+          expect(partBox.y, `${label} top edge`).toBeGreaterThanOrEqual(box.y + 1);
+          expect(partBox.y + partBox.height, `${label} bottom edge`).toBeLessThanOrEqual(box.y + box.height - 1);
         }
+      };
+      const assertDeckBoxesFit = async (densityName: "Large" | "Small") => {
+        await expect(deckBox.locator(".psl-deck-box-card-identity-pip")).toHaveCount(5);
+        await assertInside(deckBox.locator(".psl-deck-box-card-identity-pip"), deckBox, `${densityName} pip`);
+        for (const [box, name] of [
+          [deckBox, deckName],
+          [collectionBox, collectionName]
+        ] as const) {
+          const article = library.getByRole("article", { name: `${name} deck` });
+          await assertInside(article.locator(".psl-deck-home-card-actions button"), article, `${densityName} ${name} action`);
+          // Small stacks "38 / 40 cards" over PROFILE, and a Collection's count over COLLECTION, the longest tag, so
+          // both fit its 116px box (#788 review R6); Large keeps them on one row.
+          if (densityName === "Small") {
+            await assertInside(box.locator(".psl-deck-box-card-count"), box, `Small ${name} count`);
+            await assertInside(box.locator(".psl-deck-box-card-context"), box, `Small ${name} tag`);
+          }
+        }
+        await expect(deckBox.locator(".psl-deck-box-card-count")).toHaveText("38 / 40 cards");
+        await expect(collectionBox.locator(".psl-deck-box-card-context")).toHaveText("Collection");
+        await expect(library.getByRole("article", { name: `${deckName} deck` }).locator(".psl-deck-home-card-actions button")).toHaveCount(5);
       };
 
       await density.getByRole("button", { name: "Large density" }).click();
-      await assertIdentityPipsInsideDeckBox("Large");
+      await assertDeckBoxesFit("Large");
       const largeBox = await deckBox.boundingBox();
       await density.getByRole("button", { name: "Small density" }).click();
       await expect(grid).toHaveClass(/psl-deck-home-grid-density-small/);
-      await assertIdentityPipsInsideDeckBox("Small");
+      await assertDeckBoxesFit("Small");
       const smallBox = await deckBox.boundingBox();
       if (!largeBox || !smallBox) {
         throw new Error("Deck box was not measurable.");
@@ -181,20 +204,33 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
       await density.getByRole("button", { name: "Large density" }).click();
     };
 
-    // Give the E2E deck the widest identity (all five colors) so pip fit is measured in both densities.
+    // Give the E2E deck the widest identity (all five colors) and a two-digit count, and add a Collection beside it,
+    // so pips and actions are measured in both densities, and counts and tags in Small.
     await page.route("**/api/v1/profile/me/decks", async (route) => {
       if (route.request().method() !== "GET") {
         await route.continue();
         return;
       }
       const response = await route.fetch();
-      const body = (await response.json()) as { decks: Array<{ name: string; color_identity: string[] }> };
+      const body = (await response.json()) as { decks: Array<Record<string, unknown> & { name: string }> };
       await route.fulfill({
         response,
         json: {
           ...body,
-          decks: body.decks.map((deck) =>
-            deck.name === deckName ? { ...deck, color_identity: ["W", "U", "B", "R", "G"] } : deck
+          decks: body.decks.flatMap((deck) =>
+            deck.name === deckName
+              ? [
+                  { ...deck, card_count: 38, color_identity: ["W", "U", "B", "R", "G"] },
+                  {
+                    ...deck,
+                    card_count: 75,
+                    id: "e2e-collection-deck",
+                    is_collection: true,
+                    minimum_legal_card_count: null,
+                    name: collectionName
+                  }
+                ]
+              : [deck]
           )
         }
       });

@@ -4851,6 +4851,26 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     expect(within(profileDeckPanel).getByText("Empty deck")).toBeTruthy();
   });
 
+  it("switches a season deck and a profile deck between Grid and List together, as one remembered choice (AID-717)", async () => {
+    window.localStorage.removeItem("psl.deckCards.view");
+    const { user } = renderVaultWithSeason({ deck: { copies: 1 } });
+    await openVaultSeasonModule(user, "left", "Season Decks");
+    await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
+    const seasonDeckPanel = await screen.findByRole("region", { name: "Deck X" });
+    await user.click(screen.getByRole("button", { name: "Open right Decks" }));
+    await user.click(await screen.findByRole("button", { name: /^Profile Deck.*cards/ }));
+    const profileDeckPanel = await screen.findByRole("region", { name: "Profile Deck" });
+    const seasonView = within(within(seasonDeckPanel).getByRole("group", { name: "Deck card view" }));
+    const profileView = within(within(profileDeckPanel).getByRole("group", { name: "Deck card view" }));
+
+    await user.click(profileView.getByRole("button", { name: "List view" }));
+    expect(seasonView.getByRole("button", { name: "List view" }).getAttribute("aria-pressed")).toBe("true");
+
+    await user.click(seasonView.getByRole("button", { name: "Grid view" }));
+    expect(profileView.getByRole("button", { name: "Grid view" }).getAttribute("aria-pressed")).toBe("true");
+    window.localStorage.removeItem("psl.deckCards.view");
+  });
+
   it("refuses a season deck's card dropped on the profile Vault, while its own Season Pool still takes it out", async () => {
     const { user } = renderVaultWithSeason({ deck: { copies: 1 } });
     await openVaultSeasonModule(user, "left", "Season Decks");

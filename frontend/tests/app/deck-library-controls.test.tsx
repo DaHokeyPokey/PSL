@@ -15,6 +15,7 @@ import {
   resultsCount,
   verifiedUserResponse
 } from "./vault-test-support";
+import { cascadedValue, DESKTOP_VIEWPORT, PHONE_VIEWPORT } from "../cssCascade";
 
 function deckListItem({
   cardCount,
@@ -494,9 +495,13 @@ describe("Deck Library density", () => {
     expect(normalizedAppStyles).toContain(
       ".psl-deck-home-grid.psl-deck-home-grid-density-small {\n  --psl-deck-home-card-min: 7.25rem;"
     );
-    expect(normalizedAppStyles).toContain(
-      ".psl-deck-home-grid-density-small .psl-deck-home-card-actions {\n  /* Five 26px actions don't fit a 116px box, which clips what overflows: they wrap to a second row (#788 review). */\n  flex-wrap: wrap;"
-    );
+    document.body.innerHTML =
+      '<div class="psl-deck-home-grid psl-deck-home-grid-density-small"><div class="psl-deck-home-card-actions"></div></div>';
+    const actions = document.querySelector(".psl-deck-home-card-actions") as HTMLElement;
+    for (const viewport of [DESKTOP_VIEWPORT, PHONE_VIEWPORT]) {
+      expect(cascadedValue(actions, "display", [], viewport)).toBe("flex");
+      expect(cascadedValue(actions, "flex-wrap", [], viewport)).toBe("wrap");
+    }
     // Five identity pips must fit the narrower Small box (review on PR #151).
     expect(normalizedAppStyles).toContain(
       ".psl-deck-home-grid-density-small .psl-deck-box-card {\n  min-height: 0;\n  padding-inline: 0.45rem;"

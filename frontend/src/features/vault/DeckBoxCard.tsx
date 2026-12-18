@@ -114,7 +114,7 @@ export function DeckBoxCard({ context, deck, onOpen }: DeckBoxCardProps) {
       </span>
       <span className="psl-deck-box-card-content">
         <span className="psl-deck-box-card-name">{deck.name}</span>
-        {/* "38 / 40 cards" and the Profile / Season / Collection tag on one line (#788). */}
+        {/* "38 / 40 cards" and the Profile / Season / Collection tag on one line; Small stacks them (#788). */}
         <span className="psl-deck-box-card-sub">
           <span className="psl-deck-box-card-count">
             {/* A Collection has no size target (#283). */}
