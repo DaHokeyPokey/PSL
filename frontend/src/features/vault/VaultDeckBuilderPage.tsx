@@ -737,11 +737,13 @@ function useVaultWorkspace({
   const [isDeletingDeck, setIsDeletingDeck] = useState(false);
   const [isExportingDeck, setIsExportingDeck] = useState(false);
   // Newest last. A failed deck load names its deck, so it shows on that deck and in the deck list, never over another
-  // deck, and another deck's load never takes it away (#797).
+  // deck, and only that deck's own load or its deletion takes it away (#797).
   const [deckErrors, setDeckErrors] = useState<{ deckId?: string; message: string }[]>([]);
   const setDeckError = (message: string | null, deckId?: string) =>
     setDeckErrors((errors) =>
-      message === null ? [] : [...errors.filter((error) => error.deckId !== deckId), { deckId, message }]
+      message === null
+        ? errors.filter((error) => error.deckId)
+        : [...errors.filter((error) => error.deckId !== deckId), { deckId, message }]
     );
   const [deckSuccess, setDeckSuccess] = useState<string | null>(null);
   const [activeDeckId, setActiveDeckId] = useState<string | null>(null);
@@ -1863,6 +1865,7 @@ function useVaultWorkspace({
       setDecks((currentDecks) =>
         currentDecks.filter((currentDeck) => currentDeck.deckId !== deckToDelete.deckId)
       );
+      setDeckErrors((errors) => errors.filter((error) => error.deckId !== deckToDelete.deckId));
       if (activeDeckId === deckToDelete.deckId) {
         panes.viewChanged();
         setActiveDeckId(null);
