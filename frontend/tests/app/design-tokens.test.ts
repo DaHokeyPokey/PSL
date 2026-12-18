@@ -1280,17 +1280,28 @@ describe("app header, phone menu and shared pieces (#790)", () => {
       "--psl-chip-purple-bg": "rgba(141, 104, 204, 0.2)",
       "--psl-chip-purple-border": "rgba(141, 104, 204, 0.6)",
       "--psl-chip-purple-text": "#e2d6f6",
-      "--psl-chip-done-bg": "rgba(201, 163, 95, 0.16)"
+      "--psl-chip-done-bg": "rgba(201, 163, 95, 0.16)",
+      "--psl-deck-link": "#9cc3ea",
+      "--psl-dot-good": "#7fb08a",
+      "--psl-dot-bad": "#d26a4b",
+      "--psl-warning-text": "#f0cf8a"
     };
     for (const [token, value] of Object.entries(mockup)) {
       expect(dark.get(token), token).toBe(value);
     }
     const lightOwn = themeVariables(LIGHT_THEME);
-    for (const token of Object.keys(mockup).filter((name) => /-(bg|border|text)$/.test(name))) {
+    for (const token of Object.keys(mockup).filter((name) => /-(bg|border|text|link|good|bad)$/.test(name))) {
       expect(lightOwn.has(token), token).toBe(true);
     }
     // The light theme's text tokens read on its cream panels.
-    for (const token of ["--psl-chip-green-text", "--psl-chip-purple-text", "--psl-error-text", "--psl-info-text"]) {
+    for (const token of [
+      "--psl-chip-green-text",
+      "--psl-chip-purple-text",
+      "--psl-error-text",
+      "--psl-info-text",
+      "--psl-deck-link",
+      "--psl-warning-text"
+    ]) {
       expect(contrast(resolveColor(`var(${token})`, light), "#fff8e6"), token).toBeGreaterThanOrEqual(4.5);
     }
   });

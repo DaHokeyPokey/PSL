@@ -1151,6 +1151,62 @@ function playerCellName(cell: HTMLElement): string | null {
   return cell.querySelector(".psl-season-player-name")?.textContent ?? cell.textContent;
 }
 
+type Look = [string | string[], string | undefined];
+
+// Each [property, value] the element doesn't show on a screen this wide.
+function wrongLooks(element: Element | null | undefined, wanted: Look[], viewport = DESKTOP_VIEWPORT): string[] {
+  if (!element) {
+    return ["no such element"];
+  }
+  return wanted.flatMap(([property, value]) => {
+    const actual = browserCascadedValue(element, property, [], viewport);
+    return actual === value ? [] : [`${String(property)}: ${actual}, wants ${value}`];
+  });
+}
+
+// The text a 1440px desktop and a 390px phone draw.
+function shown(element: Element): [string, string] {
+  return [shownText(element, DESKTOP_VIEWPORT), shownText(element, PHONE_VIEWPORT)];
+}
+
+function part(element: Element, selector: string): HTMLElement {
+  const found = element.querySelector<HTMLElement>(selector);
+  if (!found) {
+    throw new Error(`Nothing matches ${selector}.`);
+  }
+  return found;
+}
+
+// The match time picker's day buttons (#795), "Tuesday, December 15".
+function dayButton(day: string): HTMLInputElement {
+  return screen.getByRole("radio", { name: day }) as HTMLInputElement;
+}
+
+// Types a time that isn't one of its buttons, under Other time….
+function typeTime(value: string): HTMLInputElement {
+  if (!screen.queryByLabelText("Other time")) {
+    fireEvent.click(screen.getByRole("radio", { name: "Other time…" }));
+  }
+  const field = screen.getByLabelText("Other time") as HTMLInputElement;
+  fireEvent.change(field, { target: { value } });
+  return field;
+}
+
+// The day and time it has picked, a typed time as its field holds it; null without one.
+function pickedTime(): [string | null, string | null] {
+  const picked = (group: string) => {
+    const radio = within(screen.getByRole("radiogroup", { name: group })).queryByRole("radio", { checked: true });
+    return radio && (radio.getAttribute("aria-label") ?? radio.closest("label")?.textContent?.replace(/\s/g, " ") ?? null);
+  };
+  const typed = screen.queryByLabelText("Other time") as HTMLInputElement | null;
+  return [picked("Day"), typed ? typed.value : picked("Time")];
+}
+
+// The lines of the picker's summary, or of the agreed card.
+function timeLines(): Array<string | undefined> {
+  return [...part(document.body, ".psl-match-when").children].map((line) => line.textContent?.replace(/\s/g, " "));
+}
+
 // A phone-width screen, as matchMedia answers it.
 function onPhone(): void {
   vi.stubGlobal("matchMedia", (query: string) => ({
@@ -4319,13 +4375,11 @@ describe("season routes", () => {
     expect(screen.getByText("Agreed time").nextElementSibling?.textContent?.replace(/\s/g, " ")).toBe(agreed);
     expect(screen.getByText("Week ends").nextElementSibling?.textContent?.replace(/\s/g, " ")).toBe(weekEnds);
     // The time is set, so the form waits for Change time (#733).
-    expect(screen.queryByLabelText("Match date")).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Day" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Change time" }));
-    const agreedDateInput = screen.getByLabelText("Match date") as HTMLInputElement;
-    const agreedTimeInput = screen.getByLabelText(`Time optional · ${zoneName}`) as HTMLInputElement;
-    expect(agreedDateInput.value).toBe("2026-06-07");
-    await user.clear(agreedTimeInput);
-    await user.type(agreedTimeInput, "19:30");
+    expect(screen.getByText(`your time, ${zoneName}`)).toBeTruthy();
+    expect(pickedTime()[0]).toBe("Sunday, June 7");
+    const agreedTimeInput = typeTime("19:30");
     // Leaving with the typed time unsaved asks first; Stay keeps it (#361).
     await user.click(screen.getByRole("link", { name: "Go to Profile" }));
     const leave = await findLeaveDialog();
@@ -4333,11 +4387,9 @@ describe("season routes", () => {
     await user.click(within(leave).getByRole("button", { name: "Stay" }));
     expect(agreedTimeInput.value).toBe("19:30");
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
-    expect(
-      within(await findStepDialog("Save agreed time")).getByText(
-        `Save the agreed time: ${savedAgreed}? Member gets a notification.`
-      )
-    ).toBeTruthy();
+    expect((await findStepDialog("Save agreed time")).textContent?.replace(/\s/g, " ")).toContain(
+      `Save the agreed time: ${savedAgreed}? Member gets a notification.`
+    );
     await confirmStep(user, "Save agreed time");
 
     await waitFor(() => {
@@ -4349,12 +4401,14 @@ describe("season routes", () => {
         })
       );
     });
-    expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+    expect((await screen.findByText(/^Agreed time saved/)).textContent?.replace(/\s/g, " ")).toBe(
+      `Agreed time saved: ${savedAgreed}. Member was notified.`
+    );
     expect(screen.getByText("Agreed time").nextElementSibling?.textContent?.replace(/\s/g, " ")).toBe(savedAgreed);
     // The saved UTC time comes back as the same wall-clock time in the same zone.
     await user.click(screen.getByRole("button", { name: "Change time" }));
-    expect((screen.getByLabelText("Match date") as HTMLInputElement).value).toBe("2026-06-07");
-    expect((screen.getByLabelText(`Time optional · ${zoneName}`) as HTMLInputElement).value).toBe("19:30");
+    expect(screen.getByText(`your time, ${zoneName}`)).toBeTruthy();
+    expect(pickedTime()).toEqual(["Sunday, June 7", "19:30"]);
     // A regular-season match keeps its week after the save (#686).
     expect(within(band).getByText("Week 1")).toBeTruthy();
   });
@@ -4377,11 +4431,9 @@ describe("season routes", () => {
     renderAt("/seasons/season-1/matches/match-1");
 
     await user.click(await screen.findByRole("button", { name: "Change time" }));
-    const agreedTimeInput = screen.getByLabelText(/^Time optional/) as HTMLInputElement;
-    expect((screen.getByLabelText("Match date") as HTMLInputElement).value).toBe("2027-10-31");
-    expect(agreedTimeInput.value).toBe("02:30");
+    expect(pickedTime()).toEqual(["Sunday, October 31", "02:30"]);
     // The label names the stored occurrence's offset, not the first one's.
-    expect(screen.getByLabelText(`Time optional · ${zoneName}`)).toBe(agreedTimeInput);
+    expect(screen.getByText(`your time, ${zoneName}`)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
     await confirmStep(user, "Save agreed time");
 
@@ -4394,7 +4446,7 @@ describe("season routes", () => {
         })
       );
     });
-    expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+    expect(await screen.findByText(/^Agreed time saved:/)).toBeTruthy();
   });
 
   it("refuses an agreed time in the hour the clocks skip, without saving or clearing", async () => {
@@ -4408,20 +4460,16 @@ describe("season routes", () => {
     renderAt("/seasons/season-1/matches/match-1");
 
     await user.click(await screen.findByRole("button", { name: "Change time" }));
-    const agreedTimeInput = screen.getByLabelText(/^Time optional/) as HTMLInputElement;
-    const agreedDateInput = screen.getByLabelText("Match date") as HTMLInputElement;
-    await user.clear(agreedDateInput);
-    await user.type(agreedDateInput, "2027-03-14");
-    await user.clear(agreedTimeInput);
-    await user.type(agreedTimeInput, "02:30");
-    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+    await user.click(dayButton("Sunday, March 14"));
+    const agreedTimeInput = typeTime("02:30");
 
     expect(
       await screen.findByText("2:30 AM doesn't exist on Sun, Mar 14 in EST because the clocks change. Pick another time.")
     ).toBeTruthy();
     expect(agreedTimeInput.getAttribute("aria-invalid")).toBe("true");
+    expect(timeLines()).toEqual(["Sun, Mar 14 at 2:30 AM", "The clocks skip this time"]);
+    expect(screen.getByRole("button", { name: "Save agreed time" })).toHaveProperty("disabled", true);
     expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "PUT")).toBe(false);
-    expect(screen.queryByText("Agreed time saved.")).toBeNull();
   });
 
   it("clears the agreed time with Clear time, its own action (#737)", async () => {
@@ -4435,8 +4483,9 @@ describe("season routes", () => {
     renderAt("/seasons/season-1/matches/match-1");
 
     await user.click(await screen.findByRole("button", { name: "Change time" }));
-    expect((screen.getByLabelText("Match date") as HTMLInputElement).value).toBe("2027-03-13");
-    expect((screen.getByLabelText(/^Time optional/) as HTMLInputElement).value).toBe("15:00");
+    expect(pickedTime()).toEqual(["Saturday, March 13", "15:00"]);
+    // Before the match starts, the agreed card clears the time (#795).
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
     await user.click(screen.getByRole("button", { name: "Clear time" }));
     await confirmStep(user, "Clear time");
 
@@ -4447,9 +4496,8 @@ describe("season routes", () => {
       );
     });
     expect(await screen.findByText("Agreed time cleared.")).toBeTruthy();
-    // With no time, the form asks for one again, empty.
-    expect((screen.getByLabelText("Match date") as HTMLInputElement).value).toBe("");
-    expect((screen.getByLabelText(/^Time optional/) as HTMLInputElement).value).toBe("");
+    // With no time, the picker asks for one again, empty.
+    expect(pickedTime()).toEqual([null, null]);
   });
 
   it("saves an agreed date without a time and shows it as the date alone", async () => {
@@ -4463,15 +4511,12 @@ describe("season routes", () => {
 
     renderAt("/seasons/season-1/matches/match-1");
 
-    const agreedDateInput = (await screen.findByLabelText("Match date")) as HTMLInputElement;
+    await user.click(await screen.findByRole("radio", { name: "Tuesday, June 9" }));
     expect(screen.getByText("Agreed time").nextElementSibling?.textContent).toBe("Not set");
-    await user.type(agreedDateInput, "2026-06-09");
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
-    expect(
-      within(await findStepDialog("Save agreed time")).getByText(
-        "Save the agreed time: Tue, Jun 9? Member gets a notification."
-      )
-    ).toBeTruthy();
+    expect((await findStepDialog("Save agreed time")).textContent).toContain(
+      "Save the agreed day: Tue, Jun 9, any time? Result entry opens at the start of the day, New York time. Member gets a notification."
+    );
     await confirmStep(user, "Save agreed time");
 
     await waitFor(() => {
@@ -4483,25 +4528,26 @@ describe("season routes", () => {
         })
       );
     });
-    expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
-    expect(screen.getByText("Agreed time").nextElementSibling?.textContent).toBe("Tue, Jun 9");
+    expect(await screen.findByText("Agreed time saved: Tue, Jun 9, any time. Member was notified.")).toBeTruthy();
+    expect(timeLines()[0]).toBe("Tue, Jun 9, any time");
     await user.click(screen.getByRole("button", { name: "Change time" }));
-    expect((screen.getByLabelText("Match date") as HTMLInputElement).value).toBe("2026-06-09");
-    expect((screen.getByLabelText(/^Time optional/) as HTMLInputElement).value).toBe("");
+    expect(pickedTime()).toEqual(["Tuesday, June 9", "Just the day"]);
   });
 
-  // The date input shows a timed agreement's date in the viewer's zone; clearing only the time keeps the agreement's
-  // New York date, which locks the Weekly Add (#527 review R2).
+  // The picker shows a timed agreement's day in the viewer's zone; Just the day, with no other day picked, moves to the
+  // agreement's New York date, which locks the Weekly Add (#527 review R2).
   it.each([
     // 12:30 AM EDT on Thu, Jun 3 is 9:30 PM PDT on Wed, Jun 2.
-    { zone: "America/Los_Angeles", stored: "2027-06-03T04:30:00Z", shownDate: "2027-06-02", leagueDate: "2027-06-03", day: "Thu, Jun 3" },
+    { zone: "America/Los_Angeles", stored: "2027-06-03T04:30:00Z", shownDay: "Wednesday, June 2", leagueDate: "2027-06-03", leagueDay: "Thursday, June 3" },
     // 12:30 PM EDT on Wed, Jun 2 is 1:30 AM JST on Thu, Jun 3.
-    { zone: "Asia/Tokyo", stored: "2027-06-02T16:30:00Z", shownDate: "2027-06-03", leagueDate: "2027-06-02", day: "Wed, Jun 2" },
+    { zone: "Asia/Tokyo", stored: "2027-06-02T16:30:00Z", shownDay: "Thursday, June 3", leagueDate: "2027-06-02", leagueDay: "Wednesday, June 2" },
     // At the week's edges the shown date is outside the New York week (#780 R7): 12:30 AM EDT on Sat, May 29, its
     // first day, is 9:30 PM PDT on Fri, May 28; 11:30 PM EDT on Fri, Jun 4, its last, is 12:30 PM JST on Sat, Jun 5.
-    { zone: "America/Los_Angeles", stored: "2027-05-29T04:30:00Z", shownDate: "2027-05-28", leagueDate: "2027-05-29", day: "Sat, May 29" },
-    { zone: "Asia/Tokyo", stored: "2027-06-05T03:30:00Z", shownDate: "2027-06-05", leagueDate: "2027-06-04", day: "Fri, Jun 4" }
-  ])("keeps the agreed New York date when a viewer in $zone clears only the time", async ({ zone, stored, shownDate, leagueDate, day }) => {
+    { zone: "America/Los_Angeles", stored: "2027-05-29T04:30:00Z", shownDay: "Friday, May 28", leagueDate: "2027-05-29", leagueDay: "Saturday, May 29" },
+    { zone: "Asia/Tokyo", stored: "2027-06-05T03:30:00Z", shownDay: "Saturday, June 5", leagueDate: "2027-06-04", leagueDay: "Friday, June 4" },
+    // 11:30 PM CDT on Fri, May 28 is also that first day; a button shows for it only while the saved time is on it (#795).
+    { zone: "America/Chicago", stored: "2027-05-29T04:30:00Z", shownDay: "Friday, May 28", leagueDate: "2027-05-29", leagueDay: "Saturday, May 29" }
+  ])("keeps the agreed New York date when a viewer in $zone picks Just the day", async ({ zone, stored, shownDay, leagueDate, leagueDay }) => {
     switchTimeZone(zone);
     const fetchMock = futureMatchFetchMock(stored, null, "2027-05-29").mockResolvedValueOnce(
       jsonResponse(matchEnvelope(null, leagueDate))
@@ -4513,15 +4559,18 @@ describe("season routes", () => {
     renderAt("/seasons/season-1/matches/match-1");
 
     await user.click(await screen.findByRole("button", { name: "Change time" }));
-    const agreedTimeInput = screen.getByLabelText(/^Time optional/) as HTMLInputElement;
-    expect((screen.getByLabelText("Match date") as HTMLInputElement).value).toBe(shownDate);
-    await user.clear(agreedTimeInput);
+    expect(pickedTime()[0]).toBe(shownDay);
+    await user.click(screen.getByRole("radio", { name: "Just the day" }));
+    expect(pickedTime()).toEqual([leagueDay, "Just the day"]);
+    // A time again is on the saved day again.
+    typeTime("21:15");
+    expect(pickedTime()).toEqual([shownDay, "21:15"]);
+    await user.click(screen.getByRole("radio", { name: "Just the day" }));
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
-    expect(
-      within(await findStepDialog("Save agreed time")).getByText(
-        `Save the agreed time: ${day}? Member gets a notification.`
-      )
-    ).toBeTruthy();
+    const [weekday, month, day] = leagueDay.split(/,? /);
+    expect((await findStepDialog("Save agreed time")).textContent).toContain(
+      `Save the agreed day: ${weekday.slice(0, 3)}, ${month.slice(0, 3)} ${day}, any time?`
+    );
     await confirmStep(user, "Save agreed time");
 
     await waitFor(() => {
@@ -4535,7 +4584,7 @@ describe("season routes", () => {
     });
   });
 
-  it("sends a date the player changed, with the time cleared, as typed", async () => {
+  it("sends a day the player picked, with Just the day, as picked", async () => {
     switchTimeZone("America/Los_Angeles");
     const fetchMock = futureMatchFetchMock("2027-06-03T04:30:00Z", null, "2027-05-29").mockResolvedValueOnce(
       jsonResponse(matchEnvelope(null, "2027-06-04"))
@@ -4547,17 +4596,10 @@ describe("season routes", () => {
     renderAt("/seasons/season-1/matches/match-1");
 
     await user.click(await screen.findByRole("button", { name: "Change time" }));
-    const agreedTimeInput = screen.getByLabelText(/^Time optional/) as HTMLInputElement;
-    const agreedDateInput = screen.getByLabelText("Match date") as HTMLInputElement;
-    await user.clear(agreedDateInput);
-    await user.type(agreedDateInput, "2027-06-04");
-    await user.clear(agreedTimeInput);
+    await user.click(dayButton("Friday, June 4"));
+    await user.click(screen.getByRole("radio", { name: "Just the day" }));
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
-    expect(
-      within(await findStepDialog("Save agreed time")).getByText(
-        "Save the agreed time: Fri, Jun 4? Member gets a notification."
-      )
-    ).toBeTruthy();
+    expect((await findStepDialog("Save agreed time")).textContent).toContain("Save the agreed day: Fri, Jun 4, any time?");
     await confirmStep(user, "Save agreed time");
 
     await waitFor(() => {
@@ -4576,26 +4618,28 @@ describe("season routes", () => {
     // Sat, May 29 - Fri, Jun 4 in New York runs from 9:00 PM Fri, May 28 to 8:59 PM Fri, Jun 4 in Los Angeles.
     {
       zone: "America/Los_Angeles",
-      days: ["2027-05-28", "2027-06-04"],
+      days: ["Friday, May 28", "Friday, June 4"],
       // 10:00 PM PDT on Fri, Jun 4 is 1:00 AM EDT on Sat, Jun 5, after the week.
-      outside: ["2027-06-04", "22:00"],
-      dateOnly: "2027-05-28",
+      outside: ["Friday, June 4", "22:00"],
+      refused: "The week ends Fri, Jun 4 at 8:59 PM PDT. Pick an earlier time.",
+      dateOnly: "Friday, May 28",
       // 9:30 PM PDT on Fri, May 28 is 12:30 AM EDT on Sat, May 29, the week's first day.
-      inside: ["2027-05-28", "21:30"],
+      inside: ["Friday, May 28", "21:30"],
       insideAt: "2027-05-29T04:30:00.000Z"
     },
     // The same week runs from 1:00 PM Sat, May 29 to 12:59 PM Sat, Jun 5 in Tokyo.
     {
       zone: "Asia/Tokyo",
-      days: ["2027-05-29", "2027-06-05"],
+      days: ["Saturday, May 29", "Saturday, June 5"],
       // 12:00 PM JST on Sat, May 29 is 11:00 PM EDT on Fri, May 28, before the week.
-      outside: ["2027-05-29", "12:00"],
-      dateOnly: "2027-06-05",
+      outside: ["Saturday, May 29", "12:00"],
+      refused: "The week starts Sat, May 29 at 1:00 PM GMT+9. Pick a later time.",
+      dateOnly: "Saturday, June 5",
       // 12:30 PM JST on Sat, Jun 5 is 11:30 PM EDT on Fri, Jun 4, the week's last day.
-      inside: ["2027-06-05", "12:30"],
+      inside: ["Saturday, June 5", "12:30"],
       insideAt: "2027-06-05T03:30:00.000Z"
     }
-  ])("offers a viewer in $zone every day of the New York week and refuses a time or day outside it", async ({ zone, days, outside, dateOnly, inside, insideAt }) => {
+  ])("offers a viewer in $zone every day of the New York week and refuses a time or day outside it", async ({ zone, days, outside, refused, dateOnly, inside, insideAt }) => {
     switchTimeZone(zone);
     const fetchMock = futureMatchFetchMock(null, null, "2027-05-29").mockResolvedValueOnce(
       jsonResponse(matchEnvelope(insideAt))
@@ -4606,23 +4650,22 @@ describe("season routes", () => {
 
     renderAt("/seasons/season-1/matches/match-1");
 
-    const date = (await screen.findByLabelText("Match date")) as HTMLInputElement;
-    const time = screen.getByLabelText(/^Time optional/) as HTMLInputElement;
-    expect([date.min, date.max]).toEqual(days);
-    fireEvent.change(date, { target: { value: outside[0] } });
-    fireEvent.change(time, { target: { value: outside[1] } });
-    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
-    expect(
-      await screen.findByText("That time is outside Week 1 (Sat, May 29 – Fri, Jun 4 in New York). Pick another time.")
-    ).toBeTruthy();
-    fireEvent.change(date, { target: { value: dateOnly } });
-    fireEvent.change(time, { target: { value: "" } });
-    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
-    expect(await screen.findByText("That day is outside Week 1 (Sat, May 29 – Fri, Jun 4). Pick another day.")).toBeTruthy();
+    const offered = within(await screen.findByRole("radiogroup", { name: "Day" })).getAllByRole("radio");
+    expect(offered).toHaveLength(8);
+    expect([offered[0], offered[7]].map((day) => day.getAttribute("aria-label"))).toEqual(days);
+    const save = screen.getByRole("button", { name: "Save agreed time" });
+    await user.click(dayButton(outside[0]));
+    typeTime(outside[1]);
+    expect(screen.getByRole("alert").textContent?.replace(/\s/g, " ")).toBe(refused);
+    expect(save).toHaveProperty("disabled", true);
+    await user.click(dayButton(dateOnly));
+    await user.click(screen.getByRole("radio", { name: "Just the day" }));
+    expect(screen.getByText("That day is outside Week 1 (Sat, May 29 – Fri, Jun 4). Pick another day.")).toBeTruthy();
+    expect(save).toHaveProperty("disabled", true);
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    fireEvent.change(date, { target: { value: inside[0] } });
-    fireEvent.change(time, { target: { value: inside[1] } });
+    await user.click(dayButton(inside[0]));
+    typeTime(inside[1]);
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
     await confirmStep(user, "Save agreed time");
 
@@ -4785,13 +4828,14 @@ describe("season routes", () => {
     expect(screen.getByText("Round ends")).toBeTruthy();
     expect(screen.queryByText("Week ends")).toBeNull();
 
-    fireEvent.change(screen.getByLabelText("Match date"), { target: { value: "2026-09-13" } });
+    expect(screen.getByText("Round ends").nextElementSibling?.textContent).toBe("Fri, Sep 18, 11:59 PM EDT");
+    await user.click(dayButton("Sunday, September 13"));
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
     await confirmStep(user, "Save agreed time");
 
-    expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+    expect(await screen.findByText("Agreed time saved: Sun, Sep 13, any time. Member was notified.")).toBeTruthy();
     expect(within(band).getByText("Championship").parentElement?.textContent).toBe("Championship · Sat, Sep 12 – Fri, Sep 18");
-    expect(screen.getByText("Round ends").nextElementSibling?.textContent).toBe("Fri, Sep 18, 11:59 PM EDT");
+    expect(timeLines()[0]).toBe("Sun, Sep 13, any time");
     expect(screen.queryByText("Week ends")).toBeNull();
   });
 
@@ -4812,7 +4856,7 @@ describe("season routes", () => {
     renderAt("/seasons/season-1/matches/match-1");
 
     expect(await screen.findByRole("heading", { name: "Planeswalker vs Member" })).toBeTruthy();
-    expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
+    expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
     expect(deckNote("Planeswalker")).toBe("Pick it in the result form");
   });
 
@@ -4861,7 +4905,7 @@ describe("season routes", () => {
     renderAt("/seasons/season-1/matches/match-1");
 
     expect(await screen.findByRole("heading", { name: "Enter the result" })).toBeTruthy();
-    expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
+    expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
     await user.selectOptions(screen.getByLabelText("Deck played (optional)"), "deck-1");
     await user.click(screen.getByRole("radio", { name: /^Planeswalker/ }));
     await user.click(screen.getByRole("radio", { name: "2–0" }));
@@ -4895,9 +4939,7 @@ describe("season routes", () => {
     expect(await findOwnEntry("Planeswalker won 2–0")).toBeTruthy();
     expect(screen.getByText("Kept my note.")).toBeTruthy();
     expect(
-      screen.getByText(
-        `Waiting for Member to confirm. It confirms on its own on ${ENTRY_DEADLINE_TEXT} unless Member disputes it.`
-      )
+      paragraph(`Waiting for Member to confirm. It confirms on its own on ${ENTRY_DEADLINE_TEXT} unless Member disputes it.`)
     ).toBeTruthy();
     expect(screen.queryByText("Waiting for opponent submission.")).toBeNull();
     expect(screen.queryByText("Your submitted result is locked.")).toBeNull();
@@ -4970,7 +5012,7 @@ describe("season routes", () => {
     const deckSelect = screen.getByLabelText("Deck played (optional)") as HTMLSelectElement;
     expect(within(deckSelect).getByRole<HTMLOptionElement>("option", { name: "Old Tempo (deleted)" }).selected).toBe(true);
     expect(within(deckSelect).queryByRole("option", { name: "No deck" })).toBeNull();
-    expect(within(deckSelect).getByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
+    expect(within(deckSelect).getByRole("option", { name: "Week One Tempo" })).toBeTruthy();
     await user.click(screen.getByRole("radio", { name: "2–1" }));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await confirmStep(user, "Save changes");
@@ -5175,7 +5217,7 @@ describe("season routes", () => {
           `Is this right? Confirm it, or dispute it and a commissioner decides. If you do nothing it confirms on its own on ${ENTRY_DEADLINE_TEXT}.`
         )
       ).toBeTruthy();
-      expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
+      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
       expect((screen.getByLabelText("Deck you played (optional)") as HTMLSelectElement).value).toBe("");
       expect(screen.getByRole("button", { name: "Confirm result" })).toBeTruthy();
       expect(screen.getByRole("button", { name: "Dispute" })).toBeTruthy();
@@ -5200,7 +5242,7 @@ describe("season routes", () => {
       );
       const user = userEvent.setup();
 
-      expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
+      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
       await user.selectOptions(screen.getByLabelText("Deck you played (optional)"), "deck-1");
       await user.click(screen.getByRole("button", { name: "Confirm result" }));
       await confirmStep(user, "Confirm result");
@@ -5480,7 +5522,7 @@ describe("season routes", () => {
     it("reloads when another PSL window changes this match, and only this match", async () => {
       const server = liveServer();
       const fetchMock = renderLiveMatch(server);
-      expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
+      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
 
       server.result = () => jsonResponse(matchResultEnvelope("pending", [memberEntry()]));
       const channel = otherWindow();
@@ -5586,10 +5628,10 @@ describe("season routes", () => {
 
       // The time first: a result fixes it (#737).
       await user.click(await screen.findByRole("button", { name: "Change time" }));
-      fireEvent.change(screen.getByLabelText(/^Time optional/), { target: { value: "17:00" } });
+      typeTime("17:00");
       await user.click(screen.getByRole("button", { name: "Save agreed time" }));
       await confirmStep(user, "Save agreed time");
-      expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+      expect(await screen.findByText(/^Agreed time saved:/)).toBeTruthy();
       await waitFor(() => expect(heard).toEqual([changed]));
 
       await user.click(screen.getByRole("radio", { name: /^Planeswalker/ }));
@@ -5621,7 +5663,7 @@ describe("season routes", () => {
     ])("reloads the season decks after %s", async (_, change) => {
       const server = liveServer();
       renderLiveMatch(server);
-      expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
+      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
 
       server.decks = renamedDecks();
       const channel = otherWindow();
@@ -5629,7 +5671,7 @@ describe("season routes", () => {
         change(channel);
       });
 
-      expect(await screen.findByRole("option", { name: "Week One Control · 40 / 40 cards" })).toBeTruthy();
+      expect(await screen.findByRole("option", { name: "Week One Control" })).toBeTruthy();
     });
 
     it("keeps unsaved typing through a background reload, then shows the reload once nothing is unsaved", async () => {
@@ -5638,8 +5680,7 @@ describe("season routes", () => {
       const user = userEvent.setup();
       await user.type(await screen.findByLabelText("Note (optional)"), "Close one.");
       await user.click(screen.getByRole("button", { name: "Change time" }));
-      const agreedTimeInput = screen.getByLabelText(/^Time optional/) as HTMLInputElement;
-      fireEvent.change(agreedTimeInput, { target: { value: "18:30" } });
+      const agreedTimeInput = typeTime("18:30");
 
       // Member moves the agreed time an hour later.
       server.agreedAt = "2026-06-07T21:00:00Z";
@@ -5725,7 +5766,7 @@ describe("season routes", () => {
       });
       const user = userEvent.setup();
       await user.click(await screen.findByRole("button", { name: "Change time" }));
-      fireEvent.change(screen.getByLabelText(/^Time optional/), { target: { value: "18:30" } });
+      typeTime("18:30");
       expect(currentUnsavedChanges()).not.toBeNull();
 
       server.result = () => jsonResponse(matchResultEnvelope("pending", [memberEntry()]));
@@ -5738,7 +5779,7 @@ describe("season routes", () => {
       expect(entryShown("Member", "Planeswalker won 2–0")).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Submit result" })).toBeNull();
       // The entry fixed the time, so the time being typed is gone and leaving doesn't warn about it.
-      expect(screen.queryByLabelText(/^Time optional/)).toBeNull();
+      expect(screen.queryByRole("radiogroup", { name: "Time" })).toBeNull();
       await waitFor(() => expect(currentUnsavedChanges()).toBeNull());
     });
 
@@ -5979,7 +6020,7 @@ describe("season routes", () => {
       });
       const user = userEvent.setup();
       await user.click(await screen.findByRole("button", { name: "Edit result" }));
-      expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
+      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
 
       server.result = entryOnNewDeck;
       server.decks = decksWithNewDeck();
@@ -6018,7 +6059,7 @@ describe("season routes", () => {
       });
       const user = userEvent.setup();
       await user.click(await screen.findByRole("button", { name: "Edit result" }));
-      expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
+      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
 
       server.result = entryOnNewDeck;
       focusTab();
@@ -6034,7 +6075,7 @@ describe("season routes", () => {
     it("keeps a Save step open and sends the entry's newer deck when the deck list listing it arrives meanwhile", async () => {
       const { fetchMock, user } = await openSaveWhileDeckListHeld(decksWithNewDeck());
       // Once the list has the deck, it shows once, from the list.
-      expect(deckOptionNames()).toEqual(["No deck", "Week One Tempo · 40 / 40 cards", "Week Two Aggro · 40 / 40 cards"]);
+      expect(deckOptionNames()).toEqual(["No deck", "Week One Tempo", "Week Two Aggro"]);
       expect(deckField().value).toBe("deck-2");
 
       await confirmStep(user, "Save changes");
@@ -6207,7 +6248,7 @@ describe("season routes", () => {
         const server = liveServer({ result });
         const fetchMock = renderLiveMatch(server);
         const user = userEvent.setup();
-        expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
+        expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
         await user.selectOptions(screen.getByLabelText(deckLabel), "deck-1");
         if (step === "Submit result") {
           await user.click(screen.getByRole("radio", { name: /^Planeswalker/ }));
@@ -6255,7 +6296,7 @@ describe("season routes", () => {
           : undefined
       );
       const user = userEvent.setup();
-      expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
+      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
       await user.selectOptions(screen.getByLabelText("Deck played (optional)"), "deck-1");
       await user.click(screen.getByRole("radio", { name: /^Planeswalker/ }));
       await user.click(screen.getByRole("radio", { name: "2–1" }));
@@ -6264,7 +6305,7 @@ describe("season routes", () => {
       // The player's only season deck is deleted in another window.
       server.decks = { decks: [] };
       focusTab();
-      await waitFor(() => expect(screen.queryByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeNull());
+      await waitFor(() => expect(screen.queryByRole("option", { name: "Week One Tempo" })).toBeNull());
       await user.click(screen.getByRole("button", { name: "Submit result" }));
       await confirmStep(user, "Submit result");
 
@@ -6286,12 +6327,12 @@ describe("season routes", () => {
           : undefined
       );
       const user = userEvent.setup();
-      expect(await screen.findByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeTruthy();
+      expect(await screen.findByRole("option", { name: "Week One Tempo" })).toBeTruthy();
       await user.selectOptions(screen.getByLabelText("Deck you played (optional)"), "deck-1");
 
       server.decks = { decks: [] };
       focusTab();
-      await waitFor(() => expect(screen.queryByRole("option", { name: "Week One Tempo · 40 / 40 cards" })).toBeNull());
+      await waitFor(() => expect(screen.queryByRole("option", { name: "Week One Tempo" })).toBeNull());
       await user.click(screen.getByRole("button", { name: "Confirm result" }));
       await confirmStep(user, "Confirm result");
 
@@ -6380,7 +6421,7 @@ describe("season routes", () => {
     {
       name: "with season decks",
       decksResponse: () => jsonResponse(seasonDecksEnvelope()),
-      deckOptions: ["No deck", "Week One Tempo · 40 / 40 cards"],
+      deckOptions: ["No deck", "Week One Tempo"],
       warning: null
     },
     {
@@ -7935,9 +7976,9 @@ describe("match page decks played", () => {
     goneControl.submitted_deck = { ...(goneControl.submitted_deck as Record<string, unknown>), current_deck_name: null };
     renderMatchPage(matchResultEnvelope("confirmed", [renamedBurn, goneControl]));
 
-    // Old name (Current name), as the issue writes it (#466).
-    expect(await deckUsedLines()).toEqual(["Planeswalker: Burn (Big Burn)", "Member: Control"]);
-    const currentName = within(deckUsedPanel()).getByText("(Big Burn)");
+    // Old name (now Current name), as the mockup writes it (#466, #792).
+    expect(await deckUsedLines()).toEqual(["Planeswalker: Burn (now Big Burn)", "Member: Control"]);
+    const currentName = within(deckUsedPanel()).getByText("(now Big Burn)");
     expect(currentName.tagName).toBe("SMALL");
     expect(currentName.className).toContain("psl-result-note");
     expect(within(deckUsedPanel()).getByRole("button", { name: "Burn" })).toBeTruthy();
@@ -7974,7 +8015,7 @@ describe("match page decks played", () => {
     const css = readFileSync("src/styles/app.css", "utf8");
     const linkRule = css.match(/\.psl-result-deck-link \{[^}]+\}/)?.[0] ?? "";
 
-    expect(linkRule).toContain("color: var(--psl-blue)");
+    expect(linkRule).toContain("color: var(--psl-deck-link)");
     expect(linkRule).toContain("text-decoration: underline");
     // #452's inline card list is gone.
     expect(css).not.toContain(".psl-result-deck-cards");
@@ -8183,7 +8224,6 @@ describe("match page decks played", () => {
     expect(await screen.findByRole("button", { name: "Resolve with Planeswalker's entry" })).toBeTruthy();
     // A dispute row has no score, so it is never a result to pick.
     expect(screen.queryByRole("button", { name: "Resolve with Member's entry" })).toBeNull();
-    expect(await deckUsedLines()).toEqual(["Planeswalker: Burn", "Member: Control"]);
     const disputeCard = screen.getByText(/^Member disputed ·/).closest(".psl-match-entry") as HTMLElement;
     expect(disputeCard.className).toContain("is-disputed");
     expect(within(disputeCard).getByText("No score")).toBeTruthy();
@@ -8224,9 +8264,10 @@ describe("match page decks played", () => {
     });
 
     expect(await screen.findByRole("button", { name: "Resolve with Member's entry" })).toBeTruthy();
-    expect(await deckUsedLines()).toEqual(["Planeswalker: Burn", "Member: Control"]);
-    expect(within(deckUsedPanel()).getByRole("button", { name: "Control" })).toBeTruthy();
+    // Each entry has its deck's link, so the view needs no Decks card (#792).
+    expect(within(resultPanel()).getByRole("button", { name: "Burn" })).toBeTruthy();
     expect(within(resultPanel()).getByRole("button", { name: "Control" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Decks" })).toBeNull();
   });
 
   // The server lets only the season's commissioner or an Admin change a result; every member has results.write (#545).
@@ -8501,7 +8542,7 @@ describe("match page decks played", () => {
 
     expect(await screen.findByText("Result reset.")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(within(deckUsedPanel()).queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Decks" })).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(document.getElementById("match-result-heading")));
   });
 
@@ -8636,7 +8677,7 @@ describe("match page decks played", () => {
     expect(screen.getByText(message)).toBeTruthy();
   });
 
-  it("drops a typed, unsaved agreed date once a result action fixes the time (#649, #737)", async () => {
+  it("drops a picked, unsaved agreed day once a result action fixes the time (#649, #737)", async () => {
     const user = userEvent.setup();
     renderMatchPage(null, {
       matchStatus: "scheduled",
@@ -8647,7 +8688,7 @@ describe("match page decks played", () => {
     });
 
     await user.click(await screen.findByRole("button", { name: "Change time" }));
-    fireEvent.change(screen.getByLabelText("Match date"), { target: { value: "2026-06-09" } });
+    await user.click(dayButton("Tuesday, June 9"));
     expect(currentUnsavedChanges()).not.toBeNull();
     await pickForfeitWinner(user);
     await user.click(screen.getByRole("button", { name: "Record forfeit" }));
@@ -8655,7 +8696,7 @@ describe("match page decks played", () => {
 
     await waitFor(() => expect(matchChip()).toBe("Forfeit"));
     // The time is fixed now, so the date being typed is gone and leaving doesn't warn about it.
-    expect(screen.queryByLabelText("Match date")).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Day" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Change time" })).toBeNull();
     await waitFor(() => expect(currentUnsavedChanges()).toBeNull());
   });
@@ -9420,32 +9461,6 @@ describe("season page redesign (#704)", () => {
 
 // #785: the Season page as its approved mockup, frames 1 to 4, 1:1 (D-215). The numbers are the audit's items.
 describe("Season page as its mockup (#785)", () => {
-  type Look = [string | string[], string | undefined];
-
-  // Each [property, value] the element doesn't show on a screen this wide.
-  function wrongLooks(element: Element | null | undefined, wanted: Look[], viewport = DESKTOP_VIEWPORT): string[] {
-    if (!element) {
-      return ["no such element"];
-    }
-    return wanted.flatMap(([property, value]) => {
-      const actual = browserCascadedValue(element, property, [], viewport);
-      return actual === value ? [] : [`${String(property)}: ${actual}, wants ${value}`];
-    });
-  }
-
-  // The text a 1440px desktop and a 390px phone draw.
-  function shown(element: Element): [string, string] {
-    return [shownText(element, DESKTOP_VIEWPORT), shownText(element, PHONE_VIEWPORT)];
-  }
-
-  function part(element: Element, selector: string): HTMLElement {
-    const found = element.querySelector<HTMLElement>(selector);
-    if (!found) {
-      throw new Error(`Nothing matches ${selector}.`);
-    }
-    return found;
-  }
-
   // Week 1 with a row for every state a week can show, the viewer's own match first and the bye last.
   function everyMatchState(): unknown {
     const { schedule } = withWeekOneBye(twoWeekScheduleEnvelope()) as {
@@ -10369,20 +10384,20 @@ describe("match page redesign (#733)", () => {
     expect(within(steps).getByText("Agree a time").closest("li")?.getAttribute("aria-current")).toBe("step");
 
     expect(screen.getByRole("heading", { level: 2, name: "Agree a time with Member" })).toBeTruthy();
-    const date = screen.getByLabelText("Match date") as HTMLInputElement;
-    expect([date.min, date.max]).toEqual(["2026-06-06", "2026-06-12"]);
-    expect(screen.getByText("New York week: Sat, Jun 6 – Fri, Jun 12")).toBeTruthy();
-    expect(screen.getByLabelText("Time optional · EDT")).toBeTruthy();
+    const days = within(screen.getByRole("radiogroup", { name: "Day" })).getAllByRole("radio");
+    expect(days).toHaveLength(7);
+    expect([days[0], days[6]].map((day) => day.getAttribute("aria-label"))).toEqual(["Saturday, June 6", "Friday, June 12"]);
+    expect(screen.getByText("your time, EDT")).toBeTruthy();
     expect(
       screen.getByText(
-        "Only you, Member or an admin can set it. Either of you can change or clear it until a result is entered; Member gets a notification."
+        "Only you and Member can set it. Either of you can change or clear it until a result is entered; Member gets a notification."
       )
     ).toBeTruthy();
 
-    // One lock box asks for a date first; the old texts are gone (#734).
+    // One lock box asks for a time first; the old texts are gone (#734).
     const result = screen.getByRole("region", { name: "Result" });
     expect(within(result).getByText("Result entry opens at the match time")).toBeTruthy();
-    expect(within(result).getByText(/^Set a match date above first\./)).toBeTruthy();
+    expect(within(result).getByText(/^Set a match time above first\./)).toBeTruthy();
     expect(within(result).getByText("Not entered")).toBeTruthy();
     expect(screen.queryByText("Results unlock after the scheduled match time.")).toBeNull();
     expect(screen.queryByText(/Deck used unlocks/)).toBeNull();
@@ -10450,7 +10465,7 @@ describe("match page redesign (#733)", () => {
     expect(screen.getAllByRole("status")).toHaveLength(1);
   });
 
-  it("shows each deck's card count, warns about a deck under the season's minimum, and still enters it (#756)", async () => {
+  it("offers each deck by name, warns about a deck under the season's minimum, and still enters it (#756)", async () => {
     const decks = seasonDecksEnvelope() as { decks: Array<Record<string, unknown>> };
     const short = { ...decks.decks[0], id: "deck-2", name: "Borg Tempo", card_count: 0 };
     const fetchMock = answerMatchPage({
@@ -10466,11 +10481,7 @@ describe("match page redesign (#733)", () => {
 
     const deck = (await screen.findByLabelText("Deck played (optional)")) as HTMLSelectElement;
     await waitFor(() => {
-      expect([...deck.options].map((option) => option.textContent)).toEqual([
-        "No deck",
-        "Week One Tempo · 40 / 40 cards",
-        "Borg Tempo · 0 / 40 cards"
-      ]);
+      expect([...deck.options].map((option) => option.textContent)).toEqual(["No deck", "Week One Tempo", "Borg Tempo"]);
     });
     await user.selectOptions(deck, "deck-1");
     expect(screen.queryByText(/Enter it anyway, or pick No deck\./)).toBeNull();
@@ -10497,9 +10508,7 @@ describe("match page redesign (#733)", () => {
     expect(within(result).getByText("You entered · Sun, Jun 7, 4:30 PM EDT")).toBeTruthy();
     expect(within(result).getByText("Close games.")).toBeTruthy();
     expect(
-      within(result).getByText(
-        `Waiting for Member to confirm. It confirms on its own on ${ENTRY_DEADLINE_TEXT} unless Member disputes it.`
-      )
+      paragraph(`Waiting for Member to confirm. It confirms on its own on ${ENTRY_DEADLINE_TEXT} unless Member disputes it.`)
     ).toBeTruthy();
     expect(within(await findBand()).getByText("Waiting for a result")).toBeTruthy();
     // The time is fixed once a result is entered (#737).
@@ -10601,8 +10610,8 @@ describe("match page redesign (#733)", () => {
   });
 
   it.each([
-    ["deadline_confirm", null, "Confirmed automatically: Member didn't answer"],
-    ["submission_chosen", "user-9", "A commissioner settled it: Planeswalker won 2–0"]
+    ["deadline_confirm", null, "Confirmed automatically: Member didn't answerTue, Jun 9, 6:15 PM"],
+    ["submission_chosen", "user-9", "A commissioner settled it: Planeswalker won 2–0Tue, 6:15 PM"]
   ])("says how a %s result was decided (#733)", async (source, resolvedBy, line) => {
     answerMatchPage({
       result: withResult(matchResultEnvelope("confirmed", [resultSubmissionEnvelope(null)]), {
@@ -10616,7 +10625,7 @@ describe("match page redesign (#733)", () => {
     renderAt("/seasons/season-1/matches/match-1");
 
     const trail = await screen.findByRole("list", { name: "How it was decided" });
-    expect(within(trail).getAllByRole("listitem").at(-1)?.textContent).toBe(`${line}Tue, Jun 9, 6:15 PM EDT`);
+    expect(within(trail).getAllByRole("listitem").at(-1)?.textContent).toBe(line);
   });
 
   it.each([
@@ -10656,7 +10665,7 @@ describe("match page redesign (#733)", () => {
 
     expect(await screen.findByText("You'll get a notification when it's settled; nothing to do for now.", { exact: false })).toBeTruthy();
     expect(screen.getByText("A commissioner will decide.")).toBeTruthy();
-    expect(screen.getByText("Member disputed · Sun, Jun 7, 4:30 PM EDT")).toBeTruthy();
+    expect(screen.getByText("Member disputed · Sun, 4:30 PM")).toBeTruthy();
     expect(screen.getByText("No score")).toBeTruthy();
     expect(within(await findBand()).getByText("Disputed")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Commissioner" })).toBeNull();
@@ -10835,7 +10844,7 @@ describe("match page redesign (#733)", () => {
     }
   });
 
-  it("shows an admin who isn't playing Save agreed time in the Commissioner panel (#737)", async () => {
+  it("shows an admin who isn't playing Set the time in the Match time panel (#737, #795)", async () => {
     const schedule = buildScheduleEnvelope("published", "Member", "Rival", null) as {
       schedule: { matches: Array<Record<string, unknown>> };
     };
@@ -10851,15 +10860,16 @@ describe("match page redesign (#733)", () => {
 
     renderAt("/seasons/season-1/matches/match-1");
 
-    const panel = await screen.findByRole("region", { name: "Commissioner" });
+    await user.click(await screen.findByRole("button", { name: "Set the time" }));
+    const panel = screen.getByRole("region", { name: "Match time" });
     expect(screen.queryByRole("heading", { name: /Agree a time/ })).toBeNull();
-    fireEvent.change(within(panel).getByLabelText("Match date"), { target: { value: "2026-06-10" } });
+    await user.click(within(panel).getByRole("radio", { name: "Wednesday, June 10" }));
     await user.click(within(panel).getByRole("button", { name: "Save agreed time" }));
-    expect(
-      within(await findStepDialog("Save agreed time")).getByText("Save the agreed time: Wed, Jun 10? Both players get a notification.")
-    ).toBeTruthy();
+    expect((await findStepDialog("Save agreed time")).textContent).toContain(
+      "Save the agreed day: Wed, Jun 10, any time? Result entry opens at the start of the day, New York time. Both players get a notification."
+    );
     await confirmStep(user, "Save agreed time");
-    expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+    expect(await screen.findByText("Agreed time saved: Wed, Jun 10, any time. Both players were notified.")).toBeTruthy();
     expect(sentRequests(fetchMock, "PUT")).toEqual([
       [
         "/api/v1/seasons/season-1/schedule/matches/match-1/agreed-time",
@@ -10868,7 +10878,7 @@ describe("match page redesign (#733)", () => {
     ]);
   });
 
-  it("asks for a date before a time, clears the time as its own action, and names the entered date's zone (#737)", async () => {
+  it("refuses a skipped hour, clears the time as its own action, and names the picked day's zone (#737)", async () => {
     // A winter day, so a date's own zone can differ from today's. The match's week, Mar 7-13, 2026, has the spring
     // clock change on Sun, Mar 8; its agreed time, Fri, Mar 13 at 5:00 PM, is after it, in EDT.
     vi.useFakeTimers({ now: new Date("2026-12-02T17:00:00Z"), toFake: ["Date"] });
@@ -10885,26 +10895,21 @@ describe("match page redesign (#733)", () => {
 
     renderAt("/seasons/season-1/matches/match-1");
 
-    // Change time opens the form while no result is entered.
+    // Change time opens the picker while no result is entered.
     await user.click(await screen.findByRole("button", { name: "Change time" }));
-    const date = screen.getByLabelText("Match date") as HTMLInputElement;
-    const time = screen.getByLabelText(/^Time optional/) as HTMLInputElement;
-    expect([date.value, time.value]).toEqual(["2026-03-13", "17:00"]);
-    // The entered date names its own zone, not today's EST.
-    expect(screen.getByLabelText("Time optional · EDT")).toBe(time);
-    fireEvent.change(date, { target: { value: "" } });
-    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
-    expect(await screen.findByText("Pick a date for this time.")).toBeTruthy();
-    // Errors clear when a field changes.
-    fireEvent.change(date, { target: { value: "2026-03-08" } });
-    expect(screen.queryByText("Pick a date for this time.")).toBeNull();
-    fireEvent.change(time, { target: { value: "02:30" } });
-    await user.click(screen.getByRole("button", { name: "Save agreed time" }));
-    expect(
-      await screen.findByText("2:30 AM doesn't exist on Sun, Mar 8 in EST because the clocks change. Pick another time.")
-    ).toBeTruthy();
-    fireEvent.change(date, { target: { value: "2026-03-13" } });
-    fireEvent.change(time, { target: { value: "17:00" } });
+    expect(pickedTime()).toEqual(["Friday, March 13", "17:00"]);
+    // The picked day names its own zone, not today's EST.
+    expect(screen.getByText("your time, EDT")).toBeTruthy();
+    await user.click(dayButton("Saturday, March 7"));
+    expect(screen.getByText("your time, EST")).toBeTruthy();
+    await user.click(dayButton("Sunday, March 8"));
+    typeTime("02:30");
+    const refused = "2:30 AM doesn't exist on Sun, Mar 8 in EST because the clocks change. Pick another time.";
+    expect(screen.getByText(refused)).toBeTruthy();
+    // The message goes once another day or time is picked.
+    await user.click(dayButton("Friday, March 13"));
+    expect(screen.queryByText(refused)).toBeNull();
+    typeTime("17:00");
     expect(sentRequests(fetchMock, "PUT")).toEqual([]);
 
     await user.click(screen.getByRole("button", { name: "Clear time" }));
@@ -10930,7 +10935,7 @@ describe("match page redesign (#733)", () => {
     for (const name of ["Match time", "Decks", "Result", "Deck used"]) {
       expect(screen.queryByRole("region", { name })).toBeNull();
     }
-    expect(screen.queryByLabelText("Match date")).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Day" })).toBeNull();
     expect(screen.queryByText(/Agreed time/)).toBeNull();
   });
 
@@ -10974,7 +10979,7 @@ describe("match page redesign (#733)", () => {
     expect(
       within(screen.getByRole("region", { name: "Match time" })).getByText("Agreed time").nextElementSibling?.textContent
     ).toBe("Set once both players are known");
-    expect(screen.queryByLabelText("Match date")).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Day" })).toBeNull();
   });
 
   // The bracket says which match feeds an empty slot (#739): its winner, or its loser for the third-place match.
@@ -11194,16 +11199,16 @@ describe("match page redesign (#733)", () => {
     expect(sentRequests(fetchMock, "POST")).toEqual([]);
   });
 
-  it("lets a player type a first agreed time while the result loads (#780)", async () => {
+  it("lets a player pick a first agreed time while the result loads (#780)", async () => {
     answerMatchPage({ agreedAt: null });
     const release = holdFirstResultRead();
 
     renderAt("/seasons/season-1/matches/match-1");
 
-    fireEvent.change(await screen.findByLabelText("Match date"), { target: { value: "2026-06-10" } });
+    fireEvent.click(await screen.findByRole("radio", { name: "Wednesday, June 10" }));
     await release(noResultResponse());
     await waitFor(() => expect(matchChip()).toBe("Time not set"));
-    expect((screen.getByLabelText("Match date") as HTMLInputElement).value).toBe("2026-06-10");
+    expect(pickedTime()).toEqual(["Wednesday, June 10", "Just the day"]);
   });
 
   it("lets a player who just submitted edit, then Stay or Leave without saving, with no result-changed warning (#780)", async () => {
@@ -11274,10 +11279,10 @@ describe("match page redesign (#733)", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Enter the result" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Submit result" })).toBeTruthy();
     await user.click(await screen.findByRole("button", { name: "Change time" }));
-    fireEvent.change(screen.getByLabelText(/^Time optional/), { target: { value: "17:00" } });
+    typeTime("17:00");
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
     await confirmStep(user, "Save agreed time");
-    expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+    expect(await screen.findByText(/^Agreed time saved:/)).toBeTruthy();
     expect(screen.queryByText("This result changed. Review its current status.")).toBeNull();
     expect(sentRequests(fetchMock, "PUT")).toHaveLength(1);
   });
@@ -11354,7 +11359,8 @@ describe("match page redesign (#733)", () => {
 
     expect(await screen.findByText("The agreed time changed. Check it before you change it.")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(within(screen.getByRole("region", { name: "Match time" })).getByText("Tue, Jun 9, 6:00 PM EDT")).toBeTruthy();
+    // The match is ahead again, so its agreed card shows the new time.
+    expect(within(screen.getByRole("region", { name: "Match time" })).getByText("Tue, Jun 9 at 6:00 PM EDT")).toBeTruthy();
     expect(document.activeElement?.id).toBe("match-result-heading");
     expect(sentRequests(fetchMock, "PUT")).toEqual([]);
   });
@@ -11369,7 +11375,7 @@ describe("match page redesign (#733)", () => {
     renderAt("/seasons/season-1/matches/match-1");
 
     await user.click(await screen.findByRole("button", { name: "Change time" }));
-    fireEvent.change(screen.getByLabelText(/^Time optional/), { target: { value: "17:00" } });
+    typeTime("17:00");
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
     await findStepDialog("Save agreed time");
     shown = withResult(matchResultEnvelope("pending", [memberEntry()]));
@@ -11405,7 +11411,7 @@ describe("match page redesign (#733)", () => {
     renderAt("/seasons/season-1/matches/match-1");
 
     await user.click(await screen.findByRole("button", { name: "Change time" }));
-    fireEvent.change(screen.getByLabelText(/^Time optional/), { target: { value: "17:00" } });
+    typeTime("17:00");
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
     await confirmStep(user, "Save agreed time");
 
@@ -11433,13 +11439,13 @@ describe("match page redesign (#733)", () => {
     renderAt("/seasons/season-1/matches/match-1");
 
     await user.click(await screen.findByRole("button", { name: "Change time" }));
-    fireEvent.change(screen.getByLabelText(/^Time optional/), { target: { value: "17:00" } });
+    typeTime("17:00");
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
     await confirmStep(user, "Save agreed time");
     expect(await within(await findStepDialog("Save agreed time")).findByRole("alert")).toBeTruthy();
-    expect((screen.getByLabelText(/^Time optional/) as HTMLInputElement).value).toBe("17:00");
+    expect(pickedTime()[1]).toBe("17:00");
     await confirmStep(user, "Save agreed time");
-    expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+    expect(await screen.findByText(/^Agreed time saved:/)).toBeTruthy();
     expect(sentRequests(fetchMock, "PUT")).toHaveLength(2);
   });
 
@@ -11456,7 +11462,7 @@ describe("match page redesign (#733)", () => {
     await waitFor(() => expect(matchChip()).toBe(chip));
     expect(screen.queryByRole("list", { name: "Steps" })).toBeNull();
     expect(document.querySelector("[aria-current='step']")).toBeNull();
-    expect(screen.queryByLabelText("Match date")).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Day" })).toBeNull();
   });
 
   it.each([
@@ -11567,16 +11573,16 @@ describe("match page redesign (#733)", () => {
 
     // A time can be typed while the result loads, but not sent: an entered result may have fixed it.
     await user.click(await screen.findByRole("button", { name: "Change time" }));
-    fireEvent.change(screen.getByLabelText(/^Time optional/), { target: { value: "17:00" } });
+    typeTime("17:00");
     expect(sendButtons()).toEqual([true, true]);
     expect(screen.getByText("You can save it once the result loads.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Clear time" }));
-    fireEvent.submit(screen.getByLabelText(/^Time optional/).closest("form") as HTMLFormElement);
+    fireEvent.submit(screen.getByLabelText("Other time").closest("form") as HTMLFormElement);
     expect(screen.queryByRole("dialog")).toBeNull();
 
     await release(failedRead());
     expect(await screen.findByText("We couldn't load this match result.")).toBeTruthy();
-    expect((screen.getByLabelText(/^Time optional/) as HTMLInputElement).value).toBe("17:00");
+    expect(pickedTime()[1]).toBe("17:00");
     expect(sendButtons()).toEqual([true, true]);
     fireEvent.click(screen.getByRole("button", { name: "Clear time" }));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -11594,7 +11600,7 @@ describe("match page redesign (#733)", () => {
       await waitFor(() => expect(sendButtons()).toEqual([false, false]));
       await user.click(screen.getByRole("button", { name: "Save agreed time" }));
       await confirmStep(user, "Save agreed time");
-      expect(await screen.findByText("Agreed time saved.")).toBeTruthy();
+      expect(await screen.findByText(/^Agreed time saved:/)).toBeTruthy();
       expect(sentRequests(fetchMock, "PUT")).toHaveLength(1);
     }
   });
@@ -11627,7 +11633,7 @@ describe("match page redesign (#733)", () => {
 
     await waitFor(() => expect(matchChip()).toBe("Waiting for a result"));
     await user.click(screen.getByRole("button", { name: "Change time" }));
-    fireEvent.change(screen.getByLabelText(/^Time optional/), { target: { value: "17:00" } });
+    typeTime("17:00");
     await user.click(screen.getByRole("button", { name: "Save agreed time" }));
     await confirmStep(user, "Save agreed time");
     // While the save runs, a refresh shows an entry: the time is fixed now.
@@ -11690,7 +11696,7 @@ describe("match page redesign (#733)", () => {
     const styles = readFileSync("src/styles/app.css", "utf-8").replace(/\r\n/g, "\n");
     expect(seasonPageCssRule(".psl-match-grid")).toMatch(/grid-template-columns: minmax\(0, 1fr\) 360px;/);
     const phoneBlocks = styles.split("@media screen and (max-width: 768px)").slice(1).join("");
-    for (const selector of [".psl-match-grid", ".psl-match-step-long", ".psl-match-step-short", ".psl-match-actions .button"]) {
+    for (const selector of [".psl-match-grid", ".psl-text-long", ".psl-text-short", ".psl-match-actions .button"]) {
       expect(phoneBlocks, selector).toContain(selector);
     }
   });
@@ -11701,5 +11707,1517 @@ describe("match page redesign (#733)", () => {
     for (const rule of matchRules) {
       expect(rule.body, rule.selector).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
     }
+  });
+
+  describe("as its mockup (#792)", () => {
+    const MATCH_PAGE = "/seasons/season-1/matches/match-1";
+    const NO_OUTER_MARGIN: Look = [["margin", "margin-bottom"], "0"];
+
+    function panel(name: string): HTMLElement {
+      return screen.getByRole("region", { name });
+    }
+
+    function stepTexts(): Array<string | null> {
+      return within(screen.getByRole("list", { name: "Steps" })).getAllByRole("listitem").map((step) => step.textContent);
+    }
+
+    // Planeswalker entered "Planeswalker won 2–0" and Member disputed it.
+    function disputedResult(): unknown {
+      return withResult(
+        matchResultEnvelope("disputed", [
+          resultSubmissionEnvelope("Close games."),
+          memberEntry({
+            kind: "dispute",
+            note: "Game 3 never finished.",
+            player_one_game_wins: null,
+            player_two_game_wins: null,
+            submitted_at: "2026-06-08T13:02:00Z",
+            winner_user_id: null
+          })
+        ])
+      );
+    }
+
+    const submittedDeck = (name: string, currentName: string | null) => ({
+      season_deck_name: name,
+      current_deck_name: currentName,
+      card_count: 40,
+      cards: []
+    });
+
+    // Member entered "Planeswalker won 2–1" and Planeswalker confirmed it the next day.
+    function finalResult(fields: Record<string, unknown> = {}): unknown {
+      return withResult(
+        matchResultEnvelope("confirmed", [
+          memberEntry({
+            player_two_game_wins: 1,
+            submitted_deck: submittedDeck("Boros Aggro", "Boros Rush"),
+            winner_user_id: "user-1"
+          }),
+          resultSubmissionEnvelope(null, { id: "submission-3", kind: "confirm", submitted_at: "2026-06-08T13:02:00Z" })
+        ]),
+        { resolution_source: "player_confirm", ...fields }
+      );
+    }
+
+    it("draws the band, the steps and the panels before the match in its sizes (2 to 7, 11 to 16)", async () => {
+      answerMatchPage({ agreedAt: null });
+
+      renderAt(MATCH_PAGE);
+
+      const band = await findBand();
+      const steps = await screen.findByRole("list", { name: "Steps" });
+      const agree = panel("Agree a time with Member");
+      const result = panel("Result");
+      // 3, 34, 37: 16px between the parts, with no 24px of Bulma's under each box, and lines as tall as their font.
+      const shell = part(document.body, ".psl-match-shell");
+      expect(wrongLooks(shell, [["gap", "1rem"], ["line-height", "normal"]])).toEqual([]);
+      expect(wrongLooks(part(shell, ".psl-match-grid"), [["gap", "1rem"]])).toEqual([]);
+      expect(wrongLooks(part(shell, ".psl-match-column"), [["gap", "1rem"]])).toEqual([]);
+      for (const box of [band, agree, panel("Match time"), panel("Decks")]) {
+        expect(wrongLooks(box, [NO_OUTER_MARGIN]), box.getAttribute("aria-labelledby") ?? "").toEqual([]);
+      }
+      // 30, 31: the band and its players.
+      expect(wrongLooks(band, [["padding", "0.875rem 1.125rem"], ["gap", "0.75rem"]])).toEqual([]);
+      expect(wrongLooks(part(band, ".psl-match-faceoff"), [["gap", "1.125rem"]])).toEqual([]);
+      expect(wrongLooks(part(band, ".psl-match-mid"), [["gap", "0.375rem"], ["min-width", "10.625rem"]])).toEqual([]);
+      expect(wrongLooks(part(band, ".psl-match-player-name"), [["gap", "0.125rem"]])).toEqual([]);
+      expect(wrongLooks(await within(band).findByText("You · 1st · 1–0"), [["font-size", "0.8125rem"]])).toEqual([]);
+      expect(
+        wrongLooks(part(band, ".psl-match-crumb"), [["font-size", "0.8125rem"], ["gap", "0.625rem"]])
+      ).toEqual([]);
+      // 2: the meta row.
+      expect(
+        wrongLooks(part(band, ".psl-match-meta"), [
+          ["font-size", "0.8125rem"],
+          ["gap", "0.5rem 1.125rem"],
+          ["padding-top", "0.625rem"],
+          ["border-top", "1px solid var(--border-color)"]
+        ])
+      ).toEqual([]);
+
+      // 4, 5: the steps.
+      const [now, next] = within(steps).getAllByRole("listitem");
+      expect(
+        wrongLooks(next, [
+          ["padding", "0.625rem 0.875rem"],
+          ["gap", "0.625rem"],
+          ["font-size", "0.78125rem"],
+          [["background", "background-color"], "color-mix(in srgb, var(--psl-surface) 70%, transparent)"]
+        ])
+      ).toEqual([]);
+      expect(
+        wrongLooks(now, [
+          [
+            ["background", "background-color"],
+            "linear-gradient(135deg, var(--psl-chip-done-bg), color-mix(in srgb, var(--psl-surface) 90%, transparent))"
+          ],
+          ["box-shadow", "inset 0 -2px 0 var(--psl-gold)"]
+        ])
+      ).toEqual([]);
+      expect(wrongLooks(part(next, "i"), [[["border", "border-color"], "1px solid var(--border-color-strong)"]])).toEqual([]);
+      expect(wrongLooks(part(now, "i"), [["color", "var(--interactive-text)"]])).toEqual([]);
+      expect(wrongLooks(part(now, "b"), [["font-size", "0.84375rem"], ["font-weight", "600"]])).toEqual([]);
+      // The mockup's small is the browser's 5/6 of the step's 12.5px, set inline so its line keeps the step's height.
+      expect(wrongLooks(part(now, "small"), [["font-size", "0.65125rem"]])).toEqual([]);
+      expect(browserCascadedValue(part(now, "small"), "display")).toBeUndefined();
+
+      // 6, 7, 11: the next step's panel.
+      expect(
+        wrongLooks(agree, [
+          [["border-color", "border"], "var(--psl-gold)"],
+          ["box-shadow", "inset 0 0 0 1px var(--psl-gold-soft)"],
+          ["padding", "0"]
+        ])
+      ).toEqual([]);
+      expect(
+        wrongLooks(part(agree, ".psl-match-panel-head"), [["padding", "0.875rem 1.125rem 0.375rem"], ["gap", "0.625rem"]])
+      ).toEqual([]);
+      const title = within(agree).getByRole("heading");
+      expect(
+        wrongLooks(title, [
+          ["font-size", "1.0625rem"],
+          ["letter-spacing", "0.04em"],
+          ["font-family", "var(--psl-font-display)"]
+        ])
+      ).toEqual([]);
+      const lead = part(agree, ".psl-match-lead");
+      expect(wrongLooks(lead, [["font-size", "0.875rem"], ["line-height", "1.5"], ["padding", "0 1.125rem"]])).toEqual([]);
+      const foot = within(agree).getByText(
+        "Only you and Member can set it. Either of you can change or clear it until a result is entered; Member gets a notification."
+      );
+      expect(
+        wrongLooks(foot, [
+          ["font-size", "0.78125rem"],
+          ["padding", "0.75rem 1.125rem"],
+          ["border-top", "1px solid var(--border-color)"]
+        ])
+      ).toEqual([]);
+
+      // 12: the other panels' titles.
+      for (const name of ["Result", "Match time", "Decks", "How results work"]) {
+        const heading = within(panel(name)).getByRole("heading", { name });
+        expect(wrongLooks(heading, [["font-size", "0.9375rem"], ["letter-spacing", "0.04em"]]), name).toEqual([]);
+        expect(wrongLooks(heading.parentElement, [["padding", "0.75rem 1rem"]]), name).toEqual([]);
+      }
+      // 13: the facts.
+      const facts = part(panel("Match time"), "dl");
+      expect(wrongLooks(facts, [["padding", "0.25rem 1rem 0.75rem"]])).toEqual([]);
+      expect(
+        wrongLooks(facts.firstElementChild, [
+          ["font-size", "0.84375rem"],
+          ["padding", "0.4375rem 0"],
+          ["border-bottom", "1px solid color-mix(in srgb, var(--accent-gold) 10%, transparent)"]
+        ])
+      ).toEqual([]);
+      // 14: the lock box.
+      const lock = part(result, ".psl-match-lock");
+      expect(
+        wrongLooks(lock, [
+          ["font-size", "0.84375rem"],
+          ["line-height", "1.45"],
+          ["margin", "0.75rem 1rem 1rem"],
+          ["padding", "0.75rem 0.875rem"],
+          ["gap", "0.75rem"],
+          ["border", "1px dashed var(--border-color-strong)"]
+        ])
+      ).toEqual([]);
+      expect(part(lock, "svg").getAttribute("width")).toBe("16");
+      // 16: How results work.
+      expect(
+        wrongLooks(part(panel("How results work"), "p"), [
+          ["font-size", "0.8125rem"],
+          ["line-height", "1.5"],
+          ["padding", "0.25rem 1rem 0.875rem"]
+        ])
+      ).toEqual([]);
+    });
+
+    it("puts a flag on Enter the result, its score beside the deck, and says who sees the deck (17 to 21)", async () => {
+      const decks = seasonDecksEnvelope() as { decks: Array<Record<string, unknown>> };
+      const short = { ...decks.decks[0], id: "deck-2", name: "Borg Tempo", card_count: 0 };
+      answerMatchPage({ decks: { decks: [...decks.decks, short] } });
+      const user = userEvent.setup();
+
+      renderAt(MATCH_PAGE);
+
+      const enter = await screen.findByRole("region", { name: "Enter the result" });
+      const flag = enter.querySelector(".psl-match-panel-head svg.lucide-flag");
+      expect(flag?.getAttribute("width")).toBe("16");
+      // The panel's own title says what its tag would.
+      expect(shown(part(enter, ".psl-match-panel-head"))[0]).toBe("Enter the result");
+
+      const deck = (await screen.findByLabelText("Deck played (optional)")) as HTMLSelectElement;
+      const score = within(enter).getByRole("group", { name: /^Score/ });
+      const pair = score.parentElement as HTMLElement;
+      expect(pair.contains(deck)).toBe(true);
+      expect(wrongLooks(pair, [["grid-template-columns", "repeat(2, minmax(0, 1fr))"], ["gap", "0.875rem"]])).toEqual([]);
+      expect(wrongLooks(pair, [["grid-template-columns", "minmax(0, 1fr)"]], PHONE_VIEWPORT)).toEqual([]);
+
+      await waitFor(() =>
+        expect([...deck.options].map((option) => option.textContent)).toEqual(["No deck", "Week One Tempo", "Borg Tempo"])
+      );
+      const help = within(enter).getByText("Your Friday Sealed decks. Member sees it once the result is confirmed.");
+      expect(wrongLooks(help, [["font-size", "0.75rem"]])).toEqual([]);
+      expect(deck.getAttribute("aria-describedby")).toBe(help.id);
+      // A deck under the minimum still says so (#756), after the help.
+      await user.selectOptions(deck, "deck-2");
+      const warning = within(enter).getByText("Borg Tempo has 0 of 40 cards. Enter it anyway, or pick No deck.");
+      expect(deck.getAttribute("aria-describedby")).toBe(`${help.id} ${warning.id}`);
+
+      expect(stepTexts().slice(0, 3)).toEqual([
+        "✓Agree a timeTimeSun, Jun 7, 4:00 PM",
+        "✓PlayPlayStarted 4:00 PM",
+        "3Enter the resultResultEither of you"
+      ]);
+      // The winner cards, the score switch and the note box.
+      expect(
+        wrongLooks(part(enter, ".psl-match-winner-option"), [
+          ["padding", "0.625rem 0.75rem"],
+          ["font-size", "0.90625rem"],
+          ["border", "1px solid var(--border-color-strong)"],
+          ["background", "var(--field-bg)"]
+        ])
+      ).toEqual([]);
+      const choice = part(score, "label");
+      expect(wrongLooks(choice, [["padding", "0 1.25rem"], ["height", "2.375rem"], ["font-size", "0.9375rem"]])).toEqual([]);
+      // Only the score shows; its radio keeps the keyboard and one focus ring (D-230).
+      expect(wrongLooks(part(choice, "input"), [["position", "absolute"], ["opacity", "0"]])).toEqual([]);
+      expect(wrongLooks(part(enter, "textarea"), [["font-size", "0.84375rem"], ["min-height", "3.875rem"]])).toEqual([]);
+    });
+
+    it("says only Started under Play for a date agreed without a time (21)", async () => {
+      const schedule = buildScheduleEnvelope("published", "Planeswalker", "Member", null) as {
+        schedule: { matches: Array<Record<string, unknown>> };
+      };
+      schedule.schedule.matches[0].agreed_match_date = "2026-06-07";
+      answerMatchPage({ schedule });
+
+      renderAt(MATCH_PAGE);
+
+      await screen.findByRole("region", { name: "Enter the result" });
+      expect(stepTexts().slice(0, 2)).toEqual(["✓Agree a timeTimeSun, Jun 7", "✓PlayPlayStarted"]);
+    });
+
+    it("flags the entry to answer, and trims it once the dispute is open, with no deck to pick (22 to 24)", async () => {
+      answerMatchPage({ result: withResult(matchResultEnvelope("pending", [memberEntry()])) });
+      const user = userEvent.setup();
+
+      renderAt(MATCH_PAGE);
+
+      const answer = await screen.findByRole("region", { name: "Member entered the result" });
+      const entry = part(answer, ".psl-match-entry");
+      expect(entry.textContent).toBe("Member entered · Sun, Jun 7, 4:30 PM EDTPlaneswalker won 2–0GG.");
+      expect(entry.querySelector("svg.lucide-flag")).not.toBeNull();
+      expect(entry.querySelector("svg.lucide-circle-check")).toBeNull();
+      expect(
+        wrongLooks(entry, [
+          ["border", "1px solid var(--border-color-strong)"],
+          ["padding", "0.75rem 0.875rem"],
+          ["gap", "0.375rem"],
+          ["background", "color-mix(in srgb, var(--surface-overlay) 50%, transparent)"]
+        ])
+      ).toEqual([]);
+      expect(wrongLooks(part(entry, ".psl-match-entry-result"), [["font-size", "1.0625rem"]])).toEqual([]);
+      expect(wrongLooks(answer, [[["border-color", "border"], "var(--psl-gold)"]])).toEqual([]);
+
+      await user.click(screen.getByRole("button", { name: "Dispute" }));
+      expect(part(answer, ".psl-match-entry").textContent).toBe("Member enteredPlaneswalker won 2–0");
+      expect(answer.querySelector(".psl-match-entry svg")).toBeNull();
+      expect(screen.queryByLabelText("Deck you played (optional)")).toBeNull();
+      // Only the panel that waits for an answer is gold.
+      expect(wrongLooks(answer, [[["border-color", "border"], "var(--border-color-strong)"]])).toEqual([]);
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.getByLabelText("Deck you played (optional)")).toBeTruthy();
+      expect(wrongLooks(answer, [[["border-color", "border"], "var(--psl-gold)"]])).toEqual([]);
+    });
+
+    it("still sends a deck picked before Dispute was opened, though the dispute shows no deck field (24)", async () => {
+      const fetchMock = answerMatchPage({
+        onRequest: (method, path) =>
+          method === "POST" && path.endsWith("/result/dispute")
+            ? jsonResponse(matchResultEnvelope("disputed", [memberEntry()]))
+            : undefined,
+        result: withResult(matchResultEnvelope("pending", [memberEntry()]))
+      });
+      const user = userEvent.setup();
+
+      renderAt(MATCH_PAGE);
+
+      const deck = (await screen.findByLabelText("Deck you played (optional)")) as HTMLSelectElement;
+      await waitFor(() => expect(deck.options).toHaveLength(2));
+      await user.selectOptions(deck, "deck-1");
+      await user.click(screen.getByRole("button", { name: "Dispute" }));
+      await user.click(screen.getByRole("button", { name: "Submit dispute" }));
+      await confirmStep(user, "Submit dispute");
+      expect(await screen.findByText("Dispute submitted.")).toBeTruthy();
+      expect(sentRequests(fetchMock, "POST")[0][1]).toMatchObject({ season_deck_id: "deck-1" });
+    });
+
+    it("says what Cancel does in Edit result, and names a renamed deck both ways (25, 26)", async () => {
+      answerMatchPage({
+        result: withResult(
+          matchResultEnvelope("pending", [resultSubmissionEnvelope("Close games.", { season_deck_name: "Boros Aggro" })])
+        )
+      });
+      const user = userEvent.setup();
+
+      renderAt(MATCH_PAGE);
+
+      const waiting = await screen.findByRole("region", { name: "Result" });
+      const edit = await screen.findByRole("button", { name: "Edit result" });
+      expect(
+        paragraph(
+          `Waiting for Member to confirm. It confirms on its own on ${ENTRY_DEADLINE_TEXT} unless Member disputes it.`
+        ).querySelectorAll("b")
+      ).toHaveLength(2);
+      expect(wrongLooks(waiting, [[["border-color", "border"], "var(--psl-gold)"]])).toEqual([]);
+      await user.click(edit);
+      expect(screen.getByText("Cancel asks before it drops your changes.")).toBeTruthy();
+      const deck = screen.getByLabelText("Deck played (optional)") as HTMLSelectElement;
+      await waitFor(() =>
+        expect([...deck.options].map((option) => option.textContent)).toEqual(["No deck", "Boros Aggro (now Week One Tempo)"])
+      );
+      expect(wrongLooks(waiting, [[["border-color", "border"], "var(--border-color-strong)"]])).toEqual([]);
+    });
+
+    it("shows a waiting result in bold to a member who isn't playing (27)", async () => {
+      const schedule = enteredSchedule() as { schedule: { matches: Array<Record<string, unknown>> } };
+      schedule.schedule.matches[0].player_one = { id: "user-3", username: "rival", display_name: "Rival" };
+      answerMatchPage({ result: withResult(matchResultEnvelope("pending")), schedule });
+
+      renderAt(MATCH_PAGE);
+
+      const waiting = await screen.findByText("Waiting for the other player to confirm");
+      expect(inheritedValue(waiting, "font-weight")).toBe("600");
+      expect(wrongLooks(waiting, [["font-size", "0.9375rem"]])).toEqual([]);
+    });
+
+    it("offers Try again as a text link at the end when the decks didn't load (28)", async () => {
+      let deckReads = 0;
+      answerMatchPage({
+        onRequest: (_method, path) => {
+          if (!path.startsWith("/seasons/season-1/decks/")) {
+            return undefined;
+          }
+          deckReads += 1;
+          return deckReads === 1 ? failedRead() : undefined;
+        }
+      });
+      const user = userEvent.setup();
+
+      renderAt(MATCH_PAGE);
+
+      const failed = (await screen.findByText(/^We couldn't load your season decks\./)).closest(
+        ".psl-match-inline"
+      ) as HTMLElement;
+      const retry = within(failed).getByRole("button", { name: "Try again" });
+      expect(
+        wrongLooks(retry, [
+          ["margin-left", "auto"],
+          ["font-size", "0.8125rem"],
+          ["color", "var(--accent-gold-hover)"],
+          ["border", "0"]
+        ])
+      ).toEqual([]);
+      await user.click(retry);
+      await waitFor(() => expect(screen.queryByText(/^We couldn't load your season decks\./)).toBeNull());
+    });
+
+    it("shows a final result's winner, steps, trail, time and decks in its sizes (29 to 38)", async () => {
+      answerMatchPage({ result: finalResult() });
+
+      renderAt(MATCH_PAGE);
+
+      const trail = await screen.findByRole("list", { name: "How it was decided" });
+      const band = await findBand();
+      expect(
+        wrongLooks(within(band).getByText("WINNER"), [
+          ["font-size", "0.6875rem"],
+          ["font-weight", "700"],
+          ["letter-spacing", "0.06em"],
+          ["color", "var(--interactive-text)"],
+          ["padding", "0.0625rem 0.375rem"]
+        ])
+      ).toEqual([]);
+      expect(
+        wrongLooks(part(band, ".psl-match-player-name b"), [["font-size", "1.375rem"], ["line-height", undefined]])
+      ).toEqual([]);
+
+      // 33: the day each step was done; the entry names its player even to them.
+      expect(stepTexts()).toEqual([
+        "✓Agree a timeTimeSun, Jun 7, 4:00 PM",
+        "✓PlayPlaySun, Jun 7",
+        "✓Enter the resultResultMember entered it",
+        "✓Planeswalker confirmedConfirmMon, Jun 8"
+      ]);
+      // 32: the done circles.
+      expect(
+        wrongLooks(part(screen.getByRole("list", { name: "Steps" }), ".is-done i"), [
+          ["background", "var(--psl-step-done-bg)"],
+          ["border-color", "var(--psl-step-done-border)"],
+          ["color", "var(--psl-chip-green-text)"]
+        ])
+      ).toEqual([]);
+
+      // 35: the trail; a result its player confirmed keeps its full times.
+      expect(within(trail).getAllByRole("listitem").map((line) => line.textContent)).toEqual([
+        "Member entered Planeswalker won 2–1Sun, Jun 7, 4:30 PM EDT",
+        "GG.",
+        "Planeswalker confirmed itMon, Jun 8, 9:02 AM EDT"
+      ]);
+      expect(wrongLooks(trail, [["padding", "0.25rem 1rem 0.875rem"]])).toEqual([]);
+      const [entered, note, confirmed] = within(trail).getAllByRole("listitem");
+      expect(
+        wrongLooks(entered, [
+          ["grid-template-columns", "1.375rem minmax(0, 1fr) auto"],
+          ["font-size", "0.84375rem"],
+          ["padding", "0.4375rem 0"]
+        ])
+      ).toEqual([]);
+      expect(wrongLooks(part(entered, "small"), [["font-size", "0.78125rem"]])).toEqual([]);
+      expect(
+        wrongLooks(part(entered, ".psl-match-dot"), [["width", "0.625rem"], ["background", "var(--psl-gold)"]])
+      ).toEqual([]);
+      expect(wrongLooks(part(confirmed, ".psl-match-dot"), [["background", "var(--psl-dot-good)"]])).toEqual([]);
+      expect(wrongLooks(note, [["font-style", "italic"], ["color", "var(--psl-text)"]])).toEqual([]);
+
+      // 36: the Match time card's foot has no line of its own.
+      const fixed = within(panel("Match time")).getByText("The time is fixed once a result is entered.");
+      expect(
+        wrongLooks(fixed, [["font-size", "0.78125rem"], ["padding", "0 0.875rem 0.625rem"], ["border-top", undefined]])
+      ).toEqual([]);
+
+      // 38: a deck is plain underlined text in its row.
+      const decks = panel("Decks");
+      const link = within(decks).getByRole("button", { name: "Boros Aggro" });
+      expect(
+        wrongLooks(link, [
+          ["color", "var(--psl-text-muted)"],
+          ["font-weight", "600"],
+          [["min-block-size", "min-height"], "0"],
+          ["text-decoration", "underline"]
+        ])
+      ).toEqual([]);
+      expect(link.parentElement?.textContent).toBe("Boros Aggro (now Boros Rush)");
+      expect(wrongLooks(part(decks, ".psl-match-panel-note"), [["font-size", "0.8125rem"]])).toEqual([]);
+    });
+
+    it.each([
+      { source: "deadline_confirm", times: ["Sun, Jun 7, 4:30 PM", "Tue, Jun 9, 6:15 PM"] },
+      { source: "submission_chosen", times: ["Sun, 4:30 PM", "Tue, 6:15 PM"] },
+      { source: "corrected", times: ["Sun, 4:30 PM", "Tue, 6:15 PM"] }
+    ])("shortens the trail's times of a $source result (39)", async ({ source, times }) => {
+      answerMatchPage({
+        result: withResult(matchResultEnvelope("confirmed", [resultSubmissionEnvelope(null)]), {
+          resolution_source: source,
+          resolved_at: "2026-06-09T22:15:00Z"
+        })
+      });
+
+      renderAt(MATCH_PAGE);
+
+      const trail = await screen.findByRole("list", { name: "How it was decided" });
+      expect([...trail.querySelectorAll("small")].map((time) => time.textContent)).toEqual(times);
+    });
+
+    it("shows a dispute to a player with short times, its flag in the band and when it was played (39, 40, 42)", async () => {
+      answerMatchPage({ result: disputedResult() });
+
+      renderAt(MATCH_PAGE);
+
+      expect(await screen.findByText("You entered · Sun, 4:30 PM")).toBeTruthy();
+      const disputed = screen.getByText("Member disputed · Mon, 9:02 AM");
+      expect(
+        wrongLooks(disputed.closest(".psl-match-entry"), [
+          ["border-color", "var(--danger-border)"],
+          ["background", "color-mix(in srgb, var(--accent-red) 16%, transparent)"]
+        ])
+      ).toEqual([]);
+      const band = await findBand();
+      expect(within(band).getByText("Disputed").querySelector("svg.lucide-flag")?.getAttribute("width")).toBe("16");
+      expect(within(band).getByText("Sun, Jun 7, 4:00 PM EDT").parentElement?.textContent).toBe(
+        "Played Sun, Jun 7, 4:00 PM EDT"
+      );
+    });
+
+    it("says a match was cancelled in bold (41)", async () => {
+      answerMatchPage({ result: withResult(matchResultEnvelope("cancelled")) });
+
+      renderAt(MATCH_PAGE);
+
+      const text = await screen.findByText("This match was cancelled with no points awarded.");
+      expect(wrongLooks(text, [["font-weight", "600"], ["font-size", "0.9375rem"]])).toEqual([]);
+    });
+
+    it("gives a commissioner the dispute, the agreed time and the panel's groups as it draws them (39, 43 to 47)", async () => {
+      answerMatchPage({ result: disputedResult(), role: "commissioner" });
+
+      renderAt(MATCH_PAGE);
+
+      const commissioner = await screen.findByRole("region", { name: "Commissioner" });
+      expect(await screen.findByText("You entered · Sun, Jun 7, 4:30 PM")).toBeTruthy();
+      expect(screen.getByText("Member disputed · Mon, Jun 8, 9:02 AM")).toBeTruthy();
+      // 43, 44: the left column ends with the agreed time and who set it.
+      expect([...panel("Match time").querySelectorAll("dt")].map((term) => term.textContent)).toEqual(["Agreed time", "Set by"]);
+      expect(screen.queryByRole("region", { name: "Decks" })).toBeNull();
+      expect(screen.queryByRole("region", { name: "How results work" })).toBeNull();
+
+      // 45: the outcome beside its button; only names too long for the row wrap it.
+      const resolve = within(commissioner).getByRole("button", { name: "Resolve with Planeswalker's entry" });
+      expect(resolve.nextElementSibling?.textContent).toBe("Planeswalker won 2–0");
+      expect(wrongLooks(resolve.parentElement, [["gap", "0.5rem"]])).toEqual([]);
+      // 46: a line between the groups, and none above the first.
+      const groups = [...commissioner.querySelectorAll(".psl-match-commissioner-group")];
+      expect(groups.map((group) => part(group, ".psl-match-label").textContent)).toEqual([
+        "SETTLE THE DISPUTE",
+        "OR ENTER THE CORRECT RESULT",
+        "FORFEIT"
+      ]);
+      expect(groups.map((group) => browserCascadedValue(group, "border-top"))).toEqual([
+        undefined,
+        "1px solid var(--border-color)",
+        "1px solid var(--border-color)"
+      ]);
+      // The corrected score and its button share a row, the button at its end; with no room for both, it wraps to the left.
+      const save = within(commissioner).getByRole("button", { name: "Save corrected result" });
+      const correctionScore = within(commissioner).getByRole("group", { name: "Correction score" });
+      expect(correctionScore.parentElement).toBe(save.parentElement);
+      expect(wrongLooks(correctionScore, [["flex", "1 0 auto"]])).toEqual([]);
+      expect(browserCascadedValue(save, "margin-left")).toBeUndefined();
+      // 47: Record forfeit is plain; its confirm step still warns.
+      const forfeit = within(commissioner).getByRole("button", { name: "Record forfeit" });
+      expect(forfeit.className).toBe("button");
+      expect(forfeit.querySelector("svg.lucide-ban")).not.toBeNull();
+      expect(
+        wrongLooks(part(commissioner, ".psl-match-danger-zone"), [
+          ["margin", "0.5rem 1rem 1rem"],
+          ["padding", "0.75rem 0.875rem"],
+          ["border", "1px solid color-mix(in srgb, var(--psl-dot-bad) 55%, transparent)"],
+          ["background", "color-mix(in srgb, var(--accent-red) 12%, transparent)"]
+        ])
+      ).toEqual([]);
+      expect(
+        wrongLooks(within(commissioner).getByText("Pick a winner and a score first."), [["color", "var(--psl-warning-text)"]])
+      ).toEqual([]);
+    });
+
+    it("keeps a final result's deck links for a commissioner, who has no other place to open them (44)", async () => {
+      answerMatchPage({ result: finalResult(), role: "commissioner" });
+
+      renderAt(MATCH_PAGE);
+
+      const decks = await screen.findByRole("region", { name: "Decks" });
+      expect(await within(decks).findByRole("button", { name: "Boros Aggro" })).toBeTruthy();
+      expect([...panel("Match time").querySelectorAll("dt")].map((term) => term.textContent)).toEqual(["Agreed time", "Set by"]);
+    });
+
+    it("draws a bye in its sizes (48)", async () => {
+      answerMatchPage({ schedule: withWeekOneBye(buildScheduleEnvelope("published")) });
+
+      renderAt("/seasons/season-1/matches/match-bye");
+
+      const name = await screen.findByText("Draft Fan has a bye", { selector: "b" });
+      expect(wrongLooks(name, [["font-size", "1.25rem"], ["letter-spacing", "0"]])).toEqual([]);
+      expect(wrongLooks(name.nextElementSibling, [["font-size", "0.83333rem"]])).toEqual([]);
+      expect(wrongLooks(name.parentElement, [["gap", "0"]])).toEqual([]);
+      expect(wrongLooks(screen.getByText(/^No match, time or result this week\./), [["font-size", "0.875rem"]])).toEqual([]);
+      expect(wrongLooks(screen.getByRole("link", { name: "Back to season" }), [["font-size", "0.8125rem"]])).toEqual([]);
+    });
+
+    it("names the round under an empty playoff slot, and in the Match time card (49)", async () => {
+      answerMatchPage({ bracket: bracketWithFeeder("winner") });
+
+      renderAt("/seasons/season-1/matches/match-5");
+
+      const band = await findBand("Commissioner vs Winner of Commissioner vs Member");
+      expect(within(band).getByText("Winner of Commissioner vs Member").nextElementSibling?.textContent).toBe("Semifinal 1");
+      expect(within(panel("Match time")).getByText("Round").nextElementSibling?.textContent).toBe(
+        "Championship · Sat, Sep 12 – Fri, Sep 18"
+      );
+    });
+
+    it("loads with three gradient lines in no box, under the Season title (1, 51)", async () => {
+      globalThis.fetch = vi.fn((input: RequestInfo | URL) =>
+        String(input).endsWith("/auth/me") ? Promise.resolve(verifiedUserResponse()) : new Promise<Response>(() => undefined)
+      ) as unknown as typeof fetch;
+
+      renderAt(MATCH_PAGE);
+
+      expect(await screen.findByText("Loading match…", { selector: "[role='status']" })).toBeTruthy();
+      const shell = part(document.body, ".psl-match-shell");
+      expect(shell.querySelector(".box")).toBeNull();
+      const lines = [...shell.querySelectorAll(".psl-skeleton")];
+      expect(lines.map((line) => browserCascadedValue(line, "width"))).toEqual(["60%", "85%", "40%"]);
+      expect(wrongLooks(lines[0], [["height", "14px"], ["border-radius", "7px"]])).toEqual([]);
+      expect(wrongLooks(lines[0].parentElement, [["gap", "0.875rem"], ["max-width", "42.8125rem"]])).toEqual([]);
+      expect(document.querySelector(".psl-navbar-page-title")?.textContent).toBe("Season");
+    });
+
+    it("sizes the missing match's message and its way back (53)", async () => {
+      answerMatchPage();
+
+      renderAt("/seasons/season-1/matches/match-gone");
+
+      const missing = (await screen.findByText(/^This match isn't in Friday Sealed's schedule\./)).parentElement as HTMLElement;
+      expect(wrongLooks(missing, [["font-size", "0.84375rem"], ["padding", "0.625rem 0.75rem"], ["margin", "0"]])).toEqual([]);
+      expect(wrongLooks(missing.parentElement, [["padding", "0.75rem 1.125rem 1rem"], ["gap", "0.875rem"]])).toEqual([]);
+      expect(wrongLooks(screen.getByRole("link", { name: "Back to season" }), [["font-size", "0.8125rem"]])).toEqual([]);
+    });
+
+    it("puts a phone's match in one block before a result: the week, the time and the status (54 to 56, 58, 60, 62)", async () => {
+      onPhone();
+      answerMatchPage();
+
+      renderAt(MATCH_PAGE);
+
+      const band = await findBand();
+      expect(await within(band).findByText("You · 1st")).toBeTruthy();
+      expect(within(band).getByText("2nd")).toBeTruthy();
+      expect(part(band, ".psl-match-crumb").textContent).toBe("‹ Back to season");
+      const meta = part(band, ".psl-match-meta");
+      await waitFor(() =>
+        expect([...meta.children].map((item) => item.textContent)).toEqual([
+          "Week 1 · Sun, Jun 7, 4:00 PM EDT",
+          "Main table",
+          "Waiting for a result"
+        ])
+      );
+      expect(meta.querySelector("svg")).toBeNull();
+      expect(part(band, ".psl-match-mid").textContent).toBe("VS");
+
+      const looks = (selector: string, wanted: Look[]) => wrongLooks(part(document.body, selector), wanted, PHONE_VIEWPORT);
+      expect(looks(".psl-match-shell", [["gap", "0.75rem"]])).toEqual([]);
+      expect(looks(".psl-match-grid", [["gap", "0.75rem"]])).toEqual([]);
+      expect(looks(".psl-match-column", [["gap", "0.75rem"]])).toEqual([]);
+      expect(looks(".psl-match-band", [["padding", "0.75rem"], ["gap", "0.625rem"]])).toEqual([]);
+      expect(looks(".psl-match-meta", [["font-size", "0.78125rem"], ["gap", "0.375rem 0.75rem"]])).toEqual([]);
+      expect(looks(".psl-match-player-name small", [["font-size", "0.75rem"]])).toEqual([]);
+      expect(looks(".psl-match-steps b", [["font-size", "0.71875rem"]])).toEqual([]);
+      expect(looks(".psl-match-steps li", [["padding", "0.5rem 0.25rem"], ["gap", "0.25rem"]])).toEqual([]);
+
+      const time = panel("Match time");
+      expect([...time.querySelectorAll("dl > div")].map((row) => row.textContent)).toEqual([
+        "Set byMember",
+        "Week endsFri, Jun 12, 11:59 PM"
+      ]);
+      expect(within(time).getByRole("button", { name: "Change time" })).toBeTruthy();
+      // The task comes first: its help texts stay for screen readers.
+      const enter = panel("Enter the result");
+      expect(shownText(enter, PHONE_VIEWPORT)).not.toContain("Your Friday Sealed decks.");
+      expect(enter.textContent).toContain("Your Friday Sealed decks.");
+    });
+
+    it("keeps a phone's Match time rows when there is nothing shorter to show (60)", async () => {
+      onPhone();
+      const bracket = playoffBracketEnvelope() as { playoff_bracket: { matches: Array<Record<string, unknown>> } };
+      bracket.playoff_bracket.matches[0].player_two_user_id = null;
+      answerMatchPage({
+        bracket,
+        onRequest: (_method, path) => {
+          if (path !== "/seasons/season-1") {
+            return undefined;
+          }
+          const season = seasonEnvelope("member", "scheduled") as { season: Record<string, unknown> };
+          season.season.playoff_start_date = null;
+          return jsonResponse(season);
+        }
+      });
+
+      renderAt("/seasons/season-1/matches/match-5");
+
+      const time = await screen.findByRole("region", { name: "Match time" });
+      expect(within(time).getByText("Agreed time").nextElementSibling?.textContent).toBe("Set once both players are known");
+    });
+
+    it("shows a phone a final result with no steps or Match time, and a short trail (55, 57, 59 to 61)", async () => {
+      onPhone();
+      answerMatchPage({ result: finalResult() });
+
+      renderAt(MATCH_PAGE);
+
+      const trail = await screen.findByRole("list", { name: "How it was decided" });
+      const band = await findBand();
+      expect(part(band, ".psl-match-meta").firstElementChild?.textContent).toBe("Week 1 · played Sun, Jun 7");
+      expect(part(band, ".psl-match-mid").textContent).toBe("2–1Final");
+      expect(within(trail).getAllByRole("listitem").map((line) => line.textContent)).toEqual([
+        "Member entered 2–1Sun 4:30 PM",
+        "GG.",
+        "Planeswalker confirmedMon 9:02 AM"
+      ]);
+      expect(screen.queryByRole("list", { name: "Steps" })).toBeNull();
+      expect(screen.queryByRole("region", { name: "Match time" })).toBeNull();
+      expect(shownText(part(resultPanel(), ".psl-match-panel-head"), PHONE_VIEWPORT)).toBe("How it was decided");
+      const decks = panel("Decks");
+      expect(within(decks).queryByText("Open in the deck viewer")).toBeNull();
+      expect(within(decks).getByRole("button", { name: "Boros Aggro" })).toBeTruthy();
+    });
+
+    it("keeps the winner in a phone's trail when the result ended differently from the entry (59)", async () => {
+      onPhone();
+      answerMatchPage({
+        result: withResult(
+          matchResultEnvelope("confirmed", [
+            resultSubmissionEnvelope(null),
+            memberEntry({ kind: "dispute", player_one_game_wins: null, player_two_game_wins: null, winner_user_id: null })
+          ]),
+          {
+            player_one_game_wins: 1,
+            player_two_game_wins: 2,
+            resolution_source: "corrected",
+            resolved_at: "2026-06-09T22:15:00Z",
+            winner_user_id: "user-2"
+          }
+        )
+      });
+
+      renderAt(MATCH_PAGE);
+
+      const trail = await screen.findByRole("list", { name: "How it was decided" });
+      expect(within(trail).getAllByRole("listitem").map((line) => line.textContent)).toEqual([
+        "Planeswalker entered Planeswalker won 2–0Sun 4:30 PM",
+        "Member disputedSun 4:30 PM",
+        "GG.",
+        "A commissioner settled it: Member won 2–1Tue 6:15 PM"
+      ]);
+    });
+
+    it("asks a phone for the answer in fewer words, without naming who entered it twice (frame 9)", async () => {
+      onPhone();
+      answerMatchPage({ result: withResult(matchResultEnvelope("pending", [memberEntry()])) });
+
+      renderAt(MATCH_PAGE);
+
+      const answer = await screen.findByRole("region", { name: "Member entered the result" });
+      expect(part(answer, ".psl-match-entry").textContent).toBe("Planeswalker won 2–0GG.");
+      expect(
+        paragraph(`Confirm it, or dispute it and a commissioner decides. It confirms on its own on ${ENTRY_DEADLINE_TEXT}.`)
+      ).toBeTruthy();
+      expect(
+        wrongLooks(screen.getByRole("button", { name: "Confirm result" }), [["flex", "1"]], PHONE_VIEWPORT)
+      ).toEqual([]);
+    });
+
+    it.each([
+      { layout: "", names: ["Planeswalk", "Data Soong"] },
+      { layout: " is-tight", names: ["Elgalloloco", "Data"] },
+      { layout: " is-stacked", names: ["Data", "Captainplaneswalker1"] }
+    ])("never breaks $names in the middle of a word on a phone (63)", async ({ layout, names }) => {
+      onPhone();
+      answerMatchPage({ schedule: buildScheduleEnvelope("published", names[0], names[1]) });
+
+      renderAt(MATCH_PAGE);
+
+      const band = await findBand(`${names[0]} vs ${names[1]}`);
+      const faceoff = part(band, ".psl-match-faceoff");
+      expect(faceoff.className).toBe(`psl-match-faceoff${layout}`);
+      const size = layout === " is-tight" ? "0.8125rem" : "1rem";
+      const columns = layout === " is-stacked" ? "minmax(0, 1fr)" : "minmax(0, 1fr) auto minmax(0, 1fr)";
+      expect(wrongLooks(part(faceoff, "b"), [["font-size", size]], PHONE_VIEWPORT)).toEqual([]);
+      expect(wrongLooks(faceoff, [["grid-template-columns", columns]], PHONE_VIEWPORT)).toEqual([]);
+      // Wider screens have the room.
+      expect(wrongLooks(part(faceoff, "b"), [["font-size", "1.375rem"]])).toEqual([]);
+      expect(wrongLooks(faceoff, [["grid-template-columns", "minmax(0, 1fr) auto minmax(0, 1fr)"]])).toEqual([]);
+    });
+  });
+
+  // The picker mockup's match: Data (Central) and Troi (Eastern) in Week 3, Sun, Dec 13 – Sat, Dec 19, 2026, seen on
+  // Mon, Dec 14 at noon in Chicago.
+  describe("the match time picker (#795)", () => {
+    const CHIPS = ["Just the day", "6:00 PM 7 ET", "7:00 PM 8 ET", "8:00 PM 9 ET", "9:00 PM 10 ET", "Other time…"];
+    const TUE_8PM_CENTRAL = "2026-12-16T02:00:00Z";
+    const NOT_TOLD = "Your time. The players' time zones aren't shown to other members.";
+    const MATCH_PAGE = "/seasons/season-1/matches/match-1";
+
+    interface PickerPage {
+      agreedAt?: string | null;
+      agreedOn?: string | null;
+      inCatchUp?: boolean;
+      now?: string;
+      onRequest?: MatchPageAnswers["onRequest"];
+      result?: Record<string, unknown>;
+      role?: MatchPageAnswers["role"];
+      roles?: string[];
+      roundStart?: string | null;
+      setBy?: string;
+      // The viewer: Data, Troi, or someone who isn't playing.
+      viewer?: "data" | "other" | "troi";
+      viewerZone?: string;
+      // As the server sends them to this viewer.
+      zones?: [string | null, string | null];
+    }
+
+    function match(agreedAt: string | null, agreedOn: string | null, setBy: string, viewer = "data") {
+      const [data, troi] = viewer === "data" ? ["user-1", "user-2"] : viewer === "troi" ? ["user-9", "user-1"] : ["user-8", "user-9"];
+      return {
+        id: "match-1",
+        round_number: 1,
+        round_label: "Week 3",
+        round_start_date: "2026-12-13",
+        status: "scheduled",
+        is_bye: false,
+        is_main_table: false,
+        player_one: { id: data, username: "data", display_name: "Data" },
+        player_two: { id: troi, username: "troi", display_name: "Troi" },
+        bye_player: null,
+        agreed_match_time_at: agreedAt,
+        agreed_match_date:
+          agreedOn ??
+          (agreedAt && new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date(agreedAt))),
+        agreed_match_time_set_by_user_id: agreedAt || agreedOn ? setBy : null,
+        result_summary: null
+      };
+    }
+
+    function openMatch({
+      agreedAt = null,
+      agreedOn = null,
+      inCatchUp = false,
+      now = "2026-12-14T18:00:00Z",
+      onRequest,
+      result = { result: null, locked_reason: null },
+      role = "member",
+      roles = ["user"],
+      roundStart = "2026-12-13",
+      setBy = "user-1",
+      viewer = "data",
+      viewerZone = "America/Chicago",
+      zones = ["America/Chicago", "America/New_York"]
+    }: PickerPage = {}) {
+      vi.useFakeTimers({ now: new Date(now), toFake: ["Date"] });
+      const shownMatch = { ...match(agreedAt, agreedOn, setBy, viewer), round_start_date: roundStart };
+      const schedule = buildScheduleEnvelope("published") as {
+        schedule: { matches: unknown[]; rounds: Array<Record<string, unknown>> };
+      };
+      schedule.schedule.rounds[0] = { ...schedule.schedule.rounds[0], label: "Week 3", round_start_date: roundStart };
+      schedule.schedule.matches = [shownMatch];
+      const fetchMock = answerMatchPage({
+        onRequest: (method, path, body) => {
+          const answer = onRequest?.(method, path, body);
+          if (answer) {
+            return answer;
+          }
+          if (path === "/auth/me") {
+            return verifiedUserResponse(roles, viewerZone);
+          }
+          if (path === "/seasons/season-1" && inCatchUp) {
+            const season = seasonEnvelope(role, "scheduled") as { season: Record<string, unknown> };
+            return jsonResponse({ season: { ...season.season, catch_up: true, in_catch_up: true } });
+          }
+          if (method === "GET" && path.endsWith("/result")) {
+            return jsonResponse({
+              ...result,
+              player_one: { id: shownMatch.player_one.id, time_zone: zones[0] },
+              player_two: { id: shownMatch.player_two.id, time_zone: zones[1] }
+            });
+          }
+          if (method === "PUT") {
+            return jsonResponse({
+              match: match(
+                (body?.agreed_match_time_at as string | null | undefined) ?? null,
+                (body?.agreed_match_date as string | null | undefined) ?? null,
+                "user-1",
+                viewer
+              )
+            });
+          }
+          return undefined;
+        },
+        role,
+        schedule
+      });
+      renderAt(MATCH_PAGE);
+      return fetchMock;
+    }
+
+    function region(name: string): Promise<HTMLElement> {
+      return screen.findByRole("region", { name });
+    }
+
+    const text = (element: Element | null | undefined) => element?.textContent?.replace(/\s/g, " ");
+    const lines = (element: Element) => [...element.children].map(text);
+    const summary = () => lines(part(document.body, ".psl-match-summary .psl-match-when"));
+    const saveButton = () => screen.getByRole("button", { name: "Save agreed time" }) as HTMLButtonElement;
+    const names = (group: string) =>
+      within(screen.getByRole("radiogroup", { name: group }))
+        .getAllByRole("radio")
+        .map((radio) => radio.getAttribute("aria-label") ?? text(radio.closest("label")));
+    const time = (name: string) => screen.getByRole("radio", { name: (shownName) => shownName.replace(/\s/g, " ") === name });
+    const timeRegions = () => screen.getAllByRole("region", { name: "Match time" });
+
+    it("picks a day and a time in two taps, and says what gets saved in both zones (frame 1)", async () => {
+      const fetchMock = openMatch();
+      const user = userEvent.setup();
+
+      const agree = await region("Agree a time with Troi");
+      expect(text(part(agree, ".psl-match-lead"))).toBe(
+        "Result entry opens at the time you agree, so set it first. Pick a day in Week 3, then a time or Just the day."
+      );
+      await waitFor(() => expect(names("Time")).toEqual(CHIPS));
+      expect(names("Day")).toEqual([
+        "Sunday, December 13",
+        "Monday, December 14",
+        "Tuesday, December 15",
+        "Wednesday, December 16",
+        "Thursday, December 17",
+        "Friday, December 18",
+        "Saturday, December 19"
+      ]);
+      const days = within(screen.getByRole("radiogroup", { name: "Day" })).getAllByRole("radio");
+      expect(days.map((day) => text(day.closest("label")))).toEqual([
+        "Sun13Dec",
+        "TODAYMon14Dec",
+        "Tue15Dec",
+        "Wed16Dec",
+        "Thu17Dec",
+        "Fri18Dec",
+        "Sat19Dec"
+      ]);
+      expect(days.map((day) => day.getAttribute("aria-current"))).toEqual([null, "date", null, null, null, null, null]);
+      expect(days.map((day) => day.closest("label")?.classList.contains("is-past"))).toEqual([
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]);
+      expect([...agree.querySelectorAll(".psl-match-pick-label")].map(text)).toEqual(["DayWeek 3", "Timeyour time, CST"]);
+      // The old fields are gone.
+      expect(document.querySelector("input[type=date], input[type=time]")).toBeNull();
+      expect(screen.queryByText(/New York week/)).toBeNull();
+
+      await user.click(dayButton("Tuesday, December 15"));
+      await user.click(time("8:00 PM 9 ET"));
+
+      expect(summary()).toEqual([
+        "Tue, Dec 15 at 8:00 PM CST",
+        "That's 9:00 PM for Troi (EST)",
+        "Result entry opens then"
+      ]);
+      expect(saveButton().disabled).toBe(false);
+      expect(within(await region("Result")).getByText(/^Set a match time above first\. Once the match starts/)).toBeTruthy();
+      const zone = within(timeRegions()[0]).getByText("Troi's time zone");
+      expect(zone.nextElementSibling?.textContent).toBe("Eastern (EST)");
+
+      await user.click(saveButton());
+      const step = await findStepDialog("Save agreed time");
+      expect(
+        within(step).getByText(
+          (_, element) =>
+            element?.tagName === "P" &&
+            text(element) ===
+              "Save the agreed time: Tue, Dec 15, 8:00 PM CST (9:00 PM for Troi)? Troi gets a notification."
+        )
+      ).toBeTruthy();
+      await confirmStep(user, "Save agreed time");
+      expect(text(await screen.findByText(/^Agreed time saved/))).toBe(
+        "Agreed time saved: Tue, Dec 15, 8:00 PM CST. Troi was notified."
+      );
+      expect(sentRequests(fetchMock, "PUT")).toEqual([
+        [
+          "/api/v1/seasons/season-1/schedule/matches/match-1/agreed-time",
+          { agreed_match_time_at: "2026-12-16T02:00:00.000Z" }
+        ]
+      ]);
+      // Frame 3: the agreed card takes the picker's place, alone.
+      expect(screen.queryByRole("radiogroup")).toBeNull();
+      expect(timeRegions()).toHaveLength(1);
+      expect(lines(part(timeRegions()[0], ".psl-match-when"))).toEqual([
+        "Tue, Dec 15 at 8:00 PM CST",
+        "That's 9:00 PM for Troi (EST)",
+        "Set by you · Result entry opens then"
+      ]);
+    });
+
+    it("keeps Save off until a day is picked, and saves Just the day as a New York day (frame 2)", async () => {
+      const fetchMock = openMatch();
+      const user = userEvent.setup();
+      await region("Agree a time with Troi");
+
+      expect(summary()).toEqual(["Pick a day", "Then a time, or Just the day"]);
+      expect(saveButton().disabled).toBe(true);
+      expect(screen.queryAllByRole("radio", { checked: true })).toEqual([]);
+      // A time first still waits for its day, and doesn't count as unsaved work to lose without one.
+      await user.click(time("Just the day"));
+      expect(summary()[0]).toBe("Pick a day");
+      expect(saveButton().disabled).toBe(true);
+
+      await user.click(dayButton("Wednesday, December 16"));
+      expect(time("Just the day")).toHaveProperty("checked", true);
+      expect(summary()).toEqual([
+        "Wed, Dec 16, any time",
+        "Result entry opens at the start of the day, New York time (11:00 PM Tue for you)"
+      ]);
+      await user.click(saveButton());
+      const step = await findStepDialog("Save agreed time");
+      expect(
+        within(step).getByText(
+          (_, element) =>
+            element?.tagName === "P" &&
+            text(element) ===
+              "Save the agreed day: Wed, Dec 16, any time? Result entry opens at the start of the day, New York time. Troi gets a notification."
+        )
+      ).toBeTruthy();
+      await confirmStep(user, "Save agreed time");
+      expect(await screen.findByText("Agreed time saved: Wed, Dec 16, any time. Troi was notified.")).toBeTruthy();
+      expect(sentRequests(fetchMock, "PUT")[0][1]).toEqual({
+        agreed_match_date: "2026-12-16",
+        agreed_match_time_at: null
+      });
+      expect(lines(part(timeRegions()[0], ".psl-match-when"))).toEqual([
+        "Wed, Dec 16, any time",
+        "Set by you · Result entry opens at the start of the day, New York time (11:00 PM Tue for you)"
+      ]);
+    });
+
+    it("picks Just the day with a day tapped first, and says when entry opens right away", async () => {
+      openMatch();
+      const user = userEvent.setup();
+      await region("Agree a time with Troi");
+
+      await user.click(dayButton("Sunday, December 13"));
+
+      expect(time("Just the day")).toHaveProperty("checked", true);
+      expect(summary()).toEqual(["Sun, Dec 13, any time", "Result entry opens right away"]);
+      expect(saveButton().disabled).toBe(false);
+    });
+
+    it("takes any other time in its field, and refuses one after the week ends (frame 2)", async () => {
+      openMatch();
+      const user = userEvent.setup();
+      await region("Agree a time with Troi");
+      await waitFor(() => expect(names("Time")).toEqual(CHIPS));
+
+      await user.click(dayButton("Saturday, December 19"));
+      await user.click(time("Other time…"));
+      const field = screen.getByLabelText("Other time") as HTMLInputElement;
+      expect(document.activeElement).toBe(field);
+      expect([field.type, field.step]).toEqual(["time", "900"]);
+      expect(summary()).toEqual(["Sat, Dec 19", "Enter the time, or pick Just the day"]);
+      expect(saveButton().disabled).toBe(true);
+
+      fireEvent.change(field, { target: { value: "14:30" } });
+      expect(text(field.nextElementSibling)).toBe("That's 3:30 PM for Troi");
+      expect(summary()).toEqual([
+        "Sat, Dec 19 at 2:30 PM CST",
+        "That's 3:30 PM for Troi (EST)",
+        "Result entry opens then"
+      ]);
+      // A typed time that is also a button's stays in the field.
+      fireEvent.change(field, { target: { value: "20:00" } });
+      expect(field.isConnected).toBe(true);
+      expect(time("Other time…")).toHaveProperty("checked", true);
+
+      fireEvent.change(field, { target: { value: "23:30" } });
+      const error = screen.getByRole("alert");
+      expect(text(error)).toBe("The week ends Sat, Dec 19 at 10:59 PM CST. Pick an earlier time.");
+      expect(field.getAttribute("aria-invalid")).toBe("true");
+      expect(field.getAttribute("aria-describedby")).toContain(error.id);
+      expect(field.nextElementSibling).toBeNull();
+      expect(summary()).toEqual(["Sat, Dec 19 at 11:30 PM CST", "After the week ends"]);
+      expect(saveButton().disabled).toBe(true);
+      fireEvent.submit(field.closest("form") as HTMLFormElement);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("moves through the days and the times with the arrow keys, and into the field from Other time…", async () => {
+      // user-event finds a radio's group with CSS.escape, which jsdom lacks.
+      vi.stubGlobal("CSS", { escape: (value: string) => value.replace(/[^\w-]/g, "\\$&") });
+      onTestFinished(() => {
+        vi.unstubAllGlobals();
+      });
+      openMatch();
+      const user = userEvent.setup();
+      await region("Agree a time with Troi");
+      await waitFor(() => expect(names("Time")).toEqual(CHIPS));
+
+      await user.click(dayButton("Tuesday, December 15"));
+      await user.keyboard("{ArrowRight}");
+      expect(dayButton("Wednesday, December 16").checked).toBe(true);
+      expect(document.activeElement).toBe(dayButton("Wednesday, December 16"));
+      await user.click(time("8:00 PM 9 ET"));
+      await user.keyboard("{ArrowRight}");
+      expect(time("9:00 PM 10 ET")).toHaveProperty("checked", true);
+      await user.keyboard("{ArrowRight}");
+      const field = screen.getByLabelText("Other time") as HTMLInputElement;
+      expect(document.activeElement).toBe(field);
+      // The field starts from the time picked before it.
+      expect(field.value).toBe("21:00");
+    });
+
+    it("reopens the picker with the saved choice, and Cancel puts the card back (frame 3)", async () => {
+      openMatch({ agreedAt: TUE_8PM_CENTRAL });
+      const user = userEvent.setup();
+
+      const change = await screen.findByRole("button", { name: "Change time" });
+      await user.click(change);
+
+      expect(screen.getByRole("region", { name: "Agree a time with Troi" })).toBeTruthy();
+      expect(document.activeElement).toBe(dayButton("Tuesday, December 15"));
+      expect(screen.getAllByRole("radio", { checked: true })).toEqual([
+        dayButton("Tuesday, December 15"),
+        time("8:00 PM 9 ET")
+      ]);
+      // Before the match starts the card itself clears the time, so the picker only adds Cancel.
+      expect(shownButtonsIn(".psl-match-summary")).toEqual(["Save agreed time", "Cancel"]);
+      // Beside the picker, the Match time panel shows what is agreed now.
+      expect(within(timeRegions()[0]).getByText("Week ends")).toBeTruthy();
+
+      await user.click(time("6:00 PM 7 ET"));
+      expect(currentUnsavedChanges()).not.toBeNull();
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(currentUnsavedChanges()).toBeNull();
+      expect(screen.queryByRole("radiogroup")).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Change time" }));
+      expect(text(part(timeRegions()[0], ".psl-match-when b"))).toBe("Tue, Dec 15 at 8:00 PM CST");
+    });
+
+    function shownButtonsIn(selector: string): Array<string | undefined> {
+      return within(part(document.body, selector)).getAllByRole("button").map(text);
+    }
+
+    it("clears the time from the agreed card, after today's confirm (frame 3)", async () => {
+      const fetchMock = openMatch({ agreedAt: TUE_8PM_CENTRAL });
+      const user = userEvent.setup();
+
+      const clear = await screen.findByRole("button", { name: "Clear time" });
+      await waitFor(() => expect(clear).toHaveProperty("disabled", false));
+      await user.click(clear);
+      const step = await findStepDialog("Clear time");
+      expect(within(step).getByText("Clear the agreed time? Result entry stays closed until a new one is set.")).toBeTruthy();
+      expect(sentRequests(fetchMock, "PUT")).toEqual([]);
+      await confirmStep(user, "Clear time");
+
+      expect(await screen.findByText("Agreed time cleared.")).toBeTruthy();
+      expect(sentRequests(fetchMock, "PUT")[0][1]).toEqual({ agreed_match_time_at: null });
+      expect(summary()).toEqual(["Pick a day", "Then a time, or Just the day"]);
+    });
+
+    it.each([
+      {
+        viewer: "the opponent",
+        page: { setBy: "user-9", viewer: "troi", viewerZone: "America/New_York" },
+        card: ["Tue, Dec 15 at 9:00 PM EST", "That's 8:00 PM for Data (CST)", "Set by Data · Result entry opens then"]
+      },
+      {
+        viewer: "a player whose opponent has the same zone",
+        page: { zones: ["America/Chicago", "America/Chicago"] },
+        card: ["Tue, Dec 15 at 8:00 PM CST", "Same time zone as Troi · Set by you"]
+      },
+      {
+        viewer: "a player whose opponent saved no zone",
+        page: { zones: ["America/Chicago", null] },
+        card: ["Tue, Dec 15 at 8:00 PM CST", "Troi hasn't set a time zone · Set by you"]
+      },
+      {
+        viewer: "a player whose opponent's zone this browser doesn't know",
+        page: { zones: ["America/Chicago", "Mars/Olympus"] },
+        card: ["Tue, Dec 15 at 8:00 PM CST", "Set by you · Result entry opens then"]
+      }
+    ] as Array<{ card: string[]; page: PickerPage; viewer: string }>)(
+      "shows $viewer the agreed time in their own zone first (frame 3)",
+      async ({ card, page }) => {
+        openMatch({ agreedAt: TUE_8PM_CENTRAL, ...page });
+
+        const panel = await region("Match time");
+        await waitFor(() => expect(lines(part(panel, ".psl-match-when"))).toEqual(card));
+        expect(within(panel).getByText("Agreed").className).toContain("is-done");
+        expect(shownButtonsIn(".psl-match-agreed")).toEqual(["Change time", "Clear time"]);
+        // The card sits first in the left column, and the week's dates stay in the band.
+        expect(document.querySelector(".psl-match-column")?.firstElementChild).toBe(panel);
+        expect(timeRegions()).toEqual([panel]);
+        expect(text(part(document.body, ".psl-match-band .psl-match-meta"))).toContain("Sun, Dec 13 – Sat, Dec 19");
+      }
+    );
+
+    it("guesses no zone while the result loads or when the opponent saved none", async () => {
+      openMatch({ zones: ["America/Chicago", null] });
+      const user = userEvent.setup();
+      await region("Agree a time with Troi");
+      await waitFor(() => expect(matchChip()).toBe("Time not set"));
+
+      expect(names("Time")).toEqual(["Just the day", "6:00 PM", "7:00 PM", "8:00 PM", "9:00 PM", "Other time…"]);
+      await user.click(dayButton("Tuesday, December 15"));
+      await user.click(time("8:00 PM"));
+      expect(summary()).toEqual(["Tue, Dec 15 at 8:00 PM CST", "Result entry opens then"]);
+      expect(screen.queryByText("Troi's time zone")).toBeNull();
+      await user.click(saveButton());
+      expect(text(await findStepDialog("Save agreed time"))).toContain(
+        "Save the agreed time: Tue, Dec 15, 8:00 PM CST? Troi gets a notification."
+      );
+    });
+
+    it("names the opponent's day or half of the day when it isn't the viewer's", async () => {
+      openMatch({ zones: ["America/Chicago", "Asia/Tokyo"] });
+      const user = userEvent.setup();
+      await region("Agree a time with Troi");
+      await waitFor(() => expect(names("Time")[3]).toBe("8:00 PM 11 AM GMT+9"));
+
+      await user.click(dayButton("Tuesday, December 15"));
+      await user.click(time("8:00 PM 11 AM GMT+9"));
+      expect(summary()[1]).toBe("That's 11:00 AM Wed for Troi (GMT+9)");
+    });
+
+    it("gives a player Clear time in the reopened picker once the match has started (frame 2 of the Match mockup)", async () => {
+      openMatch({ agreedAt: "2026-12-14T02:00:00Z", setBy: "user-2" });
+      const user = userEvent.setup();
+
+      const panel = await region("Match time");
+      expect(await within(panel).findByText("Troi's time zone")).toBeTruthy();
+      expect([...panel.querySelectorAll("dt")].map(text)).toEqual([
+        "Agreed time",
+        "Set by",
+        "Week 3",
+        "Week ends",
+        "Troi's time zone"
+      ]);
+      expect(screen.queryByRole("button", { name: "Clear time" })).toBeNull();
+      await user.click(within(panel).getByRole("button", { name: "Change time" }));
+      expect(shownButtonsIn(".psl-match-summary")).toEqual(["Save agreed time", "Cancel", "Clear time"]);
+      await user.click(screen.getByRole("button", { name: "Clear time" }));
+      expect(await findStepDialog("Clear time")).toBeTruthy();
+    });
+
+    it("keeps the opponent's zone when a result write answers without it (AID-728)", async () => {
+      openMatch({
+        agreedAt: "2026-12-14T02:00:00Z",
+        onRequest: (method) =>
+          method === "POST"
+            ? jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope()]))
+            : method === "DELETE"
+              ? jsonResponse(matchResultEnvelope("pending"))
+              : undefined
+      });
+      const user = userEvent.setup();
+      expect(await screen.findByText("Troi's time zone")).toBeTruthy();
+
+      await user.click(await screen.findByRole("radio", { name: /^Data/ }));
+      await user.click(screen.getByRole("radio", { name: "2–0" }));
+      await user.click(screen.getByRole("button", { name: "Submit result" }));
+      await confirmStep(user, "Submit result");
+      expect(await screen.findByText("The time is fixed once a result is entered.")).toBeTruthy();
+      await user.click(await screen.findByRole("button", { name: "Withdraw" }));
+      await confirmStep(user, "Withdraw result");
+
+      expect(await screen.findByText("Result withdrawn.")).toBeTruthy();
+      expect(screen.getByText("Troi's time zone").nextElementSibling?.textContent).toBe("Eastern (EST)");
+    });
+
+    it("lets an admin who isn't playing set, change and clear the time in the Match time panel (frame 6)", async () => {
+      const fetchMock = openMatch({ role: null, roles: ["admin"], viewer: "other", viewerZone: "America/Denver" });
+      const user = userEvent.setup();
+
+      const panel = await region("Match time");
+      await waitFor(() =>
+        expect(lines(part(panel, ".psl-match-when"))).toEqual(["Not set", "Data: Central (CST) · Troi: Eastern (EST)"])
+      );
+      expect(within(part(panel, ".psl-match-panel-head")).getByText("Not set").className).toContain("is-wait");
+      expect(shownButtonsIn(".psl-match-agreed")).toEqual(["Set the time"]);
+      // The Commissioner panel no longer has its own copy.
+      expect(within(await region("Commissioner")).queryByText("MATCH TIME")).toBeNull();
+
+      await user.click(within(panel).getByRole("button", { name: "Set the time" }));
+      expect(timeRegions()).toEqual([panel]);
+      // Two players, so the buttons name neither one's hour.
+      expect(names("Time")).toEqual(["Just the day", "6:00 PM", "7:00 PM", "8:00 PM", "9:00 PM", "Other time…"]);
+      expect(within(panel).getByText("Admins can set the time for both players; both get a notification.")).toBeTruthy();
+      await user.click(dayButton("Tuesday, December 15"));
+      await user.click(time("7:00 PM"));
+      expect(summary()).toEqual([
+        "Tue, Dec 15 at 7:00 PM MST",
+        "That's 8:00 PM for Data (CST) · 9:00 PM for Troi (EST)",
+        "Result entry opens then"
+      ]);
+      await user.click(saveButton());
+      expect(text(await findStepDialog("Save agreed time"))).toContain(
+        "Save the agreed time: Tue, Dec 15, 7:00 PM MST (8:00 PM for Data, 9:00 PM for Troi)? Both players get a notification."
+      );
+      await confirmStep(user, "Save agreed time");
+      expect(text(await screen.findByText(/^Agreed time saved/))).toBe(
+        "Agreed time saved: Tue, Dec 15, 7:00 PM MST. Both players were notified."
+      );
+      expect(sentRequests(fetchMock, "PUT")).toHaveLength(1);
+      expect(shownButtonsIn(".psl-match-agreed")).toEqual(["Change time", "Clear time"]);
+    });
+
+    it("shows a commissioner who isn't playing both zones, and no way to set the time, as today (frame 6)", async () => {
+      openMatch({
+        agreedAt: TUE_8PM_CENTRAL,
+        role: "commissioner",
+        setBy: "user-7",
+        viewer: "other",
+        viewerZone: "America/New_York"
+      });
+
+      const panel = await region("Match time");
+      await waitFor(() =>
+        expect(lines(part(panel, ".psl-match-when"))).toEqual([
+          "Tue, Dec 15 at 9:00 PM EST",
+          "Data: Central (CST) · Troi: Eastern (EST)",
+          "Set by an admin · Result entry opens then"
+        ])
+      );
+      expect(within(panel).queryByRole("button")).toBeNull();
+    });
+
+    it("shows another member the agreed time in their own zone only (frame 6)", async () => {
+      openMatch({ agreedAt: TUE_8PM_CENTRAL, viewer: "other", viewerZone: "America/Denver", zones: [null, null] });
+
+      const panel = await region("Match time");
+      await waitFor(() => expect(matchChip()).toBe("Waiting for a result"));
+      expect(lines(part(panel, ".psl-match-when"))).toEqual(["Tue, Dec 15 at 7:00 PM MST", NOT_TOLD]);
+      expect(within(panel).queryByRole("button")).toBeNull();
+      expect(document.body.textContent).not.toMatch(/Eastern|Central|hasn't set a time zone/);
+    });
+
+    it("keeps who set the time on another member's phone, where the band has no room for it", async () => {
+      onPhone();
+      openMatch({ agreedAt: TUE_8PM_CENTRAL, setBy: "user-9", viewer: "other", viewerZone: "America/Denver", zones: [null, null] });
+
+      const panel = await region("Match time");
+      expect(lines(part(panel, ".psl-match-when"))).toEqual(["Tue, Dec 15 at 7:00 PM MST", NOT_TOLD, "Set by Troi"]);
+      expect(text(within(panel).getByText("Week ends").nextElementSibling)).toBe("Sat, Dec 19, 9:59 PM");
+    });
+
+    it("takes a typed day for a round with no dates, as it has no week to offer", async () => {
+      const fetchMock = openMatch({ roundStart: null });
+      const user = userEvent.setup();
+      await region("Agree a time with Troi");
+
+      expect(screen.queryByRole("radiogroup", { name: "Day" })).toBeNull();
+      fireEvent.change(screen.getByLabelText("Day"), { target: { value: "2026-12-16" } });
+      expect(summary()[0]).toBe("Wed, Dec 16, any time");
+      await user.click(saveButton());
+      await confirmStep(user, "Save agreed time");
+      await waitFor(() =>
+        expect(sentRequests(fetchMock, "PUT")[0][1]).toEqual({ agreed_match_date: "2026-12-16", agreed_match_time_at: null })
+      );
+    });
+
+    it("says nobody was notified while the season catches up, as the server sends nothing then", async () => {
+      openMatch({ inCatchUp: true });
+      const user = userEvent.setup();
+      await region("Agree a time with Troi");
+      await waitFor(() => expect(names("Time")).toEqual(CHIPS));
+
+      await user.click(dayButton("Tuesday, December 15"));
+      await user.click(time("8:00 PM 9 ET"));
+      await user.click(saveButton());
+      expect(text(await findStepDialog("Save agreed time"))).not.toContain("notification");
+      await confirmStep(user, "Save agreed time");
+      expect(text(await screen.findByText(/^Agreed time saved/))).toBe("Agreed time saved: Tue, Dec 15, 8:00 PM CST.");
+    });
+
+    it("draws the picker in the mockup's sizes (frame 1)", async () => {
+      openMatch();
+      const user = userEvent.setup();
+      const agree = await region("Agree a time with Troi");
+      await waitFor(() => expect(names("Time")).toEqual(CHIPS));
+      await user.click(dayButton("Tuesday, December 15"));
+      await user.click(time("8:00 PM 9 ET"));
+
+      const PICKED: Look[] = [
+        [["background", "background-color"], "var(--psl-gold-soft)"],
+        ["border-color", "var(--psl-gold)"],
+        ["box-shadow", "inset 0 0 0 1px var(--psl-gold)"],
+        ["color", "var(--accent-gold-hover)"]
+      ];
+      expect(wrongLooks(part(agree, ".psl-match-picker"), [["gap", "0.875rem"]])).toEqual([]);
+      const label = part(agree, ".psl-match-pick-label");
+      expect(
+        wrongLooks(label, [["font-size", "0.8125rem"], ["gap", "0.5rem"], ["margin-bottom", "0.375rem"], ["color", "var(--psl-text-muted)"]])
+      ).toEqual([]);
+      expect(wrongLooks(part(label, "b"), [["font-size", "0.84375rem"], ["font-weight", "600"]])).toEqual([]);
+
+      const day = dayButton("Wednesday, December 16").closest("label") as HTMLElement;
+      const dayLook: Look[] = [
+        ["height", "3.5rem"],
+        ["font-size", "0.71875rem"],
+        ["line-height", "1"],
+        ["border-radius", "8px"],
+        ["border", "1px solid var(--border-color-strong)"],
+        [["background", "background-color"], "var(--bg-secondary)"],
+        ["color", "var(--psl-text-muted)"]
+      ];
+      expect(wrongLooks(day, dayLook)).toEqual([]);
+      expect(wrongLooks(day.parentElement, [["gap", "0.375rem"]])).toEqual([]);
+      expect(
+        wrongLooks(part(day, "b"), [["font-size", "1.0625rem"], ["font-family", "var(--psl-font-display)"], ["font-weight", "600"]])
+      ).toEqual([]);
+      const pickedDay = dayButton("Tuesday, December 15").closest("label") as HTMLElement;
+      expect(wrongLooks(pickedDay, PICKED)).toEqual([]);
+      expect(wrongLooks(part(pickedDay, "b"), [["color", "inherit"]])).toEqual([]);
+      expect(wrongLooks(dayButton("Sunday, December 13").closest("label"), [["opacity", "0.5"]])).toEqual([]);
+      expect(
+        wrongLooks(part(agree, ".psl-match-today"), [
+          ["top", "-0.625rem"],
+          ["height", "1rem"],
+          ["font-size", "0.625rem"],
+          ["font-weight", "700"],
+          [["background", "background-color"], "var(--psl-gold)"],
+          ["color", "var(--interactive-text)"]
+        ])
+      ).toEqual([]);
+
+      const chip = time("6:00 PM 7 ET").closest("label") as HTMLElement;
+      expect(
+        wrongLooks(chip, [["height", "2.125rem"], ["padding", "0 0.8125rem"], ["border-radius", "17px"], ["font-size", "0.84375rem"]])
+      ).toEqual([]);
+      expect(wrongLooks(part(chip, "small"), [["font-size", "0.71875rem"], ["color", "var(--psl-text-muted)"]])).toEqual([]);
+      expect(wrongLooks(time("8:00 PM 9 ET").closest("label"), PICKED)).toEqual([]);
+      for (const soft of ["Just the day", "Other time…"]) {
+        expect(wrongLooks(time(soft).closest("label"), [["color", "var(--psl-text-muted)"]]), soft).toEqual([]);
+      }
+
+      const box = part(agree, ".psl-match-summary");
+      expect(
+        wrongLooks(box, [
+          ["padding", "0.75rem 0.875rem"],
+          ["gap", "0.875rem"],
+          ["border-radius", "10px"],
+          ["border", "1px solid var(--border-color-strong)"],
+          [["background", "background-color"], "var(--field-bg)"]
+        ])
+      ).toEqual([]);
+      const [when, theirs, opens] = [...part(box, ".psl-match-when").children];
+      expect(wrongLooks(when, [["font-size", "0.96875rem"], ["font-weight", "600"]])).toEqual([]);
+      expect(wrongLooks(theirs, [["font-size", "0.78125rem"], ["color", "var(--psl-text)"]])).toEqual([]);
+      expect(wrongLooks(opens, [["font-size", "0.78125rem"], ["color", "var(--psl-text-muted)"]])).toEqual([]);
+      expect(saveButton().className).toBe("button is-primary");
+    });
+
+    it("draws the empty summary, the typed time and the agreed card in the mockup's sizes (frames 2 and 3)", async () => {
+      openMatch();
+      const user = userEvent.setup();
+      await region("Agree a time with Troi");
+      expect(
+        wrongLooks(part(document.body, ".psl-match-summary b"), [["color", "var(--psl-text-muted)"], ["font-weight", "500"]])
+      ).toEqual([]);
+      await user.click(time("Other time…"));
+      expect(wrongLooks(screen.getByLabelText("Other time"), [["width", "8.75rem"]])).toEqual([]);
+      expect(wrongLooks(part(document.body, ".psl-match-other"), [["margin-top", "0.5rem"], ["gap", "0.625rem"]])).toEqual([]);
+
+      await user.click(dayButton("Tuesday, December 15"));
+      await user.click(time("Just the day"));
+      await user.click(saveButton());
+      await confirmStep(user, "Save agreed time");
+      const card = await waitFor(() => part(document.body, ".psl-match-agreed"));
+      expect(wrongLooks(card, [["padding", "0.75rem 1.125rem 1rem"], ["gap", "0.875rem"]])).toEqual([]);
+      expect(wrongLooks(part(card, "b"), [["font-size", "1rem"], ["font-weight", "700"]])).toEqual([]);
+      expect(wrongLooks(part(card, ".psl-match-when"), [["gap", "0.1875rem"]])).toEqual([]);
+      expect(screen.getByRole("button", { name: "Clear time" }).className).toContain("is-ghost");
+    });
+
+    it("fits the whole pick on a phone, and says when the week ends once a time is agreed (frame 5)", async () => {
+      onPhone();
+      openMatch();
+      const user = userEvent.setup();
+      const agree = await region("Agree a time with Troi");
+      await waitFor(() => expect(names("Time")).toEqual(CHIPS));
+      expect(text(part(agree, ".psl-match-lead"))).toBe(
+        "Result entry opens at the time you agree. Pick a day, then a time."
+      );
+      await user.click(dayButton("Tuesday, December 15"));
+      await user.click(time("8:00 PM 9 ET"));
+      expect(summary()).toEqual(["Tue, Dec 15 at 8:00 PM CST", "9:00 PM for Troi (EST)"]);
+
+      const day = dayButton("Tuesday, December 15").closest("label") as HTMLElement;
+      expect(
+        wrongLooks(day, [["height", "3.125rem"], ["font-size", "0.65625rem"], ["border-radius", "7px"]], PHONE_VIEWPORT)
+      ).toEqual([]);
+      expect(wrongLooks(day.parentElement, [["gap", "0.25rem"]], PHONE_VIEWPORT)).toEqual([]);
+      expect(wrongLooks(part(day, "b"), [["font-size", "0.9375rem"]], PHONE_VIEWPORT)).toEqual([]);
+      expect(shown(day)).toEqual(["Tue15Dec", "Tue15"]);
+      expect(shown(time("8:00 PM 9 ET").closest("label") as HTMLElement).map((name) => name.replace(/\s/g, " ").trim())).toEqual([
+        "8:00 PM 9 ET",
+        "8:00 PM"
+      ]);
+      expect(wrongLooks(part(agree, ".psl-match-summary"), [["padding", "0.625rem 0.75rem"]], PHONE_VIEWPORT)).toEqual([]);
+      expect(wrongLooks(saveButton(), [["flex", "1 1 100%"]], PHONE_VIEWPORT)).toEqual([]);
+      for (const selector of [".psl-match-panel-head", ".psl-match-lead", ".psl-match-body", ".psl-match-foot"]) {
+        expect(
+          wrongLooks(part(agree, selector), [["padding-left", "0.875rem"], ["padding-right", "0.875rem"]], PHONE_VIEWPORT),
+          selector
+        ).toEqual([]);
+      }
+
+      await user.click(saveButton());
+      await confirmStep(user, "Save agreed time");
+      const card = await region("Match time");
+      expect(lines(part(card, ".psl-match-when"))).toEqual([
+        "Tue, Dec 15 at 8:00 PM CST",
+        "That's 9:00 PM for Troi (EST)",
+        "Set by you · Result entry opens then"
+      ]);
+      expect(shownText(part(card, ".psl-match-panel-head"), PHONE_VIEWPORT)).toContain("Agreed");
+      expect(wrongLooks(part(card, ".psl-match-agreed"), [["flex-direction", "column"], ["align-items", "stretch"]], PHONE_VIEWPORT)).toEqual([]);
+      expect(wrongLooks(screen.getByRole("button", { name: "Change time" }), [["flex", "1"]], PHONE_VIEWPORT)).toEqual([]);
+      expect(wrongLooks(screen.getByRole("button", { name: "Clear time" }), [["flex", "none"]], PHONE_VIEWPORT)).toEqual([]);
+      // A phone's band gives its line to the agreed time, so the card keeps the day to play by.
+      expect(text(part(document.body, ".psl-match-band .psl-match-meta"))).not.toContain("Dec 19");
+      expect(text(within(card).getByText("Week ends").nextElementSibling)).toBe("Sat, Dec 19, 10:59 PM");
+    });
   });
 });

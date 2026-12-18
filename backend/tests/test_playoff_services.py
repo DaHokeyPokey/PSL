@@ -1978,7 +1978,12 @@ class RoutedPlayoffSession(FakePlayoffSession):
             self.rows = [row for row in self.rows if getattr(row, "id", None) not in deleted]
             return FakeExecuteResult([])
         entity = statement.column_descriptions[0]["entity"]
-        params = set(statement.compile().params.values())
+        # An IN list is one parameter holding every id.
+        params = {
+            item
+            for value in statement.compile().params.values()
+            for item in (value if isinstance(value, list) else [value])
+        }
         return FakeExecuteResult(
             [
                 row

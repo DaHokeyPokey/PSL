@@ -44,6 +44,7 @@ from app.modules.seasons.schemas import (
     CommissionerDashboardResponse,
     CommissionerSeasonFocusResponse,
     MatchResultEnvelope,
+    MatchResultReadEnvelope,
     NotificationEnvelope,
     NotificationsResponse,
     PlayoffBracketEnvelope,
@@ -1221,14 +1222,14 @@ async def dispute_match_result(
 
 @router.get(
     "/{season_id}/matches/{match_id}/result",
-    response_model=MatchResultEnvelope,
+    response_model=MatchResultReadEnvelope,
 )
 async def get_match_result(
     season_id: uuid.UUID,
     match_id: uuid.UUID,
     context: AuthenticatedSessionContext = Depends(require_permission("results.read")),
     db: result_services.ResultDbSession = Depends(get_db_session),
-) -> MatchResultEnvelope:
+) -> MatchResultReadEnvelope:
     try:
         view = await result_services.get_match_result_view(
             db,
@@ -1239,7 +1240,7 @@ async def get_match_result(
         )
     except result_services.ResultServiceError as exc:
         _raise_result_api_error(exc)
-    return MatchResultEnvelope.from_view(view)
+    return MatchResultReadEnvelope.from_view(view)
 
 
 @router.post(

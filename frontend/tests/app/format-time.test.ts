@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   addDays,
   agreedMatchStart,
+  clockIn,
   formatAgreedMatchTime,
   formatDate,
   formatDateRange,
@@ -15,6 +16,7 @@ import {
   formatShortDate,
   leagueTime,
   setViewerTimeZone,
+  timeZoneLabel,
   timeZoneName,
   viewerTime,
   viewerWallClock
@@ -204,6 +206,49 @@ describe("timeZoneName", () => {
   it("names the zone a moment falls in", () => {
     expect(timeZoneName(new Date(WINTER))).toBe("EST");
     expect(timeZoneName(new Date(SUMMER))).toBe("EDT");
+  });
+});
+
+// The match time picker shows the other player's clock beside the viewer's (#795).
+describe("another player's clock", () => {
+  // 8:00 PM in Chicago on Tue, Dec 15.
+  const MOMENT = new Date("2026-12-16T02:00:00Z");
+
+  it.each([
+    { theirs: "America/New_York", viewer: "America/Chicago", hour: "9 ET", time: "9:00 PM", zone: "EST" },
+    // Another half of the day names it, and another day names its weekday.
+    { theirs: "Asia/Tokyo", viewer: "America/Chicago", hour: "11 AM GMT+9", time: "11:00 AM Wed", zone: "GMT+9" },
+    { theirs: "Asia/Kolkata", viewer: "America/Chicago", hour: "7:30 AM GMT+5:30", time: "7:30 AM Wed", zone: "GMT+5:30" },
+    { theirs: "America/Phoenix", viewer: "America/Chicago", hour: "7 MST", time: "7:00 PM", zone: "MST" },
+    { theirs: "America/New_York", viewer: "America/Los_Angeles", hour: "9 ET", time: "9:00 PM", zone: "EST" }
+  ])("reads $time $zone in $theirs for a viewer in $viewer", ({ hour, theirs, time, viewer, zone }) => {
+    setViewerTimeZone(viewer);
+
+    const clock = clockIn(MOMENT, theirs);
+
+    expect({ hour: plain(clock.hour), isSame: clock.isSame, time: plain(clock.time), zone: clock.zone }).toEqual({
+      hour,
+      isSame: false,
+      time,
+      zone
+    });
+  });
+
+  it("says when their clock and zone are the viewer's own", () => {
+    setViewerTimeZone("America/Chicago");
+    expect(clockIn(MOMENT, "America/Menominee").isSame).toBe(true);
+
+    // The same hour under another zone name is still worth naming.
+    setViewerTimeZone("America/Phoenix");
+    expect(clockIn(new Date(SUMMER), "America/Los_Angeles").isSame).toBe(false);
+  });
+
+  it("names a zone in words and letters", () => {
+    expect(timeZoneLabel(MOMENT, "America/New_York")).toBe("Eastern (EST)");
+    expect(timeZoneLabel(new Date(SUMMER), "America/New_York")).toBe("Eastern (EDT)");
+    expect(timeZoneLabel(MOMENT, "America/Chicago")).toBe("Central (CST)");
+    expect(timeZoneLabel(MOMENT, "Asia/Tokyo")).toBe("Japan (GMT+9)");
+    expect(timeZoneLabel(MOMENT, "UTC")).toBe("Coordinated Universal (UTC)");
   });
 });
 

@@ -407,6 +407,9 @@ export interface MatchResult {
 export interface MatchResultState {
   lockedReason: string | null;
   result: MatchResult | null;
+  // Each player's profile time zone by user id, null when they saved none or this viewer may not see it (D-214). Only
+  // this read carries them, so a result action's answer never has them.
+  timeZones: Record<string, string | null>;
 }
 
 export interface SubmitMatchResultPayload {
@@ -1008,7 +1011,10 @@ export async function loadMatchResultState(seasonId: string, matchId: string): P
   const body = requireRecord(response, "Invalid match result response.");
   return {
     lockedReason: readNullableString(body, "locked_reason"),
-    result: body.result === null ? null : normalizeMatchResult(body.result)
+    result: body.result === null ? null : normalizeMatchResult(body.result),
+    timeZones: Object.fromEntries(
+      [body.player_one, body.player_two].flatMap((player) => (player ? [[player.id, player.time_zone]] : []))
+    )
   };
 }
 

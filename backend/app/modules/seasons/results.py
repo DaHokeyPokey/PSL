@@ -101,11 +101,21 @@ class MatchResultContext:
 
 
 @dataclass(frozen=True, kw_only=True)
+class MatchPlayerTimeZone:
+    user_id: uuid.UUID
+    # The zone the player saved in their profile; None if they saved none or the viewer may not see it.
+    time_zone: str | None
+
+
+@dataclass(frozen=True, kw_only=True)
 class MatchResultView:
     # None while the match has no result yet (#740).
     context: MatchResultContext | None
     # Why the result can't change, in the words a change is refused with (#736); None if it can.
     locked_reason: str | None
+    # The match's players with their time zones (D-214); None for an empty seat and on a bye.
+    player_one: MatchPlayerTimeZone | None
+    player_two: MatchPlayerTimeZone | None
 
 
 class ResultServiceError(Exception):
@@ -1801,6 +1811,25 @@ async def _locked_reason(
     return None
 
 
+async def _match_players(
+    db: ResultDbSession, *, match: SeasonMatch, can_see_time_zones: bool
+) -> tuple[MatchPlayerTimeZone | None, MatchPlayerTimeZone | None]:
+    user_ids = [
+        user_id for user_id in (match.player_one_user_id, match.player_two_user_id) if user_id
+    ]
+    zones: dict[uuid.UUID, str | None] = {}
+    if can_see_time_zones and user_ids:
+        rows = await db.execute(select(User.id, User.timezone).where(User.id.in_(user_ids)))
+        zones = {user_id: time_zone for user_id, time_zone in rows.all()}
+
+    def player(user_id: uuid.UUID | None) -> MatchPlayerTimeZone | None:
+        if user_id is None:
+            return None
+        return MatchPlayerTimeZone(user_id=user_id, time_zone=zones.get(user_id))
+
+    return player(match.player_one_user_id), player(match.player_two_user_id)
+
+
 async def get_match_result_view(
     db: ResultDbSession,
     *,
@@ -1826,8 +1855,18 @@ async def get_match_result_view(
     )
     result = await _load_match_result(db, match_id=match.id)
     locked_reason = await _locked_reason(db, season=season, schedule=schedule, match=match)
+    actor_is_manager = _is_manager(actor_global_roles, actor_participant)
+    # The two players agree a time with each other, and managers set one for them (D-214).
+    player_one, player_two = await _match_players(
+        db,
+        match=match,
+        can_see_time_zones=actor_is_manager
+        or actor_user_id in {match.player_one_user_id, match.player_two_user_id},
+    )
     if result is None:
-        return MatchResultView(context=None, locked_reason=locked_reason)
+        return MatchResultView(
+            context=None, locked_reason=locked_reason, player_one=player_one, player_two=player_two
+        )
     submissions = await _load_attempt_submissions(
         db,
         match_id=match.id,
@@ -1839,7 +1878,7 @@ async def get_match_result_view(
         match=match,
         submissions=submissions,
         actor_user_id=actor_user_id,
-        actor_is_manager=_is_manager(actor_global_roles, actor_participant),
+        actor_is_manager=actor_is_manager,
     )
     entry = _entry_of(context.visible_submissions)
     if result.status is SeasonMatchResultStatus.PENDING and entry is not None:
@@ -1847,7 +1886,9 @@ async def get_match_result_view(
         context = replace(
             context, auto_confirm_at=await _entry_auto_confirm_at(db, match=match, entry=entry)
         )
-    return MatchResultView(context=context, locked_reason=locked_reason)
+    return MatchResultView(
+        context=context, locked_reason=locked_reason, player_one=player_one, player_two=player_two
+    )
 
 
 async def resolve_match_result(
@@ -2347,6 +2388,7 @@ __all__ = [
     "LATE_ENTRY_ANSWER_WINDOW",
     "MatchResultContext",
     "MatchResultScore",
+    "MatchPlayerTimeZone",
     "MatchResultView",
     "ResultConflictError",
     "ResultDbSession",

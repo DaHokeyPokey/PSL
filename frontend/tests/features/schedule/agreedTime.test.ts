@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+
+import { setViewerTimeZone } from "../../../src/app/formatTime";
+import type { MatchRound } from "../../../src/features/results/ResultsViews";
+import { type AgreedPick, checkPick, offeredDays, pickedDay } from "../../../src/features/schedule/agreedTime";
+
+// Week 3, Sun, Dec 13 – Sat, Dec 19, 2026: 12:00 AM EST on the 13th to 11:59 PM EST on the 19th.
+const WEEK: MatchRound = {
+  dates: "Sun, Dec 13 – Sat, Dec 19",
+  endsAt: new Date("2026-12-20T04:59:00Z"),
+  firstDay: "2026-12-13",
+  isPlayoff: false,
+  label: "Week 3",
+  lastDay: "2026-12-19"
+};
+
+function pick(day: string, time: string | null): AgreedPick {
+  return { leagueDay: day, time, viewerDay: day };
+}
+
+function plain(text: string | null): string | null {
+  return text && text.replace(/\s/g, " ");
+}
+
+describe("the days the match time picker offers (#795)", () => {
+  it.each([
+    { days: 7, first: "2026-12-13", last: "2026-12-19", zone: "America/New_York" },
+    // One and two hours of the week fall on Sat, Dec 12 there, so the mockup's seven days stand.
+    { days: 7, first: "2026-12-13", last: "2026-12-19", zone: "America/Chicago" },
+    { days: 7, first: "2026-12-13", last: "2026-12-19", zone: "America/Denver" },
+    // The week starts at 9:00 PM on Sat, Dec 12 there (#780).
+    { days: 8, first: "2026-12-12", last: "2026-12-19", zone: "America/Los_Angeles" },
+    // A Saturday evening in New York is Sunday there.
+    { days: 8, first: "2026-12-13", last: "2026-12-20", zone: "Europe/London" },
+    { days: 8, first: "2026-12-13", last: "2026-12-20", zone: "Asia/Tokyo" }
+  ])("offers $days days in $zone", ({ days, first, last, zone }) => {
+    setViewerTimeZone(zone);
+
+    const offered = offeredDays(WEEK, [""]);
+
+    expect([offered.length, offered[0], offered.at(-1)]).toEqual([days, first, last]);
+  });
+
+  it("always offers the saved day, in order", () => {
+    setViewerTimeZone("America/Chicago");
+
+    expect(offeredDays(WEEK, ["2026-12-12", "2026-12-15"]).slice(0, 2)).toEqual(["2026-12-12", "2026-12-13"]);
+  });
+});
+
+describe("what the match time picker may save (#795)", () => {
+  it.each([
+    { error: null, problem: null, time: "22:59" },
+    {
+      error: "The week ends Sat, Dec 19 at 10:59 PM CST. Pick an earlier time.",
+      problem: "After the week ends",
+      time: "23:00"
+    }
+  ])("checks $time on the week's last day against its New York end", ({ error, problem, time }) => {
+    setViewerTimeZone("America/Chicago");
+
+    const checked = checkPick(pick("2026-12-19", time), null, WEEK);
+
+    expect([plain(checked.error), checked.problem]).toEqual([error, problem]);
+  });
+
+  it("names a playoff round, not a week", () => {
+    setViewerTimeZone("America/Chicago");
+
+    const checked = checkPick(pick("2026-12-19", "23:00"), null, { ...WEEK, isPlayoff: true, label: "Championship" });
+
+    expect([plain(checked.error), checked.problem]).toEqual([
+      "The round ends Sat, Dec 19 at 10:59 PM CST. Pick an earlier time.",
+      "After the round ends"
+    ]);
+  });
+
+  it("shows Just the day on the agreement's New York day, and a time on the viewer's", () => {
+    const saved: AgreedPick = { leagueDay: "2026-12-16", time: "23:30", viewerDay: "2026-12-15" };
+
+    expect(pickedDay(saved)).toBe("2026-12-15");
+    expect(pickedDay({ ...saved, time: "" })).toBe("2026-12-16");
+  });
+});
