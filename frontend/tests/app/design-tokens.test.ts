@@ -1072,9 +1072,11 @@ describe("app header, phone menu and shared pieces (#790)", () => {
 
   it("frames every page 24px from the sides and 18px under the header, under the width caps from before #790 (12px on phones)", () => {
     const desktop = look(shell, DESKTOP_VIEWPORT);
-    // The mockups assume the caps #790 had lifted (D-225): Bulma's 1344px at 1440px wide, and 1rem from a phone's edges.
+    // The mockups assume the caps #790 had lifted (D-225): Bulma's 1344px at 1440px wide. Phones keep #790's 12px
+    // margins, as the mockups' frame 4, with no 1rem cap inside them (D-227).
     expect(desktop("frame", "max-width")).toBe("1344px");
-    expect(look(shell, PHONE_VIEWPORT)("frame", "max-width")).toBe("min(1600px, calc(100vw - 2rem))");
+    expect(look(shell, { height: 900, width: 1100 })("frame", "max-width")).toBe("min(1600px, calc(100vw - 2rem))");
+    expect(look(shell, PHONE_VIEWPORT)("frame", "max-width")).toBe("none");
     expect(desktop("frame", ["width", "inline-size"])).toBe("100%");
     expect(desktop("frame", ["padding", "padding-left", "padding-inline"])).toBeUndefined();
     expect(desktop("main", ["padding"])).toBe("0 1.5rem 3rem");

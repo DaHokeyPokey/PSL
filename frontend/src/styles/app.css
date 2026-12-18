@@ -11606,6 +11606,11 @@ td > .psl-included-tag {
     padding-left: 0.75rem;
   }
 
+  /* The frame's 1rem cap would take the page 16px in: phones keep the 12px above (D-227). */
+  .psl-main > .container {
+    max-width: none;
+  }
+
   .psl-page-section {
     padding-top: 0.75rem;
   }

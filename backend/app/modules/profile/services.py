@@ -113,6 +113,8 @@ class CurrentSeasonSummary:
     message: str | None = None
     # Only for a player in the current season.
     season_progress: ProfileSeasonProgress | None = None
+    # The season running meanwhile, for a player who joined only the next one (#743); Home names it (#791, D-228).
+    running_season_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -568,7 +570,9 @@ def _packs_remaining(allowance: SeasonCardAllowance, *, season_pack_count: int) 
     )
 
 
-async def _upcoming_season_summary(db: ProfileDbSession, season: Season) -> CurrentSeasonSummary:
+async def _upcoming_season_summary(
+    db: ProfileDbSession, season: Season, *, running_season_name: str | None = None
+) -> CurrentSeasonSummary:
     return CurrentSeasonSummary(
         state="upcoming",
         season_id=season.id,
@@ -577,6 +581,7 @@ async def _upcoming_season_summary(db: ProfileDbSession, season: Season) -> Curr
         start_date=season.season_start_date,
         deck_size=season.deck_minimum_size,
         participant_limit=season.participant_limit,
+        running_season_name=running_season_name,
     )
 
 
@@ -619,7 +624,7 @@ async def _build_current_season(
         # A player who joined only the next season follows it while this one runs (#743).
         upcoming = await _load_upcoming_season_for_user(db, user_id=user_id, today=today)
         if upcoming is not None:
-            return await _upcoming_season_summary(db, upcoming)
+            return await _upcoming_season_summary(db, upcoming, running_season_name=season.name)
         return CurrentSeasonSummary(state="not_participating", message="Not participating.")
 
     schedule = await _load_regular_schedule(db, season_id=season.id)

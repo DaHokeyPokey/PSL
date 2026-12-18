@@ -5172,11 +5172,12 @@ describe("Home page (#742, #744)", () => {
   });
 
   // #744: the eyebrow matches the state. A player gets an upcoming season only when they joined it; an admin gets
-  // the next one whether or not they are in it (AID-655).
+  // the next one whether or not they are in it (AID-655). With no season running, both see it as the Upcoming season,
+  // facts and all (frame 3, #791 D-228).
   it.each([
-    ["a player", ["member"], "Your next season"],
-    ["an admin", ["member", "admin"], "Upcoming season"]
-  ])("shows %s an upcoming season's start, set, deck size and player limit, with View season and no Your week", async (_who, roles, eyebrow) => {
+    ["a player", ["member"]],
+    ["an admin", ["member", "admin"]]
+  ])("shows %s an upcoming season's start, set, deck size and player limit, with View season and no Your week", async (_who, roles) => {
     mockHome({
       pinToday: true,
       roles,
@@ -5195,7 +5196,7 @@ describe("Home page (#742, #744)", () => {
     renderHomeShell();
 
     const season = await screen.findByRole("region", { name: "Season 5" });
-    expect(season.querySelector(".psl-home-band-eyebrow")?.textContent).toBe(eyebrow);
+    expect(season.querySelector(".psl-home-band-eyebrow")?.textContent).toBe("Upcoming season");
     expect(within(season).getByText("Starts Sun, Jan 31")).toBeTruthy();
     expect(
       Array.from(season.querySelectorAll("dt"), (term) => [term.textContent, term.nextElementSibling?.textContent])
@@ -5206,6 +5207,35 @@ describe("Home page (#742, #744)", () => {
     ]);
     expect(within(season).getByRole("link", { name: "View season" }).getAttribute("href")).toBe("/seasons/season-2");
     expect(screen.queryByText("Current season")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Your week" })).toBeNull();
+  });
+
+  // Frame 3's "Playing next season, not this one" (#743): the season that runs meanwhile is named, and the facts wait for
+  // the Upcoming season (#791, D-228).
+  it("shows a player in only the next season their next season, the one running now, and no facts", async () => {
+    mockHome({
+      pinToday: true,
+      currentSeason: {
+        state: "upcoming",
+        season_id: "season-2",
+        season_name: "Season 5",
+        allowed_set: { id: "set-2", code: "fdn", name: "Foundations" },
+        allowed_set_display: "Foundations (FDN)",
+        start_date: "2027-01-31",
+        deck_size: 40,
+        participant_limit: 12,
+        running_season_name: "Season 4"
+      }
+    });
+
+    renderHomeShell();
+
+    const season = await screen.findByRole("region", { name: "Season 5" });
+    expect(season.querySelector(".psl-home-band-eyebrow")?.textContent).toBe("Your next season");
+    expect(season.querySelector(".psl-home-band-detail")?.textContent).toBe("Starts Sun, Jan 31 · Season 4 is running now");
+    expect(season.querySelector("dl")).toBeNull();
+    expect(season.querySelector(".psl-home-band")?.classList.contains("psl-home-band-upcoming")).toBe(true);
+    expect(within(season).getByRole("link", { name: "View season" }).getAttribute("href")).toBe("/seasons/season-2");
     expect(screen.queryByRole("region", { name: "Your week" })).toBeNull();
   });
 

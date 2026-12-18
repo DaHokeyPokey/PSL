@@ -267,7 +267,6 @@ export function HomePage() {
         </div>
       ) : (
         <SeasonBand
-          isAdmin={session.user.roles.includes("admin")}
           isPlaying={playingSeasonId !== undefined}
           playoffLabel={stage === "Playoffs" ? (yourMatch?.label ?? null) : null}
           season={seasonLoad.season}
@@ -317,14 +316,12 @@ export function HomePage() {
 }
 
 function SeasonBand({
-  isAdmin,
   isPlaying,
   playoffLabel,
   season,
   stage,
   week
 }: {
-  isAdmin: boolean;
   isPlaying: boolean;
   playoffLabel: string | null;
   season: ProfileCurrentSeason;
@@ -358,8 +355,10 @@ function SeasonBand({
   }
 
   const isUpcoming = season.state === "upcoming";
-  // The profile gives a player an upcoming season only when they joined it; an admin gets the next one either way (#743).
-  const eyebrow = !isUpcoming ? "Current season" : isAdmin ? "Upcoming season" : "Your next season";
+  // A player who joined only the next season while another runs follows it (#743): frame 3 names the running one, and
+  // shows the facts only for the Upcoming season (#791, D-228).
+  const runningSeasonName = isUpcoming ? season.runningSeasonName : null;
+  const eyebrow = !isUpcoming ? "Current season" : runningSeasonName ? "Your next season" : "Upcoming season";
   // Only the regular season has a current week; the playoffs name the viewer's playoff match instead.
   const isRegularSeason = stage === "Regular season";
   const weekLabel = week && isRegularSeason ? `Week ${week.roundNumber} of ${week.count}` : null;
@@ -368,9 +367,12 @@ function SeasonBand({
       ? `${formatMatchDate(week.roundStartDate)} – ${formatMatchDate(addDays(week.roundStartDate, 6))}`
       : null;
   const detail = isUpcoming
-    ? season.startDate
-      ? `Starts ${formatNearbyDate(season.startDate, todayDateString())}`
-      : null
+    ? [
+        season.startDate ? `Starts ${formatNearbyDate(season.startDate, todayDateString())}` : null,
+        runningSeasonName ? `${runningSeasonName} is running now` : null
+      ]
+        .filter(Boolean)
+        .join(" · ")
     : isPlaying
       ? [stage, playoffLabel, weekLabel, weekDates].filter(Boolean).join(" · ")
       : [isRegularSeason ? weekLabel : stage, "You're not playing; you can view it as an admin"].filter(Boolean).join(" · ");
@@ -406,7 +408,7 @@ function SeasonBand({
           </Link>
         ) : null}
       </div>
-      {isUpcoming ? (
+      {isUpcoming && !runningSeasonName ? (
         <dl className="psl-home-season-facts">
           <div>
             <dt>Set</dt>

@@ -3726,6 +3726,18 @@
             ],
             "title": "Participant Limit"
           },
+          "running_season_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The season running now, for a player who joined only the next season; null when no season runs, and for everyone else.",
+            "title": "Running Season Name"
+          },
           "season_id": {
             "anyOf": [
               {
@@ -3793,7 +3805,8 @@
           "opponent",
           "has_bye",
           "message",
-          "season_progress"
+          "season_progress",
+          "running_season_name"
         ],
         "title": "ProfileCurrentSeasonResponse",
         "type": "object"

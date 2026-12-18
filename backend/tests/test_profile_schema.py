@@ -147,6 +147,7 @@ def test_profile_current_season_response_serializes_an_upcoming_season() -> None
         start_date=date(2026, 9, 26),
         deck_size=60,
         participant_limit=12,
+        running_season_name="Season 4",
     )
 
     body = ProfileCurrentSeasonResponse.from_summary(upcoming).model_dump(mode="json")
@@ -163,6 +164,7 @@ def test_profile_current_season_response_serializes_an_upcoming_season() -> None
             "deck_size",
             "participant_limit",
             "message",
+            "running_season_name",
         )
     } == {
         "state": "upcoming",
@@ -173,6 +175,7 @@ def test_profile_current_season_response_serializes_an_upcoming_season() -> None
         "deck_size": 60,
         "participant_limit": 12,
         "message": None,
+        "running_season_name": "Season 4",
     }
 
 
