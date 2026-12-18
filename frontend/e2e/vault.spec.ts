@@ -171,12 +171,10 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
         ] as const) {
           const article = library.getByRole("article", { name: `${name} deck` });
           await assertInside(article.locator(".psl-deck-home-card-actions button"), article, `${densityName} ${name} action`);
-          // Small stacks "38 / 40 cards" over PROFILE, and a Collection's count over COLLECTION, the longest tag, so
-          // both fit its 116px box (#788 review R6); Large keeps them on one row.
-          if (densityName === "Small") {
-            await assertInside(box.locator(".psl-deck-box-card-count"), box, `Small ${name} count`);
-            await assertInside(box.locator(".psl-deck-box-card-context"), box, `Small ${name} tag`);
-          }
+          // "38 / 40 cards" with PROFILE, and a Collection's count with COLLECTION, the longest tag: Small stacks them
+          // (#788 review R6), Large keeps one row where it fits and drops the tag under the count where it doesn't (AID-719).
+          await assertInside(box.locator(".psl-deck-box-card-count"), box, `${densityName} ${name} count`);
+          await assertInside(box.locator(".psl-deck-box-card-context"), box, `${densityName} ${name} tag`);
         }
         await expect(deckBox.locator(".psl-deck-box-card-count")).toHaveText("38 / 40 cards");
         await expect(collectionBox.locator(".psl-deck-box-card-context")).toHaveText("Collection");
@@ -205,7 +203,7 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     };
 
     // Give the E2E deck the widest identity (all five colors) and a two-digit count, and add a Collection beside it,
-    // so pips and actions are measured in both densities, and counts and tags in Small.
+    // so pips, actions, counts and tags are measured in both densities.
     await page.route("**/api/v1/profile/me/decks", async (route) => {
       if (route.request().method() !== "GET") {
         await route.continue();

@@ -4871,6 +4871,25 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     window.localStorage.removeItem("psl.deckCards.view");
   });
 
+  it("switches the season and profile deck libraries between Large and Small together, as one remembered choice (AID-719)", async () => {
+    window.localStorage.removeItem("psl.deckLibrary.density");
+    const { user } = renderVaultWithSeason({ deck: { copies: 1 } });
+    const seasonLibrary = await openVaultSeasonModule(user, "left", "Season Decks");
+    await within(seasonLibrary).findByRole("button", { name: /^Deck X.*cards/ });
+    await user.click(screen.getByRole("button", { name: "Open right Decks" }));
+    const profileLibrary = await paneShowing(workspacePane("right"), "Decks");
+    await within(profileLibrary).findByRole("button", { name: /^Profile Deck.*cards/ });
+    const seasonDensity = within(within(seasonLibrary).getByRole("group", { name: "Deck library density" }));
+    const profileDensity = within(within(profileLibrary).getByRole("group", { name: "Deck library density" }));
+
+    await user.click(profileDensity.getByRole("button", { name: "Small density" }));
+    expect(seasonDensity.getByRole("button", { name: "Small density" }).getAttribute("aria-pressed")).toBe("true");
+
+    await user.click(seasonDensity.getByRole("button", { name: "Large density" }));
+    expect(profileDensity.getByRole("button", { name: "Large density" }).getAttribute("aria-pressed")).toBe("true");
+    window.localStorage.removeItem("psl.deckLibrary.density");
+  });
+
   it("refuses a season deck's card dropped on the profile Vault, while its own Season Pool still takes it out", async () => {
     const { user } = renderVaultWithSeason({ deck: { copies: 1 } });
     await openVaultSeasonModule(user, "left", "Season Decks");

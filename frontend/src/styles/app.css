@@ -13655,8 +13655,10 @@ textarea.textarea:focus-visible,
   padding: 0.5rem 0.625rem 0.375rem;
 }
 
+/* One row where it fits; without Inter (not shipped), the tag drops under the count instead of being clipped (AID-719). */
 .psl-deck-box-card-sub {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.375rem;

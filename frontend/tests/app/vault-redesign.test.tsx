@@ -1594,7 +1594,7 @@ describe("Vault / Deck Builder after the PR review (#788)", () => {
     }
   });
 
-  it("stacks a Small deck box's count over its Profile, Season or Collection tag, and keeps Large's one row (R6)", async () => {
+  it("stacks a Small deck box's count over its Profile, Season or Collection tag, and keeps Large's one row where it fits (R6, AID-719)", async () => {
     const user = userEvent.setup();
     await renderPanes(user, "Card search", "Decks");
     await createDeckFromHome(user, "Burn");
@@ -1607,6 +1607,9 @@ describe("Vault / Deck Builder after the PR review (#788)", () => {
     await user.click(within(library).getByRole("button", { name: "Large density" }));
     for (const viewport of [DESKTOP_VIEWPORT, PHONE_VIEWPORT]) {
       expect(cascadedValue(sub, "flex-direction", [], viewport)).toBeUndefined();
+      // Without Inter (a font app.css doesn't ship), "38 / 40 cards" and PROFILE can outgrow a 155px box: the tag
+      // drops under the count then, instead of being clipped (AID-719).
+      expect(cascadedValue(sub, "flex-wrap", [], viewport)).toBe("wrap");
     }
 
     await user.click(within(library).getByRole("button", { name: "Small density" }));
