@@ -11683,6 +11683,13 @@ td > .psl-included-tag {
   font-size: 1.12rem;
 }
 
+/* A lone tile keeps the size it has beside another, in the middle, instead of filling the pane. */
+.psl-source-home-card:only-child {
+  grid-column: 1 / -1;
+  justify-self: center;
+  width: calc(50% - 0.5rem);
+}
+
 /* /vault's season modules name their season under the module name (#471). */
 .psl-source-home-card-text {
   display: grid;
