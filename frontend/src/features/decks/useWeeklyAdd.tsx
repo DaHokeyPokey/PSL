@@ -1,3 +1,4 @@
+import { Lock, Upload } from "lucide-react";
 import { type MouseEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -11,7 +12,8 @@ import {
   type WeeklySubmission,
   type WeeklySubmissionAllowance
 } from "../../api/vault";
-import { formatDate, formatLeagueDay, formatMatchTime } from "../../app/formatTime";
+import { countLabel, formatCount } from "../../app/formatCount";
+import { addDays, formatDate, formatLeagueDay, formatMatchTime, formatShortDate } from "../../app/formatTime";
 import { todayDateString } from "../../app/sandboxClock";
 import {
   ANNOUNCEMENT_LOST_NOTE,
@@ -21,11 +23,13 @@ import {
   WindowBlockedNote
 } from "../../app/viewerWindows";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
+import { Meter } from "../../components/Meter";
 import { ToastNotification } from "../../components/ToastNotification";
 import { useConfirmAction } from "../../components/useConfirmAction";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { weeklyAddWeekLabel } from "../seasons/weeklyAddWeeks";
 import { ImportWizardDialog } from "../vault/ImportWizardDialog";
+import { formatDisplayLabel } from "../vault/VaultCardPresentation";
 import type { VaultSetSearchItem } from "../vault/vaultDeckBuilderTypes";
 import { addImportedRows, WeeklyAddVault, weeklyAddPickKey, type WeeklyAddDraft } from "./WeeklyAddVault";
 
@@ -85,7 +89,6 @@ export function useWeeklyAdd(
   const keepWeeklyAddOpenRef = useRef(false);
   // Set once the player picks a week, or the window opens on one; until then Weekly Add follows the newest open week.
   const weekChosenRef = useRef(windowWeek !== null);
-  const weekSelectId = useId();
   const noteId = useId();
 
   useEffect(() => {
@@ -247,7 +250,7 @@ export function useWeeklyAdd(
   const canOpenWeeklyAdd = catchUpLastWeek !== null || openWeeks.length > 0 || lockedWeeks.length > 0;
   const openWeek = openWeeks.find((week) => week.weekNumber === allowance?.weekNumber) ?? null;
   // A locked week shows what was added, and takes no changes (#527).
-  const isLockedWeek = lockedWeeks.some((week) => week.weekNumber === allowance?.weekNumber);
+  const isLockedWeek = lockedWeeks.some((week) => week.weekNumber === currentWeekNumber);
   const listedWeeks = [
     ...openWeeks.map(({ weekNumber }) => ({ isLocked: false, weekNumber })),
     ...lockedWeeks.map(({ weekNumber }) => ({ isLocked: true, weekNumber }))
@@ -264,21 +267,20 @@ export function useWeeklyAdd(
   const draftTotal = Object.values(weeklyDraftItems).reduce((sum, item) => sum + item.quantity, 0);
   // The draft is the whole week and the server checks only the change, as _validate_allowance_for_delta does.
   const addedCards = draftTotal - (allowance?.submittedCards ?? 0);
+  // The week and the season each have a limit; the tighter one decides how many more cards fit.
+  const cardsLeft = allowance === null ? 0 : Math.min(allowance.remainingCards, allowance.seasonRemainingCards);
   const overageMessage =
-    allowance === null
+    allowance === null || addedCards <= cardsLeft
       ? null
-      : addedCards > allowance.remainingCards
-        ? `Too many cards selected: ${allowance.remainingCards} left this week.`
-        : addedCards > allowance.seasonRemainingCards
-          ? `Too many cards selected: ${allowance.seasonRemainingCards} left this season.`
-          : null;
+      : `Too many cards selected: ${cardsLeft} left this ${cardsLeft === allowance.remainingCards ? "week" : "season"}. ` +
+        `Remove ${countLabel(addedCards - cardsLeft, "card")} to save.`;
   // byeCards is the pack before the season cap, so the cap can leave fewer cards allowed.
   const byeNote =
     allowance === null || allowance.byeCards <= 0
-      ? ""
+      ? null
       : allowance.allowanceCards < allowance.byeCards
-        ? " (includes the bye pack, cut by the season pack limit)"
-        : " (includes 1 bye pack)";
+        ? "The allowance includes the bye pack, cut by the season pack limit."
+        : "The allowance includes 1 bye pack.";
   const canAddCards =
     allowance !== null &&
     allowance.allowanceCards > 0 &&
@@ -420,6 +422,93 @@ export function useWeeklyAdd(
     );
   }
 
+  const cardsLeftThisWeek = allowance === null ? 0 : Math.max(0, allowance.remainingCards - addedCards);
+  const Title = inWindow ? "h1" : "h2";
+  // The one header row (#702): the week, how much of each limit the picks use, when the week closes, and the actions.
+  // A locked week has its reason, one sentence and Close instead.
+  const header = (
+    <header className="psl-weekly-add-header">
+      <img alt="" src="/psl-symbol.png" />
+      <Title className="psl-weekly-add-title" id="weekly-add-title">
+        Weekly Add
+      </Title>
+      {listedWeeks.length > 0 ? (
+        <div className="select">
+          <select
+            aria-label="Week"
+            disabled={isSavingWeeklyAdd}
+            onChange={(event) => chooseWeek(Number(event.target.value))}
+            value={currentWeekNumber}
+          >
+            {listedWeeks.map(({ isLocked, weekNumber }) => (
+              <option key={weekNumber} value={weekNumber}>
+                {weeklyAddWeekLabel(weekNumber)}
+                {isLocked ? " (locked)" : weekDates(weekNumber, seasonStartDate)}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
+      {allowance && !isLockedWeek ? (
+        <>
+          <AllowanceStat allowed={allowance.allowanceCards} label="This week" used={draftTotal} />
+          <AllowanceStat
+            allowed={allowance.seasonCardCap}
+            label="Season"
+            used={allowance.seasonSubmittedCards + addedCards}
+          />
+        </>
+      ) : null}
+      {openWeek === null ? null : <span className="psl-badge">{weekDeadline(openWeek)}</span>}
+      {isLockedWeek ? (
+        <span className="psl-badge is-locked">
+          <Lock aria-hidden="true" className="psl-vault-icon" size={16} />
+          {/* Pre-Week 1 locks when Week 1 ends; every other week when the next match starts. */}
+          {currentWeekNumber === 1 ? "Locked: Week 1 is over" : "Locked: your next match has started"}
+        </span>
+      ) : null}
+      {allowance && isLockedWeek ? (
+        <p className="psl-weekly-add-sentence">
+          <b>
+            {formatCount(allowance.submittedCards)} of {formatCount(allowance.allowanceCards)}
+          </b>{" "}
+          added this week{overAllowance > 0 ? ` (${formatCount(overAllowance)} over)` : ""} ·{" "}
+          <b>{formatCount(allowance.seasonRemainingCards)}</b> left for the season
+        </p>
+      ) : null}
+      <div className="psl-weekly-add-actions">
+        {isLockedWeek ? (
+          <button className="button" disabled={isSavingWeeklyAdd} onClick={closeWeeklyAdd} type="button">
+            Close
+          </button>
+        ) : (
+          <>
+            <button className="button is-ghost" disabled={isSavingWeeklyAdd} onClick={closeWeeklyAdd} type="button">
+              Cancel
+            </button>
+            <button
+              className="button"
+              disabled={!showWeeklyAddPicker || isSavingWeeklyAdd}
+              onClick={() => setIsWeeklyImportOpen(true)}
+              type="button"
+            >
+              <Upload aria-hidden="true" className="psl-vault-icon" size={16} />
+              <span>Import</span>
+            </button>
+            <button
+              className="button is-primary"
+              disabled={!showWeeklyAddPicker || overageMessage !== null || isSavingWeeklyAdd}
+              onClick={confirmSaveWeeklyAdd}
+              type="button"
+            >
+              {isSavingWeeklyAdd ? "Saving…" : `Save Weekly Add · ${formatCount(draftTotal)}`}
+            </button>
+          </>
+        )}
+      </div>
+    </header>
+  );
+
   const dialogs = (
     <>
       {weeklyAddNotice ? (
@@ -428,35 +517,7 @@ export function useWeeklyAdd(
         </ToastNotification>
       ) : null}
       <ConfirmationDialog
-        actions={(
-          <>
-            <button
-              className="button is-light"
-              disabled={isSavingWeeklyAdd}
-              onClick={closeWeeklyAdd}
-              type="button"
-            >
-              Cancel
-            </button>
-            <button
-              className="button is-light"
-              disabled={!showWeeklyAddPicker || isSavingWeeklyAdd}
-              onClick={() => setIsWeeklyImportOpen(true)}
-              type="button"
-            >
-              Import
-            </button>
-            <button
-              className="button is-primary"
-              disabled={!showWeeklyAddPicker || overageMessage !== null || isSavingWeeklyAdd}
-              onClick={confirmSaveWeeklyAdd}
-              type="button"
-            >
-              {isSavingWeeklyAdd ? "Saving…" : "Save Weekly Add"}
-            </button>
-          </>
-        )}
-        closeAriaLabel="Close Weekly Add"
+        header={header}
         headingId="weekly-add-title"
         inWindow={inWindow !== undefined}
         isOpen={isWeeklyAddOpen}
@@ -464,78 +525,43 @@ export function useWeeklyAdd(
         onClose={closeWeeklyAdd}
         title="Weekly Add"
       >
+        {overageMessage ? (
+          <p className="psl-error-strip" role="status">
+            {overageMessage}
+          </p>
+        ) : null}
         {isWeeklyAddWindowBlocked && !inWindow ? <WindowBlockedNote /> : null}
-        {listedWeeks.length > 0 ? (
-          <div className="field">
-            <label className="label" htmlFor={weekSelectId}>
-              Week
-            </label>
-            <div className="select">
-              <select
-                disabled={isSavingWeeklyAdd}
-                id={weekSelectId}
-                onChange={(event) => chooseWeek(Number(event.target.value))}
-                value={currentWeekNumber}
-              >
-                {listedWeeks.map(({ isLocked, weekNumber }) => (
-                  <option key={weekNumber} value={weekNumber}>
-                    {weeklyAddWeekLabel(weekNumber)}
-                    {isLocked ? " (locked)" : ""}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        ) : null}
-        {allowance ? (
-          <div className="psl-weekly-add-allowance">
-            <p>
-              {weeklyAddWeekLabel(allowance.weekNumber)}: {allowance.allowanceCards} allowed
-              {byeNote}, {allowance.submittedCards} used
-              {overAllowance > 0 ? ` (${overAllowance} over)` : ""},{" "}
-              {allowance.remainingCards} left.
-            </p>
-            {openWeek === null ? null : <p>{weekDeadline(openWeek)}</p>}
-            {isLockedWeek ? (
-              <p>
-                {weeklyAddWeekLabel(allowance.weekNumber)} is locked:{" "}
-                {/* Pre-Week 1 locks when Week 1 ends; every other week when the next match starts. */}
-                {allowance.weekNumber === 1 ? "Week 1 is over." : "your next match has started."}
-              </p>
-            ) : null}
-            <p>
-              Season: {allowance.seasonSubmittedCards} used, {allowance.seasonRemainingCards} left.
-            </p>
-            <p>
-              Selected: {draftTotal} card{draftTotal === 1 ? "" : "s"}.
-            </p>
-          </div>
-        ) : null}
-        {overageMessage ? <p className="help is-danger">{overageMessage}</p> : null}
-        {isLockedWeek && weeklySubmission !== null ? (
-          weeklySubmission.items.length > 0 ? (
-            <ul className="psl-weekly-add-locked-items">
-              {weeklySubmission.items.map((item) => (
-                <li key={weeklyAddPickKey(item.card.id, item.finish)}>
-                  {item.quantity} × {item.card.name}
-                  {item.finish === "nonfoil" ? "" : ` (${item.finish})`}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>No cards were added this week.</p>
-          )
-        ) : showWeeklyAddPicker ? (
+        {showWeeklyAddPicker ? (
           <WeeklyAddVault
+            allowanceNote={byeNote}
+            cardsLeftThisWeek={cardsLeftThisWeek}
             confirmAction={confirmAction}
             draftItems={weeklyDraftItems}
+            // The window has no pop-up title, so its title is the h1 (#684).
+            heading={inWindow ? "h2" : "h3"}
             onDraftItemsChange={setWeeklyDraftItems}
             seasonSets={seasonSets}
           />
-        ) : weeklySubmission === null && weeklySubmissionError === null ? (
-          <p role="status">Loading {weeklyAddWeekLabel(currentWeekNumber)}…</p>
         ) : (
-          <p>Nothing to add this week.</p>
+          <div className="psl-weekly-add-message">
+            {weeklySubmission === null && weeklySubmissionError === null ? (
+              <p role="status">Loading {weeklyAddWeekLabel(currentWeekNumber)}…</p>
+            ) : !isLockedWeek || weeklySubmission === null ? (
+              <p>Nothing to add this week.</p>
+            ) : weeklySubmission.items.length > 0 ? (
+              // Explicit role: Safari drops list semantics from an unstyled list.
+              <ul className="psl-weekly-add-locked-items" role="list">
+                {weeklySubmission.items.map((item) => (
+                  <li key={weeklyAddPickKey(item.card.id, item.finish)}>
+                    <b>{item.quantity} ×</b> {item.card.name} <small>({formatDisplayLabel(item.finish)})</small>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>No cards were added this week.</p>
+            )}
+            {byeNote ? <p>{byeNote}</p> : null}
+          </div>
         )}
       </ConfirmationDialog>
       {/* Opened only from the Weekly Add dialog, so its allowance gate applies; a sibling, so keys never reach that dialog. */}
@@ -544,7 +570,7 @@ export function useWeeklyAdd(
           onClose={() => setIsWeeklyImportOpen(false)}
           weeklyAdd={{
             cardsLeftThisSeason: Math.max(0, allowance.seasonRemainingCards - addedCards),
-            cardsLeftThisWeek: Math.max(0, allowance.remainingCards - addedCards),
+            cardsLeftThisWeek,
             onConfirm: (rows) => {
               setWeeklyDraftItems((current) => addImportedRows(current, rows));
               const added = rows.reduce((total, row) => total + row.quantity, 0);
@@ -573,6 +599,33 @@ export function useWeeklyAdd(
     seasonSets,
     weekNumber: currentWeekNumber
   };
+}
+
+// How much of one limit the picks use (#702): "This week 12 of 84 used", or "87 of 84 · 3 over" in red.
+function AllowanceStat({ allowed, label, used }: { allowed: number; label: string; used: number }) {
+  const isOver = used > allowed;
+  return (
+    <div className={isOver ? "psl-weekly-add-stat is-over" : "psl-weekly-add-stat"}>
+      <span>
+        {label}{" "}
+        <b>
+          {formatCount(used)} of {formatCount(allowed)}
+        </b>
+        {isOver ? ` · ${formatCount(used - allowed)} over` : " used"}
+      </span>
+      <Meter isOver={isOver} max={allowed} value={used} />
+    </div>
+  );
+}
+
+// " · Dec 6 – Dec 12" for Week N, the season's Nth week from its start date, as the server dates its rounds.
+// Pre-Week 1 comes before the first of them.
+function weekDates(weekNumber: number, seasonStartDate: string | null): string {
+  if (weekNumber <= 1 || seasonStartDate === null) {
+    return "";
+  }
+  const firstDay = addDays(seasonStartDate, 7 * (weekNumber - 2));
+  return ` · ${formatShortDate(firstDay)} – ${formatShortDate(addDays(firstDay, 6))}`;
 }
 
 function deckChangeSentence({ cardName, count, deckName, kind }: SeasonDeckChange): string {

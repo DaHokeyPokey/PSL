@@ -9095,12 +9095,11 @@ describe("season page redesign (#704)", () => {
     // The browser blocks the window, so it opens here.
     await user.click(within(weeklyAdd).getByRole("button", { name: "Weekly Add" }));
     const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-    expect(await within(dialog).findByText("Season: 5 used, 79 left.")).toBeTruthy();
-    const picks = await within(dialog).findByRole("table", { name: "Weekly Add picks" });
-    fireEvent.change(within(picks).getByRole("spinbutton", { name: /^Helpful Hunter.* quantity$/ }), {
-      target: { value: "1" }
-    });
-    expect(within(dialog).getByText("Selected: 1 card.")).toBeTruthy();
+    expect(await within(dialog).findByText("5 of 84")).toBeTruthy();
+    const picks = await within(dialog).findByRole("list", { name: "Weekly Add picks" });
+    fireEvent.click(within(picks).getByRole("button", { name: /^Remove one Helpful Hunter/ }));
+    expect(within(dialog).getByText(/^1 card · /)).toBeTruthy();
+    expect(within(dialog).getByText("4 of 84")).toBeTruthy();
 
     // Back on the page: the server's allowance now, and the picks as the player left them.
     answers.submission = weeklyAddStatusWith(
@@ -9111,8 +9110,9 @@ describe("season page redesign (#704)", () => {
       window.dispatchEvent(new Event("focus"));
     });
 
-    expect(await within(dialog).findByText("Season: 7 used, 77 left.")).toBeTruthy();
-    expect(within(dialog).getByText("Selected: 1 card.")).toBeTruthy();
+    // The season's meter: the 7 saved, less the card just taken out.
+    expect(await within(dialog).findByText("6 of 84")).toBeTruthy();
+    expect(within(dialog).getByText(/^1 card · /)).toBeTruthy();
     expect(screen.getByRole("dialog", { name: "Weekly Add" })).toBe(dialog);
   });
 
@@ -9157,12 +9157,9 @@ describe("season page redesign (#704)", () => {
     // Meanwhile the player opens it here, as on a phone or with windows blocked, and changes a quantity.
     await user.click(within(weeklyAdd).getByRole("button", { name: "Weekly Add" }));
     const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-    const quantity = () =>
-      within(within(dialog).getByRole("table", { name: "Weekly Add picks" })).getByRole("spinbutton", {
-        name: /^Helpful Hunter.* quantity$/
-      }) as HTMLInputElement;
-    fireEvent.change(await waitFor(quantity), { target: { value: "1" } });
-    expect(within(dialog).getByText("Selected: 1 card.")).toBeTruthy();
+    const picks = await within(dialog).findByRole("list", { name: "Weekly Add picks" });
+    fireEvent.click(within(picks).getByRole("button", { name: /^Remove one Helpful Hunter/ }));
+    expect(within(dialog).getByText(/^1 card · /)).toBeTruthy();
 
     // The refresh answers with this week still open and a newer one (a catch-up week) open too.
     answers.submission = weeklyAddStatusWith(
@@ -9180,12 +9177,12 @@ describe("season page redesign (#704)", () => {
     });
 
     // The dialog keeps its week and the edit, with the allowance as the server has it now.
-    expect(await within(dialog).findByText("Season: 7 used, 77 left.")).toBeTruthy();
+    expect(await within(dialog).findByText("6 of 84")).toBeTruthy();
     expect(screen.getByRole("dialog", { name: "Weekly Add" })).toBe(dialog);
-    expect(quantity().value).toBe("1");
-    expect(within(dialog).getByText("Selected: 1 card.")).toBeTruthy();
+    expect(within(picks).getByLabelText(/^1 selected Helpful Hunter/)).toBeTruthy();
+    expect(within(dialog).getByText(/^1 card · /)).toBeTruthy();
     // Its save goes to the week it was opened on.
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: /^Save Weekly Add · / }));
     const step = await findStepDialog("Save Weekly Add");
     expect(within(step).getByText("Save Weekly Add for Week 1? 1 of 14 cards.")).toBeTruthy();
     await confirmStep(user, "Save Weekly Add");

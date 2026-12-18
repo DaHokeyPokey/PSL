@@ -1,12 +1,16 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 
 interface ConfirmationDialogProps {
-  actions: ReactNode;
+  // The buttons under the content; left out when the header holds them.
+  actions?: ReactNode;
   children: ReactNode;
   closeAriaLabel?: string;
   descriptionId?: string;
   // Where focus goes on close when the button that opened the dialog is gone, such as an action's own button.
   fallbackFocus?: () => HTMLElement | null;
+  // One row with the title, the state and the buttons, over content that reaches the edges (#702). It replaces the
+  // title row, its × and the buttons under the content, and it holds the heading, whose id is headingId.
+  header?: ReactNode;
   headingId: string;
   // In a viewer's own window (#475): the content and actions alone, without the pop-up around them.
   inWindow?: boolean;
@@ -22,6 +26,7 @@ export function ConfirmationDialog({
   closeAriaLabel,
   descriptionId,
   fallbackFocus,
+  header,
   headingId,
   inWindow = false,
   isOpen,
@@ -57,18 +62,29 @@ export function ConfirmationDialog({
     return null;
   }
 
+  const content = header ? (
+    <>
+      {header}
+      {children}
+    </>
+  ) : (
+    <>
+      <div className="psl-vault-confirmation-copy">{children}</div>
+      <div className="psl-vault-confirmation-actions">{actions}</div>
+    </>
+  );
+
   if (inWindow) {
     return (
       <section
         aria-busy={isPending || undefined}
         aria-label={typeof title === "string" ? title : undefined}
-        className="box psl-viewer-window-panel"
+        className={header ? "psl-viewer-window-panel psl-headed-panel" : "box psl-viewer-window-panel"}
         ref={dialogRef}
         // Holds focus while the window's controls are disabled, as the pop-up does (#755).
         tabIndex={-1}
       >
-        <div className="psl-vault-confirmation-copy">{children}</div>
-        <div className="psl-vault-confirmation-actions">{actions}</div>
+        {content}
       </section>
     );
   }
@@ -122,26 +138,27 @@ export function ConfirmationDialog({
         aria-describedby={descriptionId}
         aria-labelledby={headingId}
         aria-modal="true"
-        className="psl-vault-modal"
+        className={header ? "psl-vault-modal psl-headed-panel" : "psl-vault-modal"}
         onKeyDown={handleKeyDown}
         ref={dialogRef}
         role="dialog"
         tabIndex={-1}
       >
-        <div className="psl-vault-modal-header">
-          <h2 id={headingId}>{title}</h2>
-          {closeAriaLabel && onClose ? (
-            <button
-              aria-label={closeAriaLabel}
-              className="psl-vault-modal-close"
-              disabled={isPending}
-              onClick={onClose}
-              type="button"
-            />
-          ) : null}
-        </div>
-        <div className="psl-vault-confirmation-copy">{children}</div>
-        <div className="psl-vault-confirmation-actions">{actions}</div>
+        {header ? null : (
+          <div className="psl-vault-modal-header">
+            <h2 id={headingId}>{title}</h2>
+            {closeAriaLabel && onClose ? (
+              <button
+                aria-label={closeAriaLabel}
+                className="psl-vault-modal-close"
+                disabled={isPending}
+                onClick={onClose}
+                type="button"
+              />
+            ) : null}
+          </div>
+        )}
+        {content}
       </section>
     </div>
   );

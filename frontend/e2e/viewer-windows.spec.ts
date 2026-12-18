@@ -87,9 +87,9 @@ test("member opens viewers in their own windows", async ({ context, page }) => {
     await weeklyAddButton.click();
     const weeklyAdd = await windowOpened;
 
-    // Its own window on the same session: the PSL header with the window's title, no navbar, and no pop-up on the page.
+    // Its own window on the same session: one header row with its title, no navbar, and no pop-up on the page.
     await expect(weeklyAdd).toHaveURL(new RegExp(`/window${seasonHref}/weekly-add\\?week=\\d+$`));
-    await expect(weeklyAdd.getByRole("heading", { level: 1, name: /^Weekly Add · / })).toBeVisible();
+    await expect(weeklyAdd.getByRole("heading", { level: 1, name: "Weekly Add" })).toBeVisible();
     await expect(weeklyAdd).toHaveTitle(/^Weekly Add · .+ · PSL$/);
     await expect(weeklyAdd.getByRole("navigation", { name: "main navigation" })).toHaveCount(0);
     await expect(page.getByRole("dialog", { name: "Weekly Add" })).toHaveCount(0);
@@ -97,7 +97,7 @@ test("member opens viewers in their own windows", async ({ context, page }) => {
     // The save reaches the season workspace, which loads its Weekly Add allowance and Season Pool again.
     const allowanceBefore = allowanceLoads();
     const poolBefore = poolLoads();
-    await weeklyAdd.getByRole("button", { name: "Save Weekly Add" }).click();
+    await weeklyAdd.getByRole("button", { name: /^Save Weekly Add · / }).click();
     // Save Weekly Add asks first (#361).
     await weeklyAdd.getByRole("dialog", { name: "Save Weekly Add" }).getByRole("button", { name: "Save Weekly Add" }).click();
     await expect(weeklyAdd.getByText(/^Weekly Add saved: /)).toBeVisible();

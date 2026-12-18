@@ -1,18 +1,23 @@
+import { X } from "lucide-react";
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 
 import { searchCards, type CardSearchItem, type CardSearchOrder, type CardSearchResponse } from "../../api/cards";
 import type { CardFinish } from "../../api/vault";
+import { countLabel, formatCount } from "../../app/formatCount";
 import type { ConfirmActionRequest } from "../../components/useConfirmAction";
 import {
+  boldCounts,
   filterSetsForQuery,
+  formatDisplayLabel,
   groupSetFilterItems,
   SourceResultControls,
   VaultCardFilterBar,
   vaultCardFromSearchItem,
+  VaultCardStepper,
+  vaultRangeOfTotal,
   VaultSearchCardTile,
-  vaultSearchPagination,
-  VaultSelectionActions
+  vaultSearchPagination
 } from "../vault/VaultCardPresentation";
 import { RowPager } from "../vault/ImportPreviewReview";
 import { VaultCardResultSurface } from "../vault/VaultCardResultSurface";
@@ -40,19 +45,28 @@ export function weeklyAddPickKey(cardId: string, finish: CardFinish): string {
 }
 
 const NO_FILTERS: VaultCardFilterSnapshot = { manaColors: [], manaValues: [], query: "", rarities: [], setCodes: [] };
-// The import review's page size, so both tables page alike.
+// The import review's page size, so both lists page alike.
 const PICKS_PAGE_SIZE = 100;
 
-// A compact Vault of the season's own sets: browse, multiselect and set a quantity per card.
+// A compact Vault of the season's own sets beside the list of picks (#702): browse, pick and set a quantity per card.
 export function WeeklyAddVault({
+  allowanceNote,
+  cardsLeftThisWeek,
   confirmAction,
   draftItems,
+  heading: Heading,
   onDraftItemsChange,
   seasonSets
 }: {
+  // Why the week's allowance has a bye pack in it, when it has.
+  allowanceNote: string | null;
+  // How many more cards fit this week after these picks.
+  cardsLeftThisWeek: number;
   // Removing a pick confirms first; the owner renders the step outside the Weekly Add dialog (#361).
   confirmAction: (request: ConfirmActionRequest) => void;
   draftItems: WeeklyAddDraft;
+  // The level of the Your picks heading, one under the title's.
+  heading: "h2" | "h3";
   onDraftItemsChange: Dispatch<SetStateAction<WeeklyAddDraft>>;
   // Null until the season loads; empty when it has no sets or could not load.
   seasonSets: VaultSetSearchItem[] | null;
@@ -62,11 +76,8 @@ export function WeeklyAddVault({
   const [submittedFilters, setSubmittedFilters] = useState<VaultCardFilterSnapshot>(NO_FILTERS);
   const [results, setResults] = useState<CardSearchResponse | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
-  // Not saved: the dialog unmounts this picker on close, so each opening starts expanded.
-  const [showCards, setShowCards] = useState(true);
   const [picksPage, setPicksPage] = useState(0);
-  const cardsToggleRef = useRef<HTMLButtonElement>(null);
-  const picksBodyRef = useRef<HTMLTableSectionElement>(null);
+  const picksRef = useRef<HTMLElement>(null);
   const { order, page, pageSize } = filters;
 
   useEffect(() => {
@@ -116,6 +127,7 @@ export function WeeklyAddVault({
       ? "Season sets are unavailable."
       : (searchError ?? (results ? "No cards match this search." : "Loading cards."));
   const picks = Object.entries(draftItems);
+  const pickedCards = picks.reduce((total, [, item]) => total + item.quantity, 0);
   // Removing picks can shrink the list below the current page.
   const currentPicksPage = Math.min(picksPage, Math.max(Math.ceil(picks.length / PICKS_PAGE_SIZE) - 1, 0));
   const firstPick = currentPicksPage * PICKS_PAGE_SIZE;
@@ -178,15 +190,17 @@ export function WeeklyAddVault({
   }
 
   // Remove deletes the row holding the focused button, so focus the next row's Remove, else the previous row's.
-  // A page left empty falls back to page 1 or the empty text, so focus the card toggle instead.
+  // A page left empty falls back to page 1 or the empty text, so focus the list itself instead.
   function removePick(key: string, row: number, item: WeeklyAddDraftItem) {
     confirmRemovePick(pickLabel(item), () => {
       const pageEmpties = pagePicks.length === 1;
       flushSync(() =>
         onDraftItemsChange((current) => Object.fromEntries(Object.entries(current).filter(([pickKey]) => pickKey !== key)))
       );
-      const buttons = pageEmpties ? [] : Array.from(picksBodyRef.current?.querySelectorAll("button") ?? []);
-      (buttons[row] ?? buttons[row - 1] ?? cardsToggleRef.current)?.focus();
+      const buttons = pageEmpties
+        ? []
+        : Array.from(picksRef.current?.querySelectorAll<HTMLElement>(".psl-weekly-add-pick > .psl-icon-action") ?? []);
+      (buttons[row] ?? buttons[row - 1] ?? picksRef.current)?.focus();
     });
   }
 
@@ -207,7 +221,7 @@ export function WeeklyAddVault({
         )
       )
     );
-    picksBodyRef.current?.querySelector<HTMLSelectElement>(`select[data-pick-key="${nextKey}"]`)?.focus();
+    picksRef.current?.querySelector<HTMLSelectElement>(`select[data-pick-key="${nextKey}"]`)?.focus();
   }
 
   // Names the pick's finish when the card has another pick, so each row's controls have their own name.
@@ -219,187 +233,180 @@ export function WeeklyAddVault({
 
   return (
     <div className="psl-weekly-add-vault">
-      <div>
-        <button
-          aria-controls="weekly-add-cards"
-          aria-expanded={showCards}
-          className="button psl-vault-toolbar-button"
-          onClick={() => setShowCards((shown) => !shown)}
-          ref={cardsToggleRef}
-          type="button"
-        >
-          {showCards ? "Hide cards" : "Show cards"}
-        </button>
-      </div>
-
-      {showCards ? (
-        <div className="psl-weekly-add-cards" id="weekly-add-cards">
-          <div className="psl-vault-search-panel psl-source-search-panel">
-            <VaultCardFilterBar
-              expandedSetGroups={filters.expandedSetGroups}
-              filterState={filters.openFilter}
-              manaOptions={VAULT_MANA_FILTERS}
-              manaValueOptions={VAULT_MANA_VALUE_OPTIONS}
-              onClearManaColors={filters.clearManaColors}
-              onClearManaValues={filters.clearManaValues}
-              onClearRarities={filters.clearRarities}
-              onClearSetCodes={filters.clearSetCodes}
-              onCloseFilter={filters.closeFilter}
-              onSearchQueryChange={filters.setQuery}
-              onSetFilterQueryChange={filters.setSetFilterQuery}
-              onToggleExpandedSetGroup={filters.toggleExpandedSetGroup}
-              onToggleFilter={filters.toggleFilter}
-              onToggleManaColor={filters.toggleManaColor}
-              onToggleManaValue={filters.toggleManaValue}
-              onToggleRarity={filters.toggleRarity}
-              onToggleSetCode={filters.toggleSetCode}
-              onToggleSetGroup={filters.toggleSetGroup}
-              rarityOptions={VAULT_RARITY_OPTIONS}
-              resetAction={{
-                disabled: !filters.filtersAreActive() && !submittedIsFiltered,
-                label: "Reset",
-                onClick: () => {
-                  filters.resetFilters();
-                  setSubmittedFilters(NO_FILTERS);
-                }
-              }}
-              resultControls={
-                <SourceResultControls
-                  currentPage={pagination.currentPage}
-                  onOrderChange={(event) => {
-                    filters.setOrder(event.target.value as CardSearchOrder);
-                    filters.setPage(1);
-                  }}
-                  onPageChange={filters.setPage}
-                  onPageSizeChange={(event) => {
-                    filters.setPageSize(Number(event.target.value));
-                    filters.setPage(1);
-                  }}
-                  order={order}
-                  pageNavLabel="Weekly Add source pages"
-                  pageSelectAriaLabel="Weekly Add source page"
-                  pageSize={pageSize}
-                  rangeText={pagination.rangeText}
-                  totalPages={pagination.totalPages}
-                />
+      <div className="psl-weekly-add-cards">
+        <div className="psl-vault-search-panel psl-vault-pane-rows psl-source-search-panel">
+          <VaultCardFilterBar
+            expandedSetGroups={filters.expandedSetGroups}
+            filterState={filters.openFilter}
+            manaOptions={VAULT_MANA_FILTERS}
+            manaValueOptions={VAULT_MANA_VALUE_OPTIONS}
+            onClearManaColors={filters.clearManaColors}
+            onClearManaValues={filters.clearManaValues}
+            onClearRarities={filters.clearRarities}
+            onClearSetCodes={filters.clearSetCodes}
+            onCloseFilter={filters.closeFilter}
+            onSearchQueryChange={filters.setQuery}
+            onSetFilterQueryChange={filters.setSetFilterQuery}
+            onToggleExpandedSetGroup={filters.toggleExpandedSetGroup}
+            onToggleFilter={filters.toggleFilter}
+            onToggleManaColor={filters.toggleManaColor}
+            onToggleManaValue={filters.toggleManaValue}
+            onToggleRarity={filters.toggleRarity}
+            onToggleSetCode={filters.toggleSetCode}
+            onToggleSetGroup={filters.toggleSetGroup}
+            paneLayout
+            rarityOptions={VAULT_RARITY_OPTIONS}
+            resetAction={{
+              disabled: !filters.filtersAreActive() && !submittedIsFiltered,
+              label: "Clear all",
+              onClick: () => {
+                filters.resetFilters();
+                setSubmittedFilters(NO_FILTERS);
               }
-              searchAction={{
-                disabled: false,
-                label: "Search",
-                onClick: () => {
-                  setSubmittedFilters(filters.snapshot);
-                  filters.setPage(1);
+            }}
+            resultControls={
+              <SourceResultControls
+                // All and None (#334): a card already picked keeps its copies, and clearing takes every pick out.
+                actions={
+                  <>
+                    <button
+                      className="psl-vault-selection-link"
+                      disabled={pageCards.every((card) => isSelected(card.id))}
+                      onClick={() => pageCards.forEach(selectCard)}
+                      type="button"
+                    >
+                      Add 1 of each on this page
+                    </button>
+                    <button className="psl-vault-selection-link" onClick={() => onDraftItemsChange({})} type="button">
+                      Clear all picks
+                    </button>
+                  </>
                 }
-              }}
-              searchAriaLabel="Card search"
-              searchInputId="weekly-add-card-search"
-              searchPlaceholder="Search season cards"
-              searchQuery={filters.query}
-              selectedManaColors={filters.manaColors}
-              selectedManaValues={filters.manaValues}
-              selectedRarities={filters.rarities}
-              selectedSetCodes={filters.selectedSetCodes}
-              setFilterItems={groupSetFilterItems(filterSetsForQuery(seasonSets ?? [], filters.setFilterQuery))}
-              setFilterQuery={filters.setFilterQuery}
-            />
-          </div>
-
-          <VaultSelectionActions
-            allSelected={pageCards.every((card) => isSelected(card.id))}
-            onSelectAll={() => pageCards.forEach(selectCard)}
-            onSelectNone={() => onDraftItemsChange({})}
-            selectAllLabel="Select all Weekly Add cards"
-            selectNoneLabel="Select none Weekly Add cards"
-          />
-
-          <VaultCardResultSurface
-            className="psl-vault-card-scroll-area psl-vault-card-density-small"
-            fallback={<p className="psl-vault-empty-state">{fallbackMessage}</p>}
-            hasResults={searchError === null && pageCards.length > 0}
-            items={pageCards}
-            renderItem={(card) => (
-              <VaultSearchCardTile
-                card={vaultCardFromSearchItem(card)}
-                imageButtonLabel={`${isSelected(card.id) ? "Remove" : "Add"} ${card.name}`}
-                isSelected={isSelected(card.id)}
-                key={card.id}
-                onDecreaseQuantity={() => decreaseCard(card)}
-                onDelete={() => removeCard(card)}
-                onIncreaseQuantity={() => increaseCard(card)}
-                onSelect={() => (isSelected(card.id) ? removeCard(card) : selectCard(card))}
-                onSelectionChange={(checked) => (checked ? selectCard(card) : removeCard(card))}
-                selectedQuantity={cardQuantity(card.id)}
-                selectionMode={true}
+                currentPage={pagination.currentPage}
+                layout="bar"
+                onOrderChange={(event) => {
+                  filters.setOrder(event.target.value as CardSearchOrder);
+                  filters.setPage(1);
+                }}
+                onPageChange={filters.setPage}
+                onPageSizeChange={(event) => {
+                  filters.setPageSize(Number(event.target.value));
+                  filters.setPage(1);
+                }}
+                order={order}
+                pageNavLabel="Weekly Add source pages"
+                pageSelectAriaLabel="Weekly Add source page"
+                pageSize={pageSize}
+                rangeText={boldCounts(vaultRangeOfTotal(pagination))}
+                totalPages={pagination.totalPages}
               />
-            )}
+            }
+            searchAction={{
+              disabled: false,
+              label: "Search",
+              onClick: () => {
+                setSubmittedFilters(filters.snapshot);
+                filters.setPage(1);
+              }
+            }}
+            searchAriaLabel="Card search"
+            searchInputId="weekly-add-card-search"
+            searchPlaceholder="Search season cards"
+            searchQuery={filters.query}
+            selectedManaColors={filters.manaColors}
+            selectedManaValues={filters.manaValues}
+            selectedRarities={filters.rarities}
+            selectedSetCodes={filters.selectedSetCodes}
+            setCatalog={seasonSets ?? []}
+            setFilterItems={groupSetFilterItems(filterSetsForQuery(seasonSets ?? [], filters.setFilterQuery))}
+            setFilterQuery={filters.setFilterQuery}
           />
         </div>
-      ) : null}
 
-      {picks.length === 0 ? (
-        <p>No cards picked yet.</p>
-      ) : (
-        <>
-          <div className="table-container">
-            <table aria-label="Weekly Add picks" className="table is-fullwidth is-narrow psl-import-review-table">
-              <thead>
-                <tr>
-                  {["Qty", "Card", "Set", "Finish", "Remove"].map((header) => (
-                    <th key={header} scope="col">
-                      {header}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody ref={picksBodyRef}>
-                {pagePicks.map(([key, item], row) => (
-                  <tr key={key}>
-                    <td>
-                      <input
-                        aria-label={`${pickLabel(item)} quantity`}
-                        className="input is-small psl-weekly-add-quantity"
-                        min="0"
-                        onChange={(event) => updatePick(item.card, item.finish, () => Number(event.target.value))}
-                        type="number"
-                        value={item.quantity}
-                      />
-                    </td>
-                    <td>{item.card.name}</td>
-                    <td>{item.card.set.code.toUpperCase()}</td>
-                    <td>
-                      <div className="select is-small">
-                        <select
-                          aria-label={`${pickLabel(item)} finish`}
-                          data-pick-key={key}
-                          onChange={(event) => changePickFinish(key, item.card.id, event.target.value as CardFinish)}
-                          value={item.finish}
-                        >
-                          {printingFinishes(item).map((finish) => (
-                            <option key={finish} value={finish}>
-                              {finish}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </td>
-                    <td>
-                      <button
-                        aria-label={`Remove ${pickLabel(item)} from Weekly Add`}
-                        className="button is-small psl-vault-toolbar-button"
-                        onClick={() => removePick(key, row, item)}
-                        type="button"
-                      >
-                        Remove
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <RowPager onPageChange={setPicksPage} page={currentPicksPage} pageSize={PICKS_PAGE_SIZE} total={picks.length} />
-        </>
-      )}
+        <VaultCardResultSurface
+          className="psl-vault-card-scroll-area psl-vault-card-density-small"
+          fallback={<p className="psl-vault-empty-state">{fallbackMessage}</p>}
+          hasResults={searchError === null && pageCards.length > 0}
+          items={pageCards}
+          renderItem={(card) => (
+            <VaultSearchCardTile
+              card={vaultCardFromSearchItem(card)}
+              imageButtonLabel={`${isSelected(card.id) ? "Remove" : "Add"} ${card.name}`}
+              isSelected={isSelected(card.id)}
+              key={card.id}
+              onAdd={() => selectCard(card)}
+              onDecreaseQuantity={() => decreaseCard(card)}
+              onIncreaseQuantity={() => increaseCard(card)}
+              onSelect={() => (isSelected(card.id) ? removeCard(card) : selectCard(card))}
+              onSelectionChange={(checked) => (checked ? selectCard(card) : removeCard(card))}
+              selectedQuantity={cardQuantity(card.id)}
+              selectionMode={true}
+              showActions
+            />
+          )}
+        />
+      </div>
+
+      {/* Focusable from code only: it takes the focus when the last pick on a page goes. */}
+      <aside aria-labelledby="weekly-add-picks-title" className="psl-weekly-add-picks" ref={picksRef} tabIndex={-1}>
+        <Heading id="weekly-add-picks-title">Your picks</Heading>
+        <div className="psl-weekly-add-picks-count">
+          <p>{`${countLabel(pickedCards, "card")} · ${formatCount(cardsLeftThisWeek)} left this week`}</p>
+          {allowanceNote ? <p>{allowanceNote}</p> : null}
+        </div>
+        {picks.length === 0 ? (
+          <p className="psl-weekly-add-no-picks">No cards picked yet.</p>
+        ) : (
+          <>
+            {/* Explicit role: Safari drops list semantics from an unstyled list. */}
+            <ul aria-label="Weekly Add picks" role="list">
+              {pagePicks.map(([key, item], row) => (
+                <li className="psl-weekly-add-pick" key={key}>
+                  <VaultCardStepper
+                    cardName={pickLabel(item)}
+                    onDecrease={() => updatePick(item.card, item.finish, (quantity) => quantity - 1)}
+                    onIncrease={() => updatePick(item.card, item.finish, (quantity) => quantity + 1)}
+                    quantity={item.quantity}
+                  />
+                  <div>
+                    <span>{item.card.name}</span>
+                    <small>{item.card.set.code.toUpperCase()}</small>
+                  </div>
+                  <div className="select is-small">
+                    <select
+                      aria-label={`${pickLabel(item)} finish`}
+                      data-pick-key={key}
+                      onChange={(event) => changePickFinish(key, item.card.id, event.target.value as CardFinish)}
+                      value={item.finish}
+                    >
+                      {printingFinishes(item).map((finish) => (
+                        <option key={finish} value={finish}>
+                          {formatDisplayLabel(finish)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <button
+                    aria-label={`Remove ${pickLabel(item)} from Weekly Add`}
+                    className="psl-icon-action"
+                    onClick={() => removePick(key, row, item)}
+                    type="button"
+                  >
+                    <X aria-hidden="true" className="psl-vault-icon" size={14} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <RowPager
+              noun="pick"
+              onPageChange={setPicksPage}
+              page={currentPicksPage}
+              pageSize={PICKS_PAGE_SIZE}
+              total={picks.length}
+            />
+          </>
+        )}
+      </aside>
     </div>
   );
 }

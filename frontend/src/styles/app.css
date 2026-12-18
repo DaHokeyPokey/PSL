@@ -55,6 +55,7 @@
   --field-bg: #120e0b;
   --danger-text: #ec9a80;
   --danger-border: rgba(210, 106, 75, 0.6);
+  --psl-meter-over: #d26a4b;
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
@@ -161,6 +162,7 @@
   --field-bg: var(--input-bg);
   --danger-text: #873b2c;
   --danger-border: rgba(135, 59, 44, 0.6);
+  --psl-meter-over: #873b2c;
   --psl-blue-soft: rgba(39, 77, 115, 0.16);
   --psl-green-soft: rgba(45, 95, 63, 0.15);
   --psl-red-soft: rgba(135, 59, 44, 0.14);
@@ -2306,6 +2308,14 @@ a.button:where(:hover, :focus-visible) {
 
 .button.is-small.psl-button-icon {
   width: 1.875rem;
+}
+
+/* A list footer's ‹ ›, 26px (#702). */
+.button.psl-button-mini {
+  width: 1.625rem;
+  height: 1.625rem;
+  min-block-size: 1.625rem;
+  font-family: var(--psl-font-ui);
 }
 
 /* The mockups' .btn.primary keeps .btn's 1px border, which Bulma's primary drops (#791). */
@@ -9696,6 +9706,19 @@ html.psl-document-vault {
   white-space: nowrap;
 }
 
+/* A bar with links beside its count keeps them together at the start (#702). */
+.psl-vault-results-count:has(+ .psl-vault-results-actions) {
+  margin-right: 0;
+}
+
+.psl-vault-results-actions {
+  display: flex;
+  flex-wrap: wrap;
+  margin-right: auto;
+  gap: 0.5rem;
+  white-space: nowrap;
+}
+
 .psl-vault-results-count b {
   color: var(--text-primary);
   font-weight: 600;
@@ -9919,6 +9942,28 @@ html.psl-document-vault {
   color: var(--text-primary);
 }
 
+/* The Weekly Add's Add under a card that isn't picked, where its stepper will be (#702). */
+.psl-vault-card-add {
+  box-sizing: border-box;
+  height: 1.75rem;
+  min-block-size: 1.75rem;
+  margin-top: 0.3125rem;
+  padding: 0;
+  border: 1px dashed var(--border-color-strong);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--psl-font-ui);
+  font-size: 0.78125rem;
+  cursor: pointer;
+}
+
+.psl-vault-card-add:hover,
+.psl-vault-card-add:focus-visible {
+  border-color: var(--accent-gold);
+  color: var(--text-primary);
+}
+
 /* The table's stepper is 24×72 (#788). */
 .psl-vault-card-table .psl-vault-card-stepper {
   width: 4.5rem;
@@ -10020,19 +10065,28 @@ html.psl-document-vault {
 }
 
 .psl-active-deck-meter {
-  position: relative;
   flex: 1 1 6rem;
+}
+
+/* The mockups' .meter, components/Meter.tsx: the open deck's size, a Collection's sets and the Weekly Add's limits. */
+.psl-meter {
+  position: relative;
+  display: block;
   height: 0.5rem;
   overflow: hidden;
   border-radius: 4px;
   background: var(--surface-overlay);
 }
 
-.psl-active-deck-meter > i {
+.psl-meter > i {
   position: absolute;
   inset: 0 auto 0 0;
   border-radius: inherit;
   background: var(--accent-gold);
+}
+
+.psl-meter.is-over > i {
+  background: var(--psl-meter-over);
 }
 
 /* A Collection's set completion (the mockup's .setdone, #788): sets in two columns beside the value. */
@@ -10066,8 +10120,7 @@ html.psl-document-vault {
   white-space: nowrap;
 }
 
-.psl-collection-sets-list .psl-active-deck-meter {
-  display: block;
+.psl-collection-sets-list .psl-meter {
   height: 0.375rem;
   margin-top: 0.25rem;
 }
@@ -10975,8 +11028,7 @@ td > .psl-included-tag {
   gap: 1rem;
 }
 
-.psl-vault-card-header-actions,
-.psl-vault-selection-actions {
+.psl-vault-card-header-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -10994,7 +11046,6 @@ td > .psl-included-tag {
   gap: 0.2rem;
 }
 
-.button.psl-vault-selection-button,
 .button.psl-vault-source-switch-button {
   min-width: 0;
   white-space: nowrap;
@@ -11983,24 +12034,383 @@ td > .psl-included-tag {
   grid-template-columns: minmax(0, 1fr);
 }
 
-/* The Weekly Add picker holds the Vault filter bar and a card grid, so it needs a wide, scrolling dialog. */
-.psl-vault-modal:has(.psl-weekly-add-vault) {
-  width: min(72rem, 100%);
-  max-height: calc(100dvh - 2rem);
-  overflow-y: auto;
-  grid-template-columns: minmax(0, 1fr);
+/* The Weekly Add (#702), frames 4 to 6 of the card search mockup: one header row over content that reaches the edges.
+   The panel is the mockup's 1440px frame in the page's dialog, and the whole of its own window. */
+.psl-headed-panel {
+  display: flex;
+  flex-direction: column;
 }
 
-.psl-weekly-add-vault,
+.psl-vault-modal.psl-headed-panel {
+  gap: 0;
+  width: min(90rem, 100%);
+  padding: 0;
+  border-color: var(--border-color-strong);
+  border-radius: 10px;
+  background: var(--bg-primary);
+}
+
+/* The cards and the picks each scroll under the header, so the panel keeps one height. */
+.psl-vault-modal.psl-headed-panel:has(> .psl-weekly-add-vault) {
+  height: calc(100dvh - 2rem);
+}
+
+/* Its panes scroll on their own; Bulma would draw an empty page scrollbar beside them. */
+html:has(.psl-viewer-window.has-own-header) {
+  overflow-y: auto;
+}
+
+.psl-main:has(> .container > .psl-viewer-window.has-own-header) {
+  padding: 0;
+}
+
+.psl-main > .container:has(> .psl-viewer-window.has-own-header) {
+  max-width: none;
+}
+
+.psl-viewer-window.has-own-header > .psl-headed-panel {
+  height: 100dvh;
+}
+
+.psl-headed-panel > .psl-window-blocked-note {
+  flex: none;
+  margin: 0.75rem 1rem;
+}
+
+.psl-weekly-add-header {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-primary);
+}
+
+.psl-weekly-add-header > img {
+  flex: none;
+  width: 2.375rem;
+  height: 2.375rem;
+}
+
+.psl-weekly-add-header > .psl-weekly-add-title {
+  margin: 0 0.25rem 0 0;
+  color: var(--text-primary);
+  font-family: var(--psl-font-display);
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: normal;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.psl-weekly-add-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 9.375rem;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: normal;
+  white-space: nowrap;
+}
+
+.psl-weekly-add-stat b,
+.psl-weekly-add-sentence b {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.psl-weekly-add-stat.is-over b {
+  color: var(--danger-text);
+}
+
+.psl-weekly-add-stat > .psl-meter {
+  height: 0.375rem;
+}
+
+/* The mockups' .badge: a 28px pill for a deadline, red with a lock once it has passed (#702). */
+.psl-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 1.75rem;
+  padding: 0.125rem 0.625rem;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 14px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+  line-height: normal;
+  white-space: nowrap;
+}
+
+.psl-badge.is-locked {
+  border-color: var(--danger-border);
+  background: var(--psl-red-soft);
+}
+
+.psl-weekly-add-sentence {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.90625rem;
+}
+
+/* The buttons wrap to the next line together, at its end. */
+.psl-weekly-add-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  margin-left: auto;
+}
+
+/* The mockups' .errstrip: what is wrong, edge to edge under a header row (#702). */
+.psl-error-strip {
+  flex: none;
+  margin: 0;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--danger-border);
+  background: var(--psl-red-soft);
+  color: var(--psl-error-text);
+  font-size: 0.84375rem;
+}
+
+.psl-weekly-add-vault {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr) 20rem;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
 .psl-weekly-add-cards {
   display: grid;
-  gap: 0.75rem;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--border-color);
 }
 
-/* A Bulma input fills its cell, so without a width the picks table could squeeze the Qty column shut. */
-.psl-weekly-add-quantity {
-  width: 5rem;
+/* The Vault's rows without its panel's box: here the pane is the box. */
+.psl-weekly-add-cards > .psl-vault-search-panel {
+  gap: 0.625rem;
+  padding: 0.75rem 0.875rem 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.psl-weekly-add-cards .psl-vault-results-bar {
+  margin-inline: -0.875rem;
+  padding: 0.5rem 0.875rem;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.psl-weekly-add-cards > .psl-vault-card-scroll-area {
+  height: 100%;
+  max-height: none;
+  padding: 0.875rem;
+  scrollbar-gutter: auto;
+}
+
+.psl-weekly-add-picks {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--psl-panel-bg);
+}
+
+.psl-weekly-add-picks > :is(h2, h3) {
+  margin: 0;
+  padding: 0.875rem 1rem 0.25rem;
+  color: var(--text-primary);
+  font-family: var(--psl-font-display);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: normal;
+  text-transform: uppercase;
+}
+
+.psl-weekly-add-picks-count {
+  padding: 0 1rem 0.625rem;
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: normal;
+}
+
+.psl-weekly-add-picks p {
+  margin: 0;
+}
+
+.psl-weekly-add-picks > .psl-weekly-add-no-picks {
+  padding: 0.5625rem 1rem;
+  color: var(--text-secondary);
+  font-size: 0.84375rem;
+}
+
+.psl-weekly-add-picks > ul {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  scrollbar-width: thin;
+}
+
+.psl-weekly-add-pick {
+  display: grid;
+  grid-template-columns: 4.625rem minmax(0, 1fr) auto 1.125rem;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5625rem 1rem;
+  border-bottom: 1px solid rgba(201, 163, 95, 0.08);
+  font-size: 0.84375rem;
+  line-height: normal;
+  overflow-wrap: anywhere;
+}
+
+.psl-weekly-add-pick small {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+.psl-weekly-add-pick .psl-vault-card-stepper {
+  height: 1.625rem;
+  margin: 0;
+}
+
+.psl-weekly-add-pick .psl-vault-card-step-button {
+  min-block-size: 1.5rem;
+}
+
+.psl-weekly-add-pick .select.is-small,
+.psl-weekly-add-pick .select.is-small select {
+  height: 1.625rem;
+  min-block-size: 1.625rem;
+  font-size: 0.75rem;
+}
+
+.psl-weekly-add-pick .select.is-small select {
+  padding: 0 1.5rem 0 0.5rem;
+}
+
+/* × keeps its 24px target (#684), centered over the mockup's 18px column. */
+.psl-weekly-add-pick > .psl-icon-action {
+  margin-inline: -0.1875rem;
+  color: var(--text-secondary);
+}
+
+/* The mockups' .picksfoot: a list's range at its start and ‹ › at its end (#702). */
+.psl-list-pager {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.625rem 1rem;
+  border-top: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: 0.78125rem;
+}
+
+.psl-list-pager > p {
+  margin-right: auto;
+}
+
+.psl-weekly-add-message {
+  display: grid;
+  gap: 0.5rem;
+  min-height: 0;
+  padding: 1rem 1.25rem 1.375rem;
+  overflow-y: auto;
+}
+
+.psl-weekly-add-message > p {
+  margin: 0;
+}
+
+/* Three columns, or as many 12rem ones as fit. */
+.psl-weekly-add-locked-items {
+  margin: 0;
+  padding: 0;
+  columns: 3 12rem;
+  font-size: 0.875rem;
+  list-style: none;
+}
+
+.psl-weekly-add-locked-items > li {
+  padding: 0.3125rem 0;
+  border-bottom: 1px solid rgba(201, 163, 95, 0.08);
+  break-inside: avoid;
+}
+
+.psl-weekly-add-locked-items b {
+  margin-right: 0.125rem;
+  color: var(--accent-gold-hover);
+  font-weight: 600;
+}
+
+.psl-weekly-add-locked-items small {
+  color: var(--text-secondary);
+}
+
+/* On a phone, or a screen too short for two panes under the header, the panel scrolls as one: the cards keep their own
+   scroll area, as before, and the picks follow them. */
+@media screen and (max-width: 768px), screen and (max-height: 480px) {
+  .psl-vault-modal.psl-headed-panel:has(> .psl-weekly-add-vault),
+  .psl-viewer-window.has-own-header > .psl-headed-panel {
+    height: auto;
+  }
+
+  .psl-weekly-add-vault {
+    flex: none;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+  }
+
+  .psl-weekly-add-cards {
+    border-right: 0;
+  }
+
+  .psl-weekly-add-cards > .psl-vault-card-scroll-area {
+    height: auto;
+    max-height: clamp(24rem, calc(100vh - 21rem), 58rem);
+  }
+
+  .psl-weekly-add-picks {
+    border-top: 1px solid var(--border-color);
+  }
+
+  .psl-weekly-add-picks > ul,
+  .psl-weekly-add-message {
+    flex: none;
+    overflow-y: visible;
+  }
+}
+
+/* The header wraps on a phone, with the two meters on its first line (#674). */
+@media screen and (max-width: 768px) {
+  .psl-weekly-add-stat {
+    flex: 1 1 calc(50% - 0.5rem);
+    order: -1;
+    min-width: 0;
+    white-space: normal;
+  }
+
+  .psl-badge {
+    white-space: normal;
+  }
 }
 
 .psl-import-summary {

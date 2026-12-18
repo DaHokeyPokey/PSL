@@ -12,7 +12,8 @@ const VIEWER_WINDOW_SIZES = {
   rules: [760, 850],
   // A saved rules version waiting on its Restore keeps a window apart from the season rules (#755).
   "rules-version": [760, 850],
-  "weekly-add": [1200, 900]
+  // As wide as its mockup, so its header stays one row (#702).
+  "weekly-add": [1440, 900]
 } as const;
 
 export type ViewerWindowKind = keyof typeof VIEWER_WINDOW_SIZES;
@@ -203,11 +204,14 @@ export function viewerWindowTitle(pathname: string): string {
 // A viewer's own window: a slim PSL header with the window's title, then only the viewer.
 export function ViewerWindowFrame({
   children,
+  hasOwnHeader = false,
   isLoading = false,
   loadError = null,
   title
 }: {
   children?: ReactNode;
+  // The viewer has its own header row and fills the window with it, as the Weekly Add does (#702).
+  hasOwnHeader?: boolean;
   isLoading?: boolean;
   loadError?: string | null;
   title: string;
@@ -217,11 +221,13 @@ export function ViewerWindowFrame({
   }, [title]);
 
   return (
-    <section className="psl-viewer-window">
-      <header className="psl-viewer-window-header">
-        <img alt="" className="psl-viewer-window-symbol" height="32" src="/psl-symbol.png" width="32" />
-        <h1 className="title is-5">{title}</h1>
-      </header>
+    <section className={hasOwnHeader ? "psl-viewer-window has-own-header" : "psl-viewer-window"}>
+      {hasOwnHeader ? null : (
+        <header className="psl-viewer-window-header">
+          <img alt="" className="psl-viewer-window-symbol" height="32" src="/psl-symbol.png" width="32" />
+          <h1 className="title is-5">{title}</h1>
+        </header>
+      )}
       {loadError ? (
         <div className="notification is-warning is-light" role="alert">
           {loadError}

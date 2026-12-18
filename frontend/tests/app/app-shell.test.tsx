@@ -5105,7 +5105,7 @@ describe("Home page (#742, #744)", () => {
     expect(within(dialog).getByText("Your browser blocked the window, so it's shown here.")).toBeTruthy();
 
     packsRemaining = "1 pack (15 cards) left of 15";
-    await user.click(await within(dialog).findByRole("button", { name: "Save Weekly Add" }));
+    await user.click(await within(dialog).findByRole("button", { name: /^Save Weekly Add · / }));
     await confirmStep(user, "Save Weekly Add");
 
     expect(await within(weeklyAdd).findByText("1 pack left")).toBeTruthy();

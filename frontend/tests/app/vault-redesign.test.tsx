@@ -1052,7 +1052,7 @@ describe("Deck editor, deck library and Season page drawn as the mockup (#788)",
     const list = screen.getByRole("list", { name: "Set completion" });
     const row = within(list).getByRole("listitem");
     expect(row.textContent).toBe("Star Trek: 212 / 290");
-    const meter = row.querySelector(".psl-active-deck-meter > i") as HTMLElement;
+    const meter = row.querySelector(".psl-meter > i") as HTMLElement;
     expect(meter.style.width).toBe(`${(212 / 290) * 100}%`);
     expect(screen.getByText("Value $412.50")).toBeTruthy();
     expect(screen.getByText("14 cards have no price")).toBeTruthy();

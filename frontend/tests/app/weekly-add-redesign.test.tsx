@@ -1,0 +1,527 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+
+import { AppRoutes } from "../../src/routes/AppRoutes";
+import { confirmStep, findStepDialog } from "../confirmStep";
+import { cascadedValue, DESKTOP_VIEWPORT, PHONE_VIEWPORT } from "../cssCascade";
+import { MemoryDataRouter } from "../dataRouter";
+import {
+  BASE_SEARCH_CARDS,
+  jsonResponse,
+  renderSeasonVaultRoute,
+  requestUrl,
+  resultsCount,
+  vaultRouteFetch
+} from "./vault-test-support";
+
+// Frames 4 to 6 of PSL mockups/psl-card-search-weekly-add-mockup.html (#702), in the Weekly Add's own window unless a
+// test opens the in-page dialog. Saving, loading and refreshing are covered in vault-persistence.test.tsx.
+
+type Pick = { card: unknown; finish: string; quantity: number };
+
+const [BOLT, , , , ORNITHOPTER] = BASE_SEARCH_CARDS;
+const DEADLINE = "Open until your next match starts";
+
+// Stored week 3 is Week 2 and stored week 2 is Week 1 (#451). Week 2 is open and Week 1 is locked.
+function serveWeeklyAdd({
+  allowance = {},
+  finishes,
+  items = [],
+  lockedItems = []
+}: {
+  allowance?: Record<string, unknown>;
+  finishes?: string[];
+  items?: Pick[];
+  lockedItems?: Pick[];
+} = {}) {
+  const saved = items.reduce((total, item) => total + item.quantity, 0);
+  const lockedSaved = lockedItems.reduce((total, item) => total + item.quantity, 0);
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input);
+    if (url.pathname.endsWith("/seasons/season-1")) {
+      return jsonResponse({ season: SEASON });
+    }
+    if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+      const week = Number(url.searchParams.get("week_number"));
+      const isLocked = week === 2;
+      return jsonResponse({
+        submission: {
+          week_number: week,
+          items: isLocked ? lockedItems : items,
+          allowance: {
+            week_number: week,
+            allowance_cards: 84,
+            submitted_cards: isLocked ? lockedSaved : saved,
+            remaining_cards: 84 - (isLocked ? lockedSaved : saved),
+            season_card_cap: 210,
+            season_submitted_cards: saved,
+            season_remaining_cards: 210 - saved,
+            eligible: true,
+            bye_cards: 0,
+            open_weeks: [{ week_number: 3, closes_at: null, closes_with: "next_match", eligible: true, submitted_cards: 0 }],
+            locked_weeks: [{ week_number: 2, submitted_cards: lockedSaved }],
+            ...allowance
+          }
+        }
+      });
+    }
+    if (finishes && url.pathname.endsWith("/cards/search")) {
+      return jsonResponse({
+        items: [{ ...BOLT, finishes }],
+        pagination: { limit: 100, offset: 0, has_more: false, total_count: 1 }
+      });
+    }
+    return vaultRouteFetch()(input, init);
+  });
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  return fetchMock;
+}
+
+const SEASON = {
+  id: "season-1",
+  name: "Season 5",
+  status: "active",
+  catch_up: false,
+  catch_up_finished_at: null,
+  in_catch_up: false,
+  weekly_add_current_week: 3,
+  selected_set: { id: "set-1", code: "m10", name: "Magic 2010" },
+  selected_set_id: "set-1",
+  secondary_selected_set: null,
+  secondary_selected_set_id: null,
+  season_start_date: "2026-11-29",
+  week_start_day: "sunday",
+  business_timezone: "UTC",
+  season_end_date: "2027-02-27",
+  playoff_start_date: "2027-03-07",
+  playoff_end_date: "2027-03-14",
+  playoff_slots: 4,
+  participant_limit: 8,
+  deck_minimum_size: 40,
+  initial_pack_count: 6,
+  season_pack_count: 15,
+  secondary_season_pack_count: 0,
+  include_commissioner_as_member: true,
+  max_copies_per_card: null,
+  active_participant_count: 2,
+  pending_invite_count: 0,
+  current_user_role: "member",
+  user_is_participant: true,
+  user_has_pending_invite: false,
+  lifecycle_phase: "regular_season",
+  can_publish: false,
+  publish_blockers: [],
+  can_archive: false,
+  auto_archive_due_at: null
+};
+
+// The Weekly Add in its own window; `week` is the stored week it opens on.
+async function openWindow(options: Parameters<typeof serveWeeklyAdd>[0] & { week?: number } = {}) {
+  const fetchMock = serveWeeklyAdd(options);
+  const user = userEvent.setup();
+  render(
+    <MemoryDataRouter initialEntries={[`/window/seasons/season-1/weekly-add?week=${options.week ?? 3}`]}>
+      <AppRoutes />
+    </MemoryDataRouter>
+  );
+  const weeklyAdd = await screen.findByRole("region", { name: "Weekly Add" });
+  return { fetchMock, header: weeklyAdd.querySelector("header") as HTMLElement, user, weeklyAdd };
+}
+
+async function openPicker(options: Parameters<typeof openWindow>[0] = {}) {
+  const opened = await openWindow(options);
+  await within(opened.weeklyAdd).findByRole("article", { name: "Lightning Bolt" });
+  const picks = within(opened.weeklyAdd).getByRole("complementary", { name: "Your picks" });
+  return { ...opened, picks, tile: (name: string) => within(opened.weeklyAdd).getByRole("article", { name }) };
+}
+
+const pick = (card: unknown, quantity: number, finish = "nonfoil"): Pick => ({ card, finish, quantity });
+
+// Saved picks named Pick 1, Pick 2, … of one copy each.
+const numberedPicks = (count: number) =>
+  Array.from({ length: count }, (_, index) =>
+    pick({ ...BOLT, id: `pick-${index + 1}`, name: `Pick ${index + 1}` }, 1)
+  );
+
+// A meter's text beside its bar, such as "This week 12 of 84 used".
+function stats(header: HTMLElement) {
+  return [...header.querySelectorAll<HTMLElement>(".psl-weekly-add-stat")].map((stat) => ({
+    bar: stat.querySelector<HTMLElement>(".psl-meter") as HTMLElement,
+    stat,
+    text: stat.textContent
+  }));
+}
+
+describe("Weekly Add: an open week (frame 4, #702)", () => {
+  it("puts the title, week, both meters, the deadline and the actions in one header row", async () => {
+    const { header, weeklyAdd } = await openPicker({ items: [pick(BOLT, 8), pick(ORNITHOPTER, 4)] });
+
+    expect(within(header).getByRole("heading", { level: 1 }).textContent).toBe("Weekly Add");
+    const week = within(header).getByRole("combobox", { name: "Week" }) as HTMLSelectElement;
+    // Week 2 is the season's second week from its start date; a locked week only says it is locked.
+    expect(within(week).getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Week 1 (locked)",
+      "Week 2 · Dec 6 – Dec 12"
+    ]);
+    expect(week.value).toBe("3");
+
+    const [weekStat, seasonStat] = stats(header);
+    expect(weekStat?.text).toBe("This week 12 of 84 used");
+    expect(weekStat?.stat.querySelector("b")?.textContent).toBe("12 of 84");
+    expect(parseFloat((weekStat?.bar.firstElementChild as HTMLElement).style.width)).toBeCloseTo(14.29, 1);
+    expect(seasonStat?.text).toBe("Season 12 of 210 used");
+    expect(parseFloat((seasonStat?.bar.firstElementChild as HTMLElement).style.width)).toBeCloseTo(5.71, 1);
+    expect(within(header).getByText(DEADLINE).className).toContain("psl-badge");
+
+    expect(within(header).getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Cancel",
+      "Import",
+      "Save Weekly Add · 12"
+    ]);
+    // The header is the whole top of the window: no second title bar, and no five lines of text under it.
+    expect(document.querySelector(".psl-viewer-window-header")).toBeNull();
+    expect(document.title).toBe("Weekly Add · Week 2 · PSL");
+    expect(within(weeklyAdd).queryByText(/allowed|^Selected:/)).toBeNull();
+  });
+
+  it("draws the header, meters and badge at the mockup's sizes", async () => {
+    const { header, weeklyAdd } = await openPicker({ items: [pick(BOLT, 12)] });
+    const value = (element: Element, property: string | string[]) => cascadedValue(element, property);
+
+    expect(value(header, "display")).toBe("flex");
+    expect(value(header, "flex-wrap")).toBe("wrap");
+    expect(value(header, "gap")).toBe("0.75rem");
+    expect(value(header, "padding")).toBe("0.75rem 1rem");
+    expect(value(header, "border-bottom")).toBe("1px solid var(--border-color)");
+
+    const logo = header.querySelector("img") as HTMLElement;
+    expect(logo.getAttribute("src")).toBe("/psl-symbol.png");
+    expect(value(logo, "width")).toBe("2.375rem");
+    const title = within(header).getByRole("heading", { name: "Weekly Add" });
+    expect(value(title, "font-size")).toBe("1.25rem");
+    expect(value(title, "text-transform")).toBe("uppercase");
+    expect(value(title, "letter-spacing")).toBe("0.03em");
+
+    const [week] = stats(header);
+    expect(value(week?.stat as HTMLElement, "min-width")).toBe("9.375rem");
+    expect(value(week?.stat as HTMLElement, "font-size")).toBe("0.8125rem");
+    expect(value(week?.bar as HTMLElement, "height")).toBe("0.375rem");
+    expect(value(week?.bar.firstElementChild as HTMLElement, "background")).toBe("var(--accent-gold)");
+    const badge = within(header).getByText(DEADLINE);
+    expect(value(badge, ["height", "min-height"])).toBe("1.75rem");
+    expect(value(badge, "font-size")).toBe("0.8125rem");
+
+    // The window is the mockup's frame: its two panes fill the screen and scroll on their own.
+    const body = weeklyAdd.querySelector(".psl-weekly-add-vault") as HTMLElement;
+    expect(value(body, "grid-template-columns")).toBe("minmax(0, 1fr) 20rem");
+    expect(value(document.querySelector("main") as HTMLElement, "padding")).toBe("0");
+    expect(value(weeklyAdd, "height")).toBe("100dvh");
+    // The panes scroll on their own, so the window has no empty scrollbar beside them.
+    expect(value(document.documentElement, "overflow-y")).toBe("auto");
+  });
+
+  it("keeps the meters on the header's first line on a phone, with the picks under the cards", async () => {
+    const { header, weeklyAdd } = await openPicker({ items: [pick(BOLT, 12)] });
+    const order = (element: Element, viewport = PHONE_VIEWPORT) => cascadedValue(element, "order", [], viewport);
+
+    for (const { stat } of stats(header)) {
+      expect(order(stat)).toBe("-1");
+      // Two meters and their gap share the phone's one line.
+      expect(cascadedValue(stat, "min-width", [], PHONE_VIEWPORT)).toBe("0");
+      expect(order(stat, DESKTOP_VIEWPORT)).toBeUndefined();
+    }
+    expect(order(within(header).getByRole("heading", { name: "Weekly Add" }))).toBeUndefined();
+
+    const body = weeklyAdd.querySelector(".psl-weekly-add-vault") as HTMLElement;
+    expect(cascadedValue(body, "grid-template-columns", [], PHONE_VIEWPORT)).toBe("minmax(0, 1fr)");
+    expect(cascadedValue(weeklyAdd, "height", [], PHONE_VIEWPORT)).toBe("auto");
+  });
+
+  it("uses the same header in the page's own dialog, named by its title and left with Cancel or Escape", async () => {
+    serveWeeklyAdd({ items: [pick(BOLT, 12)] });
+    const user = userEvent.setup();
+    renderSeasonVaultRoute();
+    const open = await screen.findByRole("button", { name: "Weekly Add" });
+    await waitFor(() => expect(open.getAttribute("aria-disabled")).toBe("false"));
+    await user.click(open);
+
+    const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    const header = dialog.querySelector("header") as HTMLElement;
+    expect(within(header).getByRole("heading", { level: 2, name: "Weekly Add" })).toBeTruthy();
+    expect(stats(header).map(({ text }) => text)).toEqual(["This week 12 of 84 used", "Season 12 of 210 used"]);
+    // The mockup has no × beside Cancel.
+    expect(within(dialog).queryByRole("button", { name: "Close Weekly Add" })).toBeNull();
+    expect(cascadedValue(dialog, "padding")).toBe("0");
+    expect(cascadedValue(dialog, "width")).toBe("min(90rem, 100%)");
+
+    await user.click(within(header).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "Weekly Add" })).toBeNull();
+    await user.click(open);
+    await screen.findByRole("dialog", { name: "Weekly Add" });
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Weekly Add" })).toBeNull();
+  });
+
+  it("searches with the Vault's filter row, removable chips and results bar, with the cards always shown", async () => {
+    const { user, weeklyAdd } = await openPicker();
+    const search = within(weeklyAdd);
+
+    expect(search.queryByRole("button", { name: /^(Hide|Show) cards$/ })).toBeNull();
+    expect(weeklyAdd.querySelector(".psl-vault-filter-row")).not.toBeNull();
+    const bar = weeklyAdd.querySelector(".psl-vault-results-bar") as HTMLElement;
+    expect(within(bar).getByText(resultsCount("1–2 of 2"))).toBeTruthy();
+    expect(within(bar).getByLabelText("Order source cards")).toBeTruthy();
+    expect(within(bar).getByLabelText("Cards per page")).toBeTruthy();
+    expect(within(bar).getByRole("navigation", { name: "Weekly Add source pages" })).toBeTruthy();
+
+    await user.click(search.getByRole("button", { name: /^Rarity/ }));
+    await user.click(search.getByLabelText("Common"));
+    await user.click(search.getByRole("button", { name: "Search" }));
+    expect(await search.findByText(resultsCount("1 of 1"))).toBeTruthy();
+    expect(search.getByRole("button", { name: "Remove filter: Common" })).toBeTruthy();
+
+    await user.click(search.getByRole("button", { name: "Clear all" }));
+    expect(await search.findByText(resultsCount("1–2 of 2"))).toBeTruthy();
+    expect(search.queryByRole("button", { name: "Remove filter: Common" })).toBeNull();
+  });
+
+  it("adds one of each card on the page and clears every pick from the results bar", async () => {
+    const { header, user, weeklyAdd } = await openPicker({ items: [pick(BOLT, 3)] });
+    const addAll = within(weeklyAdd).getByRole("button", { name: "Add 1 of each on this page" }) as HTMLButtonElement;
+
+    // A card already picked keeps its copies, as All did.
+    await user.click(addAll);
+    expect(within(header).getByRole("button", { name: "Save Weekly Add · 4" })).toBeTruthy();
+    expect(addAll.disabled).toBe(true);
+
+    await user.click(within(weeklyAdd).getByRole("button", { name: "Clear all picks" }));
+    expect(within(header).getByRole("button", { name: "Save Weekly Add · 0" })).toBeTruthy();
+    expect(addAll.disabled).toBe(false);
+  });
+
+  it("shows Add under an unpicked card and the stepper and ×N once it is picked, and keeps the focus there", async () => {
+    const { header, tile, user } = await openPicker();
+    const bolt = tile("Lightning Bolt");
+    const add = within(bolt).getByRole("button", { name: "Add one Lightning Bolt" });
+    expect(add.textContent).toBe("Add");
+    expect(cascadedValue(add, "border")).toBe("1px dashed var(--border-color-strong)");
+    expect(cascadedValue(add, ["height", "min-block-size"])).toBe("1.75rem");
+    // Add takes the place of the Vault's rarity and number.
+    expect(bolt.querySelector(".psl-vault-card-meta")).toBeNull();
+    expect(bolt.querySelector(".psl-deck-card-stack-count")).toBeNull();
+
+    add.focus();
+    await user.keyboard("{Enter}");
+    expect(bolt.querySelector(".psl-vault-card-stepper")).not.toBeNull();
+    expect(bolt.querySelector(".psl-deck-card-stack-count")?.textContent).toBe("×1");
+    // Add gave way to the stepper, so its + has the focus; the same keys keep adding.
+    expect(document.activeElement).toBe(within(bolt).getByRole("button", { name: "Add one Lightning Bolt" }));
+    await user.keyboard("{Enter}");
+    expect(within(header).getByRole("button", { name: "Save Weekly Add · 2" })).toBeTruthy();
+
+    const removeOne = within(bolt).getByRole("button", { name: "Remove one Lightning Bolt" });
+    removeOne.focus();
+    await user.keyboard("{Enter}{Enter}");
+    expect(bolt.querySelector(".psl-vault-card-stepper")).toBeNull();
+    expect(document.activeElement).toBe(within(bolt).getByRole("button", { name: "Add one Lightning Bolt" }));
+  });
+
+  it("asks before its checkbox takes a picked card out, with no second delete button on the card", async () => {
+    const { header, tile, user } = await openPicker({ items: [pick(BOLT, 3)] });
+    const bolt = tile("Lightning Bolt");
+    await user.hover(bolt);
+    expect(within(bolt).queryByRole("button", { name: "Delete Lightning Bolt" })).toBeNull();
+
+    await user.click(within(bolt).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    expect(within(await findStepDialog("Remove pick")).getByText("Remove Lightning Bolt from this Weekly Add?")).toBeTruthy();
+    await confirmStep(user, "Remove pick");
+    expect(within(header).getByRole("button", { name: "Save Weekly Add · 0" })).toBeTruthy();
+  });
+});
+
+describe("Weekly Add: Your picks (frame 4, #702)", () => {
+  it("lists each pick with a stepper, its name and set, a finish select and ×, under the cards left this week", async () => {
+    const { picks, user } = await openPicker({
+      allowance: { remaining_cards: 79 },
+      items: [pick(BOLT, 2), pick(ORNITHOPTER, 3)]
+    });
+
+    expect(within(picks).getByRole("heading", { name: "Your picks" })).toBeTruthy();
+    expect(within(picks).getByText("5 cards · 79 left this week")).toBeTruthy();
+    const rows = within(within(picks).getByRole("list", { name: "Weekly Add picks" })).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    const [bolt] = rows as [HTMLElement, HTMLElement];
+    expect(within(bolt).getByText("M10").tagName).toBe("SMALL");
+    expect(within(bolt).getByLabelText("2 selected Lightning Bolt cards").textContent).toBe("2");
+    const finish = within(bolt).getByRole("combobox", { name: "Lightning Bolt finish" }) as HTMLSelectElement;
+    expect([...finish.options].map((option) => option.textContent)).toEqual(["Nonfoil", "Foil"]);
+
+    // The stepper's mousedown guard, for dragging cards, swallows user-event's pointer sequence.
+    fireEvent.click(within(bolt).getByRole("button", { name: "Add one Lightning Bolt" }));
+    expect(within(picks).getByText("6 cards · 78 left this week")).toBeTruthy();
+
+    await user.click(within(bolt).getByRole("button", { name: "Remove Lightning Bolt from Weekly Add" }));
+    await confirmStep(user, "Remove pick");
+    expect(within(picks).queryByText("Lightning Bolt")).toBeNull();
+    expect(within(picks).getByText("3 cards · 81 left this week")).toBeTruthy();
+  });
+
+  it("draws the list at the mockup's sizes and scrolls it on its own", async () => {
+    const { picks } = await openPicker({ items: [pick(BOLT, 2)] });
+    const row = within(picks).getByRole("listitem");
+    expect(cascadedValue(row, "grid-template-columns")).toBe("4.625rem minmax(0, 1fr) auto 1.125rem");
+    expect(cascadedValue(row, "padding")).toBe("0.5625rem 1rem");
+    const stepper = row.querySelector(".psl-vault-card-stepper") as HTMLElement;
+    expect(cascadedValue(stepper, "height")).toBe("1.625rem");
+    expect(cascadedValue(within(row).getByRole("combobox"), "height")).toBe("1.625rem");
+    // × keeps a 24px target in its 18px column (#684).
+    const remove = within(row).getByRole("button", { name: "Remove Lightning Bolt from Weekly Add" });
+    expect(cascadedValue(remove, ["min-inline-size"])).toBe("1.5rem");
+    expect(cascadedValue(row.parentElement as HTMLElement, "overflow-y")).toBe("auto");
+    const next = within(picks).getByRole("button", { name: "Next picks" });
+    expect(cascadedValue(next, "width")).toBe("1.625rem");
+    expect(cascadedValue(next, "height")).toBe("1.625rem");
+    // On a phone the whole panel scrolls, so the list grows with its picks.
+    expect(cascadedValue(row.parentElement as HTMLElement, "overflow-y", [], PHONE_VIEWPORT)).toBe("visible");
+  });
+
+  it("pages the picks 100 at a time, with the pager drawn for a short list too", async () => {
+    const { picks, user } = await openPicker({ items: numberedPicks(101) });
+    expect(within(picks).getByText("1–100 of 101 picks")).toBeTruthy();
+    await user.click(within(picks).getByRole("button", { name: "Next picks" }));
+    expect(within(picks).getByText("101 of 101 picks")).toBeTruthy();
+    expect(within(picks).getAllByRole("listitem")).toHaveLength(1);
+
+    // Taking the page's last pick out moves the focus to the list, which stays.
+    await user.click(within(picks).getByRole("button", { name: "Remove Pick 101 from Weekly Add" }));
+    await confirmStep(user, "Remove pick");
+    expect(within(picks).getByText("1–100 of 100 picks")).toBeTruthy();
+    expect(within(picks).getByRole("button", { name: "Previous picks" }).getAttribute("aria-disabled")).toBe("true");
+    expect(within(picks).getByRole("button", { name: "Next picks" }).getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(picks);
+  });
+
+  it("says when nothing is picked, and keeps the bye pack's note", async () => {
+    const { picks } = await openPicker({ allowance: { allowance_cards: 28, bye_cards: 14, remaining_cards: 28 } });
+    expect(within(picks).getByText("0 cards · 28 left this week")).toBeTruthy();
+    expect(within(picks).getByText("The allowance includes 1 bye pack.")).toBeTruthy();
+    expect(within(picks).getByText("No cards picked yet.")).toBeTruthy();
+    expect(within(picks).queryByRole("button", { name: "Next picks" })).toBeNull();
+  });
+});
+
+describe("Weekly Add: over the allowance (frame 5, #702)", () => {
+  it("turns the week's meter and count red, keeps Save off and says how many cards to remove", async () => {
+    const { header, user, weeklyAdd } = await openPicker({
+      allowance: { remaining_cards: 2, submitted_cards: 82, season_submitted_cards: 82, season_remaining_cards: 128 },
+      items: [pick(BOLT, 82)]
+    });
+    const add = within(weeklyAdd).getByRole("article", { name: "Lightning Bolt" });
+    for (let copies = 0; copies < 5; copies += 1) {
+      fireEvent.click(within(add).getByRole("button", { name: "Add one Lightning Bolt" }));
+    }
+
+    const [week, season] = stats(header);
+    expect(week?.text).toBe("This week 87 of 84 · 3 over");
+    const fill = week?.bar.firstElementChild as HTMLElement;
+    expect(fill.style.width).toBe("100%");
+    expect(cascadedValue(fill, "background")).toBe("var(--psl-meter-over)");
+    expect(cascadedValue(week?.stat.querySelector("b") as HTMLElement, "color")).toBe("var(--danger-text)");
+    // The season still has room, so its meter stays gold.
+    expect(season?.text).toBe("Season 87 of 210 used");
+    expect(cascadedValue(season?.bar.firstElementChild as HTMLElement, "background")).toBe("var(--accent-gold)");
+
+    const strip = within(weeklyAdd).getByText("Too many cards selected: 2 left this week. Remove 3 cards to save.");
+    expect(header.nextElementSibling).toBe(strip);
+    expect(cascadedValue(strip, "padding")).toBe("0.5rem 1rem");
+    const save = within(header).getByRole("button", { name: "Save Weekly Add · 87" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    // The disabled look every button shares (#685), readable rather than gold on gold.
+    expect(cascadedValue(save, "color")).toBe("var(--psl-text-muted) !important");
+
+    for (let copies = 0; copies < 3; copies += 1) {
+      fireEvent.click(within(add).getByRole("button", { name: "Remove one Lightning Bolt" }));
+    }
+    expect(within(weeklyAdd).queryByText(/^Too many cards selected/)).toBeNull();
+    await user.click(within(header).getByRole("button", { name: "Save Weekly Add · 84" }));
+    expect(await findStepDialog("Save Weekly Add")).toBeTruthy();
+  });
+
+  it("counts the cards to remove from the tighter of the week's and the season's limits", async () => {
+    const { header, weeklyAdd } = await openPicker({
+      allowance: { remaining_cards: 2, season_remaining_cards: 1, season_submitted_cards: 209 }
+    });
+    const bolt = within(weeklyAdd).getByRole("article", { name: "Lightning Bolt" });
+    for (let copies = 0; copies < 3; copies += 1) {
+      fireEvent.click(within(bolt).getByRole("button", { name: "Add one Lightning Bolt" }));
+    }
+
+    expect(stats(header).map(({ text }) => text)).toEqual(["This week 3 of 84 used", "Season 212 of 210 · 2 over"]);
+    expect(
+      within(weeklyAdd).getByText("Too many cards selected: 1 left this season. Remove 2 cards to save.")
+    ).toBeTruthy();
+  });
+
+  // A corrected winner can leave a saved week over its new allowance; its cards stay (#527, D-146).
+  it("shows a saved week that is over its allowance in red, and still lets it be saved", async () => {
+    const { header, weeklyAdd } = await openPicker({
+      allowance: { allowance_cards: 14, remaining_cards: 0 },
+      items: [pick(BOLT, 16)]
+    });
+    expect(stats(header)[0]?.text).toBe("This week 16 of 14 · 2 over");
+    expect(within(weeklyAdd).queryByText(/^Too many cards selected/)).toBeNull();
+    expect((within(header).getByRole("button", { name: "Save Weekly Add · 16" }) as HTMLButtonElement).disabled).toBe(
+      false
+    );
+  });
+});
+
+describe("Weekly Add: a locked week (frame 6, #702)", () => {
+  it("shows the lock, one sentence and Close over the list of what was added", async () => {
+    const { header, weeklyAdd } = await openWindow({
+      lockedItems: [pick(BOLT, 2), pick(ORNITHOPTER, 1, "foil"), pick({ ...BOLT, id: "plains", name: "Plains" }, 3)],
+      allowance: { season_submitted_cards: 6, season_remaining_cards: 204 },
+      week: 2
+    });
+
+    const badge = await within(header).findByText("Locked: your next match has started");
+    expect(badge.querySelector("svg")).not.toBeNull();
+    expect(cascadedValue(badge, "border-color")).toBe("var(--danger-border)");
+    const sentence = header.querySelector(".psl-weekly-add-sentence") as HTMLElement;
+    expect(sentence.textContent).toBe("6 of 84 added this week · 204 left for the season");
+    expect([...sentence.querySelectorAll("b")].map((count) => count.textContent)).toEqual(["6 of 84", "204"]);
+    expect(stats(header)).toEqual([]);
+    expect(within(header).getAllByRole("button").map((button) => button.textContent)).toEqual(["Close"]);
+
+    const list = within(weeklyAdd).getByRole("list");
+    expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "2 × Lightning Bolt (Nonfoil)",
+      "1 × Ornithopter (Foil)",
+      "3 × Plains (Nonfoil)"
+    ]);
+    // Three columns on a desktop, and as many 12rem ones as fit on a phone.
+    expect(cascadedValue(list, "columns")).toBe("3 12rem");
+    expect(cascadedValue(list.parentElement as HTMLElement, "padding")).toBe("1rem 1.25rem 1.375rem");
+    expect(within(weeklyAdd).queryByRole("checkbox")).toBeNull();
+  });
+
+  it("says when a locked week has no cards", async () => {
+    const { header, weeklyAdd } = await openWindow({ week: 2 });
+    expect(await within(weeklyAdd).findByText("No cards were added this week.")).toBeTruthy();
+    expect(header.querySelector(".psl-weekly-add-sentence")?.textContent).toBe(
+      "0 of 84 added this week · 210 left for the season"
+    );
+  });
+
+  it("takes Import and Save away as soon as a locked week is chosen, and brings them back on an open one", async () => {
+    const { header, user, weeklyAdd } = await openPicker();
+    await user.selectOptions(within(header).getByRole("combobox", { name: "Week" }), "2");
+    expect(within(header).getAllByRole("button").map((button) => button.textContent)).toEqual(["Close"]);
+    expect(await within(weeklyAdd).findByText("No cards were added this week.")).toBeTruthy();
+
+    await user.selectOptions(within(header).getByRole("combobox", { name: "Week" }), "3");
+    expect(await within(header).findByRole("button", { name: "Save Weekly Add · 0" })).toBeTruthy();
+    expect(within(header).getByRole("button", { name: "Import" })).toBeTruthy();
+  });
+});
