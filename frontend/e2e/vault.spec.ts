@@ -165,20 +165,27 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
       const assertDeckBoxesFit = async (densityName: "Large" | "Small") => {
         await expect(deckBox.locator(".psl-deck-box-card-identity-pip")).toHaveCount(5);
         await assertInside(deckBox.locator(".psl-deck-box-card-identity-pip"), deckBox, `${densityName} pip`);
-        for (const [box, name] of [
-          [deckBox, deckName],
-          [collectionBox, collectionName]
+        // Each part is counted before it's measured, so a missing one can't pass unmeasured (AID-720). A Collection
+        // keeps the default cover, so it has no Change cover action: four to the deck's five.
+        for (const [box, name, count, tag, actionCount] of [
+          [deckBox, deckName, "38 / 40 cards", "Profile", 5],
+          [collectionBox, collectionName, "75 cards", "Collection", 4]
         ] as const) {
           const article = library.getByRole("article", { name: `${name} deck` });
-          await assertInside(article.locator(".psl-deck-home-card-actions button"), article, `${densityName} ${name} action`);
+          const actions = article.locator(".psl-deck-home-card-actions button");
+          await expect(actions).toHaveCount(actionCount);
+          await assertInside(actions, article, `${densityName} ${name} action`);
           // "38 / 40 cards" with PROFILE, and a Collection's count with COLLECTION, the longest tag: Small stacks them
           // (#788 review R6), Large keeps one row where it fits and drops the tag under the count where it doesn't (AID-719).
-          await assertInside(box.locator(".psl-deck-box-card-count"), box, `${densityName} ${name} count`);
-          await assertInside(box.locator(".psl-deck-box-card-context"), box, `${densityName} ${name} tag`);
+          const countText = box.locator(".psl-deck-box-card-count");
+          await expect(countText).toHaveCount(1);
+          await expect(countText).toHaveText(count);
+          await assertInside(countText, box, `${densityName} ${name} count`);
+          const tagText = box.locator(".psl-deck-box-card-context");
+          await expect(tagText).toHaveCount(1);
+          await expect(tagText).toHaveText(tag);
+          await assertInside(tagText, box, `${densityName} ${name} tag`);
         }
-        await expect(deckBox.locator(".psl-deck-box-card-count")).toHaveText("38 / 40 cards");
-        await expect(collectionBox.locator(".psl-deck-box-card-context")).toHaveText("Collection");
-        await expect(library.getByRole("article", { name: `${deckName} deck` }).locator(".psl-deck-home-card-actions button")).toHaveCount(5);
       };
 
       await density.getByRole("button", { name: "Large density" }).click();
