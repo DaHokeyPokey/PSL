@@ -1865,6 +1865,11 @@ function useVaultWorkspace({
       setDecks((currentDecks) =>
         currentDecks.filter((currentDeck) => currentDeck.deckId !== deckToDelete.deckId)
       );
+      // A load of the deck still out is stale now, so its late failure can't come back for a deck that is gone.
+      deckDetailRequestRef.current[deckToDelete.deckId] = (deckDetailRequestRef.current[deckToDelete.deckId] ?? 0) + 1;
+      delete deckDetailLoadOutRef.current[deckToDelete.deckId];
+      delete droppedDeckCardsRef.current[deckToDelete.deckId];
+      setLoadingDeckIds((deckIds) => deckIds.filter((deckId) => deckId !== deckToDelete.deckId));
       setDeckErrors((errors) => errors.filter((error) => error.deckId !== deckToDelete.deckId));
       if (activeDeckId === deckToDelete.deckId) {
         panes.viewChanged();

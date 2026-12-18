@@ -686,7 +686,7 @@ describe("Vault / Deck Builder drawn as its mockup (#788)", () => {
 
     const area = tile.closest(".psl-vault-card-scroll-area") as HTMLElement;
     area.classList.add("psl-vault-card-density-large");
-    // The Vault's Large cards are the size of an open deck's (#797), which has no density of its own.
+    // On a desktop the Vault's Large cards are the size of an open deck's (#797), which has no density of its own.
     const deckArea = document.createElement("div");
     deckArea.className = "psl-vault-card-scroll-area psl-deck-card-scroll-area";
     document.body.append(deckArea);

@@ -2055,6 +2055,27 @@ describe("Each deck's own load", () => {
     expect(await screen.findByText("Deck deleted.")).toBeTruthy();
     expect(within(workspacePane("right")).queryByText(LOAD_FAILURE)).toBeNull();
   });
+
+  // Nothing could clear it again: a deleted deck can't be loaded or deleted.
+  it("shows no failure for a deck deleted while it loaded, and keeps another deck's", async () => {
+    const user = userEvent.setup();
+    const loadsOf = holdTwoDeckLoads();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await openDeckFromHome(user, "Deck 2");
+    await waitFor(() => expect(loadsOf("deck-2")).toHaveLength(1));
+    await act(async () => loadsOf("deck-2")[0]!(jsonResponse({ error: { code: "failed", message: "" } }, { status: 403 })));
+    const deckOne = await switchDeck(user, "Deck 1");
+    await waitFor(() => expect(loadsOf("deck-1")).toHaveLength(1));
+    await user.click(within(deckOne).getByRole("button", { name: "Delete deck" }));
+    await confirmStep(user, "Delete deck");
+    expect(await screen.findByText("Deck deleted.")).toBeTruthy();
+
+    await act(async () => loadsOf("deck-1")[0]!(jsonResponse({ error: { code: "failed", message: "" } }, { status: 500 })));
+    const right = within(workspacePane("right"));
+    expect(right.queryByText(LOAD_FAILURE)).toBeNull();
+    expect(right.getByText(NO_ACCESS)).toBeTruthy();
+  });
 });
 
 describe("Ownership tags from the server's check (#495)", () => {
