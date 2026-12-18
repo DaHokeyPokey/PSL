@@ -393,8 +393,8 @@ describe("Season Pool Hide lands: the same lands hidden in every Season Pool lis
     vi.restoreAllMocks();
   });
 
-  // The land creature and every other land are hidden; the card with a land back keeps its non-land front.
-  const shownCards = ["Helpful Hunter", "Search for Azcanta"];
+  // Only the included Plains is hidden: the lands the player entered stay, a basic Forest too (#797).
+  const shownCards = ["Helpful Hunter", "Forest", "Evolving Wilds", "Dryad Arbor", "Search for Azcanta"];
 
   it("Season Vault Season Pool", async () => {
     const user = userEvent.setup();
@@ -407,7 +407,7 @@ describe("Season Pool Hide lands: the same lands hidden in every Season Pool lis
     expect(within(pool).getByRole("checkbox", { name: "Hide lands" })).toHaveProperty("checked", true);
     expect(within(pool).getAllByRole("article").map((card) => card.getAttribute("aria-label"))).toEqual(shownCards);
     // The Season Vault's pool bar shows its range alone, with lands hidden (#788).
-    expect(pool.querySelector(".psl-vault-results-count")?.textContent).toBe("1–2 of 2 · lands hidden");
+    expect(pool.querySelector(".psl-vault-results-count")?.textContent).toBe("1–5 of 5 · lands hidden");
   });
 
   it("season page pool pop-up", async () => {

@@ -1399,7 +1399,8 @@ describe("Season Pool ownership", () => {
   });
 
   // #469: a hidden land leaves the deck builder's source, so it can't be dragged; the deck keeps the lands it plays.
-  it("hides every land from the Season Pool source with Hide lands and keeps the deck's lands", async () => {
+  // The lands the player entered stay (#797).
+  it("hides the included basic lands from the Season Pool source with Hide lands and keeps the deck's lands", async () => {
     onTestFinished(() => window.localStorage.clear());
     const user = userEvent.setup();
     const poolPanel = await openIncludedPlainsPool(user, [
@@ -1421,13 +1422,13 @@ describe("Season Pool ownership", () => {
 
     await user.click(within(poolPanel).getByRole("checkbox", { name: "Hide lands" }));
 
-    expect(shownCards()).toEqual(["Lightning Bolt", "Search for Azcanta"]);
-    expect(within(poolPanel).getByText(resultsCount("1–2 of 2 · lands hidden"))).toBeTruthy();
+    expect(shownCards()).toEqual(["Dryad Arbor", "Evolving Wilds", "Forest", "Lightning Bolt", "Search for Azcanta"]);
+    expect(within(poolPanel).getByText(resultsCount("1–5 of 5 · lands hidden"))).toBeTruthy();
     expect(within(deckPanel).getByRole("article", { name: "Plains" })).toBeTruthy();
     expect(window.localStorage.getItem("psl.seasonPool.hideLands")).toBe("true");
 
     await searchPaneCards(user, poolPanel, "land");
-    expect(shownCards()).toEqual(["Search for Azcanta"]);
+    expect(shownCards()).toEqual(["Dryad Arbor", "Evolving Wilds", "Forest", "Search for Azcanta"]);
   });
 
   it("stops + at 20 copies of the included Plains, in the grid and the table", async () => {

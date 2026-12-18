@@ -52,7 +52,7 @@ import {
 import { useVaultCardFilters, type VaultCardFilterState } from "./useVaultCardFilters";
 import type { LibraryDensity, LibraryView } from "./LibraryPrimitives";
 import { useDeckCardView, useDeckLibraryDensity } from "./useDeckLibraryView";
-import { isLandCard, useHideLands } from "./useHideLands";
+import { useHideLands } from "./useHideLands";
 import { createVaultWorkspaceRenderers, vaultModuleLabel, vaultPaneHomeLabel } from "./VaultWorkspacePanels";
 import type { DeckNameDraft } from "./ActiveDeckHeader";
 import { CollectionSetPicker } from "./CollectionSetPicker";
@@ -911,7 +911,7 @@ function useVaultWorkspace({
   const searchPagination = vaultSearchPagination(searchResults, searchPageSize, searchPage);
   // After the totals, so hidden lands still count in them.
   const sortedVaultCards = orderVaultCards(
-    [...filteredOwnedCards, ...filteredUnownedCards].filter((card) => !(hideLands && isLandCard(card.typeLine))),
+    [...filteredOwnedCards, ...filteredUnownedCards].filter((card) => !(hideLands && card.isIncluded)),
     vaultOrder
   );
   const vaultPaginationState = vaultPagination(sortedVaultCards.length, vaultPageSize, vaultPage);

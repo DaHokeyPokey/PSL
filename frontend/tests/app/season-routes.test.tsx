@@ -7141,8 +7141,8 @@ describe("season page player card pool pop-up", () => {
     expect(fetchMock.mock.calls.length).toBe(requestsAfterLoad);
   });
 
-  // #469: a land is any card whose front face is a land; a double-faced card with a land back stays.
-  it("hides every land with Hide lands, together with the other filters, and remembers the choice", async () => {
+  // Only the included basic lands: every land the player entered stays, a basic Forest too (#469, #797).
+  it("hides the included basic lands with Hide lands, together with the other filters, and remembers the choice", async () => {
     const user = userEvent.setup();
     const ixalan = { id: "set-2", code: "xln", name: "Ixalan", released_at: "2017-09-29" };
     const landPool: PoolCard[] = [
@@ -7190,8 +7190,9 @@ describe("season page player card pool pop-up", () => {
     expect(hideLands).toHaveProperty("checked", false);
 
     await user.click(hideLands);
-    expect(shownCards(dialog)).toEqual(["Helpful Hunter", "Search for Azcanta"]);
-    expect(within(dialog).getByText("1-2 out of 2 cards (lands hidden)")).toBeTruthy();
+    const enteredCards = ["Dryad Arbor", "Evolving Wilds", "Forest", "Glacial Fortress", "Helpful Hunter", "Search for Azcanta"];
+    expect(shownCards(dialog)).toEqual(enteredCards);
+    expect(within(dialog).getByText("1-6 out of 6 cards (lands hidden)")).toBeTruthy();
     // The header keeps the pool's full count: every copy but the included Plains.
     expect(within(dialog).getByText("8 cards")).toBeTruthy();
     expect(window.localStorage.getItem("psl.seasonPool.hideLands")).toBe("true");
@@ -7200,24 +7201,24 @@ describe("season page player card pool pop-up", () => {
       await user.click(within(dialog).getByRole("button", { name: "Rarity" }));
       await user.click(within(dialog).getByRole("checkbox", { name: "Rare" }));
     });
-    expect(shownCards(dialog)).toEqual(["Search for Azcanta"]);
-    expect(within(dialog).getByText("1 out of 1 card (lands hidden)")).toBeTruthy();
+    expect(shownCards(dialog)).toEqual(["Glacial Fortress", "Search for Azcanta"]);
+    expect(within(dialog).getByText("1-2 out of 2 cards (lands hidden)")).toBeTruthy();
 
     await searchWith(dialog, async () => {
       await user.click(within(dialog).getByRole("button", { name: "Set" }));
       await user.click(within(dialog).getByRole("checkbox", { name: "Foundations (FDN)" }));
     });
-    expect(shownCards(dialog)).toEqual(["Helpful Hunter"]);
+    expect(shownCards(dialog)).toEqual(["Evolving Wilds", "Forest", "Helpful Hunter"]);
 
-    // The search matches every land's type line, and the double-faced card's land back.
+    // The search matches every land's type line, the hidden Plains' too.
     await searchWith(dialog, () => user.type(within(dialog).getByLabelText("Card search", { selector: "input" }), "land"));
-    expect(shownCards(dialog)).toEqual(["Search for Azcanta"]);
+    expect(shownCards(dialog)).toEqual(enteredCards.filter((name) => name !== "Helpful Hunter"));
     // Reset clears the filters, not the remembered Hide lands.
     expect(within(dialog).getByRole("checkbox", { name: "Hide lands" })).toHaveProperty("checked", true);
 
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     ({ dialog } = await openMemberPool(user));
-    expect(await within(dialog).findByText("1-2 out of 2 cards (lands hidden)")).toBeTruthy();
+    expect(await within(dialog).findByText("1-6 out of 6 cards (lands hidden)")).toBeTruthy();
     expect(within(dialog).getByRole("checkbox", { name: "Hide lands" })).toHaveProperty("checked", true);
 
     await user.click(within(dialog).getByRole("checkbox", { name: "Hide lands" }));

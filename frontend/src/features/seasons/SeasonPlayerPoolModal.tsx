@@ -19,7 +19,7 @@ import {
 } from "../vault/VaultCardPresentation";
 import { VaultCardInspector } from "../vault/VaultCardInspector";
 import { VaultCardResultSurface } from "../vault/VaultCardResultSurface";
-import { isLandCard, useHideLands } from "../vault/useHideLands";
+import { useHideLands } from "../vault/useHideLands";
 import { useVaultCardFilters, type VaultCardFilterSnapshot } from "../vault/useVaultCardFilters";
 import { useSeasonPlayerName } from "./useSeasonPlayerName";
 import {
@@ -122,7 +122,7 @@ export function SeasonPlayerPoolModal({
   const copyCount = poolCards.reduce((total, card) => total + (card.isIncluded ? 0 : card.quantity), 0);
   const sortedCards = orderVaultCards(
     poolCards.filter(
-      (card) => cardMatchesVaultFilters(card, submittedFilters) && !(hideLands && isLandCard(card.typeLine))
+      (card) => cardMatchesVaultFilters(card, submittedFilters) && !(hideLands && card.isIncluded)
     ),
     filters.order
   );
