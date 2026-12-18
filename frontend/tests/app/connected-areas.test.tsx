@@ -406,7 +406,8 @@ describe("Season Pool Hide lands: the same lands hidden in every Season Pool lis
     await within(pool).findByRole("article", { name: "Helpful Hunter" });
     expect(within(pool).getByRole("checkbox", { name: "Hide lands" })).toHaveProperty("checked", true);
     expect(within(pool).getAllByRole("article").map((card) => card.getAttribute("aria-label"))).toEqual(shownCards);
-    expect(within(pool).getByText("5 printings · 6 copies")).toBeTruthy();
+    // The Season Vault's pool bar shows its range alone, with lands hidden (#788).
+    expect(pool.querySelector(".psl-vault-results-count")?.textContent).toBe("1–2 of 2 · lands hidden");
   });
 
   it("season page pool pop-up", async () => {
@@ -779,8 +780,8 @@ describe("Deck contents and ownership: the server's answer on every page", () =>
       const row = within(deckPanel)
         .getByRole("button", { name: `View details for ${group.name}` })
         .closest("li") as HTMLElement;
-      expect([group.name, within(row).queryByText("Ownership") !== null]).toEqual([group.name, group.has_ownership_warning]);
-      expect([group.name, within(row).queryByText("Copy limit") !== null]).toEqual([group.name, group.has_copy_limit_warning]);
+      expect([group.name, within(row).queryByTitle("Ownership warning") !== null]).toEqual([group.name, group.has_ownership_warning]);
+      expect([group.name, within(row).queryByTitle("Copy limit warning") !== null]).toEqual([group.name, group.has_copy_limit_warning]);
     }
     // The builder asked about exactly the saved deck.
     expect(checks.at(-1)).toEqual({

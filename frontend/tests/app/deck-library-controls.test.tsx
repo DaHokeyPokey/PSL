@@ -12,8 +12,10 @@ import {
   profileVaultEnvelope,
   renderVaultRoute,
   requestUrl,
+  resultsCount,
   verifiedUserResponse
 } from "./vault-test-support";
+import { cascadedValue, DESKTOP_VIEWPORT, PHONE_VIEWPORT } from "../cssCascade";
 
 function deckListItem({
   cardCount,
@@ -156,7 +158,7 @@ describe("Deck Library search and sort controls", () => {
     expect(noMatchMessage.parentElement?.className).toContain("psl-deck-home-grid");
     expect(within(library).getByRole("button", { name: /^New (season )?deck$/i })).toBeTruthy();
     // The deck count follows the filters (#256); the no-match message, absent with no decks, keeps the states apart.
-    expect(within(library).getByText("0 decks")).toBeTruthy();
+    expect(within(library).getByText(resultsCount("0 decks"))).toBeTruthy();
     expect(within(library).queryByText("Loading decks.")).toBeNull();
   });
 
@@ -328,7 +330,7 @@ describe("Deck Library color-identity filter", () => {
     expect(colorPip(library, "red").getAttribute("aria-pressed")).toBe("false");
     expect(within(library).queryByRole("button", { name: "Clear color filter" })).toBeNull();
     expect(visibleDeckNames(library)).toEqual(ALL_COLOR_DECKS);
-    expect(within(library).getByText("7 decks")).toBeTruthy();
+    expect(within(library).getByText(resultsCount("7 decks"))).toBeTruthy();
     expect(fetchMock.mock.calls.length).toBe(requestCountBeforeFiltering);
     expect(deckWriteRequests(fetchMock)).toEqual([]);
   });
@@ -477,25 +479,29 @@ describe("Deck Library density", () => {
     expect(deckGridClassName(libraryAfterReturn)).toContain("psl-deck-home-grid-density-small");
   });
 
-  it("disables the density control in table mode", async () => {
+  // Density only sizes the boxes, so table mode hides it and five tabs fit beside the tools (AID-705).
+  it("hides the density control in table mode", async () => {
     const { library, user } = await openDeckLibrary(deckLibraryFetch(COLOR_DECK_LIST), "Boros Aggro");
     const viewGroup = within(library).getByRole("group", { name: "Deck library view" });
 
     await user.click(within(viewGroup).getByRole("button", { name: "Table view" }));
-    expect(densityButton(library, "Small density").disabled).toBe(true);
-    expect(densityButton(library, "Large density").disabled).toBe(true);
+    expect(within(library).queryByRole("group", { name: "Deck library density" })).toBeNull();
 
     await user.click(within(viewGroup).getByRole("button", { name: "Grid view" }));
     expect(densityButton(library, "Small density").disabled).toBe(false);
   });
 
-  it("shrinks the pane-relative deck-box minimum and stacks actions for Small density", () => {
+  it("shrinks the pane-relative deck-box minimum and wraps actions for Small density", () => {
     expect(normalizedAppStyles).toContain(
-      ".psl-deck-home-grid.psl-deck-home-grid-density-small {\n  --psl-deck-home-card-min: 9.5rem;"
+      ".psl-deck-home-grid.psl-deck-home-grid-density-small {\n  --psl-deck-home-card-min: 7.25rem;"
     );
-    expect(normalizedAppStyles).toContain(
-      ".psl-deck-home-grid-density-small .psl-deck-home-card-actions {\n  grid-template-columns: minmax(0, 1fr);"
-    );
+    document.body.innerHTML =
+      '<div class="psl-deck-home-grid psl-deck-home-grid-density-small"><div class="psl-deck-home-card-actions"></div></div>';
+    const actions = document.querySelector(".psl-deck-home-card-actions") as HTMLElement;
+    for (const viewport of [DESKTOP_VIEWPORT, PHONE_VIEWPORT]) {
+      expect(cascadedValue(actions, "display", [], viewport)).toBe("flex");
+      expect(cascadedValue(actions, "flex-wrap", [], viewport)).toBe("wrap");
+    }
     // Five identity pips must fit the narrower Small box (review on PR #151).
     expect(normalizedAppStyles).toContain(
       ".psl-deck-home-grid-density-small .psl-deck-box-card {\n  min-height: 0;\n  padding-inline: 0.45rem;"

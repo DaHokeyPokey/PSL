@@ -30,12 +30,18 @@ export function DeckActionButtons({
   openDeckCoverDialog,
   openDeckExport,
   openDeleteDeckDialog,
-  openRenameDeckDialog
-}: DeckActionHandlers & { className: string; deck: VaultDeck }) {
-  const action = (label: string, title: string, icon: ReactNode, onClick: () => void, disabled = false) => (
+  openRenameDeckDialog,
+  plain = false
+}: DeckActionHandlers & {
+  className: string;
+  deck: VaultDeck;
+  // A deck box's actions are small plain icons inside the box (#788); a table row's are icon buttons.
+  plain?: boolean;
+}) {
+  const action = (label: string, title: string, icon: ReactNode, onClick: () => void, disabled = false, danger = false) => (
     <button
       aria-label={label}
-      className="button psl-button-icon"
+      className={plain ? (danger ? "psl-icon-action is-danger" : "psl-icon-action") : "button psl-button-icon"}
       disabled={disabled}
       onClick={(event) => {
         // A row or deck box opens its deck on click; its actions don't.
@@ -77,7 +83,8 @@ export function DeckActionButtons({
         isDeletingDeck ? "Deleting…" : "Delete",
         <Trash2 aria-hidden="true" className="psl-vault-icon" size={14} />,
         () => openDeleteDeckDialog(deck),
-        isDeletingDeck
+        isDeletingDeck,
+        true
       )}
     </div>
   );

@@ -114,13 +114,16 @@ export function DeckBoxCard({ context, deck, onOpen }: DeckBoxCardProps) {
       </span>
       <span className="psl-deck-box-card-content">
         <span className="psl-deck-box-card-name">{deck.name}</span>
-        <span className="psl-deck-box-card-count">
-          {/* A Collection has no size target (#283). */}
-          {deck.minimumLegalCardCount === null
-            ? deckCardCountLabel(deck.cardCount)
-            : `${deck.cardCount} / ${deck.minimumLegalCardCount} cards`}
+        {/* "38 / 40 cards" and the Profile / Season / Collection tag on one line where they fit; Small stacks them (#788). */}
+        <span className="psl-deck-box-card-sub">
+          <span className="psl-deck-box-card-count">
+            {/* A Collection has no size target (#283). */}
+            {deck.minimumLegalCardCount === null
+              ? deckCardCountLabel(deck.cardCount)
+              : `${deck.cardCount} / ${deck.minimumLegalCardCount} cards`}
+          </span>
+          <span className="psl-deck-box-card-context">{contextLabel}</span>
         </span>
-        <span className="psl-deck-box-card-context">{contextLabel}</span>
         <span className="psl-deck-box-card-identity">
           {identitySymbols.map((symbol) => (
             <MagicSymbol

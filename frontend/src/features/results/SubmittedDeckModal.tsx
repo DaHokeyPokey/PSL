@@ -288,7 +288,7 @@ export function SubmittedDeckModal({
               >
                 <VaultCardImage card={stack.card} className="psl-vault-search-card-image" />
               </button>
-              <span className="psl-deck-card-stack-count">x{stack.quantity}</span>
+              <span className="psl-deck-card-stack-count">×{stack.quantity}</span>
             </div>
           </article>
         )}

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 
 import { expectComputedDisplay, expectGridLayout, loginAs, users } from "./helpers";
 
@@ -6,6 +6,8 @@ import { expectComputedDisplay, expectGridLayout, loginAs, users } from "./helpe
 test.use({ locale: "en-US" });
 
 const deckName = "Issue 11 E2E Deck";
+// A stand-in Collection the deck list answers with, beside the E2E deck (#788 review).
+const collectionName = "E2E Collection";
 
 test("navigates into Vault and creates, reloads, and removes a persisted profile deck", async ({ page }) => {
   // Every step below reuses this one login (the auth rate limit), so the journey needs more than the 30 s default.
@@ -144,28 +146,54 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
       const density = library.getByRole("group", { name: "Deck library density" });
       const grid = library.locator(".psl-deck-home-grid");
       const deckBox = library.getByRole("button", { name: new RegExp(`^${deckName}.*cards`) });
+      const collectionBox = library.getByRole("button", { name: new RegExp(`^${collectionName}.*cards`) });
 
-      // overflow: hidden clips at the deck box's padding edge, so every pip must sit inside the border.
-      const assertIdentityPipsInsideDeckBox = async (densityName: string) => {
-        const pips = deckBox.locator(".psl-deck-box-card-identity-pip");
-        await expect(pips).toHaveCount(5);
-        const box = await deckBox.boundingBox();
-        for (const pip of await pips.all()) {
-          const pipBox = await pip.boundingBox();
-          if (!box || !pipBox) {
-            throw new Error("Identity pips were not measurable.");
+      // overflow: hidden clips at the box's padding edge, so every part must sit inside its border.
+      const assertInside = async (parts: Locator, container: Locator, label: string) => {
+        const box = await container.boundingBox();
+        for (const part of await parts.all()) {
+          const partBox = await part.boundingBox();
+          if (!box || !partBox) {
+            throw new Error(`${label} was not measurable.`);
           }
-          expect(pipBox.x, `${densityName} pip left edge`).toBeGreaterThanOrEqual(box.x + 1);
-          expect(pipBox.x + pipBox.width, `${densityName} pip right edge`).toBeLessThanOrEqual(box.x + box.width - 1);
+          expect(partBox.x, `${label} left edge`).toBeGreaterThanOrEqual(box.x + 1);
+          expect(partBox.x + partBox.width, `${label} right edge`).toBeLessThanOrEqual(box.x + box.width - 1);
+          expect(partBox.y, `${label} top edge`).toBeGreaterThanOrEqual(box.y + 1);
+          expect(partBox.y + partBox.height, `${label} bottom edge`).toBeLessThanOrEqual(box.y + box.height - 1);
+        }
+      };
+      const assertDeckBoxesFit = async (densityName: "Large" | "Small") => {
+        await expect(deckBox.locator(".psl-deck-box-card-identity-pip")).toHaveCount(5);
+        await assertInside(deckBox.locator(".psl-deck-box-card-identity-pip"), deckBox, `${densityName} pip`);
+        // Each part is counted before it's measured, so a missing one can't pass unmeasured (AID-720). A Collection
+        // keeps the default cover, so it has no Change cover action: four to the deck's five.
+        for (const [box, name, count, tag, actionCount] of [
+          [deckBox, deckName, "38 / 40 cards", "Profile", 5],
+          [collectionBox, collectionName, "75 cards", "Collection", 4]
+        ] as const) {
+          const article = library.getByRole("article", { name: `${name} deck` });
+          const actions = article.locator(".psl-deck-home-card-actions button");
+          await expect(actions).toHaveCount(actionCount);
+          await assertInside(actions, article, `${densityName} ${name} action`);
+          // "38 / 40 cards" with PROFILE, and a Collection's count with COLLECTION, the longest tag: Small stacks them
+          // (#788 review R6), Large keeps one row where it fits and drops the tag under the count where it doesn't (AID-719).
+          const countText = box.locator(".psl-deck-box-card-count");
+          await expect(countText).toHaveCount(1);
+          await expect(countText).toHaveText(count);
+          await assertInside(countText, box, `${densityName} ${name} count`);
+          const tagText = box.locator(".psl-deck-box-card-context");
+          await expect(tagText).toHaveCount(1);
+          await expect(tagText).toHaveText(tag);
+          await assertInside(tagText, box, `${densityName} ${name} tag`);
         }
       };
 
       await density.getByRole("button", { name: "Large density" }).click();
-      await assertIdentityPipsInsideDeckBox("Large");
+      await assertDeckBoxesFit("Large");
       const largeBox = await deckBox.boundingBox();
       await density.getByRole("button", { name: "Small density" }).click();
       await expect(grid).toHaveClass(/psl-deck-home-grid-density-small/);
-      await assertIdentityPipsInsideDeckBox("Small");
+      await assertDeckBoxesFit("Small");
       const smallBox = await deckBox.boundingBox();
       if (!largeBox || !smallBox) {
         throw new Error("Deck box was not measurable.");
@@ -181,20 +209,33 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
       await density.getByRole("button", { name: "Large density" }).click();
     };
 
-    // Give the E2E deck the widest identity (all five colors) so pip fit is measured in both densities.
+    // Give the E2E deck the widest identity (all five colors) and a two-digit count, and add a Collection beside it,
+    // so pips, actions, counts and tags are measured in both densities.
     await page.route("**/api/v1/profile/me/decks", async (route) => {
       if (route.request().method() !== "GET") {
         await route.continue();
         return;
       }
       const response = await route.fetch();
-      const body = (await response.json()) as { decks: Array<{ name: string; color_identity: string[] }> };
+      const body = (await response.json()) as { decks: Array<Record<string, unknown> & { name: string }> };
       await route.fulfill({
         response,
         json: {
           ...body,
-          decks: body.decks.map((deck) =>
-            deck.name === deckName ? { ...deck, color_identity: ["W", "U", "B", "R", "G"] } : deck
+          decks: body.decks.flatMap((deck) =>
+            deck.name === deckName
+              ? [
+                  { ...deck, card_count: 38, color_identity: ["W", "U", "B", "R", "G"] },
+                  {
+                    ...deck,
+                    card_count: 75,
+                    id: "e2e-collection-deck",
+                    is_collection: true,
+                    minimum_legal_card_count: null,
+                    name: collectionName
+                  }
+                ]
+              : [deck]
           )
         }
       });
@@ -401,16 +442,41 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     await viewGroup.getByRole("button", { name: "Table view" }).click();
     const table = vaultPanel.getByRole("table", { name: "Vault cards" });
     await expect(table).toBeVisible();
-    for (const header of ["Art", "Name", "Mana cost", "Mana value", "Type", "Set", "Rarity", "Finish", "Quantity", "Actions"]) {
+    // The mockup's columns (#788): the art sits in the Card cell, and Mana value, Type and Release date wait in the
+    // Columns chooser.
+    const optionalHeaders = ["Mana value", "Type", "Release date"];
+    for (const header of ["Select", "Card", "Cost", "Set", "Rarity", "Finish", "Qty", "Selected", "Actions"]) {
       await expect(table.getByRole("columnheader", { name: header, exact: true })).toBeAttached();
     }
+    for (const header of optionalHeaders) {
+      await expect(table.getByRole("columnheader", { name: header, exact: true })).toHaveCount(0);
+    }
+    await expect(table.locator(".psl-vault-card-table-art").first()).toBeAttached();
     await expect(table.getByRole("button", { name: "View details for Table Card 26" })).toBeVisible();
     await expect(table.getByRole("button", { name: "View details for Table Card 01" })).toHaveCount(0);
-    await expect(vaultPanel.getByRole("button", { name: "Large density" })).toBeDisabled();
     await expect(leftPane.locator(".psl-vault-source-range")).toHaveText(rangeText ?? "");
     expect(vaultRequests).toBe(requestsBeforeSwitch);
     // Wide tables scroll inside the pane instead of widening it.
     expect(Math.abs((await paneWidth()) - gridPaneWidth)).toBeLessThan(1);
+
+    // In table view Columns takes the size toggle's place (AID-705) and shows the optional columns, then hides them
+    // again, so the saved choice is the default for the steps below.
+    await expect(vaultPanel.getByRole("button", { name: "Large density" })).toHaveCount(0);
+    const columnsButton = vaultPanel.locator("summary[aria-label='Columns']");
+    await columnsButton.click();
+    const columnChooser = vaultPanel.getByRole("group", { name: "Show columns" });
+    for (const header of optionalHeaders) {
+      await columnChooser.getByRole("checkbox", { name: header, exact: true }).check();
+      await expect(table.getByRole("columnheader", { name: header, exact: true })).toBeAttached();
+    }
+    expect(Math.abs((await paneWidth()) - gridPaneWidth), "more columns scroll inside the pane").toBeLessThan(1);
+    for (const header of optionalHeaders) {
+      await columnChooser.getByRole("checkbox", { name: header, exact: true }).uncheck();
+      await expect(table.getByRole("columnheader", { name: header, exact: true })).toHaveCount(0);
+    }
+    await columnsButton.click();
+    await expect(columnChooser).toBeHidden();
+    expect(vaultRequests).toBe(requestsBeforeSwitch);
 
     // #93: on a short screen the inspector body overflows; Tab must reach it when Close is the only button.
     await page.setViewportSize({ width: 1440, height: 420 });
@@ -501,7 +567,8 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     const deckPanel = page.getByRole("region", { name: listDeckName, exact: true });
     await deckPanel.getByRole("group", { name: "Deck card view" }).getByRole("button", { name: "List view" }).click();
     const list = deckPanel.getByRole("region", { name: "Deck list" });
-    await expect(list.getByRole("heading")).toHaveText(["Creatures", "Instants", "Lands"]);
+    // Each heading counts its copies, "Creatures · 2" (#788).
+    await expect(list.getByRole("heading")).toHaveText(["Creatures · 2", "Instants · 2", "Lands · 2"]);
 
     const columnCount = () => list.locator(".psl-active-deck-list-group").evaluateAll((groups) =>
       new Set(groups.map((group) => Math.round(group.getBoundingClientRect().left))).size
@@ -597,11 +664,12 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
     await leftPane.getByRole("button", { name: "Open left Card search", exact: true }).click();
     await leftPane.getByRole("button", { name: "Search", exact: true }).click();
     await expect(leftPane.getByRole("img", { name: "Row Search 1", exact: true })).toBeVisible();
-    await expect(leftPane.locator(".psl-vault-source-range")).toHaveText("1-100 out of 31,245 cards");
+    // The mockup's counts (#788): Card search its range, the Vault its printings and copies.
+    await expect(leftPane.locator(".psl-vault-source-range")).toHaveText("1–100 of 31,245");
     await rightPane.getByRole("button", { name: "Open right Vault", exact: true }).click();
     await rightPane.getByRole("button", { name: "Search", exact: true }).click();
     await expect(rightPane.getByRole("img", { name: "Row Vault 1", exact: true })).toBeVisible();
-    await expect(rightPane.locator(".psl-vault-source-total")).toHaveText("30 printings · 60 copies");
+    await expect(rightPane.locator(".psl-vault-source-range")).toHaveText("30 printings · 60 copies");
 
     // Only the window width changes: the rows follow their panes without a reload, which keeps this long test short.
     for (const width of [1249, 1440, 1920]) {

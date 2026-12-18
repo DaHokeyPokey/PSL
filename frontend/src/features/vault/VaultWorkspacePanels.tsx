@@ -28,15 +28,17 @@ import {
   type LibraryDensity,
   type LibraryView
 } from "./LibraryPrimitives";
+import { countLabel } from "../../app/formatCount";
 import {
   SourceResultControls,
+  boldCounts,
   formatDisplayLabel,
   isUnownedVaultCard,
-  totalCardCountLabel,
   sourceCardSelectionKey,
   vaultCardSelectionKey,
   vaultCardSelectionLimit,
   vaultPagination,
+  vaultRangeOfTotal,
   vaultSearchPagination,
   VaultCardFilterBar,
   VaultPaneTabs,
@@ -482,8 +484,12 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
               {!isSearchModule ? (
                 <LibraryViewToggle ariaLabel={`${sourceNoun} card view`} onChange={setVaultCardView} value={vaultCardView} />
               ) : null}
-              {showVaultCardTable ? <VaultCardColumnChooser columnChoice={vaultColumnChoice} /> : null}
-              <LibraryDensityToggle disabled={showVaultCardTable} onChange={setLibraryDensity} value={libraryDensity} />
+              {/* Density only sizes grid tiles, so a table has Columns in its place and five tabs fit (AID-705). */}
+              {showVaultCardTable ? (
+                <VaultCardColumnChooser columnChoice={vaultColumnChoice} />
+              ) : (
+                <LibraryDensityToggle onChange={setLibraryDensity} value={libraryDensity} />
+              )}
             </>
           )}
 
@@ -493,18 +499,20 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
               <label className="checkbox psl-vault-unowned-toggle">
                 <input
                   checked={showUnownedCards}
+                  className="psl-checkbox"
                   onChange={(event) => setShowUnownedCards(event.currentTarget.checked)}
                   type="checkbox"
-                />{" "}
+                />
                 Show unowned cards
               </label>
               {isSeasonWorkspace ? (
                 <label className="checkbox psl-vault-hide-lands-toggle">
                   <input
                     checked={hideLands}
+                    className="psl-checkbox"
                     onChange={(event) => updateHideLands(event.currentTarget.checked)}
                     type="checkbox"
-                  />{" "}
+                  />
                   Hide lands
                 </label>
               ) : vaultIsDirty ? (
@@ -513,18 +521,18 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
               <span className="psl-vault-row-spacer" />
               {sourceActions}
               {!isSeasonWorkspace ? (
-                <button className="button" onClick={openImportWizard} type="button">
+                <button className="button is-small" onClick={openImportWizard} type="button">
                   <Upload aria-hidden="true" className="psl-vault-icon" size={15} />
                   <span>Import</span>
                 </button>
               ) : null}
-              <button className="button" onClick={openSourceExport} type="button">
+              <button className="button is-small" onClick={openSourceExport} type="button">
                 <Download aria-hidden="true" className="psl-vault-icon" size={15} />
                 <span>Export</span>
               </button>
               {!isSeasonWorkspace ? (
                 <button
-                  className="button is-primary"
+                  className="button is-primary is-small"
                   disabled={!vaultIsDirty || isSavingProfileVault}
                   onClick={handleSaveVault}
                   type="button"
@@ -573,10 +581,15 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
                 pageNavLabel={isSeasonWorkspace ? "Season Pool source pages" : undefined}
                 pageSelectAriaLabel={isSeasonWorkspace ? "Season Pool source page" : undefined}
                 pageSize={pageSize}
-                rangeText={
-                  !isSearchModule && hideLands ? `${pagination.rangeText} · lands hidden` : pagination.rangeText
-                }
-                totalCardCountText={!isSearchModule ? vaultTotalsText : undefined}
+                // The mockup's counts (#788): Card search and the Season Pool "1–100 of 237", the Vault its printings
+                // and copies.
+                rangeText={boldCounts(
+                  isSearchModule
+                    ? vaultRangeOfTotal(pagination)
+                    : isSeasonWorkspace
+                      ? `${vaultRangeOfTotal(pagination)}${hideLands ? " · lands hidden" : ""}`
+                      : vaultTotalsText
+                )}
                 totalPages={pagination.totalPages}
               />
             }
@@ -605,7 +618,7 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
                 !isSearchModule && !isSeasonWorkspace ? (
                   <button
                     aria-label="Bulk delete selected Vault cards"
-                    className="button is-danger is-outlined"
+                    className="psl-vault-selection-link psl-vault-selection-danger"
                     disabled={isSavingProfileVault}
                     onClick={deleteSelectedVaultCards}
                     type="button"
@@ -744,7 +757,8 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
               }
               renderItem={(ownedCard: OwnedVaultCard) => {
                 if (isUnownedVaultCard(ownedCard)) {
-                  // Unowned printings only open their pop-up: no selection, drag, or delete.
+                  // Unowned printings only open their pop-up: no selection, drag, or delete. They keep the row under
+                  // the card, rarity and set and number, as the owned ones beside them (#788 item 17).
                   return (
                     <VaultSearchCardTile
                       card={ownedCard}
@@ -754,6 +768,7 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
                       onSelect={inspectCard}
                       onSelectionChange={() => undefined}
                       selectionMode={selectionMode}
+                      showActions
                     />
                   );
                 }
@@ -974,8 +989,10 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
                 pageSize={deckPageSize}
                 pageSizeAriaLabel="Deck cards per page"
                 previousPageLabel="Previous deck page"
-                rangeText={deckPagination.rangeText}
-                totalCardCountText={totalCardCountLabel(filteredDeckCardTotal)}
+                // "24 cards · 38 copies" (#788): the cards and copies the filters leave.
+                rangeText={boldCounts(
+                  `${countLabel(deckPagination.totalCount, "card")} · ${countLabel(filteredDeckCardTotal, "copy", "copies")}`
+                )}
                 totalPages={deckPagination.totalPages}
               />
             }
@@ -999,7 +1016,7 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
               bulkAction={
                 <button
                   aria-label="Delete selected deck cards"
-                  className="button is-danger is-outlined"
+                  className="psl-vault-selection-link psl-vault-selection-danger"
                   onClick={openDeleteSelectedDeckCardsDialog}
                   type="button"
                 >

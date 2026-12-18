@@ -6846,10 +6846,10 @@ describe("season page player card pool pop-up", () => {
     expect(await within(dialog).findByText(memberPoolTotal)).toBeTruthy();
     expect(within(dialog).getByText("1-30 out of 30 cards")).toBeTruthy();
     const firstCard = within(dialog).getByRole("article", { name: "Pool Card 01" });
-    expect(within(firstCard).getByText("x3")).toBeTruthy();
+    expect(within(firstCard).getByText("×3")).toBeTruthy();
     expect(within(firstCard).getByText("Foil")).toBeTruthy();
     const secondCard = within(dialog).getByRole("article", { name: "Pool Card 02" });
-    expect(within(secondCard).getByText("x2")).toBeTruthy();
+    expect(within(secondCard).getByText("×2")).toBeTruthy();
     expect(within(secondCard).getByText("Nonfoil")).toBeTruthy();
 
     // Read-only: no selection, drag, quantity, import or delete controls. The one checkbox is Hide lands (#469).
@@ -8026,7 +8026,7 @@ describe("match page decks played", () => {
 
     // Stacks with quantities, in the card windows' default collector-number order.
     expect(stackNames(dialog)).toEqual(["Shock", "Lightning Bolt", "Mountain"]);
-    expect(within(within(dialog).getByRole("article", { name: "Lightning Bolt" })).getByText("x2")).toBeTruthy();
+    expect(within(within(dialog).getByRole("article", { name: "Lightning Bolt" })).getByText("×2")).toBeTruthy();
     expect(within(dialog).getByText("1-3 out of 3 cards")).toBeTruthy();
     expect(within(dialog).getByText("4 total cards")).toBeTruthy();
 
@@ -8123,7 +8123,7 @@ describe("match page decks played", () => {
     expect(within(dialog).getByText("3 cards")).toBeTruthy();
     expect(stackNames(dialog)).toEqual(["Counterspell", "Island"]);
     const island = within(dialog).getByRole("article", { name: "Island" });
-    expect(within(island).getByText("x2")).toBeTruthy();
+    expect(within(island).getByText("×2")).toBeTruthy();
     await user.click(within(island).getByRole("button", { name: "View details for Island" }));
     expect(within(screen.getByRole("dialog", { name: "Island details" })).getByText(/\(CLU\) #266/)).toBeTruthy();
   });

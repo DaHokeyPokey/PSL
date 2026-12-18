@@ -23,6 +23,7 @@ import {
   profileVaultEnvelope,
   renderVaultRoute,
   requestUrl,
+  resultsCount,
   searchPaneCards,
   vaultRouteFetch,
   verifiedUserResponse
@@ -169,7 +170,7 @@ async function openDeckLibrary(fetchMock: ReturnType<typeof tableFetch>, firstDe
   if (firstDeckName) {
     await within(library).findByRole("button", { name: new RegExp(`^${firstDeckName}.*cards`) });
   } else {
-    await within(library).findByText("0 decks");
+    await within(library).findByText(resultsCount("0 decks"));
   }
   return { library, user, view };
 }
@@ -807,14 +808,14 @@ describe("Deck Library table columns, sorting, and pages", () => {
     const { library } = renderPanel({ decks });
     const pages = () => within(library).getByRole("navigation", { name: "Deck pages" });
 
-    expect(within(library).getByText("30 decks")).toBeTruthy();
+    expect(within(library).getByText(resultsCount("30 decks"))).toBeTruthy();
     expect(within(pages()).getByText("1-25 out of 30 decks")).toBeTruthy();
     expect(tableDeckNames(library)).toHaveLength(25);
 
     await user.click(within(library).getByRole("button", { name: "Filter red decks" }));
     await user.selectOptions(within(library).getByRole("combobox", { name: "Sort decks" }), "name");
     await user.click(within(library).getByRole("button", { name: "Sort direction: ascending" }));
-    expect(within(library).getByText("27 decks")).toBeTruthy();
+    expect(within(library).getByText(resultsCount("27 decks"))).toBeTruthy();
     expect(tableDeckNames(library).slice(0, 2)).toEqual(["Deck 27", "Deck 26"]);
 
     await user.click(within(pages()).getByRole("button", { name: "Next deck page" }));
@@ -830,7 +831,7 @@ describe("Deck Library table columns, sorting, and pages", () => {
 
     // One page of matches shows the count without page controls.
     await user.type(within(library).getByRole("searchbox", { name: "Search decks" }), "Deck 1");
-    expect(within(library).getByText("10 decks")).toBeTruthy();
+    expect(within(library).getByText(resultsCount("10 decks"))).toBeTruthy();
     expect(within(library).queryByRole("navigation", { name: "Deck pages" })).toBeNull();
     expect(tableDeckNames(library)).toHaveLength(10);
   });
@@ -847,7 +848,7 @@ describe("Deck Library table columns, sorting, and pages", () => {
     grid.view.unmount();
 
     const single = renderPanel({ decks: Array.from({ length: 25 }, (_, index) => panelDeck(index + 1)), libraryView: "grid" });
-    expect(within(single.library).getByText("25 decks")).toBeTruthy();
+    expect(within(single.library).getByText(resultsCount("25 decks"))).toBeTruthy();
     expect(within(single.library).getAllByRole("article")).toHaveLength(25);
     expect(within(single.library).queryByRole("navigation", { name: "Deck pages" })).toBeNull();
   });
