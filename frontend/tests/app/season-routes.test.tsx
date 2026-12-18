@@ -9817,8 +9817,9 @@ describe("Season page as its mockup (#785)", () => {
     expect(wrongLooks(picture, [["width", "24px"], ["height", "24px"]])).toEqual([]);
     const mark = part(leader, ".psl-season-leader");
     expect(wrongLooks(mark, [["font-size", "0.8125rem"], ["font-weight", "inherit"], ["color", "var(--accent-gold-hover)"]])).toEqual([]);
-    // A phone shows the crown alone, and no pictures (45).
-    expect(shown(mark)).toEqual(["♛ Leader", "♛"]);
+    // The crown alone, its word kept for screen readers (D-233); a phone shows no pictures (45).
+    expect(within(mark).getByText("Leader").className).toBe("is-sr-only");
+    expect(mark.textContent).toBe("♛ Leader");
     expect(wrongLooks(picture, [["display", "none"]], PHONE_VIEWPORT)).toEqual([]);
     expect(wrongLooks(rank, [["background", "var(--psl-row-own-bg)"], ["box-shadow", "inset 3px 0 0 var(--psl-gold)"]])).toEqual([]);
     expect(wrongLooks(part(leader, ".psl-season-you"), [["font-size", "0.6875rem"]])).toEqual([]);

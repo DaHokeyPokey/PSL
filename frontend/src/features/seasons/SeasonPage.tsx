@@ -1544,7 +1544,7 @@ function PlayerLabel({
       {isLeader ? (
         <span className="psl-season-leader">
           <span aria-hidden="true">♛</span>
-          <span className="psl-text-long"> Leader</span>
+          <span className="is-sr-only"> Leader</span>
         </span>
       ) : null}
       {member.id === viewerId ? <span className="psl-season-you">You</span> : null}
