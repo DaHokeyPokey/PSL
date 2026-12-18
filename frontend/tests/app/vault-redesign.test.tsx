@@ -200,6 +200,31 @@ describe("Vault / Deck Builder panes (#674, #682)", () => {
     fireEvent.dragEnd(tile, drag);
   });
 
+  // Its Card search and Decks tabs take no card either, so over them the deck stops looking like the drop target (#797).
+  it("stops marking the deck as the drop target over its Card search and Decks tabs", async () => {
+    const user = userEvent.setup();
+    await renderPanes(user, "Card search", "Decks");
+    await createDeckFromHome(user, "Burn");
+    await searchPaneCards(user, pane("left"), "Lightning");
+    const tile = await findNamedCardTile(pane("left"), BASE_LIGHTNING_BOLT_CARD);
+    await user.click(within(tile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    const drag = dragEventInit();
+    const deckTarget = paneDropTarget(pane("right"));
+
+    fireEvent.dragStart(tile, drag);
+    for (const name of ["Card search", "Decks"]) {
+      fireEvent.dragEnter(deckTarget, drag);
+      fireEvent.dragOver(deckTarget, drag);
+      expect(deckTarget.className).toContain("psl-deck-drop-target-active");
+
+      const tab = within(pane("right")).getByRole("tab", { name });
+      fireEvent.dragEnter(tab, drag);
+      fireEvent.dragOver(tab, drag);
+      expect(document.querySelector(".psl-deck-drop-target-active")).toBeNull();
+    }
+    fireEvent.dragEnd(tile, drag);
+  });
+
   // Clear all is a new look at the whole Vault, so it starts again on the first page, as Search does.
   it("goes back to the Vault's first page when Clear all drops its filters", async () => {
     const user = userEvent.setup();

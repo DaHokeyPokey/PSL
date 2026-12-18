@@ -1884,6 +1884,97 @@ describe("Drops on a deck before it loads", () => {
   });
 });
 
+// A deck's spinner and its load's failure belong to that deck: a loaded deck opened meanwhile shows neither (#797).
+describe("Each deck's own load", () => {
+  const LOAD_FAILURE = "The request could not be completed. Please try again.";
+  const SAVED_BOLT = {
+    ...PROFILE_VAULT_LIGHTNING_BOLT_CARD,
+    cardId: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id,
+    selectedCardId: "selected-bolt-1"
+  };
+
+  // Deck 1 (Serra Angel) and Deck 2 (Lightning Bolt); each detail load waits for the test to answer it.
+  function holdTwoDeckLoads() {
+    const listedDecks = [
+      (profileDeckEnvelope({ cardCount: 1 }) as { deck: unknown }).deck,
+      (profileDeckEnvelope({ cardCount: 1, deckId: "deck-2", name: "Deck 2", position: 1 }) as { deck: unknown }).deck
+    ];
+    const heldLoads: Record<string, Array<(response: Response) => void>> = {};
+    const baseFetch = profileFetch("owned-bolt");
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const { pathname } = requestUrl(input);
+      if (!init?.method && pathname.endsWith("/profile/me/decks")) {
+        return jsonResponse(profileDeckListEnvelope(listedDecks));
+      }
+      const deckId = /\/profile\/me\/decks\/(deck-\d+)$/.exec(pathname)?.[1];
+      if (deckId && !init?.method) {
+        return new Promise<Response>((resolve) => {
+          heldLoads[deckId] = [...(heldLoads[deckId] ?? []), resolve];
+        });
+      }
+      return baseFetch(input, init);
+    }) as unknown as typeof fetch;
+    return (deckId: string) => heldLoads[deckId] ?? [];
+  }
+
+  // Deck 2 loaded, then Deck 1 opened with its load still out.
+  async function openLoadedDeckThenLoadingDeck(user: ReturnType<typeof userEvent.setup>) {
+    const loadsOf = holdTwoDeckLoads();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await openDeckFromHome(user, "Deck 2");
+    await waitFor(() => expect(loadsOf("deck-2")).toHaveLength(1));
+    await act(async () =>
+      loadsOf("deck-2")[0]!(jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_BOLT], deckId: "deck-2", name: "Deck 2" })))
+    );
+    expect(
+      await within(screen.getByRole("region", { name: "Deck 2" })).findByRole("article", { name: "Lightning Bolt" })
+    ).toBeTruthy();
+    await switchDeck(user, "Deck 1");
+    await waitFor(() => expect(loadsOf("deck-1")).toHaveLength(1));
+    return loadsOf;
+  }
+
+  async function switchDeck(user: ReturnType<typeof userEvent.setup>, name: string) {
+    await user.selectOptions(within(workspacePane("right")).getByRole("combobox", { name: "Open deck" }), name);
+    return screen.findByRole("region", { name });
+  }
+
+  it("shows no other deck's spinner on a loaded deck while that deck still loads", async () => {
+    const user = userEvent.setup();
+    await openLoadedDeckThenLoadingDeck(user);
+    expect(within(screen.getByRole("region", { name: "Deck 1" })).getByText("Loading deck.")).toBeTruthy();
+
+    const deckTwo = await switchDeck(user, "Deck 2");
+    expect(within(deckTwo).queryByText("Loading deck.")).toBeNull();
+    expect(within(deckTwo).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+  });
+
+  it.each([
+    ["fails while the loaded deck shows", true],
+    ["failed before the loaded deck opened", false]
+  ])("shows a deck's load failure on that deck only, when its load %s", async (_case, failsLate) => {
+    const user = userEvent.setup();
+    const loadsOf = await openLoadedDeckThenLoadingDeck(user);
+    const failDeckOne = () =>
+      act(async () =>
+        loadsOf("deck-1")[0]!(jsonResponse({ error: { code: "server_error", message: "Deck unavailable." } }, { status: 500 }))
+      );
+    if (!failsLate) {
+      await failDeckOne();
+      expect(await within(screen.getByRole("region", { name: "Deck 1" })).findByText(LOAD_FAILURE)).toBeTruthy();
+    }
+
+    const deckTwo = await switchDeck(user, "Deck 2");
+    if (failsLate) {
+      await failDeckOne();
+    }
+    expect(within(deckTwo).queryByText(LOAD_FAILURE)).toBeNull();
+    expect(within(deckTwo).queryByText("Loading deck.")).toBeNull();
+    expect(within(deckTwo).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+  });
+});
+
 describe("Ownership tags from the server's check (#495)", () => {
   const BOLT_ID = "lightning-bolt-m10-146";
   const COUNTERSPELL_ID = "counterspell-mh2-267";

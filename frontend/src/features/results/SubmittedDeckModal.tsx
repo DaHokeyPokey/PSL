@@ -419,10 +419,11 @@ export function SubmittedDeckWindow() {
   // Bumped by each read of the match's result.
   const readRef = useRef(0);
   const [minimumCardCount, setMinimumCardCount] = useState<number | null>(null);
-  // The page that opened the window names the player (#755); the League Table only for an address without it.
+  // The League Table names the deck's owner; the opener's ?player= name (#755) is only the first paint, and the name
+  // for an owner the table doesn't list, since an address can name anyone (#797).
   const openerName = searchParams.get("player");
-  const standingsName = useSeasonPlayerName(seasonId, openerName ? undefined : submission?.userId);
-  const playerName = openerName || standingsName;
+  const standingsName = useSeasonPlayerName(seasonId, submission?.userId);
+  const playerName = standingsName || openerName;
   const deck = submission?.submittedDeck ?? null;
 
   // The window follows its deck's rename and its match's result, as the in-page viewer does (#755).

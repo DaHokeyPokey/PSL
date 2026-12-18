@@ -858,10 +858,15 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
           .join(" ")}
         id="deck-builder-panel"
         // The pane's tabs sit inside the deck but are their own targets: a card let go there, even one the Vault tab
-        // refuses, is not the deck's (#682).
+        // refuses, is not the deck's (#682), so over any tab the deck stops looking like the drop target (#797). A
+        // dragover carries no relatedTarget, so the leave check lets it go.
         onDragEnter={(event) => isOnPaneTabs(event) || enterDeckDropTarget(event, activeDeckIdOrFallback)}
         onDragLeave={(event) => leaveDeckDropTarget(event, activeDeckIdOrFallback)}
-        onDragOver={(event) => isOnPaneTabs(event) || enterDeckDropTarget(event, activeDeckIdOrFallback)}
+        onDragOver={(event) =>
+          isOnPaneTabs(event)
+            ? leaveDeckDropTarget(event, activeDeckIdOrFallback)
+            : enterDeckDropTarget(event, activeDeckIdOrFallback)
+        }
         onDrop={(event) => isOnPaneTabs(event) || dropSourceCardsIntoDeck(event, activeDeckIdOrFallback)}
         onMouseUp={(event) => isOnPaneTabs(event) || releaseSourceCardsIntoDeck(event, activeDeckIdOrFallback)}
         onMouseUpCapture={(event) => isOnPaneTabs(event) || releaseSourceCardsIntoDeck(event, activeDeckIdOrFallback)}

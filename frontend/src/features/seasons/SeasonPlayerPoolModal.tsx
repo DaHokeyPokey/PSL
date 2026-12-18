@@ -400,10 +400,11 @@ export function SeasonPlayerPoolWindow() {
   const weekParam = searchParams.get("week") ?? "";
   const weekNumber = /^[1-9]\d*$/.test(weekParam) ? Number(weekParam) : null;
   const week = weekNumber !== null && weekNumber <= 1000 ? weekNumber : null;
-  // The page that opened the window names the player (#755); the League Table only for an address without it.
+  // The League Table names the pool's owner; the opener's ?player= name (#755) is only the first paint, and the name
+  // for an owner the table doesn't list, since an address can name anyone (#797).
   const openerName = searchParams.get("player");
-  const standingsName = useSeasonPlayerName(seasonId, openerName ? undefined : userId);
-  const playerName = openerName || standingsName;
+  const standingsName = useSeasonPlayerName(seasonId, userId);
+  const playerName = standingsName || openerName;
   const title = playerName ? poolTitle(playerName, week) : "Card pool";
 
   return (

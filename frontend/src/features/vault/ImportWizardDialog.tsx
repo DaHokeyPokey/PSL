@@ -64,6 +64,7 @@ function safeImportPreviewError(error: unknown): string {
 
 const NOTHING_CHANGED = "Import could not be completed. No changes were made.";
 const OPEN_DECK_REFUSED = "The PSL page that opened this window couldn't open the deck. Try again, or open it from there.";
+const OPEN_DECK_UNCONFIRMED = "Couldn't confirm the deck opened. Check the PSL page or try again.";
 const OUTCOME_UNKNOWN =
   "We couldn't confirm whether the import finished. Reload the page to see your current Vault and decks before importing again.";
 
@@ -748,9 +749,10 @@ export function ImportWindow() {
       setOpenerError(`${OPENER_UNREACHABLE} ${whatToDo}`);
       return false;
     }
-    // The page answered but couldn't load the deck, so nothing opened there.
+    // The page answered but couldn't load the deck, so nothing opened there; or the deck loaded but the page can't
+    // tell whether it still shows (#797).
     if (reply.refused) {
-      setOpenerError(OPEN_DECK_REFUSED);
+      setOpenerError(reply.unconfirmed ? OPEN_DECK_UNCONFIRMED : OPEN_DECK_REFUSED);
       return false;
     }
     return true;

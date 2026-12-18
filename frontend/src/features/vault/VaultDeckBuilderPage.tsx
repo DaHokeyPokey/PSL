@@ -31,7 +31,8 @@ import {
   answerOpenerRequest,
   openViewerWindow,
   PAGE_ID,
-  useAnnouncements
+  useAnnouncements,
+  type OpenerReply
 } from "../../app/viewerWindows";
 import { ToastNotification } from "../../components/ToastNotification";
 import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
@@ -729,12 +730,16 @@ function useVaultWorkspace({
   const [weeklyAddChangedDeckIds, setWeeklyAddChangedDeckIds] = useState<string[]>([]);
   const [areDecksLoaded, setAreDecksLoaded] = useState(false);
   const [isLoadingDecks, setIsLoadingDecks] = useState(false);
-  const [isLoadingActiveDeck, setIsLoadingActiveDeck] = useState(false);
+  // Decks whose latest detail load is out, so a deck shows only its own spinner (#797).
+  const [loadingDeckIds, setLoadingDeckIds] = useState<string[]>([]);
   const [isSavingDeck, setIsSavingDeck] = useState(false);
   const [isCopyingDeck, setIsCopyingDeck] = useState(false);
   const [isDeletingDeck, setIsDeletingDeck] = useState(false);
   const [isExportingDeck, setIsExportingDeck] = useState(false);
-  const [deckError, setDeckError] = useState<string | null>(null);
+  // A failed deck load names its deck, so it shows on that deck and in the deck list, never over another deck (#797).
+  const [deckErrorState, setDeckErrorState] = useState<{ deckId?: string; message: string } | null>(null);
+  const setDeckError = (message: string | null, deckId?: string) =>
+    setDeckErrorState(message === null ? null : { deckId, message });
   const [deckSuccess, setDeckSuccess] = useState<string | null>(null);
   const [activeDeckId, setActiveDeckId] = useState<string | null>(null);
   const [deckPaneView, setDeckPaneView] = useState<DeckPaneView>("home");
@@ -803,6 +808,11 @@ function useVaultWorkspace({
   }, [deckDragSelectionIds, sourceDragSelectionIds]);
 
   const activeDeck = activeDeckId ? decks.find((deck) => deck.deckId === activeDeckId) ?? null : null;
+  const isLoadingActiveDeck = activeDeckId !== null && loadingDeckIds.includes(activeDeckId);
+  const deckError =
+    deckErrorState && (!deckErrorState.deckId || deckPaneView === "home" || deckErrorState.deckId === activeDeckId)
+      ? deckErrorState.message
+      : null;
   const activeDeckCards = activeDeck?.cards ?? [];
   const activeDeckIdOrFallback = activeDeck?.deckId ?? "";
   const activeDeckDraftCards = activeDeckCards.map(deckDraftCardFromDeckCard);
@@ -1122,9 +1132,7 @@ function useVaultWorkspace({
     if (message.type === "open-deck" && message.pageId === PAGE_ID) {
       if (isSeasonWorkspace ? Boolean(seasonId) && message.seasonId === seasonId : message.seasonId === undefined) {
         // The window closes only once this page shows the deck with its cards; a refusal keeps it open (#755).
-        void openDeckForWindow(message.deckId).then((isOpen) =>
-          answerOpenerRequest(message, isOpen ? {} : { refused: true })
-        );
+        void openDeckForWindow(message.deckId).then((answer) => answerOpenerRequest(message, answer));
       }
       return;
     }
@@ -1210,11 +1218,12 @@ function useVaultWorkspace({
           reloadedDeckIds.includes(deck.deckId) ? { ...deck, cards: [], isLoaded: false, savedCards: [] } : deck
         )
       );
+      // Their loads made stale here never end their spinner; the open one loads again now, so it keeps its spinner.
+      setLoadingDeckIds((deckIds) =>
+        deckIds.filter((deckId) => !reloadedDeckIds.includes(deckId) || deckId === activeDeckId)
+      );
       if (activeDeckId && reloadedDeckIds.includes(activeDeckId)) {
         void ensureDeckDetailLoaded(activeDeckId, { reload: true });
-      } else if (!activeDeckId || activeDeck?.isLoaded) {
-        // A loaded or absent open deck has no load of its own out: the flag can only wait on loads made stale here.
-        setIsLoadingActiveDeck(false);
       }
     }
   // Runs only when the season page asks for a reload, not on every pool or session change.
@@ -1293,22 +1302,27 @@ function useVaultWorkspace({
     return ensureDeckDetailLoaded(deckId, { reload: decks.some((deck) => deck.deckId === deckId && deck.isCollection) });
   }
 
-  // An Import window's Open Deck (#755): true once the deck shows here with its cards. This page may have missed the
+  // An Import window's Open Deck (#755): yes ({}) once the deck shows here with its cards. This page may have missed the
   // import's announcement (it showed another page then), so a deck it doesn't know is loaded by its id first; one it
   // can't load opens nothing.
-  async function openDeckForWindow(deckId: string): Promise<boolean> {
+  async function openDeckForWindow(deckId: string): Promise<Pick<OpenerReply, "refused" | "unconfirmed">> {
     // Only the newest Open Deck answers yes, with its deck shown: a newer one, the deck left for its library, another
     // deck opened or deleted, a pane switching module, or this workspace closing makes it stale (#755, AID-681).
     const isLive = (view: number) => isMountedRef.current && panes.view() === view;
     if (decks.some((deck) => deck.deckId === deckId)) {
       const loaded = showDeck(deckId);
       const view = panes.view();
-      // A load another one overtook or skipped (null) is no answer either.
-      return (await loaded) === undefined && isLive(view);
+      const outcome = await loaded;
+      if (outcome === undefined && isLive(view)) {
+        return {};
+      }
+      // A failed load opened nothing. Otherwise the deck may well show: a change in the other pane makes it stale too,
+      // and so does a load another one overtook or skipped (null), so this page can only say it can't confirm (#797).
+      return typeof outcome === "string" ? { refused: true } : { refused: true, unconfirmed: true };
     }
     // Import windows make profile decks only.
     if (isSeasonWorkspace) {
-      return false;
+      return { refused: true };
     }
     // Taken before the load, so an older Open Deck still loading is stale from now on.
     panes.viewChanged();
@@ -1317,7 +1331,7 @@ function useVaultWorkspace({
       const detail = await loadProfileDeck(deckId);
       // A stale one neither adds the deck nor shows it, so it never lands in panes that changed meanwhile.
       if (!isLive(view)) {
-        return false;
+        return { refused: true };
       }
       setDecks((currentDecks) => {
         const knownDeck = currentDecks.find((deck) => deck.deckId === deckId);
@@ -1330,10 +1344,10 @@ function useVaultWorkspace({
           : [...currentDecks, loadedDeck];
       });
     } catch {
-      return false;
+      return { refused: true };
     }
     void showDeck(deckId);
-    return true;
+    return {};
   }
 
   // The import returns the whole saved Vault; taking it as saved and draft, like the first load,
@@ -1575,12 +1589,12 @@ function useVaultWorkspace({
       if (!seasonId || !deck.ownerUserId) {
         takeDroppedCards();
         const message = "We could not load this season deck.";
-        setDeckError(message);
+        setDeckError(message, deckId);
         return message;
       }
     }
 
-    setIsLoadingActiveDeck(true);
+    setLoadingDeckIds((deckIds) => (deckIds.includes(deckId) ? deckIds : [...deckIds, deckId]));
     setDeckError(null);
     try {
       if (isSeasonWorkspace) {
@@ -1602,11 +1616,11 @@ function useVaultWorkspace({
       }
       takeDroppedCards();
       const message = safeDeckPersistenceError(caught, "We could not load this deck.");
-      setDeckError(message);
+      setDeckError(message, deckId);
       return message;
     } finally {
       if (isLatest()) {
-        setIsLoadingActiveDeck(false);
+        setLoadingDeckIds((deckIds) => deckIds.filter((loadingDeckId) => loadingDeckId !== deckId));
       }
     }
   }
