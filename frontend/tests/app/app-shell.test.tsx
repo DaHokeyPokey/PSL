@@ -12,7 +12,15 @@ import { readFileSync } from "node:fs";
 import { AppShell, SEASON_LINK_STORAGE_KEY } from "../../src/app/AppShell";
 import { timeZoneName } from "../../src/app/formatTime";
 import { AppRoutes } from "../../src/routes/AppRoutes";
-import { browserCascadedValue, cascadedValue, cssRules, declarations } from "../cssCascade";
+import {
+  DESKTOP_VIEWPORT,
+  PHONE_VIEWPORT,
+  browserCascadedValue,
+  cascadedValue,
+  cssRules,
+  declarations,
+  type Viewport
+} from "../cssCascade";
 import { headingProblems } from "../headings";
 import { switchTimeZone } from "../timeZone";
 
@@ -699,7 +707,8 @@ function mockHome({
   pinToday = false,
   profile,
   roles,
-  schedule = () => homeScheduleResponse()
+  schedule = () => homeScheduleResponse(),
+  weeklySubmission = "ok"
 }: {
   // The published bracket; none answers playoff_not_found.
   bracket?: Record<string, unknown> | null;
@@ -718,6 +727,8 @@ function mockHome({
   profile?: () => Response | Promise<Response>;
   roles?: string[];
   schedule?: () => Response;
+  // "error" when the Weekly Add status fails to load.
+  weeklySubmission?: "ok" | "error";
 } = {}) {
   if (pinToday) {
     vi.useFakeTimers({ now: pinToday === true ? HOME_NOW : pinToday, toFake: ["Date"] });
@@ -778,7 +789,9 @@ function mockHome({
 
     const week = /^\/api\/v1\/seasons\/season-1\/card-pool\/weekly-submission\?week_number=(\d+)$/.exec(url)?.[1];
     if (week && method === "GET") {
-      return homeWeeklySubmissionResponse(Number(week), openWeeks, lockedWeeks);
+      return weeklySubmission === "error"
+        ? jsonResponse({ detail: "Internal weekly add trace" }, { status: 500 })
+        : homeWeeklySubmissionResponse(Number(week), openWeeks, lockedWeeks);
     }
 
     throw new Error(`Unexpected request: ${method} ${url}`);
@@ -790,7 +803,10 @@ function mockHome({
 // The Go to tiles' titles, in order.
 function homeTileTitles(): string[] {
   const destinations = screen.getByRole("navigation", { name: "League destinations" });
-  return Array.from(destinations.querySelectorAll(".psl-home-tile-title"), (title) => title.textContent ?? "");
+  return Array.from(
+    destinations.querySelectorAll(".psl-home-tile-title"),
+    (title) => (title.querySelector(".psl-home-long") ?? title).textContent ?? ""
+  );
 }
 
 afterEach(() => {
@@ -3091,18 +3107,17 @@ describe("AppShell", () => {
 
   // Contrast and touch targets (#684): jsdom applies no CSS, so these read the app.css rules.
   it("gives the unread badge and every Home tile's text AA contrast, and checkboxes and small icon buttons room to tap", () => {
-    // #fff8e6 on #cc3535 is 4.80:1 (#d43b3b was 4.42:1); the badge is the same in both themes.
-    expect(cssRule(".psl-home-badge")).toContain("background: #cc3535;\n  color: #fff8e6;");
-    // At a tile's strongest glow the muted copy fell to 3.15:1 (Profile, dark); the main text color is 5.92:1 or more.
-    expect(cssRule(".psl-home-tile-copy")).toContain("color: var(--text-primary);");
-    // The tiles' glows are the mockup's, about half the mana glow, under the main text color (#742).
-    expect(cssRule(".psl-home-tile")).toContain("color-mix(in srgb, var(--mana-glow) 55%, transparent)");
+    // #1a120b on #f0cf8a is 12.3:1, the home mockup's gold count (#791); the badge is the same in both themes.
+    expect(cssRule(".psl-home-badge")).toContain("background: #f0cf8a;\n  color: #1a120b;");
+    // The tiles' muted copy on the home mockup's tints: where the copy starts, 6.3:1 or more dark and 5:1 light (#791).
+    expect(cssRule(".psl-home-tile-copy")).toContain("color: var(--text-secondary);");
+    expect(cssRule(".psl-home-tile")).toContain("linear-gradient(135deg, var(--psl-home-tile-tint), var(--psl-panel-bg) 70%)");
     // The season band stays dark in the light theme, where the light theme's dark text was 1.85:1 or less on it.
     expect(cssRule(':root[data-psl-theme="light"] .psl-home-band')).toContain(
       "--text-primary: #f4e6c8;\n  --text-secondary: #bfa77a;\n  --accent-gold: #c9a35f;\n  --accent-gold-hover: #dfbd79;"
     );
-    // Its eyebrow sits on the blue glow's peak, where the gold is 4.34:1; the lighter gold is 5.71:1.
-    expect(cssRule(".psl-home-band-eyebrow")).toContain("color: var(--accent-gold-hover);");
+    // Its eyebrow is the mockup's gold, 6.4:1 on the blue glow's peak, the same in both themes (#791).
+    expect(cssRule(".psl-home-band-eyebrow")).toContain("color: var(--accent-gold);");
     expect(cssRule('input[type="checkbox"]')).toContain("min-inline-size: 1.5rem;\n  min-block-size: 1.5rem;");
     // The permission tree's expander is 36px wide too: the label beside it doesn't open it.
     expect(cssRule(".psl-admin-permission-tree-expander")).toContain("min-inline-size: var(--control-size);");
@@ -3740,9 +3755,9 @@ describe("AppShell", () => {
     expect(normalizedAppStyles).toContain(
       ".psl-navbar-brand-link .psl-navbar-brand-image,\n.psl-navbar-brand-static .psl-navbar-brand-image {\n  display: block;\n  width: 2.375rem;\n  height: 2.375rem;\n  max-height: none;\n  object-fit: contain;\n  filter: drop-shadow(0 0 14px rgba(214, 168, 73, 0.22));\n}"
     );
-    // Home is a start page for the week (#742): the season band, Your week and the tiles fit 1440×900, the page frame's
-    // full width (#790).
-    expect(cssRule(".psl-home-page")).not.toContain("max-width");
+    // Home is a start page for the week (#742): the season band, Your week and the tiles fit 1440×900, under the 72rem
+    // cap the mockups assume (D-225).
+    expect(cssRule(".psl-home-page")).toContain("  max-width: 72rem;\n  margin: 0 auto;");
     expect(cssRule(".psl-home-hero-logo")).toContain("width: 84px;\n  height: 84px;");
     // One row of tiles, two by two on phones.
     expect(cssRule(".psl-home-tiles")).toContain("grid-auto-flow: column;\n  grid-auto-columns: minmax(0, 1fr);");
@@ -3769,7 +3784,7 @@ describe("AppShell", () => {
       ".league-subtitle,\n.psl-profile-heading .subtitle {\n  color: var(--text-secondary);\n  font-family: var(--psl-font-body);\n  font-size: 1.25rem;\n  text-transform: none;\n}"
     );
     expect(normalizedAppStyles).toContain(
-      ".psl-home-tile-copy {\n  color: var(--text-primary);\n  font-family: var(--psl-font-body);\n  font-size: 1rem;\n  line-height: 1.3;\n  text-transform: none;\n}"
+      ".psl-home-tile-copy {\n  color: var(--text-secondary);\n  font-family: var(--psl-font-ui);\n  font-size: 0.8125rem;\n  line-height: 1.35;\n  text-transform: none;\n}"
     );
   });
 
@@ -4132,20 +4147,25 @@ describe("Season link and the user menu's Season entry", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("names Home PSL on phones, as the mockups' header does, and spans the page frame (#790)", async () => {
+  it("names Home PSL on phones, as the mockups' header does, in the capped page frame (#790, D-225)", async () => {
     mockShellSeason({ state: "current", season_id: "season-1", season_name: "League Season Alpha" });
 
     renderShellAt("/home");
 
     const mainNavigation = await screen.findByRole("navigation", { name: "main navigation" });
-    // Screen readers hear the full title; app.css shows the short one on phones only.
-    const title = within(mainNavigation).getByRole("heading", { level: 1, name: "Progressive Sealed League" });
+    // Screen readers hear the full title; app.css shows the short one on phones only. On Home it is not a heading: the
+    // hero's name is Home's h1 (D-216).
+    const title = await waitFor(() => {
+      const shown = mainNavigation.querySelector(".psl-navbar-page-title");
+      expect(shown?.tagName).toBe("P");
+      return shown as HTMLElement;
+    });
     const short = title.querySelector(".psl-navbar-title-short");
     expect(short?.textContent).toBe("PSL");
     expect(short?.getAttribute("aria-hidden")).toBe("true");
     expect(title.querySelector(".psl-navbar-title-long")?.textContent).toBe("Progressive Sealed League");
-    // Bulma's full-width container: no width cap at any screen size.
-    expect(document.querySelector(".psl-main > .container")?.className).toBe("container is-fluid");
+    // Bulma's plain container, under the frame's width cap.
+    expect(document.querySelector(".psl-main > .container")?.className).toBe("container");
 
     // Other pages keep one title.
     cleanup();
@@ -4509,7 +4529,7 @@ describe("Home page (#742, #744)", () => {
     // The season band: the eyebrow, the name once, the stage, the week and its dates, and Continue season.
     const season = await screen.findByRole("region", { name: "Season 4" });
     expect(within(season).getByText("Current season")).toBeTruthy();
-    expect(await within(season).findByText("Regular season · Week 3 of 9 · Dec 13 – Dec 19")).toBeTruthy();
+    expect(await within(season).findByText("Regular season · Week 3 of 9 · Sun, Dec 13 – Sat, Dec 19")).toBeTruthy();
     expect(within(season).getByText("Active")).toBeTruthy();
     expect(within(season).getAllByText("Season 4")).toHaveLength(1);
     expect(within(season).getByRole("link", { name: "Continue season" }).getAttribute("href")).toBe("/seasons/season-1");
@@ -4551,7 +4571,7 @@ describe("Home page (#742, #744)", () => {
     });
     expect(profileTile.getAttribute("href")).toBe("/profile");
     expect(within(profileTile).getByText("4 unread notifications")).toBeTruthy();
-    // The navbar's title stays the page's one h1 (#684).
+    // The hero's name is the page's one h1 (#684, D-216).
     expect(headingProblems()).toEqual([]);
   });
 
@@ -4583,16 +4603,79 @@ describe("Home page (#742, #744)", () => {
     const link = await within(within(week).getByRole("article", { name: "Weekly Add" })).findByRole("button", {
       name: "Open Weekly Add"
     });
+    // The weeks may still be loading (D-222): compare the link once it is ready, not in its disabled look.
+    await waitFor(() => {
+      expect(link.getAttribute("aria-disabled")).toBe("false");
+    });
     const leagueTable = within(week).getByRole("link", { name: "League table" });
     expect(link.textContent).toBe("Open Weekly Add ›");
     expect(link.querySelector('[aria-hidden="true"]')?.textContent).toBe(" ›");
     expect(link.className).toBe(leagueTable.className);
     // The button rule's 36px minimum doesn't reach it: it keeps the card links' 24px target and 13px text.
-    for (const property of ["color", "cursor", "display", "font-size", "font-weight", "line-height", "padding"]) {
+    for (const property of [
+      "color",
+      "cursor",
+      "display",
+      "font-size",
+      "font-weight",
+      "line-height",
+      "padding",
+      "padding-top",
+      "margin-bottom"
+    ]) {
       expect(cascadedValue(link, property), property).toBe(cascadedValue(leagueTable, property));
     }
     expect(cascadedValue(link, "min-block-size")).toBe(cascadedValue(leagueTable, "min-height"));
     expect(cascadedValue(leagueTable, "min-height")).toBe("1.5rem");
+  });
+
+  // AID-716: the keyboard reaches and opens it from Home as a click does.
+  it("reaches the Weekly Add card's link with Tab and opens Weekly Add with Enter", async () => {
+    mockHome({ currentSeason: HOME_PLAYER_SEASON, pinToday: true });
+    vi.mocked(window.open).mockReturnValue({ focus: vi.fn() } as unknown as Window);
+    const user = userEvent.setup();
+
+    renderHomeShell();
+
+    const week = await screen.findByRole("region", { name: "Your week" });
+    const link = await within(within(week).getByRole("article", { name: "Weekly Add" })).findByRole("button", {
+      name: "Open Weekly Add"
+    });
+    await waitFor(() => {
+      expect(link.getAttribute("aria-disabled")).toBe("false");
+    });
+    // From the Standing card's link, Tab goes next to Weekly Add's.
+    within(week).getByRole("link", { name: "League table" }).focus();
+    await user.tab();
+    expect(document.activeElement).toBe(link);
+
+    await user.keyboard("{Enter}");
+
+    expect(window.open).toHaveBeenCalledWith(
+      "/window/seasons/season-1/weekly-add?week=3",
+      "psl-weekly-add",
+      expect.any(String)
+    );
+  });
+
+  // AID-716: a status that fails to load leaves the link shut and says so, with no server detail.
+  it("keeps the Weekly Add card's link shut and says so when its status fails to load", async () => {
+    mockHome({ currentSeason: HOME_PLAYER_SEASON, pinToday: true, weeklySubmission: "error" });
+    const user = userEvent.setup();
+
+    renderHomeShell();
+
+    const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
+    expect(await within(weeklyAdd).findByText("Weekly Add status is unavailable.")).toBeTruthy();
+    const link = within(weeklyAdd).getByRole("button", { name: "Open Weekly Add" });
+    expect(link.getAttribute("aria-disabled")).toBe("true");
+    expect(cascadedValue(link, "color")).toBe("var(--text-disabled)");
+    expect(weeklyAdd.textContent).not.toContain("Internal weekly add trace");
+    await user.click(link);
+    link.focus();
+    await user.keyboard("{Enter}");
+    expect(window.open).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Weekly Add" })).toBeNull();
   });
 
   it("opens Weekly Add for this week in its own window, with the season workspace's rules", async () => {
@@ -5095,6 +5178,7 @@ describe("Home page (#742, #744)", () => {
     ["an admin", ["member", "admin"], "Upcoming season"]
   ])("shows %s an upcoming season's start, set, deck size and player limit, with View season and no Your week", async (_who, roles, eyebrow) => {
     mockHome({
+      pinToday: true,
       roles,
       currentSeason: {
         state: "upcoming",
@@ -5112,7 +5196,7 @@ describe("Home page (#742, #744)", () => {
 
     const season = await screen.findByRole("region", { name: "Season 5" });
     expect(season.querySelector(".psl-home-band-eyebrow")?.textContent).toBe(eyebrow);
-    expect(within(season).getByText("Starts Sun, Jan 31, 2027")).toBeTruthy();
+    expect(within(season).getByText("Starts Sun, Jan 31")).toBeTruthy();
     expect(
       Array.from(season.querySelectorAll("dt"), (term) => [term.textContent, term.nextElementSibling?.textContent])
     ).toEqual([
@@ -5220,6 +5304,341 @@ describe("Home page (#742, #744)", () => {
     expect(await screen.findByRole("region", { name: "Season 4" })).toBeTruthy();
     expect(profileLoads()).toBeGreaterThan(loadsBefore);
     expect(screen.queryByText("We couldn't load your season.")).toBeNull();
+  });
+});
+
+
+// The value app.css (after Bulma) gives the element, or else its nearest ancestor that has one: an inherited property.
+function inheritedValue(element: Element, property: string, viewport: Viewport = DESKTOP_VIEWPORT): string | undefined {
+  for (let current: Element | null = element; current; current = current.parentElement) {
+    const value = browserCascadedValue(current, property, [], viewport);
+    if (value !== undefined) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+// The text a screen this wide draws in an element: none from a part app.css hides there or leaves to screen readers.
+function shownText(element: Element, viewport: Viewport): string {
+  const text = (node: Node): string => {
+    if (!(node instanceof Element)) {
+      return node.textContent ?? "";
+    }
+    const isHidden =
+      browserCascadedValue(node, "display", [], viewport) === "none" ||
+      browserCascadedValue(node, "clip-path", [], viewport) === "inset(50%)";
+    return isHidden ? "" : Array.from(node.childNodes, text).join("");
+  };
+  return Array.from(element.childNodes, text).join("").replace(/\s+/g, " ").trim();
+}
+
+// #791: Home as its approved mockup, frames 1 to 4, 1:1 (D-215, D-216).
+describe("Home as its mockup (#791)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("makes the hero's name Home's one h1, so the navbar's title there is not a heading (D-216)", async () => {
+    mockHome({ currentSeason: HOME_PLAYER_SEASON, pinToday: true });
+
+    renderHomeShell();
+
+    // While the session check runs, the navbar's title is the one h1 (#770); then Home's name takes over.
+    const name = await waitFor(() => {
+      const heading = screen.getByRole("heading", { level: 1, name: "Progressive Sealed League" });
+      expect(heading.closest(".psl-home-hero")).not.toBeNull();
+      return heading;
+    });
+    expect(browserCascadedValue(name, ["font-size", "font"])).toBe("1.625rem");
+    expect(browserCascadedValue(name, ["font-weight", "font"])).toBe("700");
+    expect(browserCascadedValue(name, "letter-spacing")).toBe("0.04em");
+    expect(browserCascadedValue(name, ["margin", "margin-top"])).toBe("0");
+    const navbar = screen.getByRole("navigation", { name: "main navigation" });
+    expect(within(navbar).queryByRole("heading")).toBeNull();
+    const title = navbar.querySelector(".psl-navbar-page-title");
+    expect(title?.tagName).toBe("P");
+    expect(title?.querySelector(".psl-navbar-title-long")?.textContent).toBe("Progressive Sealed League");
+    expect(headingProblems()).toEqual([]);
+  });
+
+  it("draws the header, the gaps and the season band as frame 1", async () => {
+    mockHome({ currentSeason: HOME_PLAYER_SEASON, pinToday: true });
+
+    renderHomeShell();
+
+    const season = await screen.findByRole("region", { name: "Season 4" });
+    // 6: the week's first and last days with their weekdays.
+    expect(await within(season).findByText("Regular season · Week 3 of 9 · Sun, Dec 13 – Sat, Dec 19")).toBeTruthy();
+    // 2: the tagline in Cormorant at 19px, on the font's own line height.
+    const tagline = document.querySelector(".psl-home-hero-tagline")!;
+    expect(browserCascadedValue(tagline, ["font-family", "font"])).toBe("var(--psl-font-body)");
+    expect(browserCascadedValue(tagline, ["font-size", "font"])).toBe("1.1875rem");
+    expect(inheritedValue(tagline, "line-height")).toBe("normal");
+    // 3: 16px between the header, the band and each section, and the mockup's 10px from a section's name to its cards
+    // (12px between them on phones, as frame 4).
+    expect(browserCascadedValue(document.querySelector(".psl-home-page")!, ["gap", "row-gap"])).toBe("1rem");
+    expect(browserCascadedValue(document.querySelector(".psl-home-page")!, ["gap", "row-gap"], [], PHONE_VIEWPORT)).toBe(
+      "0.75rem"
+    );
+    for (const section of document.querySelectorAll(".psl-home-season, .psl-home-week-section, .psl-home-destinations")) {
+      expect(browserCascadedValue(section, ["gap", "row-gap"])).toBe("0.625rem");
+    }
+    // 4: Active right after the title block; the button takes the room that is left.
+    const copy = season.querySelector(".psl-home-band-copy")!;
+    expect(copy.nextElementSibling?.textContent).toBe("Active");
+    expect(browserCascadedValue(copy, ["flex", "flex-grow"])).toBe("0 1 auto");
+    // 5: the eyebrow, Cinzel 11.5px tracked .1em, in the mockup's gold.
+    const eyebrow = season.querySelector(".psl-home-band-eyebrow")!;
+    expect(browserCascadedValue(eyebrow, ["font-size", "font"])).toBe("0.71875rem");
+    expect(browserCascadedValue(eyebrow, "letter-spacing")).toBe("0.1em");
+    expect(browserCascadedValue(eyebrow, "color")).toBe("var(--accent-gold)");
+    // 7: Continue season is the shared primary button at the band's 40px size, with its 1px gold border.
+    const button = within(season).getByRole("link", { name: "Continue season" });
+    expect(button.className).toBe("button is-primary is-medium psl-home-band-action");
+    expect(browserCascadedValue(button, "min-block-size")).toBe("2.5rem");
+    expect(browserCascadedValue(button, ["padding", "padding-left"])).toBe("0 1.125rem");
+    expect(browserCascadedValue(button, ["font-size", "font"])).toBe("0.875rem");
+    expect(browserCascadedValue(button, "letter-spacing")).toBe("0.03em");
+    expect(browserCascadedValue(button, ["border-width", "border"])).toBe("1px");
+    expect(browserCascadedValue(button, ["border-color", "border"])).toBe("var(--accent-gold)");
+    expect(browserCascadedValue(button, ["margin-left", "margin"])).toBe("auto");
+  });
+
+  it("draws Your week as frame 1: labels with icons, see-through cards, card links, the gold badge and short times", async () => {
+    mockHome({
+      currentSeason: HOME_PLAYER_SEASON,
+      notifications: [
+        homeNotification(4, "Troi set your Week 3 match time", "2026-12-15T15:00:00Z"),
+        homeNotification(3, "Season 4 rules were updated", "2026-12-12T15:00:00Z"),
+        homeNotification(2, "Worf confirmed your Week 2 result", "2026-12-11T15:00:00Z"),
+        homeNotification(1, "Season 4 settings changed", "2026-12-10T15:00:00Z")
+      ],
+      pinToday: true
+    });
+
+    renderHomeShell();
+
+    const week = await screen.findByRole("region", { name: "Your week" });
+    const match = within(week).getByRole("article", { name: "Your match" });
+    expect(await within(match).findByText("vs Troi")).toBeTruthy();
+    const notifications = within(week).getByRole("article", { name: "Notifications" });
+    expect(await within(notifications).findByText("4 unread notifications")).toBeTruthy();
+
+    // 8: Your week and Go to in Cinzel regular at 13px.
+    const sections = Array.from(document.querySelectorAll(".psl-home-section-label"));
+    expect(sections.map((label) => label.textContent)).toEqual(["Your week", "Go to"]);
+    for (const label of sections) {
+      expect(browserCascadedValue(label, ["font-weight", "font"])).toBe("400");
+      expect(browserCascadedValue(label, ["font-size", "font"])).toBe("0.8125rem");
+    }
+    // 9, 10: each card's label in Cinzel regular after its 16px gold icon.
+    const cards = within(week).getAllByRole("article");
+    expect(
+      cards.map((card) => {
+        const icon = card.querySelector(".psl-home-week-key > svg");
+        return [icon?.getAttribute("aria-hidden"), icon?.getAttribute("width"), /lucide-([\w-]+)/.exec(icon?.getAttribute("class") ?? "")?.[1]];
+      })
+    ).toEqual([
+      ["true", "16", "flag"],
+      ["true", "16", "trophy"],
+      ["true", "16", "layers"],
+      ["true", "16", "bell"]
+    ]);
+    for (const card of cards) {
+      expect(browserCascadedValue(card.querySelector(".psl-home-week-key h3")!, ["font-weight", "font"])).toBe("400");
+      expect(browserCascadedValue(card.querySelector(".psl-home-week-key")!, "color")).toBe("var(--accent-gold)");
+    }
+    // 11: every card on the see-through panel fill; the card that wants the player's move fades from gold into it.
+    expect(match.classList.contains("psl-home-week-card-hot")).toBe(true);
+    expect(browserCascadedValue(match, ["background", "background-color"])).toBe(
+      "linear-gradient(135deg, var(--psl-chip-gold-bg), var(--psl-panel-bg))"
+    );
+    for (const card of cards.slice(1)) {
+      expect(browserCascadedValue(card, ["background", "background-color"])).toBe("var(--psl-panel-bg)");
+    }
+    // 12: "Agree a time ›" with its space, 4px under the card's text. The link keeps its 24px target (#684), and the
+    // part past the mockup's 21px hangs into the card's padding, so the card keeps the mockup's height.
+    const go = within(match).getByRole("link", { name: "Agree a time" });
+    expect(go.textContent).toBe("Agree a time ›");
+    expect(browserCascadedValue(go, "display")).toBe("block");
+    expect(browserCascadedValue(go, ["padding-top", "padding"])).toBe("0.25rem");
+    expect(browserCascadedValue(go, "min-height")).toBe("1.5rem");
+    expect(browserCascadedValue(go, ["margin-bottom", "margin"])).toBe("-0.1875rem");
+    // 13: the count in the mockup's gold with dark text (12.3:1), on the card and the Profile tile.
+    const badges = Array.from(document.querySelectorAll(".psl-home-badge"));
+    expect(badges).toHaveLength(2);
+    for (const badge of badges) {
+      expect(browserCascadedValue(badge, ["background", "background-color"])).toBe("#f0cf8a");
+      expect(browserCascadedValue(badge, "color")).toBe("#1a120b");
+    }
+    // 14: short times; the full date and time stay in the title and the datetime.
+    expect(
+      Array.from(notifications.querySelectorAll("time"), (time) => [
+        time.textContent,
+        time.getAttribute("datetime"),
+        time.getAttribute("title")?.replace(/\s/g, " ")
+      ])
+    ).toEqual([
+      ["2h", "2026-12-15T15:00:00Z", "Dec 15, 2026, 10:00 AM EST"],
+      ["Sat", "2026-12-12T15:00:00Z", "Dec 12, 2026, 10:00 AM EST"],
+      ["Fri", "2026-12-11T15:00:00Z", "Dec 11, 2026, 10:00 AM EST"]
+    ]);
+    // 15, and every line the mockup leaves at the font's own height: the page's normal line height.
+    expect(inheritedValue(notifications.querySelector("li")!, "line-height")).toBe("normal");
+    expect(inheritedValue(match.querySelector(".psl-home-week-big")!, "line-height")).toBe("normal");
+  });
+
+  it("draws every tile as frames 1 and 2: the mockup's tints and its short muted descriptions", async () => {
+    mockHome({ currentSeason: NO_SEASON, permissions: ["user_management.read"] });
+
+    renderHomeShell();
+
+    await screen.findByRole("region", { name: "You're not in a season right now" });
+    const tiles = Array.from(document.querySelectorAll(".psl-home-tile"));
+    expect(tiles).toHaveLength(4);
+    // 18: each tile's tint fades into the panel fill, as the mockup's .hm-tile.w, .r, .c and .p.
+    expect(tiles.map((tile) => browserCascadedValue(tile, "--psl-home-tile-tint"))).toEqual([
+      "rgba(239, 226, 192, 0.2)",
+      "rgba(208, 112, 79, 0.3)",
+      "rgba(185, 160, 90, 0.28)",
+      "rgba(141, 104, 204, 0.32)"
+    ]);
+    for (const tile of tiles) {
+      expect(browserCascadedValue(tile, ["background", "background-color"])).toBe(
+        "linear-gradient(135deg, var(--psl-home-tile-tint), var(--psl-panel-bg) 70%)"
+      );
+      // 17, 19: Inter 13px in the muted color, the Commissioner and Admin tiles too.
+      const copy = tile.querySelector(".psl-home-tile-copy")!;
+      expect(browserCascadedValue(copy, ["font-family", "font"])).toBe("var(--psl-font-ui)");
+      expect(browserCascadedValue(copy, ["font-size", "font"])).toBe("0.8125rem");
+      expect(browserCascadedValue(copy, "line-height")).toBe("1.35");
+      expect(browserCascadedValue(copy, "color")).toBe("var(--text-secondary)");
+      expect(inheritedValue(tile.querySelector(".psl-home-tile-title")!, "line-height")).toBe("normal");
+    }
+  });
+
+  // AID-715: the year only when the start is more than 11 months away.
+  it.each([
+    ["next month", "2027-01-31", "Starts Sun, Jan 31"],
+    ["more than 11 months away", "2028-01-30", "Starts Sun, Jan 30, 2028"]
+  ])("says an upcoming season starting %s as %s", async (_when, startDate, text) => {
+    mockHome({
+      currentSeason: { state: "upcoming", season_id: "season-2", season_name: "Season 5", start_date: startDate },
+      pinToday: true
+    });
+
+    renderHomeShell();
+
+    const season = await screen.findByRole("region", { name: "Season 5" });
+    expect(season.querySelector(".psl-home-band-detail")?.textContent).toBe(text);
+  });
+
+  it("shows couldn't load as the shared error strip with its icon, and loading as two bare placeholder lines", async () => {
+    let answerProfile: (response: Response) => void = () => undefined;
+    const profileAnswer = new Promise<Response>((resolve) => {
+      answerProfile = resolve;
+    });
+    mockHome({ profile: () => profileAnswer.then((response) => response.clone()) });
+
+    renderHomeShell();
+
+    // 25: no band around the lines while the season loads.
+    const loading = (await screen.findByText("Loading your season…")).closest('[role="status"]')!;
+    expect(loading.classList.contains("psl-home-band")).toBe(false);
+    expect(loading.querySelectorAll(".psl-home-skeleton")).toHaveLength(2);
+    expect(browserCascadedValue(loading, ["border", "border-width"])).toBeUndefined();
+
+    // 24: the Schedule and Results pages' error strip, with its icon, and Try again at its end.
+    await act(async () => {
+      answerProfile(jsonResponse({ detail: "Internal profile trace" }, { status: 500 }));
+    });
+    const alert = (await screen.findByText("We couldn't load your season.")).closest('[role="alert"]')!;
+    expect(alert.className).toBe("psl-match-inline is-error");
+    expect(alert.closest(".psl-home-band")).toBeNull();
+    expect(alert.firstElementChild?.tagName.toLowerCase()).toBe("svg");
+    expect(alert.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
+    const tryAgain = within(alert as HTMLElement).getByRole("button", { name: "Try again" });
+    expect(tryAgain.className).toBe("button is-small");
+    expect(browserCascadedValue(tryAgain, ["margin-left", "margin"])).toBe("auto");
+  });
+
+  it("folds Home into frame 4 on phones, Standing and Weekly Add compact and without their links (D-216)", async () => {
+    mockHome({
+      currentSeason: HOME_PLAYER_SEASON,
+      notifications: [homeNotification(4, "Troi set your Week 3 match time", "2026-12-15T15:00:00Z")],
+      pinToday: true
+    });
+
+    renderHomeShell();
+
+    const season = await screen.findByRole("region", { name: "Season 4" });
+    const week = await screen.findByRole("region", { name: "Your week" });
+    const match = within(week).getByRole("article", { name: "Your match" });
+    expect(await within(match).findByText("vs Troi")).toBeTruthy();
+    await within(week).findByText("1 unread notification");
+    const views = (element: Element) => [shownText(element, DESKTOP_VIEWPORT), shownText(element, PHONE_VIEWPORT)];
+
+    // 26: the short tagline.
+    expect(views(document.querySelector(".psl-home-hero-tagline")!)).toEqual([
+      "Build your deck. Battle each season. Become a legend.",
+      "Build your deck. Become a legend."
+    ]);
+    // 27, 28, 29: the week alone, no Active, and Continue season across the band at the band's 40px.
+    expect(views(season.querySelector(".psl-home-band-detail")!)).toEqual([
+      "Regular season · Week 3 of 9 · Sun, Dec 13 – Sat, Dec 19",
+      "Week 3 of 9"
+    ]);
+    expect(views(season.querySelector(".psl-home-band")!)[1]).not.toContain("Active");
+    const button = within(season).getByRole("link", { name: "Continue season" });
+    expect(browserCascadedValue(button, "width", [], PHONE_VIEWPORT)).toBe("100%");
+    expect(browserCascadedValue(button, "min-block-size", [], PHONE_VIEWPORT)).toBe("2.5rem");
+    // 30: the match's status chip alone.
+    expect(views(match.querySelector(".psl-home-week-sub")!)).toEqual(["Week 3 · Time not set", "Time not set"]);
+    // 31: Standing, 3rd and the record, no League table.
+    const standing = within(week).getByRole("article", { name: "Standing" });
+    expect(views(standing.querySelector(".psl-home-week-big")!)).toEqual(["3rd of 9", "3rd"]);
+    expect(views(standing.querySelector(".psl-home-week-sub")!)).toEqual(["3–1 · 75% win rate", "3–1"]);
+    expect(views(standing)[1]).not.toContain("League table");
+    // 32: Weekly Add, 2 packs over left, no link.
+    const weeklyAdd = within(week).getByRole("article", { name: "Weekly Add" });
+    await within(weeklyAdd).findByRole("button", { name: "Open Weekly Add" });
+    expect(views(weeklyAdd.querySelector(".psl-home-week-big")!)).toEqual(["2 packs left", "2 packs"]);
+    expect(views(weeklyAdd.querySelector(".psl-home-week-sub")!)).toEqual(["For this season", "left"]);
+    expect(views(weeklyAdd)[1]).not.toContain("Open Weekly Add");
+    // Frame 4's cards have no icons.
+    for (const icon of week.querySelectorAll(".psl-home-week-key > svg")) {
+      expect(browserCascadedValue(icon, "display", [], PHONE_VIEWPORT)).toBe("none");
+    }
+    // 33: the Vault tile's short name, the symbol still there.
+    const vault = within(screen.getByRole("navigation", { name: "League destinations" })).getByRole("link", {
+      name: /^Vault \/ Deck Builder\b/
+    });
+    expect(views(vault.querySelector(".psl-home-tile-title")!)).toEqual(["Vault / Deck Builder", "Vault"]);
+    expect(vault.querySelector(".psl-home-tile-symbol")).not.toBeNull();
+
+    // Screen readers on a phone still hear every word: the short forms are hidden from them, the full ones only from sight.
+    for (const short of document.querySelectorAll(".psl-home-short")) {
+      expect(short.getAttribute("aria-hidden")).toBe("true");
+    }
+    expect(document.querySelectorAll(".psl-home-long[aria-hidden]")).toHaveLength(0);
+  });
+
+  // D-225: the mockups assume the page frame's and Home's width caps, which #790 had lifted.
+  it("caps the page frame and Home's page again, as before #790", async () => {
+    mockHome({ currentSeason: HOME_PLAYER_SEASON, pinToday: true });
+
+    renderHomeShell();
+
+    await screen.findByRole("region", { name: "Season 4" });
+    const frame = document.querySelector(".psl-main > .container")!;
+    // Bulma's .is-fluid lifts every cap with !important, so the frame is a plain container.
+    expect(frame.className).toBe("container");
+    expect(cssRule(".psl-main > .container")).toContain("  width: 100%;\n  max-width: min(1600px, calc(100vw - 2rem));");
+    expect(browserCascadedValue(frame, ["padding", "padding-left"])).toBeUndefined();
+    const page = document.querySelector(".psl-home-page")!;
+    expect(browserCascadedValue(page, "max-width")).toBe("72rem");
+    expect(browserCascadedValue(page, ["margin", "margin-left"])).toBe("0 auto");
   });
 });
 

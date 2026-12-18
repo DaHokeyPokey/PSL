@@ -319,6 +319,8 @@ export function AppShell() {
       ? navbarTitleOverride.title
       : seasonVaultTitle ?? seasonRouteTitle ?? navbarPage?.title;
   const navbarShortTitle = navbarTitle === navbarPage?.title ? navbarPage?.shortTitle : undefined;
+  // Home's hero name is its h1 once Home shows (D-216); until then the title stays the page's one h1 (#684).
+  const NavbarTitleTag = isHomePage && session.status === "authenticated" ? "p" : "h1";
   const setNavbarTitle = useCallback(
     (title: string | null) => {
       setNavbarTitleOverride(title ? { pathname: location.pathname, title } : null);
@@ -449,7 +451,7 @@ export function AppShell() {
             </div>
 
             {navbarTitle ? (
-              <h1 className="psl-navbar-page-title league-title">
+              <NavbarTitleTag className="psl-navbar-page-title league-title">
                 {navbarShortTitle ? (
                   <>
                     <span className="psl-navbar-title-long">{navbarTitle}</span>
@@ -460,7 +462,7 @@ export function AppShell() {
                 ) : (
                   navbarTitle
                 )}
-              </h1>
+              </NavbarTitleTag>
             ) : null}
 
             <div className="navbar-menu is-active">
@@ -595,7 +597,7 @@ export function AppShell() {
           <SandboxToolbarPlaceholder />
         ) : null}
         <main className={mainClassName}>
-          <div className="container is-fluid">
+          <div className="container">
             <NavbarTitleContext.Provider value={setNavbarTitle}>
               <Suspense fallback={<RouteLoadingState windowTitle={isViewerWindow ? viewerWindowTitle(location.pathname) : null} />}>
                 <NavigationSuccessToast />

@@ -199,7 +199,7 @@ describe("auth route behavior", () => {
       });
       // The rules below follow the page up through the shell: .container, main, .psl-app.
       const main = page.parentElement?.parentElement;
-      expect(page.parentElement?.className).toBe("container is-fluid");
+      expect(page.parentElement?.className).toBe("container");
       expect(main?.className).toBe("psl-main");
       expect(main?.parentElement?.className).toBe("psl-app");
       // A signed-in, unverified player has the navbar above the page.
@@ -520,10 +520,10 @@ describe("auth route behavior", () => {
     await user.click(screen.getByRole("button", { name: "Log in" }));
 
     const mainNavigation = await screen.findByRole("navigation", { name: "main navigation" });
-    // The nav appears as soon as the session is set, just before the redirect reaches /home.
-    expect(
-      await within(mainNavigation).findByRole("heading", { name: "Progressive Sealed League" })
-    ).toBeTruthy();
+    // The nav appears as soon as the session is set, just before the redirect reaches /home. There its title is not a
+    // heading: Home's own name is the page's h1 (D-216).
+    expect(await within(mainNavigation).findByText("Progressive Sealed League")).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: "Progressive Sealed League" })).toBeTruthy();
     expect(within(mainNavigation).getByRole("link", { name: "Home" })).toBeTruthy();
     // Signing in is its own confirmation; the next page says who signed in (#361).
     expect(await screen.findByText("Signed in as planeswalker.")).toBeTruthy();

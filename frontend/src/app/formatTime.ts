@@ -42,6 +42,36 @@ export function formatLocalDate(value: string): string {
       }).format(timestamp);
 }
 
+// A notification's time, short as the home mockup's: "now", "45m", "2h", the weekday within a week ("Sat"), then
+// "Dec 8", with the year when it isn't this year's. Days and years are the viewer's (#791, AID-714).
+export function formatRelativeTime(value: string, now: number): string {
+  const moment = Date.parse(value);
+  if (Number.isNaN(moment)) {
+    return "Unknown";
+  }
+  const minutes = Math.floor((now - moment) / 60_000);
+  if (minutes < 1) {
+    return "now";
+  }
+  if (minutes < 60) {
+    return `${minutes}m`;
+  }
+  if (minutes < 24 * 60) {
+    return `${Math.floor(minutes / 60)}h`;
+  }
+  if (now - moment < 7 * DAY_MS) {
+    return new Intl.DateTimeFormat("en-US", { timeZone: viewerTimeZone, weekday: "short" }).format(moment);
+  }
+  const yearOf = (time: number) =>
+    new Intl.DateTimeFormat("en-US", { timeZone: viewerTimeZone, year: "numeric" }).format(time);
+  return new Intl.DateTimeFormat("en-US", {
+    day: "numeric",
+    month: "short",
+    timeZone: viewerTimeZone,
+    year: yearOf(moment) === yearOf(now) ? undefined : "numeric"
+  }).format(moment);
+}
+
 // The viewer's zone name at that moment, such as "EST" or "EDT".
 export function timeZoneName(value: Date): string {
   return (
@@ -81,6 +111,15 @@ export function formatDate(value: string): string {
 // A day in a week: "Sat, Jun 6".
 export function formatMatchDate(value: string): string {
   return formatCalendarDate(value, MATCH_DATE);
+}
+
+// A day in a week near today, "Sun, Jan 31"; more than 11 months from today (YYYY-MM-DD) it keeps its year,
+// "Tue, Nov 16, 2027", so a far date is never ambiguous (#791, AID-715).
+export function formatNearbyDate(value: string, today: string): string {
+  const [year, month, day] = today.split("-").map(Number);
+  const monthsAway = (months: number) => new Date(Date.UTC(year, month - 1 + months, day)).toISOString().slice(0, 10);
+  const isNear = value >= monthsAway(-11) && value <= monthsAway(11);
+  return formatCalendarDate(value, isNear ? MATCH_DATE : FULL_DATE);
 }
 
 // Compact, where space is tight: "Jun 6".

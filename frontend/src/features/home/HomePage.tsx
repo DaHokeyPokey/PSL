@@ -1,3 +1,4 @@
+import { AlertCircle, Bell, Flag, Layers, Trophy, type LucideIcon } from "lucide-react";
 import { useEffect, useId, useReducer, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -23,9 +24,10 @@ import {
   addDays,
   agreedMatchStart,
   formatAgreedMatchTime,
-  formatDate,
-  formatLocalDate,
-  formatShortDate
+  formatLogTime,
+  formatMatchDate,
+  formatNearbyDate,
+  formatRelativeTime
 } from "../../app/formatTime";
 import { scoreText, winnerFirstScore } from "../../app/matchScore";
 import { slotPlayerName } from "../../app/playerName";
@@ -48,6 +50,8 @@ interface HomeTile {
   manaIcon: MagicSymbolClass;
   manaClass: MagicSymbolToneClass;
   path: string;
+  // The name phones show in its place (frame 4).
+  shortTitle?: string;
   title: string;
   unreadBadge?: string;
 }
@@ -205,6 +209,7 @@ export function HomePage() {
       manaIcon: "ms-r",
       manaClass: "mana-red",
       path: "/vault",
+      shortTitle: "Vault",
       title: "Vault / Deck Builder"
     }
   ];
@@ -235,21 +240,27 @@ export function HomePage() {
       <header className="psl-home-hero">
         <img alt="PSL league symbol" className="psl-home-hero-logo" height="84" src="/psl-symbol.png" width="84" />
         <div>
-          {/* The navbar's title is the page's one h1 (#684), so the name here is not a heading. */}
-          <p className="psl-home-hero-name">Progressive Sealed League</p>
-          <p className="league-subtitle psl-home-hero-tagline">Build your deck. Battle each season. Become a legend.</p>
+          {/* Home's one h1, as the mockup's; the navbar's title is not a heading here (D-216, an exception to #684). */}
+          <h1 className="psl-home-hero-name">Progressive Sealed League</h1>
+          <p className="league-subtitle psl-home-hero-tagline">
+            <ShortOnPhones short="Build your deck. Become a legend.">
+              Build your deck. Battle each season. Become a legend.
+            </ShortOnPhones>
+          </p>
         </div>
       </header>
 
       {seasonLoad.status === "loading" ? (
-        <div className="psl-home-band psl-home-band-loading" role="status">
+        // Two bare placeholder lines, as the mockup's frame 3.
+        <div className="psl-home-season" role="status">
           <span className="is-sr-only">Loading your season…</span>
           <span aria-hidden="true" className="psl-home-skeleton" />
           <span aria-hidden="true" className="psl-home-skeleton psl-home-skeleton-long" />
         </div>
       ) : seasonLoad.status === "error" ? (
-        <div className="psl-home-band psl-home-band-error" role="alert">
-          <p>We couldn&apos;t load your season.</p>
+        <div className="psl-match-inline is-error" role="alert">
+          <AlertCircle aria-hidden="true" size={16} />
+          <span>We couldn&apos;t load your season.</span>
           <button className="button is-small" onClick={() => setProfileLoadKey((key) => key + 1)} type="button">
             Try again
           </button>
@@ -289,7 +300,9 @@ export function HomePage() {
             <Link className={`psl-home-tile ${tile.manaClass}`} key={tile.title} to={tile.path}>
               <MagicSymbol className={`psl-home-tile-symbol ${tile.manaClass}`} symbolClass={tile.manaIcon} />
               <span className="psl-home-tile-heading">
-                <span className="psl-home-tile-title">{tile.title}</span>
+                <span className="psl-home-tile-title">
+                  <ShortOnPhones short={tile.shortTitle ?? null}>{tile.title}</ShortOnPhones>
+                </span>
                 <UnreadBadge count={tile.unreadBadge ?? ""} />
               </span>
               <span className="psl-home-tile-copy">{tile.description}</span>
@@ -352,11 +365,11 @@ function SeasonBand({
   const weekLabel = week && isRegularSeason ? `Week ${week.roundNumber} of ${week.count}` : null;
   const weekDates =
     week?.roundStartDate && isRegularSeason
-      ? `${formatShortDate(week.roundStartDate)} – ${formatShortDate(addDays(week.roundStartDate, 6))}`
+      ? `${formatMatchDate(week.roundStartDate)} – ${formatMatchDate(addDays(week.roundStartDate, 6))}`
       : null;
   const detail = isUpcoming
     ? season.startDate
-      ? `Starts ${formatDate(season.startDate)}`
+      ? `Starts ${formatNearbyDate(season.startDate, todayDateString())}`
       : null
     : isPlaying
       ? [stage, playoffLabel, weekLabel, weekDates].filter(Boolean).join(" · ")
@@ -373,13 +386,18 @@ function SeasonBand({
           <h2 className="psl-home-band-title" id={titleId}>
             {season.seasonName ?? (isUpcoming ? "Upcoming season" : "Current season")}
           </h2>
-          {detail ? <p className="psl-home-band-detail">{detail}</p> : null}
+          {detail ? (
+            <p className="psl-home-band-detail">
+              {/* Phones show a player's week alone (frame 4). */}
+              <ShortOnPhones short={isPlaying ? weekLabel : null}>{detail}</ShortOnPhones>
+            </p>
+          ) : null}
         </div>
         {/* The profile can still give a record once the playoff window is over; that season isn't Active. */}
         {isPlaying && stage !== "Season over" ? <span className="psl-home-band-chip">Active</span> : null}
         {link ? (
           <Link
-            className="button is-primary psl-home-band-action"
+            className="button is-primary is-medium psl-home-band-action"
             state={linkState}
             to={`/seasons/${link.seasonId}`}
           >
@@ -428,14 +446,12 @@ function YourWeek({
   const headingId = useId();
   const linkState = { seasonName: season.seasonName };
   const [rank, field] = season.currentStanding?.split(" of ") ?? [];
-  const record = [
-    season.currentRecord ? scoreText(season.currentRecord) : null,
-    season.currentWinRate ? `${season.currentWinRate} win rate` : null
-  ]
+  const score = season.currentRecord ? scoreText(season.currentRecord) : null;
+  const record = [score, season.currentWinRate ? `${season.currentWinRate} win rate` : null]
     .filter(Boolean)
     .join(" · ");
   // The profile's Packs Remaining, "3 packs (42 cards) left of 16": the packs, as the mockup shows them.
-  const packsLeft = season.packsRemaining ? `${season.packsRemaining.split(" (")[0]} left` : "Not available";
+  const packs = season.packsRemaining?.split(" (")[0] ?? null;
 
   return (
     <section aria-labelledby={headingId} className="psl-home-week-section">
@@ -446,7 +462,7 @@ function YourWeek({
         {yourMatch !== null && typeof yourMatch === "object" && yourMatch.kind === "match" ? (
           <MatchCard label={yourMatch.label} match={yourMatch.match} seasonId={seasonId} userId={userId} />
         ) : (
-          <WeekCard className="psl-home-week-card-wide" title="Your match">
+          <WeekCard className="psl-home-week-card-wide" icon={Flag} title="Your match">
             {yourMatch === "loading" || yourMatch === "error" || yourMatch === null ? (
               <p className="psl-home-week-sub">{yourMatch === "loading" ? "Loading…" : "Not available"}</p>
             ) : (
@@ -457,27 +473,41 @@ function YourWeek({
             )}
           </WeekCard>
         )}
-        <WeekCard title="Standing">
+        {/* Phones show Standing and Weekly Add compact, without their links (frame 4, D-216). */}
+        <WeekCard className="psl-home-week-card-compact" icon={Trophy} title="Standing">
           <p className="psl-home-week-big">
             {rank ? (
               <>
-                {rank} <small>{`of ${field}`}</small>
+                {rank} <small className="psl-home-long">{`of ${field}`}</small>
               </>
             ) : (
               "Not ranked yet"
             )}
           </p>
-          {record ? <p className="psl-home-week-sub">{record}</p> : null}
+          {record ? (
+            <p className="psl-home-week-sub">
+              <ShortOnPhones short={score !== record ? score : null}>{record}</ShortOnPhones>
+            </p>
+          ) : null}
           <Link className="psl-home-week-go" state={linkState} to={`/seasons/${seasonId}`}>
             League table<span aria-hidden="true"> ›</span>
           </Link>
         </WeekCard>
-        <WeekCard title="Weekly Add">
-          <p className="psl-home-week-big">{packsLeft}</p>
-          <p className="psl-home-week-sub">For this season</p>
+        <WeekCard className="psl-home-week-card-compact" icon={Layers} title="Weekly Add">
+          <p className="psl-home-week-big">
+            {packs ? <ShortOnPhones short={packs}>{`${packs} left`}</ShortOnPhones> : "Not available"}
+          </p>
+          <p className="psl-home-week-sub">
+            <ShortOnPhones short={packs ? "left" : null}>For this season</ShortOnPhones>
+          </p>
           <div className="psl-home-week-weekly-add">{weeklyAddButton}</div>
         </WeekCard>
-        <WeekCard badge={<UnreadBadge count={unreadBadge} />} className="psl-home-week-card-wide" title="Notifications">
+        <WeekCard
+          badge={<UnreadBadge count={unreadBadge} />}
+          className="psl-home-week-card-wide"
+          icon={Bell}
+          title="Notifications"
+        >
           {notifications === null ? null : notifications === "error" ? (
             <p className="psl-home-week-sub">Not available</p>
           ) : notifications.length === 0 ? (
@@ -487,8 +517,11 @@ function YourWeek({
               {notifications.slice(0, 3).map((notification) => (
                 <li key={notification.id}>
                   <span className="psl-home-notification-title">{notification.title}</span>
+                  {/* Short, as the mockup's "2h" and "Sat"; the full date and time in its title (AID-714). */}
                   {notification.createdAt ? (
-                    <time dateTime={notification.createdAt}>{formatLocalDate(notification.createdAt)}</time>
+                    <time dateTime={notification.createdAt} title={formatLogTime(notification.createdAt)}>
+                      {formatRelativeTime(notification.createdAt, appNow())}
+                    </time>
                   ) : null}
                 </li>
               ))}
@@ -551,14 +584,21 @@ function MatchCard({
   const { isDue, status, step } = matchStep(match, result, userId, opponentName, hasStarted);
 
   return (
-    <WeekCard className={`psl-home-week-card-wide${isDue ? " psl-home-week-card-hot" : ""}`} title="Your match">
+    <WeekCard
+      className={`psl-home-week-card-wide${isDue ? " psl-home-week-card-hot" : ""}`}
+      icon={Flag}
+      title="Your match"
+    >
       <p className="psl-home-week-big">
         <PlayerAvatar className="psl-home-week-avatar" name={opponentName} src={opponent?.avatarUrl ?? null} />
         <span>{`vs ${opponentName}`}</span>
       </p>
       <p className="psl-home-week-sub">
-        <span>{label}</span>
-        <span aria-hidden="true"> · </span>
+        {/* Phones show the chip alone (frame 4). */}
+        <span className="psl-home-long">
+          {label}
+          <span aria-hidden="true"> · </span>
+        </span>
         <span className="psl-home-week-chip">{status}</span>
       </p>
       <Link
@@ -641,22 +681,39 @@ function WeekCard({
   badge,
   children,
   className = "",
+  icon: Icon,
   title
 }: {
   badge?: ReactNode;
   children: ReactNode;
   className?: string;
+  icon: LucideIcon;
   title: string;
 }) {
   const headingId = useId();
   return (
     <article aria-labelledby={headingId} className={`psl-home-week-card ${className}`.trim()}>
       <div className="psl-home-week-key">
+        <Icon aria-hidden="true" size={16} />
         <h3 id={headingId}>{title}</h3>
         {badge}
       </div>
       {children}
     </article>
+  );
+}
+
+// The full text, and the shorter one phones show in its place (frame 4); screen readers hear the full text everywhere.
+function ShortOnPhones({ children, short }: { children: ReactNode; short: ReactNode | null }) {
+  return short === null ? (
+    children
+  ) : (
+    <>
+      <span className="psl-home-long">{children}</span>
+      <span aria-hidden="true" className="psl-home-short">
+        {short}
+      </span>
+    </>
   );
 }
 
