@@ -108,7 +108,6 @@ describe("design tokens (#699)", () => {
       ".psl-playoff-matchup-label",
       ".psl-admin-role-summary dt",
       ".psl-admin-health-card > span",
-      ".psl-home-band-eyebrow",
       ".psl-home-week-key h3",
       ".psl-profile-season-stat dt",
       ".psl-profile-league-stat dt",
@@ -131,9 +130,12 @@ describe("design tokens (#699)", () => {
       expect(declarations(rule, "letter-spacing"), selector).toEqual(["var(--psl-label-tracking)"]);
       expect(rule, selector).not.toMatch(colorLiteral);
     }
-    // Home's section names are the home mockup's .hm-sect, a little larger and wider: its size is in the weight test below.
+    // Home's section names are the home mockup's .hm-sect, a little larger and wider, and its band's eyebrow the mockup's
+    // .hm-eyebrow, smaller and wider (#791): their sizes are in the weight test below.
     expect(declarations(cssRule(".psl-home-section-label"), "letter-spacing")).toEqual(["0.08em"]);
     expect(cssRule(".psl-home-section-label")).not.toMatch(colorLiteral);
+    expect(declarations(cssRule(".psl-home-band-eyebrow"), "letter-spacing")).toEqual(["0.1em"]);
+    expect(cssRule(".psl-home-band-eyebrow")).not.toMatch(colorLiteral);
   });
 
   it("keeps the label size on the vault's Display, page and Order by labels, apart from their controls' size", () => {
@@ -385,7 +387,7 @@ describe("mockup fonts and buttons (#784)", () => {
       [".psl-admin-role-summary dt", "400", "var(--psl-label-size)"],
       [".psl-admin-member-pagination", "400", "0.82rem"],
       [".psl-admin-health-card > span", "400", "var(--psl-label-size)"],
-      [".psl-home-band-eyebrow", "400", "var(--psl-label-size)"],
+      [".psl-home-band-eyebrow", "400", "0.71875rem"],
       [".psl-home-section-label", "400", "0.8125rem"],
       [".psl-home-week-key h3", "400", "var(--psl-label-size)"],
       [".psl-profile-season-panel .psl-profile-season-kicker", "400", "var(--psl-section-cap-size)"],
@@ -459,7 +461,9 @@ describe("mockup fonts and buttons (#784)", () => {
       <button class="button psl-button-inline" id="inline">Search</button>
       <button class="button psl-button-icon" id="icon">⋯</button>
       <button class="button is-small psl-button-icon" id="pager">‹</button>
-      <button class="button is-ghost" id="ghost">Cancel</button>`);
+      <button class="button is-ghost" id="ghost">Cancel</button>
+      <button class="button is-primary" id="primary">Save</button>
+      <button class="button is-primary is-medium" id="medium">Continue season</button>`);
     expect(cssRule(DARK_THEME)).toContain("--control-size: 2.25rem;");
 
     const button = byId("default");
@@ -494,6 +498,13 @@ describe("mockup fonts and buttons (#784)", () => {
     expect(cascadedValue(ghost, "font-size")).toBe("0.84375rem");
     expect(cascadedValue(ghost, "font-weight")).toBe("500");
     expect(cascadedValue(ghost, "letter-spacing")).toBe("0");
+
+    // The primary button keeps .btn's 1px border, which Bulma's primary drops, and its large size is the home band's 40px
+    // .btn.primary (#791).
+    expect(browserCascadedValue(byId("primary"), ["border-width", "border"])).toBe("1px");
+    expect(cascadedValue(byId("medium"), "min-block-size")).toBe("2.5rem");
+    expect(cascadedValue(byId("medium"), "padding")).toBe("0 1.125rem");
+    expect(cascadedValue(byId("medium"), "font-size")).toBe("0.875rem");
 
     // No minimum that would cancel those sizes again.
     expect(cssRules().flatMap((rule) => declarations(rule.body, "font-size")).filter((size) => size.includes("max("))).toEqual(
@@ -880,7 +891,7 @@ describe("app header, phone menu and shared pieces (#790)", () => {
         </div></div></div>
       </div>
     </nav>
-    <main class="psl-main" id="main"><div class="container is-fluid" id="frame">
+    <main class="psl-main" id="main"><div class="container" id="frame">
       <section class="section psl-page-section" id="section"></section>
     </div></main>`;
 
@@ -1058,20 +1069,24 @@ describe("app header, phone menu and shared pieces (#790)", () => {
     expect(rings.filter((ring) => !ring.endsWith(": 2px solid var(--focus-ring)"))).toEqual([]);
   });
 
-  it("frames every page 24px from the sides and 18px under the header, the full width (12px on phones)", () => {
+  it("frames every page 24px from the sides and 18px under the header, under the width caps from before #790 (12px on phones)", () => {
     const desktop = look(shell, DESKTOP_VIEWPORT);
-    // Bulma's .is-fluid lifts every width cap; nothing else pads the frame.
-    expect(desktop("frame", "max-width")).toMatch(/^none\s*!important$/);
-    expect(desktop("frame", ["padding", "padding-left", "padding-inline"])).toBe("0");
+    // The mockups assume the caps #790 had lifted (D-225): Bulma's 1344px at 1440px wide. Phones keep #790's 12px
+    // margins, as the mockups' frame 4, with no 1rem cap inside them (D-227).
+    expect(desktop("frame", "max-width")).toBe("1344px");
+    expect(look(shell, { height: 900, width: 1100 })("frame", "max-width")).toBe("min(1600px, calc(100vw - 2rem))");
+    expect(look(shell, PHONE_VIEWPORT)("frame", "max-width")).toBe("none");
+    expect(desktop("frame", ["width", "inline-size"])).toBe("100%");
+    expect(desktop("frame", ["padding", "padding-left", "padding-inline"])).toBeUndefined();
     expect(desktop("main", ["padding"])).toBe("0 1.5rem 3rem");
     expect(desktop("section", ["padding", "padding-top"])).toBe("1.125rem");
     const phone = look(shell, PHONE_VIEWPORT);
     expect(phone("main", ["padding", "padding-left"])).toBe("0.75rem");
     expect(phone("main", ["padding", "padding-right"])).toBe("0.75rem");
     expect(phone("section", ["padding", "padding-top"])).toBe("0.75rem");
-    // Home keeps its own page under the same frame, no longer capped at 72rem.
+    // Home keeps its own page under the same frame, capped at 72rem again (D-225).
     const home = `<section class="section psl-home-page" id="home"></section>`;
-    expect(look(home, DESKTOP_VIEWPORT)("home", "max-width")).toBeUndefined();
+    expect(look(home, DESKTOP_VIEWPORT)("home", "max-width")).toBe("72rem");
     expect(look(home, DESKTOP_VIEWPORT)("home", ["padding", "padding-top"])).toBe("1.125rem 0 2rem");
     expect(look(home, PHONE_VIEWPORT)("home", ["padding", "padding-top"])).toBe("0.75rem");
   });

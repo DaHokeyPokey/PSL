@@ -10,6 +10,8 @@ import {
   formatOptionalDate,
   formatLogTime,
   formatMatchTime,
+  formatNearbyDate,
+  formatRelativeTime,
   formatShortDate,
   leagueTime,
   setViewerTimeZone,
@@ -118,6 +120,72 @@ describe("formatLocalDate", () => {
 
   it("shows Unknown for text it cannot read as a time", () => {
     expect(formatLocalDate("not a time")).toBe("Unknown");
+  });
+});
+
+// Home's notification times, short as the home mockup's "2h", "Sat" (#791, AID-714).
+describe("formatRelativeTime", () => {
+  // Tue, Dec 15, 2026, 12:00 PM EST.
+  const now = Date.parse("2026-12-15T17:00:00Z");
+
+  it.each([
+    ["the same moment", "2026-12-15T17:00:00Z", "now"],
+    ["less than a minute ago", "2026-12-15T16:59:30Z", "now"],
+    ["a moment the clock puts ahead of now", "2026-12-15T17:05:00Z", "now"],
+    ["minutes ago", "2026-12-15T16:15:00Z", "45m"],
+    ["just under an hour ago", "2026-12-15T16:00:01Z", "59m"],
+    ["an hour ago", "2026-12-15T16:00:00Z", "1h"],
+    ["hours ago, yesterday in New York", "2026-12-14T19:00:00Z", "22h"],
+    ["a day ago", "2026-12-14T17:00:00Z", "Mon"],
+    ["three days ago", "2026-12-12T15:00:00Z", "Sat"],
+    ["just under a week ago", "2026-12-08T17:00:01Z", "Tue"],
+    ["a week ago", "2026-12-08T17:00:00Z", "Dec 8"],
+    ["last year", "2025-12-17T17:00:00Z", "Dec 17, 2025"]
+  ])("shows %s as %s", (_when, value, text) => {
+    expect(formatRelativeTime(value, now)).toBe(text);
+  });
+
+  it("names the day and the year in the viewer's zone", () => {
+    // 9 PM EST on Thu, Dec 31, 2026 is already Fri, Jan 1, 2027 in Tokyo.
+    const newYear = Date.parse("2027-01-08T12:00:00Z");
+    expect(formatRelativeTime("2027-01-01T02:00:00Z", newYear)).toBe("Dec 31, 2026");
+
+    switchTimeZone("Asia/Tokyo");
+    expect(formatRelativeTime("2027-01-01T02:00:00Z", newYear)).toBe("Jan 1");
+    expect(formatRelativeTime("2026-12-12T15:00:00Z", now)).toBe("Sun");
+  });
+
+  it("shows Unknown for text it cannot read as a time", () => {
+    expect(formatRelativeTime("not a time", now)).toBe("Unknown");
+  });
+});
+
+// Home's season start, "Starts Sun, Jan 31": the year only for a date more than 11 months away (#791, AID-715).
+describe("formatNearbyDate", () => {
+  it.each([
+    ["next month", "2027-01-31", "Sun, Jan 31"],
+    ["11 months away", "2027-11-15", "Mon, Nov 15"],
+    ["more than 11 months away", "2027-11-16", "Tue, Nov 16, 2027"],
+    ["11 months ago", "2026-01-15", "Thu, Jan 15"],
+    ["more than 11 months ago", "2026-01-14", "Wed, Jan 14, 2026"]
+  ])("shows a date %s as %s", (_when, value, text) => {
+    expect(formatNearbyDate(value, "2026-12-15")).toBe(text);
+  });
+
+  // 11 months from a month's last days lands in a shorter month: the bound is that month's last day, not a day that
+  // runs over into the next month (Feb 31 is not Mar 3).
+  it.each([
+    ["Mar 31", "2026-03-31", "2027-02-28", "Sun, Feb 28"],
+    ["Mar 31", "2026-03-31", "2027-03-01", "Mon, Mar 1, 2027"],
+    ["Jan 31", "2026-01-31", "2025-02-27", "Thu, Feb 27, 2025"],
+    ["Jan 31", "2026-01-31", "2025-02-28", "Fri, Feb 28"],
+    ["Jan 31", "2026-01-31", "2025-03-01", "Sat, Mar 1"]
+  ])("ends 11 months from %s on a shorter month's last day: on %s, %s shows as %s", (_from, today, value, text) => {
+    expect(formatNearbyDate(value, today)).toBe(text);
+  });
+
+  it("returns text it cannot read as a date unchanged", () => {
+    expect(formatNearbyDate("someday", "2026-12-15")).toBe("someday");
   });
 });
 

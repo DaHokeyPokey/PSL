@@ -325,6 +325,18 @@ describe("profile API", () => {
     });
   });
 
+  // Home names the season that runs while the player waits for the next one (#791, D-228).
+  it("reads the running season's name for a player who joined only the next season, and none otherwise", async () => {
+    const envelope = profileEnvelope() as { profile: { current_season: Record<string, unknown> } };
+    Object.assign(envelope.profile.current_season, { state: "upcoming", running_season_name: "Season 4" });
+    globalThis.fetch = vi.fn(async () => jsonResponse(envelope)) as unknown as typeof fetch;
+
+    expect((await loadProfile()).currentSeason.runningSeasonName).toBe("Season 4");
+
+    globalThis.fetch = vi.fn(async () => jsonResponse(profileEnvelope())) as unknown as typeof fetch;
+    expect((await loadProfile()).currentSeason.runningSeasonName).toBeNull();
+  });
+
   it("reads no season progress for a season the player does not play", async () => {
     globalThis.fetch = vi.fn(async () => jsonResponse(profileEnvelope())) as unknown as typeof fetch;
 

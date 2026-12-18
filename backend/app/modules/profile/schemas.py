@@ -205,6 +205,12 @@ class ProfileCurrentSeasonResponse(BaseModel):
     season_progress: ProfileSeasonProgressResponse | None = Field(
         description="The player's season so far; only for a player in the current season."
     )
+    running_season_name: str | None = Field(
+        description=(
+            "The season running now, for a player who joined only the next season; "
+            "null when no season runs, and for everyone else."
+        )
+    )
 
     @classmethod
     def from_summary(cls, summary: CurrentSeasonSummary) -> Self:
@@ -238,6 +244,7 @@ class ProfileCurrentSeasonResponse(BaseModel):
                 if summary.season_progress is not None
                 else None
             ),
+            running_season_name=summary.running_season_name,
         )
 
 

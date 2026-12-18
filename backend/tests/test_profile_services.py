@@ -3064,6 +3064,8 @@ def test_a_player_only_in_the_next_season_gets_it_as_upcoming_while_another_seas
     assert summary.message is None
     assert summary.current_record is None
     assert summary.season_progress is None
+    # Home says which season runs meanwhile (#791, D-228).
+    assert summary.running_season_name == world.season.name
 
 
 @pytest.mark.parametrize(
@@ -3096,6 +3098,7 @@ def test_the_running_season_still_decides_for_everyone_else_while_the_next_one_w
         world.season.id if season == "running" else None,
         message,
     )
+    assert summary.running_season_name is None
 
 
 # A profile or avatar save answers with the same season as a profile read (#743 review).
@@ -3204,6 +3207,8 @@ def test_a_published_season_starting_tomorrow_stays_upcoming_whatever_its_saved_
         assert (summary.state, summary.season_id) == ("upcoming", world.season.id)
         assert summary.current_record is None
         assert summary.season_progress is None
+        # No season runs yet (#791, D-228).
+        assert summary.running_season_name is None
 
 
 # With no start date there is no date to go by, so the saved status decides, as in _lifecycle_state.

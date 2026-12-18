@@ -41,6 +41,8 @@ export interface ProfileCurrentSeason {
   message: string | null;
   // Only for a player in the current season.
   seasonProgress: ProfileSeasonProgress | null;
+  // The season running now, for a player who joined only the next one (#791, D-228).
+  runningSeasonName: string | null;
 }
 
 export interface ProfileSeasonMatch {
@@ -593,7 +595,8 @@ function normalizeCurrentSeason(value: unknown): ProfileCurrentSeason {
     message: readNullableString(season, "message"),
     seasonProgress: isRecord(season.season_progress)
       ? normalizeSeasonProgress(season.season_progress)
-      : null
+      : null,
+    runningSeasonName: readNullableString(season, "running_season_name")
   };
 }
 

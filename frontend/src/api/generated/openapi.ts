@@ -3349,6 +3349,11 @@ export interface components {
             packs_remaining: string | null;
             /** Participant Limit */
             participant_limit: number | null;
+            /**
+             * Running Season Name
+             * @description The season running now, for a player who joined only the next season; null when no season runs, and for everyone else.
+             */
+            running_season_name: string | null;
             /** Season Id */
             season_id: string | null;
             /** Season Name */
