@@ -172,6 +172,18 @@ describe("formatNearbyDate", () => {
     expect(formatNearbyDate(value, "2026-12-15")).toBe(text);
   });
 
+  // 11 months from a month's last days lands in a shorter month: the bound is that month's last day, not a day that
+  // runs over into the next month (Feb 31 is not Mar 3).
+  it.each([
+    ["Mar 31", "2026-03-31", "2027-02-28", "Sun, Feb 28"],
+    ["Mar 31", "2026-03-31", "2027-03-01", "Mon, Mar 1, 2027"],
+    ["Jan 31", "2026-01-31", "2025-02-27", "Thu, Feb 27, 2025"],
+    ["Jan 31", "2026-01-31", "2025-02-28", "Fri, Feb 28"],
+    ["Jan 31", "2026-01-31", "2025-03-01", "Sat, Mar 1"]
+  ])("ends 11 months from %s on a shorter month's last day: on %s, %s shows as %s", (_from, today, value, text) => {
+    expect(formatNearbyDate(value, today)).toBe(text);
+  });
+
   it("returns text it cannot read as a date unchanged", () => {
     expect(formatNearbyDate("someday", "2026-12-15")).toBe("someday");
   });

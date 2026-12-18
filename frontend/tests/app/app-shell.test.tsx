@@ -3759,11 +3759,7 @@ describe("AppShell", () => {
     // cap the mockups assume (D-225).
     expect(cssRule(".psl-home-page")).toContain("  max-width: 72rem;\n  margin: 0 auto;");
     expect(cssRule(".psl-home-hero-logo")).toContain("width: 84px;\n  height: 84px;");
-    // One row of tiles, two by two on phones.
-    expect(cssRule(".psl-home-tiles")).toContain("grid-auto-flow: column;\n  grid-auto-columns: minmax(0, 1fr);");
-    expect(normalizedAppStyles).toContain(
-      "@media screen and (max-width: 768px) {\n  .psl-home-tiles {\n    grid-auto-flow: row;\n    grid-template-columns: repeat(2, minmax(0, 1fr));\n    gap: 0.625rem;\n  }"
-    );
+    // The tiles' row, two by two on phones: "folds Home into frame 4 on phones" checks them through the cascade.
     expect(normalizedAppStyles).toContain(
       ".psl-avatar-button {\n  width: 2.5rem;\n  height: 2.5rem;\n  justify-content: center;\n  padding: 0;\n  border-color: var(--border-color-strong);\n  border-radius: 8px;\n  background: transparent;\n  color: var(--text-primary);\n  font-family: var(--psl-font-display);\n  font-size: 1rem;\n  font-weight: 700;\n  letter-spacing: 0;\n}"
     );
@@ -5658,9 +5654,13 @@ describe("Home as its mockup (#791)", () => {
     });
     expect(views(vault.querySelector(".psl-home-tile-title")!)).toEqual(["Vault / Deck Builder", "Vault"]);
     expect(vault.querySelector(".psl-home-tile-symbol")).not.toBeNull();
-    // The tiles 10px apart on phones, like Your week's cards; 14px on wider screens.
+    // One row of tiles 14px apart on wider screens; two by two and 10px apart on phones, like Your week's cards.
     const tiles = document.querySelector(".psl-home-tiles")!;
+    expect(browserCascadedValue(tiles, "grid-auto-flow")).toBe("column");
+    expect(browserCascadedValue(tiles, "grid-auto-columns")).toBe("minmax(0, 1fr)");
     expect(browserCascadedValue(tiles, ["gap", "row-gap"])).toBe("0.875rem");
+    expect(browserCascadedValue(tiles, "grid-auto-flow", [], PHONE_VIEWPORT)).toBe("row");
+    expect(browserCascadedValue(tiles, "grid-template-columns", [], PHONE_VIEWPORT)).toBe("repeat(2, minmax(0, 1fr))");
     expect(browserCascadedValue(tiles, ["gap", "row-gap"], [], PHONE_VIEWPORT)).toBe("0.625rem");
 
     // Screen readers on a phone still hear every word: the short forms are hidden from them, the full ones only from sight.

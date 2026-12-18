@@ -117,7 +117,11 @@ export function formatMatchDate(value: string): string {
 // "Tue, Nov 16, 2027", so a far date is never ambiguous (#791, AID-715).
 export function formatNearbyDate(value: string, today: string): string {
   const [year, month, day] = today.split("-").map(Number);
-  const monthsAway = (months: number) => new Date(Date.UTC(year, month - 1 + months, day)).toISOString().slice(0, 10);
+  // The same day that many months away, or that month's last day when it is shorter: Mar 31 + 11 months is Feb 28.
+  const monthsAway = (months: number) => {
+    const lastDay = new Date(Date.UTC(year, month + months, 0)).getUTCDate();
+    return new Date(Date.UTC(year, month - 1 + months, Math.min(day, lastDay))).toISOString().slice(0, 10);
+  };
   const isNear = value >= monthsAway(-11) && value <= monthsAway(11);
   return formatCalendarDate(value, isNear ? MATCH_DATE : FULL_DATE);
 }
