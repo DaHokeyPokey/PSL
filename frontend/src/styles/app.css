@@ -4859,6 +4859,7 @@ a.button:where(:hover, :focus-visible) {
   color: var(--psl-text-strong);
   font-family: var(--psl-font-display);
   font-size: 1.125rem;
+  font-weight: 700;
 }
 
 /* A player's round picture: the mockup's .av, 24px in rows, 30px on Your match's card and 38px for the champion. */
@@ -6177,6 +6178,11 @@ a.button:where(:hover, :focus-visible) {
   .psl-season-weekly-add-stat .psl-season-meter,
   .psl-season-weekly-add-action:has(.help) {
     grid-column: 1 / -1;
+  }
+
+  /* The mockup's phone meter is 8px, its desktop one 6px. */
+  .psl-season-weekly-add-stat .psl-season-meter {
+    height: 0.5rem;
   }
 
   .psl-season-weekly-add-action:not(:has(.help)) {

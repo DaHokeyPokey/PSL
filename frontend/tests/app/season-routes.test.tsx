@@ -9748,6 +9748,7 @@ describe("Season page as its mockup (#785)", () => {
     expect(
       wrongLooks(card("Weekly Add"), [["display", "grid"], ["grid-template-columns", "minmax(0, 1fr) auto"]], PHONE_VIEWPORT)
     ).toEqual([]);
+    expect(wrongLooks(part(card("Weekly Add"), ".psl-season-meter"), [["height", "0.5rem"]], PHONE_VIEWPORT)).toEqual([]);
     expect(phoneText("Your standing")).toBe("1stof 21-0record5points");
     expect(wrongLooks(card("Your standing"), [["min-height", "0"]], PHONE_VIEWPORT)).toEqual([]);
     expect(phoneText("Your season cards")).toBe("My season pool My season decks");
@@ -10198,6 +10199,9 @@ describe("Season page as its mockup (#785)", () => {
     });
     const line = await within(champion).findByText(text);
     expect(wrongLooks(line, [["font-size", "0.8125rem"]])).toEqual([]);
+    expect(
+      wrongLooks(within(champion).getByText("Planeswalker"), [["font-size", "1.125rem"], ["font-weight", "700"]])
+    ).toEqual([]);
     expect(
       wrongLooks(champion, [
         ["padding", "0.875rem 1rem"],
