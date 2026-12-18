@@ -1523,6 +1523,7 @@ textarea,
 .psl-filter-field-pips > .psl-filter-field-pip {
   --psl-mana-token-box-size: 1.25rem;
   --psl-mana-token-font-size: 0.75rem;
+  padding: 0;
 }
 
 /* .psl-filter-dropdown twice, so the phone rules' widths for the other windows' menus don't reach it. */
@@ -9116,7 +9117,7 @@ html.psl-document-vault {
   margin-left: calc(50% - 50vw + 1rem);
   min-width: 0;
   padding-top: 0.75rem;
-  padding-bottom: 0;
+  padding-bottom: 1rem;
 }
 
 .psl-vault-mobile-pane-switcher {
@@ -9620,7 +9621,8 @@ html.psl-document-vault {
   white-space: nowrap;
 }
 
-/* The filter row: search is the widest field, at least 150px, and grows to fill the row (#682). */
+/* The filter row: search keeps one size while filters are picked, and the filters after it move (#797). The 38rem it
+   leaves holds all four filters with everything picked; a narrower pane wraps them under it. */
 .psl-vault-filter-row {
   display: flex;
   flex-wrap: wrap;
@@ -9630,7 +9632,7 @@ html.psl-document-vault {
 }
 
 .psl-vault-filter-row > .psl-vault-search-field {
-  flex: 1 1 150px;
+  flex: 0 0 max(15.75rem, 100% - 38rem);
   min-width: 150px;
 }
 
@@ -9645,7 +9647,7 @@ html.psl-document-vault {
 }
 
 .psl-vault-search-field-with-action .input {
-  padding-right: 5.25rem;
+  padding-right: 5rem;
 }
 
 .button.psl-vault-search-inner-button {
@@ -9750,9 +9752,26 @@ html.psl-document-vault {
   font: inherit;
 }
 
+/* One focus ring, on the field's own edge: the select in it draws none, so no box shows inside the box (#797). */
 .psl-vault-results-bar > .psl-vault-inline-select-label:focus-within,
 .psl-deck-library-sort-control:focus-within {
   border-color: var(--accent-gold);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.psl-vault-results-bar > .psl-vault-inline-select-label > select.psl-vault-inline-select:focus-visible,
+.psl-deck-library-sort-control > select.psl-vault-inline-select:focus-visible {
+  outline: none;
+}
+
+.psl-vault-results-bar .psl-vault-page-select:focus-visible {
+  outline-offset: -1px;
+}
+
+/* Sort is as wide as its longest choice, so the bar is one row at 1440px (#797). */
+.psl-vault-results-bar .psl-vault-order-select {
+  min-width: 0;
 }
 
 /* The pager keeps one line, but on a phone the small screens' rule wraps its buttons (#788 review). */
@@ -9846,9 +9865,17 @@ html.psl-document-vault {
   color: var(--text-secondary);
 }
 
-/* Cards in the panes: the checkbox always shows, and a selected card has its stepper under it (#674). */
+/* Cards in the panes: a selected card has its stepper under it (#674). The checkbox shows on hover, on keyboard focus
+   and once picked (#797); a touch screen can't hover, so there it always shows. */
 .psl-vault-search-card-tile-actions-visible .psl-vault-card-selection-hotspot {
   opacity: 1;
+}
+
+@media (hover: hover) {
+  .psl-vault-search-card-tile-actions-visible:not(.psl-vault-search-card-tile-selected, :hover, :has(:focus-visible))
+    .psl-vault-card-selection-hotspot {
+    opacity: 0;
+  }
 }
 
 .psl-vault-card-stepper {
@@ -10065,6 +10092,7 @@ html.psl-document-vault {
 
 .psl-deck-library-filters .psl-vault-search-field {
   display: flex;
+  flex: 1 1 150px;
   align-items: center;
   gap: 0.3rem;
 }
@@ -10269,6 +10297,8 @@ html.psl-document-vault {
   display: flex;
   flex-direction: column;
   min-height: 26rem;
+  /* The other pane's 12px, so the two tab rows line up (#797). */
+  padding-top: 0.75rem;
   border-radius: 18px;
 }
 
@@ -10324,18 +10354,17 @@ html.psl-document-vault {
 }
 
 .psl-vault-card-scroll-area.psl-vault-card-density-small {
-  --psl-vault-search-card-gap: 0.75rem 0.625rem;
-  --psl-vault-search-card-min: 7.125rem;
+  --psl-vault-search-card-gap: 0.65rem;
+  --psl-vault-search-card-min: 10.5rem;
 }
 
-/* The mockup's .grid: 146px cards, 14px rows and 12px columns apart, four across a half pane (#788). */
 .psl-vault-card-scroll-area.psl-vault-card-density-large {
-  --psl-vault-search-card-gap: 0.875rem 0.75rem;
-  --psl-vault-search-card-min: 9.125rem;
+  --psl-vault-search-card-gap: 1rem;
+  --psl-vault-search-card-min: 13.5rem;
 }
 
 /* In the panes the cards, the deck list and the table reach 14px from the pane's edges, as the mockup's .grid,
-   .decklist and .tblwrap (#788): four 156px cards or two 320px list columns across a half pane at 1440px. The 14px
+   .decklist and .tblwrap (#788): two 320px list columns across a half pane at 1440px. The 14px
    on every side is the mockup's .grid padding: it holds the cards' checkboxes, which sit 8px above and left of the
    card, and their badges, and no scrollbar track shows until the area scrolls. */
 .psl-vault-card-list > .psl-vault-card-scroll-area,
@@ -10921,7 +10950,6 @@ td > .psl-included-tag {
   align-self: stretch;
 }
 
-.psl-deck-builder-surface,
 .psl-source-home-surface,
 .psl-deck-home-surface {
   min-height: 26rem;
@@ -11308,6 +11336,11 @@ td > .psl-included-tag {
   }
 }
 
+.psl-deck-analytics-chart {
+  display: flex;
+  flex-direction: column;
+}
+
 .psl-deck-analytics-title {
   margin: 0 0 0.375rem;
   color: var(--text-secondary);
@@ -11343,30 +11376,43 @@ td > .psl-included-tag {
   padding: 0;
 }
 
+/* As tall as the box, however long the card types beside it are: the tallest bar reaches the top and the others are
+   sized from it (#797). */
 .psl-deck-analytics-curve {
   display: flex;
-  align-items: flex-end;
+  flex: 1;
+  min-height: 4.5rem;
   gap: 0.25rem;
-  height: 2.75rem;
 }
 
+/* A bar's percent is of the room between its mana value and the 1rem kept for the number of cards on top. */
 .psl-deck-analytics-curve > li {
-  display: flex;
+  display: grid;
   flex: 1;
-  flex-direction: column;
-  justify-content: flex-end;
-  align-items: center;
+  grid-template-rows: minmax(0, 1fr) auto;
+  justify-items: center;
   gap: 0.1875rem;
-  height: 100%;
+  padding-top: 1rem;
   color: var(--text-secondary);
   font-size: 0.6875rem;
 }
 
 .psl-deck-analytics-curve .psl-deck-analytics-bar {
+  position: relative;
+  align-self: end;
   width: 100%;
-  max-height: calc(100% - 1rem);
   border-radius: 3px 3px 0 0;
   background: linear-gradient(var(--accent-gold), #8a6420);
+}
+
+.psl-deck-analytics-curve .psl-deck-analytics-bar::before {
+  position: absolute;
+  bottom: 100%;
+  width: 100%;
+  color: var(--text-primary);
+  content: attr(data-count);
+  line-height: 1rem;
+  text-align: center;
 }
 
 .psl-deck-analytics-types {
@@ -11497,8 +11543,9 @@ td > .psl-included-tag {
 
   align-content: center;
   align-items: center;
-  /* At most 154px wide, so a tile is one size on /vault and the Season page (#788). */
-  grid-template-columns: repeat(var(--psl-source-home-columns), minmax(0, 9.625rem));
+  /* The tiles reach from edge to edge, and a lone one is no taller than its pane (#797). */
+  grid-template-columns: repeat(var(--psl-source-home-columns), minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
   justify-content: center;
   padding-top: 0;
   padding-right: 0;
@@ -11577,6 +11624,7 @@ td > .psl-included-tag {
 
 .psl-source-home-card {
   display: inline-flex;
+  max-height: 100%;
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
@@ -13037,8 +13085,10 @@ textarea.textarea:focus-visible,
 }
 
 /* Narrow panes scroll the table sideways rather than dropping required columns. */
+/* Positioned, so the last heading's hidden "Actions" text scrolls with the table and doesn't widen the page (#797). */
 .psl-deck-library-table-scroll {
   overflow-x: auto;
+  position: relative;
   border: 1px solid rgba(184, 134, 47, 0.42);
   border-radius: 10px;
 }
@@ -13106,8 +13156,10 @@ textarea.textarea:focus-visible,
   vertical-align: middle;
 }
 
+/* Bulma's max-width: 100% leaves a picture out of its column's width, which put the costs over the names (#797). */
 .psl-vault-card-table td > .psl-vault-card-table-art {
   display: inline-block;
+  max-width: none;
   margin-right: 0.5rem;
   border: 0;
   border-radius: 3px;
@@ -13853,4 +13905,21 @@ textarea.textarea:focus-visible,
   line-height: 1.15;
   overflow-wrap: anywhere;
   text-align: left;
+}
+
+/* The Vault on a phone (#797): every tab in view, search on its own line, and two start tiles a row. */
+@media screen and (max-width: 768px) {
+  .psl-vault-pane-head,
+  .psl-vault-pane-tabs {
+    flex-wrap: wrap;
+  }
+
+  .psl-vault-filter-row:not(.psl-deck-library-filters) > .psl-vault-search-field {
+    flex-basis: 100%;
+  }
+
+  .psl-source-home-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: none;
+  }
 }

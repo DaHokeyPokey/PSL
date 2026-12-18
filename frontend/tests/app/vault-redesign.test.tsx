@@ -9,7 +9,7 @@ import { CollectionSetsPanel } from "../../src/features/vault/CollectionSetsPane
 import { DeckAnalyticsPanel } from "../../src/features/vault/DeckAnalyticsPanel";
 import { VaultSearchCardTile } from "../../src/features/vault/VaultCardPresentation";
 import type { DeckCardStack } from "../../src/features/vault/vaultDeckBuilderTypes";
-import { cascadedValue, cssRules, declarations, DESKTOP_VIEWPORT, PHONE_VIEWPORT } from "../cssCascade";
+import { browserCascadedValue, cascadedValue, cssRules, declarations, DESKTOP_VIEWPORT, PHONE_VIEWPORT } from "../cssCascade";
 
 import {
   addSearchCardToDeck,
@@ -197,6 +197,31 @@ describe("Vault / Deck Builder panes (#674, #682)", () => {
     expect(document.querySelector(".psl-deck-drop-target-active")).toBeNull();
     fireEvent.drop(vaultTab, drag);
     expect(document.querySelector(".psl-deck-drop-target-active")).toBeNull();
+    fireEvent.dragEnd(tile, drag);
+  });
+
+  // Its Card search and Decks tabs take no card either, so over them the deck stops looking like the drop target (#797).
+  it("stops marking the deck as the drop target over its Card search and Decks tabs", async () => {
+    const user = userEvent.setup();
+    await renderPanes(user, "Card search", "Decks");
+    await createDeckFromHome(user, "Burn");
+    await searchPaneCards(user, pane("left"), "Lightning");
+    const tile = await findNamedCardTile(pane("left"), BASE_LIGHTNING_BOLT_CARD);
+    await user.click(within(tile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    const drag = dragEventInit();
+    const deckTarget = paneDropTarget(pane("right"));
+
+    fireEvent.dragStart(tile, drag);
+    for (const name of ["Card search", "Decks"]) {
+      fireEvent.dragEnter(deckTarget, drag);
+      fireEvent.dragOver(deckTarget, drag);
+      expect(deckTarget.className).toContain("psl-deck-drop-target-active");
+
+      const tab = within(pane("right")).getByRole("tab", { name });
+      fireEvent.dragEnter(tab, drag);
+      fireEvent.dragOver(tab, drag);
+      expect(document.querySelector(".psl-deck-drop-target-active")).toBeNull();
+    }
     fireEvent.dragEnd(tile, drag);
   });
 
@@ -429,10 +454,9 @@ describe("Vault / Deck Builder panes (#674, #682)", () => {
     expect(await screen.findByRole("dialog", { name: /Export/ })).toBeTruthy();
   });
 
-  it("keeps tile and toolbar icons from shrinking, the search field at least 150px wide, and the tabs in one row", () => {
+  it("keeps tile and toolbar icons from shrinking, and the tabs in one row", () => {
     expect(normalizedAppStyles).toContain(".psl-vault-icon {\n  flex-shrink: 0;\n  width: var(--psl-vault-icon-size, 1rem);");
     expect(normalizedAppStyles).toContain(".psl-vault-page svg.lucide,\n.psl-season-vault-strip svg.lucide {\n  flex-shrink: 0;");
-    expect(normalizedAppStyles).toContain(".psl-vault-filter-row > .psl-vault-search-field {\n  flex: 1 1 150px;\n  min-width: 150px;");
     expect(normalizedAppStyles).toMatch(/\.psl-vault-pane-tabs \{[^}]*flex-wrap: nowrap;[^}]*overflow-x: auto;/);
   });
 });
@@ -456,7 +480,7 @@ describe("Vault / Deck Builder drawn as its mockup (#788)", () => {
     return cssRules().filter((candidate) => candidate.selector === selector).pop()?.body ?? "";
   }
 
-  it("centers an empty pane's module tiles, each at most 154px wide, on every page (items 1, 5)", () => {
+  it("centers an empty pane's module tiles and fills the pane's width with them, on every page (items 1, 5, #797)", () => {
     const byId = markup(
       `<section class="psl-source-home-surface" id="surface"><div class="psl-source-home-grid" id="grid">` +
         `<button class="psl-source-home-card" id="tile">Vault</button></div></section>`
@@ -464,10 +488,13 @@ describe("Vault / Deck Builder drawn as its mockup (#788)", () => {
     // The grid fills the pane, so its centered tiles sit in the pane's middle.
     expect(cascadedValue(byId("surface"), "grid-template-rows")).toBe("minmax(0, 1fr)");
     expect(cascadedValue(byId("grid"), "align-content")).toBe("center");
-    // One tile size on /vault and the Season page: a lone tile no longer fills its pane.
-    expect(cascadedValue(byId("grid"), "grid-template-columns")).toBe(
-      "repeat(var(--psl-source-home-columns), minmax(0, 9.625rem))"
-    );
+    expect(cascadedValue(byId("grid"), "grid-template-columns")).toBe("repeat(var(--psl-source-home-columns), minmax(0, 1fr))");
+    // A lone tile on the Season page is as wide as its pane, so its card shape stops at the pane's height.
+    expect(cascadedValue(byId("grid"), "grid-template-rows")).toBe("minmax(0, 1fr)");
+    expect(cascadedValue(byId("tile"), "max-height")).toBe("100%");
+    // Five across a phone are 50px wide and their names spill out, so a phone has two a row.
+    expect(cascadedValue(byId("grid"), "grid-template-columns", [], PHONE_VIEWPORT)).toBe("repeat(2, minmax(0, 1fr))");
+    expect(cascadedValue(byId("grid"), "grid-template-rows", [], PHONE_VIEWPORT)).toBe("none");
   });
 
   it("draws the module tabs as one compact strip in small Inter text, with a boxed active tab (items 2, 3)", async () => {
@@ -635,7 +662,7 @@ describe("Vault / Deck Builder drawn as its mockup (#788)", () => {
     );
   });
 
-  it("sizes Large cards four to a half pane, with rarity and set under a card and a boxed stepper under a selected one (items 16, 17, 18)", async () => {
+  it("sizes Large cards as an open deck's, with rarity and set under a card and a boxed stepper under a selected one (items 16, 17, 18)", async () => {
     const user = userEvent.setup();
     await renderPanes(user, "Card search", "Decks");
     await searchPaneCards(user, pane("left"), "Lightning");
@@ -659,8 +686,14 @@ describe("Vault / Deck Builder drawn as its mockup (#788)", () => {
 
     const area = tile.closest(".psl-vault-card-scroll-area") as HTMLElement;
     area.classList.add("psl-vault-card-density-large");
-    expect(cascadedValue(area, "--psl-vault-search-card-min")).toBe("9.125rem");
-    expect(cascadedValue(area, "--psl-vault-search-card-gap")).toBe("0.875rem 0.75rem");
+    // On a desktop the Vault's Large cards are the size of an open deck's (#797), which has no density of its own.
+    const deckArea = document.createElement("div");
+    deckArea.className = "psl-vault-card-scroll-area psl-deck-card-scroll-area";
+    document.body.append(deckArea);
+    for (const property of ["--psl-vault-search-card-min", "--psl-vault-search-card-gap"]) {
+      expect(cascadedValue(area, property), property).toBe(cascadedValue(deckArea, property));
+    }
+    expect(cascadedValue(area, "--psl-vault-search-card-min")).toBe("13.5rem");
   });
 
   it("puts the flip button at the top right of the art, and draws each card's checkbox as a gold-outlined box (items 19, 20)", () => {
@@ -894,8 +927,6 @@ describe("Deck editor, deck library and Season page drawn as the mockup (#788)",
 
     const curve = screen.getByRole("list", { name: "Mana value curve" });
     expect(cascadedValue(curve, "display")).toBe("flex");
-    expect(cascadedValue(curve, "align-items")).toBe("flex-end");
-    expect(cascadedValue(curve, "height")).toBe("2.75rem");
     const bar = curve.querySelector(".psl-deck-analytics-bar") as HTMLElement;
     expect(bar.getAttribute("aria-hidden")).toBe("true");
     expect(cascadedValue(bar, "background")).toBe("linear-gradient(var(--accent-gold), #8a6420)");
@@ -1647,5 +1678,141 @@ describe("Vault / Deck Builder after the PR review (#788)", () => {
     // The pager's buttons stay on one line at 1440 and wrap on a phone.
     expect(cascadedValue(pager, "flex-wrap")).not.toBe("wrap");
     expect(cascadedValue(pager, "flex-wrap", [], PHONE_VIEWPORT)).toBe("wrap");
+  });
+});
+
+// What the user asked for when we went through the page together (D-229), where it differs from the mockup too.
+describe("Vault / Deck Builder walkthrough fixes (#797)", () => {
+  const rule = (selector: string) => cssRules().filter((candidate) => candidate.selector === selector).pop()?.body ?? "";
+
+  it("keeps the search bar's size while filters are picked: the filters after it move", async () => {
+    const user = userEvent.setup();
+    await renderPanes(user, "Card search", "Decks");
+    const search = pane("left").querySelector(".psl-vault-search-field") as HTMLElement;
+    expect(cascadedValue(search, ["flex", "flex-grow", "flex-shrink", "flex-basis"])).toBe("0 0 max(15.75rem, 100% - 38rem)");
+    // Room for the longest hint, "Search Season Pool", beside the Search button at 1440px.
+    expect(cascadedValue(within(search).getByRole("searchbox"), ["padding", "padding-right"])).toBe("5rem");
+    expect(cascadedValue(search, "flex-basis", [], PHONE_VIEWPORT)).toBe("100%");
+  });
+
+  it("shows a card's selection box on hover, keyboard focus or once picked, and always on a touch screen", () => {
+    const opacity = (tileClass: string, states: string[] = [], viewport = DESKTOP_VIEWPORT) => {
+      document.body.innerHTML =
+        `<article class="psl-vault-search-card-tile psl-vault-search-card-tile-actions-visible ${tileClass}">` +
+        `<label class="psl-vault-card-selection-hotspot" id="hotspot"><input type="checkbox" /></label></article>`;
+      return cascadedValue(document.getElementById("hotspot") as HTMLElement, "opacity", states, viewport);
+    };
+    expect(opacity("")).toBe("0");
+    // Picking one card doesn't bring every other card's box back.
+    expect(opacity("psl-vault-search-card-tile-selection-mode")).toBe("0");
+    expect(opacity("", [":hover"])).toBe("1");
+    expect(opacity("", [":focus-visible"])).toBe("1");
+    expect(opacity("psl-vault-search-card-tile-selected")).toBe("1");
+    expect(opacity("", [], PHONE_VIEWPORT)).toBe("1");
+  });
+
+  it("draws one focus ring on Sort, Show and the page picker, on the field's own edge, not a second box inside or around it", async () => {
+    const user = userEvent.setup();
+    await renderPanes(user, "Card search", "Decks");
+    const states = [":focus-visible", ":focus-within"];
+    const ring = (element: HTMLElement) =>
+      [cascadedValue(element, "outline", states), cascadedValue(element, "outline-offset", states)];
+    const bar = within(pane("left")).getByLabelText("Order source cards").closest(".psl-vault-results-bar") as HTMLElement;
+    const selects = [bar, pane("right")].flatMap((area) => [
+      ...area.querySelectorAll<HTMLElement>(".psl-vault-order-select, .psl-vault-page-size-select, .psl-deck-library-sort-control select")
+    ]);
+    expect(selects).toHaveLength(3);
+    for (const select of selects) {
+      expect(cascadedValue(select, "outline", states), select.className).toBe("none");
+      expect(ring(select.parentElement as HTMLElement), select.className).toEqual(["2px solid var(--focus-ring)", "-1px"]);
+    }
+    expect(ring(bar.querySelector(".psl-vault-page-select") as HTMLElement)).toEqual(["2px solid var(--focus-ring)", "-1px"]);
+  });
+
+  it("draws Large and Small cards at their sizes from before the redesign, so their text can be read", async () => {
+    const user = userEvent.setup();
+    await renderPanes(user, "Card search", "Decks");
+    const area = pane("left").querySelector(".psl-vault-card-scroll-area") as HTMLElement;
+    const size = (viewport = DESKTOP_VIEWPORT) =>
+      ["--psl-vault-search-card-min", "--psl-vault-search-card-gap"].map((property) => cascadedValue(area, property, [], viewport));
+    expect([size(), size(PHONE_VIEWPORT)]).toEqual([["13.5rem", "1rem"], ["13.5rem", "1rem"]]);
+    await user.click(within(pane("left")).getByRole("button", { name: "Small density" }));
+    expect([size(), size(PHONE_VIEWPORT)]).toEqual([["10.5rem", "0.65rem"], ["10.5rem", "0.65rem"]]);
+  });
+
+  it("centers the picked colors' pips in the Colors filter", () => {
+    document.body.innerHTML =
+      `<span class="psl-filter-field-pips"><span class="psl-mana-token psl-filter-field-pip" id="pip"></span></span>`;
+    // The token's own padding pushes the 16px symbol 3px down and right in its 20px box.
+    expect(cascadedValue(document.getElementById("pip") as HTMLElement, "padding")).toBe("0");
+  });
+
+  it("fills Deck composition's height with the mana curve: the tallest bar reaches the top, the others are sized from it", () => {
+    const stack = (manaValue: string, quantity: number) =>
+      ({ card: { colors: ["R"], manaValue, name: `Spell ${manaValue}`, typeLine: "Instant" }, quantity }) as unknown as DeckCardStack;
+    render(<DeckAnalyticsPanel stacks={[stack("1", 4), stack("2", 2), stack("3", 1)]} />);
+    const curve = screen.getByRole("list", { name: "Mana value curve" });
+    const bars = [...curve.querySelectorAll<HTMLElement>(".psl-deck-analytics-bar")];
+    expect(bars.map((bar) => bar.style.height)).toEqual(["0%", "100%", "50%", "25%", "0%", "0%", "0%", "0%"]);
+    // The list takes the whole height under its title, and each bar's percent is of the room above its number: with
+    // no cap, so the tallest one isn't cut short while the others keep their size.
+    const chart = curve.parentElement as HTMLElement;
+    expect(cascadedValue(chart, "display")).toBe("flex");
+    expect(cascadedValue(chart, "flex-direction")).toBe("column");
+    expect(cascadedValue(curve, "flex")).toBe("1");
+    expect(cascadedValue(curve, "min-height")).toBe("4.5rem");
+    const column = bars[1]?.parentElement as HTMLElement;
+    expect(cascadedValue(column, "display")).toBe("grid");
+    expect(cascadedValue(column, "grid-template-rows")).toBe("minmax(0, 1fr) auto");
+    expect(cascadedValue(bars[1] as HTMLElement, "align-self")).toBe("end");
+    expect(cascadedValue(bars[1] as HTMLElement, "max-height")).toBeUndefined();
+    // Each bar has its number of cards on top, in the room the column keeps for the tallest one's; none has no number.
+    expect(bars.map((bar) => bar.dataset.count)).toEqual([undefined, "4", "2", "1", undefined, undefined, undefined, undefined]);
+    expect(cascadedValue(column, "padding-top")).toBe("1rem");
+    expect(cascadedValue(bars[1] as HTMLElement, "position")).toBe("relative");
+    const number = rule(".psl-deck-analytics-curve .psl-deck-analytics-bar::before");
+    expect(declarations(number, "content")).toEqual(["attr(data-count)"]);
+    expect(declarations(number, "bottom")).toEqual(["100%"]);
+  });
+
+  it("leaves 16px under the panes and lines the deck library's tabs up with the other pane's", () => {
+    document.body.innerHTML =
+      `<section class="psl-vault-page" id="page"><div class="psl-deck-home-surface" id="library"></div>` +
+      `<div class="psl-deck-builder-surface" id="deck"></div>` +
+      `<div class="psl-vault-search-panel psl-vault-pane-rows" id="rows"></div></section>`;
+    const byId = (id: string) => document.getElementById(id) as HTMLElement;
+    expect(cascadedValue(byId("page"), ["padding", "padding-bottom"])).toBe("1rem");
+    expect(cascadedValue(byId("rows"), ["padding", "padding-top"])).toBe("0.75rem 1rem");
+    expect(cascadedValue(byId("library"), ["padding", "padding-top"])).toBe("0.75rem");
+    // An open deck's cards scroll in the room that is left; a least height pushed them past the pane's bottom.
+    expect(cascadedValue(byId("deck"), "min-height")).toBe("0");
+  });
+
+  it("sizes Sort, Show and the page picker to their text, so the page controls fit one row at 1440px", async () => {
+    const user = userEvent.setup();
+    await renderPanes(user, "Card search", "Decks");
+    await searchPaneCards(user, pane("left"));
+    const bar = (await within(pane("left")).findByLabelText("Order source cards")).closest(".psl-vault-results-bar") as HTMLElement;
+    expect(cascadedValue(within(bar).getByLabelText("Order source cards"), "min-width")).toBe("0");
+    const widths = [".psl-vault-page-size-select", ".psl-vault-page-select"].map(
+      (selector) => (bar.querySelector(selector) as HTMLElement).style.width
+    );
+    expect(widths).toEqual(["", ""]);
+  });
+
+  it("keeps the card table inside a phone's screen, the costs off the names, and every tab in view", async () => {
+    const user = userEvent.setup();
+    await renderPanes(user, "Card search", "Decks");
+    const tablist = within(pane("left")).getByRole("tablist", { name: "Modules" });
+    for (const row of [tablist, tablist.parentElement as HTMLElement]) {
+      expect(cascadedValue(row, "flex-wrap", [], PHONE_VIEWPORT), row.className).toBe("wrap");
+    }
+    document.body.innerHTML =
+      `<div class="psl-deck-library-table-scroll" id="scroll"><table class="psl-deck-library-table psl-vault-card-table"><tbody><tr>` +
+      `<td><img alt="" class="psl-deck-library-table-art psl-vault-card-table-art" id="art" /></td></tr></tbody></table></div>`;
+    // The last heading's hidden "Actions" text is positioned, so only a positioned scroller keeps it off the page's width.
+    expect(cascadedValue(document.getElementById("scroll") as HTMLElement, "position")).toBe("relative");
+    // With Bulma's max-width: 100% a table gives the picture no width of its own.
+    expect(browserCascadedValue(document.getElementById("art") as HTMLElement, "max-width")).toBe("none");
   });
 });

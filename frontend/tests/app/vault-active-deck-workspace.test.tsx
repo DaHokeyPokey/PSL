@@ -1399,7 +1399,8 @@ describe("Season Pool ownership", () => {
   });
 
   // #469: a hidden land leaves the deck builder's source, so it can't be dragged; the deck keeps the lands it plays.
-  it("hides every land from the Season Pool source with Hide lands and keeps the deck's lands", async () => {
+  // The lands the player entered stay (#797).
+  it("hides the included basic lands from the Season Pool source with Hide lands and keeps the deck's lands", async () => {
     onTestFinished(() => window.localStorage.clear());
     const user = userEvent.setup();
     const poolPanel = await openIncludedPlainsPool(user, [
@@ -1421,13 +1422,13 @@ describe("Season Pool ownership", () => {
 
     await user.click(within(poolPanel).getByRole("checkbox", { name: "Hide lands" }));
 
-    expect(shownCards()).toEqual(["Lightning Bolt", "Search for Azcanta"]);
-    expect(within(poolPanel).getByText(resultsCount("1–2 of 2 · lands hidden"))).toBeTruthy();
+    expect(shownCards()).toEqual(["Dryad Arbor", "Evolving Wilds", "Forest", "Lightning Bolt", "Search for Azcanta"]);
+    expect(within(poolPanel).getByText(resultsCount("1–5 of 5 · lands hidden"))).toBeTruthy();
     expect(within(deckPanel).getByRole("article", { name: "Plains" })).toBeTruthy();
     expect(window.localStorage.getItem("psl.seasonPool.hideLands")).toBe("true");
 
     await searchPaneCards(user, poolPanel, "land");
-    expect(shownCards()).toEqual(["Search for Azcanta"]);
+    expect(shownCards()).toEqual(["Dryad Arbor", "Evolving Wilds", "Forest", "Search for Azcanta"]);
   });
 
   it("stops + at 20 copies of the included Plains, in the grid and the table", async () => {
@@ -1881,6 +1882,199 @@ describe("Drops on a deck before it loads", () => {
         { card_printing_id: SEASON_BOLT_SUMMARY.id }
       ])
     );
+  });
+});
+
+// A deck's spinner and its load's failure belong to that deck: a loaded deck opened meanwhile shows neither (#797).
+describe("Each deck's own load", () => {
+  const LOAD_FAILURE = "The request could not be completed. Please try again.";
+  const NO_ACCESS = "You do not have access to that PSL area.";
+  const SAVED_BOLT = {
+    ...PROFILE_VAULT_LIGHTNING_BOLT_CARD,
+    cardId: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id,
+    selectedCardId: "selected-bolt-1"
+  };
+
+  // Deck 1 (Serra Angel) and Deck 2 (Lightning Bolt); each detail load waits for the test to answer it.
+  function holdTwoDeckLoads() {
+    const listedDecks = [
+      (profileDeckEnvelope({ cardCount: 1 }) as { deck: unknown }).deck,
+      (profileDeckEnvelope({ cardCount: 1, deckId: "deck-2", name: "Deck 2", position: 1 }) as { deck: unknown }).deck
+    ];
+    const heldLoads: Record<string, Array<(response: Response) => void>> = {};
+    const baseFetch = profileFetch("owned-bolt");
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const { pathname } = requestUrl(input);
+      if (!init?.method && pathname.endsWith("/profile/me/decks")) {
+        return jsonResponse(profileDeckListEnvelope(listedDecks));
+      }
+      const deckId = /\/profile\/me\/decks\/(deck-\d+)$/.exec(pathname)?.[1];
+      if (deckId && init?.method === "PATCH") {
+        const { name } = JSON.parse(String(init.body)) as { name: string };
+        const position = deckId === "deck-1" ? 0 : 1;
+        const renamed = profileDeckEnvelope({ cardCount: 1, deckId, name, position });
+        listedDecks[position] = (renamed as { deck: unknown }).deck;
+        return jsonResponse(renamed);
+      }
+      if (deckId && !init?.method) {
+        return new Promise<Response>((resolve) => {
+          heldLoads[deckId] = [...(heldLoads[deckId] ?? []), resolve];
+        });
+      }
+      return baseFetch(input, init);
+    }) as unknown as typeof fetch;
+    return (deckId: string) => heldLoads[deckId] ?? [];
+  }
+
+  // Deck 2 loaded, then Deck 1 opened with its load still out.
+  async function openLoadedDeckThenLoadingDeck(user: ReturnType<typeof userEvent.setup>) {
+    const loadsOf = holdTwoDeckLoads();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await openDeckFromHome(user, "Deck 2");
+    await waitFor(() => expect(loadsOf("deck-2")).toHaveLength(1));
+    await act(async () =>
+      loadsOf("deck-2")[0]!(jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_BOLT], deckId: "deck-2", name: "Deck 2" })))
+    );
+    expect(
+      await within(screen.getByRole("region", { name: "Deck 2" })).findByRole("article", { name: "Lightning Bolt" })
+    ).toBeTruthy();
+    await switchDeck(user, "Deck 1");
+    await waitFor(() => expect(loadsOf("deck-1")).toHaveLength(1));
+    return loadsOf;
+  }
+
+  async function switchDeck(user: ReturnType<typeof userEvent.setup>, name: string) {
+    await user.selectOptions(within(workspacePane("right")).getByRole("combobox", { name: "Open deck" }), name);
+    return screen.findByRole("region", { name });
+  }
+
+  it("shows no other deck's spinner on a loaded deck while that deck still loads", async () => {
+    const user = userEvent.setup();
+    await openLoadedDeckThenLoadingDeck(user);
+    expect(within(screen.getByRole("region", { name: "Deck 1" })).getByText("Loading deck.")).toBeTruthy();
+
+    const deckTwo = await switchDeck(user, "Deck 2");
+    expect(within(deckTwo).queryByText("Loading deck.")).toBeNull();
+    expect(within(deckTwo).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+  });
+
+  it.each([
+    ["fails while the loaded deck shows", true],
+    ["failed before the loaded deck opened", false]
+  ])("shows a deck's load failure on that deck only, when its load %s", async (_case, failsLate) => {
+    const user = userEvent.setup();
+    const loadsOf = await openLoadedDeckThenLoadingDeck(user);
+    const failDeckOne = () =>
+      act(async () =>
+        loadsOf("deck-1")[0]!(jsonResponse({ error: { code: "server_error", message: "Deck unavailable." } }, { status: 500 }))
+      );
+    if (!failsLate) {
+      await failDeckOne();
+      expect(await within(screen.getByRole("region", { name: "Deck 1" })).findByText(LOAD_FAILURE)).toBeTruthy();
+    }
+
+    const deckTwo = await switchDeck(user, "Deck 2");
+    if (failsLate) {
+      await failDeckOne();
+    }
+    expect(within(deckTwo).queryByText(LOAD_FAILURE)).toBeNull();
+    expect(within(deckTwo).queryByText("Loading deck.")).toBeNull();
+    expect(within(deckTwo).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+  });
+
+  // Neither deck cached: a later failure of another deck never takes a deck's own failure away (#797).
+  it("keeps a deck's load failure when another deck's load fails later, until the deck loads again", async () => {
+    const user = userEvent.setup();
+    const loadsOf = holdTwoDeckLoads();
+    const fail = (deckId: string, status: number) =>
+      act(async () => loadsOf(deckId)[0]!(jsonResponse({ error: { code: "failed", message: "" } }, { status })));
+    const deckTwo = () => screen.getByRole("region", { name: "Deck 2" });
+    const right = () => within(workspacePane("right"));
+    const backToLibrary = () => user.click(right().getByRole("button", { name: "Back to Decks" }));
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await openDeckFromHome(user, "Deck 1");
+    await waitFor(() => expect(loadsOf("deck-1")).toHaveLength(1));
+    await switchDeck(user, "Deck 2");
+    await waitFor(() => expect(loadsOf("deck-2")).toHaveLength(1));
+
+    // Each failure has its own message, so a swap between the two decks would show.
+    await fail("deck-2", 500);
+    expect(await within(deckTwo()).findByText(LOAD_FAILURE)).toBeTruthy();
+    await fail("deck-1", 403);
+    expect(within(deckTwo()).getByText(LOAD_FAILURE)).toBeTruthy();
+    expect(within(deckTwo()).queryByText(NO_ACCESS)).toBeNull();
+
+    // The library shows the newest failure. Once Deck 1 loads, Deck 2's is the one left.
+    await backToLibrary();
+    expect(right().getByText(NO_ACCESS)).toBeTruthy();
+    expect(right().queryByText(LOAD_FAILURE)).toBeNull();
+    await openDeckFromHome(user, "Deck 1");
+    await waitFor(() => expect(loadsOf("deck-1")).toHaveLength(2));
+    await act(async () =>
+      loadsOf("deck-1")[1]!(jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_BOLT], deckId: "deck-1", name: "Deck 1" })))
+    );
+    expect(await right().findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    expect(right().queryByText(NO_ACCESS)).toBeNull();
+    await backToLibrary();
+    expect(right().getByText(LOAD_FAILURE)).toBeTruthy();
+
+    // Opening Deck 2 again loads it again, and that load clears its failure.
+    await openDeckFromHome(user, "Deck 2");
+    await waitFor(() => expect(loadsOf("deck-2")).toHaveLength(2));
+    await act(async () =>
+      loadsOf("deck-2")[1]!(jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_BOLT], deckId: "deck-2", name: "Deck 2" })))
+    );
+    expect(await within(deckTwo()).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    expect(within(deckTwo()).queryByText(LOAD_FAILURE)).toBeNull();
+  });
+
+  // Without its warning, a deck whose cards never loaded reads as an empty deck.
+  it("keeps a deck's load failure through a rename, and drops it with the deck", async () => {
+    const user = userEvent.setup();
+    const loadsOf = holdTwoDeckLoads();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const deckOne = await openDeckFromHome(user, "Deck 1");
+    await waitFor(() => expect(loadsOf("deck-1")).toHaveLength(1));
+    await act(async () => loadsOf("deck-1")[0]!(jsonResponse({ error: { code: "failed", message: "" } }, { status: 500 })));
+    expect(await within(deckOne).findByText(LOAD_FAILURE)).toBeTruthy();
+
+    await user.click(within(deckOne).getByRole("button", { name: "Rename deck" }));
+    await user.clear(within(deckOne).getByLabelText("Deck name"));
+    await user.type(within(deckOne).getByLabelText("Deck name"), "Burn");
+    await user.click(within(deckOne).getByRole("button", { name: "Save name" }));
+    await confirmStep(user, "Rename deck");
+    expect(await screen.findByText("Deck renamed to Burn.")).toBeTruthy();
+    const renamed = within(screen.getByRole("region", { name: "Burn" }));
+    expect(renamed.getByText(LOAD_FAILURE)).toBeTruthy();
+
+    await user.click(renamed.getByRole("button", { name: "Delete deck" }));
+    await confirmStep(user, "Delete deck");
+    expect(await screen.findByText("Deck deleted.")).toBeTruthy();
+    expect(within(workspacePane("right")).queryByText(LOAD_FAILURE)).toBeNull();
+  });
+
+  // Nothing could clear it again: a deleted deck can't be loaded or deleted.
+  it("shows no failure for a deck deleted while it loaded, and keeps another deck's", async () => {
+    const user = userEvent.setup();
+    const loadsOf = holdTwoDeckLoads();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await openDeckFromHome(user, "Deck 2");
+    await waitFor(() => expect(loadsOf("deck-2")).toHaveLength(1));
+    await act(async () => loadsOf("deck-2")[0]!(jsonResponse({ error: { code: "failed", message: "" } }, { status: 403 })));
+    const deckOne = await switchDeck(user, "Deck 1");
+    await waitFor(() => expect(loadsOf("deck-1")).toHaveLength(1));
+    await user.click(within(deckOne).getByRole("button", { name: "Delete deck" }));
+    await confirmStep(user, "Delete deck");
+    expect(await screen.findByText("Deck deleted.")).toBeTruthy();
+
+    await act(async () => loadsOf("deck-1")[0]!(jsonResponse({ error: { code: "failed", message: "" } }, { status: 500 })));
+    const right = within(workspacePane("right"));
+    expect(right.queryByText(LOAD_FAILURE)).toBeNull();
+    expect(right.getByText(NO_ACCESS)).toBeTruthy();
   });
 });
 

@@ -19,7 +19,7 @@ import {
 } from "../vault/VaultCardPresentation";
 import { VaultCardInspector } from "../vault/VaultCardInspector";
 import { VaultCardResultSurface } from "../vault/VaultCardResultSurface";
-import { isLandCard, useHideLands } from "../vault/useHideLands";
+import { useHideLands } from "../vault/useHideLands";
 import { useVaultCardFilters, type VaultCardFilterSnapshot } from "../vault/useVaultCardFilters";
 import { useSeasonPlayerName } from "./useSeasonPlayerName";
 import {
@@ -122,7 +122,7 @@ export function SeasonPlayerPoolModal({
   const copyCount = poolCards.reduce((total, card) => total + (card.isIncluded ? 0 : card.quantity), 0);
   const sortedCards = orderVaultCards(
     poolCards.filter(
-      (card) => cardMatchesVaultFilters(card, submittedFilters) && !(hideLands && isLandCard(card.typeLine))
+      (card) => cardMatchesVaultFilters(card, submittedFilters) && !(hideLands && card.isIncluded)
     ),
     filters.order
   );
@@ -400,10 +400,11 @@ export function SeasonPlayerPoolWindow() {
   const weekParam = searchParams.get("week") ?? "";
   const weekNumber = /^[1-9]\d*$/.test(weekParam) ? Number(weekParam) : null;
   const week = weekNumber !== null && weekNumber <= 1000 ? weekNumber : null;
-  // The page that opened the window names the player (#755); the League Table only for an address without it.
-  const openerName = searchParams.get("player");
-  const standingsName = useSeasonPlayerName(seasonId, openerName ? undefined : userId);
-  const playerName = openerName || standingsName;
+  // The League Table names the pool's owner; the opener's ?player= name (#755) is only the first paint, and the name
+  // for an owner the table doesn't list, since an address can name anyone (#797).
+  const openerName = searchParams.get("player")?.trim() || null;
+  const standingsName = useSeasonPlayerName(seasonId, userId);
+  const playerName = standingsName || openerName;
   const title = playerName ? poolTitle(playerName, week) : "Card pool";
 
   return (

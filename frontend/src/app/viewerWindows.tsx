@@ -61,7 +61,8 @@ export type PslAnnouncement =
   // The page that opened a window answers its commands and questions below with the request's id (#755).
   | OpenerRequest
   // dirty and draftId answer a rules-editor-query; refused says the page didn't take a command, so the window stays.
-  | { type: "opener-reply"; requestId: string; dirty?: boolean; draftId?: string; refused?: boolean };
+  // unconfirmed, with refused: Open Deck's deck loaded, but the page can't confirm it still shows (#797).
+  | { type: "opener-reply"; requestId: string; dirty?: boolean; draftId?: string; refused?: boolean; unconfirmed?: boolean };
 
 // What a window asks of the page that opened it (pageId), sent with askOpener (#755).
 export type OpenerRequest =
