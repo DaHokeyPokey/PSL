@@ -39,7 +39,7 @@ import { formatLifecyclePhase } from "../seasons/seasonSettings";
 import { CANNOT_UNDO, useConfirmAction, type ConfirmActionRequest } from "../../components/useConfirmAction";
 import { currentUnsavedChanges, useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { safeSeasonError } from "../seasons/seasonErrors";
-import { GENERATE_PLAYOFFS_AGAIN_STEP } from "./playoffFormat";
+import { GENERATE_PLAYOFFS_AGAIN_STEP, playoffRoundName } from "./playoffFormat";
 
 const PLAY_IN_STAGE = "play_in";
 
@@ -643,10 +643,10 @@ export function RegularSeasonSnapshotPage() {
   );
 }
 
-// The season page's Playoffs panel (#705): the bracket that page already loads, compact, and the playoff page's link.
+// The season page's Playoffs panel (#705): the bracket that page already loads, and the playoff page's link.
 export function MemberPlayoffPanel({ bracket, players }: { bracket: PlayoffBracket | null; players: PlayoffPlayer[] }) {
   return (
-    <section aria-labelledby="season-playoffs-heading" className="box psl-season-panel psl-season-playoffs-panel">
+    <section aria-labelledby="season-playoffs-heading" className="box psl-season-panel">
       <div className="psl-season-panel-head">
         <Trophy aria-hidden="true" size={20} />
         <h2 className="psl-season-panel-title" id="season-playoffs-heading">
@@ -654,7 +654,7 @@ export function MemberPlayoffPanel({ bracket, players }: { bracket: PlayoffBrack
         </h2>
         {bracket ? (
           <Link
-            className="button is-small psl-season-panel-action"
+            className="button psl-season-panel-action"
             to={`/seasons/${encodeURIComponent(bracket.seasonId)}/playoffs/${encodeURIComponent(bracket.id)}`}
           >
             Open playoff page
@@ -662,11 +662,67 @@ export function MemberPlayoffPanel({ bracket, players }: { bracket: PlayoffBrack
         ) : null}
       </div>
       {bracket ? (
-        <PlayoffBracketSurface bracket={bracket} compact participants={players} showMatchLinks />
+        <SeasonBracket bracket={bracket} players={players} />
       ) : (
-        <p className="psl-season-panel-note">No published playoff bracket yet.</p>
+        <p className="psl-season-empty">No published playoff bracket yet.</p>
       )}
     </section>
+  );
+}
+
+// The way to the championship, one column a round (#785). The placement matches are on the playoff page.
+function SeasonBracket({ bracket, players }: { bracket: PlayoffBracket; players: PlayoffPlayer[] }) {
+  const rounds = groupMatchesByRound(bracket.matches.filter((match) => match.bracketStage !== "placement"));
+  return (
+    <div className="psl-season-bracket">
+      {rounds.map(([roundNumber, matches]) => (
+        <div className="psl-season-bracket-round" key={roundNumber}>
+          <h3>{playoffRoundName(matches[0].label)}</h3>
+          {matches.map((match) => (
+            <SeasonBracketMatch bracket={bracket} key={match.id} match={match} players={players} />
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// shortcut: shows who won, not the games the mockup writes beside each name; add them when the bracket's matches carry their score.
+function SeasonBracketMatch({
+  bracket,
+  match,
+  players
+}: {
+  bracket: PlayoffBracket;
+  match: PlayoffMatch;
+  players: PlayoffPlayer[];
+}) {
+  const slots = [match.playerOneUserId, match.playerTwoUserId].map((userId) => {
+    const seed = bracket.seeds.find((item) => item.userId === userId)?.seedNumber;
+    return {
+      isWinner: userId !== null && userId === match.winnerUserId,
+      name: userId === null ? "TBD" : participantName(userId, players),
+      seed: userId === null || seed === undefined ? "" : `#${seed} `
+    };
+  });
+  const winner = slots.find((slot) => slot.isWinner);
+  const content = slots.map((slot, index) => (
+    <span className={slot.isWinner ? "is-winner" : undefined} key={index}>
+      {slot.seed}
+      {slot.name}
+      {slot.isWinner ? <span className="is-sr-only"> won</span> : null}
+    </span>
+  ));
+  return match.matchId ? (
+    <Link
+      aria-label={`Open playoff match ${slots[0].name} vs ${slots[1].name}${winner ? `, ${winner.name} won` : ""}`}
+      className="psl-season-bracket-match"
+      to={`/seasons/${encodeURIComponent(bracket.seasonId)}/matches/${encodeURIComponent(match.matchId)}`}
+    >
+      {content}
+    </Link>
+  ) : (
+    <div className="psl-season-bracket-match">{content}</div>
   );
 }
 
@@ -795,12 +851,10 @@ function SeedOrderEditor({
 
 function PlayoffBracketSurface({
   bracket,
-  compact = false,
   participants,
   showMatchLinks = false
 }: {
   bracket: PlayoffBracket;
-  compact?: boolean;
   participants: PlayoffPlayer[];
   showMatchLinks?: boolean;
 }) {
@@ -809,21 +863,16 @@ function PlayoffBracketSurface({
   // A play-in takes the first playoff week, so the bracket's own rounds count from the next one.
   const playInRounds = bracket.matches.some((match) => match.bracketStage === PLAY_IN_STAGE) ? 1 : 0;
   return (
-    <section
-      className={compact ? "psl-playoff-surface is-compact" : "psl-commissioner-panel psl-playoff-surface"}
-      aria-labelledby={compact ? undefined : "playoff-bracket-heading"}
-    >
-      {!compact ? (
-        <div className="psl-section-header">
-          <div>
-            <h2 className="title is-5" id="playoff-bracket-heading">
-              Bracket
-            </h2>
-            <p className="subtitle is-6">{bracket.size}-player full-placement playoff.</p>
-          </div>
-          <PlayoffStatusTags bracket={bracket} />
+    <section className="psl-commissioner-panel psl-playoff-surface" aria-labelledby="playoff-bracket-heading">
+      <div className="psl-section-header">
+        <div>
+          <h2 className="title is-5" id="playoff-bracket-heading">
+            Bracket
+          </h2>
+          <p className="subtitle is-6">{bracket.size}-player full-placement playoff.</p>
         </div>
-      ) : null}
+        <PlayoffStatusTags bracket={bracket} />
+      </div>
 
       {byeSeeds.length > 0 ? (
         <div className="notification is-info is-light">{byeNotice(byeSeeds)}</div>
