@@ -3025,6 +3025,31 @@ export interface components {
             /** @description None while the match has no result row. A withdrawal or reset leaves a pending result with no entry instead. */
             result: components["schemas"]["MatchResultResponse"] | null;
         };
+        /** MatchResultPlayerResponse */
+        MatchResultPlayerResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Time Zone
+             * @description The player's profile time zone, an IANA name; None if they saved none. Only the match's two players, admins and the season's commissioners see it; None for everyone else.
+             */
+            time_zone: string | null;
+        };
+        /** MatchResultReadEnvelope */
+        MatchResultReadEnvelope: {
+            /**
+             * Locked Reason
+             * @description Why the match page treats the result as locked; None when it doesn't. The lock is conservative: before the bracket is finalized, a later playoff match that has started blocks only a change of winner, not a same-winner score correction.
+             */
+            locked_reason?: string | null;
+            player_one: components["schemas"]["MatchResultPlayerResponse"] | null;
+            player_two: components["schemas"]["MatchResultPlayerResponse"] | null;
+            /** @description None while the match has no result row. A withdrawal or reset leaves a pending result with no entry instead. */
+            result: components["schemas"]["MatchResultResponse"] | null;
+        };
         /** MatchResultResponse */
         MatchResultResponse: {
             /** Attempt Number */
@@ -15556,7 +15581,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MatchResultEnvelope"];
+                    "application/json": components["schemas"]["MatchResultReadEnvelope"];
                 };
             };
             /** @description PSL error envelope. */

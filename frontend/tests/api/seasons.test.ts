@@ -1320,13 +1320,20 @@ describe("season API", () => {
       .fn()
       .mockResolvedValueOnce(jsonResponse({ result: null, locked_reason: null }))
       .mockResolvedValueOnce(
-        jsonResponse({ result: null, locked_reason: "Results can't change once the season is archived." })
+        jsonResponse({
+          result: null,
+          locked_reason: "Results can't change once the season is archived.",
+          // The players' time zones, as the server lets this viewer see them (#795); an empty seat has none.
+          player_one: { id: "user-1", time_zone: "America/Chicago" },
+          player_two: null
+        })
       ) as unknown as typeof fetch;
 
     expect(await loadMatchResult("season-1", "match-1")).toBeNull();
     expect(await loadMatchResultState("season-1", "match-1")).toEqual({
       lockedReason: "Results can't change once the season is archived.",
-      result: null
+      result: null,
+      timeZones: { "user-1": "America/Chicago" }
     });
   });
 

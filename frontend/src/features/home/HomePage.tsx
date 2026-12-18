@@ -39,6 +39,7 @@ import {
 } from "../../auth/permissions";
 import { MagicSymbol, type MagicSymbolClass, type MagicSymbolToneClass } from "../../components/MagicSymbol";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
+import { ShortOnPhones } from "../../components/ShortOnPhones";
 import { UnreadBadge, unreadBadgeCount } from "../../components/UnreadBadge";
 import { useTimerAt } from "../../components/useTimerAt";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
@@ -254,8 +255,8 @@ export function HomePage() {
         // Two bare placeholder lines, as the mockup's frame 3.
         <div className="psl-home-season" role="status">
           <span className="is-sr-only">Loading your season…</span>
-          <span aria-hidden="true" className="psl-home-skeleton" />
-          <span aria-hidden="true" className="psl-home-skeleton psl-home-skeleton-long" />
+          <span aria-hidden="true" className="psl-skeleton" />
+          <span aria-hidden="true" className="psl-skeleton is-long" />
         </div>
       ) : seasonLoad.status === "error" ? (
         <div className="psl-match-inline is-error" role="alert">
@@ -483,7 +484,7 @@ function YourWeek({
           <p className="psl-home-week-big">
             {rank ? (
               <>
-                {rank} <small className="psl-home-long">{`of ${field}`}</small>
+                {rank} <small className="psl-text-long">{`of ${field}`}</small>
               </>
             ) : (
               "Not ranked yet"
@@ -600,7 +601,7 @@ function MatchCard({
       </p>
       <p className="psl-home-week-sub">
         {/* Phones show the chip alone (frame 4). */}
-        <span className="psl-home-long">
+        <span className="psl-text-long">
           {label}
           <span aria-hidden="true"> · </span>
         </span>
@@ -705,20 +706,6 @@ function WeekCard({
       </div>
       {children}
     </article>
-  );
-}
-
-// The full text, and the shorter one phones show in its place (frame 4); screen readers hear the full text everywhere.
-function ShortOnPhones({ children, short }: { children: ReactNode; short: ReactNode | null }) {
-  return short === null ? (
-    children
-  ) : (
-    <>
-      <span className="psl-home-long">{children}</span>
-      <span aria-hidden="true" className="psl-home-short">
-        {short}
-      </span>
-    </>
   );
 }
 

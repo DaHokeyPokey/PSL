@@ -4,6 +4,7 @@ import uuid
 from collections.abc import Generator
 from dataclasses import replace
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -21,7 +22,12 @@ from app.modules.seasons.models import (
     SeasonResultSubmission,
     SeasonResultSubmissionKind,
 )
-from app.modules.seasons.results import MatchResultContext, MatchResultScore, MatchResultView
+from app.modules.seasons.results import (
+    MatchPlayerTimeZone,
+    MatchResultContext,
+    MatchResultScore,
+    MatchResultView,
+)
 from app.modules.seasons.standings import StandingRow
 from app.modules.users.models import User, UserStatus
 
@@ -380,7 +386,7 @@ def test_a_result_shows_a_deleted_decks_stored_deck_with_no_deck_id(
     )
 
     async def fake_get_match_result_view(*args: object, **kwargs: object) -> MatchResultView:
-        return MatchResultView(context=context, locked_reason=None)
+        return MatchResultView(context=context, locked_reason=None, player_one=None, player_two=None)
 
     monkeypatch.setattr(result_services, "get_match_result_view", fake_get_match_result_view)
 
@@ -406,9 +412,17 @@ def test_a_result_shows_a_deleted_decks_stored_deck_with_no_deck_id(
 def test_a_match_with_no_result_answers_200_with_no_result(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Not a 404, which the browser logs as an error on every unplayed match (#740).
+    # Not a 404, which the browser logs as an error on every unplayed match (#740). The players agree
+    # a time before any result, so the answer still carries them and their time zones (#795).
+    player_one_id, player_two_id = uuid.uuid4(), uuid.uuid4()
+
     async def fake_get_match_result_view(*args: object, **kwargs: object) -> MatchResultView:
-        return MatchResultView(context=None, locked_reason=None)
+        return MatchResultView(
+            context=None,
+            locked_reason=None,
+            player_one=MatchPlayerTimeZone(user_id=player_one_id, time_zone="America/Chicago"),
+            player_two=MatchPlayerTimeZone(user_id=player_two_id, time_zone=None),
+        )
 
     monkeypatch.setattr(result_services, "get_match_result_view", fake_get_match_result_view)
 
@@ -417,7 +431,44 @@ def test_a_match_with_no_result_answers_200_with_no_result(
     )
 
     assert response.status_code == 200
-    assert response.json() == {"result": None, "locked_reason": None}
+    assert response.json() == {
+        "result": None,
+        "locked_reason": None,
+        "player_one": {"id": str(player_one_id), "time_zone": "America/Chicago"},
+        "player_two": {"id": str(player_two_id), "time_zone": None},
+    }
+
+
+def _response_fields(schema: object, components: dict[str, Any], seen: set[str]) -> set[str]:
+    """Every field name an answer can carry, at any depth."""
+    if isinstance(schema, list):
+        return {name for item in schema for name in _response_fields(item, components, seen)}
+    if not isinstance(schema, dict):
+        return set()
+    names = set(schema.get("properties", {}))
+    reference = str(schema.get("$ref", "")).removeprefix("#/components/schemas/")
+    if reference and reference not in seen:
+        seen.add(reference)
+        names |= _response_fields(components[reference], components, seen)
+    return names | {
+        name for value in schema.values() for name in _response_fields(value, components, seen)
+    }
+
+
+def test_only_the_match_result_read_carries_the_players_time_zones() -> None:
+    # No result write, schedule, playoff, standings, participant, home or notification answer does
+    # (D-214, AID-728).
+    spec = app.openapi()
+    carriers = {
+        (method, path)
+        for path, operations in spec["paths"].items()
+        for method, operation in operations.items()
+        for response in operation["responses"].values()
+        if "time_zone"
+        in _response_fields(response.get("content", {}), spec["components"]["schemas"], set())
+    }
+
+    assert carriers == {("get", "/api/v1/seasons/{season_id}/matches/{match_id}/result")}
 
 
 def test_a_result_names_who_settled_it_and_why_it_cant_change(
@@ -435,7 +486,9 @@ def test_a_result_names_who_settled_it_and_why_it_cant_change(
     locked = "Regular-season results can't change once the playoff bracket is published."
 
     async def fake_get_match_result_view(*args: object, **kwargs: object) -> MatchResultView:
-        return MatchResultView(context=context, locked_reason=locked)
+        return MatchResultView(
+            context=context, locked_reason=locked, player_one=None, player_two=None
+        )
 
     monkeypatch.setattr(result_services, "get_match_result_view", fake_get_match_result_view)
 

@@ -2600,6 +2600,87 @@
         "title": "MatchResultEnvelope",
         "type": "object"
       },
+      "MatchResultPlayerResponse": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "time_zone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The player's profile time zone, an IANA name; None if they saved none. Only the match's two players, admins and the season's commissioners see it; None for everyone else.",
+            "title": "Time Zone"
+          }
+        },
+        "required": [
+          "id",
+          "time_zone"
+        ],
+        "title": "MatchResultPlayerResponse",
+        "type": "object"
+      },
+      "MatchResultReadEnvelope": {
+        "properties": {
+          "locked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the match page treats the result as locked; None when it doesn't. The lock is conservative: before the bracket is finalized, a later playoff match that has started blocks only a change of winner, not a same-winner score correction.",
+            "title": "Locked Reason"
+          },
+          "player_one": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MatchResultPlayerResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "player_two": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MatchResultPlayerResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MatchResultResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None while the match has no result row. A withdrawal or reset leaves a pending result with no entry instead."
+          }
+        },
+        "required": [
+          "result",
+          "player_one",
+          "player_two"
+        ],
+        "title": "MatchResultReadEnvelope",
+        "type": "object"
+      },
       "MatchResultResponse": {
         "properties": {
           "attempt_number": {
@@ -23988,7 +24069,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MatchResultEnvelope"
+                  "$ref": "#/components/schemas/MatchResultReadEnvelope"
                 }
               }
             },

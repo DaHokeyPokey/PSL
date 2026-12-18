@@ -13,7 +13,7 @@ describe("SeasonMatchPage", () => {
       </MemoryDataRouter>
     );
 
-    expect(await screen.findByText("This match link is incomplete.")).toBeTruthy();
+    expect(await screen.findByText("This link is missing its season or match.")).toBeTruthy();
     expect(screen.queryByText(/route|context/i)).toBeNull();
   });
 });

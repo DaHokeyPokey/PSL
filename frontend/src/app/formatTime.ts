@@ -10,7 +10,7 @@ export function setViewerTimeZone(timeZone: string | null): void {
 }
 
 // The server checks zones against its own list; a zone this browser lacks falls back to the browser's.
-function isSupportedTimeZone(timeZone: string): boolean {
+export function isSupportedTimeZone(timeZone: string): boolean {
   try {
     new Intl.DateTimeFormat("en-US", { timeZone });
     return true;
@@ -19,9 +19,31 @@ function isSupportedTimeZone(timeZone: string): boolean {
   }
 }
 
-// Match times and deadlines: "Sat, Dec 5, 9:00 PM EST".
-export function formatMatchTime(value: string | Date): string {
-  return formatMoment(value, { day: "numeric", hour: "numeric", minute: "2-digit", month: "short", weekday: "short" });
+// Match times and deadlines: "Sat, Dec 5, 9:00 PM EST". A page may put its own separator before the time, as the Season
+// page's match rows do: "Sat, Dec 5 · 9:00 PM EST" (#785).
+export function formatMatchTime(value: string | Date, dateTimeSeparator?: string): string {
+  return formatMoment(
+    value,
+    { day: "numeric", hour: "numeric", minute: "2-digit", month: "short", weekday: "short" },
+    dateTimeSeparator
+  );
+}
+
+// Where the Match page shows less than a match time, without the zone (#792): its day, "Sat, Dec 5"; its time, "9:00 PM";
+// both, "Sat, Dec 5, 9:00 PM"; or a time this week, "Sat, 9:00 PM".
+export function formatMatchMoment(value: string | Date, parts: "day" | "dayTime" | "time" | "weekdayTime"): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return String(value);
+  }
+  const format = (options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat("en-US", { ...options, timeZone: viewerTimeZone }).format(date);
+  const time = format({ hour: "numeric", minute: "2-digit" });
+  if (parts === "time") {
+    return time;
+  }
+  const day = format(parts === "weekdayTime" ? { weekday: "short" } : { day: "numeric", month: "short", weekday: "short" });
+  return parts === "day" ? day : `${day}, ${time}`;
 }
 
 // Logs and records: "Dec 5, 2026, 9:00 PM EST".
@@ -72,23 +94,58 @@ export function formatRelativeTime(value: string, now: number): string {
   }).format(moment);
 }
 
-// The viewer's zone name at that moment, such as "EST" or "EDT".
-export function timeZoneName(value: Date): string {
+// The zone's name at that moment, such as "EST" or "EDT": the viewer's zone, or the one given.
+export function timeZoneName(
+  value: Date,
+  timeZone: string | undefined = viewerTimeZone,
+  style: "long" | "short" | "shortGeneric" = "short"
+): string {
   return (
-    new Intl.DateTimeFormat("en-US", { timeZone: viewerTimeZone, timeZoneName: "short" })
+    new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: style })
       .formatToParts(value)
       .find((part) => part.type === "timeZoneName")?.value ?? ""
   );
 }
 
-function formatMoment(value: string | Date, options: Intl.DateTimeFormatOptions): string {
+// A zone in words and letters, "Eastern (EST)" (#795).
+export function timeZoneLabel(value: Date, timeZone: string): string {
+  const words = timeZoneName(value, timeZone, "long").replace(/( Standard| Daylight| Summer)? Time$/, "");
+  return `${words} (${timeZoneName(value, timeZone)})`;
+}
+
+// A moment on another player's clock, beside the viewer's (#795): the time, "9:00 PM", or "12:00 AM Wed" when it is
+// another day there; the zone, "EST"; the hour alone, "9 ET", or "11 AM GMT+9" in the other half of the day; and whether
+// clock and zone are the viewer's own.
+export function clockIn(value: Date, timeZone: string): { hour: string; isSame: boolean; time: string; zone: string } {
+  const read = (zone: string | undefined, options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat("en-US", { ...options, timeZone: zone }).format(value);
+  const [theirs, ours] = [timeZone, viewerTimeZone].map((zone) => read(zone, { hour: "numeric", minute: "2-digit" }));
+  const [theirDay, ourDay] = [timeZone, viewerTimeZone].map((zone) => read(zone, { weekday: "short" }));
+  const zone = timeZoneName(value, timeZone);
+  // "ET" where the zone has such letters; others read "Germany Time" there, so they keep "GMT+1".
+  const letters = timeZoneName(value, timeZone, "shortGeneric");
+  const hour = theirs.replace(":00", "").slice(0, theirs.slice(-2) === ours.slice(-2) ? -3 : undefined);
+  return {
+    hour: `${hour} ${/^[A-Z]{2,4}$/.test(letters) ? letters : zone}`,
+    isSame: theirs === ours && theirDay === ourDay && zone === timeZoneName(value),
+    time: theirDay === ourDay ? theirs : `${theirs} ${theirDay}`,
+    zone
+  };
+}
+
+function formatMoment(value: string | Date, options: Intl.DateTimeFormatOptions, dateTimeSeparator?: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
     return String(value);
   }
-  return new Intl.DateTimeFormat("en-US", { ...options, timeZone: viewerTimeZone, timeZoneName: "short" }).format(
-    date
-  );
+  const format = new Intl.DateTimeFormat("en-US", { ...options, timeZone: viewerTimeZone, timeZoneName: "short" });
+  if (dateTimeSeparator === undefined) {
+    return format.format(date);
+  }
+  // The literal just before the hour is the ", " between the day and the time.
+  const parts = format.formatToParts(date);
+  const hour = parts.findIndex((part) => part.type === "hour");
+  return parts.map((part, index) => (index === hour - 1 ? dateTimeSeparator : part.value)).join("");
 }
 
 // Calendar dates (YYYY-MM-DD) are days, not moments, so they read in UTC and never shift a day.
@@ -102,6 +159,7 @@ const FULL_DATE = new Intl.DateTimeFormat("en-US", {
 });
 const SHORT_DATE = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC" });
 const MATCH_DATE = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC", weekday: "short" });
+const DAY_NAME = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "long", timeZone: "UTC", weekday: "long" });
 
 // Full: "Sat, Jun 6, 2026".
 export function formatDate(value: string): string {
@@ -111,6 +169,11 @@ export function formatDate(value: string): string {
 // A day in a week: "Sat, Jun 6".
 export function formatMatchDate(value: string): string {
   return formatCalendarDate(value, MATCH_DATE);
+}
+
+// A day in full words, as a screen reader says it: "Tuesday, December 15".
+export function formatDayName(value: string): string {
+  return formatCalendarDate(value, DAY_NAME);
 }
 
 // A day in a week near today, "Sun, Jan 31"; more than 11 months from today (YYYY-MM-DD) it keeps its year,
@@ -165,9 +228,12 @@ interface AgreedMatch {
 }
 
 // The agreed time as a match time, or a date agreed without one as the date alone, "Wed, Dec 9"; null when neither.
-export function formatAgreedMatchTime({ agreedMatchDate, agreedMatchTimeAt }: AgreedMatch): string | null {
+export function formatAgreedMatchTime(
+  { agreedMatchDate, agreedMatchTimeAt }: AgreedMatch,
+  dateTimeSeparator?: string
+): string | null {
   if (agreedMatchTimeAt) {
-    return formatMatchTime(agreedMatchTimeAt);
+    return formatMatchTime(agreedMatchTimeAt, dateTimeSeparator);
   }
   return agreedMatchDate ? formatCalendarDate(agreedMatchDate, MATCH_DATE) : null;
 }

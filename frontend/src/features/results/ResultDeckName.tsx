@@ -10,13 +10,21 @@ export function resultDeckTitle(name: string, currentName: string | null): strin
   return current === null ? name : `${name} (${current})`;
 }
 
-// The small "(Current name)" shown after a result's deck name.
-export function ResultDeckCurrentName({ currentName, name }: { currentName: string | null; name: string | null }) {
+// The small "(Current name)" shown after a result's deck name; the match page says "(now Current name)" (#792).
+export function ResultDeckCurrentName({
+  currentName,
+  name,
+  prefix = ""
+}: {
+  currentName: string | null;
+  name: string | null;
+  prefix?: string;
+}) {
   const current = renamedTo(name, currentName);
   return current === null ? null : (
     <>
       {" "}
-      <small className="psl-result-note">({current})</small>
+      <small className="psl-result-note">{`(${prefix}${current})`}</small>
     </>
   );
 }
