@@ -94,6 +94,17 @@ describe("agreed match times", () => {
     expect(formatAgreedMatchTime({ agreedMatchDate: null, agreedMatchTimeAt: null })).toBeNull();
   });
 
+  // The Season page's match rows put a dot between the day and the time, as its mockup (#785); other pages keep the comma.
+  it("puts a page's own separator between the day and the time, and leaves a date alone", () => {
+    expect(plain(formatMatchTime(WINTER, " · "))).toBe("Sat, Dec 5 · 9:00 PM EST");
+    expect(plain(formatAgreedMatchTime({ agreedMatchDate: "2026-06-06", agreedMatchTimeAt: SUMMER }, " · ") ?? "")).toBe(
+      "Sat, Jun 6 · 3:00 PM EDT"
+    );
+    expect(formatAgreedMatchTime({ agreedMatchDate: "2026-12-09", agreedMatchTimeAt: null }, " · ")).toBe("Wed, Dec 9");
+    expect(plain(formatMatchTime(WINTER))).toBe("Sat, Dec 5, 9:00 PM EST");
+    expect(formatMatchTime("not a time", " · ")).toBe("not a time");
+  });
+
   it.each(["America/New_York", "America/Los_Angeles", "Asia/Tokyo"])("keeps a date agreed without a time on its day in %s", (zone) => {
     switchTimeZone(zone);
     expect(formatAgreedMatchTime({ agreedMatchDate: "2026-12-09", agreedMatchTimeAt: null })).toBe("Wed, Dec 9");

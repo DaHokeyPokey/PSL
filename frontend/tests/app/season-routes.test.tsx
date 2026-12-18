@@ -11,7 +11,15 @@ import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
 import { useTimerAt } from "../../src/components/useTimerAt";
 import { currentUnsavedChanges } from "../../src/components/useUnsavedChangesWarning";
 import { AppRoutes } from "../../src/routes/AppRoutes";
-import { browserCascadedValue, cascadedValue, cssRules, PHONE_VIEWPORT } from "../cssCascade";
+import {
+  browserCascadedValue,
+  cascadedValue,
+  cssRules,
+  DESKTOP_VIEWPORT,
+  inheritedValue,
+  PHONE_VIEWPORT,
+  shownText
+} from "../cssCascade";
 import { headingProblems } from "../headings";
 import { switchTimeZone } from "../timeZone";
 
@@ -1032,6 +1040,7 @@ function seasonPageFetch(
     breakdown?: unknown;
     bracket?: unknown;
     decks?: unknown;
+    result?: unknown;
     schedule?: unknown;
     season?: unknown;
     standings?: unknown;
@@ -1051,6 +1060,10 @@ function seasonPageFetch(
     }
     if (url.includes("/schedule")) {
       return jsonResponse(answers.schedule ?? twoWeekScheduleEnvelope());
+    }
+    // The final's result, for a finished season's champion (#785).
+    if (url.endsWith("/matches/match-5/result")) {
+      return answers.result ? jsonResponse(answers.result) : noResultResponse();
     }
     if (url.includes("/playoffs")) {
       return answers.bracket
@@ -2231,7 +2244,7 @@ describe("season routes", () => {
             .getByRole("article", { name: "Match 1: Planeswalker vs Member" })
             .querySelectorAll(".psl-season-match-player")
         ].map((player) => [
-          player.querySelector(".psl-playoff-matchup-standing-badge")?.textContent ?? null,
+          player.querySelector(".psl-season-match-rank")?.textContent ?? null,
           player.querySelector(".psl-season-player-name")?.textContent,
           player.querySelector(".psl-season-match-record")?.textContent ?? null
         ]);
@@ -2751,7 +2764,7 @@ describe("season routes", () => {
     expect(within(matchTableRegion).queryByText("Table 1")).toBeNull();
     expect(within(matchTableRegion).getByRole("link", { name: "Match details for Planeswalker vs Member" })).toBeTruthy();
     // The same text the schedule rows and the match page show for this match's agreed time.
-    expect(within(matchTableRegion).getByText("Sun, Jun 7, 4:00 PM EDT")).toBeTruthy();
+    expect(within(matchTableRegion).getByText("Sun, Jun 7 · 4:00 PM EDT")).toBeTruthy();
     expect(within(matchTableRegion).queryByText("(EST)")).toBeNull();
     // The winner's games first (#676), with a hyphen as the Season mockup draws scores (AID-692).
     expect(within(matchTableRegion).getByText("Planeswalker won 2-1")).toBeTruthy();
@@ -2809,7 +2822,7 @@ describe("season routes", () => {
     renderAt("/seasons/season-1");
 
     const matchTableRegion = await screen.findByRole("region", { name: /^Week \d+ matches$/ });
-    expect(await within(matchTableRegion).findByText("Sun, Jun 7, 1:00 PM PDT")).toBeTruthy();
+    expect(await within(matchTableRegion).findByText("Sun, Jun 7 · 1:00 PM PDT")).toBeTruthy();
   });
 
   it("shows match times on the season page in the profile timezone, not the browser's", async () => {
@@ -2826,7 +2839,7 @@ describe("season routes", () => {
     renderAt("/seasons/season-1");
 
     const matchTableRegion = await screen.findByRole("region", { name: /^Week \d+ matches$/ });
-    expect(await within(matchTableRegion).findByText("Sun, Jun 7, 1:00 PM PDT")).toBeTruthy();
+    expect(await within(matchTableRegion).findByText("Sun, Jun 7 · 1:00 PM PDT")).toBeTruthy();
   });
 
   it("opens the season-scoped deck workspace with vault eligibility", async () => {
@@ -3998,15 +4011,16 @@ describe("season routes", () => {
     expect(headingProblems()).toEqual([]);
 
     const info = screen.getByRole("region", { name: "Upcoming season information" });
-    expectSeasonInfoValue(info, "Status", "Scheduled");
-    expectSeasonInfoValue(info, "Selected set", "Foundations");
+    // The band's chip says where the season is (#785).
+    expect(within(info).queryByText("Status")).toBeNull();
+    expectSeasonInfoValue(info, "Selected set", "Foundations (FDN)");
     expectSeasonInfoValue(info, "Additional set", "Draft Favorites");
-    expectSeasonInfoValue(info, "Regular season", "Sat, Jun 6, 2026 to Sat, Aug 29, 2026");
-    expectSeasonInfoValue(info, "Playoff window", "Sat, Sep 5, 2026 to Sat, Sep 12, 2026");
+    expectSeasonInfoValue(info, "Regular season", "Jun 6 – Aug 29");
+    expectSeasonInfoValue(info, "Playoff window", "Sep 5 – Sep 12");
     expectSeasonInfoValue(info, "Week start", "Saturday");
     expectSeasonInfoValue(info, "Participants", "2 of 8");
     expect(within(info).queryByText("Playoff slots")).toBeNull();
-    expectSeasonInfoValue(info, "Playoffs", "All players make the playoffs. With 8 players: an 8-player bracket.");
+    expectSeasonInfoValue(info, "Playoffs", "All players · 8-player bracket");
     expectSeasonInfoValue(info, "Deck minimum", "40 cards");
     expectSeasonInfoValue(info, "Initial packs", "6");
     expectSeasonInfoValue(info, "Season packs", "12");
@@ -4037,11 +4051,10 @@ describe("season routes", () => {
     await userEvent.click(screen.getAllByRole("button", { name: "Close season rules" })[0]);
 
     const schedule = screen.getByRole("region", { name: "Draft schedule" });
-    expect(within(schedule).getByRole("table", { name: "Upcoming season schedule" })).toBeTruthy();
     expect(within(schedule).getAllByText("Week 1")).toHaveLength(2);
     // Display names, as on every other page (#461).
-    expect(within(schedule).getByText("Planeswalker vs Member")).toBeTruthy();
-    expect(within(schedule).getByText("Draft Fan has a bye")).toBeTruthy();
+    expect(within(schedule).getByRole("article", { name: "Match 1: Planeswalker vs Member" })).toBeTruthy();
+    expect(within(schedule).getByRole("article", { name: "Bye: Draft Fan" }).textContent).toContain("Draft Fanhas a bye");
     expect(screen.queryByRole("button", { name: "Shuffle schedule" })).toBeNull();
 
     await waitFor(() => {
@@ -4073,7 +4086,7 @@ describe("season routes", () => {
 
     renderAt("/seasons/season-1");
 
-    expect(await screen.findByText("Planeswalker vs Member")).toBeTruthy();
+    expect(await screen.findByRole("article", { name: "Match 1: Planeswalker vs Member" })).toBeTruthy();
     await waitFor(() => {
       expect(addEventListenerSpy).toHaveBeenCalledWith("focus", expect.any(Function));
     });
@@ -4085,7 +4098,7 @@ describe("season routes", () => {
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledTimes(4);
     });
-    expect(await screen.findByText("Member vs Planeswalker")).toBeTruthy();
+    expect(await screen.findByRole("article", { name: "Match 1: Member vs Planeswalker" })).toBeTruthy();
     expect(fetchMock.mock.calls.some(([url]) => (url as string).includes("/participants"))).toBe(false);
   });
 
@@ -4103,7 +4116,7 @@ describe("season routes", () => {
 
     renderAt("/seasons/season-1");
 
-    expect(await screen.findByText("Planeswalker vs Member")).toBeTruthy();
+    expect(await screen.findByRole("article", { name: "Match 1: Planeswalker vs Member" })).toBeTruthy();
     await waitFor(() => {
       expect(addEventListenerSpy).toHaveBeenCalledWith("focus", expect.any(Function));
     });
@@ -4122,7 +4135,7 @@ describe("season routes", () => {
       expect(fetchMock).toHaveBeenCalledTimes(5);
     });
 
-    expect(await screen.findByText("Member vs Planeswalker")).toBeTruthy();
+    expect(await screen.findByRole("article", { name: "Match 1: Member vs Planeswalker" })).toBeTruthy();
     expect(screen.queryByText("We could not refresh the upcoming schedule.")).toBeNull();
   });
 
@@ -6769,7 +6782,7 @@ describe("season page player card pool pop-up", () => {
 
   it("styles a player's name button like the name, with the link style on hover and focus", () => {
     const css = readFileSync("src/styles/app.css", "utf8");
-    const nameRule = css.match(/\.psl-season-player-name-button \{[^}]+\}/)?.[0] ?? "";
+    const nameRule = css.match(/^\.psl-season-player-name-button \{[^}]+\}/m)?.[0] ?? "";
     const linkRule =
       css.match(/\.psl-season-player-name-button:hover,\s*\.psl-season-player-name-button:focus-visible \{[^}]+\}/)?.[0] ??
       "";
@@ -8808,7 +8821,7 @@ describe("season page player pictures", () => {
       const picture = within(match).getByRole("img", { name: `${name} profile picture` });
       expect(within(picture).queryByText(rank)).toBeNull();
       expect(picture.nextElementSibling?.textContent).toBe(rank);
-      expect(picture.nextElementSibling?.className).toBe("psl-playoff-matchup-standing-badge");
+      expect(picture.nextElementSibling?.className).toBe("psl-season-match-rank psl-text-long");
     }
   });
 
@@ -8844,6 +8857,13 @@ describe("season page player pictures", () => {
 });
 
 describe("season page redesign (#704)", () => {
+  // The Weekly Add card's count, drawn in parts: the week, the bold numbers and "used" (#785).
+  async function waitForWeeklyAddUsed(card: HTMLElement, text: string): Promise<void> {
+    await waitFor(() => {
+      expect(card.querySelector(".psl-season-weekly-add-used")?.textContent).toBe(text);
+    });
+  }
+
   it("titles the top bar Season and names the season once, in the header band with its facts, stage and rules", async () => {
     seasonPageFetch();
 
@@ -9001,10 +9021,10 @@ describe("season page redesign (#704)", () => {
     );
 
     const weeklyAdd = within(yourWeek).getByRole("article", { name: "Weekly Add" });
-    expect(await within(weeklyAdd).findByText("Week 1: 5 of 14 used")).toBeTruthy();
+    await waitForWeeklyAddUsed(weeklyAdd, "This week 5 of 14 used");
     expect(within(weeklyAdd).getByText("Open until your next match starts")).toBeTruthy();
     // The season page keeps its Weekly Add button; only Home's card link reads Open Weekly Add (#783).
-    expect(within(weeklyAdd).getByRole("button", { name: "Weekly Add" }).className).toBe("button is-primary is-small");
+    expect(within(weeklyAdd).getByRole("button", { name: "Weekly Add" }).className).toBe("button is-primary");
 
     const standing = within(yourWeek).getByRole("article", { name: "Your standing" });
     expect(within(standing).getByText("1st")).toBeTruthy();
@@ -9046,7 +9066,7 @@ describe("season page redesign (#704)", () => {
     renderAt("/seasons/season-1");
 
     const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
-    expect(await within(weeklyAdd).findByText("Week 1: 0 of 14 used")).toBeTruthy();
+    await waitForWeeklyAddUsed(weeklyAdd, "This week 0 of 14 used");
     expect(within(weeklyAdd).getByRole("button", { name: "Weekly Add" }).getAttribute("aria-disabled")).toBe("true");
     expect(within(weeklyAdd).queryByText("Open until your next match starts")).toBeNull();
 
@@ -9060,7 +9080,7 @@ describe("season page redesign (#704)", () => {
       window.dispatchEvent(new Event("focus"));
     });
 
-    expect(await within(weeklyAdd).findByText("Week 2: 5 of 14 used")).toBeTruthy();
+    await waitForWeeklyAddUsed(weeklyAdd, "Week 2: 5 of 14 used");
     expect(within(weeklyAdd).getByText("Open until your next match starts")).toBeTruthy();
     const button = within(weeklyAdd).getByRole("button", { name: "Weekly Add" });
     expect(button.getAttribute("aria-disabled")).toBe("false");
@@ -9090,7 +9110,7 @@ describe("season page redesign (#704)", () => {
     renderAt("/seasons/season-1");
 
     const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
-    await within(weeklyAdd).findByText("Week 1: 2 of 14 used");
+    await waitForWeeklyAddUsed(weeklyAdd, "This week 2 of 14 used");
     // The browser blocks the window, so it opens here.
     await user.click(within(weeklyAdd).getByRole("button", { name: "Weekly Add" }));
     const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
@@ -9146,7 +9166,7 @@ describe("season page redesign (#704)", () => {
     renderAt("/seasons/season-1");
 
     const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
-    await within(weeklyAdd).findByText("Week 1: 2 of 14 used");
+    await waitForWeeklyAddUsed(weeklyAdd, "This week 2 of 14 used");
     // Back on the page with the Weekly Add shut: its refresh is out.
     holdNextStatus = true;
     act(() => {
@@ -9224,7 +9244,7 @@ describe("season page redesign (#704)", () => {
       window.dispatchEvent(new Event("focus"));
     });
 
-    expect(await within(weeklyAdd).findByText("Week 1: 5 of 14 used")).toBeTruthy();
+    await waitForWeeklyAddUsed(weeklyAdd, "This week 5 of 14 used");
     expect(within(weeklyAdd).queryByText("Weekly Add status is unavailable.")).toBeNull();
     // One refresh of the same week, not a fresh load of another.
     expect(statusRequests.slice(requestsBefore)).toEqual([
@@ -9260,9 +9280,13 @@ describe("season page redesign (#704)", () => {
     expect(within(playoffs).getByRole("link", { name: "Open playoff page" }).getAttribute("href")).toBe(
       "/seasons/season-1/playoffs/bracket-1"
     );
-    expect(within(playoffs).getByText("Seed 1: Planeswalker")).toBeTruthy();
-    expect(within(playoffs).getByText("Planeswalker vs Member")).toBeTruthy();
-    expect(screen.getByText("Playoffs · Round 2")).toBeTruthy();
+    // The round by its name, the players by their seeds, and the match a click away (#785).
+    expect(within(playoffs).getByRole("heading", { name: "Final" })).toBeTruthy();
+    expect(within(playoffs).getByText("#1 Planeswalker")).toBeTruthy();
+    expect(
+      within(playoffs).getByRole("link", { name: "Open playoff match Planeswalker vs Member" }).getAttribute("href")
+    ).toBe("/seasons/season-1/matches/match-5");
+    expect(screen.getByText("Playoffs · Final")).toBeTruthy();
     // The week picker, players table and matches stay below.
     expect(screen.getByRole("combobox", { name: "Week" })).toBeTruthy();
     expect(screen.getByRole("region", { name: "Players" })).toBeTruthy();
@@ -9306,7 +9330,7 @@ describe("season page redesign (#704)", () => {
     expect(within(band).getByText("Jun 6 – Sep 12 · 2 players")).toBeTruthy();
     const champion = screen.getByRole("region", { name: "Champion" });
     expect(within(champion).getByText("Planeswalker")).toBeTruthy();
-    expect(within(champion).getByText("1–0 in the regular season")).toBeTruthy();
+    expect(within(champion).getByText("1-0 in the regular season")).toBeTruthy();
     expect(within(champion).getByRole("link", { name: "Open playoff page" }).getAttribute("href")).toBe(
       "/seasons/season-1/playoffs/bracket-1"
     );
@@ -9389,6 +9413,852 @@ describe("season page redesign (#704)", () => {
     expect(seasonRules.length).toBeGreaterThan(10);
     for (const rule of seasonRules) {
       expect(rule.body, rule.selector).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
+    }
+  });
+});
+
+// #785: the Season page as its approved mockup, frames 1 to 4, 1:1 (D-215). The numbers are the audit's items.
+describe("Season page as its mockup (#785)", () => {
+  type Look = [string | string[], string | undefined];
+
+  // Each [property, value] the element doesn't show on a screen this wide.
+  function wrongLooks(element: Element | null | undefined, wanted: Look[], viewport = DESKTOP_VIEWPORT): string[] {
+    if (!element) {
+      return ["no such element"];
+    }
+    return wanted.flatMap(([property, value]) => {
+      const actual = browserCascadedValue(element, property, [], viewport);
+      return actual === value ? [] : [`${String(property)}: ${actual}, wants ${value}`];
+    });
+  }
+
+  // The text a 1440px desktop and a 390px phone draw.
+  function shown(element: Element): [string, string] {
+    return [shownText(element, DESKTOP_VIEWPORT), shownText(element, PHONE_VIEWPORT)];
+  }
+
+  function part(element: Element, selector: string): HTMLElement {
+    const found = element.querySelector<HTMLElement>(selector);
+    if (!found) {
+      throw new Error(`Nothing matches ${selector}.`);
+    }
+    return found;
+  }
+
+  // Week 1 with a row for every state a week can show, the viewer's own match first and the bye last.
+  function everyMatchState(): unknown {
+    const { schedule } = withWeekOneBye(twoWeekScheduleEnvelope()) as {
+      schedule: Record<string, unknown> & { matches: Array<Record<string, unknown>> };
+    };
+    const [own] = schedule.matches;
+    const match = (number: number, fields: Record<string, unknown>) => ({
+      ...own,
+      id: `state-${number}`,
+      is_main_table: false,
+      player_one: { id: "user-3", username: "draft-fan", display_name: "Draft Fan" },
+      ...fields
+    });
+    const result = (status: string) => ({
+      status,
+      winner_user_id: null,
+      player_one_game_wins: null,
+      player_two_game_wins: null,
+      display_text: ""
+    });
+    return {
+      schedule: {
+        ...schedule,
+        matches: [
+          ...schedule.matches,
+          match(1, {
+            result_summary: { ...result("confirmed"), winner_user_id: "user-2", player_one_game_wins: 1, player_two_game_wins: 2 }
+          }),
+          match(2, { result_summary: result("entered") }),
+          match(3, { result_summary: result("dispute") }),
+          match(4, { result_summary: result("forfeit"), status: "forfeit" }),
+          match(5, { result_summary: result("cancelled"), status: "cancelled" }),
+          match(6, { agreed_match_date: null, agreed_match_time_at: null, player_two: null })
+        ]
+      }
+    };
+  }
+
+  function darkTheme(): string {
+    return cssRules().find((rule) => rule.selector === ':root,\n:root[data-psl-theme="dark"]')?.body ?? "";
+  }
+
+  it("draws the header band in one row: its emblem, title, facts, stage, week picker and rules (1 to 7)", async () => {
+    seasonPageFetch({
+      season: seasonWith({
+        additional_selected_sets: [
+          { id: "set-2", code: "dft", name: "Draft Favorites" },
+          { id: "set-3", code: "cmd", name: "Commander Classics" }
+        ]
+      })
+    });
+
+    renderAt("/seasons/season-1");
+
+    const band = await screen.findByRole("region", { name: "Friday Sealed" });
+    expect(wrongLooks(band, [["padding", "0.875rem 1.125rem"], ["flex-wrap", "nowrap"], ["gap", "0.75rem 1rem"]])).toEqual([]);
+    const emblem = within(band).getByRole("img", { name: "Friday Sealed season symbol" });
+    expect(
+      wrongLooks(emblem, [
+        ["width", "52px"],
+        [["background", "background-color"], "var(--psl-emblem-bg)"],
+        ["color", "var(--psl-emblem-text)"],
+        ["letter-spacing", "0.04em"],
+        ["font-size", "0.9375rem"]
+      ])
+    ).toEqual([]);
+    // The same dark seal in both themes: its colors are named once, for Home's emblem too.
+    expect(darkTheme()).toContain("--psl-emblem-bg: radial-gradient(circle at 30% 30%, #3a2a14, #120d08);");
+    expect(darkTheme()).toContain("--psl-emblem-text: #dfbd79;");
+
+    const title = within(band).getByRole("heading", { level: 2, name: "Friday Sealed" });
+    expect(wrongLooks(title, [["letter-spacing", "0.03em"], ["font-size", "1.5rem"], ["line-height", undefined]])).toEqual([]);
+    expect(inheritedValue(title, "line-height")).toBe("normal");
+    expect(wrongLooks(title.parentElement, [["gap", "3px"], ["flex", "0 1 auto"]])).toEqual([]);
+    const facts = part(band, ".psl-season-band-facts");
+    expect(wrongLooks(facts, [["font-size", "0.84375rem"], ["color", "var(--psl-text-muted)"]])).toEqual([]);
+    // No comma before the last set's "and"; a phone's facts are shorter (37), and so is its stage (38).
+    expect(shown(facts)).toEqual([
+      "Foundations, Draft Favorites and Commander Classics · 2 players · Jun 6 – Aug 29, playoffs from Sep 5",
+      "2 players · Jun 6 – Aug 29"
+    ]);
+    expect(shown(part(band, ".psl-season-stage"))).toEqual(["Regular season · Week 1 of 2", "Week 1 of 2"]);
+
+    // The week picker: 32 by 34 steps around one 34px field with the week and its dates inside.
+    for (const name of ["Previous week", "Next week"]) {
+      const step = within(band).getByRole("button", { name });
+      expect(
+        wrongLooks(step, [["width", "2rem"], [["min-block-size", "min-height"], "2.125rem"], ["padding", "0"]]),
+        name
+      ).toEqual([]);
+      expect(step.querySelector("svg"), name).not.toBeNull();
+    }
+    const select = within(band).getByRole("combobox", { name: "Week" });
+    const field = select.parentElement as HTMLElement;
+    expect(field.parentElement?.children).toHaveLength(3);
+    expect(
+      wrongLooks(field, [
+        ["height", "2.125rem"],
+        ["padding", "0 0.625rem"],
+        ["gap", "0.5rem"],
+        ["font-size", "0.875rem"],
+        ["border", "1px solid var(--border-color)"],
+        ["background", "var(--field-bg)"]
+      ])
+    ).toEqual([]);
+    const [weekName, weekDates] = field.children;
+    expect([weekName.textContent, weekDates.textContent]).toEqual(["Week 1", "Jun 6 – Jun 12"]);
+    expect(wrongLooks(weekName, [["font-weight", "600"]])).toEqual([]);
+    expect(wrongLooks(weekDates, [["font-size", "0.75rem"], ["color", "var(--psl-text-muted)"]])).toEqual([]);
+    // The browser's own list covers the field unseen, so a click anywhere opens it and the field shows its focus.
+    expect(wrongLooks(select, [["position", "absolute"], ["opacity", "0"], ["width", "100%"], ["height", "100%"]])).toEqual([]);
+    expect(
+      cssRules().find((rule) => rule.selector === ".psl-season-week-picker-field:has(select:focus-visible)")?.body
+    ).toContain("outline: 2px solid var(--focus-ring);");
+
+    const rules = within(band).getByRole("button", { name: "Season rules" });
+    expect(rules.className).toBe("button");
+    expect(shown(rules)).toEqual(["Season rules", "Rules"]);
+  });
+
+  it("moves the week with the steps and the list, with the new week's name and dates in the field", async () => {
+    seasonPageFetch();
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1");
+
+    const select = await screen.findByRole("combobox", { name: "Week" });
+    const field = select.parentElement as HTMLElement;
+    await user.click(screen.getByRole("button", { name: "Next week" }));
+    expect(shownText(field, DESKTOP_VIEWPORT)).toContain("Week 2Jun 13 – Jun 19");
+    expect((screen.getByRole("button", { name: "Next week" }) as HTMLButtonElement).disabled).toBe(true);
+    await user.selectOptions(select, "round-1");
+    expect(shownText(field, DESKTOP_VIEWPORT)).toContain("Week 1Jun 6 – Jun 12");
+    expect((screen.getByRole("button", { name: "Previous week" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("stacks a phone's band: the emblem beside the title, the stage, then the week picker and Rules in one row (36, 39)", async () => {
+    seasonPageFetch();
+
+    renderAt("/seasons/season-1");
+
+    const band = await screen.findByRole("region", { name: "Friday Sealed" });
+    const phone = (selector: string, wanted: Look[]) => wrongLooks(part(band, selector), wanted, PHONE_VIEWPORT);
+    expect(wrongLooks(band, [["flex-wrap", "wrap"], ["gap", "0.625rem"], ["padding", "0.75rem"]], PHONE_VIEWPORT)).toEqual([]);
+    expect(phone(".psl-season-emblem", [["width", "42px"], ["height", "42px"], ["font-size", "0.8125rem"]])).toEqual([]);
+    // The title takes the rest of the emblem's row, so a long one never drops below it.
+    expect(phone(".psl-season-band-title", [["flex", "1 1 0"], ["min-width", "calc(100% - 52px)"]])).toEqual([]);
+    expect(phone(".psl-season-band-name", [["font-size", "1.1875rem"]])).toEqual([]);
+    // Only a screen narrower than the mockup's drops Rules under the picker.
+    expect(phone(".psl-season-band-actions", [["width", "100%"], ["flex-wrap", "wrap"], ["gap", "0.25rem"]])).toEqual([]);
+    expect(phone(".psl-season-week-picker", [["flex", "1 1 auto"]])).toEqual([]);
+    expect(phone(".psl-season-week-picker-field", [["flex", "1 1 auto"]])).toEqual([]);
+  });
+
+  it("draws Your week's cards in the mockup's sizes, with a Match details button and the Weekly Add at its right (8 to 17)", async () => {
+    seasonPageFetch();
+
+    renderAt("/seasons/season-1");
+
+    const yourWeek = await screen.findByRole("region", { name: "Your week" });
+    expect(
+      wrongLooks(yourWeek, [
+        ["grid-template-columns", "minmax(0, 1.35fr) minmax(0, 1.15fr) minmax(0, 0.8fr) minmax(0, 1fr)"],
+        ["gap", "0.75rem"]
+      ])
+    ).toEqual([]);
+    const card = (name: string) => within(yourWeek).getByRole("article", { name });
+    for (const name of ["Your match this week", "Weekly Add", "Your standing", "Your season cards"]) {
+      expect(wrongLooks(card(name), [["padding", "0.75rem 0.875rem"], ["gap", "0.5rem"], ["border-radius", "12px"]]), name).toEqual([]);
+      const label = within(card(name)).getByRole("heading", { level: 3, name });
+      expect(
+        wrongLooks(label, [
+          ["font-size", "var(--psl-label-size)"],
+          ["font-weight", "400"],
+          ["color", "var(--psl-gold)"],
+          ["letter-spacing", "var(--psl-label-tracking)"]
+        ]),
+        name
+      ).toEqual([]);
+    }
+
+    const match = card("Your match this week");
+    expect(
+      wrongLooks(match, [
+        ["border-color", "var(--psl-gold)"],
+        ["background", "linear-gradient(135deg, var(--psl-chip-gold-bg), var(--psl-panel-bg) 55%)"]
+      ])
+    ).toEqual([]);
+    const opponent = part(match, ".psl-season-card-big");
+    expect(wrongLooks(opponent, [["font-size", "1.0625rem"], ["font-weight", "600"], ["gap", "0.5rem"]])).toEqual([]);
+    expect(
+      wrongLooks(within(opponent).getByRole("img", { name: "Member profile picture" }), [
+        ["width", "30px"],
+        ["height", "30px"],
+        [["border", "border-width"], undefined]
+      ])
+    ).toEqual([]);
+    // The opponent's place and record follow their name; a phone's card leaves them out (40).
+    expect(shown(opponent)).toEqual(["vsMember#2 · 0-1", "vsMember"]);
+    expect(
+      wrongLooks(part(opponent, ".psl-season-card-record"), [
+        ["font-size", "0.8125rem"],
+        ["font-weight", "500"],
+        ["color", "var(--psl-text-muted)"]
+      ])
+    ).toEqual([]);
+    const seating = part(match, ".psl-season-card-sub");
+    expect(wrongLooks(seating, [["font-size", "0.8125rem"]])).toEqual([]);
+    expect(shown(seating)).toEqual([
+      "Main Table · Sun, Jun 7 · 4:00 PM EDT",
+      "Main Table · Sun, Jun 7 · 4:00 PM EDT · Not played"
+    ]);
+    // A button here; the schedule's rows keep the text link.
+    const details = within(match).getByRole("link", { name: "Match details for Planeswalker vs Member" });
+    expect(details.className).toBe("button");
+    expect(details.textContent).toBe("Match details");
+    expect(details.getAttribute("href")).toBe("/seasons/season-1/matches/match-1");
+    expect(wrongLooks(details, [["flex", undefined]])).toEqual([]);
+    expect(wrongLooks(details, [["flex", "1 1 auto"]], PHONE_VIEWPORT)).toEqual([]);
+    const row = within(screen.getByRole("region", { name: "Week 1 matches" })).getByRole("link", {
+      name: "Match details for Planeswalker vs Member"
+    });
+    expect(row.className).toBe("psl-season-match-link");
+    expect(row.textContent).toBe("Match details ›");
+
+    const weeklyAdd = card("Weekly Add");
+    await waitFor(() => {
+      expect(weeklyAdd.querySelector(".psl-season-weekly-add-used")).not.toBeNull();
+    });
+    const used = part(weeklyAdd, ".psl-season-weekly-add-used");
+    expect(shown(used)).toEqual(["This week 5 of 14 used", "5 of 14 used"]);
+    expect(wrongLooks(used, [["font-size", "0.8125rem"], ["color", "var(--psl-text-muted)"]])).toEqual([]);
+    expect(part(used, "b").textContent).toBe("5 of 14");
+    expect(wrongLooks(part(used, "b"), [["font-weight", "600"], ["color", "var(--psl-text-strong)"]])).toEqual([]);
+    expect(
+      wrongLooks(part(weeklyAdd, ".psl-season-meter"), [
+        ["height", "0.375rem"],
+        ["border-radius", "4px"],
+        ["background", "var(--surface-overlay)"]
+      ])
+    ).toEqual([]);
+    const add = within(weeklyAdd).getByRole("button", { name: "Weekly Add" });
+    expect(add.className).toBe("button is-primary");
+    expect(wrongLooks(add.parentElement, [["justify-content", "flex-end"], ["margin-top", "auto"]])).toEqual([]);
+
+    const place = part(card("Your standing"), ".psl-season-card-stats div");
+    expect(wrongLooks(place.querySelector("b"), [["font-size", "1.25rem"], ["font-weight", "600"]])).toEqual([]);
+    expect(
+      wrongLooks(place.querySelector("span"), [
+        ["font-size", "var(--psl-label-size)"],
+        ["font-weight", "inherit"],
+        ["letter-spacing", undefined],
+        ["color", "var(--psl-text-muted)"]
+      ])
+    ).toEqual([]);
+
+    const pool = await within(card("Your season cards")).findByRole("button", { name: "My season pool 3 cards" });
+    expect(wrongLooks(pool, [["justify-content", "space-between"]])).toEqual([]);
+    expect(
+      wrongLooks(pool.querySelector("small"), [
+        ["font-family", "var(--psl-font-ui)"],
+        ["font-size", "0.8333em"],
+        ["font-weight", "500"],
+        ["color", "var(--psl-text-muted)"]
+      ])
+    ).toEqual([]);
+  });
+
+  it("names the Weekly Add's week when it isn't the season's current one, on a phone too (14)", async () => {
+    const { submission } = weeklyAddStatusEnvelope() as {
+      submission: Record<string, unknown> & { allowance: Record<string, unknown> };
+    };
+    // Stored week 3, Week 2, open while the season is in Week 1.
+    seasonPageFetch({ submission: { submission: { ...submission, allowance: { ...submission.allowance, week_number: 3 } } } });
+
+    renderAt("/seasons/season-1");
+
+    const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
+    await waitFor(() => {
+      expect(weeklyAdd.querySelector(".psl-season-weekly-add-used")).not.toBeNull();
+    });
+    expect(shown(part(weeklyAdd, ".psl-season-weekly-add-used"))).toEqual(["Week 2: 5 of 14 used", "Week 2: 5 of 14 used"]);
+  });
+
+  it("makes a phone's Your week compact: one line and a wide button, the count beside its label, two buttons in a row (40 to 43)", async () => {
+    seasonPageFetch();
+
+    renderAt("/seasons/season-1");
+
+    const yourWeek = await screen.findByRole("region", { name: "Your week" });
+    const card = (name: string) => within(yourWeek).getByRole("article", { name });
+    const phoneText = (name: string) => shownText(card(name), PHONE_VIEWPORT);
+    await within(card("Your season cards")).findByText("1 deck");
+    await within(card("Weekly Add")).findByText("Open until your next match starts");
+    expect(wrongLooks(yourWeek, [["grid-template-columns", "minmax(0, 1fr)"], ["gap", "0.625rem"]], PHONE_VIEWPORT)).toEqual([]);
+    expect(phoneText("Your match this week")).toBe(
+      "Your match this weekvsMemberMain Table · Sun, Jun 7 · 4:00 PM EDT · Not playedMatch details"
+    );
+    expect(phoneText("Weekly Add")).toBe("Weekly Add5 of 14 usedOpen until your next match startsWeekly Add");
+    expect(
+      wrongLooks(card("Weekly Add"), [["display", "grid"], ["grid-template-columns", "minmax(0, 1fr) auto"]], PHONE_VIEWPORT)
+    ).toEqual([]);
+    expect(phoneText("Your standing")).toBe("1stof 21-0record5points");
+    expect(wrongLooks(card("Your standing"), [["min-height", "0"]], PHONE_VIEWPORT)).toEqual([]);
+    expect(phoneText("Your season cards")).toBe("My season pool My season decks");
+    const links = part(card("Your season cards"), ".psl-season-card-links");
+    expect(
+      wrongLooks(links, [["grid-template-columns", "repeat(2, minmax(0, 1fr))"], ["gap", "0.5rem"]], PHONE_VIEWPORT)
+    ).toEqual([]);
+    expect(wrongLooks(links.firstElementChild, [["justify-content", "center"]], PHONE_VIEWPORT)).toEqual([]);
+    // The labels and counts stay for screen readers.
+    expect(within(card("Your standing")).getByRole("heading", { name: "Your standing" })).toBeTruthy();
+    expect(within(card("Your season cards")).getByRole("button", { name: "My season pool 3 cards" })).toBeTruthy();
+  });
+
+  it("draws the players table flush in its panel, with the mockup's head, toggle, rows and marks (18 to 25, 45)", async () => {
+    seasonPageFetch();
+
+    renderAt("/seasons/season-1");
+
+    const players = await screen.findByRole("region", { name: "Players" });
+    expect(wrongLooks(players, [["padding", "0"], ["gap", "0"]])).toEqual([]);
+    const toggle = within(players).getByRole("group", { name: "Players view" });
+    expect(wrongLooks(toggle, [["background", "var(--field-bg)"], ["border", "1px solid var(--border-color)"]])).toEqual([]);
+    expect(
+      wrongLooks(within(toggle).getByRole("button", { name: "Standings" }), [
+        ["background", "var(--psl-chip-done-bg)"],
+        ["color", "var(--accent-gold-hover)"]
+      ])
+    ).toEqual([]);
+    expect(wrongLooks(within(players).getByText("As of week 1"), [["font-size", "0.8125rem"]])).toEqual([]);
+
+    const table = within(players).getByRole("table", { name: "Current standings" });
+    expect(wrongLooks(table, [["border", "0"], [["background", "background-color"], "transparent"]])).toEqual([]);
+    const [head, leader, second] = within(table).getAllByRole("row");
+    // Bulma's own left for the names.
+    for (const [index, align] of ["center", null, "right", "right", "right", "right"].entries()) {
+      const aligned: Look[] = align ? [["text-align", align]] : [];
+      expect(
+        wrongLooks(head.children[index], [
+          ...aligned,
+          ["font-size", "0.78125rem"],
+          ["font-weight", "600"],
+          ["color", "var(--psl-text-muted)"],
+          ["padding", "0.5625rem 0.75rem"],
+          ["border-width", "0 0 1px"],
+          ["border-color", "var(--border-color)"]
+        ]),
+        head.children[index].textContent ?? ""
+      ).toEqual([]);
+      // The last row keeps its line, over the foot.
+      expect(
+        wrongLooks(second.children[index], [
+          ...aligned,
+          ["height", "2.875rem"],
+          ["padding", "0 0.75rem"],
+          ["border-color", "var(--psl-row-line)"],
+          ["border-bottom-width", "1px"]
+        ]),
+        second.children[index].textContent ?? ""
+      ).toEqual([]);
+    }
+    const [rank, player, , , points, powerRanking] = leader.children;
+    expect(wrongLooks(rank, [["font-weight", "600"], ["color", "var(--accent-gold-hover)"]])).toEqual([]);
+    expect(wrongLooks(points, [["font-weight", "700"], ["color", "var(--accent-gold-hover)"]])).toEqual([]);
+    expect(powerRanking.textContent).toBe("–");
+    const picture = within(player as HTMLElement).getByRole("img", { name: "Planeswalker profile picture" });
+    expect(wrongLooks(picture, [["width", "24px"], ["height", "24px"]])).toEqual([]);
+    const mark = part(leader, ".psl-season-leader");
+    expect(wrongLooks(mark, [["font-size", "0.8125rem"], ["font-weight", "inherit"], ["color", "var(--accent-gold-hover)"]])).toEqual([]);
+    // A phone shows the crown alone, and no pictures (45).
+    expect(shown(mark)).toEqual(["♛ Leader", "♛"]);
+    expect(wrongLooks(picture, [["display", "none"]], PHONE_VIEWPORT)).toEqual([]);
+    expect(wrongLooks(rank, [["background", "var(--psl-row-own-bg)"], ["box-shadow", "inset 3px 0 0 var(--psl-gold)"]])).toEqual([]);
+    expect(wrongLooks(part(leader, ".psl-season-you"), [["font-size", "0.6875rem"]])).toEqual([]);
+    const name = within(second).getByRole("button", { name: "View Member's card pool" });
+    expect(
+      wrongLooks(name, [
+        ["text-decoration-color", "color-mix(in srgb, var(--psl-gold) 45%, transparent)"],
+        [["min-block-size", "min-height"], "1.5rem"]
+      ])
+    ).toEqual([]);
+    expect(darkTheme()).toContain("--psl-row-line: color-mix(in srgb, var(--accent-gold) 8%, transparent);");
+    expect(darkTheme()).toContain("--psl-row-own-bg: color-mix(in srgb, var(--accent-gold) 9%, transparent);");
+    const foot = part(players, ".psl-season-panel-foot");
+    expect(foot.textContent).toBe("Click a player's name to see their card pool.");
+    expect(wrongLooks(foot, [["padding", "0.625rem 0.875rem"], ["font-size", "0.78125rem"]])).toEqual([]);
+  });
+
+  it("gives the card pools the same table, with each player's picture and a plain-weight name (33 to 35, 46)", async () => {
+    seasonPageFetch();
+
+    renderAt("/seasons/season-1");
+
+    const players = await showCardPools();
+    const table = within(players).getByRole("table", { name: "Pool rarity breakdown" });
+    const [head, own, member] = within(table).getAllByRole("row");
+    expect(wrongLooks(head.children[2], [["text-align", "right"], ["color", "var(--psl-text-muted)"]])).toEqual([]);
+    const cell = within(member).getByRole("rowheader");
+    expect(within(cell).getByRole("img", { name: "Member profile picture" })).toBeTruthy();
+    expect(
+      wrongLooks(cell, [
+        ["font-weight", "400"],
+        ["height", "2.875rem"],
+        ["padding", "0 0.75rem"],
+        ["border-color", "var(--psl-row-line)"]
+      ])
+    ).toEqual([]);
+    // The first row has no leader mark here, as in the mockup.
+    expect(within(own).queryByText("Leader")).toBeNull();
+    expect(wrongLooks(own.firstElementChild, [["box-shadow", "inset 3px 0 0 var(--psl-gold)"]])).toEqual([]);
+    const meter = part(member, ".psl-season-meter");
+    expect(
+      wrongLooks(meter, [["width", "46px"], ["height", "5px"], ["border-radius", "3px"], ["margin-right", "0.5rem"]])
+    ).toEqual([]);
+    // Phones: plain names, the packs at the right, and no meters.
+    const name = within(cell).getByRole("button", { name: "View Member's card pool" });
+    expect(wrongLooks(name, [["text-decoration-line", "none"]], PHONE_VIEWPORT)).toEqual([]);
+    expect(wrongLooks(meter, [["display", "none"]], PHONE_VIEWPORT)).toEqual([]);
+    expect(wrongLooks(meter.parentElement, [["text-align", "right"]], PHONE_VIEWPORT)).toEqual([]);
+    expect(wrongLooks(head.children[1], [["text-align", "right"]], PHONE_VIEWPORT)).toEqual([]);
+  });
+
+  it("draws the week's matches as the mockup's compact rows (26 to 32, 47 to 49)", async () => {
+    seasonPageFetch({ schedule: everyMatchState() });
+
+    renderAt("/seasons/season-1");
+
+    const matches = await screen.findByRole("region", { name: "Week 1 matches" });
+    const own = within(matches).getByRole("article", { name: "Match 1: Planeswalker vs Member" });
+    expect(
+      wrongLooks(own, [
+        ["grid-template-columns", "2.375rem minmax(0, 1fr) auto"],
+        ["padding", "0.625rem 0.875rem"],
+        ["gap", "0.75rem"],
+        ["border-bottom", "1px solid var(--psl-row-line)"],
+        ["background", "var(--psl-row-own-bg)"]
+      ])
+    ).toEqual([]);
+    expect(
+      wrongLooks(part(own, ".psl-season-seat"), [
+        ["width", "2.125rem"],
+        ["height", "2.125rem"],
+        [["border-color", "border"], "var(--psl-gold)"],
+        ["font-size", "0.59375rem"],
+        ["font-weight", "700"],
+        ["letter-spacing", "0.04em"],
+        ["color", "var(--accent-gold-hover)"]
+      ])
+    ).toEqual([]);
+    const tableSeat = part(within(matches).getByRole("article", { name: "Match 2: Draft Fan vs Member" }), ".psl-season-seat");
+    expect(
+      wrongLooks(tableSeat, [
+        ["border", "1px solid var(--border-color-strong)"],
+        ["font-size", "0.6875rem"],
+        ["font-weight", undefined],
+        ["letter-spacing", undefined],
+        ["color", "var(--psl-text-muted)"]
+      ])
+    ).toEqual([]);
+    expect(
+      wrongLooks(tableSeat.querySelector("b"), [
+        ["font-size", "0.875rem"],
+        ["font-weight", "700"],
+        ["color", "var(--psl-text-strong)"]
+      ])
+    ).toEqual([]);
+
+    const line = part(own, ".psl-season-match-line");
+    expect(shown(line)).toEqual(["#1PlaneswalkerYou1-0vs#2Member0-1", "PlaneswalkerYou1-0vsMember0-1"]);
+    expect(wrongLooks(line, [["font-size", "0.875rem"], ["gap", "0.25rem 0.5rem"]])).toEqual([]);
+    expect(
+      wrongLooks(within(own).getByRole("img", { name: "Member profile picture" }), [["width", "24px"], ["height", "24px"]])
+    ).toEqual([]);
+    expect(
+      wrongLooks(within(own).getByText("#2"), [
+        ["font-size", "0.71875rem"],
+        ["color", "var(--psl-text-disabled)"],
+        ["margin-right", "-4px"]
+      ])
+    ).toEqual([]);
+    for (const text of ["0-1", "vs"]) {
+      expect(
+        wrongLooks(within(own).getByText(text), [
+          ["font-size", "var(--psl-label-size)"],
+          ["font-weight", "inherit"],
+          ["letter-spacing", undefined],
+          ["color", "var(--psl-text-muted)"]
+        ]),
+        text
+      ).toEqual([]);
+    }
+    const time = within(own).getByText("Sun, Jun 7 · 4:00 PM EDT");
+    expect(wrongLooks(time, [["font-size", "0.78125rem"], ["color", "var(--psl-text-muted)"]])).toEqual([]);
+    expect(wrongLooks(part(own, ".psl-season-match-result"), [["gap", "0.375rem"], ["align-items", "flex-end"]])).toEqual([]);
+    expect(wrongLooks(part(own, ".psl-season-match-link"), [["font-size", "0.8125rem"]])).toEqual([]);
+
+    // On a phone the two players stack, the week's dates leave the head (49) and the bye is one line (48).
+    expect(wrongLooks(own, [["grid-template-columns", "2.125rem minmax(0, 1fr)"]], PHONE_VIEWPORT)).toEqual([]);
+    expect(wrongLooks(line, [["flex-direction", "column"]], PHONE_VIEWPORT)).toEqual([]);
+    const opponent = within(own).getByText("vs").parentElement as HTMLElement;
+    expect(opponent.className).toBe("psl-season-match-opponent");
+    expect(within(opponent).getByRole("button", { name: "View Member's card pool" })).toBeTruthy();
+    expect(shown(part(matches, ".psl-season-panel-note"))).toEqual(["Jun 6 – Jun 12 · 2 of 7 played", "2 of 7 played"]);
+    const bye = within(matches).getByRole("article", { name: "Bye: Draft Fan" });
+    expect(shown(part(bye, ".psl-season-match-players"))).toEqual([
+      "Draft Fan0-0has a byeNo opponent seated",
+      "Draft Fanhas a bye"
+    ]);
+    expect(wrongLooks(part(bye, ".psl-season-match-line"), [["flex-direction", "row"]], PHONE_VIEWPORT)).toEqual([]);
+    expect(wrongLooks(part(bye, ".psl-season-match-player .psl-season-player-name"), [["color", "var(--psl-text-strong)"]])).toEqual([]);
+  });
+
+  it("shows every match state's chip, its Match details rule, and an empty seat as the mockup does", async () => {
+    seasonPageFetch({ schedule: everyMatchState() });
+
+    renderAt("/seasons/season-1");
+
+    const matches = await screen.findByRole("region", { name: "Week 1 matches" });
+    const chips = within(matches)
+      .getAllByRole("article")
+      .map((row) => {
+        const chip = part(row, ".psl-season-status");
+        return [chip.textContent, chip.className, within(row).queryByRole("link") !== null];
+      });
+    expect(chips).toEqual([
+      ["Not played", "psl-season-status is-muted", true],
+      ["Member won 2-1", "psl-season-status is-done", true],
+      ["Awaiting confirmation", "psl-season-status is-wait", false],
+      ["Dispute", "psl-season-status is-bad", false],
+      ["Forfeit", "psl-season-status is-done", true],
+      ["Cancelled", "psl-season-status is-muted", true],
+      ["TBD", "psl-season-status is-muted", false],
+      ["Bye", "psl-season-status is-muted", false]
+    ]);
+    expect(
+      wrongLooks(within(matches).getByText("Dispute"), [
+        ["background", "var(--psl-chip-red-bg)"],
+        ["border-color", "var(--danger-border)"],
+        ["color", "var(--psl-error-text)"]
+      ])
+    ).toEqual([]);
+    const open = within(matches).getByRole("article", { name: "Match 7: Draft Fan vs TBD" });
+    expect(shownText(part(open, ".psl-season-match-opponent"), DESKTOP_VIEWPORT)).toBe("vs?TBD · Awaiting seat");
+    expect(within(open).queryByRole("img", { name: "TBD profile picture" })).toBeNull();
+    const seat = within(open).getByText("?");
+    expect(seat.getAttribute("aria-hidden")).toBe("true");
+    expect(
+      wrongLooks(seat, [["width", "24px"], ["background", "var(--surface-overlay)"], ["color", "var(--psl-text-muted)"]])
+    ).toEqual([]);
+    expect(wrongLooks(within(open).getByText("TBD · Awaiting seat"), [["color", "var(--psl-text-muted)"]])).toEqual([]);
+    expect(within(open).getByText("Time TBD")).toBeTruthy();
+  });
+
+  it("keeps a phone's panels compact: no date beside Players, and one line under the table (44)", async () => {
+    onPhone();
+    seasonPageFetch();
+
+    renderAt("/seasons/season-1");
+
+    const players = await screen.findByRole("region", { name: "Players" });
+    expect(shownText(part(players, ".psl-season-panel-head"), PHONE_VIEWPORT)).toBe("PlayersStandingsCard pools");
+    expect(within(players).getByText("As of week 1")).toBeTruthy();
+    expect(wrongLooks(part(players, ".psl-season-toggle"), [["margin-left", "auto"]], PHONE_VIEWPORT)).toEqual([]);
+    const foot = part(players, ".psl-season-panel-foot");
+    expect(foot.textContent).toBe("Swipe the table for more columns");
+    expect(wrongLooks(foot, [["padding", "0.5rem 0.875rem"], ["font-size", "0.75rem"]], PHONE_VIEWPORT)).toEqual([]);
+    expect(wrongLooks(part(players, ".psl-season-table"), [["min-width", "520px"]], PHONE_VIEWPORT)).toEqual([]);
+    expect(wrongLooks(document.querySelector(".psl-season-page"), [["gap", "0.75rem"]], PHONE_VIEWPORT)).toEqual([]);
+  });
+
+  it("shows an upcoming season's start without a near year, its facts three by three and its draft weeks as rows (50 to 53)", async () => {
+    const { season } = upcomingSeasonEnvelope() as { season: Record<string, unknown> };
+    const draft = withWeekOneBye(draftScheduleEnvelope()) as {
+      schedule: Record<string, unknown> & { matches: Array<Record<string, unknown>>; rounds: Array<Record<string, unknown>> };
+    };
+    const [round] = draft.schedule.rounds;
+    const [match] = draft.schedule.matches;
+    const fetchMock = seasonPageFetch({
+      schedule: {
+        schedule: {
+          ...draft.schedule,
+          rounds: [round, { ...round, id: "round-2", label: "Round 2", round_number: 2 }],
+          matches: [...draft.schedule.matches, { ...match, id: "match-2", round_label: "Round 2", round_number: 2 }]
+        }
+      },
+      season: { season: { ...season, active_participant_count: 8, participant_limit: 9, season_start_date: "2027-01-31" } }
+    });
+    const user = userEvent.setup();
+
+    renderAt("/seasons/season-1");
+
+    const band = await screen.findByRole("region", { name: "Friday Sealed" });
+    expect(within(band).getByText("Starts Sun, Jan 31 · Accepted 8 of 9")).toBeTruthy();
+
+    const info = screen.getByRole("region", { name: "Upcoming season information" });
+    expect(
+      [...info.querySelectorAll(".psl-season-info-item")].map((item) => [...item.children].map((value) => value.textContent))
+    ).toEqual([
+      ["Selected set", "Foundations (FDN)"],
+      ["Additional set", "Draft Favorites"],
+      ["Regular season", "Jan 31 – Aug 29"],
+      ["Playoff window", "Sep 5 – Sep 12"],
+      ["Week start", "Saturday"],
+      ["Participants", "8 of 9"],
+      ["Playoffs", "All players · play-in 8 vs 9"],
+      ["Deck minimum", "40 cards"],
+      ["Max copies", "No maximum"],
+      ["Initial packs", "6"],
+      ["Season packs", "12"],
+      ["Additional season packs", "4"]
+    ]);
+    const grid = part(info, ".psl-season-info-grid");
+    expect(
+      wrongLooks(grid, [
+        ["grid-template-columns", "repeat(3, minmax(0, 1fr))"],
+        ["gap", "0.625rem"],
+        ["padding", "0.75rem 1rem 1rem"]
+      ])
+    ).toEqual([]);
+    expect(
+      wrongLooks(grid.firstElementChild, [["padding", "0.5rem 0.625rem"], ["background", "transparent"], ["font-size", "0.8125rem"]])
+    ).toEqual([]);
+    expect(
+      wrongLooks(part(grid, "dt"), [["font-size", "0.71875rem"], ["letter-spacing", "0"], ["text-transform", "none"]])
+    ).toEqual([]);
+    expect(wrongLooks(part(grid, "dd"), [["font-weight", "400"]])).toEqual([]);
+
+    const schedule = screen.getByRole("region", { name: "Draft schedule" });
+    const rows = () => within(schedule).getAllByRole("article");
+    const pageText = () => part(schedule, ".psl-season-panel-head").textContent;
+    expect(within(schedule).queryByRole("table")).toBeNull();
+    expect(pageText()).toBe("Draft scheduleWeek 1 of 2");
+    expect(rows().map((row) => row.getAttribute("aria-label"))).toEqual(["Match 1: Planeswalker vs Member", "Bye: Draft Fan"]);
+    expect(rows().map((row) => part(row, ".psl-season-match-players").textContent)).toEqual([
+      "PlaneswalkervsMember",
+      "Draft Fanhas a bye"
+    ]);
+    expect(rows().map((row) => part(row, '.psl-season-seat [aria-hidden="true"]').textContent)).toEqual(["W1", "W1"]);
+    expect(within(rows()[0]).getByText("Week 1")).toBeTruthy();
+    for (const name of ["Previous week", "Next week"]) {
+      const step = within(schedule).getByRole("button", { name });
+      expect(
+        wrongLooks(step, [
+          ["width", "var(--control-size)"],
+          [["min-block-size", "min-height"], "1.875rem"],
+          [["height", "block-size"], "auto"]
+        ]),
+        name
+      ).toEqual([]);
+    }
+    expect((within(schedule).getByRole("button", { name: "Previous week" }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Another player's name opens their card pool, as on an active season's page; the viewer's own is plain text.
+    expect(within(schedule).queryByRole("button", { name: "View Planeswalker's card pool" })).toBeNull();
+    const pageAnswer = fetchMock.getMockImplementation() as (input: RequestInfo | URL) => Promise<Response>;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) =>
+      String(input).includes("/card-pools/user-2") ? jsonResponse(cardPoolEnvelope("user-2", "Member")) : pageAnswer(input)
+    );
+    await user.click(within(schedule).getByRole("button", { name: "View Member's card pool" }));
+    const pool = await screen.findByRole("dialog", { name: "Member's card pool" });
+    await user.click(within(pool).getByRole("button", { name: "Close" }));
+
+    await user.click(within(schedule).getByRole("button", { name: "Next week" }));
+    expect(pageText()).toBe("Draft scheduleWeek 2 of 2");
+    expect(rows().map((row) => row.getAttribute("aria-label"))).toEqual(["Match 1: Planeswalker vs Member"]);
+    expect((within(schedule).getByRole("button", { name: "Next week" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("draws the playoffs as the mockup's bracket of named rounds, with a normal Open playoff page button (54)", async () => {
+    const [row] = (standingsEnvelope() as { standings: Array<Record<string, unknown>> }).standings;
+    seasonPageFetch({
+      bracket: playInBracketEnvelope(),
+      season: seasonWith({ lifecycle_phase: "playoffs" }),
+      standings: {
+        standings: ["user-a", "user-b", "user-1", "user-c", "user-d", "user-e", "user-2"].map((id, index) => ({
+          ...row,
+          rank: index + 1,
+          member: { id, username: id, display_name: id === "user-1" ? "Planeswalker" : id }
+        }))
+      }
+    });
+
+    renderAt("/seasons/season-1");
+
+    const playoffs = await screen.findByRole("region", { name: "Playoffs" });
+    expect(within(playoffs).getByRole("link", { name: "Open playoff page" }).className).toBe("button psl-season-panel-action");
+    expect(screen.getByText("Playoffs · Quarterfinals")).toBeTruthy();
+    const players = (match: Element) => [...match.children].map((slot) => shownText(slot, DESKTOP_VIEWPORT)).join(" | ");
+    const rounds = [...playoffs.querySelectorAll<HTMLElement>(".psl-season-bracket-round")].map((round) => [
+      within(round).getByRole("heading", { level: 3 }).textContent,
+      ...[...round.querySelectorAll(".psl-season-bracket-match")].map(players)
+    ]);
+    // The placement matches are on the playoff page.
+    expect(rounds).toEqual([
+      ["Play-in", "#6 user-e | #7 user-2"],
+      ["Quarterfinals", "#3 Planeswalker | #7 user-2", "#4 user-c | #5 user-d"],
+      ["Semifinals", "#1 user-a | TBD", "#2 user-b | TBD"],
+      ["Final", "TBD | TBD"]
+    ]);
+    const winner = part(playoffs, ".psl-season-bracket-match > .is-winner");
+    expect(winner.textContent).toBe("#7 user-2 won");
+    expect(wrongLooks(winner, [["font-weight", "700"], ["color", "var(--accent-gold-hover)"]])).toEqual([]);
+    // Each match with both players still opens its page.
+    expect(
+      within(playoffs).getByRole("link", { name: "Open playoff match Planeswalker vs user-2" }).getAttribute("href")
+    ).toBe("/seasons/season-1/matches/match-2");
+    expect(within(playoffs).queryByRole("link", { name: "Open playoff match user-a vs TBD" })).toBeNull();
+    // The link's name stands in for its text, so it says who won too.
+    expect(within(playoffs).getByRole("link", { name: "Open playoff match user-e vs user-2, user-2 won" })).toBeTruthy();
+    expect(
+      wrongLooks(part(playoffs, ".psl-season-bracket"), [["gap", "0.75rem"], ["padding", "0.75rem 1rem 1rem"], ["overflow-x", "auto"]])
+    ).toEqual([]);
+    expect(headingProblems()).toEqual([]);
+  });
+
+  it("tints the catch-up strip red under the band, with today's words (55)", async () => {
+    seasonPageFetch({ season: seasonWith({ in_catch_up: true }) });
+
+    renderAt("/seasons/season-1");
+
+    const banner = await screen.findByText(/^This season is in catch-up\. Enter past weeks,/);
+    expect(
+      wrongLooks(banner, [
+        ["background", "var(--psl-banner-red-bg)"],
+        ["border", "1px solid var(--danger-border)"],
+        ["border-radius", "10px"],
+        ["padding", "0.625rem 0.875rem"],
+        ["font-size", "0.84375rem"],
+        ["color", "var(--psl-text-strong)"]
+      ])
+    ).toEqual([]);
+  });
+
+  it.each([
+    ["the final's score", matchResultEnvelope("confirmed", [], "match-5"), "Won the final 2-1 · 1-0 in the regular season"],
+    ["only the record when the final has no score", { locked_reason: null, result: null }, "1-0 in the regular season"]
+  ])("gives the champion %s beside their record (56)", async (_name, result, text) => {
+    const fetchMock = seasonPageFetch({
+      bracket: playoffBracketEnvelope("finalized"),
+      result,
+      season: seasonWith({ lifecycle_phase: "archive_ready", status: "completed" })
+    });
+
+    renderAt("/seasons/season-1");
+
+    const champion = await screen.findByRole("region", { name: "Champion" });
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.map(([url]) => String(url))).toContain("/api/v1/seasons/season-1/matches/match-5/result");
+    });
+    const line = await within(champion).findByText(text);
+    expect(wrongLooks(line, [["font-size", "0.8125rem"]])).toEqual([]);
+    expect(
+      wrongLooks(champion, [
+        ["padding", "0.875rem 1rem"],
+        ["gap", "0.875rem"],
+        ["border-radius", "12px"],
+        ["background", "linear-gradient(135deg, var(--psl-gold-soft), transparent 70%), var(--psl-panel-bg)"]
+      ])
+    ).toEqual([]);
+    expect(
+      wrongLooks(within(champion).getByRole("img", { name: "Planeswalker profile picture" }), [["width", "38px"], ["height", "38px"]])
+    ).toEqual([]);
+  });
+
+  it("holds the band's and the panels' space while the season loads (57)", async () => {
+    let answerSeason: (response: Response) => void = () => undefined;
+    const fetchMock = seasonPageFetch();
+    const pageAnswer = fetchMock.getMockImplementation() as (input: RequestInfo | URL) => Promise<Response>;
+    fetchMock.mockImplementation((input: RequestInfo | URL) =>
+      String(input).endsWith("/seasons/season-1")
+        ? new Promise<Response>((resolve) => {
+            answerSeason = resolve;
+          })
+        : pageAnswer(input)
+    );
+
+    renderAt("/seasons/season-1");
+
+    const loading = await screen.findByText("Loading the season…");
+    const status = loading.closest('[role="status"]') as HTMLElement;
+    expect(loading.className).toBe("is-sr-only");
+    expect(status.querySelectorAll(".psl-season-band")).toHaveLength(1);
+    expect(status.querySelectorAll(".psl-season-panel")).toHaveLength(2);
+    expect(status.querySelectorAll(".psl-skeleton").length).toBeGreaterThan(3);
+    // Nothing to read or reach but the one line.
+    expect(status.textContent).toBe("Loading the season…");
+    expect(screen.queryByRole("region", { name: "Players" })).toBeNull();
+
+    await act(async () => {
+      answerSeason(jsonResponse(seasonEnvelope("member", "active")));
+    });
+
+    expect(await screen.findByRole("region", { name: "Players" })).toBeTruthy();
+    expect(screen.queryByText("Loading the season…")).toBeNull();
+  });
+
+  it("writes an empty week's and an unpublished bracket's words in the mockup's centered serif line", async () => {
+    seasonPageFetch({ season: seasonWith({ lifecycle_phase: "playoffs" }), schedule: { schedule: { ...(twoWeekScheduleEnvelope() as { schedule: object }).schedule, matches: [] } } });
+
+    renderAt("/seasons/season-1");
+
+    await screen.findByRole("region", { name: "Playoffs" });
+    for (const text of ["No published playoff bracket yet.", "No matches are scheduled for this week."]) {
+      expect(
+        wrongLooks(screen.getByText(text), [
+          ["font-family", "var(--psl-font-body)"],
+          ["font-size", "0.96875rem"],
+          ["padding", "0.875rem"],
+          ["text-align", "center"],
+          ["color", "var(--psl-text-muted)"]
+        ]),
+        text
+      ).toEqual([]);
     }
   });
 });

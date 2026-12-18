@@ -103,7 +103,6 @@ describe("design tokens (#699)", () => {
       ".psl-create-season-stage::before",
       ".psl-upcoming-queue-stage span,\n.psl-upcoming-queue-metrics span",
       ".psl-upcoming-collapse-cell span",
-      ".psl-season-seat,\n.psl-season-match-record,\n.psl-season-card-stats span",
       ".psl-season-info-item dt",
       ".psl-playoff-matchup-label",
       ".psl-admin-role-summary dt",
@@ -123,10 +122,14 @@ describe("design tokens (#699)", () => {
       expect(rule, selector).not.toMatch(colorLiteral);
     }
 
-    // The profile's cap is scoped to its panel, so the page's own paragraph rule doesn't win over it.
-    for (const selector of [".psl-season-kicker", ".psl-profile-season-panel .psl-profile-season-kicker"]) {
+    // The profile's cap is scoped to its panel, so the page's own paragraph rule doesn't win over it. The season page's
+    // card labels are the small labels' size (#785).
+    for (const [selector, size] of [
+      [".psl-season-kicker", "var(--psl-label-size)"],
+      [".psl-profile-season-panel .psl-profile-season-kicker", "var(--psl-section-cap-size)"]
+    ]) {
       const rule = cssRule(selector);
-      expect(declarations(rule, "font-size"), selector).toEqual(["var(--psl-section-cap-size)"]);
+      expect(declarations(rule, "font-size"), selector).toEqual([size]);
       expect(declarations(rule, "letter-spacing"), selector).toEqual(["var(--psl-label-tracking)"]);
       expect(rule, selector).not.toMatch(colorLiteral);
     }
@@ -342,8 +345,7 @@ describe("mockup fonts and buttons (#784)", () => {
     ".psl-filter-clear-option", // a dropdown menu's Clear row
     ".psl-create-season-set-option", // a dropdown menu's set row
     ".psl-set-filter-expand", // a set group's disclosure arrow
-    ".psl-create-season-check-go", // a checklist row's link
-    ".psl-season-week-picker-step" // the Season page's own buttons move in #785
+    ".psl-create-season-check-go" // a checklist row's link
   ];
 
   function renderButtons(markup: string): (id: string) => Element {
@@ -382,7 +384,7 @@ describe("mockup fonts and buttons (#784)", () => {
       [".psl-current-season-timeline span", "400", "var(--psl-label-size)"],
       [".psl-create-season-stage::before", "400", "var(--psl-label-size)"],
       [".psl-upcoming-queue-stage span,\n.psl-upcoming-queue-metrics span", "400", "var(--psl-label-size)"],
-      [".psl-season-kicker", "400", "var(--psl-section-cap-size)"],
+      [".psl-season-kicker", "400", "var(--psl-label-size)"],
       [".psl-admin-role-flags small,\n.psl-admin-status-badge", "400", "0.72rem"],
       [".psl-admin-role-summary dt", "400", "var(--psl-label-size)"],
       [".psl-admin-member-pagination", "400", "0.82rem"],
@@ -415,14 +417,13 @@ describe("mockup fonts and buttons (#784)", () => {
       [".psl-profile-league-stat dd", "600", "1.3rem"],
       [".psl-profile-win-rate-center span", "500", "1rem"],
       // Page, band and card titles, names, scores and counts: 700.
-      [".psl-season-emblem", "700", "0.9375rem"],
+      [".psl-season-emblem,\n.psl-home-band-emblem", "700", "0.9375rem"],
       [".psl-season-band-name", "700", "1.5rem"],
       [".psl-season-champion-name", undefined, "1.125rem"],
       [".psl-match-player-name b", "700", "1.375rem"],
       [".psl-match-score", "700", "2.25rem"],
       [".psl-navbar-page-title", "700", "clamp(0.9375rem, 2vw, 1.375rem)"],
       [".psl-home-hero-name", "700", "1.625rem"],
-      [".psl-home-band-emblem", "700", "0.9375rem"],
       [".psl-home-tile-title", "700", "1rem"],
       [".psl-profile-stat-grid span", "700", undefined],
       [".psl-profile-sidebar-panel h2", "700", "1.35rem"],
