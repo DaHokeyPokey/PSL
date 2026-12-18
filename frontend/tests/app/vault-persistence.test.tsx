@@ -1867,7 +1867,7 @@ describe("Vault and season persistence", () => {
     }
   );
 
-  it("names the card image button for the pick it toggles", async () => {
+  it("opens card details over the in-page Weekly Add, and Escape closes only them", async () => {
     const { dialog, user } = await openWeeklyAddVault({
       submission: weeklySubmissionEnvelope([], {
         allowance_cards: 2,
@@ -1878,21 +1878,22 @@ describe("Vault and season persistence", () => {
       })
     });
 
-    // In the main Vault this button opens card details; here it picks the card.
-    await user.click(await within(dialog).findByRole("button", { name: "Add Lightning Bolt" }));
-    expect((within(dialog).getByRole("checkbox", { name: "Select Lightning Bolt" }) as HTMLInputElement).checked).toBe(
-      true
-    );
-    expect(within(dialog).queryByRole("button", { name: "View details for Lightning Bolt" })).toBeNull();
+    await user.click(await within(dialog).findByRole("button", { name: "View details for Lightning Bolt" }));
+    const details = await screen.findByRole("dialog", { name: /Lightning Bolt/ });
+    expect(dialog.contains(details)).toBe(false);
+    await user.keyboard("{Escape}");
+    expect(details.isConnected).toBe(false);
+    expect(dialog.isConnected).toBe(true);
 
-    await user.click(within(dialog).getByRole("button", { name: "Remove Lightning Bolt" }));
+    const select = within(dialog).getByRole("checkbox", { name: "Select Lightning Bolt" }) as HTMLInputElement;
+    expect(select.checked).toBe(false);
+    await user.click(select);
+    expect(select.checked).toBe(true);
+    await user.click(select);
     expect(within(await findStepDialog("Remove pick")).getByText("Remove Lightning Bolt from this Weekly Add?")).toBeTruthy();
     await confirmStep(user, "Remove pick");
     expect(await screen.findByText("Pick removed from Weekly Add. Save Weekly Add to keep this.")).toBeTruthy();
-    expect((within(dialog).getByRole("checkbox", { name: "Select Lightning Bolt" }) as HTMLInputElement).checked).toBe(
-      false
-    );
-    expect(within(dialog).getByRole("button", { name: "Add Lightning Bolt" })).toBeTruthy();
+    expect(select.checked).toBe(false);
   });
 
   it("lists the picks in the order picked, and counts a pick's new copies", async () => {

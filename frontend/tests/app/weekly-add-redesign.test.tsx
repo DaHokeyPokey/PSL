@@ -154,6 +154,63 @@ function stats(header: HTMLElement) {
 }
 
 describe("Weekly Add: an open week (frame 4, #702)", () => {
+  it("draws the cards at the Vault's Large size, so their text can be read", async () => {
+    const { tile } = await openPicker();
+    const area = tile("Lightning Bolt").closest(".psl-vault-card-scroll-area") as HTMLElement;
+    expect(cascadedValue(area, "--psl-vault-search-card-min")).toBe("13.5rem");
+  });
+
+  it("opens a card's details from its picture, and picks nothing by it", async () => {
+    const { header, tile, user } = await openPicker();
+    const picture = within(tile("Lightning Bolt")).getByRole("button", { name: "View details for Lightning Bolt" });
+    await user.click(picture);
+    const details = await screen.findByRole("dialog", { name: /Lightning Bolt/ });
+    expect(within(header).getByRole("button", { name: "Save Weekly Add · 0" })).toBeTruthy();
+
+    await user.keyboard("{Escape}");
+    expect(details.isConnected).toBe(false);
+    expect(document.activeElement).toBe(picture);
+  });
+
+  it("adds one copy of a card dropped on Your picks, and lights the list up while a card is dragged", async () => {
+    const { picks, tile } = await openPicker();
+    const bolt = tile("Lightning Bolt");
+    const drag = () => ({ dataTransfer: { dropEffect: "", effectAllowed: "", setData: vi.fn(), setDragImage: vi.fn() } });
+    const highlight = () => cascadedValue(picks, "box-shadow");
+    const resting = highlight();
+
+    // Something dragged in from elsewhere, such as a link, is no card.
+    expect(fireEvent.dragOver(picks, drag())).toBe(true);
+    fireEvent.drop(picks, drag());
+    expect(within(picks).getByText("No cards picked yet.")).toBeTruthy();
+
+    expect(bolt.draggable).toBe(true);
+    fireEvent.dragStart(bolt, drag());
+    const offered = highlight();
+    expect(offered).not.toBe(resting);
+    expect(fireEvent.dragOver(picks, drag())).toBe(false);
+    expect(highlight()).not.toBe(offered);
+    fireEvent.dragLeave(picks, { ...drag(), relatedTarget: document.body });
+    expect(highlight()).toBe(offered);
+    fireEvent.dragOver(picks, drag());
+    fireEvent.drop(picks, drag());
+    fireEvent.dragEnd(bolt, drag());
+    expect(highlight()).toBe(resting);
+    expect(within(picks).getByText(/^1 card · /)).toBeTruthy();
+
+    // Another drop adds another copy, as Add one does.
+    fireEvent.dragStart(bolt, drag());
+    fireEvent.drop(picks, drag());
+    expect(within(picks).getByText(/^2 cards · /)).toBeTruthy();
+
+    // Let go anywhere else, it adds nothing.
+    fireEvent.dragStart(bolt, drag());
+    fireEvent.dragEnd(bolt, drag());
+    fireEvent.drop(picks, drag());
+    expect(within(picks).getByText(/^2 cards · /)).toBeTruthy();
+    expect(highlight()).toBe(resting);
+  });
+
   it("puts the title, week, both meters, the deadline and the actions in one header row", async () => {
     const { header, weeklyAdd } = await openPicker({ items: [pick(BOLT, 8), pick(ORNITHOPTER, 4)] });
 
@@ -512,6 +569,33 @@ describe("Weekly Add: a locked week (frame 6, #702)", () => {
     expect(header.querySelector(".psl-weekly-add-sentence")?.textContent).toBe(
       "0 of 84 added this week · 210 left for the season"
     );
+  });
+
+  it("asks before another week drops unsaved picks: Stay keeps them, and saved picks switch right away", async () => {
+    const { header, picks, tile, user, weeklyAdd } = await openPicker({ items: [pick(ORNITHOPTER, 1)] });
+    const week = () => within(header).getByRole("combobox", { name: "Week" }) as HTMLSelectElement;
+    await user.click(within(tile("Lightning Bolt")).getByRole("button", { name: "Add one Lightning Bolt" }));
+    expect(within(picks).getByText("Lightning Bolt")).toBeTruthy();
+
+    await user.selectOptions(week(), "2");
+    const step = await findStepDialog("Switch without saving");
+    expect(within(step).getByText("Switch weeks without saving?")).toBeTruthy();
+    expect(within(step).getByText("Your picks for Week 2 aren't saved. Switching weeks drops them.")).toBeTruthy();
+    expect(within(step).getByRole("button", { name: "Switch without saving" }).className).toMatch(/is-danger/);
+    await user.click(within(step).getByRole("button", { name: "Stay" }));
+    expect(week().value).toBe("3");
+    expect(within(picks).getByText("Lightning Bolt")).toBeTruthy();
+
+    await user.selectOptions(week(), "2");
+    await confirmStep(user, "Switch without saving");
+    expect(await within(weeklyAdd).findByText("No cards were added this week.")).toBeTruthy();
+
+    // Back on Week 2, its saved pick is all there is, so leaving it again asks nothing.
+    await user.selectOptions(week(), "3");
+    expect(await within(header).findByRole("button", { name: "Save Weekly Add · 1" })).toBeTruthy();
+    await user.selectOptions(week(), "2");
+    expect(await within(weeklyAdd).findByText("No cards were added this week.")).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Switch weeks without saving?" })).toBeNull();
   });
 
   it("takes Import and Save away as soon as a locked week is chosen, and brings them back on an open one", async () => {

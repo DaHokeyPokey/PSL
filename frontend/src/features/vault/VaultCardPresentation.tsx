@@ -133,7 +133,6 @@ export function VaultConfirmationDialog({
 export function VaultSearchCardTile({
   card,
   finishLabel,
-  imageButtonLabel = `View details for ${card.name}`,
   isSelected,
   isDraggable = false,
   isIncluded = false,
@@ -156,8 +155,6 @@ export function VaultSearchCardTile({
   card: VaultCardSummary;
   // An owned card's finish, under the card (#577), as the Season page pool pop-up shows it.
   finishLabel?: string;
-  // Names what onSelect does; callers whose click is not "view details" pass their own.
-  imageButtonLabel?: string;
   isSelected: boolean;
   isDraggable?: boolean;
   // A Season Pool's included basic land copy, tagged Included.
@@ -254,7 +251,7 @@ export function VaultSearchCardTile({
           </label>
         ) : null}
         <button
-          aria-label={imageButtonLabel}
+          aria-label={`View details for ${card.name}`}
           className="psl-vault-search-card-button"
           draggable={isDraggable || undefined}
           onDragEnd={onDragEnd}

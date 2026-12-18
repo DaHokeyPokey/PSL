@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useRef, useState, type Dispatch, type DragEvent, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 
 import { searchCards, type CardSearchItem, type CardSearchOrder, type CardSearchResponse } from "../../api/cards";
@@ -11,6 +11,7 @@ import {
   filterSetsForQuery,
   formatDisplayLabel,
   groupSetFilterItems,
+  setSourceCardDragImage,
   SourceResultControls,
   VaultCardFilterBar,
   vaultCardFromSearchItem,
@@ -28,6 +29,7 @@ import {
   VAULT_MANA_FILTERS,
   VAULT_MANA_VALUE_OPTIONS,
   VAULT_RARITY_OPTIONS,
+  type VaultCardSummary,
   type VaultSetSearchItem
 } from "../vault/vaultDeckBuilderTypes";
 
@@ -56,6 +58,7 @@ export function WeeklyAddVault({
   draftItems,
   heading: Heading,
   onDraftItemsChange,
+  onInspectCard,
   seasonSets
 }: {
   // Why the week's allowance has a bye pack in it, when it has.
@@ -68,6 +71,8 @@ export function WeeklyAddVault({
   // The level of the Your picks heading, one under the title's.
   heading: "h2" | "h3";
   onDraftItemsChange: Dispatch<SetStateAction<WeeklyAddDraft>>;
+  // Opens the card's details; the owner renders them outside the Weekly Add dialog, as the confirm step.
+  onInspectCard: (card: VaultCardSummary) => void;
   // Null until the season loads; empty when it has no sets or could not load.
   seasonSets: VaultSetSearchItem[] | null;
 }) {
@@ -77,6 +82,9 @@ export function WeeklyAddVault({
   const [results, setResults] = useState<CardSearchResponse | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [picksPage, setPicksPage] = useState(0);
+  // The card on its way to Your picks; anything else dragged over the list is not taken.
+  const [draggedCard, setDraggedCard] = useState<CardSearchItem | null>(null);
+  const [isOverPicks, setIsOverPicks] = useState(false);
   const picksRef = useRef<HTMLElement>(null);
   const { order, page, pageSize } = filters;
 
@@ -167,6 +175,40 @@ export function WeeklyAddVault({
   function selectCard(card: CardSearchItem) {
     if (!isSelected(card.id)) {
       updatePick(card, preferredFinish(card.finishes), (quantity) => Math.max(quantity, 1));
+    }
+  }
+
+  function startCardDrag(event: DragEvent<HTMLElement>, card: CardSearchItem) {
+    event.dataTransfer.effectAllowed = "copy";
+    event.dataTransfer.setData("text/plain", "psl-weekly-add-card");
+    setSourceCardDragImage(event, vaultCardFromSearchItem(card));
+    setDraggedCard(card);
+  }
+
+  function endCardDrag() {
+    setDraggedCard(null);
+    setIsOverPicks(false);
+  }
+
+  function dragOverPicks(event: DragEvent<HTMLElement>) {
+    if (draggedCard) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+      setIsOverPicks(true);
+    }
+  }
+
+  function dragLeavePicks(event: DragEvent<HTMLElement>) {
+    if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) {
+      setIsOverPicks(false);
+    }
+  }
+
+  function dropOnPicks(event: DragEvent<HTMLElement>) {
+    if (draggedCard) {
+      event.preventDefault();
+      increaseCard(draggedCard);
+      endCardDrag();
     }
   }
 
@@ -324,20 +366,22 @@ export function WeeklyAddVault({
         </div>
 
         <VaultCardResultSurface
-          className="psl-vault-card-scroll-area psl-vault-card-density-small"
+          className="psl-vault-card-scroll-area psl-vault-card-density-large"
           fallback={<p className="psl-vault-empty-state">{fallbackMessage}</p>}
           hasResults={searchError === null && pageCards.length > 0}
           items={pageCards}
           renderItem={(card) => (
             <VaultSearchCardTile
               card={vaultCardFromSearchItem(card)}
-              imageButtonLabel={`${isSelected(card.id) ? "Remove" : "Add"} ${card.name}`}
+              isDraggable
               isSelected={isSelected(card.id)}
               key={card.id}
               onAdd={() => selectCard(card)}
               onDecreaseQuantity={() => decreaseCard(card)}
+              onDragEnd={endCardDrag}
+              onDragStart={(event) => startCardDrag(event, card)}
               onIncreaseQuantity={() => increaseCard(card)}
-              onSelect={() => (isSelected(card.id) ? removeCard(card) : selectCard(card))}
+              onSelect={onInspectCard}
               onSelectionChange={(checked) => (checked ? selectCard(card) : removeCard(card))}
               selectedQuantity={cardQuantity(card.id)}
               selectionMode={true}
@@ -348,7 +392,21 @@ export function WeeklyAddVault({
       </div>
 
       {/* Focusable from code only: it takes the focus when the last pick on a page goes. */}
-      <aside aria-labelledby="weekly-add-picks-title" className="psl-weekly-add-picks" ref={picksRef} tabIndex={-1}>
+      <aside
+        aria-labelledby="weekly-add-picks-title"
+        className={[
+          "psl-weekly-add-picks",
+          draggedCard ? "psl-deck-drop-target" : null,
+          isOverPicks ? "psl-deck-drop-target-active" : null
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        onDragLeave={dragLeavePicks}
+        onDragOver={dragOverPicks}
+        onDrop={dropOnPicks}
+        ref={picksRef}
+        tabIndex={-1}
+      >
         <Heading id="weekly-add-picks-title">Your picks</Heading>
         <div className="psl-weekly-add-picks-count">
           <p>{`${countLabel(pickedCards, "card")} · ${formatCount(cardsLeftThisWeek)} left this week`}</p>

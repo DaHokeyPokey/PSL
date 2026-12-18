@@ -29,8 +29,9 @@ import { useConfirmAction } from "../../components/useConfirmAction";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { weeklyAddWeekLabel } from "../seasons/weeklyAddWeeks";
 import { ImportWizardDialog } from "../vault/ImportWizardDialog";
+import { VaultCardInspector } from "../vault/VaultCardInspector";
 import { formatDisplayLabel } from "../vault/VaultCardPresentation";
-import type { VaultSetSearchItem } from "../vault/vaultDeckBuilderTypes";
+import type { VaultCardSummary, VaultSetSearchItem } from "../vault/vaultDeckBuilderTypes";
 import { addImportedRows, WeeklyAddVault, weeklyAddPickKey, type WeeklyAddDraft } from "./WeeklyAddVault";
 
 // The newest open week, or the newest locked one when none is open.
@@ -74,6 +75,7 @@ export function useWeeklyAdd(
   const [isWeeklyImportOpen, setIsWeeklyImportOpen] = useState(false);
   const [weeklyDraftItems, setWeeklyDraftItems] = useState<WeeklyAddDraft>({});
   const { confirmAction, confirmElements, showSuccess } = useConfirmAction();
+  const [inspectedCard, setInspectedCard] = useState<VaultCardSummary | null>(null);
   const [isSavingWeeklyAdd, setIsSavingWeeklyAdd] = useState(false);
   const [weeklyAddNotice, setWeeklyAddNotice] = useState<string | null>(null);
   // The server writes a saved Weekly Add into the Season Pool, so each save asks the builder to re-fetch it.
@@ -327,9 +329,27 @@ export function useWeeklyAdd(
     if (weekNumber === currentWeekNumber) {
       return;
     }
-    keepWeeklyAddOpenRef.current = true;
-    weekChosenRef.current = true;
-    setCurrentWeekNumber(weekNumber);
+    const choose = () => {
+      keepWeeklyAddOpenRef.current = true;
+      weekChosenRef.current = true;
+      setCurrentWeekNumber(weekNumber);
+    };
+    if (!picksDiffer) {
+      choose();
+      return;
+    }
+    // Another week's picks replace these, so it asks first, like leaving the page (#361).
+    confirmAction({
+      cancelLabel: "Stay",
+      confirmLabel: "Switch without saving",
+      danger: true,
+      message: `Your picks for ${weeklyAddWeekLabel(currentWeekNumber)} aren't saved. Switching weeks drops them.`,
+      run: () => {
+        choose();
+        return null;
+      },
+      title: "Switch weeks without saving?"
+    });
   }
 
   function confirmSaveWeeklyAdd() {
@@ -540,6 +560,7 @@ export function useWeeklyAdd(
             // The window has no pop-up title, so its title is the h1 (#684).
             heading={inWindow ? "h2" : "h3"}
             onDraftItemsChange={setWeeklyDraftItems}
+            onInspectCard={setInspectedCard}
             seasonSets={seasonSets}
           />
         ) : (
@@ -580,6 +601,8 @@ export function useWeeklyAdd(
           }}
         />
       ) : null}
+      {/* A sibling too, so its Escape and Tab stay its own. */}
+      {inspectedCard ? <VaultCardInspector card={inspectedCard} onClose={() => setInspectedCard(null)} /> : null}
       {confirmElements}
     </>
   );
