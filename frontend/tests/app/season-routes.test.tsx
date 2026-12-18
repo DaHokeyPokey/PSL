@@ -10216,14 +10216,16 @@ describe("Season page as its mockup (#785)", () => {
   });
 
   it("holds the band's and the panels' space while the season loads (57)", async () => {
-    let answerSeason: (response: Response) => void = () => undefined;
+    // Made before the page asks, so answering can't come too early for the request.
+    let answerSeason: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answerSeason = resolve;
+    });
     const fetchMock = seasonPageFetch();
     const pageAnswer = fetchMock.getMockImplementation() as (input: RequestInfo | URL) => Promise<Response>;
     fetchMock.mockImplementation((input: RequestInfo | URL) =>
       String(input).endsWith("/seasons/season-1")
-        ? new Promise<Response>((resolve) => {
-            answerSeason = resolve;
-          })
+        ? answered.then(() => jsonResponse(seasonEnvelope("member", "active")))
         : pageAnswer(input)
     );
 
@@ -10240,7 +10242,7 @@ describe("Season page as its mockup (#785)", () => {
     expect(screen.queryByRole("region", { name: "Players" })).toBeNull();
 
     await act(async () => {
-      answerSeason(jsonResponse(seasonEnvelope("member", "active")));
+      answerSeason();
     });
 
     expect(await screen.findByRole("region", { name: "Players" })).toBeTruthy();
