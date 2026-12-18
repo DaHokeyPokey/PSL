@@ -38,14 +38,16 @@ export function SeasonVaultDeckBuilderPage() {
 
   return (
     <>
-      {/* One strip above the workspace (#674): ‹ Back to season page, then the Weekly Add button with its note. */}
+      {/* One strip above the workspace (#674): a plain ‹ Back to season page link, then the gold Weekly Add with
+          when it closes beside it (#788). */}
       <div className="psl-season-vault-strip">
-        <Link className="button is-light psl-season-vault-back-link" state={{ seasonName }} to={`/seasons/${seasonId}`}>
+        <Link className="psl-season-vault-back-link" state={{ seasonName }} to={`/seasons/${seasonId}`}>
           <ChevronLeft aria-hidden="true" className="psl-vault-icon" size={15} />
           <span>Back to season page</span>
         </Link>
         <div className="psl-season-vault-weekly-add">
-          {weeklyAdd.renderButton("button is-light psl-season-vault-weekly-add-button")}
+          {weeklyAdd.renderButton("button is-primary is-small psl-season-vault-weekly-add-button")}
+          {weeklyAdd.deadline ? <span className="psl-season-vault-weekly-add-deadline">{weeklyAdd.deadline}</span> : null}
         </div>
       </div>
       {weeklyAdd.dialogs}

@@ -283,7 +283,7 @@ export function SeasonPlayerPoolModal({
               >
                 <VaultCardImage card={card} className="psl-vault-search-card-image" />
               </button>
-              <span className="psl-deck-card-stack-count">x{card.quantity}</span>
+              <span className="psl-deck-card-stack-count">×{card.quantity}</span>
               {card.isIncluded ? <span className="tag is-success psl-included-tag">Included</span> : null}
             </div>
             <span className="psl-season-player-pool-finish">{card.finishes[0]}</span>

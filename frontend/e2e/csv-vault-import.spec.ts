@@ -19,11 +19,12 @@ const csv = [
   `1,${wardKeeper},,,${wardKeeperScryfallId}`,
   `2,${wardKeeper},,,${wardKeeperScryfallId}`
 ].join("\n");
-// What the import adds to each printing; Ward Keeper's two rows merge into one entry.
+// What the import adds to each printing; Ward Keeper's two rows merge into one entry. `setCell` is the Vault table's
+// Set cell for the printing: its set code and collector number (#788).
 const added = [
-  { name: emberScout, printing: "e2ea #1", setCode: "E2EA", quantity: 2 },
-  { name: twinHerald, printing: "e2eb #1", setCode: "E2EB", quantity: 1 },
-  { name: wardKeeper, printing: "e2eb #2", setCode: "E2EB", quantity: 3 }
+  { name: emberScout, printing: "e2ea #1", setCell: "E2EA 1", quantity: 2 },
+  { name: twinHerald, printing: "e2eb #1", setCell: "E2EB 1", quantity: 1 },
+  { name: wardKeeper, printing: "e2eb #2", setCell: "E2EB 2", quantity: 3 }
 ];
 const vaultPath = "/api/v1/profile/me/vault";
 const decksPath = "/api/v1/profile/me/decks";
@@ -200,19 +201,20 @@ test("adds an uploaded CSV to My Vault after a required printing choice, merging
   await leftPane.getByRole("button", { name: "Search", exact: true }).click();
   await vaultPanel.getByRole("group", { name: "Vault card view" }).getByRole("button", { name: "Table view" }).click();
   const vaultTable = vaultPanel.getByRole("table", { name: "Vault cards" });
-  // Columns can be hidden or reordered (#259), so the Quantity cell is found by its header, not a fixed position.
-  await expect(vaultTable.getByRole("columnheader", { name: "Quantity", exact: true })).toBeVisible();
+  // Columns can be hidden or reordered (#259), so the Qty cell is found by its header, not a fixed position.
+  await expect(vaultTable.getByRole("columnheader", { name: "Qty", exact: true })).toBeVisible();
   const quantityColumn = (await vaultTable.getByRole("columnheader").allTextContents())
     .map((header) => header.trim())
-    .indexOf("Quantity");
-  for (const { name, printing: key, setCode, quantity } of added) {
+    .indexOf("Qty");
+  expect(quantityColumn, "the Qty column").toBeGreaterThan(0);
+  for (const { name, printing: key, setCell, quantity } of added) {
     // `has` resolves inside each row, so it must start from the page, not from `vaultTable`.
-    // The Set cell shows the set name; its code is only in the cell's title tooltip (#255).
+    // The Set cell shows the printing's set code and collector number, "E2EB 1" (#788); its title is the set's name.
     const row = vaultTable
       .getByRole("row")
       .filter({ has: page.getByRole("button", { name: `View details for ${name}` }) })
-      .filter({ has: page.locator(`td[title="${setCode}"]`) });
-    await expect(row.getByRole("cell").nth(quantityColumn), `${name} (${setCode}) Quantity column`).toHaveText(
+      .filter({ has: page.getByRole("cell", { name: setCell, exact: true }) });
+    await expect(row.getByRole("cell").nth(quantityColumn), `${name} (${setCell}) Qty column`).toHaveText(
       String(quantitiesOf(vaultBefore, key).total + quantity)
     );
   }

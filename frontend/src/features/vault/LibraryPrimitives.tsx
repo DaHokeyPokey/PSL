@@ -96,9 +96,10 @@ export function LibraryColumnChooser<TColumnId extends string>({
 }: LibraryColumnChooserProps<TColumnId>) {
   return (
     <details className="psl-deck-library-columns">
-      <summary className="button psl-vault-toolbar-button">
+      {/* An icon button beside the view toggle, as the mockup draws it (#788). */}
+      <summary aria-label="Columns" className="button is-small psl-button-icon" title="Columns">
         <Columns3 aria-hidden="true" size={15} />
-        <span>Columns</span>
+        <span className="is-sr-only">Columns</span>
       </summary>
       <fieldset className="psl-deck-library-columns-menu">
         <legend>Show columns</legend>
@@ -106,6 +107,7 @@ export function LibraryColumnChooser<TColumnId extends string>({
           <label className="checkbox" key={column.id}>
             <input
               checked={!hiddenColumns.includes(column.id)}
+              className="psl-checkbox"
               onChange={() => onToggleColumn(column.id)}
               type="checkbox"
             />{" "}

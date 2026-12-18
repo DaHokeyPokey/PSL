@@ -180,6 +180,24 @@ export const SEARCH_CARDS: SearchCardFixture[] = [
   ...generatedSearchCards("eos", "Edge of Eternities: Stellar Sights", "EOS Fixture Card")
 ];
 
+// The deck status row's "38 of 40 cards", whose number is in bold (#788): a text matcher for the whole count.
+export function deckCount(text: string) {
+  return (_content: string, element: Element | null) =>
+    element?.classList.contains("psl-active-deck-count") === true && element.textContent === text;
+}
+
+// The results bar's count, bold numbers and all: "1–100 of 305" or "28 printings · 32 copies" (#788).
+export function resultsCount(text: string) {
+  return (_content: string, element: Element | null) =>
+    element?.classList.contains("psl-vault-results-count") === true && element.textContent === text;
+}
+
+// A Collection's set row reads "Magic 2010: 2 / 249" over its bar (#788).
+export function setCompletionRow(text: string) {
+  return (_content: string, element: Element | null) =>
+    element?.tagName === "LI" && element.closest(".psl-collection-sets-list") !== null && element.textContent === text;
+}
+
 export function jsonResponse(body: unknown, init?: ResponseInit): Response {
   return new Response(JSON.stringify(body), {
     headers: { "Content-Type": "application/json" },
@@ -1094,4 +1112,6 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
   vi.useRealTimers();
   vi.restoreAllMocks();
+  // An open deck's Grid or List is remembered (#788); every test starts in Grid.
+  window.localStorage.removeItem("psl.deckCards.view");
 });

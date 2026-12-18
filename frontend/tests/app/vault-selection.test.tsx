@@ -21,6 +21,8 @@ import {
   createDeckFromHome,
   workspacePane,
   paneShowing,
+  deckCount,
+  resultsCount,
 } from "./vault-test-support";
 
 describe("Vault selection and quantities", () => {
@@ -36,7 +38,7 @@ describe("Vault selection and quantities", () => {
     await searchPaneCards(user, searchPanel);
 
     await waitFor(() => {
-      expect(screen.getByText("1-100 out of 305 cards")).toBeTruthy();
+      expect(screen.getByText(resultsCount("1–100 of 305"))).toBeTruthy();
     });
     expect(within(searchPanel).queryByRole("button", { name: "Select all source cards" })).toBeNull();
     expect(normalizedAppStyles).toContain(".psl-vault-card-selection-hotspot:hover");
@@ -115,7 +117,7 @@ describe("Vault selection and quantities", () => {
 
     dragSelectedTileToTarget(searchLightningTile, deckPanel);
     await waitFor(() => {
-      expect(within(deckPanel).getByLabelText("4 cards in Lightning Bolt stack").textContent).toBe("x4");
+      expect(within(deckPanel).getByLabelText("4 cards in Lightning Bolt stack").textContent).toBe("×4");
     });
 
     await user.click(within(searchPanel).getByRole("tab", { name: "Vault" }));
@@ -139,7 +141,7 @@ describe("Vault selection and quantities", () => {
 
     dragSelectedTileToTarget(vaultLightningTile, deckPanel);
     await waitFor(() => {
-      expect(within(deckPanel).getByLabelText("7 cards in Lightning Bolt stack").textContent).toBe("x7");
+      expect(within(deckPanel).getByLabelText("7 cards in Lightning Bolt stack").textContent).toBe("×7");
     });
   }, 20000);
 
@@ -174,7 +176,7 @@ describe("Vault selection and quantities", () => {
     dragSelectedTileToTarget(lightningTile, vaultHomeCard);
     const rightVaultPanel = await screen.findByRole("region", { name: "Vault" });
     const vaultLightningTile = await findNamedCardTile(rightVaultPanel, BASE_LIGHTNING_BOLT_CARD);
-    expect(within(vaultLightningTile).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("x3");
+    expect(within(vaultLightningTile).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("×3");
   }, 10000);
 
   it("removes Vault cards when dragged outside Vault instead of into a deck", async () => {
@@ -189,7 +191,7 @@ describe("Vault selection and quantities", () => {
     const vaultPanel = await openSourceFromHome(user, "Vault", "right");
     await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD, 3);
     let vaultLightningTile = await findNamedCardTile(vaultPanel, BASE_LIGHTNING_BOLT_CARD);
-    expect(within(vaultLightningTile).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("x3");
+    expect(within(vaultLightningTile).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("×3");
 
     const vaultDrag = dragEventInit();
     fireEvent.dragStart(vaultLightningTile, vaultDrag);
@@ -213,7 +215,7 @@ describe("Vault selection and quantities", () => {
 
     await waitFor(() => {
       vaultLightningTile = getNamedCardTile(vaultPanel, BASE_LIGHTNING_BOLT_CARD);
-      expect(within(vaultLightningTile).getByLabelText("2 cards in Lightning Bolt stack").textContent).toBe("x2");
+      expect(within(vaultLightningTile).getByLabelText("2 cards in Lightning Bolt stack").textContent).toBe("×2");
     });
   }, 10000);
 
@@ -231,7 +233,7 @@ describe("Vault selection and quantities", () => {
     const deck = () => screen.getByRole("region", { name: "Stepper Deck" });
     const deckTile = (card: typeof BASE_LIGHTNING_BOLT_CARD) => getNamedCardTile(deck(), card);
     const aang = AVATAR_AANG_CARD.name;
-    expect(within(deck()).getByText("4 of 60 cards")).toBeTruthy();
+    expect(within(deck()).getByText(deckCount("4 of 60 cards"))).toBeTruthy();
 
     // A single copy: the stepper shows 1, and + goes no higher; − at 1 lets the card go.
     await user.click(within(deckTile(AVATAR_AANG_CARD)).getByRole("checkbox", { name: `Select ${aang}` }));
@@ -259,16 +261,17 @@ describe("Vault selection and quantities", () => {
     await waitFor(() => {
       expect(within(deckTile(BASE_LIGHTNING_BOLT_CARD)).getByLabelText("2 selected Lightning Bolt cards").textContent).toBe("2");
     });
-    expect(within(deck()).getByText("4 of 60 cards")).toBeTruthy();
+    expect(within(deck()).getByText(deckCount("4 of 60 cards"))).toBeTruthy();
 
-    // The List keeps the selection, and says how many of the row's copies are picked; back in Grid the stepper has it.
+    // The List keeps the selection, and tells screen readers how many of the row's copies are picked (#788); back in
+    // Grid the stepper has it.
     const deckCardView = () => within(deck()).getByRole("group", { name: "Deck card view" });
     await user.click(within(deckCardView()).getByRole("button", { name: "List view" }));
     const boltRow = within(within(deck()).getByRole("region", { name: "Deck list" }))
       .getByRole("button", { name: "View details for Lightning Bolt" })
       .closest("li") as HTMLElement;
     expect((within(boltRow).getByRole("checkbox", { name: "Select Lightning Bolt" }) as HTMLInputElement).checked).toBe(true);
-    expect(within(boltRow).getByLabelText("2 selected Lightning Bolt cards").textContent).toBe("2 selected");
+    expect(within(boltRow).getByText("2 selected").className).toBe("is-sr-only");
     await user.click(within(deckCardView()).getByRole("button", { name: "Grid view" }));
     expect(within(deckTile(BASE_LIGHTNING_BOLT_CARD)).getByLabelText("2 selected Lightning Bolt cards").textContent).toBe("2");
 
@@ -283,7 +286,7 @@ describe("Vault selection and quantities", () => {
     expect(within(removeDialog).getByText("Remove 2 cards from Stepper Deck?")).toBeTruthy();
     await confirmStep(user, "Remove 2 cards");
     expect(await screen.findByText("2 cards removed from Stepper Deck. Save Deck to keep this.")).toBeTruthy();
-    await waitFor(() => expect(within(deck()).getByText("2 of 60 cards")).toBeTruthy());
+    await waitFor(() => expect(within(deck()).getByText(deckCount("2 of 60 cards"))).toBeTruthy());
     expect(within(deckTile(BASE_LIGHTNING_BOLT_CARD)).queryByLabelText(/cards in Lightning Bolt stack/)).toBeNull();
   }, 20000);
 
@@ -302,9 +305,9 @@ describe("Vault selection and quantities", () => {
     await addVaultCardToDeck(user, vaultPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD, 3);
 
     let deckLightningTile = await findNamedCardTile(deckPanel, BASE_LIGHTNING_BOLT_CARD);
-    expect(within(deckLightningTile).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("x3");
+    expect(within(deckLightningTile).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("×3");
     const vaultLightningTile = getNamedCardTile(vaultPanel, BASE_LIGHTNING_BOLT_CARD);
-    expect(within(vaultLightningTile).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("x3");
+    expect(within(vaultLightningTile).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("×3");
 
     const deckDrag = dragEventInit();
     fireEvent.dragStart(deckLightningTile, deckDrag);
@@ -326,9 +329,9 @@ describe("Vault selection and quantities", () => {
 
     await waitFor(() => {
       deckLightningTile = getNamedCardTile(deckPanel, BASE_LIGHTNING_BOLT_CARD);
-      expect(within(deckLightningTile).getByLabelText("2 cards in Lightning Bolt stack").textContent).toBe("x2");
+      expect(within(deckLightningTile).getByLabelText("2 cards in Lightning Bolt stack").textContent).toBe("×2");
     });
-    expect(within(vaultLightningTile).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("x3");
+    expect(within(vaultLightningTile).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("×3");
   }, 10000);
 
   it("drags unselected Card Search cards into Vault and decks as single copies", async () => {
@@ -358,7 +361,7 @@ describe("Vault selection and quantities", () => {
     const reopenedRightVaultPanel = await paneShowing(workspacePane("right"), "Vault");
     await waitFor(() => {
       vaultLightningTile = getNamedCardTile(reopenedRightVaultPanel, BASE_LIGHTNING_BOLT_CARD);
-      expect(within(vaultLightningTile).getByLabelText("2 cards in Lightning Bolt stack").textContent).toBe("x2");
+      expect(within(vaultLightningTile).getByLabelText("2 cards in Lightning Bolt stack").textContent).toBe("×2");
     });
 
     await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query);
@@ -367,7 +370,7 @@ describe("Vault selection and quantities", () => {
     fireEvent.mouseUp(vaultLightningTile, { clientX: 80, clientY: 80 });
     await waitFor(() => {
       vaultLightningTile = getNamedCardTile(reopenedRightVaultPanel, BASE_LIGHTNING_BOLT_CARD);
-      expect(within(vaultLightningTile).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("x3");
+      expect(within(vaultLightningTile).getByLabelText("3 cards in Lightning Bolt stack").textContent).toBe("×3");
     });
 
     const drag = dragEventInit();
@@ -389,7 +392,7 @@ describe("Vault selection and quantities", () => {
     vaultLightningTile = await findNamedCardTile(leftVaultPanel, BASE_LIGHTNING_BOLT_CARD);
     dragSelectedTileToTarget(vaultLightningTile, deckPanel);
     await waitFor(() => {
-      expect(within(deckPanel).getByLabelText("2 cards in Lightning Bolt stack").textContent).toBe("x2");
+      expect(within(deckPanel).getByLabelText("2 cards in Lightning Bolt stack").textContent).toBe("×2");
     });
   }, 10000);
 
@@ -404,7 +407,7 @@ describe("Vault selection and quantities", () => {
     const searchPanel = await openSourceFromHome(user, "Card Search");
     await searchPaneCards(user, searchPanel);
     await waitFor(() => {
-      expect(screen.getByText("1-100 out of 305 cards")).toBeTruthy();
+      expect(screen.getByText(resultsCount("1–100 of 305"))).toBeTruthy();
     });
 
     const avatarTile = within(searchPanel).getByRole("article", { name: AVATAR_AANG_CARD.name });
@@ -418,7 +421,7 @@ describe("Vault selection and quantities", () => {
     await user.click(screen.getByRole("button", { name: "Next source page" }));
 
     await waitFor(() => {
-      expect(screen.getByText("101-200 out of 305 cards")).toBeTruthy();
+      expect(screen.getByText(resultsCount("101–200 of 305"))).toBeTruthy();
     });
     expect(
       within(screen.getByRole("region", { name: "Card search" })).queryByRole("button", {

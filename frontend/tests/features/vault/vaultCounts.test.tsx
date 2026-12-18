@@ -4,10 +4,12 @@ import { describe, expect, it } from "vitest";
 import type { ProfileDeckCollection } from "../../../src/api/decks";
 import { CollectionSetsPanel } from "../../../src/features/vault/CollectionSetsPanel";
 import {
+  boldCounts,
   deckCardCountLabel,
   totalCardCountLabel,
   vaultCardTotalsLabel,
   vaultPagination,
+  vaultRangeOfTotal,
   vaultSearchPagination
 } from "../../../src/features/vault/VaultCardPresentation";
 import type { OwnedVaultCard, VaultSearchResults } from "../../../src/features/vault/vaultDeckBuilderTypes";
@@ -36,6 +38,16 @@ describe("Vault counts", () => {
     expect(vaultSearchPagination(results, 50, 21).rangeText).toBe("1,001-1,050 out of 31,234 cards");
   });
 
+  it("writes the results bar's range as the mockup's \"1–100 of 237\" with its numbers bold (#788)", () => {
+    switchLocale("en-US");
+    expect(vaultRangeOfTotal({ endIndex: 1050, startIndex: 1000, totalCount: 31234 })).toBe("1,001–1,050 of 31,234");
+    expect(vaultRangeOfTotal({ endIndex: 7, startIndex: 6, totalCount: 7 })).toBe("7 of 7");
+    expect(vaultRangeOfTotal({ endIndex: 0, startIndex: 0, totalCount: 0 })).toBe("0 of 0");
+    render(<p>{boldCounts("1–100 of 1,237 · lands hidden")}</p>);
+    expect([...document.querySelectorAll("b")].map((bold) => bold.textContent)).toEqual(["1–100", "1,237"]);
+    expect(document.querySelector("p")?.textContent).toBe("1–100 of 1,237 · lands hidden");
+  });
+
   it("shows a Collection's set completion with grouped counts", () => {
     switchLocale("en-US");
     const collection = {
@@ -48,6 +60,6 @@ describe("Vault counts", () => {
 
     render(<CollectionSetsPanel collection={collection} />);
 
-    expect(screen.getByText("The List: 1,001 out of 1,249")).toBeTruthy();
+    expect(screen.getByRole("listitem").textContent).toBe("The List: 1,001 / 1,249");
   });
 });

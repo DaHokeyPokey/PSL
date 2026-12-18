@@ -95,19 +95,20 @@ export function DeckLibraryPanel({
         {paneTabs}
         <div className="psl-vault-pane-head-tools">
           <LibraryViewToggle ariaLabel="Deck library view" onChange={onLibraryViewChange} value={libraryView} />
+          {/* Density only sizes the boxes, so the table has Columns in its place and five tabs fit (AID-705). */}
           {libraryView === "table" ? (
             <LibraryColumnChooser
               columns={DECK_LIBRARY_OPTIONAL_COLUMNS}
               hiddenColumns={hiddenColumns}
               onToggleColumn={toggleColumn}
             />
-          ) : null}
-          <LibraryDensityToggle
-            ariaLabel="Deck library density"
-            disabled={libraryView === "table"}
-            onChange={onLibraryDensityChange}
-            value={libraryDensity}
-          />
+          ) : (
+            <LibraryDensityToggle
+              ariaLabel="Deck library density"
+              onChange={onLibraryDensityChange}
+              value={libraryDensity}
+            />
+          )}
         </div>
       </div>
       <div aria-label="Deck library toolbar" className="psl-vault-filter-row psl-deck-library-filters" role="toolbar">
@@ -208,9 +209,9 @@ export function DeckLibraryPanel({
       <div className="psl-vault-results-bar psl-deck-library-results">
         <div className="psl-vault-results-count">
           {isLoadingDecks ? null : (
-            // Counts the decks the search and color filter leave.
-            <span className="psl-deck-builder-subheading">
-              {view.visibleDecks.length} {view.visibleDecks.length === 1 ? "deck" : "decks"}
+            // Counts the decks the search and color filter leave, as the other results bars count (#788).
+            <span>
+              <b>{view.visibleDecks.length}</b> {view.visibleDecks.length === 1 ? "deck" : "decks"}
             </span>
           )}
         </div>
@@ -309,7 +310,7 @@ export function DeckLibraryPanel({
                 }}
                 onOpen={openDeck}
               />
-              <DeckActionButtons {...actions} className="psl-deck-home-card-actions" deck={deck} />
+              <DeckActionButtons {...actions} className="psl-deck-home-card-actions" deck={deck} plain />
             </article>
           ))}
           {noMatchStatus}
