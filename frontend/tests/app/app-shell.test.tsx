@@ -3108,7 +3108,10 @@ describe("AppShell", () => {
   // Contrast and touch targets (#684): jsdom applies no CSS, so these read the app.css rules.
   it("gives the unread badge and every Home tile's text AA contrast, and checkboxes and small icon buttons room to tap", () => {
     // #1a120b on #f0cf8a is 12.3:1, the home mockup's gold count (#791); the badge is the same in both themes.
-    expect(cssRule(".psl-home-badge")).toContain("background: #f0cf8a;\n  color: #1a120b;");
+    const badge = document.createElement("span");
+    badge.className = "psl-home-badge";
+    expect(browserCascadedValue(badge, ["background", "background-color"])).toBe("#f0cf8a");
+    expect(browserCascadedValue(badge, "color")).toBe("#1a120b");
     // The tiles' muted copy on the home mockup's tints: where the copy starts, 6.3:1 or more dark and 5:1 light (#791).
     expect(cssRule(".psl-home-tile-copy")).toContain("color: var(--text-secondary);");
     expect(cssRule(".psl-home-tile")).toContain("linear-gradient(135deg, var(--psl-home-tile-tint), var(--psl-panel-bg) 70%)");
@@ -3755,9 +3758,7 @@ describe("AppShell", () => {
     expect(normalizedAppStyles).toContain(
       ".psl-navbar-brand-link .psl-navbar-brand-image,\n.psl-navbar-brand-static .psl-navbar-brand-image {\n  display: block;\n  width: 2.375rem;\n  height: 2.375rem;\n  max-height: none;\n  object-fit: contain;\n  filter: drop-shadow(0 0 14px rgba(214, 168, 73, 0.22));\n}"
     );
-    // Home is a start page for the week (#742): the season band, Your week and the tiles fit 1440×900, under the 72rem
-    // cap the mockups assume (D-225).
-    expect(cssRule(".psl-home-page")).toContain("  max-width: 72rem;\n  margin: 0 auto;");
+    // Home's 72rem cap (D-225): "caps the page frame and Home's page again" checks it through the cascade.
     expect(cssRule(".psl-home-hero-logo")).toContain("width: 84px;\n  height: 84px;");
     // The tiles' row, two by two on phones: "folds Home into frame 4 on phones" checks them through the cascade.
     expect(normalizedAppStyles).toContain(
@@ -5680,8 +5681,11 @@ describe("Home as its mockup (#791)", () => {
     const frame = document.querySelector(".psl-main > .container")!;
     // Bulma's .is-fluid lifts every cap with !important, so the frame is a plain container.
     expect(frame.className).toBe("container");
-    expect(cssRule(".psl-main > .container")).toContain("  width: 100%;\n  max-width: min(1600px, calc(100vw - 2rem));");
+    // Full width under the 1rem cap, which shows below Bulma's 1344px (design-tokens pins 1440px and phones, D-227).
+    expect(browserCascadedValue(frame, ["width", "inline-size"])).toBe("100%");
+    expect(browserCascadedValue(frame, "max-width", [], { height: 900, width: 1100 })).toBe("min(1600px, calc(100vw - 2rem))");
     expect(browserCascadedValue(frame, ["padding", "padding-left"])).toBeUndefined();
+    // Home is a start page for the week (#742): the season band, Your week and the tiles fit 1440×900 under 72rem.
     const page = document.querySelector(".psl-home-page")!;
     expect(browserCascadedValue(page, "max-width")).toBe("72rem");
     expect(browserCascadedValue(page, ["margin", "margin-left"])).toBe("0 auto");
