@@ -175,8 +175,8 @@ export function VaultSearchCardTile({
   onSelect: (card: VaultCardSummary) => void;
   selectedQuantity?: number;
   selectionMode: boolean;
-  // The Vault / Deck Builder panes (#674): the checkbox always shows, and a selected card has its - N + stepper
-  // under it and ×N off its corner. Other windows keep the hover overlay.
+  // The Vault / Deck Builder panes (#674): the checkbox shows on hover (#797), and a selected card has its - N +
+  // stepper under it and ×N off its corner. Other windows keep the hover overlay.
   showActions?: boolean;
   stackCount?: number;
 }) {
@@ -1575,7 +1575,7 @@ export function SourceResultControls({
         aria-label={pageSizeAriaLabel}
         className="select psl-vault-inline-select psl-vault-page-size-select"
         onChange={onPageSizeChange}
-        style={{ width: vaultNumericSelectWidth(VAULT_PAGE_SIZE_OPTIONS[VAULT_PAGE_SIZE_OPTIONS.length - 1]) }}
+        style={isBar ? undefined : { width: vaultNumericSelectWidth(VAULT_PAGE_SIZE_OPTIONS[VAULT_PAGE_SIZE_OPTIONS.length - 1]) }}
         value={pageSize}
       >
         {VAULT_PAGE_SIZE_OPTIONS.map((option) => (
@@ -1618,7 +1618,7 @@ export function SourceResultControls({
           aria-label={pageSelectAriaLabel}
           className="select psl-vault-inline-select psl-vault-page-select"
           onChange={(event) => onPageChange(Number(event.target.value))}
-          style={{ width: vaultNumericSelectWidth(totalPages) }}
+          style={isBar ? undefined : { width: vaultNumericSelectWidth(totalPages) }}
           value={currentPage}
         >
           {Array.from({ length: totalPages }, (_, index) => index + 1).map((page) => (

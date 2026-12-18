@@ -1,14 +1,8 @@
 import { useState } from "react";
 
-import { cardTypeTags } from "./VaultCardPresentation";
-
-// One key for every Season Pool list (#469), so the choice follows the player between them.
+// One key for every Season Pool list (#469), so the choice follows the player between them. It hides the basic lands
+// every pool includes (isIncluded); a land the player entered, basic or not, always shows (#797).
 const HIDE_LANDS_KEY = "psl.seasonPool.hideLands";
-
-// The front face decides: a land creature is a land, a "Legendary Enchantment // Legendary Land" card is not.
-export function isLandCard(typeLine: string | null): boolean {
-  return cardTypeTags(typeLine?.split("//")[0] ?? null).includes("Land");
-}
 
 // Storage can be blocked; any failure falls back to showing lands.
 function readStoredHideLands(): boolean {

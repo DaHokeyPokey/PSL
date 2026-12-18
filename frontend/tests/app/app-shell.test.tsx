@@ -927,12 +927,13 @@ describe("AppShell", () => {
     renderHomeShell();
 
     await screen.findByRole("navigation", { name: "League destinations" });
-    // Loaded, not the loading lines, which share the class, or the error band.
     await waitFor(() => {
-      expect(screen.queryByText("Loading your season…")).toBeNull();
       expect(document.querySelector(".psl-home-season")).not.toBeNull();
+      // The loading band has the same class.
+      expect(screen.queryByText("Loading your season…")).toBeNull();
     });
     const season = document.querySelector(".psl-home-season");
+    // Loaded, not the error band.
     expect(screen.queryByRole("alert")).toBeNull();
     // Regular-season periods are Weeks, not Rounds (#686).
     expect(season?.textContent ?? "").not.toMatch(/round/i);
