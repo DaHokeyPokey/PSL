@@ -73,6 +73,9 @@ function featureMatches(feature: string, viewport: Viewport): boolean {
       return viewport.height >= pixels(value);
     case "max-height":
       return viewport.height <= pixels(value);
+    // The desktop has a mouse; the phone is a touch screen.
+    case "hover":
+      return value === (viewport.width > PHONE_VIEWPORT.width ? "hover" : "none");
     case "prefers-reduced-motion":
       return value === "no-preference";
     case "prefers-color-scheme":

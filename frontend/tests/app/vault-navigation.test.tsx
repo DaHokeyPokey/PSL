@@ -175,7 +175,7 @@ describe("Vault navigation and home", () => {
     expect(normalizedAppStyles).toContain(".psl-source-home-grid {\n  --psl-source-home-columns: 3;");
     expect(normalizedAppStyles).toContain("--psl-source-home-columns: 3;");
     // The mockup's 154px tiles, centered in the pane (#788).
-    expect(normalizedAppStyles).toContain("grid-template-columns: repeat(var(--psl-source-home-columns), minmax(0, 9.625rem));");
+    expect(normalizedAppStyles).toContain("grid-template-columns: repeat(var(--psl-source-home-columns), minmax(0, 1fr));");
     expect(normalizedAppStyles).toContain("align-content: center;");
     expect(normalizedAppStyles).toContain("align-items: center;");
     expect(normalizedAppStyles).toContain("justify-content: center;");

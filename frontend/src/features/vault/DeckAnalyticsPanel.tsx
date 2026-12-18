@@ -61,7 +61,12 @@ export function DeckAnalyticsPanel({
         <AnalyticsChart heading={heading} listClassName="psl-deck-analytics-curve" title="Mana value curve">
           {manaValues.map((row) => (
             <li key={row.label}>
-              <span aria-hidden="true" className="psl-deck-analytics-bar" style={{ height: `${(row.count / tallest) * 100}%` }} />
+              <span
+                aria-hidden="true"
+                className="psl-deck-analytics-bar"
+                data-count={row.count || undefined}
+                style={{ height: `${(row.count / tallest) * 100}%` }}
+              />
               <span>{row.label}</span>
               <span className="is-sr-only">{`: ${row.count}`}</span>
             </li>
