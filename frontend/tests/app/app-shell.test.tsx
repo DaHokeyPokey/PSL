@@ -4249,7 +4249,7 @@ describe("Season link and the user menu's Season entry", () => {
       if (storedBefore !== null) {
         localStorage.setItem(SEASON_LINK_STORAGE_KEY, storedBefore);
       }
-      let answerProfile: (response: Response) => void = () => undefined;
+      let answerProfile: ((response: Response) => void) | undefined;
       const baseFetch = createProfileRouteFetch();
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
         String(input) === "/api/v1/profile/me" && (init?.method ?? "GET") === "GET"
@@ -4278,7 +4278,9 @@ describe("Season link and the user menu's Season entry", () => {
         expect(itemTexts()).toEqual(WITHOUT_SEASON);
       }
 
-      answerProfile(
+      // The top bar shows before the shell asks for the profile, and an answer sent before the request is lost.
+      await waitFor(() => expect(answerProfile).toBeDefined());
+      answerProfile!(
         answer === "error"
           ? jsonResponse({ error: { code: "server_error", message: "Server error" } }, { status: 500 })
           : profileResponse({ avatarUrl: "/avatars/player.png", currentSeason: answer })
