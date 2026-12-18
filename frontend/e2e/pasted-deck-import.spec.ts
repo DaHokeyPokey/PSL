@@ -79,12 +79,12 @@ test("imports a pasted deck list into a new Profile Deck with a changed printing
   await expect(dialog.getByRole("heading", { name: "Review import preview" })).toBeVisible();
   await expect(dialog.getByRole("group", { name: "Filter rows by status" }).getByRole("button")).toHaveText([
     "All (3)",
-    "Exact (2)",
-    "Inferred (1)",
-    "Needs review (0)",
-    "Unresolved (0)",
-    "Excluded/Unsupported (1)",
-    "Errors (0)"
+    "✓Exact (2)",
+    "~Inferred (1)",
+    "⚠Needs review (0)",
+    "✕Not found (0)",
+    "⊘Excluded (1)",
+    "✕Unreadable (0)"
   ]);
   await expect(dialog.getByText("Ready: 2 rows to import.")).toBeVisible();
 
@@ -140,8 +140,10 @@ test("imports a pasted deck list into a new Profile Deck with a changed printing
   const commit = await committed;
   expect(commit.ok()).toBe(true);
   await expect(dialog.getByRole("heading", { name: "Profile Deck created" })).toBeVisible();
-  // The result is a success message beside the dialog (#361).
-  await expect(page.getByText(`Created ${deckName} with 5 cards.`)).toBeVisible();
+  // The result stays in the dialog, and a success message shows beside it (#361, #794).
+  const created = `Created ${deckName} with 5 cards.`;
+  await expect(dialog.getByText(created)).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: created })).toBeVisible();
   // The id comes from the API, not the commit body: Chromium can evict a response body (AID-092).
   const beforeIds = new Set(decksBefore.decks.map((deck) => deck.id));
   const newIds = (await readApi<DeckList>(page, "/api/v1/profile/me/decks")).decks

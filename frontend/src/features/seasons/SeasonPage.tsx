@@ -33,6 +33,7 @@ import {
 import { scoreText, winnerFirstScore } from "../../app/matchScore";
 import { playerName, slotPlayerName } from "../../app/playerName";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
+import { useIsPhone } from "../../components/useIsPhone";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { useWeeklyAdd } from "../decks/useWeeklyAdd";
 import { MemberPlayoffPanel } from "../playoffs/PlayoffViews";
@@ -46,8 +47,6 @@ import { hasSavedRules, SeasonRulesMarkdown } from "./SeasonRulesMarkdown";
 import { weeklyAddWeekLabel } from "./weeklyAddWeeks";
 
 const UPCOMING_SCHEDULE_REFRESH_MS = 15000;
-// app.css's phone width: the players table puts its key number second there (#677).
-const PHONE_QUERY = "(max-width: 768px)";
 
 interface SeasonPageData {
   bracket: PlayoffBracket | null;
@@ -684,23 +683,6 @@ export function SeasonPage() {
       ) : null}
     </section>
   );
-}
-
-// Whether the screen is phone-width, following app.css's phone rules; false where matchMedia is missing.
-function useIsPhone(): boolean {
-  const [isPhone, setIsPhone] = useState(
-    () => typeof window.matchMedia === "function" && window.matchMedia(PHONE_QUERY).matches
-  );
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") {
-      return undefined;
-    }
-    const query = window.matchMedia(PHONE_QUERY);
-    const update = () => setIsPhone(query.matches);
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, []);
-  return isPhone;
 }
 
 // The season's name, sets, dates and stage in one band, with the page's one week picker and its rules (#704).

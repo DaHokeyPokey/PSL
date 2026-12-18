@@ -1279,7 +1279,9 @@ describe("app header, phone menu and shared pieces (#790)", () => {
       "--psl-chip-purple-bg": "rgba(141, 104, 204, 0.2)",
       "--psl-chip-purple-border": "rgba(141, 104, 204, 0.6)",
       "--psl-chip-purple-text": "#e2d6f6",
-      "--psl-chip-done-bg": "rgba(201, 163, 95, 0.16)"
+      "--psl-chip-done-bg": "rgba(201, 163, 95, 0.16)",
+      "--psl-import-exact-text": "#8fc79a",
+      "--psl-import-inferred-text": "#9fb6c8"
     };
     for (const [token, value] of Object.entries(mockup)) {
       expect(dark.get(token), token).toBe(value);
@@ -1289,7 +1291,14 @@ describe("app header, phone menu and shared pieces (#790)", () => {
       expect(lightOwn.has(token), token).toBe(true);
     }
     // The light theme's text tokens read on its cream panels.
-    for (const token of ["--psl-chip-green-text", "--psl-chip-purple-text", "--psl-error-text", "--psl-info-text"]) {
+    for (const token of [
+      "--psl-chip-green-text",
+      "--psl-chip-purple-text",
+      "--psl-error-text",
+      "--psl-info-text",
+      "--psl-import-exact-text",
+      "--psl-import-inferred-text"
+    ]) {
       expect(contrast(resolveColor(`var(${token})`, light), "#fff8e6"), token).toBeGreaterThanOrEqual(4.5);
     }
   });

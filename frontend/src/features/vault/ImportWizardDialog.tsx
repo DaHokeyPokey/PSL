@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from "react";
+import { ClipboardList, FileSpreadsheet, FileText, Upload } from "lucide-react";
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useSearchParams } from "react-router-dom";
 
@@ -27,7 +28,8 @@ import {
 import { countLabel, formatCount } from "../../app/formatCount";
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
-import { ImportPreviewReview } from "./ImportPreviewReview";
+import { useIsPhone } from "../../components/useIsPhone";
+import { importFacts, ImportPreviewReview, ImportSummary } from "./ImportPreviewReview";
 import {
   importCommitRows,
   importedPrintingRows,
@@ -50,9 +52,17 @@ type CommitError = { messages: string[]; outcomeUnknown: boolean };
 const SUPPORTED_EXTENSIONS = [".txt", ".csv", ".tsv", ".xlsx"];
 // Where focus waits while every control is disabled: the pop-up, or the Import window's panel (#755).
 const PARKING_PANEL = '[role="dialog"], .psl-viewer-window-panel';
-const DESTINATIONS: { label: string; value: ImportDestination }[] = [
-  { label: "My Vault", value: "profile_vault" },
-  { label: "New Profile Deck", value: "profile_deck" }
+const SOURCES = [
+  { Icon: ClipboardList, label: "Paste text", value: "text" },
+  { Icon: Upload, label: "Upload a file", value: "file" }
+] as const;
+const DESTINATIONS: { hint: string; label: string; value: ImportDestination }[] = [
+  { hint: "Adds the copies to the cards already in My Vault.", label: "My Vault", value: "profile_vault" },
+  {
+    hint: "Creates a new deck. Only mainboard and commander rows go in.",
+    label: "New Profile Deck",
+    value: "profile_deck"
+  }
 ];
 const PREVIEW_FAILED = "The import preview could not be loaded. Please try again.";
 
@@ -109,10 +119,38 @@ export type WeeklyAddImport = {
   onConfirm: (rows: ImportedPrintingRow[]) => void;
 };
 
+type ImportStep = "Source" | "Worksheet" | "Review" | "Confirm";
+
+// Where the import is (#794). `current` is null once it is done, when every step is checked off.
+function ImportSteps({ current, hasWorksheet }: { current: ImportStep | null; hasWorksheet: boolean }) {
+  const steps: ImportStep[] = hasWorksheet
+    ? ["Source", "Worksheet", "Review", "Confirm"]
+    : ["Source", "Review", "Confirm"];
+  const position = current === null ? steps.length : steps.indexOf(current);
+  return (
+    <ol aria-label="Steps" className="psl-import-steps" role="list">
+      {steps.map((step, index) => (
+        <li
+          aria-current={index === position ? "step" : undefined}
+          className={index < position ? "is-done" : undefined}
+          key={step}
+        >
+          <span>
+            <i aria-hidden="true">{index < position ? "✓" : index + 1}</i>
+            {step}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export function ImportWizardDialog(
   props: {
     // In the Import's own window (#475), or in-page standing in for a window the browser blocked.
     inWindow?: boolean;
+    // What the Import window has to say above the step, such as that its opener didn't answer.
+    notice?: ReactNode;
     onClose: () => void;
     windowBlocked?: boolean;
   } & (ProfileImport | { weeklyAdd: WeeklyAddImport })
@@ -140,10 +178,17 @@ export function ImportWizardDialog(
   const [commitError, setCommitError] = useState<CommitError | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
   const stepHeadingRef = useRef<HTMLHeadingElement>(null);
-  // In the window there is no pop-up h2 title, so each step's heading is the h2 under the window's h1 (#684).
+  // The title is the window's h1 and the pop-up's h2, and each step's heading is the next level (#684).
+  const Title = props.inWindow ? "h1" : "h2";
   const StepHeading = props.inWindow ? "h2" : "h3";
+  const isPhone = useIsPhone();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const commitAlertRef = useRef<HTMLDivElement>(null);
+
+  // The first control is the header's Cancel, so an Enter right after opening would close the import.
+  useEffect(() => {
+    stepHeadingRef.current?.focus();
+  }, []);
 
   const hasSource = source === "text" ? text.trim().length > 0 : file !== null;
   const destinationLabel = weeklyAdd
@@ -307,6 +352,13 @@ export function ImportWizardDialog(
     }
   }
 
+  // The success message's sentence, which also stays under the result's heading (#794).
+  const resultText =
+    result &&
+    (result.destination === "profile_vault"
+      ? `Added ${countLabel(result.rows, "row")}, ${countLabel(result.quantity, "card")} in total, to My Vault.`
+      : `Created ${result.deck.name} with ${countLabel(result.deck.cardCount, "card")}.`);
+
   const previewAlert = previewError ? (
     <div className="notification is-warning is-light" role="alert">
       {previewError}
@@ -322,24 +374,28 @@ export function ImportWizardDialog(
     }
   }
 
+  // On a phone the buttons are a bar under the step, with Back as its plain one.
+  const backClassName = isPhone ? "button is-ghost" : "button";
+  let step: ImportStep | null;
   let content;
   let actions;
   // Only a profile import has a result; a Weekly Add import closes on confirm.
   if (result && props.weeklyAdd === undefined) {
+    step = null;
     actions = (
       <>
-        <button className="button psl-vault-action-button" onClick={onClose} type="button">
+        <button className="button" onClick={onClose} type="button">
           Close
         </button>
         {result.destination === "profile_vault" ? (
           // The wizard opens from the Vault pane, so closing it shows the Vault with the imported cards.
-          <button className="button psl-vault-action-button" onClick={onClose} type="button">
+          <button className="button is-primary" onClick={onClose} type="button">
             Open Vault
           </button>
         ) : (
           <button
             aria-busy={props.isOpeningDeck || undefined}
-            className="button psl-vault-action-button"
+            className="button is-primary"
             disabled={props.isOpeningDeck}
             onClick={() => props.onOpenDeck(result.deck.id)}
             type="button"
@@ -350,20 +406,24 @@ export function ImportWizardDialog(
       </>
     );
     content = (
-      <div className="psl-import-wizard">
-        <StepHeading className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
-          {result.destination === "profile_vault" ? "Added to My Vault" : "Profile Deck created"}
-        </StepHeading>
+      <div className="psl-import-step">
+        <div className="psl-import-main is-narrow">
+          <StepHeading className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
+            {result.destination === "profile_vault" ? "Added to My Vault" : "Profile Deck created"}
+          </StepHeading>
+          <p className="psl-import-result">{resultText}</p>
+        </div>
       </div>
     );
   } else if (preview?.status === "worksheet_required") {
+    step = "Worksheet";
     actions = (
       <>
-        <button className="button psl-vault-action-button" disabled={isPending} onClick={backToSource} type="button">
+        <button className={backClassName} disabled={isPending} onClick={backToSource} type="button">
           Back
         </button>
         <button
-          className="button psl-vault-action-button"
+          className="button is-primary"
           disabled={isPending || worksheet === null}
           form="import-worksheet-form"
           type="submit"
@@ -376,30 +436,44 @@ export function ImportWizardDialog(
       <form className="psl-import-worksheet-step" id="import-worksheet-form" onSubmit={(event) => void handlePreview(event)}>
         {/* Frozen while pending, like the source step. */}
         <fieldset className="psl-import-wizard" disabled={isPending}>
-          <StepHeading className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
-            Choose a worksheet
-          </StepHeading>
-          <p>Workbook: {file?.name}</p>
-          <fieldset className="psl-import-worksheet-list" role="radiogroup">
-            <legend className="label">Worksheet</legend>
-            {preview.worksheets.map((sheet) => (
-              <label className="radio" key={sheet.index}>
-                <input
-                  checked={worksheet === sheet.index}
-                  name="import-worksheet"
-                  onChange={() => setWorksheet(sheet.index)}
-                  type="radio"
-                  value={sheet.index}
-                />
-                <span>{sheet.name}</span>
-              </label>
-            ))}
-          </fieldset>
-          {previewAlert}
+          <div className="psl-import-step is-short">
+            <div className="psl-import-main">
+              <StepHeading className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
+                Choose a worksheet
+              </StepHeading>
+              <div className="psl-import-file">
+                <FileSpreadsheet aria-hidden="true" className="psl-vault-icon" size={16} />
+                <p>Workbook: {file?.name}</p>
+              </div>
+              <fieldset className="psl-import-fieldset" role="radiogroup">
+                <legend className="label">Worksheet</legend>
+                <div className="psl-import-sheets">
+                  {preview.worksheets.map((sheet) => (
+                    <label key={sheet.index}>
+                      <input
+                        checked={worksheet === sheet.index}
+                        className="psl-radio"
+                        name="import-worksheet"
+                        onChange={() => setWorksheet(sheet.index)}
+                        type="radio"
+                        value={sheet.index}
+                      />
+                      <span>{sheet.name}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              {previewAlert}
+            </div>
+            <div className="psl-import-side">
+              <ImportSummary facts={importFacts(preview, destinationLabel)} heading={StepHeading} />
+            </div>
+          </div>
         </fieldset>
       </form>
     );
   } else if (preview && isConfirming) {
+    step = "Confirm";
     const notImported = preview.rows.filter((_row, position) => rowStates[position]?.excluded);
     const sectionCounts = new Map<string, number>();
     notImported.forEach((row) => {
@@ -422,11 +496,11 @@ export function ImportWizardDialog(
     ] as const;
     actions = commitError?.outcomeUnknown ? (
       <>
-        <button className="button psl-vault-action-button" onClick={onClose} type="button">
+        <button className="button" onClick={onClose} type="button">
           Close
         </button>
         <button
-          className="button psl-vault-action-button"
+          className="button is-primary"
           onClick={() => ("onReloadPage" in props && props.onReloadPage ? props.onReloadPage() : window.location.reload())}
           type="button"
         >
@@ -435,24 +509,22 @@ export function ImportWizardDialog(
       </>
     ) : (
       <>
-        <button
-          className="button psl-vault-action-button"
-          disabled={isPending}
-          onClick={() => showConfirmation(false)}
-          type="button"
-        >
+        <button className={backClassName} disabled={isPending} onClick={() => showConfirmation(false)} type="button">
           Back
         </button>
-        {/* Cancel and the confirm button as in the shared confirm step (#361). */}
-        <button className="button" disabled={isPending} onClick={onClose} type="button">
+        <button className={isPhone ? "button" : "button is-ghost"} disabled={isPending} onClick={onClose} type="button">
           Cancel
         </button>
-        {/* Its own key, so React never reuses the review's Continue button: the click that opened this step would submit it. */}
         <button
           className="button is-primary"
           disabled={isPending || !canCommit}
           form="import-confirm-form"
-          key="commit"
+          // Continue sat in this spot, so a double-click on it would import without the confirmation being seen.
+          onClick={(event) => {
+            if (event.detail > 1) {
+              event.preventDefault();
+            }
+          }}
           type="submit"
         >
           {isPending ? "Importing…" : weeklyAdd ? "Add to Weekly Add" : isVaultImport ? "Add to My Vault" : "Create Profile Deck"}
@@ -463,94 +535,97 @@ export function ImportWizardDialog(
       <form id="import-confirm-form" onSubmit={(event) => void handleCommit(event)}>
         {/* Frozen while pending, and for good once the outcome is unknown, so nothing can resend the import. */}
         <fieldset className="psl-import-wizard" disabled={isPending || commitError?.outcomeUnknown}>
-          <StepHeading className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
-            {weeklyAdd
-              ? "Add these quantities to Weekly Add"
-              : isVaultImport
-                ? "Add these quantities to My Vault"
-                : "Create a Profile Deck"}
-          </StepHeading>
-          {isVaultImport ? <p>These quantities are added to the cards already in My Vault.</p> : null}
-          {weeklyAdd ? (
-            <p>These quantities are added to your Weekly Add picks. Save Weekly Add to keep them.</p>
-          ) : null}
-          <dl className="psl-import-summary">
-            {summary.map(([term, value]) => (
-              <div key={term}>
-                <dt>{term}</dt>
-                <dd>{typeof value === "number" ? formatCount(value) : value}</dd>
-              </div>
-            ))}
-          </dl>
-          {notImported.length > 0 ? (
-            <div className="notification is-warning is-light">
-              <p>{`${countLabel(notImported.length, "row")} will not be imported.`}</p>
-              {isDeckImport && sectionList ? <p>{`Not imported by section: ${sectionList}.`}</p> : null}
-            </div>
-          ) : null}
-          {props.weeklyAdd === undefined && isVaultImport && props.vaultIsDirty ? (
-            <p className="notification is-warning is-light">Save your Vault changes before importing into My Vault.</p>
-          ) : null}
-          {!isDeckImport ? null : (
-            <>
-              <div className="field">
-                <label className="label" htmlFor="import-deck-name">
-                  Deck name
-                </label>
-                <div className="control">
-                  {/* The backend's DECK_NAME_MAX_LENGTH. */}
-                  <input
-                    className="input"
-                    id="import-deck-name"
-                    maxLength={120}
-                    onChange={(event) => setDeckName(event.target.value)}
-                    required
-                    type="text"
-                    value={deckName}
-                  />
+          <div className="psl-import-step">
+            <div className="psl-import-main is-narrow">
+              <StepHeading className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
+                {weeklyAdd
+                  ? "Add these quantities to Weekly Add"
+                  : isVaultImport
+                    ? "Add these quantities to My Vault"
+                    : "Create a Profile Deck"}
+              </StepHeading>
+              {isVaultImport ? <p>These quantities are added to the cards already in My Vault.</p> : null}
+              {weeklyAdd ? (
+                <p>These quantities are added to your Weekly Add picks. Save Weekly Add to keep them.</p>
+              ) : null}
+              <dl className="psl-import-summary psl-import-totals">
+                {summary.map(([term, value]) => (
+                  <div key={term}>
+                    <dt>{term}</dt>
+                    <dd>{typeof value === "number" ? formatCount(value) : value}</dd>
+                  </div>
+                ))}
+              </dl>
+              {notImported.length > 0 ? (
+                <div className="notification is-warning is-light">
+                  <p>{`${countLabel(notImported.length, "row")} will not be imported.`}</p>
+                  {isDeckImport && sectionList ? <p>{`Not imported by section: ${sectionList}.`}</p> : null}
                 </div>
-              </div>
-              <div className="field">
-                <label className="label" htmlFor="import-deck-size">
-                  Deck size
-                </label>
-                <div className="select">
-                  <select
-                    id="import-deck-size"
-                    onChange={(event) => setDeckSize(Number(event.target.value) as VaultDeckSize)}
-                    value={deckSize}
-                  >
-                    {VAULT_DECK_SIZE_OPTIONS.map((size) => (
-                      <option key={size} value={size}>
-                        {size}
-                      </option>
-                    ))}
-                  </select>
+              ) : null}
+              {props.weeklyAdd === undefined && isVaultImport && props.vaultIsDirty ? (
+                <p className="notification is-warning is-light">Save your Vault changes before importing into My Vault.</p>
+              ) : null}
+              {!isDeckImport ? null : (
+                <div className="psl-import-deck-fields">
+                  <div>
+                    <label className="label" htmlFor="import-deck-name">
+                      Deck name
+                    </label>
+                    {/* The backend's DECK_NAME_MAX_LENGTH. */}
+                    <input
+                      className="input"
+                      id="import-deck-name"
+                      maxLength={120}
+                      onChange={(event) => setDeckName(event.target.value)}
+                      required
+                      type="text"
+                      value={deckName}
+                    />
+                  </div>
+                  <div>
+                    <label className="label" htmlFor="import-deck-size">
+                      Deck size
+                    </label>
+                    <div className="select">
+                      <select
+                        id="import-deck-size"
+                        onChange={(event) => setDeckSize(Number(event.target.value) as VaultDeckSize)}
+                        value={deckSize}
+                      >
+                        {VAULT_DECK_SIZE_OPTIONS.map((size) => (
+                          <option key={size} value={size}>
+                            {size}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </>
-          )}
-          {commitError ? (
-            <div className="notification is-warning is-light" ref={commitAlertRef} role="alert" tabIndex={-1}>
-              {commitError.messages.map((message) => (
-                <p key={message}>{message}</p>
-              ))}
+              )}
+              {commitError ? (
+                <div className="notification is-danger is-light" ref={commitAlertRef} role="alert" tabIndex={-1}>
+                  {commitError.messages.map((message) => (
+                    <p key={message}>{message}</p>
+                  ))}
+                </div>
+              ) : null}
             </div>
-          ) : null}
+          </div>
         </fieldset>
       </form>
     );
   } else if (preview) {
+    step = "Review";
     actions = (
       <>
-        <button className="button psl-vault-action-button" onClick={backFromReview} type="button">
+        <button className={backClassName} onClick={backFromReview} type="button">
           Back
         </button>
-        <button className="button psl-vault-action-button" onClick={onClose} type="button">
+        <button className="button" onClick={onClose} type="button">
           Close
         </button>
         <button
-          className="button psl-vault-action-button"
+          className="button is-primary"
           disabled={!isReady || weeklyAddOverage !== null}
           onClick={() => showConfirmation(true)}
           type="button"
@@ -560,31 +635,31 @@ export function ImportWizardDialog(
       </>
     );
     content = (
-      <>
-        <ImportPreviewReview
-          destinationLabel={destinationLabel}
-          heading={StepHeading}
-          headingRef={stepHeadingRef}
-          onRowStatesChange={setRowStates}
-          preview={preview}
-          rowStates={rowStates}
-        />
+      <ImportPreviewReview
+        destinationLabel={destinationLabel}
+        heading={StepHeading}
+        headingRef={stepHeadingRef}
+        onRowStatesChange={setRowStates}
+        preview={preview}
+        rowStates={rowStates}
+      >
         {weeklyAdd ? (
           <div aria-live="polite" className="psl-weekly-add-allowance">
             <p>{`Import total: ${countLabel(importTotal, "card")}. ${weeklyAdd.cardsLeftThisWeek} left this week, ${weeklyAdd.cardsLeftThisSeason} left this season.`}</p>
-            {weeklyAddOverage ? <p className="help is-danger">{weeklyAddOverage}</p> : null}
+            {weeklyAddOverage ? <p className="psl-import-error">{weeklyAddOverage}</p> : null}
           </div>
         ) : null}
-      </>
+      </ImportPreviewReview>
     );
   } else {
+    step = "Source";
     actions = (
       <>
-        <button className="button psl-vault-action-button" disabled={isPending} onClick={onClose} type="button">
+        <button className="button is-ghost" disabled={isPending} onClick={onClose} type="button">
           Cancel
         </button>
         <button
-          className="button psl-vault-action-button"
+          className="button is-primary"
           disabled={isPending || destination === null || !hasSource}
           form="import-source-form"
           type="submit"
@@ -597,92 +672,116 @@ export function ImportWizardDialog(
       <form id="import-source-form" onSubmit={(event) => void handlePreview(event)}>
         {/* Frozen while pending: the request in flight was built from these inputs. */}
         <fieldset className="psl-import-wizard" disabled={isPending}>
-          <StepHeading className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
-            {weeklyAdd ? "Choose a source" : "Choose a source and destination"}
-          </StepHeading>
-          <fieldset className="psl-import-fieldset" role="radiogroup">
-            <legend className="label">Source</legend>
-            <label className="radio">
-              <input checked={source === "text"} name="import-source" onChange={() => chooseSource("text")} type="radio" />
-              <span>Paste text</span>
-            </label>
-            <label className="radio">
-              <input checked={source === "file"} name="import-source" onChange={() => chooseSource("file")} type="radio" />
-              <span>Upload a file</span>
-            </label>
-          </fieldset>
-          {source === "text" ? (
-            <div className="field">
-              <label className="label" htmlFor="import-text">
-                Card list
-              </label>
-              <textarea
-                aria-describedby="import-text-help"
-                className="textarea"
-                id="import-text"
-                onChange={(event) => setText(event.target.value)}
-                rows={6}
-                value={text}
-              />
-              <p className="help" id="import-text-help">
-                Paste one card per line, such as 4 Lightning Bolt.
-              </p>
-            </div>
-          ) : file ? (
-            <div className="psl-import-selected-file">
-              <span>Selected file: {file.name}</span>
-              <button className="button psl-vault-toolbar-button" onClick={removeFile} type="button">
-                Remove file
-              </button>
-            </div>
-          ) : (
-            // Drag and drop is an extra; the labelled input below is the full keyboard path.
-            <div
-              aria-label="File upload"
-              className="psl-import-drop-zone"
-              onDragOver={(event) => event.preventDefault()}
-              onDrop={handleDrop}
-              role="group"
-            >
-              <p>Drag and drop a file here, or choose one.</p>
-              <label className="label" htmlFor="import-file">
-                Choose a file
-              </label>
-              <input
-                accept={SUPPORTED_EXTENSIONS.join(",")}
-                aria-describedby="import-file-help"
-                id="import-file"
-                onChange={handleFileChange}
-                ref={fileInputRef}
-                type="file"
-              />
-              <p className="help" id="import-file-help">
-                Supported files: {SUPPORTED_EXTENSIONS.join(", ")}
-              </p>
-            </div>
-          )}
-          {fileError ? (
-            <p className="help is-danger" role="alert">
-              {fileError}
-            </p>
-          ) : null}
-          {weeklyAdd ? null : (
-            <fieldset aria-required="true" className="psl-import-fieldset" role="radiogroup">
-              <legend className="label">Destination</legend>
-              {DESTINATIONS.map((option) => (
-                <label className="radio" key={option.value}>
-                  <input
-                    checked={destination === option.value}
-                    name="import-destination"
-                    onChange={() => setDestination(option.value)}
-                    type="radio"
+          <div className="psl-import-step">
+            <div className="psl-import-main">
+              <StepHeading className="psl-import-step-heading" ref={stepHeadingRef} tabIndex={-1}>
+                {weeklyAdd ? "Choose a source" : "Choose a source and destination"}
+              </StepHeading>
+              <fieldset className="psl-import-fieldset" role="radiogroup">
+                {/* A phone's tabs go without the title over them. */}
+                <legend className={isPhone ? "is-sr-only" : "label"}>Source</legend>
+                <div className="psl-vault-pane-tabs psl-import-tabs">
+                  {SOURCES.map(({ Icon, label, value }) => (
+                    <label
+                      className={source === value ? "psl-vault-pane-tab is-active" : "psl-vault-pane-tab"}
+                      key={value}
+                    >
+                      <input
+                        checked={source === value}
+                        name="import-source"
+                        onChange={() => chooseSource(value)}
+                        type="radio"
+                      />
+                      <Icon aria-hidden="true" className="psl-vault-icon" size={16} />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              {source === "text" ? (
+                <div>
+                  <label className="label" htmlFor="import-text">
+                    Card list
+                  </label>
+                  <textarea
+                    aria-describedby="import-text-help"
+                    className="textarea"
+                    id="import-text"
+                    onChange={(event) => setText(event.target.value)}
+                    rows={6}
+                    value={text}
                   />
-                  <span>{option.label}</span>
-                </label>
-              ))}
-            </fieldset>
-          )}
-          {previewAlert}
+                  <p className="help" id="import-text-help">
+                    Paste one card per line, such as 4 Lightning Bolt.
+                  </p>
+                </div>
+              ) : file ? (
+                <div className="psl-import-file">
+                  <FileText aria-hidden="true" className="psl-vault-icon" size={16} />
+                  <p>Selected file: {file.name}</p>
+                  <button className="button is-small" onClick={removeFile} type="button">
+                    Remove file
+                  </button>
+                </div>
+              ) : (
+                <div>
+                  {/* Drag and drop is an extra; the labelled input is the full keyboard path. */}
+                  <div
+                    aria-label="File upload"
+                    className="psl-import-drop-zone"
+                    onDragOver={(event) => event.preventDefault()}
+                    onDrop={handleDrop}
+                    role="group"
+                  >
+                    <Upload aria-hidden="true" className="psl-vault-icon" size={24} />
+                    <p>Drag and drop a file here, or choose one.</p>
+                    {/* The file input lies unseen over its label, so the button takes its clicks and focus. */}
+                    <label className="button is-small psl-import-choose-file">
+                      Choose a file
+                      <input
+                        accept={SUPPORTED_EXTENSIONS.join(",")}
+                        aria-describedby="import-file-help"
+                        onChange={handleFileChange}
+                        ref={fileInputRef}
+                        type="file"
+                      />
+                    </label>
+                  </div>
+                  {/* Keyed apart, so the error is a new element and its alert is announced. */}
+                  {fileError ? (
+                    <p className="help psl-import-error" id="import-file-help" key="error" role="alert">
+                      {fileError}
+                    </p>
+                  ) : (
+                    <p className="help" id="import-file-help" key="help">
+                      Supported files: {SUPPORTED_EXTENSIONS.join(", ")}
+                    </p>
+                  )}
+                </div>
+              )}
+              {previewAlert}
+            </div>
+            {weeklyAdd ? null : (
+              <fieldset aria-required="true" className="psl-import-fieldset psl-import-side" role="radiogroup">
+                <legend className={isPhone ? "label" : "psl-import-side-title"}>Destination</legend>
+                {DESTINATIONS.map(({ hint, label, value }) => (
+                  <div className="psl-import-option" key={value}>
+                    <input
+                      aria-describedby={`import-${value}-hint`}
+                      checked={destination === value}
+                      className="psl-radio"
+                      id={`import-${value}`}
+                      name="import-destination"
+                      onChange={() => setDestination(value)}
+                      type="radio"
+                    />
+                    <label htmlFor={`import-${value}`}>{label}</label>
+                    <small id={`import-${value}-hint`}>{hint}</small>
+                  </div>
+                ))}
+              </fieldset>
+            )}
+          </div>
         </fieldset>
       </form>
     );
@@ -691,8 +790,31 @@ export function ImportWizardDialog(
   return (
     <>
       <ConfirmationDialog
-        actions={actions}
-        closeAriaLabel="Close import"
+        header={
+          <header className="psl-panel-header psl-import-header">
+            <img alt="" src="/psl-symbol.png" />
+            <Title className="psl-panel-title" id="import-wizard-heading">
+              Import cards
+            </Title>
+            <ImportSteps
+              current={step}
+              hasWorksheet={preview !== null && (preview.status === "worksheet_required" || worksheetStep !== null)}
+            />
+            {/* New buttons for each step: a reused one fades from its last color, and the click on Continue would submit the confirmation. */}
+            <div className="psl-panel-actions" key={step}>
+              {actions}
+            </div>
+            {props.inWindow ? null : (
+              <button
+                aria-label="Close import"
+                className="psl-vault-modal-close"
+                disabled={isPending}
+                onClick={onClose}
+                type="button"
+              />
+            )}
+          </header>
+        }
         headingId="import-wizard-heading"
         inWindow={props.inWindow}
         isOpen
@@ -700,17 +822,14 @@ export function ImportWizardDialog(
         onClose={onClose}
         title="Import cards"
       >
-        {props.windowBlocked ? <WindowBlockedNote /> : null}
-        {content}
+        <div className="psl-import-body">
+          {props.windowBlocked ? <WindowBlockedNote /> : null}
+          {props.notice}
+          {content}
+        </div>
       </ConfirmationDialog>
       {/* The result's success message, as for every other change (#361). */}
-      {result && props.weeklyAdd === undefined ? (
-        <ToastNotification tone="success">
-          {result.destination === "profile_vault"
-            ? `Added ${countLabel(result.rows, "row")}, ${countLabel(result.quantity, "card")} in total, to My Vault.`
-            : `Created ${result.deck.name} with ${countLabel(result.deck.cardCount, "card")}.`}
-        </ToastNotification>
-      ) : null}
+      {resultText ? <ToastNotification tone="success">{resultText}</ToastNotification> : null}
     </>
   );
 }
@@ -780,16 +899,20 @@ export function ImportWindow() {
   }
 
   return (
-    <ViewerWindowFrame title="Import cards">
-      {wasAnnouncementLost ? <p className="notification is-warning is-light">{ANNOUNCEMENT_LOST_NOTE}</p> : null}
-      {openerError ? (
-        <p className="notification is-warning is-light" role="alert">
-          {openerError}
-        </p>
-      ) : null}
+    <ViewerWindowFrame hasOwnHeader title="Import cards">
       <ImportWizardDialog
         inWindow
         isOpeningDeck={isOpeningDeck}
+        notice={
+          <>
+            {wasAnnouncementLost ? <p className="notification is-warning is-light">{ANNOUNCEMENT_LOST_NOTE}</p> : null}
+            {openerError ? (
+              <p className="notification is-warning is-light" role="alert">
+                {openerError}
+              </p>
+            ) : null}
+          </>
+        }
         onClose={() => window.close()}
         onDeckImported={(deck) => setWasAnnouncementLost(!announce({ deck, type: "profile-deck-imported" }))}
         onOpenDeck={(deckId) => void openDeck(deckId)}
