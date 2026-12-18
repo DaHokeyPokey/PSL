@@ -9925,7 +9925,7 @@ describe("Season page as its mockup (#785)", () => {
     expect(
       wrongLooks(within(own).getByText("#2"), [
         ["font-size", "0.71875rem"],
-        ["color", "var(--psl-text-disabled)"],
+        ["color", "var(--psl-text-muted)"],
         ["margin-right", "-4px"]
       ])
     ).toEqual([]);
@@ -10214,6 +10214,54 @@ describe("Season page as its mockup (#785)", () => {
     expect(
       wrongLooks(within(champion).getByRole("img", { name: "Planeswalker profile picture" }), [["width", "38px"], ["height", "38px"]])
     ).toEqual([]);
+  });
+
+  it("puts the champion's games first when they won the final from the second seat (56)", async () => {
+    const { playoff_bracket: bracket } = playoffBracketEnvelope("finalized") as {
+      playoff_bracket: { matches: Array<Record<string, unknown>> };
+    };
+    const { result } = matchResultEnvelope("confirmed", [], "match-5") as { result: Record<string, unknown> };
+    seasonPageFetch({
+      bracket: {
+        playoff_bracket: {
+          ...bracket,
+          matches: bracket.matches.map((match) =>
+            match.match_id === "match-5" ? { ...match, player_one_user_id: "user-2", player_two_user_id: "user-1" } : match
+          )
+        }
+      },
+      result: { result: { ...result, player_one_game_wins: 1, player_two_game_wins: 2 } },
+      season: seasonWith({ lifecycle_phase: "archive_ready", status: "completed" })
+    });
+
+    renderAt("/seasons/season-1");
+
+    const champion = await screen.findByRole("region", { name: "Champion" });
+    expect(await within(champion).findByText("Won the final 2-1 · 1-0 in the regular season")).toBeTruthy();
+  });
+
+  it("names the champion and their record when the final's result can't be read (56)", async () => {
+    const fetchMock = seasonPageFetch({
+      bracket: playoffBracketEnvelope("finalized"),
+      season: seasonWith({ lifecycle_phase: "archive_ready", status: "completed" })
+    });
+    const pageAnswer = fetchMock.getMockImplementation() as (input: RequestInfo | URL) => Promise<Response>;
+    const refused = vi.fn(() => jsonResponse({ error: { code: "internal_error", message: "Broken." } }, { status: 500 }));
+    fetchMock.mockImplementation((input: RequestInfo | URL) =>
+      String(input).endsWith("/matches/match-5/result") ? Promise.resolve(refused()) : pageAnswer(input)
+    );
+
+    renderAt("/seasons/season-1");
+
+    const champion = await screen.findByRole("region", { name: "Champion" });
+    await waitFor(() => expect(refused).toHaveBeenCalled());
+    // Let the refusal reach the page before reading it.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(part(champion, ".psl-season-champion-record").textContent).toBe("1-0 in the regular season");
+    expect(within(champion).getByText("Planeswalker")).toBeTruthy();
+    expect(screen.queryByText("Broken.")).toBeNull();
   });
 
   it("holds the band's and the panels' space while the season loads (57)", async () => {
