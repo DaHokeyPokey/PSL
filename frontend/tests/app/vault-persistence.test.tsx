@@ -3107,6 +3107,255 @@ describe("Vault and season persistence", () => {
     expect(document.activeElement).toBe(page.weeklyAdd);
   });
 
+  it("removes nothing when a refresh changed the pick its Remove step is about, until the player asks again (#809)", async () => {
+    const page = await openCheckedWeeklyAddWindow("Lightning Bolt");
+    const remove = within(page.weeklyAdd).getByRole("button", { name: "Remove Lightning Bolt from Weekly Add" });
+    await page.user.click(remove);
+    const step = await findStepDialog("Remove pick");
+    page.saveElsewhere(["Lightning Bolt", 2]);
+    page.announce();
+    await within(page.weeklyAdd).findByText(/^2 cards · /);
+
+    await confirmStep(page.user, "Remove pick");
+
+    expect((await within(step).findByRole("alert")).textContent).toBe(PICK_CHANGED_ERROR);
+    expect(weeklyAddPickRows(page.weeklyAdd)).toEqual([["2", "Lightning Bolt", "M10", "nonfoil"]]);
+    await page.user.click(within(step).getByRole("button", { name: "Cancel" }));
+    expect(document.activeElement).toBe(remove);
+
+    await page.user.click(remove);
+    await confirmStep(page.user, "Remove pick");
+    expect(await within(page.weeklyAdd).findByText("No cards picked yet.")).toBeTruthy();
+  });
+
+  it("removes nothing when a refresh added a finish of the card its tile's Remove step is about (#809)", async () => {
+    const page = await openCheckedWeeklyAddWindow("Lightning Bolt");
+    await page.select("Lightning Bolt");
+    const step = await findStepDialog("Remove pick");
+    page.saveElsewhere("Lightning Bolt", ["Lightning Bolt", 1, "foil"]);
+    page.announce();
+    await within(page.weeklyAdd).findByText(/^2 cards · /);
+
+    await confirmStep(page.user, "Remove pick");
+
+    expect((await within(step).findByRole("alert")).textContent).toBe(PICK_CHANGED_ERROR);
+    expect(weeklyAddPickRows(page.weeklyAdd)).toEqual([
+      ["1", "Lightning Bolt", "M10", "nonfoil"],
+      ["1", "Lightning Bolt", "M10", "foil"]
+    ]);
+    await page.user.click(within(step).getByRole("button", { name: "Cancel" }));
+
+    await page.select("Lightning Bolt");
+    await confirmStep(page.user, "Remove pick");
+    expect(await within(page.weeklyAdd).findByText("No cards picked yet.")).toBeTruthy();
+  });
+
+  it("says so when a refresh took out the pick its Remove step is about, and keeps the focus in the Weekly Add (#809)", async () => {
+    const page = await openCheckedWeeklyAddWindow("Lightning Bolt");
+    await page.user.click(within(page.weeklyAdd).getByRole("button", { name: "Remove Lightning Bolt from Weekly Add" }));
+    const step = await findStepDialog("Remove pick");
+    page.saveElsewhere("Counterspell");
+    page.announce();
+    await waitFor(() => expect(page.pickedNames()).toEqual(["Counterspell"]));
+
+    await confirmStep(page.user, "Remove pick");
+
+    expect((await within(step).findByRole("alert")).textContent).toBe(PICK_CHANGED_ERROR);
+    await page.user.click(within(step).getByRole("button", { name: "Cancel" }));
+    expect(page.pickedNames()).toEqual(["Counterspell"]);
+    expect(document.activeElement).toBe(page.weeklyAdd);
+  });
+
+  it("removes the pick its Remove step is about when a refresh changed only other picks (#809)", async () => {
+    const page = await openCheckedWeeklyAddWindow("Lightning Bolt");
+    await page.user.click(within(page.weeklyAdd).getByRole("button", { name: "Remove Lightning Bolt from Weekly Add" }));
+    await findStepDialog("Remove pick");
+    page.saveElsewhere(["Lightning Bolt", 1, "foil"], "Lightning Bolt", "Counterspell");
+    page.announce();
+    await within(page.weeklyAdd).findByText(/^3 cards · /);
+
+    await confirmStep(page.user, "Remove pick");
+    expect(await screen.findByText("Pick removed from Weekly Add. Save Weekly Add to keep this.")).toBeTruthy();
+
+    expect(weeklyAddPickRows(page.weeklyAdd).map(([copies, name, , finish]) => [copies, name, finish])).toEqual([
+      ["1", "Lightning Bolt", "foil"],
+      ["1", "Counterspell", "nonfoil"]
+    ]);
+    await page.save();
+    expect(await screen.findByText(/^Weekly Add saved: 2 of 6 cards/)).toBeTruthy();
+  });
+
+  it("takes a pick with no copies as removed when a refresh dropped its row first (#809)", async () => {
+    const page = await openCheckedWeeklyAddWindow("Lightning Bolt");
+    await page.select("Ornithopter");
+    stepPick(page.weeklyAdd, "Ornithopter", -1);
+    await page.user.click(within(page.weeklyAdd).getByRole("button", { name: "Remove Ornithopter from Weekly Add" }));
+    await findStepDialog("Remove pick");
+    page.saveElsewhere("Lightning Bolt", "Counterspell");
+    page.announce();
+    await waitFor(() => expect(page.pickedNames()).toEqual(["Lightning Bolt", "Counterspell"]));
+
+    await confirmStep(page.user, "Remove pick");
+
+    expect(await screen.findByText("Pick removed from Weekly Add. Save Weekly Add to keep this.")).toBeTruthy();
+    expect(page.pickedNames()).toEqual(["Lightning Bolt", "Counterspell"]);
+  });
+
+  it("builds on the saved picks once another window saved the same ones as these (#809)", async () => {
+    const page = await openCheckedWeeklyAddWindow("Lightning Bolt");
+    await page.select("Ornithopter");
+    page.saveElsewhere("Lightning Bolt", "Ornithopter");
+    page.announce();
+    // Both picks are saved now, so none of them counts on top of the season's saved cards.
+    await within(page.weeklyAdd).findByText(weeklyAddStat("Season 0 of 84 used"));
+
+    stepPick(page.weeklyAdd, "Ornithopter", 1);
+    expect(within(page.weeklyAdd).queryByText(STALE_PICKS_NOTE)).toBeNull();
+    await page.save();
+
+    expect(await screen.findByText(/^Weekly Add saved: 3 of 6 cards/)).toBeTruthy();
+    expect(page.sentVersions).toEqual(["lightning-bolt-m10-146 nonfoil 1, ornithopter-m10-221 nonfoil 1"]);
+  });
+
+  it("builds on the saved picks once the player's changes match them (#809)", async () => {
+    const page = await openCheckedWeeklyAddWindow("Lightning Bolt");
+    await page.select("Ornithopter");
+    page.saveElsewhere("Lightning Bolt", ["Ornithopter", 2]);
+    page.announce();
+    await within(page.weeklyAdd).findByText(STALE_PICKS_NOTE);
+
+    stepPick(page.weeklyAdd, "Ornithopter", 1);
+    expect(within(page.weeklyAdd).queryByText(STALE_PICKS_NOTE)).toBeNull();
+    stepPick(page.weeklyAdd, "Ornithopter", 1);
+    expect(within(page.weeklyAdd).queryByText(STALE_PICKS_NOTE)).toBeNull();
+    await page.save();
+
+    expect(await screen.findByText(/^Weekly Add saved: 4 of 6 cards/)).toBeTruthy();
+    expect(page.sentVersions).toEqual(["lightning-bolt-m10-146 nonfoil 1, ornithopter-m10-221 nonfoil 2"]);
+  });
+
+  it("reads the saved picks again after a refused save could not, and keeps the player's until they load them (#809)", async () => {
+    const page = await openCheckedWeeklyAddWindow("Lightning Bolt");
+    await page.select("Ornithopter");
+    page.saveElsewhere("Lightning Bolt", "Counterspell");
+    page.beforeReads(failRead);
+    await page.save();
+
+    const note = await within(page.weeklyAdd).findByText(FAILED_READ_NOTE);
+    expect(note.getAttribute("role")).toBe("status");
+    await page.user.click(within(await findStepDialog("Save Weekly Add")).getByRole("button", { name: "Cancel" }));
+    const button = within(page.weeklyAdd).getByRole("button", { name: "Try again" });
+    const readsBefore = page.reads();
+    await page.user.click(button);
+    await waitFor(() => expect(page.reads()).toBe(readsBefore + 1));
+    expect(note.textContent).toBe(FAILED_READ_NOTE);
+
+    page.beforeReads(() => undefined);
+    await page.user.click(button);
+    expect(await within(page.weeklyAdd).findByText(STALE_PICKS_NOTE)).toBe(note);
+    expect(button.textContent).toBe("Load saved picks");
+    expect(document.activeElement).toBe(button);
+    expect(page.pickedNames()).toEqual(["Lightning Bolt", "Ornithopter"]);
+    expect(page.sentVersions).toHaveLength(1);
+
+    await page.user.click(button);
+    expect(page.pickedNames()).toEqual(["Lightning Bolt", "Counterspell"]);
+    expect(within(page.weeklyAdd).queryByRole("status")).toBeNull();
+    expect(page.sentVersions).toHaveLength(1);
+  });
+
+  it("does not load the saved picks on the second click of a double-click on Try again (#809)", async () => {
+    const page = await openCheckedWeeklyAddWindow("Lightning Bolt");
+    await page.select("Ornithopter");
+    page.saveElsewhere("Lightning Bolt", "Counterspell");
+    page.beforeReads(failRead);
+    await page.save();
+    await within(page.weeklyAdd).findByText(FAILED_READ_NOTE);
+    await page.user.click(within(await findStepDialog("Save Weekly Add")).getByRole("button", { name: "Cancel" }));
+    page.beforeReads(() => undefined);
+
+    const button = within(page.weeklyAdd).getByRole("button", { name: "Try again" });
+    fireEvent.click(button, { detail: 1 });
+    await within(page.weeklyAdd).findByText(STALE_PICKS_NOTE);
+    fireEvent.click(button, { detail: 2 });
+    expect(page.pickedNames()).toEqual(["Lightning Bolt", "Ornithopter"]);
+    expect(button.textContent).toBe("Load saved picks");
+
+    fireEvent.click(button, { detail: 1 });
+    expect(page.pickedNames()).toEqual(["Lightning Bolt", "Counterspell"]);
+
+    // Enter on the focused button loads them too.
+    await page.select("Ornithopter");
+    page.saveElsewhere("Serra Angel");
+    page.announce();
+    (await within(page.weeklyAdd).findByRole("button", { name: "Load saved picks" })).focus();
+    await page.user.keyboard("{Enter}");
+    expect(page.pickedNames()).toEqual(["Serra Angel"]);
+  });
+
+  it("keeps the failed-read note through a refresh sent before the save was refused, but not a later one (#809)", async () => {
+    const page = await openCheckedWeeklyAddWindow("Lightning Bolt");
+    await page.select("Ornithopter");
+    let answerRefresh = () => undefined as void;
+    page.beforeReads(() => new Promise<void>((resolve) => (answerRefresh = resolve)));
+    const readsBefore = page.reads();
+    page.announce();
+    await waitFor(() => expect(page.reads()).toBe(readsBefore + 1));
+    page.saveElsewhere("Lightning Bolt", "Counterspell");
+    page.beforeReads(failRead);
+    await page.save();
+    await within(page.weeklyAdd).findByText(FAILED_READ_NOTE);
+
+    await act(async () => answerRefresh());
+    expect(within(page.weeklyAdd).getByText(FAILED_READ_NOTE)).toBeTruthy();
+
+    page.beforeReads(() => undefined);
+    page.announce();
+    expect(await within(page.weeklyAdd).findByText(STALE_PICKS_NOTE)).toBeTruthy();
+  });
+
+  it("drops the failed-read note once a save goes through or the week changes (#809)", async () => {
+    const page = await openCheckedWeeklyAddWindow("Lightning Bolt");
+    page.openWeeks(1, 2);
+    page.announce();
+    await within(page.weeklyAdd).findByRole("option", { name: /^Week 1/ });
+    const refuse = async () => {
+      page.saveElsewhere("Counterspell");
+      await page.save();
+      await within(page.weeklyAdd).findByText(FAILED_READ_NOTE);
+    };
+    page.beforeReads(failRead);
+    await page.select("Ornithopter");
+    await refuse();
+    // The other device put back the picks these were built on.
+    page.saveElsewhere("Lightning Bolt");
+    await confirmStep(page.user, "Save Weekly Add");
+    expect(await screen.findByText(/^Weekly Add saved: 2 of 6 cards/)).toBeTruthy();
+    expect(within(page.weeklyAdd).queryByText(FAILED_READ_NOTE)).toBeNull();
+
+    stepPick(page.weeklyAdd, "Ornithopter", 1);
+    await refuse();
+    await page.user.click(within(await findStepDialog("Save Weekly Add")).getByRole("button", { name: "Cancel" }));
+    page.beforeReads(() => undefined);
+    await page.user.selectOptions(within(page.weeklyAdd).getByRole("combobox", { name: "Week" }), "2");
+    await confirmStep(page.user, "Switch without saving");
+    await waitFor(() => expect(page.pickedNames()).toEqual(["Counterspell"]));
+    expect(within(page.weeklyAdd).queryByText(FAILED_READ_NOTE)).toBeNull();
+  });
+
+  it("says nothing when a refresh with unsaved picks fails and no save was refused (#809)", async () => {
+    const page = await openCheckedWeeklyAddWindow("Lightning Bolt");
+    await page.select("Ornithopter");
+    page.beforeReads(failRead);
+    const readsBefore = page.reads();
+    page.announce();
+    await waitFor(() => expect(page.reads()).toBe(readsBefore + 1));
+    await act(async () => undefined);
+
+    expect(within(page.weeklyAdd).queryByText(FAILED_READ_NOTE)).toBeNull();
+    expect(page.pickedNames()).toEqual(["Lightning Bolt", "Ornithopter"]);
+  });
+
   it("shows a Weekly Add save as saved when other windows cannot be told, with a note that they may not update", async () => {
     // No BroadcastChannel, and storage refuses the message, as a full or denied localStorage does.
     vi.stubGlobal("BroadcastChannel", undefined);
@@ -5618,6 +5867,9 @@ type WeeklyPutBody = {
 
 type SavedPick = { card: { id: string }; finish: string; quantity: number };
 
+// One nonfoil copy of the named card, or a pick with its copies and finish.
+type PickFixture = string | [name: string, copies: number, finish?: string];
+
 // Stands in for the server's digest of a week's saved picks (#809): the same picks, in any order, give the same version.
 function picksVersion(items: unknown[]): string {
   return (
@@ -5800,16 +6052,18 @@ function mountHeldWeeklyAddWindow({ holdFirstLoad = false } = {}) {
 }
 
 // A Weekly Add window for Pre-Week 1 on a server that, as upsert_weekly_submission does (#809), refuses a list that
-// differs from the saved picks unless it was built on them. `saveElsewhere` saves one copy of each named card from
-// another device, and `announce` tells this page about it as another window of this browser would.
-async function openCheckedWeeklyAddWindow(...names: string[]) {
-  const onePickOf = (name: string) => ({
-    card: BASE_SEARCH_CARDS.find((card) => card.name === name) as SearchCardFixture,
-    finish: "nonfoil",
-    quantity: 1
-  });
-  let saved = names.map(onePickOf);
+// differs from the saved picks unless it was built on them. `saveElsewhere` saves these picks from another device, and
+// `announce` tells this page about it as another window of this browser would. `beforeReads` runs before each read of
+// the week answers, so a test can fail or hold it.
+async function openCheckedWeeklyAddWindow(...picks: PickFixture[]) {
+  const pickOf = (pick: PickFixture) => {
+    const [name, quantity = 1, finish = "nonfoil"] = typeof pick === "string" ? [pick] : pick;
+    return { card: BASE_SEARCH_CARDS.find((card) => card.name === name) as SearchCardFixture, finish, quantity };
+  };
+  let saved = picks.map(pickOf);
   let weeks: Partial<WeeklyAllowanceFixture> = {};
+  let beforeRead: () => Promise<void> | void = () => undefined;
+  let reads = 0;
   const sentVersions: unknown[] = [];
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
@@ -5833,7 +6087,7 @@ async function openCheckedWeeklyAddWindow(...names: string[]) {
       saved = sent;
     }
     const copies = saved.reduce((total, { quantity }) => total + quantity, 0);
-    return jsonResponse({
+    const response = jsonResponse({
       ...weeklySubmissionEnvelope(saved, {
         ...EMPTY_WEEK_ALLOWANCE,
         submitted_cards: copies,
@@ -5842,6 +6096,11 @@ async function openCheckedWeeklyAddWindow(...names: string[]) {
       }),
       deck_changes: []
     });
+    if (init?.method !== "PUT") {
+      reads += 1;
+      await beforeRead();
+    }
+    return response;
   }) as unknown as typeof fetch;
   const otherPage = new BroadcastChannel("psl");
   onTestFinished(() => otherPage.close());
@@ -5856,16 +6115,31 @@ async function openCheckedWeeklyAddWindow(...names: string[]) {
   return {
     announce: () =>
       otherPage.postMessage({ deckIds: [], from: "season-page", seasonId: "season-1", type: "season-pool-changed" }),
+    beforeReads: (run: typeof beforeRead) => {
+      beforeRead = run;
+    },
     lockWeek: () => {
       weeks = { locked_weeks: [{ week_number: 1, submitted_cards: saved.length }], open_weeks: [] };
     },
+    openWeeks: (...weekNumbers: number[]) => {
+      weeks = {
+        open_weeks: weekNumbers.map((week_number) => ({
+          week_number,
+          closes_at: "2026-06-09T04:00:00Z",
+          closes_with: "round_end",
+          eligible: true,
+          submitted_cards: saved.length
+        }))
+      };
+    },
     pickedNames: () => weeklyAddPickRows(weeklyAdd).map(([, name]) => name),
+    reads: () => reads,
     save: async () => {
       await user.click(within(weeklyAdd).getByRole("button", { name: SAVE_WEEKLY_ADD }));
       await confirmStep(user, "Save Weekly Add");
     },
-    saveElsewhere: (...nextNames: string[]) => {
-      saved = nextNames.map(onePickOf);
+    saveElsewhere: (...nextPicks: PickFixture[]) => {
+      saved = nextPicks.map(pickOf);
     },
     savedNames: () => saved.map(({ card }) => card.name),
     select: (name: string) => user.click(within(weeklyAdd).getByRole("checkbox", { name: `Select ${name}` })),
@@ -5878,6 +6152,15 @@ async function openCheckedWeeklyAddWindow(...names: string[]) {
 const STALE_PICKS_NOTE =
   "This week's picks changed since the page loaded them, so your changes aren't saved. " +
   "Loading the saved picks drops your changes.";
+const FAILED_READ_NOTE =
+  "This week's picks changed since the page loaded them, so your changes aren't saved. " +
+  "The saved picks could not be loaded.";
+const PICK_CHANGED_ERROR =
+  "This pick changed while you were deciding, so nothing was removed. Cancel and check your picks.";
+
+function failRead() {
+  throw new TypeError("Failed to fetch");
+}
 
 // The season workspace with its Weekly Add ready to open, and the Season Pool and Decks open when asked for.
 async function mountWeeklyAddVault({

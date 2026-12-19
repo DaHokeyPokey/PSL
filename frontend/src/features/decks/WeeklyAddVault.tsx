@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useEffect, useRef, useState, type Dispatch, type DragEvent, type SetStateAction } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type DragEvent, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 
 import { searchCards, type CardSearchItem, type CardSearchOrder, type CardSearchResponse } from "../../api/cards";
@@ -86,6 +86,11 @@ export function WeeklyAddVault({
   const [draggedCard, setDraggedCard] = useState<CardSearchItem | null>(null);
   const [isOverPicks, setIsOverPicks] = useState(false);
   const picksRef = useRef<HTMLElement>(null);
+  // The picks as they are now, for a confirm step, which keeps the render it opened in.
+  const draftItemsRef = useRef(draftItems);
+  useLayoutEffect(() => {
+    draftItemsRef.current = draftItems;
+  });
   const { order, page, pageSize } = filters;
 
   useEffect(() => {
@@ -221,21 +226,37 @@ export function WeeklyAddVault({
     }
   }
 
-  function confirmRemovePick(name: string, remove: () => void) {
+  // A refresh can replace the picks while the step is open, so it removes only the copies it asked about (#809).
+  function confirmRemovePick(name: string, isRemoved: (item: WeeklyAddDraftItem) => boolean, remove: () => void) {
+    const removedCopies = (draft: WeeklyAddDraft) =>
+      Object.values(draft)
+        .filter((item) => item.quantity > 0 && isRemoved(item))
+        .map((item) => `${item.finish} ${item.quantity}`)
+        .sort()
+        .join();
+    const askedCopies = removedCopies(draftItems);
     confirmAction({
       confirmLabel: "Remove pick",
       danger: true,
       message: `Remove ${name} from this Weekly Add?`,
-      run: remove,
+      run: () => {
+        if (removedCopies(draftItemsRef.current) !== askedCopies) {
+          throw new Error(
+            "This pick changed while you were deciding, so nothing was removed. Cancel and check your picks."
+          );
+        }
+        remove();
+      },
       success: "Pick removed from Weekly Add. Save Weekly Add to keep this.",
       title: "Remove pick"
     });
   }
 
   function removeCard(card: CardSearchItem) {
-    confirmRemovePick(card.name, () =>
+    const isCard = (item: WeeklyAddDraftItem) => item.card.id === card.id;
+    confirmRemovePick(card.name, isCard, () =>
       onDraftItemsChange((current) =>
-        Object.fromEntries(Object.entries(current).filter(([, item]) => item.card.id !== card.id))
+        Object.fromEntries(Object.entries(current).filter(([, item]) => !isCard(item)))
       )
     );
   }
@@ -243,7 +264,8 @@ export function WeeklyAddVault({
   // Remove deletes the row holding the focused button, so focus the next row's Remove, else the previous row's.
   // A page left empty falls back to page 1 or the empty text, so focus the list itself instead.
   function removePick(key: string, row: number, item: WeeklyAddDraftItem) {
-    confirmRemovePick(pickLabel(item), () => {
+    const isPick = (pick: WeeklyAddDraftItem) => weeklyAddPickKey(pick.card.id, pick.finish) === key;
+    confirmRemovePick(pickLabel(item), isPick, () => {
       const pageEmpties = pagePicks.length === 1;
       flushSync(() =>
         onDraftItemsChange((current) => Object.fromEntries(Object.entries(current).filter(([pickKey]) => pickKey !== key)))

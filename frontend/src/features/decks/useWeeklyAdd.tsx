@@ -82,9 +82,15 @@ export function useWeeklyAdd(
   const [isWeeklyImportOpen, setIsWeeklyImportOpen] = useState(false);
   const [weeklyDraftItems, setWeeklyDraftItems] = useState<WeeklyAddDraft>({});
   // The version of the saved picks the draft was built on, which its save sends (#809). It moves only when the draft
-  // is replaced: a refresh that keeps unsaved picks must not make them look built on the newest ones.
+  // is replaced by the saved picks or comes to equal them: a refresh that keeps other unsaved picks must not make them
+  // look built on the newest ones.
   const [draftVersion, setDraftVersion] = useState<string | null>(null);
-  const { awaitingRequest, cancelAction, confirmAction, confirmElements, showSuccess } = useConfirmAction();
+  // The read after a refused save that failed, by its number in submissionSequenceRef; null once a later one is in.
+  const [failedRead, setFailedRead] = useState<number | null>(null);
+  const { awaitingRequest, cancelAction, confirmAction, confirmElements, showSuccess } = useConfirmAction({
+    // Removing a pick has moved the focus by then; cancelling once a refresh took the pick out has not (#809).
+    fallbackFocus: () => (document.activeElement === document.body ? weeklyAddPanel() : null)
+  });
   // The last confirm step that changes or saves the week's picks.
   const editStepRef = useRef<ConfirmActionRequest | null>(null);
   const [inspectedCard, setInspectedCard] = useState<VaultCardSummary | null>(null);
@@ -169,6 +175,7 @@ export function useWeeklyAdd(
     setWeeklySubmission(null);
     setWeeklyDraftItems({});
     setDraftVersion(null);
+    setFailedRead(null);
     setIsSavingWeeklyAdd(false);
     setWeeklySubmissionError(null);
     if (!keepWeeklyAddOpenRef.current) {
@@ -228,8 +235,8 @@ export function useWeeklyAdd(
   // The saved picks and allowance as the server has them now; picks the player changed and has not saved stay.
   // A refresh answer older than the last refresh or save taken in is stale, and dropped. With `followNewestWeek`
   // it moves to a week opened since, as the first load does, unless the Weekly Add is open or holds unsaved picks
-  // by the time it answers: those keep their week (#704).
-  function refreshOpenSubmission(refreshSeasonId: string, followNewestWeek = false) {
+  // by the time it answers: those keep their week (#704). With `tellFailure`, a failed one offers to try again.
+  function refreshOpenSubmission(refreshSeasonId: string, { followNewestWeek = false, tellFailure = false } = {}) {
     const period = weeklyPeriodRef.current;
     const sequence = ++submissionSequenceRef.current;
     void loadWeeklySubmission({ seasonId: refreshSeasonId, weekNumber: currentWeekNumber }).then(
@@ -239,6 +246,8 @@ export function useWeeklyAdd(
         }
         submissionTakenRef.current = sequence;
         setWeeklySubmissionError(null);
+        // One sent before the failed read may hold the picks from before the refusal.
+        setFailedRead((failed) => (failed !== null && sequence < failed ? failed : null));
         showWeeks(refreshSeasonId, submission.allowance);
         const newestWeek = newestWeekNumber(submission.allowance);
         const mayMoveWeek =
@@ -253,7 +262,11 @@ export function useWeeklyAdd(
         }
       },
       // The open picks keep the allowance they show; their save is checked against the server's.
-      () => undefined
+      () => {
+        if (tellFailure && weeklyPeriodRef.current === period && sequence >= submissionTakenRef.current) {
+          setFailedRead(sequence);
+        }
+      }
     );
   }
 
@@ -261,7 +274,7 @@ export function useWeeklyAdd(
   // weeks and deadline load again in place. An open Weekly Add keeps its week and unsaved picks.
   function refresh() {
     if (seasonId) {
-      refreshOpenSubmission(seasonId, !isWeeklyAddOpen);
+      refreshOpenSubmission(seasonId, { followNewestWeek: !isWeeklyAddOpen });
     }
   }
 
@@ -346,6 +359,13 @@ export function useWeeklyAdd(
   // Another window or device saved the week since, so the server refuses to save these over it (#809).
   const isDraftStale =
     isOpenWeek && picksDiffer && weeklySubmission !== null && weeklySubmission.version !== draftVersion;
+  const hasFailedRead = isOpenWeek && failedRead !== null;
+  // A refresh or the player's own changes can make the picks equal the saved ones.
+  useEffect(() => {
+    if (weeklySubmission !== null && !picksDiffer) {
+      setDraftVersion(weeklySubmission.version);
+    }
+  }, [picksDiffer, weeklySubmission]);
   // Read when a reload lands, so it never replaces picks the player changed while it was out,
   // nor moves a Weekly Add opened while it was out to another week.
   const picksDifferRef = useRef(false);
@@ -472,6 +492,7 @@ export function useWeeklyAdd(
         submissionTakenRef.current = ++submissionSequenceRef.current;
         setWeeklySubmission(submission);
         showSavedPicks(submission);
+        setFailedRead(null);
         if (hasOverlappingRefresh) {
           // It may have seen a week lock after this save went through: the weeks shown stay until they load again.
           refreshOpenSubmission(seasonId);
@@ -495,7 +516,7 @@ export function useWeeklyAdd(
         }
         // Brings in the picks saved meanwhile, and with them the offer to load them; the player's own stay (#809).
         if (error instanceof ApiClientError && error.code === "weekly_submission_stale") {
-          refreshOpenSubmission(seasonId);
+          refreshOpenSubmission(seasonId, { tellFailure: true });
         }
         throw new Error(safeSeasonError(error, "Weekly Add could not be saved."));
       })
@@ -504,6 +525,20 @@ export function useWeeklyAdd(
           setIsSavingWeeklyAdd(false);
         }
       });
+  }
+
+  // The notice's one button, so it keeps the focus: it reads the saved picks again after a failed read, and only a
+  // separate click replaces the player's picks with them (#809).
+  function loadSavedPicks(event: MouseEvent<HTMLButtonElement>) {
+    if (!seasonId || weeklySubmission === null) {
+      return;
+    }
+    if (hasFailedRead) {
+      refreshOpenSubmission(seasonId, { tellFailure: true });
+    } else if (event.detail <= 1) {
+      // The second click of a double-click on Try again can land here, once its read is in.
+      showSavedPicks(weeklySubmission);
+    }
   }
 
   // The button with its note and status error; the season workspace pins it to the page top.
@@ -637,20 +672,20 @@ export function useWeeklyAdd(
         onClose={closeWeeklyAdd}
         title="Weekly Add"
       >
-        {isDraftStale ? (
+        {isDraftStale || hasFailedRead ? (
           <div className="psl-error-strip">
             <span role="status">
-              This week&apos;s picks changed since the page loaded them, so your changes aren&apos;t saved. Loading the saved
-              picks drops your changes.
+              This week&apos;s picks changed since the page loaded them, so your changes aren&apos;t saved.{" "}
+              {hasFailedRead ? "The saved picks could not be loaded." : "Loading the saved picks drops your changes."}
             </span>
             <button
               className="button is-small"
               disabled={isSavingWeeklyAdd}
-              onClick={() => showSavedPicks(weeklySubmission)}
+              onClick={loadSavedPicks}
               ref={keepFocusInWeeklyAdd}
               type="button"
             >
-              Load saved picks
+              {hasFailedRead ? "Try again" : "Load saved picks"}
             </button>
           </div>
         ) : overageMessage || closedNote ? (
@@ -730,8 +765,12 @@ export function useWeeklyAdd(
   };
 }
 
+function weeklyAddPanel(): HTMLElement | null {
+  return document.getElementById("weekly-add-title")?.closest<HTMLElement>(".psl-headed-panel") ?? null;
+}
+
 function focusWeeklyAdd() {
-  document.getElementById("weekly-add-title")?.closest<HTMLElement>(".psl-headed-panel")?.focus();
+  weeklyAddPanel()?.focus();
 }
 
 // The ref of a button that can go while it has the focus, by its own click or by a refresh (#809).
