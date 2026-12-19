@@ -117,6 +117,13 @@
   --psl-chip-purple-border: rgba(141, 104, 204, 0.6);
   --psl-chip-purple-text: #e2d6f6;
   --psl-chip-done-bg: rgba(201, 163, 95, 0.16);
+  /* The mockups' Dispute chip, warning strip, season emblem and table rows (#785). The emblem is a dark seal in both themes. */
+  --psl-chip-red-bg: rgba(135, 59, 44, 0.3);
+  --psl-banner-red-bg: rgba(135, 59, 44, 0.22);
+  --psl-emblem-bg: radial-gradient(circle at 30% 30%, #3a2a14, #120d08);
+  --psl-emblem-text: #dfbd79;
+  --psl-row-line: color-mix(in srgb, var(--accent-gold) 8%, transparent);
+  --psl-row-own-bg: color-mix(in srgb, var(--accent-gold) 9%, transparent);
   --bulma-primary-h: 39deg;
   --bulma-primary-s: 48%;
   --bulma-primary-l: 58%;
@@ -182,6 +189,8 @@
   --psl-chip-purple-border: rgba(74, 45, 115, 0.55);
   --psl-chip-purple-text: #4a2d73;
   --psl-chip-done-bg: rgba(138, 100, 32, 0.16);
+  --psl-chip-red-bg: rgba(135, 59, 44, 0.2);
+  --psl-banner-red-bg: rgba(135, 59, 44, 0.14);
 }
 
 html {
@@ -2306,6 +2315,16 @@ a.button:where(:hover, :focus-visible) {
 
 .button.is-small.psl-button-icon {
   width: 1.875rem;
+}
+
+/* The mockups' week steps (#785): 32 by 34 beside a week field, 36 by 30 in a panel's head. */
+.button.psl-button-icon.psl-button-step {
+  width: 2rem;
+  min-block-size: 2.125rem;
+}
+
+.button.psl-button-icon.psl-button-low {
+  min-block-size: 1.875rem;
 }
 
 /* The mockups' .btn.primary keeps .btn's 1px border, which Bulma's primary drops (#791). */
@@ -4466,18 +4485,28 @@ a.button:where(:hover, :focus-visible) {
   grid-row: 2;
 }
 
-/* The season page (#704): a header band, the member's own week, then the players table beside the week's matches. */
-.psl-season-page {
+/* The season page (#704), in its mockup's sizes (#785): a header band, the member's own week, then the players table beside
+   the week's matches. Lines are as tall as their font, as the mockup's are. */
+.psl-season-page,
+.psl-season-loading {
   display: grid;
   gap: 1rem;
+  line-height: normal;
 }
 
-.psl-season-page > * {
+.psl-season-page > *,
+.psl-season-loading > * {
   min-width: 0;
 }
 
-.psl-season-page > *:not(:last-child) {
+.psl-season-page > *:not(:last-child),
+.psl-season-loading > *:not(:last-child) {
   margin-bottom: 0;
+}
+
+/* The Weekly Add opens inside its card and keeps its own lines. */
+.psl-season-page .modal {
+  line-height: var(--bulma-body-line-height);
 }
 
 .psl-season-band {
@@ -4485,28 +4514,32 @@ a.button:where(:hover, :focus-visible) {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.75rem 1rem;
+  padding: 0.875rem 1.125rem;
 }
 
-.psl-season-emblem {
+/* The mockups' .emblem, a dark seal in both themes: the Season band's and Home's (#785). */
+.psl-season-emblem,
+.psl-home-band-emblem {
   display: grid;
   flex: none;
   place-items: center;
-  width: 3.25rem;
-  height: 3.25rem;
-  border: 1px solid var(--psl-gold);
+  width: 52px;
+  height: 52px;
+  border: 1px solid var(--accent-gold);
   border-radius: 12px;
-  background: var(--psl-surface-raised);
-  color: var(--psl-gold);
+  background: var(--psl-emblem-bg);
+  color: var(--psl-emblem-text);
   font-family: var(--psl-font-display);
   font-size: 0.9375rem;
   font-weight: 700;
-  letter-spacing: var(--psl-label-tracking);
+  letter-spacing: 0.04em;
 }
 
+/* Its own width, so the stage follows it and the actions take the room that is left. */
 .psl-season-band-title {
   display: grid;
-  flex: 1 1 16rem;
-  gap: 0.2rem;
+  flex: 0 1 auto;
+  gap: 3px;
   min-width: 0;
 }
 
@@ -4516,13 +4549,14 @@ a.button:where(:hover, :focus-visible) {
   font-family: var(--psl-font-display);
   font-size: 1.5rem;
   font-weight: 700;
-  line-height: 1.2;
+  letter-spacing: 0.03em;
+  overflow-wrap: anywhere;
 }
 
 .psl-season-band-facts {
   margin: 0;
   color: var(--psl-text-muted);
-  font-size: 0.875rem;
+  font-size: 0.84375rem;
 }
 
 /* The mockups' .status and its .up, .po and .done: the Season band's stage and Home's Active chip (#790). */
@@ -4562,10 +4596,16 @@ a.button:where(:hover, :focus-visible) {
 
 .psl-season-band-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex: none;
   align-items: center;
-  gap: 0.5rem;
+  gap: 1rem;
   margin-left: auto;
+}
+
+@media screen and (min-width: 1024px) {
+  .psl-season-band {
+    flex-wrap: nowrap;
+  }
 }
 
 .psl-season-week-picker {
@@ -4574,32 +4614,72 @@ a.button:where(:hover, :focus-visible) {
   gap: 0.25rem;
 }
 
-.psl-season-week-picker-step {
-  width: 2.5rem;
-  padding: 0;
-}
-
+/* The mockup's .field.select: the week and its dates in one field, under the browser's own list (#785). */
 .psl-season-week-picker-field {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0 0.25rem;
+  height: 2.125rem;
+  padding: 0 0.625rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-control);
+  background: var(--field-bg);
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  white-space: nowrap;
 }
 
-.psl-season-week-picker-select select {
-  min-width: 6.75rem;
+.psl-season-week-picker-field::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border: solid var(--psl-text-muted);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg) translateY(-2px);
+}
+
+.psl-season-week-picker-field:hover {
+  border-color: var(--psl-cream);
+}
+
+.psl-season-week-picker-field:has(select:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.psl-season-week-picker-name {
+  font-weight: 600;
 }
 
 .psl-season-week-picker-dates {
   color: var(--psl-text-muted);
-  font-size: 0.85rem;
-  white-space: nowrap;
+  font-size: 0.75rem;
+}
+
+/* Unseen over the field: a click, a tap or the keyboard opens the browser's list of weeks. */
+.psl-season-week-picker-field select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  opacity: 0;
 }
 
 .psl-season-your-week {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
   gap: 0.75rem;
+}
+
+/* The regular season's four cards; another stage shows fewer. */
+@media screen and (min-width: 1024px) {
+  .psl-season-your-week.is-regular {
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1.15fr) minmax(0, 0.8fr) minmax(0, 1fr);
+  }
 }
 
 /* Each card holds its space while its numbers load, so the page doesn't jump. */
@@ -4609,7 +4689,7 @@ a.button:where(:hover, :focus-visible) {
   gap: 0.5rem;
   min-width: 0;
   min-height: 8.5rem;
-  padding: 0.75rem 0.9rem;
+  padding: 0.75rem 0.875rem;
   border: 1px solid var(--border-color-strong);
   border-radius: 12px;
   background: var(--psl-panel-bg);
@@ -4617,14 +4697,15 @@ a.button:where(:hover, :focus-visible) {
 
 .psl-season-card.is-highlighted {
   border-color: var(--psl-gold);
-  box-shadow: inset 0 0 0 1px var(--psl-gold-soft);
+  background: linear-gradient(135deg, var(--psl-chip-gold-bg), var(--psl-panel-bg) 55%);
+  box-shadow: inset 0 0 0 1px var(--border-color);
 }
 
 .psl-season-kicker {
   margin: 0;
   color: var(--psl-gold);
   font-family: var(--psl-font-display);
-  font-size: var(--psl-section-cap-size);
+  font-size: var(--psl-label-size);
   font-weight: 400;
   letter-spacing: var(--psl-label-tracking);
   text-transform: uppercase;
@@ -4637,14 +4718,27 @@ a.button:where(:hover, :focus-visible) {
   min-width: 0;
   margin: 0;
   color: var(--psl-text-strong);
-  font-size: 1.05rem;
+  font-size: 1.0625rem;
   font-weight: 600;
 }
 
-.psl-season-card-sub {
+.psl-season-card-record {
+  color: var(--psl-text-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.psl-season-card-sub,
+.psl-season-weekly-add-used,
+.psl-season-champion-record {
   margin: 0;
   color: var(--psl-text-muted);
-  font-size: 0.82rem;
+  font-size: 0.8125rem;
+}
+
+.psl-season-weekly-add-used b {
+  color: var(--psl-text-strong);
+  font-weight: 600;
 }
 
 .psl-season-card-actions {
@@ -4656,15 +4750,18 @@ a.button:where(:hover, :focus-visible) {
   margin-top: auto;
 }
 
+.psl-season-weekly-add-action {
+  justify-content: flex-end;
+}
+
 .psl-season-weekly-add-action .help {
   flex-basis: 100%;
   margin: 0;
 }
 
-.psl-season-card-stat {
+.psl-season-weekly-add-stat {
   display: grid;
-  gap: 0.35rem;
-  font-size: 0.9rem;
+  gap: 0.25rem;
 }
 
 .psl-season-card-stats {
@@ -4683,19 +4780,17 @@ a.button:where(:hover, :focus-visible) {
   font-weight: 600;
 }
 
-/* Small labels: the seat tiles, the records and the stat captions (#699). */
-.psl-season-seat,
+/* The mockup's plain small words: the stat captions, the records and the "vs". */
+.psl-season-card-stats span,
 .psl-season-match-record,
-.psl-season-card-stats span {
+.psl-season-match-versus {
   color: var(--psl-text-muted);
   font-size: var(--psl-label-size);
-  font-weight: 600;
-  letter-spacing: var(--psl-label-tracking);
 }
 
 .psl-season-card-links {
   display: grid;
-  gap: 0.4rem;
+  gap: 0.375rem;
 }
 
 .psl-season-card-link {
@@ -4705,15 +4800,17 @@ a.button:where(:hover, :focus-visible) {
 
 .psl-season-card-link small {
   color: var(--psl-text-muted);
-  font-size: 0.8rem;
+  font-family: var(--psl-font-ui);
+  font-size: 0.8333em;
+  font-weight: 500;
 }
 
 .psl-season-meter {
   display: block;
   height: 0.375rem;
   overflow: hidden;
-  border-radius: 999px;
-  background: var(--psl-surface-raised);
+  border-radius: 4px;
+  background: var(--surface-overlay);
 }
 
 .psl-season-meter i {
@@ -4724,29 +4821,66 @@ a.button:where(:hover, :focus-visible) {
 
 .psl-season-meter.is-mini {
   display: inline-block;
-  width: 2.9rem;
-  height: 0.3rem;
+  width: 46px;
+  height: 5px;
   margin-right: 0.5rem;
+  border-radius: 3px;
   vertical-align: middle;
+}
+
+/* The mockup's .banner.warn, under the band while a season catches up (#785). */
+.psl-season-page > .notification.psl-catch-up-banner {
+  padding: 0.625rem 0.875rem;
+  border: 1px solid var(--danger-border);
+  border-radius: 10px;
+  background: var(--psl-banner-red-bg);
+  color: var(--psl-text-strong);
+  font-size: 0.84375rem;
 }
 
 .psl-season-champion {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.9rem;
+  gap: 0.875rem;
+  padding: 0.875rem 1rem;
   border: 1px solid var(--psl-gold);
+  border-radius: 12px;
+  background: linear-gradient(135deg, var(--psl-gold-soft), transparent 70%), var(--psl-panel-bg);
 }
 
-.psl-season-champion-avatar {
+.psl-season-champion-copy {
+  display: grid;
+  flex: 1 1 12rem;
+  gap: 2px;
+}
+
+.psl-season-champion-name {
+  color: var(--psl-text-strong);
+  font-family: var(--psl-font-display);
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+/* A player's round picture: the mockup's .av, 24px in rows, 30px on Your match's card and 38px for the champion. */
+.psl-season-player-avatar {
   flex: none;
-  width: 3.5rem;
-  height: 3.5rem;
+  width: 24px;
+  height: 24px;
   overflow: hidden;
-  border-radius: 999px;
+  border-radius: 50%;
 }
 
-.psl-season-champion-avatar img,
+.psl-season-card-big .psl-season-player-avatar {
+  width: 30px;
+  height: 30px;
+}
+
+.psl-season-champion .psl-season-player-avatar {
+  width: 38px;
+  height: 38px;
+}
+
 .psl-season-player-avatar img {
   display: block;
   width: 100%;
@@ -4754,21 +4888,14 @@ a.button:where(:hover, :focus-visible) {
   object-fit: cover;
 }
 
-.psl-season-champion-copy {
+/* A seat nobody holds yet. */
+.psl-season-player-avatar.is-empty {
   display: grid;
-  flex: 1 1 12rem;
-  gap: 0.15rem;
-}
-
-.psl-season-champion-name {
-  color: var(--psl-text-strong);
-  font-family: var(--psl-font-display);
-  font-size: 1.125rem;
-}
-
-.psl-season-champion-record {
+  place-items: center;
+  background: var(--surface-overlay);
   color: var(--psl-text-muted);
-  font-size: 0.82rem;
+  font-size: 0.625rem;
+  font-weight: 700;
 }
 
 .psl-season-main {
@@ -4778,21 +4905,27 @@ a.button:where(:hover, :focus-visible) {
   align-items: start;
 }
 
+/* The mockup's .panel: its head, table, rows and foot run edge to edge, each with its own padding. */
 .psl-season-panel {
-  --psl-panel-pad-y: var(--bulma-box-padding);
-  --psl-panel-pad-x: var(--bulma-box-padding);
+  --psl-panel-pad-y: 0px;
+  --psl-panel-pad-x: 0px;
   display: grid;
   /* One column no wider than the panel, so a wide table scrolls inside its wrapper (#677). */
   grid-template-columns: minmax(0, 1fr);
-  gap: 0.75rem;
+  gap: 0;
   min-width: 0;
+  padding: 0;
+}
+
+.psl-season-panel > .notification {
+  margin: 0.75rem 1rem;
 }
 
 .psl-season-panel-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 0.75rem;
+  gap: 0.5rem 0.625rem;
 }
 
 /* A panel's title runs edge to edge over a divider, as the mockups' .phead; the next step's panel keeps its open
@@ -4816,33 +4949,47 @@ a.button:where(:hover, :focus-visible) {
 .psl-season-panel-note {
   margin: 0;
   color: var(--psl-text-muted);
-  font-size: 0.82rem;
+  font-size: 0.8125rem;
 }
 
-.psl-season-panel-head .psl-season-panel-note,
+.psl-season-panel-head > .psl-season-panel-note,
 .psl-season-panel-action {
   margin-left: auto;
 }
 
-.psl-season-panel-foot {
+/* The draft schedule's ‹ Week 1 of 9 › at its panel head's end. */
+.psl-season-week-pager {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0.5rem 1rem;
-  color: var(--psl-text-muted);
-  font-size: 0.8rem;
+  align-items: center;
+  gap: 0.625rem;
 }
 
+/* An empty week or panel: the mockup's .empty. */
+.psl-season-panel .psl-season-empty {
+  margin: 0;
+  padding: 0.875rem;
+  color: var(--psl-text-muted);
+  font-family: var(--psl-font-body);
+  font-size: 0.96875rem;
+  text-align: center;
+}
+
+.psl-season-panel-foot {
+  padding: 0.625rem 0.875rem;
+  color: var(--psl-text-muted);
+  font-size: 0.78125rem;
+}
+
+/* The mockup's .seg2: 28px buttons with 13px text in a field-dark track. */
 .psl-season-toggle {
   display: inline-flex;
   gap: 2px;
   padding: 3px;
-  border: 1px solid var(--psl-border);
+  border: 1px solid var(--border-color);
   border-radius: 8px;
-  background: var(--psl-surface-raised);
+  background: var(--field-bg);
 }
 
-/* The mockup's .seg2: 28px buttons with 13px text. */
 .psl-season-toggle-button {
   min-block-size: 1.75rem;
   padding: 0 0.6875rem;
@@ -4856,9 +5003,9 @@ a.button:where(:hover, :focus-visible) {
 }
 
 .psl-season-toggle-button[aria-pressed="true"] {
-  background: var(--psl-gold-soft);
+  background: var(--psl-chip-done-bg);
   box-shadow: inset 0 0 0 1px var(--psl-gold);
-  color: var(--psl-text-strong);
+  color: var(--accent-gold-hover);
 }
 
 /* The outer box holds still while the table scrolls inside it. */
@@ -4871,18 +5018,42 @@ a.button:where(:hover, :focus-visible) {
   margin-bottom: 0;
 }
 
+/* The mockup's table.st, on the panel itself: 46px rows with faint lines under a muted head. */
 .psl-season-table {
+  border: 0;
+  background: transparent;
   font-size: 0.875rem;
 }
 
 .psl-season-table th,
 .psl-season-table td {
+  height: 2.875rem;
+  padding: 0 0.75rem;
+  border-color: var(--psl-row-line);
+  font-weight: 400;
   vertical-align: middle;
   white-space: nowrap;
 }
 
-/* Text left, numbers right (#693). */
-.psl-season-table .psl-season-number-cell {
+.psl-season-table thead th {
+  height: auto;
+  padding: 0.5625rem 0.75rem;
+  border-width: 0 0 1px;
+  border-color: var(--border-color);
+  color: var(--psl-text-muted);
+  font-size: 0.78125rem;
+  font-weight: 600;
+}
+
+/* Bulma drops the last row's line; here it divides the table from the panel's foot. */
+.psl-season-table tbody tr:last-child td,
+.psl-season-table tbody tr:last-child th {
+  border-bottom-width: 1px;
+}
+
+/* Text left, numbers right (#693); named with their element, so Bulma's left-aligned th doesn't win. */
+.psl-season-table th.psl-season-number-cell,
+.psl-season-table td.psl-season-number-cell {
   text-align: right;
 }
 
@@ -4891,22 +5062,26 @@ a.button:where(:hover, :focus-visible) {
   text-align: left;
 }
 
-.psl-season-table .psl-season-rank-cell {
+.psl-season-table th.psl-season-rank-cell,
+.psl-season-table td.psl-season-rank-cell {
   width: 2.75rem;
   color: var(--psl-text-muted);
   font-weight: 600;
   text-align: center;
 }
 
-.psl-season-table .psl-season-rank-cell.is-leader,
-.psl-season-table .psl-season-number-cell.is-key {
+.psl-season-table td.psl-season-rank-cell.is-leader,
+.psl-season-table td.psl-season-number-cell.is-key {
   color: var(--accent-gold-hover);
+}
+
+.psl-season-table td.psl-season-number-cell.is-key {
   font-weight: 700;
 }
 
 .psl-season-table tr.is-viewer > td,
 .psl-season-table tr.is-viewer > th {
-  background: var(--psl-gold-soft);
+  background: var(--psl-row-own-bg);
 }
 
 .psl-season-table tr.is-viewer > :first-child {
@@ -4922,28 +5097,19 @@ a.button:where(:hover, :focus-visible) {
 }
 
 .psl-season-table tr.is-viewer > .psl-season-player-cell {
-  background: linear-gradient(var(--psl-gold-soft), var(--psl-gold-soft)), var(--psl-surface);
+  background: linear-gradient(var(--psl-row-own-bg), var(--psl-row-own-bg)), var(--psl-surface);
 }
 
 .psl-season-player {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.5625rem;
   min-width: 0;
-}
-
-.psl-season-player-avatar {
-  flex: none;
-  width: 1.75rem;
-  height: 1.75rem;
-  overflow: hidden;
-  border-radius: 999px;
 }
 
 .psl-season-leader {
   color: var(--accent-gold-hover);
-  font-size: 0.8rem;
-  font-weight: 600;
+  font-size: 0.8125rem;
 }
 
 .psl-season-you {
@@ -4951,7 +5117,7 @@ a.button:where(:hover, :focus-visible) {
   border-radius: 4px;
   background: var(--psl-gold);
   color: var(--interactive-text);
-  font-size: 0.7rem;
+  font-size: 0.6875rem;
   font-weight: 700;
   letter-spacing: 0.03em;
   text-transform: uppercase;
@@ -4963,29 +5129,32 @@ a.button:where(:hover, :focus-visible) {
 
 .psl-season-match-row {
   display: grid;
-  grid-template-columns: 2.5rem minmax(0, 1fr) auto;
+  grid-template-columns: 2.375rem minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.75rem;
-  padding: 0.65rem 0.5rem;
-  border-bottom: 1px solid var(--psl-border);
-}
-
-.psl-season-match-row:last-child {
-  border-bottom: 0;
+  padding: 0.625rem 0.875rem;
+  border-bottom: 1px solid var(--psl-row-line);
 }
 
 .psl-season-match-row.is-viewer {
-  background: var(--psl-gold-soft);
+  background: var(--psl-row-own-bg);
   box-shadow: inset 3px 0 0 var(--psl-gold);
+}
+
+/* The last row fills the panel's rounded corners. */
+.psl-season-match-row:last-child {
+  border-radius: 0 0 13px 13px;
 }
 
 .psl-season-seat {
   display: grid;
   place-items: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  border: 1px solid var(--psl-border);
+  width: 2.125rem;
+  height: 2.125rem;
+  border: 1px solid var(--border-color-strong);
   border-radius: 8px;
+  color: var(--psl-text-muted);
+  font-size: 0.6875rem;
   line-height: 1.05;
   text-align: center;
 }
@@ -4994,11 +5163,15 @@ a.button:where(:hover, :focus-visible) {
   display: block;
   color: var(--psl-text-strong);
   font-size: 0.875rem;
+  font-weight: 700;
 }
 
 .psl-season-seat.is-main {
   border-color: var(--psl-gold);
-  color: var(--psl-gold);
+  color: var(--accent-gold-hover);
+  font-size: 0.59375rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
 }
 
 .psl-season-match-players {
@@ -5011,29 +5184,44 @@ a.button:where(:hover, :focus-visible) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.35rem 0.5rem;
+  gap: 0.25rem 0.5rem;
   min-width: 0;
+  font-size: 0.875rem;
 }
 
+/* "vs" stays with the second player, beside the first on a wide screen and under them on a phone. */
+.psl-season-match-opponent,
 .psl-season-match-player {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.5rem;
   min-width: 0;
+}
+
+.psl-season-match-player .psl-season-player-name {
+  min-width: 0;
+  color: var(--psl-text-strong);
+  overflow-wrap: anywhere;
 }
 
 .psl-season-match-player.is-winner .psl-season-player-name {
   font-weight: 700;
 }
 
-.psl-season-match-versus,
-.psl-season-match-when {
+/* The mockup's .rk2: the player's place, close to their name; muted instead of its disabled color, which is under 4.5:1. */
+.psl-season-match-rank {
+  margin-right: -4px;
   color: var(--psl-text-muted);
-  font-size: 0.8rem;
+  font-size: 0.71875rem;
 }
 
-.psl-season-match-row.is-bye .psl-season-match-line {
+.psl-season-match-note {
   color: var(--psl-text-muted);
+}
+
+.psl-season-match-when {
+  color: var(--psl-text-muted);
+  font-size: 0.78125rem;
 }
 
 /* The status and Match details take their own grid cell, so neither ever covers a name (#677). */
@@ -5041,12 +5229,12 @@ a.button:where(:hover, :focus-visible) {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 0.35rem;
+  gap: 0.375rem;
 }
 
 .psl-season-match-link {
   color: var(--accent-gold-hover);
-  font-size: 0.82rem;
+  font-size: 0.8125rem;
   white-space: nowrap;
 }
 
@@ -5079,8 +5267,58 @@ a.button:where(:hover, :focus-visible) {
 
 .psl-season-status.is-bad {
   border-color: var(--danger-border);
-  background: var(--psl-red-soft);
+  background: var(--psl-chip-red-bg);
   color: var(--psl-error-text);
+}
+
+/* The Playoffs panel's bracket: the mockup's .bracket, one column a round, scrolling sideways where they don't fit. */
+.psl-season-bracket {
+  display: grid;
+  grid-auto-columns: minmax(8.5rem, 1fr);
+  grid-auto-flow: column;
+  gap: 0.75rem;
+  overflow-x: auto;
+  padding: 0.75rem 1rem 1rem;
+}
+
+.psl-season-bracket-round {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.psl-season-bracket-round h3 {
+  margin: 0;
+  color: var(--psl-text-muted);
+  font-family: var(--psl-font-ui);
+  font-size: 0.75rem;
+  font-weight: 400;
+  text-align: center;
+}
+
+.psl-season-bracket-match {
+  display: block;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  color: var(--psl-text-strong);
+  font-size: 0.78125rem;
+  overflow-wrap: anywhere;
+}
+
+.psl-season-bracket-match > span {
+  display: block;
+  padding: 5px 8px;
+}
+
+.psl-season-bracket-match > span + span {
+  border-top: 1px solid var(--border-color);
+}
+
+.psl-season-bracket-match > .is-winner {
+  color: var(--accent-gold-hover);
+  font-weight: 700;
 }
 
 /* The match page (#733): a band with both players, the steps, then the result and its side cards. */
@@ -5298,9 +5536,9 @@ a.button:where(:hover, :focus-visible) {
   color: var(--psl-text-strong);
 }
 
-/* A short form only phones show: a match step's, and Home's (#791). */
+/* A short form only phones show: a match step's, and any text's (ShortOnPhones, #791). */
 .psl-match-step-short,
-.psl-home-short {
+.psl-text-short {
   display: none;
 }
 
@@ -5818,11 +6056,11 @@ a.button:where(:hover, :focus-visible) {
     display: none;
   }
 
-  /* Hidden from sight only: screen readers still hear each step's full name, the top bar's full title (#790), and Home's
-     full texts (#791). */
+  /* Hidden from sight only: screen readers still hear each step's full name, the top bar's full title (#790), and every
+     other full text (#791). */
   .psl-match-step-long,
   .psl-navbar-title-long,
-  .psl-home-long {
+  .psl-text-long {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -5832,7 +6070,7 @@ a.button:where(:hover, :focus-visible) {
   }
 
   .psl-match-step-short,
-  .psl-home-short {
+  .psl-text-short {
     display: inline;
   }
 
@@ -5867,7 +6105,38 @@ a.button:where(:hover, :focus-visible) {
 }
 
 @media screen and (max-width: 768px) {
+  .psl-season-page,
+  .psl-season-loading,
+  .psl-season-main {
+    gap: 0.75rem;
+  }
+
+  .psl-season-band {
+    gap: 0.625rem;
+    padding: 0.75rem;
+  }
+
+  .psl-season-emblem,
+  .psl-home-band-emblem {
+    width: 42px;
+    height: 42px;
+    font-size: 0.8125rem;
+  }
+
+  /* The rest of the emblem's row, the 42px emblem and the 10px gap away, so a long title stays beside it. */
+  .psl-season-band-title {
+    flex: 1 1 0;
+    min-width: calc(100% - 52px);
+  }
+
+  .psl-season-band-name {
+    font-size: 1.1875rem;
+  }
+
+  /* One row: ‹ the week › and Rules, which drops under them only on the narrowest phones. */
   .psl-season-band-actions {
+    flex-wrap: wrap;
+    gap: 0.25rem;
     width: 100%;
     margin-left: 0;
   }
@@ -5882,14 +6151,80 @@ a.button:where(:hover, :focus-visible) {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  /* The two players stack, and the status and Match details take the row's second line (#677). */
+  .psl-season-your-week {
+    gap: 0.625rem;
+  }
+
+  .psl-season-card {
+    min-height: 0;
+  }
+
+  /* Match details takes the card's width. */
+  .psl-season-card.is-highlighted .button {
+    flex: 1 1 auto;
+  }
+
+  /* The count sits beside the label, and the button beside the deadline; with a note it takes its own line. */
+  .psl-season-card.is-weekly-add {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+
+  .psl-season-weekly-add-stat {
+    display: contents;
+  }
+
+  .psl-season-weekly-add-stat .psl-season-meter,
+  .psl-season-weekly-add-action:has(.help) {
+    grid-column: 1 / -1;
+  }
+
+  /* The mockup's phone meter is 8px, its desktop one 6px. */
+  .psl-season-weekly-add-stat .psl-season-meter {
+    height: 0.5rem;
+  }
+
+  .psl-season-weekly-add-action:not(:has(.help)) {
+    grid-column: 2;
+  }
+
+  .psl-season-weekly-add-used b {
+    color: inherit;
+    font-weight: inherit;
+  }
+
+  .psl-season-card-links {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+
+  .psl-season-card-link {
+    justify-content: center;
+  }
+
+  .psl-season-toggle {
+    margin-left: auto;
+  }
+
+  .psl-season-panel-foot {
+    padding: 0.5rem 0.875rem;
+    font-size: 0.75rem;
+  }
+
+  /* The two players stack, and the status and Match details take the row's second line (#677); a bye is one line. */
   .psl-season-match-row {
-    grid-template-columns: 2.25rem minmax(0, 1fr);
+    grid-template-columns: 2.125rem minmax(0, 1fr);
   }
 
   .psl-season-match-line {
     flex-direction: column;
     align-items: flex-start;
+  }
+
+  .psl-season-match-row.is-bye .psl-season-match-line {
+    flex-direction: row;
+    align-items: center;
   }
 
   .psl-season-match-result {
@@ -5899,9 +6234,24 @@ a.button:where(:hover, :focus-visible) {
     justify-content: space-between;
   }
 
-  /* Tables show they scroll: a wider table under a fading right edge. */
+  /* Tables show they scroll: a wider table under a fading right edge. No pictures or meters, so the numbers come sooner. */
   .psl-season-table {
-    min-width: 32rem;
+    min-width: 520px;
+  }
+
+  .psl-season-table .psl-season-player-avatar,
+  .psl-season-table .psl-season-meter {
+    display: none;
+  }
+
+  .psl-season-table th.psl-season-packs-cell,
+  .psl-season-table td.psl-season-packs-cell {
+    text-align: right;
+  }
+
+  /* The mockup's card pools write the names plain; the pointer and the keyboard still underline one (below). */
+  .psl-season-table :where(tbody th) .psl-season-player-name-button {
+    text-decoration-line: none;
   }
 
   .psl-season-table-wrap::after {
@@ -5910,7 +6260,7 @@ a.button:where(:hover, :focus-visible) {
     top: 0;
     right: 0;
     bottom: 0;
-    width: 2.4rem;
+    width: 38px;
     background: linear-gradient(90deg, transparent, var(--psl-surface));
     pointer-events: none;
   }
@@ -5918,6 +6268,8 @@ a.button:where(:hover, :focus-visible) {
 
 /* Another player's name opens their card pool (#298): it looks like a link, the link color on hover or focus. */
 .psl-season-player-name-button {
+  /* As tall as the picture beside it, so a row keeps the mockup's height. */
+  min-block-size: 1.5rem;
   padding: 0;
   border: 0;
   background: transparent;
@@ -5926,7 +6278,7 @@ a.button:where(:hover, :focus-visible) {
   font: inherit;
   text-align: inherit;
   text-decoration-line: underline;
-  text-decoration-color: var(--psl-gold);
+  text-decoration-color: color-mix(in srgb, var(--psl-gold) 45%, transparent);
   text-underline-offset: 3px;
 }
 
@@ -5987,6 +6339,37 @@ a.button:where(:hover, :focus-visible) {
   color: var(--psl-text-strong);
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+
+/* The upcoming season's facts, the mockup's .kv: small plain boxes, three to a row (#785). The rules window keeps the
+   larger ones above. */
+.psl-season-panel .psl-season-info-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.625rem;
+  padding: 0.75rem 1rem 1rem;
+}
+
+.psl-season-panel .psl-season-info-item {
+  gap: 2px;
+  padding: 0.5rem 0.625rem;
+  background: transparent;
+  font-size: 0.8125rem;
+}
+
+.psl-season-panel .psl-season-info-item dt {
+  font-size: 0.71875rem;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.psl-season-panel .psl-season-info-item dd {
+  font-weight: 400;
+}
+
+@media screen and (max-width: 768px) {
+  .psl-season-panel .psl-season-info-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .psl-playoff-leader-sidebar {
@@ -6156,30 +6539,6 @@ a.button:where(:hover, :focus-visible) {
   border: 1px solid var(--psl-border-soft);
   border-radius: 8px;
   background: var(--psl-surface);
-}
-
-.psl-playoff-matchup-avatar {
-  position: relative;
-  width: 2.5rem;
-  height: 2.5rem;
-  flex: 0 0 auto;
-  overflow: hidden;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 999px;
-  background: var(--psl-surface-raised);
-}
-
-/* The rank sits beside the picture, as in the season page mockup (#683), never over the picture or the name. */
-.psl-playoff-matchup-standing-badge {
-  flex: 0 0 auto;
-  margin-right: -0.25rem;
-}
-
-.psl-playoff-matchup-avatar img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
 }
 
 .psl-playoff-matchup-player-copy {
@@ -7720,22 +8079,6 @@ html.psl-document-vault {
   background: #18120f;
 }
 
-.psl-home-band-emblem {
-  display: grid;
-  flex: 0 0 52px;
-  place-items: center;
-  width: 52px;
-  height: 52px;
-  border: 1px solid var(--accent-gold);
-  border-radius: 12px;
-  background: radial-gradient(circle at 30% 30%, #3a2a14, #120d08);
-  color: var(--accent-gold-hover);
-  font-family: var(--psl-font-display);
-  font-size: 0.9375rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
 .psl-home-band-none .psl-home-band-emblem {
   opacity: 0.5;
 }
@@ -7782,7 +8125,8 @@ html.psl-document-vault {
   margin-left: auto;
 }
 
-.psl-home-skeleton {
+/* A placeholder line while something loads, the mockups' .skel: Home's and the Season page's (#785). */
+.psl-skeleton {
   display: block;
   flex: 0 0 auto;
   width: 55%;
@@ -7791,8 +8135,23 @@ html.psl-document-vault {
   background: linear-gradient(90deg, rgba(201, 163, 95, 0.08), rgba(201, 163, 95, 0.18), rgba(201, 163, 95, 0.08));
 }
 
-.psl-home-skeleton-long {
+.psl-skeleton.is-long {
   width: 80%;
+}
+
+/* While a season loads, the band's and the panels' outlines hold their space (#785). */
+.psl-season-loading .psl-season-band-title {
+  flex: 1 1 auto;
+  gap: 0.75rem;
+}
+
+.psl-season-loading .psl-season-panel {
+  align-content: start;
+  min-height: 33.5rem;
+}
+
+.psl-season-loading .psl-season-panel > .psl-skeleton {
+  margin: 1rem 1rem 0;
 }
 
 .psl-home-season-facts {
@@ -8115,13 +8474,6 @@ html.psl-document-vault {
   .psl-home-band {
     gap: 0.625rem;
     padding: 0.75rem;
-  }
-
-  .psl-home-band-emblem {
-    flex-basis: 42px;
-    width: 42px;
-    height: 42px;
-    font-size: 0.8125rem;
   }
 
   .psl-home-band-title {

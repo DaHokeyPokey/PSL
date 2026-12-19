@@ -19,9 +19,14 @@ function isSupportedTimeZone(timeZone: string): boolean {
   }
 }
 
-// Match times and deadlines: "Sat, Dec 5, 9:00 PM EST".
-export function formatMatchTime(value: string | Date): string {
-  return formatMoment(value, { day: "numeric", hour: "numeric", minute: "2-digit", month: "short", weekday: "short" });
+// Match times and deadlines: "Sat, Dec 5, 9:00 PM EST". A page may put its own separator before the time, as the Season
+// page's match rows do: "Sat, Dec 5 · 9:00 PM EST" (#785).
+export function formatMatchTime(value: string | Date, dateTimeSeparator?: string): string {
+  return formatMoment(
+    value,
+    { day: "numeric", hour: "numeric", minute: "2-digit", month: "short", weekday: "short" },
+    dateTimeSeparator
+  );
 }
 
 // Logs and records: "Dec 5, 2026, 9:00 PM EST".
@@ -81,14 +86,19 @@ export function timeZoneName(value: Date): string {
   );
 }
 
-function formatMoment(value: string | Date, options: Intl.DateTimeFormatOptions): string {
+function formatMoment(value: string | Date, options: Intl.DateTimeFormatOptions, dateTimeSeparator?: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
     return String(value);
   }
-  return new Intl.DateTimeFormat("en-US", { ...options, timeZone: viewerTimeZone, timeZoneName: "short" }).format(
-    date
-  );
+  const format = new Intl.DateTimeFormat("en-US", { ...options, timeZone: viewerTimeZone, timeZoneName: "short" });
+  if (dateTimeSeparator === undefined) {
+    return format.format(date);
+  }
+  // The literal just before the hour is the ", " between the day and the time.
+  const parts = format.formatToParts(date);
+  const hour = parts.findIndex((part) => part.type === "hour");
+  return parts.map((part, index) => (index === hour - 1 ? dateTimeSeparator : part.value)).join("");
 }
 
 // Calendar dates (YYYY-MM-DD) are days, not moments, so they read in UTC and never shift a day.
@@ -165,9 +175,12 @@ interface AgreedMatch {
 }
 
 // The agreed time as a match time, or a date agreed without one as the date alone, "Wed, Dec 9"; null when neither.
-export function formatAgreedMatchTime({ agreedMatchDate, agreedMatchTimeAt }: AgreedMatch): string | null {
+export function formatAgreedMatchTime(
+  { agreedMatchDate, agreedMatchTimeAt }: AgreedMatch,
+  dateTimeSeparator?: string
+): string | null {
   if (agreedMatchTimeAt) {
-    return formatMatchTime(agreedMatchTimeAt);
+    return formatMatchTime(agreedMatchTimeAt, dateTimeSeparator);
   }
   return agreedMatchDate ? formatCalendarDate(agreedMatchDate, MATCH_DATE) : null;
 }

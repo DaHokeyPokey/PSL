@@ -208,6 +208,32 @@ export function browserCascadedValue(
   return cascade(browserRules, element, property, states, viewport);
 }
 
+// The value app.css (after Bulma) gives the element, or else its nearest ancestor that has one: an inherited property.
+export function inheritedValue(element: Element, property: string, viewport: Viewport = DESKTOP_VIEWPORT): string | undefined {
+  for (let current: Element | null = element; current; current = current.parentElement) {
+    const value = browserCascadedValue(current, property, [], viewport);
+    if (value !== undefined) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+// The text a screen this wide draws in an element: none from a part app.css hides there or leaves to screen readers.
+export function shownText(element: Element, viewport: Viewport): string {
+  const text = (node: Node): string => {
+    if (!(node instanceof Element)) {
+      return node.textContent ?? "";
+    }
+    const isHidden =
+      node.matches(".is-sr-only") ||
+      browserCascadedValue(node, "display", [], viewport) === "none" ||
+      browserCascadedValue(node, "clip-path", [], viewport) === "inset(50%)";
+    return isHidden ? "" : Array.from(node.childNodes, text).join("");
+  };
+  return Array.from(element.childNodes, text).join("").replace(/\s+/g, " ").trim();
+}
+
 function cascade(
   rules: readonly CssRule[],
   element: Element,

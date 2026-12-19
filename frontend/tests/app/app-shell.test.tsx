@@ -19,7 +19,8 @@ import {
   cascadedValue,
   cssRules,
   declarations,
-  type Viewport
+  inheritedValue,
+  shownText
 } from "../cssCascade";
 import { headingProblems } from "../headings";
 import { switchTimeZone } from "../timeZone";
@@ -805,7 +806,7 @@ function homeTileTitles(): string[] {
   const destinations = screen.getByRole("navigation", { name: "League destinations" });
   return Array.from(
     destinations.querySelectorAll(".psl-home-tile-title"),
-    (title) => (title.querySelector(".psl-home-long") ?? title).textContent ?? ""
+    (title) => (title.querySelector(".psl-text-long") ?? title).textContent ?? ""
   );
 }
 
@@ -4248,7 +4249,7 @@ describe("Season link and the user menu's Season entry", () => {
       if (storedBefore !== null) {
         localStorage.setItem(SEASON_LINK_STORAGE_KEY, storedBefore);
       }
-      let answerProfile: (response: Response) => void = () => undefined;
+      let answerProfile: ((response: Response) => void) | undefined;
       const baseFetch = createProfileRouteFetch();
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
         String(input) === "/api/v1/profile/me" && (init?.method ?? "GET") === "GET"
@@ -4277,7 +4278,9 @@ describe("Season link and the user menu's Season entry", () => {
         expect(itemTexts()).toEqual(WITHOUT_SEASON);
       }
 
-      answerProfile(
+      // The top bar shows before the shell asks for the profile, and an answer sent before the request is lost.
+      await waitFor(() => expect(answerProfile).toBeDefined());
+      answerProfile!(
         answer === "error"
           ? jsonResponse({ error: { code: "server_error", message: "Server error" } }, { status: 500 })
           : profileResponse({ avatarUrl: "/avatars/player.png", currentSeason: answer })
@@ -5335,32 +5338,6 @@ describe("Home page (#742, #744)", () => {
   });
 });
 
-
-// The value app.css (after Bulma) gives the element, or else its nearest ancestor that has one: an inherited property.
-function inheritedValue(element: Element, property: string, viewport: Viewport = DESKTOP_VIEWPORT): string | undefined {
-  for (let current: Element | null = element; current; current = current.parentElement) {
-    const value = browserCascadedValue(current, property, [], viewport);
-    if (value !== undefined) {
-      return value;
-    }
-  }
-  return undefined;
-}
-
-// The text a screen this wide draws in an element: none from a part app.css hides there or leaves to screen readers.
-function shownText(element: Element, viewport: Viewport): string {
-  const text = (node: Node): string => {
-    if (!(node instanceof Element)) {
-      return node.textContent ?? "";
-    }
-    const isHidden =
-      browserCascadedValue(node, "display", [], viewport) === "none" ||
-      browserCascadedValue(node, "clip-path", [], viewport) === "inset(50%)";
-    return isHidden ? "" : Array.from(node.childNodes, text).join("");
-  };
-  return Array.from(element.childNodes, text).join("").replace(/\s+/g, " ").trim();
-}
-
 // #791: Home as its approved mockup, frames 1 to 4, 1:1 (D-215, D-216).
 describe("Home as its mockup (#791)", () => {
   afterEach(() => {
@@ -5586,7 +5563,7 @@ describe("Home as its mockup (#791)", () => {
     // 25: no band around the lines while the season loads.
     const loading = (await screen.findByText("Loading your season…")).closest('[role="status"]')!;
     expect(loading.classList.contains("psl-home-band")).toBe(false);
-    expect(loading.querySelectorAll(".psl-home-skeleton")).toHaveLength(2);
+    expect(loading.querySelectorAll(".psl-skeleton")).toHaveLength(2);
     expect(browserCascadedValue(loading, ["border", "border-width"])).toBeUndefined();
 
     // 24: the Schedule and Results pages' error strip, with its icon, and Try again at its end.
@@ -5666,10 +5643,10 @@ describe("Home as its mockup (#791)", () => {
     expect(browserCascadedValue(tiles, ["gap", "row-gap"], [], PHONE_VIEWPORT)).toBe("0.625rem");
 
     // Screen readers on a phone still hear every word: the short forms are hidden from them, the full ones only from sight.
-    for (const short of document.querySelectorAll(".psl-home-short")) {
+    for (const short of document.querySelectorAll(".psl-text-short")) {
       expect(short.getAttribute("aria-hidden")).toBe("true");
     }
-    expect(document.querySelectorAll(".psl-home-long[aria-hidden]")).toHaveLength(0);
+    expect(document.querySelectorAll(".psl-text-long[aria-hidden]")).toHaveLength(0);
   });
 
   // D-225: the mockups assume the page frame's and Home's width caps, which #790 had lifted.

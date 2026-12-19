@@ -35,3 +35,27 @@ export function playoffFormatSummary(playerCount: number): string {
     ? `${allPlayers} With ${playerCount} players: play-in ${bracketSize} vs ${playerCount}, then ${bracket}.`
     : `${allPlayers} With ${playerCount} players: ${bracket}.`;
 }
+
+/** The same in a few words, as the Season page's facts write it (#785): "All players · play-in 8 vs 9". */
+export function playoffFormatShort(playerCount: number): string {
+  if (playerCount < 2 || playerCount > MAX_PLAYOFF_PLAYERS) {
+    return playoffFormatSummary(playerCount);
+  }
+  return playerCount % 2 === 1
+    ? `All players · play-in ${playerCount - 1} vs ${playerCount}`
+    : `All players · ${playerCount}-player bracket`;
+}
+
+// The server labels each match, "Quarterfinal 2"; the Season page names the round its matches share.
+const ROUND_NAMES: Partial<Record<string, string>> = {
+  Championship: "Final",
+  "First Round": "First round",
+  Quarterfinal: "Quarterfinals",
+  Semifinal: "Semifinals"
+};
+
+/** A match's round, from its label: "Quarterfinals" for "Quarterfinal 2"; a label without a round name stays as it is. */
+export function playoffRoundName(label: string): string {
+  const name = label.replace(/ \d+$/, "");
+  return ROUND_NAMES[name] ?? label;
+}
