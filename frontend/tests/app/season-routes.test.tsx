@@ -9177,6 +9177,92 @@ describe("season page redesign (#704)", () => {
     expect(screen.getByRole("dialog", { name: "Weekly Add" })).toBe(dialog);
   });
 
+  // A withdrawn result takes its week away; a match that starts locks it (#702).
+  describe("an edited Weekly Add whose week closes", () => {
+    const weekOpen = (week_number: number) => ({
+      closes_at: null,
+      closes_with: "next_match",
+      eligible: true,
+      submitted_cards: 2,
+      week_number
+    });
+
+    async function editedWeekly(edit: RegExp) {
+      const [poolItem] = (cardPoolEnvelope() as { pool: { items: Array<{ card: unknown }> } }).pool.items;
+      const twoHunters = [{ card: poolItem.card, finish: "nonfoil", quantity: 2 }];
+      const answers: { season: unknown; submission: unknown } = { season: seasonWith({}), submission: undefined };
+      const refreshWith = (allowance: Record<string, unknown>) => {
+        answers.submission = weeklyAddStatusWith({ submitted_cards: 2, remaining_cards: 0, ...allowance }, twoHunters);
+      };
+      refreshWith({ open_weeks: [weekOpen(2)] });
+      seasonPageFetch(answers);
+      const user = userEvent.setup();
+      renderAt("/seasons/season-1");
+      const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
+      await waitForWeeklyAddUsed(weeklyAdd, "This week 2 of 14 used");
+      await user.click(within(weeklyAdd).getByRole("button", { name: "Weekly Add" }));
+      const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+      const picks = await within(dialog).findByRole("list", { name: "Weekly Add picks" });
+      fireEvent.click(within(picks).getByRole("button", { name: edit }));
+      return {
+        dialog,
+        refresh: (allowance: Record<string, unknown>) => {
+          refreshWith(allowance);
+          act(() => {
+            window.dispatchEvent(new Event("focus"));
+          });
+        },
+        user,
+        week: () => within(dialog).getByRole("combobox", { name: "Week" }) as HTMLSelectElement
+      };
+    }
+
+    it("still names a week that is no longer open, takes no changes to it, and keeps the picks for when it opens again", async () => {
+      const { dialog, refresh, user, week } = await editedWeekly(/^Remove one Helpful Hunter/);
+
+      refresh({ open_weeks: [weekOpen(1)], locked_weeks: [] });
+
+      expect(
+        await within(dialog).findByText(
+          "Your changes to these picks aren't saved, because Week 1 is no longer open. Switching weeks drops them."
+        )
+      ).toBeTruthy();
+      expect(week().selectedOptions[0]?.textContent).toBe("Week 1 (not open)");
+      expect([...week().options].map((option) => option.value)).toEqual(["1", "2"]);
+      expect(within(dialog).queryByRole("list", { name: "Weekly Add picks" })).toBeNull();
+      expect(within(dialog).getByRole("listitem").textContent).toMatch(/^1 × Helpful Hunter/);
+      expect(within(dialog).getByRole("button", { name: "Import" })).toHaveProperty("disabled", true);
+      expect(within(dialog).getByRole("button", { name: /^Save Weekly Add/ })).toHaveProperty("disabled", true);
+
+      // The result is entered again.
+      refresh({ open_weeks: [weekOpen(1), weekOpen(2)], locked_weeks: [] });
+      expect(await within(dialog).findByRole("list", { name: "Weekly Add picks" })).toBeTruthy();
+      expect(within(dialog).getByText(/^1 card · /)).toBeTruthy();
+      expect(within(dialog).queryByText(/no longer open/)).toBeNull();
+
+      refresh({ open_weeks: [weekOpen(1)], locked_weeks: [] });
+      expect(await within(dialog).findByText(/no longer open/)).toBeTruthy();
+      await user.selectOptions(week(), "1");
+      expect(await findStepDialog("Switch without saving")).toBeTruthy();
+    });
+
+    it("doesn't ask to remove cards from a week that locked over its limit", async () => {
+      const { dialog, refresh, week } = await editedWeekly(/^Add one Helpful Hunter/);
+      expect(within(dialog).getByText(/^Too many cards selected/)).toBeTruthy();
+
+      refresh({ open_weeks: [], locked_weeks: [{ submitted_cards: 2, week_number: 2 }] });
+
+      expect(
+        await within(dialog).findByText(
+          "Your changes to these picks aren't saved, because Week 1 is no longer open. Switching weeks drops them."
+        )
+      ).toBeTruthy();
+      expect(within(dialog).queryByText(/^Too many cards selected/)).toBeNull();
+      expect(week().selectedOptions[0]?.textContent).toBe("Week 1 (locked)");
+      expect(within(dialog).getByRole("listitem").textContent).toMatch(/^3 × Helpful Hunter/);
+    });
+  });
+
   it("keeps a Weekly Add opened and edited while a focus refresh is out, on its week, when a newer week opens (#704)", async () => {
     const [poolItem] = (cardPoolEnvelope() as { pool: { items: Array<{ card: unknown }> } }).pool.items;
     const twoHunters = [{ card: poolItem.card, finish: "nonfoil", quantity: 2 }];
@@ -10265,12 +10351,12 @@ describe("Season page as its mockup (#785)", () => {
 
     renderAt("/seasons/season-1");
 
-    const champion = await screen.findByRole("region", { name: "Champion" });
     await waitFor(() => expect(refused).toHaveBeenCalled());
     // Let the refusal reach the page before reading it.
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
+    const champion = screen.getByRole("region", { name: "Champion" });
     expect(part(champion, ".psl-season-champion-record").textContent).toBe("1-0 in the regular season");
     expect(within(champion).getByText("Planeswalker")).toBeTruthy();
     expect(screen.queryByText("Broken.")).toBeNull();
