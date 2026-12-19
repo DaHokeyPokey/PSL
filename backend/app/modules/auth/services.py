@@ -844,6 +844,46 @@ async def reset_password_with_token(
         raise
 
 
+async def _reject_invalid_password_change(
+    db: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    user: User | None,
+    context: AuthRequestContext | None,
+) -> InvalidCredentialsError:
+    await _write_auth_audit(
+        db,
+        action="auth.password_change",
+        outcome=AuditOutcome.FAILED,
+        context=context,
+        # A foreign key to users: naming a missing account would fail the audit write.
+        actor_user_id=user.id if user is not None else None,
+        resource_id=user_id,
+        metadata={"reason": "invalid_credentials"},
+    )
+    await db.commit()
+    return InvalidCredentialsError()
+
+
+async def _reject_disabled_password_change(
+    db: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    context: AuthRequestContext | None,
+) -> AccountDisabledError:
+    await _write_auth_audit(
+        db,
+        action="auth.password_change",
+        outcome=AuditOutcome.DENIED,
+        context=context,
+        actor_user_id=user_id,
+        resource_id=user_id,
+        metadata={"reason": "account_disabled"},
+    )
+    await db.commit()
+    return AccountDisabledError()
+
+
 async def change_password(
     db: AsyncSession,
     *,
@@ -854,33 +894,23 @@ async def change_password(
 ) -> None:
     try:
         user = await _load_user_by_id(db, user_id=user_id)
-        if user is None or not await run_password_work(
-            verify_password, user.password_hash, current_password
-        ):
-            await _write_auth_audit(
-                db,
-                action="auth.password_change",
-                outcome=AuditOutcome.FAILED,
-                context=request_context,
-                actor_user_id=user_id,
-                resource_id=user_id,
-                metadata={"reason": "invalid_credentials"},
+        # Give the connection back before the password work, as login_user does (#389).
+        await db.commit()
+        if user is None:
+            raise await _reject_invalid_password_change(
+                db, user_id=user_id, user=user, context=request_context
             )
-            await db.commit()
-            raise InvalidCredentialsError()
+
+        verified_hash = user.password_hash
+        if not await run_password_work(verify_password, verified_hash, current_password):
+            raise await _reject_invalid_password_change(
+                db, user_id=user_id, user=user, context=request_context
+            )
 
         if user.status is UserStatus.DISABLED:
-            await _write_auth_audit(
-                db,
-                action="auth.password_change",
-                outcome=AuditOutcome.DENIED,
-                context=request_context,
-                actor_user_id=user.id,
-                resource_id=user.id,
-                metadata={"reason": "account_disabled"},
+            raise await _reject_disabled_password_change(
+                db, user_id=user_id, context=request_context
             )
-            await db.commit()
-            raise AccountDisabledError()
 
         try:
             validate_password(
@@ -905,15 +935,41 @@ async def change_password(
             await db.commit()
             raise PasswordPolicyFailedError(exc.errors) from exc
 
-        timestamp = utc_now()
-        user.password_hash = await run_password_work(
+        new_password_hash = await run_password_work(
             hash_password,
             new_password,
             email=user.email,
             username=user.username,
             display_name=user.display_name,
         )
-        await revoke_all_user_sessions(db, user_id=user.id, now=timestamp)
+
+        # The account may have changed during the password work (#808): reload it under the row
+        # lock login_user takes, held until the commit, so a competing change waits here, then
+        # finds the hash it verified replaced and is refused as a wrong password.
+        user = (
+            (
+                await db.execute(
+                    select(User)
+                    .where(User.id == user_id)
+                    .with_for_update(key_share=True)
+                    .execution_options(populate_existing=True)
+                )
+            )
+            .scalars()
+            .first()
+        )
+        if user is None or user.password_hash != verified_hash:
+            raise await _reject_invalid_password_change(
+                db, user_id=user_id, user=user, context=request_context
+            )
+
+        if user.status is UserStatus.DISABLED:
+            raise await _reject_disabled_password_change(
+                db, user_id=user_id, context=request_context
+            )
+
+        user.password_hash = new_password_hash
+        await revoke_all_user_sessions(db, user_id=user.id)
         await _write_auth_audit(
             db,
             action="auth.password_change",
