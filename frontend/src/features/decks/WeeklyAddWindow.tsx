@@ -15,7 +15,7 @@ export function WeeklyAddWindow() {
   const leaveWarning = useUnsavedChangesWarning(weeklyAdd.isDirty, "this Weekly Add");
 
   return (
-    <ViewerWindowFrame title={`Weekly Add · ${weeklyAddWeekLabel(weeklyAdd.weekNumber)}`}>
+    <ViewerWindowFrame hasOwnHeader title={`Weekly Add · ${weeklyAddWeekLabel(weeklyAdd.weekNumber)}`}>
       {weeklyAdd.dialogs}
       {leaveWarning}
     </ViewerWindowFrame>

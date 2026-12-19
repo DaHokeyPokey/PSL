@@ -489,9 +489,17 @@ describe("Vault / Deck Builder drawn as its mockup (#788)", () => {
     expect(cascadedValue(byId("surface"), "grid-template-rows")).toBe("minmax(0, 1fr)");
     expect(cascadedValue(byId("grid"), "align-content")).toBe("center");
     expect(cascadedValue(byId("grid"), "grid-template-columns")).toBe("repeat(var(--psl-source-home-columns), minmax(0, 1fr))");
-    // A lone tile on the Season page is as wide as its pane, so its card shape stops at the pane's height.
+    // A short, wide pane stops the tiles' card shape at its height.
     expect(cascadedValue(byId("grid"), "grid-template-rows")).toBe("minmax(0, 1fr)");
     expect(cascadedValue(byId("tile"), "max-height")).toBe("100%");
+    // A lone tile, as when the Season page's other pane has the decks, keeps the size it has beside another (D-233).
+    for (const viewport of [DESKTOP_VIEWPORT, PHONE_VIEWPORT]) {
+      expect(cascadedValue(byId("tile"), "width", [], viewport)).toBe("calc(50% - 0.5rem)");
+      expect(cascadedValue(byId("tile"), "grid-column", [], viewport)).toBe("1 / -1");
+      expect(cascadedValue(byId("tile"), "justify-self", [], viewport)).toBe("center");
+    }
+    byId("grid").insertAdjacentHTML("beforeend", '<button class="psl-source-home-card">Decks</button>');
+    expect(cascadedValue(byId("tile"), "width")).toBe("100%");
     // Five across a phone are 50px wide and their names spill out, so a phone has two a row.
     expect(cascadedValue(byId("grid"), "grid-template-columns", [], PHONE_VIEWPORT)).toBe("repeat(2, minmax(0, 1fr))");
     expect(cascadedValue(byId("grid"), "grid-template-rows", [], PHONE_VIEWPORT)).toBe("none");
@@ -1052,7 +1060,7 @@ describe("Deck editor, deck library and Season page drawn as the mockup (#788)",
     const list = screen.getByRole("list", { name: "Set completion" });
     const row = within(list).getByRole("listitem");
     expect(row.textContent).toBe("Star Trek: 212 / 290");
-    const meter = row.querySelector(".psl-active-deck-meter > i") as HTMLElement;
+    const meter = row.querySelector(".psl-meter > i") as HTMLElement;
     expect(meter.style.width).toBe(`${(212 / 290) * 100}%`);
     expect(screen.getByText("Value $412.50")).toBeTruthy();
     expect(screen.getByText("14 cards have no price")).toBeTruthy();
