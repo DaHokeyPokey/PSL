@@ -501,10 +501,16 @@ function normalizeProfileDeckSummary(value: unknown): ProfileDeckSummary {
 
 function normalizeProfileDeckDetail(value: unknown): ProfileDeckDetail {
   const deck = requireRecord(value, INVALID_DECK_RESPONSE);
+  const summary = normalizeProfileDeckSummary(deck);
+  const groups = readRequiredArray(deck, "groups").map(normalizeProfileDeckCardGroup);
+  // A Collection's count is its Vault cards, which are never listed as deck cards (#283).
+  if (!summary.isCollection) {
+    requireAllDeckCards(groups, summary.cardCount);
+  }
   return {
-    ...normalizeProfileDeckSummary(deck),
+    ...summary,
     hasOwnershipWarnings: readBoolean(deck, "has_ownership_warnings"),
-    groups: readArray(deck, "groups").map(normalizeProfileDeckCardGroup),
+    groups,
     collection: isRecord(deck.collection) ? normalizeProfileDeckCollection(deck.collection) : null
   };
 }
@@ -575,13 +581,16 @@ function normalizeDeckCardUsage(value: unknown): DeckCardUsage {
 
 function normalizeSeasonDeckDetail(value: unknown): SeasonDeckDetail {
   const deck = requireRecord(value, INVALID_DECK_RESPONSE);
+  const summary = normalizeSeasonDeckSummary(deck);
+  const groups = readRequiredArray(deck, "groups").map(normalizeSeasonDeckCardGroup);
+  requireAllDeckCards(groups, summary.cardCount);
   return {
-    ...normalizeSeasonDeckSummary(deck),
+    ...summary,
     hasMinimumSizeWarning: readBoolean(deck, "has_minimum_size_warning"),
     minimumSizeShortfall: readNumber(deck, "minimum_size_shortfall", INVALID_DECK_RESPONSE),
     hasOwnershipWarnings: readBoolean(deck, "has_ownership_warnings"),
     hasCopyLimitWarnings: readBoolean(deck, "has_copy_limit_warnings"),
-    groups: readArray(deck, "groups").map(normalizeSeasonDeckCardGroup),
+    groups,
     matches: readArray(deck, "matches").map(normalizeSeasonDeckMatch)
   };
 }
@@ -600,6 +609,14 @@ function normalizeSeasonDeckMatch(value: unknown): SeasonDeckMatch {
   };
 }
 
+// A deck save replaces the whole deck, so saving a list that loaded with cards missing would delete them (#427).
+function requireAllDeckCards(groups: ProfileDeckCardGroup[], cardCount: number): void {
+  const listedCount = groups.reduce((total, group) => total + group.selectedCards.length, 0);
+  if (listedCount !== cardCount || groups.some((group) => group.selectedCards.length !== group.totalQuantity)) {
+    throw new Error(INVALID_DECK_RESPONSE);
+  }
+}
+
 function normalizeProfileDeckCardGroup(value: unknown): ProfileDeckCardGroup {
   const group = requireRecord(value, INVALID_DECK_RESPONSE);
   return {
@@ -609,7 +626,7 @@ function normalizeProfileDeckCardGroup(value: unknown): ProfileDeckCardGroup {
     ownedQuantity: readNumber(group, "owned_quantity", INVALID_DECK_RESPONSE),
     uncoveredQuantity: readNumber(group, "uncovered_quantity", INVALID_DECK_RESPONSE),
     hasOwnershipWarning: readBoolean(group, "has_ownership_warning"),
-    selectedCards: readArray(group, "selected_cards").map(normalizeDeckSelectedCard)
+    selectedCards: readRequiredArray(group, "selected_cards").map(normalizeDeckSelectedCard)
   };
 }
 
@@ -682,6 +699,14 @@ function readRecord(value: Record<string, unknown>, field: string): Record<strin
 function readArray(value: Record<string, unknown>, field: string): unknown[] {
   const fieldValue = value[field];
   return Array.isArray(fieldValue) ? fieldValue : [];
+}
+
+function readRequiredArray(value: Record<string, unknown>, field: string): unknown[] {
+  const fieldValue = value[field];
+  if (!Array.isArray(fieldValue)) {
+    throw new Error(INVALID_DECK_RESPONSE);
+  }
+  return fieldValue;
 }
 
 function readStringArray(

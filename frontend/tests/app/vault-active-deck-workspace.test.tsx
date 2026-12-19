@@ -1885,6 +1885,87 @@ describe("Drops on a deck before it loads", () => {
   });
 });
 
+// The server's save replaces the whole deck, so an answer missing cards must never become the deck here (#427).
+describe("A deck answered incompletely", () => {
+  const SAVE_PATH = "/profile/me/decks/deck-1/cards";
+
+  function withoutGroups(envelope: unknown): Response {
+    const { deck } = envelope as { deck: Record<string, unknown> };
+    return jsonResponse({ deck: { ...deck, groups: undefined } });
+  }
+
+  it("shows the load failure and saves nothing, then opens the deck when it is tried again", async () => {
+    let isComplete = false;
+    const detail = profileDeckDetailEnvelope({ cards: [SAVED_SERRA] });
+    holdSave(
+      profileDeckOnServerFetch(async () => (isComplete ? jsonResponse(detail) : withoutGroups(detail))),
+      SAVE_PATH
+    );
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const deckPanel = await openDeckFromHome(user, "Deck 1");
+
+    expect(await within(deckPanel).findByText("We could not load this deck.")).toBeTruthy();
+    expect(within(deckPanel).getByRole("button", { name: "Save Deck" })).toHaveProperty("disabled", true);
+
+    // A card dropped on it loads it again, and that answer is as incomplete: still nothing to save.
+    await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query);
+    const boltTile = await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
+    await user.click(within(boltTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    dragSelectedTileToTarget(boltTile, deckPanel);
+    await waitFor(() =>
+      expect(fetchCalls((pathname, init) => !init?.method && pathname.endsWith("/profile/me/decks/deck-1"))).toHaveLength(2)
+    );
+    expect(await within(deckPanel).findByText("We could not load this deck.")).toBeTruthy();
+    expect(within(deckPanel).getByRole("button", { name: "Save Deck" })).toHaveProperty("disabled", true);
+    expect(sentDeckCards(SAVE_PATH)).toBeUndefined();
+
+    isComplete = true;
+    const reopenedPanel = await openDeckFromHome(user, "Deck 1");
+    expect(await within(reopenedPanel).findByRole("article", { name: "Serra Angel" })).toBeTruthy();
+    expect(within(reopenedPanel).queryByText("We could not load this deck.")).toBeNull();
+    expect(sentDeckCards(SAVE_PATH)).toBeUndefined();
+  });
+
+  it("keeps the unsaved changes when the answer to their save lacks its groups, so the next save sends them all", async () => {
+    const save = holdSave(
+      profileDeckOnServerFetch(async () => jsonResponse(profileDeckDetailEnvelope({ cards: [SAVED_SERRA] }))),
+      SAVE_PATH
+    );
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const deckPanel = await openDeckFromHome(user, "Deck 1");
+    await within(deckPanel).findByRole("article", { name: "Serra Angel" });
+    await addSearchCardToDeck(user, searchPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD);
+    await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+    const saveStep = await findStepDialog("Save Deck");
+    await user.click(within(saveStep).getByRole("button", { name: "Save Deck" }));
+    await waitFor(() => expect(save.answer).toBeDefined());
+
+    await act(async () => save.answer?.(withoutGroups(profileDeckDetailEnvelope({ cards: [SAVED_SERRA] }))));
+
+    // The step stays open with the failure, over the deck as it was.
+    expect(await within(saveStep).findByText("We could not save this deck.")).toBeTruthy();
+    expect(within(deckPanel).getByRole("article", { name: "Serra Angel", hidden: true })).toBeTruthy();
+    expect(within(deckPanel).getByRole("article", { name: "Lightning Bolt", hidden: true })).toBeTruthy();
+    expect(within(deckPanel).getByText("Unsaved changes")).toBeTruthy();
+
+    await user.click(within(saveStep).getByRole("button", { name: "Save Deck" }));
+    const saves = () => fetchCalls((pathname, init) => init?.method === "PUT" && pathname.endsWith(SAVE_PATH));
+    await waitFor(() => expect(saves()).toHaveLength(2));
+    expect(JSON.parse(String(saves()[1]![1]?.body))).toEqual({
+      cards: [
+        { card_printing_id: PROFILE_VAULT_SERRA_ANGEL_CARD.id, selected_card_id: "selected-serra-1" },
+        { card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id }
+      ]
+    });
+  });
+});
+
 // A deck's spinner and its load's failure belong to that deck: a loaded deck opened meanwhile shows neither (#797).
 describe("Each deck's own load", () => {
   const LOAD_FAILURE = "The request could not be completed. Please try again.";
