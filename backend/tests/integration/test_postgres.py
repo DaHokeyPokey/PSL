@@ -5263,6 +5263,13 @@ async def _vault_quantities(sessionmaker: Any, user_id: UUID) -> dict[_VaultKey,
         }
 
 
+def _picks_version(picks: dict[UUID, int] | None = None) -> str:
+    """The version of a week's saved nonfoil picks, which a save built on them sends (#809)."""
+    return vault_services.weekly_submission_version(
+        {(card_id, CardFinish.NONFOIL): quantity for card_id, quantity in (picks or {}).items()}
+    )
+
+
 async def _align_vault_with_the_running_pools(sessionmaker: Any) -> None:
     """Readies the Vault for migration 0045 either way (#577): its downgrade refuses while any row is
     foil or etched (D-146), and its upgrade while a player's stored floor for a printing isn't
@@ -6171,7 +6178,7 @@ def test_a_two_card_weekly_submission_and_another_season_writer_both_finish_in_p
             for name, quantity in quantities.items()
         ]
 
-    async def submit(items: list[dict[str, object]]) -> Any:
+    async def submit(items: list[dict[str, object]], version: str) -> Any:
         async with sessionmaker() as session:
             return await vault_services.upsert_weekly_submission(
                 session,
@@ -6179,6 +6186,7 @@ def test_a_two_card_weekly_submission_and_another_season_writer_both_finish_in_p
                 actor_user_id=world.one_id,
                 week_number=1,
                 items=items,
+                version=version,
                 now=world.now,
             )
 
@@ -6192,7 +6200,7 @@ def test_a_two_card_weekly_submission_and_another_season_writer_both_finish_in_p
                 update(Season).where(Season.id == world.season_id).values(selected_set_id=set_id)
             )
             session.add(_vault_entry(world.one_id, world.added, 1, 0))
-        await submit(week_one(reduced=2))
+        await submit(week_one(reduced=2), _picks_version())
         assert await _vault_quantities(sessionmaker, world.one_id) == {
             world.reduced: (0, 2),
             world.added: (1, 0),
@@ -6202,7 +6210,9 @@ def test_a_two_card_weekly_submission_and_another_season_writer_both_finish_in_p
             vault_services, "_lock_profile_vault_entries", pause_after_the_first_vault_prelock
         )
         # Reduce the first card from 2 to 1 and add the second; the negative delta goes first.
-        submitting = asyncio.create_task(submit(week_one(reduced=1, added=1)))
+        submitting = asyncio.create_task(
+            submit(week_one(reduced=1, added=1), _picks_version({world.reduced: 2}))
+        )
         await asyncio.wait_for(submission_locked_the_vault.wait(), timeout=30)
         writing = asyncio.create_task(other_writer(sessionmaker, world))
         await _wait_for_a_blocked_connection(sessionmaker)
@@ -6994,6 +7004,7 @@ def test_a_weekly_add_removal_changes_only_later_result_deck_snapshots_in_postgr
                 actor_user_id=world.one_id,
                 week_number=1,
                 items=[{"card_printing_id": kept, "finish": CardFinish.NONFOIL, "quantity": 1}],
+                version=_picks_version({kept: 1, removed: 1}),
                 now=world.now,
             )
         later = await report(later_match_id)
@@ -7073,6 +7084,7 @@ def test_a_season_deck_save_waits_for_a_pool_save_and_reads_its_ownership_in_pos
                     actor_user_id=world.one_id,
                     week_number=1,
                     items=[{"card_printing_id": card_id, "finish": CardFinish.NONFOIL, "quantity": 1}],
+                    version=_picks_version({card_id: 2}),
                     now=world.now,
                 )
 
@@ -7112,24 +7124,30 @@ def test_a_season_deck_save_waits_for_a_pool_save_and_reads_its_ownership_in_pos
 
 @pytest.mark.usefixtures("postgres_engine")
 @pytest.mark.parametrize(
-    ("picks_before", "saved", "pool_after"),
+    ("picks_before", "saved_first", "saved_second", "pool_after"),
     [
         # Week 1 is empty and both saves send A and B: the player gets one of each.
-        ((), ("a", "b"), {"a": 1, "b": 1}),
+        ((), ("a", "b"), ("a", "b"), {"a": 1, "b": 1}),
         # Week 1 holds A, the pool 2 of it, and both saves remove it: one copy leaves.
-        (("a",), (), {"a": 1}),
+        (("a",), (), (), {"a": 1}),
+        # Both windows loaded the same picks and add another card: only the first list is saved,
+        # as the second would take its card out again (#809).
+        (("a",), ("a", "b"), ("a", "c"), {"a": 2, "b": 1}),
+        ((), ("b",), ("c",), {"b": 1}),
     ],
-    ids=["same-adds", "same-removal"],
+    ids=["same-adds", "same-removal", "different-adds", "different-adds-to-an-empty-week"],
 )
-def test_two_overlapping_weekly_add_saves_of_the_same_list_apply_it_once_in_postgres(
+def test_two_overlapping_weekly_add_saves_apply_one_list_once_in_postgres(
     integration_loop: asyncio.AbstractEventLoop,
     monkeypatch: pytest.MonkeyPatch,
     picks_before: tuple[str, ...],
-    saved: tuple[str, ...],
+    saved_first: tuple[str, ...],
+    saved_second: tuple[str, ...],
     pool_after: dict[str, int],
 ) -> None:
     # The second save must wait for the first before reading the week's saved picks, or it
-    # diffs against the same old picks and records the change again (#405).
+    # diffs against the same old picks and records the change again (#405). It also compares
+    # its version with those picks, so a different list is refused (#809).
     sessionmaker = db_session.get_sessionmaker()
     first_save_recorded, release = asyncio.Event(), asyncio.Event()
     fit_owner_season_decks_to_pool = vault_services._fit_owner_season_decks_to_pool
@@ -7145,7 +7163,7 @@ def test_two_overlapping_weekly_add_saves_of_the_same_list_apply_it_once_in_post
 
     async def race() -> tuple[dict[str, UUID], dict[UUID, int], dict[_VaultKey, tuple[int, int]]]:
         world = await _seed_sandbox_week(sessionmaker)
-        cards = dict(zip(("a", "b"), await _seed_vault_floor_printings(sessionmaker, 2)))
+        cards = dict(zip(("a", "b", "c"), await _seed_vault_floor_printings(sessionmaker, 3)))
         async with sessionmaker.begin() as session:
             season = cast(Season, await session.get(Season, world.season_id))
             season.selected_set_id = cast(
@@ -7172,7 +7190,7 @@ def test_two_overlapping_weekly_add_saves_of_the_same_list_apply_it_once_in_post
                     )
                 )
 
-        async def save() -> None:
+        async def save(saved: tuple[str, ...]) -> None:
             async with sessionmaker() as session:
                 await vault_services.upsert_weekly_submission(
                     session,
@@ -7183,19 +7201,24 @@ def test_two_overlapping_weekly_add_saves_of_the_same_list_apply_it_once_in_post
                         {"card_printing_id": cards[name], "finish": CardFinish.NONFOIL, "quantity": 1}
                         for name in saved
                     ],
+                    version=_picks_version({cards[name]: 1 for name in picks_before}),
                     now=world.now,
                 )
 
-        first = asyncio.create_task(save())
+        first = asyncio.create_task(save(saved_first))
         try:
             await asyncio.wait_for(first_save_recorded.wait(), timeout=30)
-            second = asyncio.create_task(save())
+            second = asyncio.create_task(save(saved_second))
             await _wait_for_a_blocked_connection(sessionmaker)
         finally:
             # Ends the first save even when the second never waits, so no lock outlives the test.
             release.set()
             await first
-        await second
+        if saved_first == saved_second:
+            await second
+        else:
+            with pytest.raises(vault_services.WeeklySubmissionStaleError):
+                await second
         async with sessionmaker() as session:
             rows = await session.execute(
                 select(SeasonCardPoolEntry.card_printing_id, SeasonCardPoolEntry.quantity).where(
@@ -7210,6 +7233,97 @@ def test_two_overlapping_weekly_add_saves_of_the_same_list_apply_it_once_in_post
 
     assert pool == {cards[name]: quantity for name, quantity in pool_after.items()}
     assert vault == {cards[name]: (0, quantity) for name, quantity in pool_after.items()}
+
+
+@pytest.mark.usefixtures("postgres_engine")
+@pytest.mark.parametrize("loaded", [("a",), ()], ids=["week-with-a-pick", "empty-week"])
+def test_a_weekly_add_save_built_on_older_picks_changes_nothing_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop, loaded: tuple[str, ...]
+) -> None:
+    # Two windows load the same week. The first adds B and saves; the second adds C to what it
+    # loaded and saves without reloading. B must stay in the picks, pool, Vault and deck (#809).
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def play() -> None:
+        world = await _seed_sandbox_week(sessionmaker)
+        cards = dict(zip(("a", "b", "c"), await _seed_vault_floor_printings(sessionmaker, 3)))
+        async with sessionmaker.begin() as session:
+            season = cast(Season, await session.get(Season, world.season_id))
+            season.selected_set_id = cast(
+                CardPrinting, await session.get(CardPrinting, cards["a"])
+            ).set_id
+
+        async def load() -> vault_services.WeeklySubmission:
+            async with sessionmaker() as session:
+                return await vault_services.get_weekly_submission(
+                    session,
+                    season_id=world.season_id,
+                    actor_user_id=world.one_id,
+                    week_number=1,
+                )
+
+        async def save(names: tuple[str, ...], version: str) -> vault_services.WeeklySubmission:
+            async with sessionmaker() as session:
+                return await vault_services.upsert_weekly_submission(
+                    session,
+                    season_id=world.season_id,
+                    actor_user_id=world.one_id,
+                    week_number=1,
+                    items=[
+                        {"card_printing_id": cards[name], "finish": CardFinish.NONFOIL, "quantity": 1}
+                        for name in names
+                    ],
+                    version=version,
+                    now=world.now,
+                )
+
+        async def everything() -> tuple[object, ...]:
+            intake, pool = SeasonCardPoolWeeklyIntakeEntry, SeasonCardPoolEntry
+            async with sessionmaker() as session:
+                ledger = await session.execute(
+                    select(intake.id, intake.card_printing_id, intake.quantity_delta)
+                    .where(intake.season_id == world.season_id)
+                    .order_by(intake.id)
+                )
+                copies = await session.execute(
+                    select(pool.id, pool.card_printing_id, pool.quantity)
+                    .where(pool.season_id == world.season_id)
+                    .order_by(pool.id)
+                )
+                deck_cards = await session.scalars(
+                    select(SeasonDeckCard.card_printing_id).where(
+                        SeasonDeckCard.season_deck_id == deck.id
+                    )
+                )
+                return (
+                    [tuple(row) for row in ledger],
+                    [tuple(row) for row in copies],
+                    deck_cards.all(),
+                    await _vault_quantities(sessionmaker, world.one_id),
+                )
+
+        if loaded:
+            await save(loaded, (await load()).version)
+        first_window, second_window = (await load()).version, (await load()).version
+        await save((*loaded, "b"), first_window)
+        deck = _season_deck(season_id=world.season_id, user_id=world.one_id)
+        async with sessionmaker.begin() as session:
+            session.add(deck)
+            await session.flush()
+            session.add(SeasonDeckCard(season_deck_id=deck.id, card_printing_id=cards["b"]))
+        before = await everything()
+
+        with pytest.raises(vault_services.WeeklySubmissionStaleError):
+            await save((*loaded, "c"), second_window)
+
+        assert await everything() == before
+        # Built on the saved picks, the second window's card joins them.
+        saved = await save((*loaded, "b", "c"), (await load()).version)
+        assert {item.card.id for item in saved.items} == {
+            cards[name] for name in (*loaded, "b", "c")
+        }
+
+    integration_loop.run_until_complete(play())
 
 
 _EMPTY_POOL_ROWS_REVISION = "20261201_0033"
@@ -7609,6 +7723,7 @@ def test_a_catch_up_season_takes_past_weekly_adds_lists_whats_missing_and_finish
                             "quantity": 1,
                         }
                     ],
+                    version=_picks_version(),
                     now=world.now,
                 )
 
@@ -7819,6 +7934,7 @@ def test_a_fully_past_catch_up_season_stays_open_until_it_is_finished_in_postgre
                         "quantity": 1,
                     }
                 ],
+                version=_picks_version(),
                 now=world.now,
             )
         async with sessionmaker() as session:
@@ -8193,7 +8309,9 @@ async def _seed_round_one_bye_picks(sessionmaker: Any) -> SimpleNamespace:
     return SimpleNamespace(season_id=season_id, player_id=player_id, card_id=card_id)
 
 
-async def _clear_weekly_add(sessionmaker: Any, world: SimpleNamespace, week_number: int) -> None:
+async def _clear_weekly_add(
+    sessionmaker: Any, world: SimpleNamespace, week_number: int, *, saved_copies: int
+) -> None:
     async with sessionmaker() as session:
         await vault_services.upsert_weekly_submission(
             session,
@@ -8201,6 +8319,7 @@ async def _clear_weekly_add(sessionmaker: Any, world: SimpleNamespace, week_numb
             actor_user_id=world.player_id,
             week_number=week_number,
             items=[],
+            version=_picks_version({world.card_id: saved_copies}),
         )
 
 
@@ -8318,7 +8437,7 @@ def test_bye_picks_migration_waits_for_a_weekly_add_save_that_read_the_picks_in_
             return bool(waiting)
 
     async def race(world: SimpleNamespace) -> None:
-        saving = asyncio.create_task(_clear_weekly_add(sessionmaker, world, 1))
+        saving = asyncio.create_task(_clear_weekly_add(sessionmaker, world, 1, saved_copies=28))
         migration: subprocess.Popen[str] | None = None
         try:
             await asyncio.wait_for(save_read_the_picks.wait(), timeout=30)
@@ -8408,7 +8527,9 @@ def test_bye_picks_migration_refuses_a_downgrade_that_would_leave_a_week_below_z
         upgraded = _run_alembic("upgrade", "head")
     assert upgraded.returncode == 0, upgraded.stderr
     try:
-        integration_loop.run_until_complete(_clear_weekly_add(sessionmaker, world, 2))
+        integration_loop.run_until_complete(
+            _clear_weekly_add(sessionmaker, world, 2, saved_copies=14)
+        )
         picks, pool = integration_loop.run_until_complete(
             _bye_player_picks_and_pool(sessionmaker, world)
         )

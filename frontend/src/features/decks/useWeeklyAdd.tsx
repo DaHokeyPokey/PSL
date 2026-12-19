@@ -2,6 +2,7 @@ import { Lock, Upload } from "lucide-react";
 import { type MouseEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
+import { ApiClientError } from "../../api/client";
 import { loadSeason, type SeasonDetail } from "../../api/seasons";
 import {
   loadWeeklySubmission,
@@ -80,6 +81,9 @@ export function useWeeklyAdd(
   const [submissionReloadKey, setSubmissionReloadKey] = useState(0);
   const [isWeeklyImportOpen, setIsWeeklyImportOpen] = useState(false);
   const [weeklyDraftItems, setWeeklyDraftItems] = useState<WeeklyAddDraft>({});
+  // The version of the saved picks the draft was built on, which its save sends (#809). It moves only when the draft
+  // is replaced: a refresh that keeps unsaved picks must not make them look built on the newest ones.
+  const [draftVersion, setDraftVersion] = useState<string | null>(null);
   const { awaitingRequest, cancelAction, confirmAction, confirmElements, showSuccess } = useConfirmAction();
   // The last confirm step that changes or saves the week's picks.
   const editStepRef = useRef<ConfirmActionRequest | null>(null);
@@ -164,6 +168,7 @@ export function useWeeklyAdd(
     weeklyPeriodRef.current += 1;
     setWeeklySubmission(null);
     setWeeklyDraftItems({});
+    setDraftVersion(null);
     setIsSavingWeeklyAdd(false);
     setWeeklySubmissionError(null);
     if (!keepWeeklyAddOpenRef.current) {
@@ -187,7 +192,7 @@ export function useWeeklyAdd(
           return;
         }
         setWeeklySubmission(submission);
-        setWeeklyDraftItems(draftItemsFromSubmission(submission));
+        showSavedPicks(submission);
       })
       .catch(() => {
         if (isMounted && sequence >= submissionTakenRef.current) {
@@ -215,6 +220,11 @@ export function useWeeklyAdd(
     }
   });
 
+  function showSavedPicks(submission: WeeklySubmission) {
+    setWeeklyDraftItems(draftItemsFromSubmission(submission));
+    setDraftVersion(submission.version);
+  }
+
   // The saved picks and allowance as the server has them now; picks the player changed and has not saved stay.
   // A refresh answer older than the last refresh or save taken in is stale, and dropped. With `followNewestWeek`
   // it moves to a week opened since, as the first load does, unless the Weekly Add is open or holds unsaved picks
@@ -239,7 +249,7 @@ export function useWeeklyAdd(
         }
         setWeeklySubmission(submission);
         if (!picksDifferRef.current) {
-          setWeeklyDraftItems(draftItemsFromSubmission(submission));
+          showSavedPicks(submission);
         }
       },
       // The open picks keep the allowance they show; their save is checked against the server's.
@@ -333,6 +343,9 @@ export function useWeeklyAdd(
   const picksDiffer = Object.keys({ ...savedPicks, ...weeklyDraftItems }).some(
     (key) => (weeklyDraftItems[key]?.quantity ?? 0) !== (savedPicks[key]?.quantity ?? 0)
   );
+  // Another window or device saved the week since, so the server refuses to save these over it (#809).
+  const isDraftStale =
+    isOpenWeek && picksDiffer && weeklySubmission !== null && weeklySubmission.version !== draftVersion;
   // Read when a reload lands, so it never replaces picks the player changed while it was out,
   // nor moves a Weekly Add opened while it was out to another week.
   const picksDifferRef = useRef(false);
@@ -355,7 +368,7 @@ export function useWeeklyAdd(
     if (isEditStepOpen) {
       cancelAction();
     }
-    document.getElementById("weekly-add-title")?.closest<HTMLElement>(".psl-headed-panel")?.focus();
+    focusWeeklyAdd();
   }, [awaitingRequest, cancelAction, isWeeklyImportOpen, showWeeklyAddPicker]);
   // A week that closed keeps the player's picks, read-only, until they switch weeks or it opens again.
   const keptPicks = Object.entries(weeklyDraftItems).filter(([, item]) => item.quantity > 0);
@@ -445,7 +458,8 @@ export function useWeeklyAdd(
         cardPrintingId: item.card.id,
         finish: item.finish,
         quantity: item.quantity
-      }))
+      })),
+      version: draftVersion
     })
       .then((submission) => {
         // A save that lands after a season or week change belongs to the old period: leave this one alone.
@@ -457,7 +471,7 @@ export function useWeeklyAdd(
         // Newer than any refresh still out.
         submissionTakenRef.current = ++submissionSequenceRef.current;
         setWeeklySubmission(submission);
-        setWeeklyDraftItems(draftItemsFromSubmission(submission));
+        showSavedPicks(submission);
         if (hasOverlappingRefresh) {
           // It may have seen a week lock after this save went through: the weeks shown stay until they load again.
           refreshOpenSubmission(seasonId);
@@ -478,6 +492,10 @@ export function useWeeklyAdd(
       .catch((error: unknown) => {
         if (!isStillThisPeriod()) {
           return null;
+        }
+        // Brings in the picks saved meanwhile, and with them the offer to load them; the player's own stay (#809).
+        if (error instanceof ApiClientError && error.code === "weekly_submission_stale") {
+          refreshOpenSubmission(seasonId);
         }
         throw new Error(safeSeasonError(error, "Weekly Add could not be saved."));
       })
@@ -619,7 +637,23 @@ export function useWeeklyAdd(
         onClose={closeWeeklyAdd}
         title="Weekly Add"
       >
-        {overageMessage || closedNote ? (
+        {isDraftStale ? (
+          <div className="psl-error-strip">
+            <span role="status">
+              This week&apos;s picks changed since the page loaded them, so your changes aren&apos;t saved. Loading the saved
+              picks drops your changes.
+            </span>
+            <button
+              className="button is-small"
+              disabled={isSavingWeeklyAdd}
+              onClick={() => showSavedPicks(weeklySubmission)}
+              ref={keepFocusInWeeklyAdd}
+              type="button"
+            >
+              Load saved picks
+            </button>
+          </div>
+        ) : overageMessage || closedNote ? (
           <p className="psl-error-strip" role="status">
             {overageMessage ?? closedNote}
           </p>
@@ -693,6 +727,19 @@ export function useWeeklyAdd(
     seasonName,
     seasonSets,
     weekNumber: currentWeekNumber
+  };
+}
+
+function focusWeeklyAdd() {
+  document.getElementById("weekly-add-title")?.closest<HTMLElement>(".psl-headed-panel")?.focus();
+}
+
+// The ref of a button that can go while it has the focus, by its own click or by a refresh (#809).
+function keepFocusInWeeklyAdd(button: HTMLButtonElement) {
+  return () => {
+    if (document.activeElement === button) {
+      focusWeeklyAdd();
+    }
   };
 }
 

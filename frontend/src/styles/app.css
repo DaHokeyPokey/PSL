@@ -6022,8 +6022,9 @@ a.button:where(:hover, :focus-visible) {
   color: var(--psl-error-text);
 }
 
-/* Try again at the strip's end, as the mockups' spacer puts it (#791). */
-.psl-match-inline > .button {
+/* Try again, or Load saved picks (#809), at the strip's end, as the mockups' spacer puts it (#791). */
+.psl-match-inline > .button,
+.psl-error-strip > .button {
   margin-left: auto;
 }
 
@@ -12974,7 +12975,10 @@ html:has(.psl-viewer-window.has-own-header) {
 
 /* The mockups' .errstrip: what is wrong, edge to edge under a header row (#702). */
 .psl-error-strip {
+  display: flex;
   flex: none;
+  align-items: center;
+  gap: 0.625rem;
   margin: 0;
   padding: 0.5rem 1rem;
   border-bottom: 1px solid var(--danger-border);

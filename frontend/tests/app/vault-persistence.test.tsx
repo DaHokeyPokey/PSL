@@ -879,7 +879,8 @@ describe("Vault and season persistence", () => {
       expect.objectContaining({
         body: JSON.stringify({
           week_number: 2,
-          items: [{ card_printing_id: selectedCard.id, finish: "nonfoil", quantity: 1 }]
+          items: [{ card_printing_id: selectedCard.id, finish: "nonfoil", quantity: 1 }],
+          version: picksVersion([])
         }),
         method: "PUT"
       })
@@ -1204,6 +1205,7 @@ describe("Vault and season persistence", () => {
           submission: {
             week_number: Number(week),
             items: [],
+            version: picksVersion([]),
             allowance: {
               week_number: Number(week),
               allowance_cards: allowed,
@@ -1270,7 +1272,8 @@ describe("Vault and season persistence", () => {
         expect.objectContaining({
           body: JSON.stringify({
             week_number: 1,
-            items: [{ card_printing_id: selectedCard.id, finish: "nonfoil", quantity: 1 }]
+            items: [{ card_printing_id: selectedCard.id, finish: "nonfoil", quantity: 1 }],
+            version: picksVersion([])
           }),
           method: "PUT"
         })
@@ -1301,6 +1304,7 @@ describe("Vault and season persistence", () => {
           submission: {
             week_number: Number(week),
             items: [],
+            version: picksVersion([]),
             allowance: {
               week_number: Number(week),
               allowance_cards: allowed,
@@ -1357,7 +1361,8 @@ describe("Vault and season persistence", () => {
         expect.objectContaining({
           body: JSON.stringify({
             week_number: 1,
-            items: [{ card_printing_id: selectedCard.id, finish: "nonfoil", quantity: 1 }]
+            items: [{ card_printing_id: selectedCard.id, finish: "nonfoil", quantity: 1 }],
+            version: picksVersion([])
           }),
           method: "PUT"
         })
@@ -1652,7 +1657,8 @@ describe("Vault and season persistence", () => {
         items: [
           { card_printing_id: "eoe-fixture-001", finish: "nonfoil", quantity: 1 },
           { card_printing_id: "lightning-bolt-m10-146", finish: "nonfoil", quantity: 1 }
-        ]
+        ],
+        version: picksVersion([])
       })
     );
   });
@@ -1726,7 +1732,8 @@ describe("Vault and season persistence", () => {
         items: [
           { card_printing_id: boltCard.id, finish: "nonfoil", quantity: 2 },
           { card_printing_id: ornithopterCard.id, finish: "nonfoil", quantity: 2 }
-        ]
+        ],
+        version: picksVersion([{ card: boltCard, finish: "nonfoil", quantity: 1 }])
       })
     );
   });
@@ -1861,7 +1868,11 @@ describe("Vault and season persistence", () => {
       expect(putBodies()[1]).toBe(
         JSON.stringify({
           week_number: 1,
-          items: [{ card_printing_id: "lightning-bolt-m10-146", finish: "nonfoil", quantity: 2 }]
+          items: [{ card_printing_id: "lightning-bolt-m10-146", finish: "nonfoil", quantity: 2 }],
+          // Built on the picks the first save stored (#809).
+          version: picksVersion(
+            [BASE_SEARCH_CARDS[0], BASE_SEARCH_CARDS[4]].map((card) => ({ card, finish: "nonfoil", quantity: 1 }))
+          )
         })
       );
     }
@@ -2075,7 +2086,8 @@ describe("Vault and season persistence", () => {
         items: [
           { card_printing_id: boltCard.id, finish: "foil", quantity: 2 },
           { card_printing_id: boltCard.id, finish: "nonfoil", quantity: 1 }
-        ]
+        ],
+        version: picksVersion([])
       })
     );
     expect(weeklyAddPickRows(reopened)).toEqual([
@@ -2166,7 +2178,8 @@ describe("Vault and season persistence", () => {
     expect(putBodies).toEqual([
       JSON.stringify({
         week_number: 1,
-        items: [{ card_printing_id: ornithopterCard.id, finish: "nonfoil", quantity: 2 }]
+        items: [{ card_printing_id: ornithopterCard.id, finish: "nonfoil", quantity: 2 }],
+        version: picksVersion([])
       })
     ]);
     const reopened = await reopenWeeklyAdd(user);
@@ -3006,6 +3019,94 @@ describe("Vault and season persistence", () => {
     expect(screen.getByRole("dialog", { name: "Weekly Add" })).toBe(dialog);
   });
 
+  it("keeps the picks when a save is refused as stale, until the player loads the saved ones (#809)", async () => {
+    const page = await openCheckedWeeklyAddWindow("Lightning Bolt");
+    await page.select("Ornithopter");
+    // Another device saves the week, which this page hears nothing about.
+    page.saveElsewhere("Lightning Bolt", "Counterspell");
+    await page.save();
+
+    const step = await findStepDialog("Save Weekly Add");
+    expect((await within(step).findByRole("alert")).textContent).toBe("The picks changed.");
+    const note = await within(page.weeklyAdd).findByText(STALE_PICKS_NOTE);
+    expect(note.getAttribute("role")).toBe("status");
+    await page.user.click(within(step).getByRole("button", { name: "Cancel" }));
+    expect(page.pickedNames()).toEqual(["Lightning Bolt", "Ornithopter"]);
+    expect(page.savedNames()).toEqual(["Lightning Bolt", "Counterspell"]);
+
+    await page.user.click(within(page.weeklyAdd).getByRole("button", { name: "Load saved picks" }));
+    expect(page.pickedNames()).toEqual(["Lightning Bolt", "Counterspell"]);
+    expect(within(page.weeklyAdd).queryByText(STALE_PICKS_NOTE)).toBeNull();
+    expect(document.activeElement).toBe(page.weeklyAdd);
+
+    // Each save sends the version its picks were built on: the loaded ones, then the last save's own.
+    await page.select("Ornithopter");
+    await page.save();
+    expect(await screen.findByText(/^Weekly Add saved: 3 of 6 cards/)).toBeTruthy();
+    stepPick(page.weeklyAdd, "Ornithopter", 1);
+    await page.save();
+    expect(await screen.findByText(/^Weekly Add saved: 4 of 6 cards/)).toBeTruthy();
+    expect(page.savedNames()).toEqual(["Lightning Bolt", "Counterspell", "Ornithopter"]);
+  });
+
+  it("does not let a refresh make unsaved picks built on older ones look current (#809)", async () => {
+    const page = await openCheckedWeeklyAddWindow("Lightning Bolt");
+    await page.select("Ornithopter");
+    page.saveElsewhere("Lightning Bolt", "Counterspell");
+    page.announce();
+
+    expect(await within(page.weeklyAdd).findByText(STALE_PICKS_NOTE)).toBeTruthy();
+    expect(page.pickedNames()).toEqual(["Lightning Bolt", "Ornithopter"]);
+    await page.save();
+
+    expect(await within(await findStepDialog("Save Weekly Add")).findByRole("alert")).toBeTruthy();
+    expect(page.sentVersions).toEqual(["lightning-bolt-m10-146 nonfoil 1"]);
+    expect(page.savedNames()).toEqual(["Lightning Bolt", "Counterspell"]);
+  });
+
+  it("follows a save elsewhere with no unsaved picks, and builds the next save on it (#809)", async () => {
+    const page = await openCheckedWeeklyAddWindow();
+    page.saveElsewhere("Counterspell");
+    page.announce();
+    await within(page.weeklyAdd).findByText(/^1 card · /);
+    expect(within(page.weeklyAdd).queryByRole("button", { name: "Load saved picks" })).toBeNull();
+
+    await page.select("Ornithopter");
+    await page.save();
+
+    expect(await screen.findByText(/^Weekly Add saved: 2 of 6 cards/)).toBeTruthy();
+    expect(page.savedNames()).toEqual(["Counterspell", "Ornithopter"]);
+  });
+
+  it("refuses the picks an open save step was asked about once a refresh replaced them (#809)", async () => {
+    const page = await openCheckedWeeklyAddWindow("Lightning Bolt");
+    await page.user.click(within(page.weeklyAdd).getByRole("button", { name: SAVE_WEEKLY_ADD }));
+    await findStepDialog("Save Weekly Add");
+    page.saveElsewhere("Lightning Bolt", "Counterspell");
+    page.announce();
+    await within(page.weeklyAdd).findByText(/^2 cards · /);
+
+    await confirmStep(page.user, "Save Weekly Add");
+
+    expect(await within(await findStepDialog("Save Weekly Add")).findByRole("alert")).toBeTruthy();
+    expect(page.savedNames()).toEqual(["Lightning Bolt", "Counterspell"]);
+  });
+
+  it("drops the offer to load the saved picks when the week locks, and keeps the focus in the Weekly Add (#809)", async () => {
+    const page = await openCheckedWeeklyAddWindow("Lightning Bolt");
+    await page.select("Ornithopter");
+    page.saveElsewhere("Lightning Bolt", "Counterspell");
+    page.announce();
+    (await within(page.weeklyAdd).findByRole("button", { name: "Load saved picks" })).focus();
+
+    page.lockWeek();
+    page.announce();
+
+    expect(await within(page.weeklyAdd).findByText(/^Your changes to these picks aren't saved/)).toBeTruthy();
+    expect(within(page.weeklyAdd).queryByRole("button", { name: "Load saved picks" })).toBeNull();
+    expect(document.activeElement).toBe(page.weeklyAdd);
+  });
+
   it("shows a Weekly Add save as saved when other windows cannot be told, with a note that they may not update", async () => {
     // No BroadcastChannel, and storage refuses the message, as a full or denied localStorage does.
     vi.stubGlobal("BroadcastChannel", undefined);
@@ -3570,7 +3671,8 @@ describe("Vault and season persistence", () => {
         items: [
           { card_printing_id: "lightning-bolt-m10-146", finish: "nonfoil", quantity: 3 },
           { card_printing_id: "ornithopter-m10-221", finish: "foil", quantity: 1 }
-        ]
+        ],
+        version: picksVersion([{ card: boltCard, finish: "nonfoil", quantity: 1 }])
       })
     );
   });
@@ -3722,7 +3824,8 @@ describe("Vault and season persistence", () => {
         expect.objectContaining({
           body: JSON.stringify({
             week_number: 1,
-            items: [{ card_printing_id: "serra-angel-dmu-32", finish: "nonfoil", quantity: 1 }]
+            items: [{ card_printing_id: "serra-angel-dmu-32", finish: "nonfoil", quantity: 1 }],
+            version: picksVersion([])
           }),
           method: "PUT"
         })
@@ -3834,7 +3937,9 @@ describe("Vault and season persistence", () => {
     expect(putCalls()[0]?.[1]?.body).toBe(
       JSON.stringify({
         week_number: 1,
-        items: [{ card_printing_id: "lightning-bolt-m10-146", finish: "nonfoil", quantity: 1 }]
+        items: [{ card_printing_id: "lightning-bolt-m10-146", finish: "nonfoil", quantity: 1 }],
+        // Season B's version, not the one season A's picks came with (#809).
+        version: picksVersion([])
       })
     );
   });
@@ -3935,6 +4040,11 @@ describe("Vault and season persistence", () => {
     expect(await screen.findByText("Weekly Add saved: 1 of 4 cards for Pre-Week 1")).toBeTruthy();
     expect(screen.queryByText("Weekly Add saved: 1 of 6 cards for Pre-Week 1")).toBeNull();
     expect(screen.queryByRole("dialog", { name: "Weekly Add" })).toBeNull();
+    // Built on season B's picks, not on the ones season A's late answer brought (#809).
+    const seasonBSave = fetchMock.mock.calls.find(
+      ([input, init]) => init?.method === "PUT" && requestUrl(input).pathname.includes("/season-b/")
+    );
+    expect((JSON.parse(String(seasonBSave?.[1]?.body)) as WeeklyPutBody).version).toBe(picksVersion([]));
   });
 
   it("keeps Season Pool read-only across densities and table view and preserves deck copy-limit feedback", async () => {
@@ -5503,7 +5613,20 @@ type WeeklyAllowanceFixture = {
 
 type WeeklyPutBody = {
   items: { card_printing_id: string; finish: string; quantity: number }[];
+  version: string | null;
 };
+
+type SavedPick = { card: { id: string }; finish: string; quantity: number };
+
+// Stands in for the server's digest of a week's saved picks (#809): the same picks, in any order, give the same version.
+function picksVersion(items: unknown[]): string {
+  return (
+    (items as SavedPick[])
+      .map(({ card, finish, quantity }) => `${card.id} ${finish} ${quantity}`)
+      .sort()
+      .join(", ") || "no picks"
+  );
+}
 
 function weeklySubmissionEnvelope(items: unknown[], allowance: WeeklyAllowanceFixture) {
   // Unless a test says otherwise, only the allowance's own week is open, until New York midnight on 2026-06-09.
@@ -5520,6 +5643,7 @@ function weeklySubmissionEnvelope(items: unknown[], allowance: WeeklyAllowanceFi
     submission: {
       week_number: 1,
       items,
+      version: picksVersion(items),
       allowance: {
         week_number: 1,
         season_card_cap: 84,
@@ -5674,6 +5798,86 @@ function mountHeldWeeklyAddWindow({ holdFirstLoad = false } = {}) {
     user
   };
 }
+
+// A Weekly Add window for Pre-Week 1 on a server that, as upsert_weekly_submission does (#809), refuses a list that
+// differs from the saved picks unless it was built on them. `saveElsewhere` saves one copy of each named card from
+// another device, and `announce` tells this page about it as another window of this browser would.
+async function openCheckedWeeklyAddWindow(...names: string[]) {
+  const onePickOf = (name: string) => ({
+    card: BASE_SEARCH_CARDS.find((card) => card.name === name) as SearchCardFixture,
+    finish: "nonfoil",
+    quantity: 1
+  });
+  let saved = names.map(onePickOf);
+  let weeks: Partial<WeeklyAllowanceFixture> = {};
+  const sentVersions: unknown[] = [];
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = requestUrl(input);
+    if (url.pathname.endsWith("/seasons/season-1")) {
+      return weekTwoSeasonResponse({ seasonStartDate: null });
+    }
+    if (!url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+      return vaultRouteFetch()(input, init);
+    }
+    if (init?.method === "PUT") {
+      const { items, version } = JSON.parse(String(init.body)) as WeeklyPutBody;
+      sentVersions.push(version);
+      const sent = items.map(({ card_printing_id, finish, quantity }) => ({
+        card: BASE_SEARCH_CARDS.find(({ id }) => id === card_printing_id) as SearchCardFixture,
+        finish,
+        quantity
+      }));
+      if (picksVersion(sent) !== picksVersion(saved) && version !== picksVersion(saved)) {
+        return jsonResponse({ error: { code: "weekly_submission_stale", message: "The picks changed." } }, { status: 409 });
+      }
+      saved = sent;
+    }
+    const copies = saved.reduce((total, { quantity }) => total + quantity, 0);
+    return jsonResponse({
+      ...weeklySubmissionEnvelope(saved, {
+        ...EMPTY_WEEK_ALLOWANCE,
+        submitted_cards: copies,
+        remaining_cards: 6 - copies,
+        ...weeks
+      }),
+      deck_changes: []
+    });
+  }) as unknown as typeof fetch;
+  const otherPage = new BroadcastChannel("psl");
+  onTestFinished(() => otherPage.close());
+  const user = userEvent.setup();
+  render(
+    <MemoryDataRouter initialEntries={["/window/seasons/season-1/weekly-add?week=1"]}>
+      <AppRoutes />
+    </MemoryDataRouter>
+  );
+  const weeklyAdd = await screen.findByRole("region", { name: "Weekly Add" });
+  await within(weeklyAdd).findByRole("checkbox", { name: "Select Ornithopter" });
+  return {
+    announce: () =>
+      otherPage.postMessage({ deckIds: [], from: "season-page", seasonId: "season-1", type: "season-pool-changed" }),
+    lockWeek: () => {
+      weeks = { locked_weeks: [{ week_number: 1, submitted_cards: saved.length }], open_weeks: [] };
+    },
+    pickedNames: () => weeklyAddPickRows(weeklyAdd).map(([, name]) => name),
+    save: async () => {
+      await user.click(within(weeklyAdd).getByRole("button", { name: SAVE_WEEKLY_ADD }));
+      await confirmStep(user, "Save Weekly Add");
+    },
+    saveElsewhere: (...nextNames: string[]) => {
+      saved = nextNames.map(onePickOf);
+    },
+    savedNames: () => saved.map(({ card }) => card.name),
+    select: (name: string) => user.click(within(weeklyAdd).getByRole("checkbox", { name: `Select ${name}` })),
+    sentVersions,
+    user,
+    weeklyAdd
+  };
+}
+
+const STALE_PICKS_NOTE =
+  "This week's picks changed since the page loaded them, so your changes aren't saved. " +
+  "Loading the saved picks drops your changes.";
 
 // The season workspace with its Weekly Add ready to open, and the Season Pool and Decks open when asked for.
 async function mountWeeklyAddVault({

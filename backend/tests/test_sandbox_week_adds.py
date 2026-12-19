@@ -44,7 +44,7 @@ from app.modules.seasons.models import (
 )
 from app.modules.users.models import User
 from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
-from app.modules.vault.services import upsert_weekly_submission
+from app.modules.vault.services import upsert_weekly_submission, weekly_submission_version
 from tests.support.season_api_fixtures import (
     SQLITE_CANCEL_MODELS,
     SQLiteSeasonSession,
@@ -350,6 +350,7 @@ def test_rerunning_a_week_adds_only_the_remaining_allowance_and_keeps_existing_i
             items=[
                 {"card_printing_id": hand_picked.id, "finish": CardFinish.ETCHED, "quantity": 10}
             ],
+            version=weekly_submission_version({}),
             now=WEEK_ONE,
         )
     )
@@ -392,6 +393,7 @@ def test_an_edit_committed_after_the_allowance_read_is_kept(
             items=[
                 {"card_printing_id": hand_picked.id, "finish": CardFinish.ETCHED, "quantity": 3}
             ],
+            version=weekly_submission_version({}),
             now=WEEK_TWO,
         )
         return printings

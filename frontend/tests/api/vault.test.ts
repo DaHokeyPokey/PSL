@@ -78,6 +78,7 @@ function weeklySubmissionEnvelope(): unknown {
   return {
     submission: {
       week_number: 1,
+      version: "version-2",
       items: [
         {
           card: (cardPoolEntryEnvelope() as { entry: { card: unknown } }).entry.card,
@@ -342,14 +343,16 @@ describe("card pool API", () => {
     // The weeks that locked, which the Weekly Add shows read-only (#527).
     expect(submission.allowance.lockedWeeks).toEqual([{ weekNumber: 1, submittedCards: 84 }]);
     expect(submission.items[0]).toMatchObject({ quantity: 2, card: { name: "Helpful Hunter" } });
+    expect(submission.version).toBe("version-2");
   });
 
   it("upserts the current weekly submission", async () => {
     const fetchMock = vi.fn(async () => jsonResponse(weeklySubmissionEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-    await upsertWeeklySubmission({
+    const saved = await upsertWeeklySubmission({
       seasonId: "season-1",
+      version: "version-1",
       weekNumber: 1,
       items: [{ cardPrintingId: "card-1", finish: "nonfoil", quantity: 2 }]
     });
@@ -359,12 +362,15 @@ describe("card pool API", () => {
       expect.objectContaining({
         body: JSON.stringify({
           week_number: 1,
-          items: [{ card_printing_id: "card-1", finish: "nonfoil", quantity: 2 }]
+          items: [{ card_printing_id: "card-1", finish: "nonfoil", quantity: 2 }],
+          version: "version-1"
         }),
         credentials: "include",
         method: "PUT"
       })
     );
+    // The version of the picks it saved, for the next save (#809).
+    expect(saved.version).toBe("version-2");
   });
 
   it("reads the season deck copies a weekly submission save replaced or removed", async () => {
@@ -385,7 +391,7 @@ describe("card pool API", () => {
       })
     ) as unknown as typeof fetch;
 
-    const saved = await upsertWeeklySubmission({ seasonId: "season-1", weekNumber: 1, items: [] });
+    const saved = await upsertWeeklySubmission({ seasonId: "season-1", version: null, weekNumber: 1, items: [] });
 
     expect(saved.deckChanges).toEqual([
       {

@@ -573,6 +573,7 @@ def test_upsert_weekly_submission_route_uses_current_user_and_returns_safe_submi
                 open_weeks=(),
                 locked_weeks=(),
             ),
+            version="b" * 64,
             deck_changes=(
                 card_pool_services.SeasonDeckChange(
                     deck_id=deck_id,
@@ -607,6 +608,7 @@ def test_upsert_weekly_submission_route_uses_current_user_and_returns_safe_submi
                     "quantity": 2,
                 }
             ],
+            "version": "a" * 64,
         },
         headers={"X-Request-ID": "weekly-submission-1"},
     )
@@ -626,10 +628,12 @@ def test_upsert_weekly_submission_route_uses_current_user_and_returns_safe_submi
                     "quantity": 2,
                 }
             ],
+            "version": "a" * 64,
             "request_id": "weekly-submission-1",
         }
     ]
     assert response.json()["submission"]["week_number"] == 1
+    assert response.json()["submission"]["version"] == "b" * 64
     assert response.json()["submission"]["items"][0]["card"]["name"] == "Test Card"
     assert response.json()["submission"]["items"][0]["quantity"] == 2
     assert response.json()["submission"]["allowance"]["submitted_cards"] == 2
@@ -648,6 +652,34 @@ def test_upsert_weekly_submission_route_uses_current_user_and_returns_safe_submi
     ]
     assert "email" not in response.text
     assert "scryfall_id" not in response.text
+
+
+def test_upsert_weekly_submission_route_answers_409_when_the_saved_picks_changed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    versions: list[object] = []
+
+    async def refuse_as_stale(*args: object, **kwargs: object) -> None:
+        versions.append(kwargs["version"])
+        raise card_pool_services.WeeklySubmissionStaleError()
+
+    monkeypatch.setattr(card_pool_services, "upsert_weekly_submission", refuse_as_stale)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
+    client = TestClient(app)
+    url = f"/api/v1/seasons/{uuid.uuid4()}/card-pool/weekly-submission"
+
+    # A page from before #809 sends no version.
+    stale = client.put(url, json={"week_number": 1, "items": []})
+    too_long = client.put(url, json={"week_number": 1, "items": [], "version": "a" * 65})
+
+    assert (stale.status_code, stale.json()["error"]["code"]) == (409, "weekly_submission_stale")
+    assert stale.json()["error"]["message"] == (
+        "This week's picks changed since the page loaded them, so your changes aren't saved. "
+        "Load the saved picks and make your changes again."
+    )
+    assert too_long.status_code == 422
+    assert versions == [None]
 
 
 def test_get_weekly_submission_route_uses_current_user_and_returns_safe_submission(
@@ -685,6 +717,7 @@ def test_get_weekly_submission_route_uses_current_user_and_returns_safe_submissi
                 open_weeks=(),
                 locked_weeks=(),
             ),
+            version="b" * 64,
         )
 
     monkeypatch.setattr(
@@ -713,6 +746,7 @@ def test_get_weekly_submission_route_uses_current_user_and_returns_safe_submissi
         }
     ]
     assert response.json()["submission"]["items"][0]["quantity"] == 2
+    assert response.json()["submission"]["version"] == "b" * 64
     # Only a save changes decks, so only its response lists deck changes (#335).
     assert "deck_changes" not in response.json()
     assert "email" not in response.text
@@ -771,6 +805,9 @@ def test_upsert_weekly_submission_replaces_same_week_totals_without_duplicates()
                     "quantity": 1,
                 }
             ],
+            version=card_pool_services.weekly_submission_version(
+                {(card.id, CardFinish.NONFOIL): 2}
+            ),
             request_id="weekly-submission-2",
             now=datetime(2026, 6, 2, 12, 0, tzinfo=UTC),
         )
@@ -823,6 +860,7 @@ def test_upsert_weekly_submission_rejects_allowance_overage() -> None:
                         "quantity": 85,
                     }
                 ],
+                version=card_pool_services.weekly_submission_version({}),
                 now=datetime(2026, 6, 2, 12, 0, tzinfo=UTC),
             )
         )
@@ -865,6 +903,7 @@ def test_upsert_weekly_submission_rejects_season_card_cap_overage() -> None:
                         "quantity": 2,
                     }
                 ],
+                version=card_pool_services.weekly_submission_version({}),
                 now=datetime(2026, 6, 2, 12, 0, tzinfo=UTC),
             )
         )
@@ -897,6 +936,7 @@ def test_upsert_weekly_submission_rejects_player_edit_after_week_end() -> None:
                         "quantity": 1,
                     }
                 ],
+                version=card_pool_services.weekly_submission_version({}),
                 now=datetime(2026, 6, 8, 12, 0, tzinfo=UTC),
             )
         )
@@ -944,6 +984,7 @@ def test_upsert_weekly_submission_locks_owner_intake_before_reading_saved_picks(
                         "quantity": 1,
                     }
                 ],
+                version=card_pool_services.weekly_submission_version({}),
                 now=datetime(2026, 6, 2, 12, 0, tzinfo=UTC),
             )
         )
@@ -2961,6 +3002,7 @@ def _save_weekly_add(
                 items=[
                     {"card_printing_id": world.card.id, "finish": CardFinish.NONFOIL, "quantity": 1}
                 ],
+                version=card_pool_services.weekly_submission_version({}),
                 now=now,
             )
         )
@@ -4750,6 +4792,9 @@ def test_weekly_submission_adds_a_second_finish_of_a_picked_card_as_its_own_pick
                 {"card_printing_id": world.card.id, "finish": CardFinish.NONFOIL, "quantity": 1},
                 {"card_printing_id": world.card.id, "finish": CardFinish.FOIL, "quantity": 1},
             ],
+            version=card_pool_services.weekly_submission_version(
+                {(world.card.id, CardFinish.NONFOIL): 1}
+            ),
             now=datetime(2026, 6, 3, 12, 0, tzinfo=UTC),
         )
     )
@@ -4794,6 +4839,7 @@ def test_weekly_submission_refuses_a_finish_the_printing_does_not_have() -> None
                 items=[
                     {"card_printing_id": card.id, "finish": CardFinish.ETCHED, "quantity": 1}
                 ],
+                version=card_pool_services.weekly_submission_version({}),
                 now=datetime(2026, 6, 2, 12, 0, tzinfo=UTC),
             )
         )
@@ -5383,6 +5429,7 @@ def test_change_card_pool_finish_changes_only_the_callers_own_pool() -> None:
             items=[
                 {"card_printing_id": world.card.id, "finish": CardFinish.NONFOIL, "quantity": 1}
             ],
+            version=card_pool_services.weekly_submission_version({}),
             now=now,
         ),
         lambda world, actor_id, now: record_weekly_intake(
@@ -5514,7 +5561,12 @@ def test_change_card_pool_finish_route_needs_at_least_one_copy() -> None:
 _SEASON_ID = uuid.uuid4()
 _INTAKE_WRITES: dict[str, Any] = {
     "weekly submission": lambda db: card_pool_services.upsert_weekly_submission(
-        db, season_id=_SEASON_ID, actor_user_id=uuid.uuid4(), week_number=1, items=[]
+        db,
+        season_id=_SEASON_ID,
+        actor_user_id=uuid.uuid4(),
+        week_number=1,
+        items=[],
+        version=card_pool_services.weekly_submission_version({}),
     ),
     "single intake": lambda db: record_weekly_intake(
         db,
@@ -5688,8 +5740,23 @@ def _deck_audits(world: SimpleNamespace) -> list[tuple[str, uuid.UUID | None, di
     ]
 
 
+def _week_one_version(world: SimpleNamespace) -> str:
+    """The version a page that loads the owner's Weekly Add now gets."""
+    return asyncio.run(
+        card_pool_services.get_weekly_submission(
+            world.db, season_id=world.season.id, actor_user_id=world.owner.id, week_number=1
+        )
+    ).version
+
+
 def _save_week_one(
     world: SimpleNamespace, *picks: tuple[CardPrinting, CardFinish, int]
+) -> card_pool_services.WeeklySubmission:
+    return _save_week_one_built_on(world, _week_one_version(world), *picks)
+
+
+def _save_week_one_built_on(
+    world: SimpleNamespace, version: str | None, *picks: tuple[CardPrinting, CardFinish, int]
 ) -> card_pool_services.WeeklySubmission:
     return asyncio.run(
         card_pool_services.upsert_weekly_submission(
@@ -5701,6 +5768,7 @@ def _save_week_one(
                 {"card_printing_id": card.id, "finish": finish, "quantity": quantity}
                 for card, finish, quantity in picks
             ],
+            version=version,
             request_id="weekly-add-335",
             now=_IN_WEEK_ONE,
         )
@@ -6250,6 +6318,118 @@ def test_a_pool_drop_with_no_replacement_removes_only_the_newest_extra_copies() 
 
     assert _deck_rows(world, deck) == before[:2]
     assert [metadata["count"] for _, _, metadata in _deck_audits(world)] == [1]
+
+
+# A Weekly Add save replaces the week's picks, so one built on picks that changed since its page
+# loaded them would take the new ones out; it is refused (#809).
+
+
+def _week_one_state(world: SimpleNamespace) -> dict[str, object]:
+    """All that a Weekly Add save can change."""
+    world.db.session.expire_all()
+    rows = world.db.session.scalars
+    return {
+        "picks": sorted(
+            (row.card_printing_id, row.finish, row.quantity_delta)
+            for row in rows(select(SeasonCardPoolWeeklyIntakeEntry))
+        ),
+        "pool": sorted(
+            (row.card_printing_id, row.finish, row.quantity)
+            for row in rows(select(SeasonCardPoolEntry))
+        ),
+        "vault": sorted(
+            (row.card_printing_id, row.finish, row.personal_quantity, row.season_floor_quantity)
+            for row in rows(select(ProfileVaultEntry))
+        ),
+        "decks": sorted(
+            (row.season_deck_id, row.card_printing_id) for row in rows(select(SeasonDeckCard))
+        ),
+        "added": len(world.db.added),
+    }
+
+
+def _refuse_as_stale(
+    world: SimpleNamespace, version: str | None, *picks: tuple[CardPrinting, CardFinish, int]
+) -> None:
+    """Saves picks that must be refused as stale, and checks it changed nothing."""
+    before, commits = _week_one_state(world), world.db.commit_count
+    with pytest.raises(CardPoolServiceError) as raised:
+        _save_week_one_built_on(world, version, *picks)
+    assert (raised.value.status_code, raised.value.code) == (409, "weekly_submission_stale")
+    assert (_week_one_state(world), world.db.commit_count) == (before, commits)
+
+
+def test_a_weekly_add_save_built_on_older_picks_is_refused_and_changes_nothing() -> None:
+    world = _swap_world(printings=3)
+    a, b, c = ((card, CardFinish.NONFOIL, 1) for card in world.cards)
+    loaded = _save_week_one(world, a).version
+    # Another window adds B, and a deck uses it.
+    _save_week_one_built_on(world, loaded, a, b)
+    deck = _store_season_deck(world, "Deck X", world.cards[1])
+
+    _refuse_as_stale(world, loaded, a, c)
+    _refuse_as_stale(world, None, a, c)
+
+    # The same list built on the newest picks is the player's choice: B leaves, C comes.
+    saved = _save_week_one(world, a, c)
+    assert {item.card.id for item in saved.items} == {world.cards[0].id, world.cards[2].id}
+    assert _deck_cards(world, deck) == ["3"]
+
+
+def test_a_weekly_add_save_built_on_an_empty_week_is_refused_once_the_week_has_picks() -> None:
+    world = _swap_world(printings=2)
+    a, b = ((card, CardFinish.NONFOIL, 1) for card in world.cards)
+    empty = _week_one_version(world)
+    _refuse_as_stale(world, None, a)
+
+    saved = _save_week_one_built_on(world, empty, a)
+
+    assert saved.version == _week_one_version(world)
+    _refuse_as_stale(world, empty, b)
+    # The save's own version builds the next one.
+    assert len(_save_week_one_built_on(world, saved.version, a, b).items) == 2
+
+
+@pytest.mark.parametrize("sends_version", [True, False])
+def test_a_weekly_add_save_equal_to_the_saved_picks_is_safe_whatever_its_version(
+    sends_version: bool,
+) -> None:
+    world = _swap_world(printings=2)
+    a, b = ((card, CardFinish.NONFOIL, 1) for card in world.cards)
+    loaded = _week_one_version(world)
+    first = _save_week_one_built_on(world, loaded, a, b)
+    before = _week_one_state(world)
+
+    # The save's answer was lost, so the page sends it again (#405).
+    again = _save_week_one_built_on(world, loaded if sends_version else None, b, a)
+
+    assert _week_one_state(world) == before
+    assert again.version == first.version
+
+
+def test_a_weekly_add_save_is_stale_after_a_change_of_finish_or_quantity_alone() -> None:
+    world = _swap_world(printings=2)
+    card, other = world.cards
+    added = (other, CardFinish.NONFOIL, 1)
+    loaded = _save_week_one(world, (card, CardFinish.NONFOIL, 1)).version
+
+    foil = _save_week_one_built_on(world, loaded, (card, CardFinish.FOIL, 1)).version
+    _refuse_as_stale(world, loaded, (card, CardFinish.NONFOIL, 1), added)
+    two = _save_week_one_built_on(world, foil, (card, CardFinish.FOIL, 2)).version
+    _refuse_as_stale(world, foil, (card, CardFinish.FOIL, 1), added)
+
+    # Back to the picks the page loaded, nothing is lost by a save built on them.
+    _save_week_one_built_on(world, two, (card, CardFinish.NONFOIL, 1))
+    assert len(_save_week_one_built_on(world, loaded, added).items) == 1
+
+
+def test_the_weekly_submission_version_does_not_depend_on_the_order_of_the_rows() -> None:
+    # The query that reads the picks has no order.
+    picks = {(uuid.UUID(int=number), CardFinish.NONFOIL): number for number in (1, 2, 3)}
+
+    assert card_pool_services.weekly_submission_version(
+        dict(reversed(picks.items()))
+    ) == card_pool_services.weekly_submission_version(picks)
 
 
 _CARD_REQUEST = {"card_printing_id": str(uuid.uuid4()), "owner_user_id": str(uuid.uuid4())}

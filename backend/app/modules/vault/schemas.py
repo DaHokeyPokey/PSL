@@ -53,6 +53,9 @@ class WeeklySubmissionItemRequest(BaseModel):
 class WeeklySubmissionRequest(BaseModel):
     items: list[WeeklySubmissionItemRequest]
     week_number: int = Field(ge=1, le=MAX_WEEK_NUMBER)
+    # The version of the picks the list was built on; picks changed since refuse the save (409).
+    # Optional for older clients. A SHA-256 hex digest is 64 characters.
+    version: str | None = Field(default=None, max_length=64)
 
 
 class CardPoolFinishChangeRequest(BaseModel):
@@ -277,6 +280,7 @@ class WeeklySubmissionResponse(BaseModel):
     week_number: int
     items: list[WeeklySubmissionItemResponse]
     allowance: WeeklyIntakeAllowanceResponse
+    version: str
 
     @classmethod
     def from_result(cls, result: WeeklySubmission) -> Self:
@@ -284,6 +288,7 @@ class WeeklySubmissionResponse(BaseModel):
             week_number=result.week_number,
             items=[WeeklySubmissionItemResponse.from_result(item) for item in result.items],
             allowance=WeeklyIntakeAllowanceResponse.from_result(result.allowance),
+            version=result.version,
         )
 
 
