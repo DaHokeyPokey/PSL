@@ -9401,9 +9401,11 @@ describe("season page redesign (#704)", () => {
     });
 
     it.each([
-      { answered: true, name: "a refresh showed the week locked" },
-      { answered: false, name: "a refresh that saw the week lock was still out" }
-    ])("keeps the week locked when the save's answer lands after $name", async ({ answered }) => {
+      { answered: true, name: "started after the save and answered first", startsFirst: false },
+      { answered: false, name: "started after the save and is still out", startsFirst: false },
+      { answered: true, name: "started before the save and answered first", startsFirst: true },
+      { answered: false, name: "started before the save and is still out", startsFirst: true }
+    ])("keeps the week locked when a save lands late and the refresh that saw the lock $name", async ({ answered, startsFirst }) => {
       const { answers, dialog, refresh, user } = await editedWeekly(/^Remove one Helpful Hunter/);
       const [poolItem] = (cardPoolEnvelope() as { pool: { items: Array<{ card: unknown }> } }).pool.items;
       const oneHunter = [{ card: poolItem.card, finish: "nonfoil", quantity: 1 }];
@@ -9420,27 +9422,33 @@ describe("season page redesign (#704)", () => {
           })
       );
       const pageFetch = globalThis.fetch;
-      let reads = 0;
-      globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-        if (String(input).includes("/weekly-submission") && init?.method !== "PUT") {
-          reads += 1;
-          // Only the refresh, or only the read after the save, answers.
-          if ((reads === 1) !== answered) {
-            return new Promise<Response>(() => undefined);
-          }
-        }
-        return pageFetch(input, init);
-      }) as typeof fetch;
+      // Every read of the Weekly Add waits: the refresh, then the one after the save.
+      const reads: Array<() => void> = [];
+      globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+        String(input).includes("/weekly-submission") && init?.method !== "PUT"
+          ? new Promise<Response>((resolve) => reads.push(() => resolve(pageFetch(input, init))))
+          : pageFetch(input, init)) as typeof fetch;
       await user.click(within(dialog).getByRole("button", { name: /^Save Weekly Add/ }));
+      if (startsFirst) {
+        refresh(LOCKED);
+      }
       await confirmStep(user, "Save Weekly Add");
-
-      refresh(LOCKED);
+      if (!startsFirst) {
+        refresh(LOCKED);
+      }
+      expect(reads).toHaveLength(1);
       if (answered) {
+        await act(async () => reads[0]?.());
         expect(await within(dialog).findByText(NOT_SAVED)).toBeTruthy();
       }
       answers.submission = weeklyAddStatusWith({ submitted_cards: 1, remaining_cards: 13, ...LOCKED }, oneHunter);
       await act(async () => land());
       await waitFor(() => expect(screen.queryAllByRole("dialog")).toEqual([]));
+      expect(reads).toHaveLength(2);
+      // A lock already shown stays without the second read; one that wasn't comes with it.
+      if (!answered) {
+        await act(async () => reads[1]?.());
+      }
       expect(screen.getByText(/^Weekly Add saved: 1 of 14 cards/)).toBeTruthy();
 
       const card = screen.getByRole("article", { name: "Weekly Add" });

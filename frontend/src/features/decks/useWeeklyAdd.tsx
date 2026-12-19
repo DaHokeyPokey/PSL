@@ -436,7 +436,7 @@ export function useWeeklyAdd(
     const items = Object.values(weeklyDraftItems).filter((item) => item.quantity > 0);
     const savePeriod = weeklyPeriodRef.current;
     const isStillThisPeriod = () => weeklyPeriodRef.current === savePeriod;
-    const sequenceWhenSent = submissionSequenceRef.current;
+    const takenWhenSent = submissionTakenRef.current;
     setIsSavingWeeklyAdd(true);
     return upsertWeeklySubmission({
       seasonId,
@@ -452,13 +452,14 @@ export function useWeeklyAdd(
         if (!isStillThisPeriod()) {
           return null;
         }
-        const hasRefreshedSince = submissionSequenceRef.current !== sequenceWhenSent;
+        // A refresh answered since the save was sent, or is still out, whichever of them started first.
+        const hasOverlappingRefresh = submissionSequenceRef.current !== takenWhenSent;
         // Newer than any refresh still out.
         submissionTakenRef.current = ++submissionSequenceRef.current;
         setWeeklySubmission(submission);
         setWeeklyDraftItems(draftItemsFromSubmission(submission));
-        if (hasRefreshedSince) {
-          // That refresh may have seen a week lock after this save went through: its weeks stay until they load again.
+        if (hasOverlappingRefresh) {
+          // It may have seen a week lock after this save went through: the weeks shown stay until they load again.
           refreshOpenSubmission(seasonId);
         } else {
           showWeeks(seasonId, submission.allowance);
