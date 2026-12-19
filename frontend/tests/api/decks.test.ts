@@ -198,6 +198,25 @@ function seasonDeckEnvelope(): unknown {
 }
 
 function seasonDeckDetailEnvelope(): unknown {
+  const card = {
+    id: "card-1",
+    name: "Helpful Hunter",
+    set: {
+      id: "set-1",
+      code: "fdn",
+      name: "Foundations",
+      released_at: "2024-11-15"
+    },
+    collector_number: "016",
+    rarity: "common",
+    mana_cost: "{1}{W}",
+    cmc: "2",
+    type_line: "Creature - Cat",
+    oracle_text: "When Helpful Hunter enters, gain 1 life.",
+    image_uris: {
+      small: "https://cards.example.test/helpful-hunter-small.jpg"
+    }
+  };
   return {
     deck: {
       id: "season-deck-1",
@@ -217,25 +236,7 @@ function seasonDeckDetailEnvelope(): unknown {
       groups: [
         {
           name: "Helpful Hunter",
-          representative_card: {
-            id: "card-1",
-            name: "Helpful Hunter",
-            set: {
-              id: "set-1",
-              code: "fdn",
-              name: "Foundations",
-              released_at: "2024-11-15"
-            },
-            collector_number: "016",
-            rarity: "common",
-            mana_cost: "{1}{W}",
-            cmc: "2",
-            type_line: "Creature - Cat",
-            oracle_text: "When Helpful Hunter enters, gain 1 life.",
-            image_uris: {
-              small: "https://cards.example.test/helpful-hunter-small.jpg"
-            }
-          },
+          representative_card: card,
           total_quantity: 3,
           owned_quantity: 2,
           uncovered_quantity: 1,
@@ -243,7 +244,12 @@ function seasonDeckDetailEnvelope(): unknown {
           has_copy_limit_warning: true,
           allowed_quantity: 1,
           excess_quantity: 2,
-          selected_cards: []
+          selected_cards: [1, 2, 3].map((copy) => ({
+            selected_card_id: `selected-hunter-${copy}`,
+            is_owned: copy < 3,
+            has_ownership_warning: copy === 3,
+            card
+          }))
         }
       ]
     }
@@ -803,6 +809,71 @@ describe("deck API", () => {
       status: 422,
       error: { code: "cover_card_not_in_deck" }
     });
+  });
+});
+
+// The builder takes a deck's detail as its full card list, and its save replaces the deck with that list (#427).
+describe("incomplete deck details (#427)", () => {
+  type DeckBody = Record<string, unknown> & {
+    card_count: number;
+    groups: Array<Record<string, unknown> & { selected_cards: unknown[] }>;
+  };
+
+  const DECK_KINDS = [
+    { kind: "profile", envelope: profileDeckDetailEnvelope, load: () => loadProfileDeck("deck-1") },
+    {
+      kind: "season",
+      envelope: seasonDeckDetailEnvelope,
+      load: () => loadSeasonDeck("season-1", "user-1", "season-deck-1")
+    }
+  ];
+
+  const INCOMPLETE_ANSWERS: Array<{ answer: string; change: (deck: DeckBody) => unknown }> = [
+    { answer: "no groups", change: (deck) => Reflect.deleteProperty(deck, "groups") },
+    { answer: "groups that are no list", change: (deck) => Object.assign(deck, { groups: {} }) },
+    { answer: "a group without selected cards", change: (deck) => Reflect.deleteProperty(deck.groups[0]!, "selected_cards") },
+    { answer: "selected cards that are no list", change: (deck) => Object.assign(deck.groups[0]!, { selected_cards: null }) },
+    {
+      answer: "a group with fewer cards than its total",
+      change: (deck) => {
+        deck.groups[0]!.selected_cards.pop();
+        deck.card_count -= 1;
+      }
+    },
+    { answer: "groups that add up to less than the deck's card count", change: (deck) => (deck.card_count += 1) },
+    { answer: "an empty list for a deck with cards", change: (deck) => (deck.groups = []) }
+  ];
+
+  function answerWith(envelope: () => unknown, change: (deck: DeckBody) => unknown) {
+    const body = envelope() as { deck: DeckBody };
+    change(body.deck);
+    globalThis.fetch = vi.fn().mockResolvedValue(jsonResponse(body)) as unknown as typeof fetch;
+  }
+
+  it.each(DECK_KINDS.flatMap((deckKind) => INCOMPLETE_ANSWERS.map((incomplete) => ({ ...deckKind, ...incomplete }))))(
+    "refuses a $kind deck answered with $answer",
+    async ({ change, envelope, load }) => {
+      answerWith(envelope, change);
+
+      await expect(load()).rejects.toThrow("Invalid deck response.");
+    }
+  );
+
+  it.each(DECK_KINDS)("loads a truly empty $kind deck", async ({ envelope, load }) => {
+    answerWith(envelope, (deck) => Object.assign(deck, { card_count: 0, groups: [] }));
+
+    await expect(load()).resolves.toMatchObject({ cardCount: 0, groups: [] });
+  });
+
+  // A Collection's count is its Vault cards, which are never listed as deck cards (#283).
+  it("loads a Collection whose count differs from its groups, but not one without groups", async () => {
+    const asCollection = (deck: DeckBody) =>
+      Object.assign(deck, { is_collection: true, minimum_legal_card_count: null, card_count: 7, groups: [] });
+    answerWith(profileDeckDetailEnvelope, asCollection);
+    await expect(loadProfileDeck("deck-1")).resolves.toMatchObject({ cardCount: 7, groups: [], isCollection: true });
+
+    answerWith(profileDeckDetailEnvelope, (deck) => Reflect.deleteProperty(asCollection(deck), "groups"));
+    await expect(loadProfileDeck("deck-1")).rejects.toThrow("Invalid deck response.");
   });
 });
 
