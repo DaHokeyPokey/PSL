@@ -9187,7 +9187,8 @@ describe("season page redesign (#704)", () => {
       week_number
     });
 
-    async function editedWeekly(edit: RegExp) {
+    // `beforeRender` can hold back the page's own requests.
+    async function editedWeekly(edit: RegExp, beforeRender: () => void = () => undefined) {
       const [poolItem] = (cardPoolEnvelope() as { pool: { items: Array<{ card: unknown }> } }).pool.items;
       const twoHunters = [{ card: poolItem.card, finish: "nonfoil", quantity: 2 }];
       const answers: { season: unknown; submission: unknown } = { season: seasonWith({}), submission: undefined };
@@ -9196,6 +9197,7 @@ describe("season page redesign (#704)", () => {
       };
       refreshWith({ open_weeks: [weekOpen(2)] });
       seasonPageFetch(answers);
+      beforeRender();
       const user = userEvent.setup();
       renderAt("/seasons/season-1");
       const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
@@ -9398,6 +9400,57 @@ describe("season page redesign (#704)", () => {
       expect(saves).toHaveLength(1);
     });
 
+    it.each([
+      { answered: true, name: "a refresh showed the week locked" },
+      { answered: false, name: "a refresh that saw the week lock was still out" }
+    ])("keeps the week locked when the save's answer lands after $name", async ({ answered }) => {
+      const { answers, dialog, refresh, user } = await editedWeekly(/^Remove one Helpful Hunter/);
+      const [poolItem] = (cardPoolEnvelope() as { pool: { items: Array<{ card: unknown }> } }).pool.items;
+      const oneHunter = [{ card: poolItem.card, finish: "nonfoil", quantity: 1 }];
+      // The save went through before the deadline, so its answer still lists the week as open.
+      const saved = weeklyAddStatusWith(
+        { submitted_cards: 1, remaining_cards: 13, open_weeks: [weekOpen(2)], locked_weeks: [] },
+        oneHunter
+      ) as { submission: Record<string, unknown> };
+      let land: () => void = () => undefined;
+      answerEdits(
+        () =>
+          new Promise((resolve) => {
+            land = () => resolve(jsonResponse({ submission: { ...saved.submission, deck_changes: [] } }));
+          })
+      );
+      const pageFetch = globalThis.fetch;
+      let reads = 0;
+      globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).includes("/weekly-submission") && init?.method !== "PUT") {
+          reads += 1;
+          // Only the refresh, or only the read after the save, answers.
+          if ((reads === 1) !== answered) {
+            return new Promise<Response>(() => undefined);
+          }
+        }
+        return pageFetch(input, init);
+      }) as typeof fetch;
+      await user.click(within(dialog).getByRole("button", { name: /^Save Weekly Add/ }));
+      await confirmStep(user, "Save Weekly Add");
+
+      refresh(LOCKED);
+      if (answered) {
+        expect(await within(dialog).findByText(NOT_SAVED)).toBeTruthy();
+      }
+      answers.submission = weeklyAddStatusWith({ submitted_cards: 1, remaining_cards: 13, ...LOCKED }, oneHunter);
+      await act(async () => land());
+      await waitFor(() => expect(screen.queryAllByRole("dialog")).toEqual([]));
+      expect(screen.getByText(/^Weekly Add saved: 1 of 14 cards/)).toBeTruthy();
+
+      const card = screen.getByRole("article", { name: "Weekly Add" });
+      await user.click(within(card).getByRole("button", { name: "Weekly Add" }));
+      const reopened = await screen.findByRole("dialog", { name: "Weekly Add" });
+      expect((await within(reopened).findByRole("listitem")).textContent).toMatch(/^1 × Helpful Hunter/);
+      expect(within(reopened).queryByRole("button", { name: "Import" })).toBeNull();
+      expect(within(reopened).queryByRole("button", { name: /^Save Weekly Add/ })).toBeNull();
+    });
+
     it("keeps asking before another week drops the picks when their week closes", async () => {
       const { dialog, refresh, user, week } = await editedWeekly(/^Remove one Helpful Hunter/);
       refresh({ open_weeks: [weekOpen(1), weekOpen(2)], locked_weeks: [] });
@@ -9435,6 +9488,36 @@ describe("season page redesign (#704)", () => {
       expect(await within(dialog).findByText("Locked")).toBeTruthy();
       await act(async () => answerSeason());
       expect(await within(dialog).findByText(text)).toBeTruthy();
+    });
+
+    it.each([
+      { name: "the season's end", newer: () => jsonResponse(seasonWith({ status: "completed" })), text: "Locked: the season is over" },
+      { name: "no reason after a failed read", newer: () => jsonResponse({}, { status: 500 }), text: "Locked" }
+    ])("keeps $name when the season's first answer comes last", async ({ newer, text }) => {
+      // The Weekly Add's own season reads, after the page's: the first load, then the one for the lock.
+      const reads: Array<(response: Response) => void> = [];
+      let isPageRead = true;
+      const { dialog, refresh } = await editedWeekly(/^Remove one Helpful Hunter/, () => {
+        const pageFetch = globalThis.fetch;
+        globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+          if (!String(input).endsWith("/seasons/season-1") || isPageRead) {
+            isPageRead = isPageRead && !String(input).endsWith("/seasons/season-1");
+            return pageFetch(input, init);
+          }
+          return new Promise<Response>((resolve) => reads.push(resolve));
+        }) as typeof fetch;
+      });
+      expect(reads).toHaveLength(1);
+      refresh(LOCKED);
+      expect(await within(dialog).findByText("Locked")).toBeTruthy();
+      expect(reads).toHaveLength(2);
+
+      await act(async () => reads[1]?.(newer()));
+      expect(await within(dialog).findByText(text)).toBeTruthy();
+      await act(async () => reads[0]?.(jsonResponse(seasonWith({}))));
+
+      expect(within(dialog).getByText(text)).toBeTruthy();
+      expect(within(dialog).queryByText("Locked: your next match has started")).toBeNull();
     });
   });
 
