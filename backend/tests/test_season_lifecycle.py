@@ -20,6 +20,7 @@ from app.modules.seasons.models import (
     Season,
     SeasonInvite,
     SeasonInviteStatus,
+    SeasonMatch,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
@@ -1022,7 +1023,8 @@ def test_settings_save_refuses_a_playoff_end_date_before_the_generated_bracket_e
 
 
 class ScheduleRoundsSession(FakeSeasonSession):
-    """Answers schedule and round lookups from the given rows; other queries stay in queue order."""
+    """Answers schedule, round and match lookups from the given rows; other queries stay in queue
+    order."""
 
     def __init__(
         self,
@@ -1034,6 +1036,7 @@ class ScheduleRoundsSession(FakeSeasonSession):
         super().__init__(execute_results)
         self.schedules = schedules
         self.rounds = rounds
+        self.matches: list[SeasonMatch] = []
 
     async def execute(self, statement: object) -> FakeExecuteResult:
         sql = str(statement)
@@ -1049,6 +1052,10 @@ class ScheduleRoundsSession(FakeSeasonSession):
                     for round_record in self.rounds
                     if round_record.schedule_id in params["schedule_id_1"]
                 ]
+            )
+        if sql.startswith("SELECT season_matches."):
+            return FakeExecuteResult(
+                [match for match in self.matches if match.round_id in params["round_id_1"]]
             )
         if sql.startswith("SELECT max(season_schedule_rounds.round_start_date)"):
             # The start of the stored bracket's last round.
@@ -1379,6 +1386,111 @@ def test_an_unset_playoff_start_date_can_be_set_under_a_published_bracket() -> N
         date(2099, 9, 28),
     ]
     assert db.commit_count == 1
+
+
+def _agreed_match(
+    round_record: SeasonScheduleRound,
+    on: date,
+    at: datetime | None = None,
+    *,
+    entered: bool = False,
+) -> SeasonMatch:
+    return SeasonMatch(
+        id=uuid.uuid4(),
+        schedule_id=round_record.schedule_id,
+        round_id=round_record.id,
+        agreed_match_date=on,
+        agreed_match_time_at=at,
+        agreed_match_time_set_by_user_id=uuid.uuid4(),
+        result_activity_started_at=datetime(2099, 6, 1, 12, 0, tzinfo=UTC) if entered else None,
+    )
+
+
+def _agreements(db: ScheduleRoundsSession) -> list[tuple[date | None, datetime | None, bool]]:
+    return [
+        (
+            match.agreed_match_date,
+            match.agreed_match_time_at,
+            match.agreed_match_time_set_by_user_id is not None,
+        )
+        for match in db.matches
+    ]
+
+
+def _settings_audit(db: ScheduleRoundsSession) -> dict[str, object]:
+    [audit] = [item for item in db.added if isinstance(item, AuditLog)]
+    return audit.metadata_json
+
+
+def test_a_moved_draft_bracket_clears_only_the_agreed_times_its_rounds_no_longer_hold() -> None:
+    # A reopened draft holds the times agreed while it was published (#813).
+    season, db = _season_with_draft_bracket()
+    first, second, _ = db.rounds
+    late_evening = datetime(2099, 9, 17, 3, 0, tzinfo=UTC)
+    next_midnight = datetime(2099, 9, 17, 4, 0, tzinfo=UTC)
+    db.matches = [
+        _agreed_match(first, date(2099, 9, 14)),
+        # The last minutes of the moved round in New York, then the first of the next.
+        _agreed_match(first, date(2099, 9, 16), late_evening),
+        _agreed_match(first, date(2099, 9, 17), next_midnight),
+        _agreed_match(second, date(2099, 9, 23)),
+        _agreed_match(second, date(2099, 9, 24)),
+    ]
+
+    # The rounds move four days earlier: Sep 10 to 16, then Sep 17 to 23.
+    asyncio.run(_save_settings(db, season, playoff_start_date=date(2099, 9, 10)))
+
+    assert _agreements(db) == [
+        (date(2099, 9, 14), None, True),
+        (date(2099, 9, 16), late_evening, True),
+        (None, None, False),
+        (date(2099, 9, 23), None, True),
+        (None, None, False),
+    ]
+    assert _settings_audit(db)["cleared_agreed_times"] == 2
+    assert db.commit_count == 1
+
+
+def test_a_settings_save_that_moves_no_round_keeps_every_agreed_time() -> None:
+    # An agreement already stored outside its round stays until the round moves (#813).
+    season, db = _season_with_draft_bracket()
+    db.matches = [_agreed_match(db.rounds[0], date(2099, 10, 30))]
+
+    asyncio.run(_save_settings(db, season, playoff_end_date=date(2099, 10, 6)))
+
+    assert _agreements(db) == [(date(2099, 10, 30), None, True)]
+    assert "cleared_agreed_times" not in _settings_audit(db)
+
+
+def test_dating_a_published_schedule_clears_agreed_times_outside_its_rounds_but_no_played_one() -> (
+    None
+):
+    # With no dates yet, its rounds took any day. An entry fixes its match's time (#737).
+    season = _season(uuid.uuid4(), None, status=SeasonStatus.SCHEDULED, season_start_date=None)
+    db = _dates_session(
+        season,
+        _schedule(
+            season,
+            kind=SeasonScheduleKind.REGULAR_SEASON,
+            status=SeasonScheduleStatus.PUBLISHED,
+            first_round_start=None,
+        ),
+    )
+    first = db.rounds[0]
+    db.matches = [
+        _agreed_match(first, date(2099, 6, 7)),
+        _agreed_match(first, date(2099, 6, 8)),
+        _agreed_match(first, date(2099, 6, 8), entered=True),
+    ]
+
+    asyncio.run(_save_settings(db, season, season_start_date=date(2099, 6, 1)))
+
+    assert _agreements(db) == [
+        (date(2099, 6, 7), None, True),
+        (None, None, False),
+        (date(2099, 6, 8), None, True),
+    ]
+    assert _settings_audit(db)["cleared_agreed_times"] == 1
 
 
 class CatchUpSettingsSession(ScheduleRoundsSession):

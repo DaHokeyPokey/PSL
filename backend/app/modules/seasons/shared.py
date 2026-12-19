@@ -374,6 +374,32 @@ def agreed_match_start(
     return None
 
 
+def _round_last_day(first_day: date) -> date:
+    # A week or playoff round runs seven New York days, as matchRound gives the match time picker.
+    return first_day + timedelta(days=6)
+
+
+def _date_in_round(day: date, *, first_day: date) -> bool:
+    """Whether a New York date is one of the round's (#813). A time is in the round when its New
+    York date is: the picker's span runs from the first day's midnight to the one after the last."""
+    return first_day <= day <= _round_last_day(first_day)
+
+
+def _clear_agreement_outside_round(match: SeasonMatch, *, first_day: date | None) -> bool:
+    """Clears an agreed date its moved round no longer holds, with its time and setter (#813), and
+    says whether it did. A round with no dates holds any day."""
+    if (
+        match.agreed_match_date is None
+        or first_day is None
+        or _date_in_round(match.agreed_match_date, first_day=first_day)
+    ):
+        return False
+    match.agreed_match_time_at = None
+    match.agreed_match_date = None
+    match.agreed_match_time_set_by_user_id = None
+    return True
+
+
 class PlayoffEndBeforeBracketError(SeasonServiceError):
     def __init__(self, bracket_end_date: date) -> None:
         super().__init__(
@@ -1177,6 +1203,14 @@ class MatchNotice:
         return template.format(match=phrase, Match=phrase[0].upper() + phrase[1:], **values)
 
 
+def _round_name(round_record: SeasonScheduleRound, *, schedule_kind: SeasonScheduleKind) -> str:
+    return (
+        f"Week {round_record.round_number}"
+        if schedule_kind is SeasonScheduleKind.REGULAR_SEASON
+        else round_record.label
+    )
+
+
 async def _load_match_notice(
     db: SeasonDbSession,
     *,
@@ -1193,11 +1227,7 @@ async def _load_match_notice(
     round_record = cast(SeasonScheduleRound, round_result.scalars().first())
     users_result = await db.execute(select(User).where(User.id.in_({*players, *user_ids})))
     return MatchNotice(
-        label=(
-            f"Week {round_record.round_number}"
-            if schedule_kind is SeasonScheduleKind.REGULAR_SEASON
-            else round_record.label
-        ),
+        label=_round_name(round_record, schedule_kind=schedule_kind),
         players=players,
         users={user.id: user for user in cast(list[User], users_result.scalars().all())},
     )

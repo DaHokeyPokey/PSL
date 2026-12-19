@@ -8,6 +8,7 @@ type SchedulePlayer = { id: string; username: string; display_name: string | nul
 type ScheduleMatch = {
   id: string;
   round_number: number;
+  round_start_date: string | null;
   is_bye: boolean;
   player_one: SchedulePlayer | null;
   player_two: SchedulePlayer | null;
@@ -68,6 +69,11 @@ async function newSeasonDeck(page: Page, seasonPath: string, player: SchedulePla
   return deck.id;
 }
 
+// New York's date; en-CA writes it as YYYY-MM-DD.
+function newYorkToday(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+}
+
 // The match page's own rule (hasMatchStarted in ScheduleViews.tsx): a match has started once its
 // agreed time has passed, or New York has reached a date agreed without a time (D-155); one with
 // neither never has. Until then the page offers no Confirm or Dispute.
@@ -75,20 +81,18 @@ function hasStarted(match: ScheduleMatch): boolean {
   if (match.agreed_match_time_at !== null) {
     return new Date(match.agreed_match_time_at).getTime() <= Date.now();
   }
-  // en-CA writes the date as YYYY-MM-DD.
-  const newYorkToday = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
-  return match.agreed_match_date !== null && match.agreed_match_date <= newYorkToday;
+  return match.agreed_match_date !== null && match.agreed_match_date <= newYorkToday();
 }
 
-// The seed agrees no match times, so player one agrees one an hour ago, as players do on the match
-// page, unless an earlier attempt already did.
+// The seed agrees no match times, so player one agrees their week's first day, as players do on the
+// match page, unless an earlier attempt already did. The server takes only a day of that week (#813).
 async function startMatch(page: Page, seasonPath: string, match: PlayedMatch): Promise<void> {
   if (hasStarted(match)) {
     return;
   }
   const path = `${seasonPath}/schedule/matches/${match.id}/agreed-time`;
   const response = await page.request.put(path, {
-    data: { agreed_match_time_at: new Date(Date.now() - 60 * 60 * 1000).toISOString() },
+    data: { agreed_match_date: match.round_start_date },
     headers: { Origin: new URL(page.url()).origin }
   });
   expect(response.ok(), `${path} ${response.status()}`).toBe(true);
@@ -112,14 +116,18 @@ async function enterResult(page: Page, seasonPath: string, match: PlayedMatch, w
   });
 }
 
-// Pairs outside the accounts other specs sign in as, so their decks and results stay untouched.
-async function freePairs(page: Page, seasonPath: string): Promise<PlayedMatch[]> {
+// Pairs in a week that has started, so their match can start too. By default they are outside the
+// accounts other specs sign in as, so those accounts' decks and results stay untouched.
+async function freePairs(page: Page, seasonPath: string, taken = Object.values(users)): Promise<PlayedMatch[]> {
   const { schedule } = await readApi<{ schedule: { matches: ScheduleMatch[] } }>(page, `${seasonPath}/schedule`);
-  const otherSpecUsers = new Set(Object.values(users).map((user) => user.username));
+  const takenNames = new Set(taken.map((user) => user.username));
+  const today = newYorkToday();
   return schedule.matches.filter(
     (match): match is PlayedMatch =>
       !match.is_bye &&
-      [match.player_one, match.player_two].every((player) => player && !otherSpecUsers.has(player.username))
+      match.round_start_date !== null &&
+      match.round_start_date <= today &&
+      [match.player_one, match.player_two].every((player) => player && !takenNames.has(player.username))
   );
 }
 
@@ -264,9 +272,11 @@ test.describe("season journeys", () => {
     const seasonHref = await activeSeasonHref(page);
     const seasonPath = `/api/v1${seasonHref}`;
 
-    // Taken from the end of the schedule, away from the confirm journey's match: a pending match, or
-    // the one an earlier attempt (a CI retry) entered or disputed.
-    const match = (await freePairs(page, seasonPath))
+    // Taken from the last started week, away from the confirm journey's match: a pending match, or
+    // the one an earlier attempt (a CI retry) entered or disputed. The import journeys' players may
+    // be in it: it saves no deck, and those specs read no result. Without them, only Week 1 has a
+    // pair until Week 3, which the seed starts on UTC's today, starts in New York.
+    const match = (await freePairs(page, seasonPath, [users.commissioner, users.member]))
       .reverse()
       .find((candidate) => ["tbd", "entered", "dispute"].includes(candidate.result_summary?.status ?? ""));
     if (!match) throw new Error("No pending match between two players free for this spec.");

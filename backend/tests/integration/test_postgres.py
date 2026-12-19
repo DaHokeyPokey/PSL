@@ -2799,7 +2799,8 @@ def test_generating_a_reopened_draft_playoff_bracket_again_replaces_its_rows_in_
 ) -> None:
     # Rows use unique ids and the schema is dropped at module teardown, so there is no cleanup.
     sessionmaker = db_session.get_sessionmaker()
-    agreed_at = datetime(2099, 9, 9, 23, 0, tzinfo=UTC)
+    # Inside playoff round 1, which ran for the seven days up to yesterday (#813).
+    agreed_at = datetime.now(UTC) - timedelta(days=4)
 
     async def generate_again() -> None:
         commissioner_id, player_ids, season_id = await _insert_ranked_season(

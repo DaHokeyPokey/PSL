@@ -42,6 +42,7 @@ from app.modules.seasons.shared import (
     MatchNotice,
     _load_match_notice,
     _notify_user,
+    _round_last_day,
     agreed_match_start,
     format_match_time,
 )
@@ -204,7 +205,9 @@ def result_auto_confirm_at(*, round_start_date: date | None, entered_at: datetim
     if round_start_date is None:
         return late_deadline
     week_end = datetime.combine(
-        round_start_date + timedelta(days=7), time(), tzinfo=ZoneInfo(BUSINESS_TIMEZONE)
+        _round_last_day(round_start_date) + timedelta(days=1),
+        time(),
+        tzinfo=ZoneInfo(BUSINESS_TIMEZONE),
     )
     return max(week_end, late_deadline)
 
