@@ -1,6 +1,7 @@
 import type { ProfileDeckCollection } from "../../api/decks";
 import { formatCount } from "../../app/formatCount";
 import { formatLogTime } from "../../app/formatTime";
+import { Meter } from "../../components/Meter";
 import { deckCardCountLabel } from "./VaultCardPresentation";
 
 // A Collection's set completion and value (#283), in place of a deck's composition. The value is Scryfall's
@@ -29,11 +30,7 @@ export function CollectionSetsPanel({ collection }: { collection: ProfileDeckCol
                     : `${formatCount(ownedPrintingCount)} / ${formatCount(cardCount)}`}
                 </b>
               </span>
-              {cardCount === null ? null : (
-                <span aria-hidden="true" className="psl-active-deck-meter">
-                  <i style={{ width: `${Math.min(100, (ownedPrintingCount / Math.max(1, cardCount)) * 100)}%` }} />
-                </span>
-              )}
+              {cardCount === null ? null : <Meter max={cardCount} value={ownedPrintingCount} />}
             </li>
           ))}
         </ul>

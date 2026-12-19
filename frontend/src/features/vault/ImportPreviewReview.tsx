@@ -10,6 +10,7 @@ import {
   sectionExclusionReason,
   type ImportRowState
 } from "./importReconciliation";
+import { vaultRangeOfTotal } from "./VaultCardPresentation";
 
 type PreviewRow = ImportPreview["rows"][number];
 type RowStatus = PreviewRow["status"];
@@ -67,12 +68,16 @@ function choiceNote(row: PreviewRow, state: ImportRowState): string | null {
 }
 
 // The import's "Showing X–Y of Z" line, with Previous / Next past one page; page is zero-based and within range.
+// With a noun it is the mockup's list footer (#702): "1–5 of 5 picks" and ‹ ›, drawn for a single page too.
 export function RowPager({
+  noun,
   onPageChange,
   page,
   pageSize,
   total
 }: {
+  // One row, such as "pick".
+  noun?: string;
   onPageChange: (page: number) => void;
   page: number;
   pageSize: number;
@@ -80,6 +85,33 @@ export function RowPager({
 }) {
   const pageCount = Math.ceil(total / pageSize);
   const first = page * pageSize;
+  if (noun) {
+    const range = vaultRangeOfTotal({ endIndex: Math.min(first + pageSize, total), startIndex: first, totalCount: total });
+    return (
+      <div className="psl-list-pager">
+        <p aria-live="polite">{`${range} ${noun}${total === 1 ? "" : "s"}`}</p>
+        {/* aria-disabled, as below. */}
+        <button
+          aria-disabled={page === 0}
+          aria-label={`Previous ${noun}s`}
+          className="button psl-button-icon psl-button-mini"
+          onClick={() => onPageChange(Math.max(page - 1, 0))}
+          type="button"
+        >
+          ‹
+        </button>
+        <button
+          aria-disabled={page === pageCount - 1}
+          aria-label={`Next ${noun}s`}
+          className="button psl-button-icon psl-button-mini"
+          onClick={() => onPageChange(Math.min(page + 1, pageCount - 1))}
+          type="button"
+        >
+          ›
+        </button>
+      </div>
+    );
+  }
   return (
     <div className="psl-import-pager">
       <p aria-live="polite">{`Showing ${formatCount(first + 1)}–${formatCount(Math.min(first + pageSize, total))} of ${formatCount(total)}`}</p>

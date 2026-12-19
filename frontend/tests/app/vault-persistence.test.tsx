@@ -43,6 +43,8 @@ import {
   workspacePane,
   deckCount,
   resultsCount,
+  SAVE_WEEKLY_ADD,
+  weeklyAddStat,
 } from "./vault-test-support";
 import { loadSignInProfile, type ProfileDetail } from "../../src/api/profile";
 import { AppRoutes } from "../../src/routes/AppRoutes";
@@ -855,20 +857,20 @@ describe("Vault and season persistence", () => {
     });
     await user.click(weeklyAddButton);
     const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-    expect(await within(dialog).findByText("Week 2: 14 allowed, 0 used, 14 left.")).toBeTruthy();
+    expect(await within(dialog).findByText(weeklyAddStat("This week 0 of 14 used"))).toBeTruthy();
     expect(within(dialog).getByText("Open until your next match: Mon, Jun 22, 7:30 PM EDT")).toBeTruthy();
     const weekSelect = within(dialog).getByLabelText("Week") as HTMLSelectElement;
     expect(within(weekSelect).getAllByRole("option").map((option) => option.textContent)).toEqual([
       "Pre-Week 1 (locked)",
-      "Week 1",
-      "Week 2"
+      "Week 1 · Jun 2 – Jun 8",
+      "Week 2 · Jun 9 – Jun 15"
     ]);
     expect(weekSelect.value).toBe("3");
 
     await user.selectOptions(weekSelect, "2");
-    expect(await within(dialog).findByText("Week 1: 14 allowed, 0 used, 14 left.")).toBeTruthy();
+    expect(await within(dialog).findByText(weeklyAddStat("This week 0 of 14 used"))).toBeTruthy();
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
 
     expect(await screen.findByText("Weekly Add saved: 1 of 14 cards for Week 1")).toBeTruthy();
@@ -891,8 +893,8 @@ describe("Vault and season persistence", () => {
         2: { submitted: 0, seasonLeft: 70, eligible: true },
         3: { submitted: 14, seasonLeft: 70, eligible: false }
       },
-      newerWeek: "Week 2: 14 allowed, 14 used, 0 left.",
-      olderWeek: "Week 1: 14 allowed, 0 used, 14 left."
+      newerWeek: "This week 14 of 14 used",
+      olderWeek: "This week 0 of 14 used"
     },
     {
       // Only the older week's saved picks open Weekly Add: they can still be swapped.
@@ -901,8 +903,8 @@ describe("Vault and season persistence", () => {
         2: { submitted: 14, seasonLeft: 0, eligible: false },
         3: { submitted: 0, seasonLeft: 0, eligible: false }
       },
-      newerWeek: "Week 2: 14 allowed, 0 used, 14 left.",
-      olderWeek: "Week 1: 14 allowed, 14 used, 0 left."
+      newerWeek: "This week 0 of 14 used",
+      olderWeek: "This week 14 of 14 used"
     }
   ])("opens Weekly Add on the newest open week when $state", async ({ weeks, newerWeek, olderWeek }) => {
     vi.useFakeTimers({ now: new Date("2026-06-09T16:00:00Z"), toFake: ["Date"] });
@@ -951,13 +953,16 @@ describe("Vault and season persistence", () => {
     });
     await user.click(weeklyAddButton);
     const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-    expect(await within(dialog).findByText(newerWeek)).toBeTruthy();
+    expect(await within(dialog).findByText(weeklyAddStat(newerWeek))).toBeTruthy();
     const weekSelect = within(dialog).getByLabelText("Week") as HTMLSelectElement;
-    expect(within(weekSelect).getAllByRole("option").map((option) => option.textContent)).toEqual(["Week 1", "Week 2"]);
+    expect(within(weekSelect).getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Week 1 · Jun 2 – Jun 8",
+      "Week 2 · Jun 9 – Jun 15"
+    ]);
     expect(weekSelect.value).toBe("3");
 
     await user.selectOptions(weekSelect, "2");
-    expect(await within(dialog).findByText(olderWeek)).toBeTruthy();
+    expect(await within(dialog).findByText(weeklyAddStat(olderWeek))).toBeTruthy();
     expect(weekSelect.value).toBe("2");
   });
 
@@ -1074,7 +1079,7 @@ describe("Vault and season persistence", () => {
       expect(window.open).toHaveBeenCalledWith(
         "/window/seasons/season-1/weekly-add?week=1",
         "psl-weekly-add",
-        "popup,width=1200,height=900"
+        "popup,width=1440,height=900"
       );
     });
 
@@ -1102,7 +1107,7 @@ describe("Vault and season persistence", () => {
       expect(window.open).toHaveBeenCalledWith(
         "/window/seasons/season-1/weekly-add?week=1",
         "psl-weekly-add",
-        "popup,width=1200,height=900"
+        "popup,width=1440,height=900"
       );
     });
 
@@ -1243,20 +1248,20 @@ describe("Vault and season persistence", () => {
     const weekSelect = within(dialog).getByLabelText("Week") as HTMLSelectElement;
     expect(within(weekSelect).getAllByRole("option").map((option) => option.textContent)).toEqual([
       "Pre-Week 1",
-      "Week 1",
-      "Week 2"
+      "Week 1 · Jun 2 – Jun 8",
+      "Week 2 · Jun 9 – Jun 15"
     ]);
     expect(weekSelect.value).toBe("3");
-    expect(within(dialog).getByText(/^Week 2: 2 allowed/)).toBeTruthy();
+    expect(within(dialog).getByText(weeklyAddStat("This week 0 of 2 used"))).toBeTruthy();
 
     await user.selectOptions(weekSelect, "2");
-    expect(await within(dialog).findByText(/^Week 1: 0 allowed/)).toBeTruthy();
+    expect(await within(dialog).findByText(weeklyAddStat("This week 0 of 0 used"))).toBeTruthy();
     await user.selectOptions(within(dialog).getByLabelText("Week"), "1");
-    expect(await within(dialog).findByText(/^Pre-Week 1: 2 allowed/)).toBeTruthy();
+    expect(await within(dialog).findByText(weeklyAddStat("This week 0 of 2 used"))).toBeTruthy();
     // Pre-Week 1's own window has closed; catch-up keeps it open.
     expect(within(dialog).getByText("Open until catch-up is finished")).toBeTruthy();
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
 
     await waitFor(() => {
@@ -1337,13 +1342,13 @@ describe("Vault and season persistence", () => {
     });
     await user.click(weeklyAddButton);
     const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-    expect(within(dialog).getByText(/^Week 2: 0 allowed/)).toBeTruthy();
-    expect((within(dialog).getByRole("button", { name: "Save Weekly Add" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(dialog).getByText(weeklyAddStat("This week 0 of 0 used"))).toBeTruthy();
+    expect((within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }) as HTMLButtonElement).disabled).toBe(true);
 
     await user.selectOptions(within(dialog).getByLabelText("Week"), "1");
-    expect(await within(dialog).findByText(/^Pre-Week 1: 2 allowed/)).toBeTruthy();
+    expect(await within(dialog).findByText(weeklyAddStat("This week 0 of 2 used"))).toBeTruthy();
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
 
     await waitFor(() => {
@@ -1487,17 +1492,17 @@ describe("Vault and season persistence", () => {
     const weekSelect = (await within(dialog).findByLabelText("Week")) as HTMLSelectElement;
     expect(within(weekSelect).getAllByRole("option").map((option) => option.textContent)).toEqual([
       "Week 1 (locked)",
-      "Week 2"
+      "Week 2 · Jun 9 – Jun 15"
     ]);
 
     await user.selectOptions(weekSelect, "2");
 
-    expect(await within(dialog).findByText("Week 1 is locked: your next match has started.")).toBeTruthy();
-    expect(within(dialog).getByText("3 × Lightning Bolt")).toBeTruthy();
+    expect(await within(dialog).findByText("Locked: your next match has started")).toBeTruthy();
+    expect(within(dialog).getByRole("listitem").textContent).toBe("3 × Lightning Bolt (Nonfoil)");
     expect(within(dialog).queryByText(/^Open until/)).toBeNull();
     expect(within(dialog).queryByRole("checkbox", { name: "Select Lightning Bolt" })).toBeNull();
-    expect((within(dialog).getByRole("button", { name: "Save Weekly Add" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((within(dialog).getByRole("button", { name: "Import" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(dialog).queryByRole("button", { name: SAVE_WEEKLY_ADD })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Import" })).toBeNull();
   });
 
   // A corrected winner can leave a week with more cards than its new allowance; they stay (#527, D-146).
@@ -1512,7 +1517,7 @@ describe("Vault and season persistence", () => {
       })
     });
 
-    expect(await within(dialog).findByText("Pre-Week 1: 14 allowed, 16 used (2 over), 0 left.")).toBeTruthy();
+    expect(await within(dialog).findByText(weeklyAddStat("This week 16 of 14 · 2 over"))).toBeTruthy();
   });
 
   it("opens Weekly Add as a mini Vault of every season set and pages through the whole set", async () => {
@@ -1528,7 +1533,7 @@ describe("Vault and season persistence", () => {
     });
 
     // The primary set has 2 fixture cards and the additional set 75; no other set is listed.
-    expect(await within(dialog).findByText("1-77 out of 77 cards")).toBeTruthy();
+    expect(await within(dialog).findByText(resultsCount("1–77 of 77"))).toBeTruthy();
     expect(within(dialog).getByRole("article", { name: "EOE Fixture Card 001" })).toBeTruthy();
     const searchRequest = fetchMock.mock.calls
       .map(([input]) => requestUrl(input))
@@ -1547,24 +1552,14 @@ describe("Vault and season persistence", () => {
     ).toEqual(["Magic 2010 (M10)", "Edge of Eternities (EOE)"]);
 
     await user.selectOptions(within(dialog).getByLabelText("Cards per page"), "25");
-    expect(await within(dialog).findByText("1-25 out of 77 cards")).toBeTruthy();
+    expect(await within(dialog).findByText(resultsCount("1–25 of 77"))).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Last source page" }));
-    expect(await within(dialog).findByText("76-77 out of 77 cards")).toBeTruthy();
+    expect(await within(dialog).findByText(resultsCount("76–77 of 77"))).toBeTruthy();
     expect(within(dialog).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
     expect(within(dialog).getByRole("article", { name: "Ornithopter" })).toBeTruthy();
-
-    // The picker widens the dialog; its collapsible card section keeps the picker's spacing.
-    expect(dialog.querySelector(".psl-weekly-add-vault")).not.toBeNull();
-    expect(normalizedAppStyles).toMatch(
-      /\.psl-vault-modal:has\(\.psl-weekly-add-vault\) \{\n {2}width: min\(72rem, 100%\);\n {2}max-height: calc\(100dvh - 2rem\);\n {2}overflow-y: auto;\n {2}grid-template-columns: minmax\(0, 1fr\);/
-    );
-    expect(normalizedAppStyles).toMatch(
-      /\.psl-weekly-add-vault,\n\.psl-weekly-add-cards \{\n {2}display: grid;\n {2}gap: 0\.75rem;\n {2}min-width: 0;/
-    );
-    expect(normalizedAppStyles).toMatch(/\.psl-weekly-add-quantity \{\n {2}width: 5rem;/);
   });
 
-  it("keeps every search inside the season sets after a filter and Reset", async () => {
+  it("keeps every search inside the season sets after a filter and Clear all", async () => {
     const { dialog, fetchMock, user } = await openWeeklyAddVault({
       additionalSets: [{ id: "set-eoe", code: "eoe", name: "Edge of Eternities" }],
       submission: weeklySubmissionEnvelope([], {
@@ -1581,15 +1576,15 @@ describe("Vault and season persistence", () => {
         .filter((url) => url.pathname.endsWith("/cards/search"))
         .map((url) => url.searchParams.get("sets"));
 
-    expect(await within(dialog).findByText("1-77 out of 77 cards")).toBeTruthy();
+    expect(await within(dialog).findByText(resultsCount("1–77 of 77"))).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Set" }));
     await user.click(within(dialog).getByLabelText("Magic 2010 (M10)"));
     await user.click(within(dialog).getByRole("button", { name: "Search" }));
-    expect(await within(dialog).findByText("1-2 out of 2 cards")).toBeTruthy();
+    expect(await within(dialog).findByText(resultsCount("1–2 of 2"))).toBeTruthy();
 
-    await user.click(within(dialog).getByRole("button", { name: "Reset" }));
-    expect(await within(dialog).findByText("1-77 out of 77 cards")).toBeTruthy();
-    // Reset clears the Set filter back to every season set, never the whole card catalogue.
+    await user.click(within(dialog).getByRole("button", { name: "Clear all" }));
+    expect(await within(dialog).findByText(resultsCount("1–77 of 77"))).toBeTruthy();
+    // Clear all puts the Set filter back to every season set, never the whole card catalogue.
     expect(searchSets()).toEqual(["m10,eoe", "m10", "m10,eoe"]);
   });
 
@@ -1610,18 +1605,18 @@ describe("Vault and season persistence", () => {
         .filter((url) => url.pathname.endsWith("/cards/search"))
         .map((url) => url.searchParams.get("q"));
 
-    expect(await within(dialog).findByText("1-77 out of 77 cards")).toBeTruthy();
+    expect(await within(dialog).findByText(resultsCount("1–77 of 77"))).toBeTruthy();
     await user.selectOptions(within(dialog).getByLabelText("Cards per page"), "25");
-    expect(await within(dialog).findByText("1-25 out of 77 cards")).toBeTruthy();
+    expect(await within(dialog).findByText(resultsCount("1–25 of 77"))).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Next source page" }));
-    expect(await within(dialog).findByText("26-50 out of 77 cards")).toBeTruthy();
+    expect(await within(dialog).findByText(resultsCount("26–50 of 77"))).toBeTruthy();
     const searchInput = within(dialog).getByLabelText("Card search", { selector: "input" });
     await user.type(searchInput, "EOE Fixture");
 
     // Enter's default is prevented, so it never submits a form or closes the dialog.
     expect(fireEvent.keyDown(searchInput, { key: "Enter" })).toBe(false);
 
-    expect(await within(dialog).findByText("1-25 out of 75 cards")).toBeTruthy();
+    expect(await within(dialog).findByText(resultsCount("1–25 of 75"))).toBeTruthy();
     expect(searchQueries().at(-1)).toBe("EOE Fixture");
     expect(screen.getByRole("dialog", { name: "Weekly Add" })).toBe(dialog);
   });
@@ -1638,14 +1633,14 @@ describe("Vault and season persistence", () => {
       })
     });
 
-    expect(await within(dialog).findByText("1-77 out of 77 cards")).toBeTruthy();
+    expect(await within(dialog).findByText(resultsCount("1–77 of 77"))).toBeTruthy();
     await user.selectOptions(within(dialog).getByLabelText("Cards per page"), "25");
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select EOE Fixture Card 001" }));
     await user.click(within(dialog).getByRole("button", { name: "Last source page" }));
-    expect(await within(dialog).findByText("76-77 out of 77 cards")).toBeTruthy();
+    expect(await within(dialog).findByText(resultsCount("76–77 of 77"))).toBeTruthy();
     await user.click(within(dialog).getByRole("checkbox", { name: "Select Lightning Bolt" }));
-    expect(within(dialog).getByText("Selected: 2 cards.")).toBeTruthy();
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    expect(within(dialog).getByText(/^2 cards · /)).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
 
     await waitFor(() => {
@@ -1692,39 +1687,36 @@ describe("Vault and season persistence", () => {
       })
     });
 
-    expect(within(dialog).getByText("Pre-Week 1: 6 allowed, 1 used, 5 left.")).toBeTruthy();
-    expect(within(dialog).getByText("Season: 10 used, 74 left.")).toBeTruthy();
-    expect(within(dialog).getByText("Selected: 1 card.")).toBeTruthy();
+    expect(within(dialog).getByText(weeklyAddStat("This week 1 of 6 used"))).toBeTruthy();
+    expect(within(dialog).getByText(weeklyAddStat("Season 10 of 84 used"))).toBeTruthy();
+    expect(within(dialog).getByText(/^1 card · /)).toBeTruthy();
     const boltCheckbox = await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" });
     expect((boltCheckbox as HTMLInputElement).checked).toBe(true);
 
-    await user.click(within(dialog).getByRole("button", { name: "Select none Weekly Add cards" }));
-    expect(within(dialog).getByText("Selected: 0 cards.")).toBeTruthy();
-    await user.click(within(dialog).getByRole("button", { name: "Select all Weekly Add cards" }));
+    await user.click(within(dialog).getByRole("button", { name: "Clear all picks" }));
+    expect(within(dialog).getByText(/^0 cards · /)).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Add 1 of each on this page" }));
     expect((within(dialog).getByRole("checkbox", { name: "Select Ornithopter" }) as HTMLInputElement).checked).toBe(
       true
     );
-    expect(within(dialog).getByText("Selected: 2 cards.")).toBeTruthy();
+    expect(within(dialog).getByText(/^2 cards · /)).toBeTruthy();
 
-    const boltQuantity = within(dialog).getByLabelText("Lightning Bolt quantity");
-    await user.clear(boltQuantity);
-    await user.type(boltQuantity, "2");
-    await user.hover(within(dialog).getByRole("article", { name: "Ornithopter" }));
-    // Like the Vault tests: the overlay's mousedown guard swallows user-event's pointer sequence.
-    fireEvent.click(within(dialog).getByRole("button", { name: "Add one Ornithopter" }));
-    expect((within(dialog).getByLabelText("Ornithopter quantity") as HTMLInputElement).value).toBe("2");
-    expect(within(dialog).getByText("Selected: 4 cards.")).toBeTruthy();
+    stepPick(dialog, "Lightning Bolt", 1);
+    // The card's own stepper changes the same pick.
+    fireEvent.click(
+      within(within(dialog).getByRole("article", { name: "Ornithopter" })).getByRole("button", { name: "Add one Ornithopter" })
+    );
+    expect(within(dialog).getByText(/^4 cards · /)).toBeTruthy();
 
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
 
     const reopened = await reopenWeeklyAdd(user);
-    expect(within(reopened).getByText("Pre-Week 1: 6 allowed, 4 used, 2 left.")).toBeTruthy();
-    expect(within(reopened).getByText("Season: 13 used, 71 left.")).toBeTruthy();
-    expect((within(reopened).getByLabelText("Lightning Bolt quantity") as HTMLInputElement).value).toBe("2");
+    expect(within(reopened).getByText(weeklyAddStat("This week 4 of 6 used"))).toBeTruthy();
+    expect(within(reopened).getByText(weeklyAddStat("Season 13 of 84 used"))).toBeTruthy();
     expect(weeklyAddPickRows(reopened)).toEqual([
-      ["2", "Lightning Bolt", "M10", "nonfoil", "Remove"],
-      ["2", "Ornithopter", "M10", "nonfoil", "Remove"]
+      ["2", "Lightning Bolt", "M10", "nonfoil"],
+      ["2", "Ornithopter", "M10", "nonfoil"]
     ]);
     const putCalls = fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT");
     expect(putCalls).toHaveLength(1);
@@ -1763,25 +1755,22 @@ describe("Vault and season persistence", () => {
     });
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    const boltQuantity = within(dialog).getByLabelText("Lightning Bolt quantity");
-    await user.clear(boltQuantity);
-    await user.type(boltQuantity, "3");
+    stepPick(dialog, "Lightning Bolt", 2);
 
-    expect(within(dialog).getByText("Too many cards selected: 2 left this week.")).toBeTruthy();
-    const saveButton = within(dialog).getByRole("button", { name: "Save Weekly Add" }) as HTMLButtonElement;
+    expect(within(dialog).getByText("Too many cards selected: 2 left this week. Remove 1 card to save.")).toBeTruthy();
+    const saveButton = within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }) as HTMLButtonElement;
     expect(saveButton.disabled).toBe(true);
     await user.click(saveButton);
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
 
-    await user.clear(boltQuantity);
-    await user.type(boltQuantity, "2");
-    expect(within(dialog).queryByText("Too many cards selected: 2 left this week.")).toBeNull();
+    stepPick(dialog, "Lightning Bolt", -1);
+    expect(within(dialog).queryByText(/^Too many cards selected/)).toBeNull();
     await user.click(saveButton);
     await confirmStep(user, "Save Weekly Add");
 
     // Nothing is left to add, but Weekly Add reopens so the saved picks can still be changed.
     const reopened = await reopenWeeklyAdd(user);
-    expect(within(reopened).getByText("Pre-Week 1: 2 allowed, 2 used, 0 left.")).toBeTruthy();
+    expect(within(reopened).getByText(weeklyAddStat("This week 2 of 2 used"))).toBeTruthy();
     expect(within(reopened).queryByText("Nothing to add this week.")).toBeNull();
     expect(within(reopened).getByRole("checkbox", { name: "Select Lightning Bolt" })).toBeTruthy();
   });
@@ -1800,8 +1789,8 @@ describe("Vault and season persistence", () => {
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("checkbox", { name: "Select Ornithopter" }));
 
-    expect(within(dialog).getByText("Too many cards selected: 1 left this season.")).toBeTruthy();
-    const saveButton = within(dialog).getByRole("button", { name: "Save Weekly Add" }) as HTMLButtonElement;
+    expect(within(dialog).getByText("Too many cards selected: 1 left this season. Remove 1 card to save.")).toBeTruthy();
+    const saveButton = within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }) as HTMLButtonElement;
     expect(saveButton.disabled).toBe(true);
     await user.click(saveButton);
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
@@ -1841,28 +1830,26 @@ describe("Vault and season persistence", () => {
       // Use up the cap with two saved picks.
       await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
       await user.click(within(dialog).getByRole("checkbox", { name: "Select Ornithopter" }));
-      await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+      await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
       await confirmStep(user, "Save Weekly Add");
       await waitFor(() => {
         expect(putBodies()).toHaveLength(1);
       });
       // The save closes Weekly Add; the saved picks reopen it with nothing left.
       const swapDialog = await reopenWeeklyAdd(user);
-      const boltQuantity = await within(swapDialog).findByLabelText("Lightning Bolt quantity");
-      expect(within(swapDialog).getByText("Selected: 2 cards.")).toBeTruthy();
+      expect(within(swapDialog).getByText(/^2 cards · /)).toBeTruthy();
 
       // One card over the saved total is blocked.
-      await user.clear(boltQuantity);
-      await user.type(boltQuantity, "2");
-      expect(within(swapDialog).getByText(`Too many cards selected: 0 left this ${cap}.`)).toBeTruthy();
-      const saveButton = within(swapDialog).getByRole("button", { name: "Save Weekly Add" }) as HTMLButtonElement;
+      stepPick(swapDialog, "Lightning Bolt", 1);
+      expect(
+        within(swapDialog).getByText(`Too many cards selected: 0 left this ${cap}. Remove 1 card to save.`)
+      ).toBeTruthy();
+      const saveButton = within(swapDialog).getByRole("button", { name: SAVE_WEEKLY_ADD }) as HTMLButtonElement;
       expect(saveButton.disabled).toBe(true);
 
       // Swapping Ornithopter for a second Lightning Bolt keeps the total, so it saves.
-      const ornithopterQuantity = within(swapDialog).getByLabelText("Ornithopter quantity");
-      await user.clear(ornithopterQuantity);
-      await user.type(ornithopterQuantity, "0");
-      expect(within(swapDialog).queryByText(`Too many cards selected: 0 left this ${cap}.`)).toBeNull();
+      stepPick(swapDialog, "Ornithopter", -1);
+      expect(within(swapDialog).queryByText(/^Too many cards selected/)).toBeNull();
       expect(saveButton.disabled).toBe(false);
       await user.click(saveButton);
       await confirmStep(user, "Save Weekly Add");
@@ -1880,7 +1867,7 @@ describe("Vault and season persistence", () => {
     }
   );
 
-  it("names the card image button for the pick it toggles", async () => {
+  it("opens card details over the in-page Weekly Add, and Escape closes only them", async () => {
     const { dialog, user } = await openWeeklyAddVault({
       submission: weeklySubmissionEnvelope([], {
         allowance_cards: 2,
@@ -1891,53 +1878,39 @@ describe("Vault and season persistence", () => {
       })
     });
 
-    // In the main Vault this button opens card details; here it picks the card.
-    await user.click(await within(dialog).findByRole("button", { name: "Add Lightning Bolt" }));
-    expect((within(dialog).getByRole("checkbox", { name: "Select Lightning Bolt" }) as HTMLInputElement).checked).toBe(
-      true
-    );
-    expect(within(dialog).queryByRole("button", { name: "View details for Lightning Bolt" })).toBeNull();
+    await user.click(await within(dialog).findByRole("button", { name: "View details for Lightning Bolt" }));
+    const details = await screen.findByRole("dialog", { name: /Lightning Bolt/ });
+    expect(dialog.contains(details)).toBe(false);
+    await user.keyboard("{Escape}");
+    expect(details.isConnected).toBe(false);
+    expect(dialog.isConnected).toBe(true);
 
-    await user.click(within(dialog).getByRole("button", { name: "Remove Lightning Bolt" }));
+    const select = within(dialog).getByRole("checkbox", { name: "Select Lightning Bolt" }) as HTMLInputElement;
+    expect(select.checked).toBe(false);
+    await user.click(select);
+    expect(select.checked).toBe(true);
+    await user.click(select);
     expect(within(await findStepDialog("Remove pick")).getByText("Remove Lightning Bolt from this Weekly Add?")).toBeTruthy();
     await confirmStep(user, "Remove pick");
     expect(await screen.findByText("Pick removed from Weekly Add. Save Weekly Add to keep this.")).toBeTruthy();
-    expect((within(dialog).getByRole("checkbox", { name: "Select Lightning Bolt" }) as HTMLInputElement).checked).toBe(
-      false
-    );
-    expect(within(dialog).getByRole("button", { name: "Add Lightning Bolt" })).toBeTruthy();
+    expect(select.checked).toBe(false);
   });
 
-  it("lists the picks in the import's table, in the order picked, and totals an edited quantity", async () => {
+  it("lists the picks in the order picked, and counts a pick's new copies", async () => {
     const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
     const { dialog, user } = await openWeeklyAddVault({
       submission: weeklySubmissionEnvelope([{ card: boltCard, finish: "foil", quantity: 1 }], WEEKLY_ALLOWANCE)
     });
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Ornithopter" }));
-    const table = within(dialog).getByRole("table", { name: "Weekly Add picks" });
-    expect(table.className).toBe("table is-fullwidth is-narrow psl-import-review-table");
-    expect(table.parentElement?.className).toBe("table-container");
-    expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
-      "Qty",
-      "Card",
-      "Set",
-      "Finish",
-      "Remove"
-    ]);
     expect(weeklyAddPickRows(dialog)).toEqual([
-      ["1", "Lightning Bolt", "M10", "foil", "Remove"],
-      ["1", "Ornithopter", "M10", "nonfoil", "Remove"]
+      ["1", "Lightning Bolt", "M10", "foil"],
+      ["1", "Ornithopter", "M10", "nonfoil"]
     ]);
-    expect(within(dialog).getByText("Showing 1–2 of 2").parentElement?.className).toBe("psl-import-pager");
-    expect(within(dialog).queryByRole("button", { name: "Next" })).toBeNull();
+    expect(within(dialog).getByText("1–2 of 2 picks")).toBeTruthy();
 
-    const ornithopterQuantity = within(table).getByLabelText("Ornithopter quantity") as HTMLInputElement;
-    expect(ornithopterQuantity.type).toBe("number");
-    expect(ornithopterQuantity.min).toBe("0");
-    await user.clear(ornithopterQuantity);
-    await user.type(ornithopterQuantity, "3");
-    expect(within(dialog).getByText("Selected: 4 cards.")).toBeTruthy();
+    stepPick(dialog, "Ornithopter", 2);
+    expect(within(dialog).getByText(/^4 cards · /)).toBeTruthy();
   });
 
   // The Vault search, Vault, Season Pool, deck view and pool pop-up open the same way (#461).
@@ -1946,7 +1919,7 @@ describe("Vault and season persistence", () => {
       submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
     });
 
-    expect(await within(dialog).findByText("1-2 out of 2 cards")).toBeTruthy();
+    expect(await within(dialog).findByText(resultsCount("1–2 of 2"))).toBeTruthy();
     expect((within(dialog).getByLabelText("Order source cards") as HTMLSelectElement).value).toBe(
       "collector_number_asc"
     );
@@ -1963,7 +1936,7 @@ describe("Vault and season persistence", () => {
       submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
     });
     expect(await within(dialog).findByText("No cards picked yet.")).toBeTruthy();
-    expect(within(dialog).queryByRole("table", { name: "Weekly Add picks" })).toBeNull();
+    expect(within(dialog).queryByRole("list", { name: "Weekly Add picks" })).toBeNull();
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     expect(within(dialog).queryByText("No cards picked yet.")).toBeNull();
@@ -1981,10 +1954,10 @@ describe("Vault and season persistence", () => {
     expect((within(dialog).getByRole("checkbox", { name: "Select Lightning Bolt" }) as HTMLInputElement).checked).toBe(
       false
     );
-    expect(within(dialog).getByText("Selected: 0 cards.")).toBeTruthy();
+    expect(within(dialog).getByText(/^0 cards · /)).toBeTruthy();
     expect(within(dialog).getByText("No cards picked yet.")).toBeTruthy();
-    // The final pick's row is gone, so focus moves to a control that stays.
-    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Hide cards" }));
+    // The final pick's row is gone, so focus moves to the list's own area, which stays.
+    expect(document.activeElement).toBe(within(dialog).getByRole("complementary", { name: "Your picks" }));
   });
 
   it("moves focus after Remove to the next row's Remove, or the previous row's after the last row", async () => {
@@ -2005,7 +1978,7 @@ describe("Vault and season persistence", () => {
     expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Remove Pick 1 from Weekly Add" }));
   });
 
-  it("goes back to page 1 and focuses the card toggle when Remove empties the last page", async () => {
+  it("goes back to page 1 and focuses Your picks when Remove empties the last page", async () => {
     const { dialog, user } = await openWeeklyAddVault({
       submission: weeklySubmissionEnvelope(numberedPicks(101), {
         ...EMPTY_WEEK_ALLOWANCE,
@@ -2013,17 +1986,17 @@ describe("Vault and season persistence", () => {
         submitted_cards: 101
       })
     });
-    await user.click(await within(dialog).findByRole("button", { name: "Next" }));
-    expect(within(dialog).getByText("Selected: 101 cards.")).toBeTruthy();
+    await user.click(await within(dialog).findByRole("button", { name: "Next picks" }));
+    expect(within(dialog).getByText(/^101 cards · /)).toBeTruthy();
 
     await user.click(within(dialog).getByRole("button", { name: "Remove Pick 101 from Weekly Add" }));
     await confirmStep(user, "Remove pick");
 
-    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Hide cards" }));
-    expect(within(dialog).getByText("Showing 1–100 of 100")).toBeTruthy();
+    expect(document.activeElement).toBe(within(dialog).getByRole("complementary", { name: "Your picks" }));
+    expect(within(dialog).getByText("1–100 of 100 picks")).toBeTruthy();
     expect(weeklyAddPickRows(dialog)).toHaveLength(100);
-    expect(within(dialog).queryByRole("button", { name: "Next" })).toBeNull();
-    expect(within(dialog).getByText("Selected: 100 cards.")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Next picks" }).getAttribute("aria-disabled")).toBe("true");
+    expect(within(dialog).getByText(/^100 cards · /)).toBeTruthy();
   });
 
   it("keeps a zero-quantity pick listed until Remove, with its card unticked and out of the total", async () => {
@@ -2032,23 +2005,23 @@ describe("Vault and season persistence", () => {
     });
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await user.click(within(dialog).getByRole("checkbox", { name: "Select Ornithopter" }));
-    expect(within(dialog).getByText("Selected: 2 cards.")).toBeTruthy();
+    expect(within(dialog).getByText(/^2 cards · /)).toBeTruthy();
 
-    const ornithopterQuantity = within(dialog).getByLabelText("Ornithopter quantity") as HTMLInputElement;
-    await user.clear(ornithopterQuantity);
-    await user.type(ornithopterQuantity, "0");
+    stepPick(dialog, "Ornithopter", -1);
 
-    expect(ornithopterQuantity.valueAsNumber).toBe(0);
-    expect(weeklyAddPickRows(dialog).map(([, card]) => card)).toEqual(["Lightning Bolt", "Ornithopter"]);
+    expect(weeklyAddPickRows(dialog).map(([quantity, card]) => [quantity, card])).toEqual([
+      ["1", "Lightning Bolt"],
+      ["0", "Ornithopter"]
+    ]);
     expect((within(dialog).getByRole("checkbox", { name: "Select Ornithopter" }) as HTMLInputElement).checked).toBe(
       false
     );
-    expect(within(dialog).getByText("Selected: 1 card.")).toBeTruthy();
+    expect(within(dialog).getByText(/^1 card · /)).toBeTruthy();
 
     await user.click(within(dialog).getByRole("button", { name: "Remove Ornithopter from Weekly Add" }));
     await confirmStep(user, "Remove pick");
-    expect(weeklyAddPickRows(dialog)).toEqual([["1", "Lightning Bolt", "M10", "nonfoil", "Remove"]]);
-    expect(within(dialog).getByText("Selected: 1 card.")).toBeTruthy();
+    expect(weeklyAddPickRows(dialog)).toEqual([["1", "Lightning Bolt", "M10", "nonfoil"]]);
+    expect(within(dialog).getByText(/^1 card · /)).toBeTruthy();
   });
 
   it("picks one card in two finishes with each pick's Finish select and reopens them as saved", async () => {
@@ -2069,34 +2042,30 @@ describe("Vault and season persistence", () => {
     // Only the printing's own finishes, starting at the preferred one.
     expect(Array.from(finishSelect.options).map((option) => option.value)).toEqual(["nonfoil", "foil"]);
     expect(finishSelect.value).toBe("nonfoil");
-    const allowanceLine = (weeklyAdd: HTMLElement) => weeklyAdd.querySelector(".psl-weekly-add-allowance")?.textContent;
-    const allowanceBeforeFinishChange = allowanceLine(dialog);
-    expect(allowanceBeforeFinishChange).toBe(
-      "Pre-Week 1: 6 allowed, 0 used, 6 left.Open until Mon, Jun 8, 11:59 PM EDTSeason: 0 used, 84 left.Selected: 1 card."
-    );
+    const allowanceLine = (weeklyAdd: HTMLElement) =>
+      [...weeklyAdd.querySelectorAll(".psl-weekly-add-stat")].map((stat) => stat.textContent);
+    expect(allowanceLine(dialog)).toEqual(["This week 1 of 6 used", "Season 1 of 84 used"]);
 
     await user.selectOptions(finishSelect, "foil");
-    // A finish change is the same card, so the allowance line and the count stay.
-    expect(allowanceLine(dialog)).toBe(allowanceBeforeFinishChange);
-    expect(weeklyAddPickRows(dialog)).toEqual([["1", "Lightning Bolt", "M10", "foil", "Remove"]]);
-    expect(within(dialog).getByText("Selected: 1 card.")).toBeTruthy();
+    // A finish change is the same card, so the meters and the count stay.
+    expect(allowanceLine(dialog)).toEqual(["This week 1 of 6 used", "Season 1 of 84 used"]);
+    expect(weeklyAddPickRows(dialog)).toEqual([["1", "Lightning Bolt", "M10", "foil"]]);
+    expect(within(dialog).getByText(/^1 card · /)).toBeTruthy();
     expect(document.activeElement).toBe(within(dialog).getByRole("combobox", { name: "Lightning Bolt finish" }));
 
     // The card tile adds copies in its preferred finish, so the card is now picked in both.
-    await user.hover(within(dialog).getByRole("article", { name: "Lightning Bolt" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Add one Lightning Bolt" }));
+    const boltTile = within(dialog).getByRole("article", { name: "Lightning Bolt" });
+    fireEvent.click(within(boltTile).getByRole("button", { name: "Add one Lightning Bolt" }));
     expect(weeklyAddPickRows(dialog)).toEqual([
-      ["1", "Lightning Bolt", "M10", "foil", "Remove"],
-      ["1", "Lightning Bolt", "M10", "nonfoil", "Remove"]
+      ["1", "Lightning Bolt", "M10", "foil"],
+      ["1", "Lightning Bolt", "M10", "nonfoil"]
     ]);
-    const foilQuantity = within(dialog).getByLabelText("Lightning Bolt (foil) quantity");
-    await user.clear(foilQuantity);
-    await user.type(foilQuantity, "2");
-    expect(within(dialog).getByText("Selected: 3 cards.")).toBeTruthy();
+    stepPick(dialog, "Lightning Bolt (foil)", 1);
+    expect(within(dialog).getByText(/^3 cards · /)).toBeTruthy();
     // The tile counts the card in every finish.
-    expect(within(dialog).getByLabelText("3 selected Lightning Bolt cards")).toBeTruthy();
+    expect(within(boltTile).getByLabelText("3 selected Lightning Bolt cards")).toBeTruthy();
 
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
 
     const reopened = await reopenWeeklyAdd(user);
@@ -2110,8 +2079,8 @@ describe("Vault and season persistence", () => {
       })
     );
     expect(weeklyAddPickRows(reopened)).toEqual([
-      ["2", "Lightning Bolt", "M10", "foil", "Remove"],
-      ["1", "Lightning Bolt", "M10", "nonfoil", "Remove"]
+      ["2", "Lightning Bolt", "M10", "foil"],
+      ["1", "Lightning Bolt", "M10", "nonfoil"]
     ]);
     const reopenedSelect = within(reopened).getByRole("combobox", { name: "Lightning Bolt (nonfoil) finish" });
     expect(Array.from((reopenedSelect as HTMLSelectElement).options).map((option) => option.value)).toEqual([
@@ -2119,12 +2088,13 @@ describe("Vault and season persistence", () => {
       "foil"
     ]);
 
-    // Moving a pick to a finish already picked joins the two picks; the allowance line stays.
+    // Moving a pick to a finish already picked joins the two picks; the meters stay.
     const allowanceBeforeMerge = allowanceLine(reopened);
+    expect(allowanceBeforeMerge).toHaveLength(2);
     await user.selectOptions(reopenedSelect, "foil");
-    expect(allowanceLine(reopened)).toBe(allowanceBeforeMerge);
-    expect(weeklyAddPickRows(reopened)).toEqual([["3", "Lightning Bolt", "M10", "foil", "Remove"]]);
-    expect(within(reopened).getByText("Selected: 3 cards.")).toBeTruthy();
+    expect(allowanceLine(reopened)).toEqual(allowanceBeforeMerge);
+    expect(weeklyAddPickRows(reopened)).toEqual([["3", "Lightning Bolt", "M10", "foil"]]);
+    expect(within(reopened).getByText(/^3 cards · /)).toBeTruthy();
   });
 
   it("keeps an imported row's finish hint as its own pick beside the card's other finish", async () => {
@@ -2149,13 +2119,13 @@ describe("Vault and season persistence", () => {
 
     // The foil row is its own pick; the row with no finish joins the pick already there.
     expect(weeklyAddPickRows(dialog)).toEqual([
-      ["3", "Lightning Bolt", "M10", "nonfoil", "Remove"],
-      ["1", "Lightning Bolt", "M10", "foil", "Remove"]
+      ["3", "Lightning Bolt", "M10", "nonfoil"],
+      ["1", "Lightning Bolt", "M10", "foil"]
     ]);
-    expect(within(dialog).getByText("Selected: 4 cards.")).toBeTruthy();
+    expect(within(dialog).getByText(/^4 cards · /)).toBeTruthy();
   });
 
-  it("keeps the search, filter, order and quantities across Hide and Show, and saves while collapsed", async () => {
+  it("keeps a pick and its copies through a search, a filter and a new order, and saves it", async () => {
     const ornithopterCard = BASE_SEARCH_CARDS[4] as SearchCardFixture;
     const { dialog, fetchMock, user } = await openWeeklyAddVault({
       putResponse: (body) =>
@@ -2170,41 +2140,24 @@ describe("Vault and season persistence", () => {
     const searchUrls = () =>
       fetchMock.mock.calls.map(([input]) => requestUrl(input)).filter((url) => url.pathname.endsWith("/cards/search"));
 
-    expect(await within(dialog).findByText("1-2 out of 2 cards")).toBeTruthy();
+    expect(await within(dialog).findByText(resultsCount("1–2 of 2"))).toBeTruthy();
     await user.type(within(dialog).getByLabelText("Card search", { selector: "input" }), "Ornithopter");
     await user.click(within(dialog).getByRole("button", { name: "Set" }));
     await user.click(within(dialog).getByLabelText("Magic 2010 (M10)"));
     await user.click(within(dialog).getByRole("button", { name: "Search" }));
-    expect(await within(dialog).findByText("1 out of 1 card")).toBeTruthy();
+    expect(await within(dialog).findByText(resultsCount("1 of 1"))).toBeTruthy();
     await user.selectOptions(within(dialog).getByLabelText("Order source cards"), "name_desc");
     await waitFor(() => {
       expect(searchUrls().at(-1)?.searchParams.get("order")).toBe("name_desc");
     });
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Ornithopter" }));
-    const ornithopterQuantity = within(dialog).getByLabelText("Ornithopter quantity") as HTMLInputElement;
-    await user.clear(ornithopterQuantity);
-    await user.type(ornithopterQuantity, "2");
-    expect(within(dialog).getByText("Selected: 2 cards.")).toBeTruthy();
-    const setSummary = within(dialog).getByRole("button", { name: "Set" }).textContent;
-    expect(setSummary).not.toBe("All");
-    const searchCount = searchUrls().length;
+    stepPick(dialog, "Ornithopter", 1);
+    await user.selectOptions(within(dialog).getByLabelText("Order source cards"), "name_asc");
+    await user.click(within(dialog).getByRole("button", { name: "Clear all" }));
+    expect(await within(dialog).findByText(resultsCount("1–2 of 2"))).toBeTruthy();
+    expect(weeklyAddPickRows(dialog)).toEqual([["2", "Ornithopter", "M10", "nonfoil"]]);
 
-    await user.click(within(dialog).getByRole("button", { name: "Hide cards" }));
-    await user.click(within(dialog).getByRole("button", { name: "Show cards" }));
-
-    expect((within(dialog).getByLabelText("Card search", { selector: "input" }) as HTMLInputElement).value).toBe("Ornithopter");
-    expect(within(dialog).getByRole("button", { name: "Set" }).textContent).toBe(setSummary);
-    expect((within(dialog).getByLabelText("Order source cards") as HTMLSelectElement).value).toBe("name_desc");
-    expect(within(dialog).getByText("1 out of 1 card")).toBeTruthy();
-    // Showing the cards again reuses the submitted search instead of starting a new one.
-    expect(searchUrls()).toHaveLength(searchCount);
-    expect(ornithopterQuantity.valueAsNumber).toBe(2);
-    expect((within(dialog).getByRole("checkbox", { name: "Select Ornithopter" }) as HTMLInputElement).checked).toBe(
-      true
-    );
-
-    await user.click(within(dialog).getByRole("button", { name: "Hide cards" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
 
     expect(await screen.findByText("Weekly Add saved: 2 of 6 cards for Pre-Week 1")).toBeTruthy();
@@ -2217,11 +2170,10 @@ describe("Vault and season persistence", () => {
       })
     ]);
     const reopened = await reopenWeeklyAdd(user);
-    expect(within(reopened).getByRole("button", { name: "Hide cards" }).getAttribute("aria-expanded")).toBe("true");
-    expect(weeklyAddPickRows(reopened)).toEqual([["2", "Ornithopter", "M10", "nonfoil", "Remove"]]);
+    expect(weeklyAddPickRows(reopened)).toEqual([["2", "Ornithopter", "M10", "nonfoil"]]);
   });
 
-  it("pages more than 100 picks like the import review", async () => {
+  it("pages more than 100 picks, 100 at a time like the import review", async () => {
     const { dialog, user } = await openWeeklyAddVault({
       submission: weeklySubmissionEnvelope(numberedPicks(101), {
         ...EMPTY_WEEK_ALLOWANCE,
@@ -2230,14 +2182,14 @@ describe("Vault and season persistence", () => {
       })
     });
 
-    expect(await within(dialog).findByText("Showing 1–100 of 101")).toBeTruthy();
+    expect(await within(dialog).findByText("1–100 of 101 picks")).toBeTruthy();
     expect(weeklyAddPickRows(dialog)).toHaveLength(100);
-    expect(within(dialog).getByRole("button", { name: "Previous" }).getAttribute("aria-disabled")).toBe("true");
-    await user.click(within(dialog).getByRole("button", { name: "Next" }));
+    expect(within(dialog).getByRole("button", { name: "Previous picks" }).getAttribute("aria-disabled")).toBe("true");
+    await user.click(within(dialog).getByRole("button", { name: "Next picks" }));
 
-    expect(within(dialog).getByText("Showing 101–101 of 101")).toBeTruthy();
-    expect(weeklyAddPickRows(dialog)).toEqual([["1", "Pick 101", "M10", "nonfoil", "Remove"]]);
-    expect(within(dialog).getByRole("button", { name: "Next" }).getAttribute("aria-disabled")).toBe("true");
+    expect(within(dialog).getByText("101 of 101 picks")).toBeTruthy();
+    expect(weeklyAddPickRows(dialog)).toEqual([["1", "Pick 101", "M10", "nonfoil"]]);
+    expect(within(dialog).getByRole("button", { name: "Next picks" }).getAttribute("aria-disabled")).toBe("true");
   });
 
   it("names the bye pack in the week's allowance for a player on bye", async () => {
@@ -2251,7 +2203,8 @@ describe("Vault and season persistence", () => {
       })
     });
 
-    expect(await within(dialog).findByText("Week 1: 20 allowed (includes 1 bye pack), 0 used, 20 left.")).toBeTruthy();
+    expect(await within(dialog).findByText(weeklyAddStat("This week 0 of 20 used"))).toBeTruthy();
+    expect(within(dialog).getByText("The allowance includes 1 bye pack.")).toBeTruthy();
   });
 
   it("says the season pack limit cut the bye pack when fewer cards are allowed than the pack", async () => {
@@ -2269,45 +2222,9 @@ describe("Vault and season persistence", () => {
     });
 
     expect(
-      await within(dialog).findByText(
-        "Week 1: 7 allowed (includes the bye pack, cut by the season pack limit), 0 used, 7 left."
-      )
+      await within(dialog).findByText("The allowance includes the bye pack, cut by the season pack limit.")
     ).toBeTruthy();
     expect(within(dialog).queryByText(/includes 1 bye pack/)).toBeNull();
-  });
-
-  it("hides and shows the card section but keeps the allowance, picks and Save, and reopens expanded", async () => {
-    const { dialog, user } = await openWeeklyAddVault({
-      submission: weeklySubmissionEnvelope([], EMPTY_WEEK_ALLOWANCE)
-    });
-    await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    const toggle = within(dialog).getByRole("button", { name: "Hide cards" });
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    const section = document.getElementById(toggle.getAttribute("aria-controls") ?? "") as HTMLElement;
-    expect(within(section).getByLabelText("Card search", { selector: "input" })).toBeTruthy();
-    expect(within(section).getByRole("button", { name: "Select all Weekly Add cards" })).toBeTruthy();
-    expect(within(section).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
-
-    await user.click(toggle);
-    expect(toggle.textContent).toBe("Show cards");
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(within(dialog).queryByLabelText("Card search", { selector: "input" })).toBeNull();
-    expect(within(dialog).queryByRole("button", { name: "Select all Weekly Add cards" })).toBeNull();
-    expect(within(dialog).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
-    expect(within(dialog).getByText("Pre-Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
-    expect(weeklyAddPickRows(dialog)).toEqual([["1", "Lightning Bolt", "M10", "nonfoil", "Remove"]]);
-    expect(within(dialog).getByRole("button", { name: "Save Weekly Add" })).toBeTruthy();
-
-    await user.click(within(dialog).getByRole("button", { name: "Show cards" }));
-    expect(within(dialog).getByRole("button", { name: "Hide cards" }).getAttribute("aria-expanded")).toBe("true");
-    expect(within(dialog).getByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
-
-    await user.click(within(dialog).getByRole("button", { name: "Hide cards" }));
-    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await user.click(screen.getByRole("button", { name: "Weekly Add" }));
-    const reopened = await screen.findByRole("dialog", { name: "Weekly Add" });
-    expect(within(reopened).getByRole("button", { name: "Hide cards" }).getAttribute("aria-expanded")).toBe("true");
-    expect(within(reopened).getByLabelText("Card search", { selector: "input" })).toBeTruthy();
   });
 
   it("shows Saving… on a disabled save button and blocks the dialog until the save finishes", async () => {
@@ -2323,14 +2240,16 @@ describe("Vault and season persistence", () => {
     const putCount = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT").length;
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
 
     const savingButton = (await within(dialog).findByRole("button", { name: "Saving…" })) as HTMLButtonElement;
     expect(savingButton.disabled).toBe(true);
     expect((within(dialog).getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(true);
     expect((within(dialog).getByRole("button", { name: "Import" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((within(dialog).getByRole("button", { name: "Close Weekly Add" }) as HTMLButtonElement).disabled).toBe(true);
+    // Escape waits for the save too.
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "Weekly Add" })).toBe(dialog);
     await user.click(savingButton);
     expect(putCount()).toBe(1);
 
@@ -2368,7 +2287,7 @@ describe("Vault and season persistence", () => {
     });
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     // Save Weekly Add asks first; Cancel keeps Weekly Add open with its picks (#361).
     const saveDialog = await findStepDialog("Save Weekly Add");
     expect(saveDialog).not.toBe(dialog);
@@ -2376,7 +2295,7 @@ describe("Vault and season persistence", () => {
     await user.click(within(saveDialog).getByRole("button", { name: "Cancel" }));
     expect(screen.getByRole("dialog", { name: "Weekly Add" })).toBe(dialog);
     expect((within(dialog).getByRole("checkbox", { name: "Select Lightning Bolt" }) as HTMLInputElement).checked).toBe(true);
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
 
     const toast = await screen.findByText("Weekly Add saved: 14 of 28 cards for Week 1");
@@ -2395,7 +2314,7 @@ describe("Vault and season persistence", () => {
     });
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
 
     // The confirm step stays open with the server's reason, over Weekly Add and its picks (#361).
@@ -2409,7 +2328,7 @@ describe("Vault and season persistence", () => {
     expect((within(dialog).getByRole("checkbox", { name: "Select Lightning Bolt" }) as HTMLInputElement).checked).toBe(
       true
     );
-    expect((within(dialog).getByRole("button", { name: "Save Weekly Add" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("shows the server's reason when the week's Weekly Add is not open yet", async () => {
@@ -2423,7 +2342,7 @@ describe("Vault and season persistence", () => {
     });
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
 
     expect((await within(await findStepDialog("Save Weekly Add")).findByRole("alert")).textContent).toBe("This week's Weekly Add is not open yet.");
@@ -2450,7 +2369,7 @@ describe("Vault and season persistence", () => {
     });
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
 
     expect((await within(await findStepDialog("Save Weekly Add")).findByRole("alert")).textContent).toBe(message);
@@ -2481,7 +2400,7 @@ describe("Vault and season persistence", () => {
     expect(within(poolPanel).queryByRole("button", { name: "Import cards" })).toBeNull();
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
 
     expect(await within(poolPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
@@ -2525,7 +2444,7 @@ describe("Vault and season persistence", () => {
 
     // The save changes the pool but not the draft, and moves no deck copies.
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
     expect(await screen.findByText(/^Weekly Add saved/)).toBeTruthy();
 
@@ -2567,7 +2486,7 @@ describe("Vault and season persistence", () => {
     expect(await within(poolPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
 
     expect(await poolShows(poolPanel)).toBeTruthy();
@@ -2590,7 +2509,7 @@ describe("Vault and season persistence", () => {
     const poolLoadsBeforeSave = poolLoads();
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
     await within(await findStepDialog("Save Weekly Add")).findByRole("alert");
 
@@ -2623,13 +2542,13 @@ describe("Vault and season persistence", () => {
     const heldLoads = holdPoolLoads(pool);
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
     await waitFor(() => expect(heldLoads).toHaveLength(1));
     // A second save of the same week starts a second reload while the first is still out.
     await user.click(screen.getByRole("button", { name: "Weekly Add" }));
     const reopenedDialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-    await user.click(within(reopenedDialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(reopenedDialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
     await waitFor(() => expect(heldLoads).toHaveLength(2));
 
@@ -2663,7 +2582,7 @@ describe("Vault and season persistence", () => {
     expect(within(poolPanel).getByText("Loading Season Pool.")).toBeTruthy();
 
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
     await screen.findByText("Weekly Add saved: 1 of 6 cards for Pre-Week 1");
     // The first load answers with the pre-save pool, then whatever the save started answers.
@@ -2708,7 +2627,7 @@ describe("Vault and season persistence", () => {
       ).length;
     expect(deckLoads()).toBe(1);
 
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
 
     expect(
@@ -2747,7 +2666,7 @@ describe("Vault and season persistence", () => {
     expect(window.open).toHaveBeenCalledWith(
       "/window/seasons/season-1/weekly-add?week=1",
       "psl-weekly-add",
-      "popup,width=1200,height=900"
+      "popup,width=1440,height=900"
     );
     expect(opened.focus).toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -2804,12 +2723,12 @@ describe("Vault and season persistence", () => {
       </MemoryDataRouter>
     );
 
-    expect(await screen.findByText("Pre-Week 1 is locked: Week 1 is over.")).toBeTruthy();
-    expect(screen.getByText("2 × Lightning Bolt (foil)")).toBeTruthy();
+    expect(await screen.findByText("Locked: Week 1 is over")).toBeTruthy();
+    expect(screen.getByRole("listitem").textContent).toBe("2 × Lightning Bolt (Foil)");
     expect(screen.queryByText(/your next match has started/)).toBeNull();
     expect(screen.queryByRole("checkbox", { name: "Select Lightning Bolt" })).toBeNull();
-    expect((screen.getByRole("button", { name: "Save Weekly Add" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: "Import" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: SAVE_WEEKLY_ADD })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Import" })).toBeNull();
   });
 
   it("shows Weekly Add alone in its window, which warns about unsaved picks and tells other pages about a save", async () => {
@@ -2855,11 +2774,11 @@ describe("Vault and season persistence", () => {
       </MemoryDataRouter>
     );
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Weekly Add · Pre-Week 1" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: "Weekly Add" })).toBeTruthy();
     await waitFor(() => expect(document.title).toBe("Weekly Add · Pre-Week 1 · PSL"));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("navigation", { name: "main navigation" })).toBeNull();
-    expect(await screen.findByText("Pre-Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+    expect(await screen.findByText(weeklyAddStat("This week 0 of 6 used"))).toBeTruthy();
     expect(closeWithWarning()).toBe(false);
     // The window hosts its own Import.
     await user.click(screen.getByRole("button", { name: "Import" }));
@@ -2869,7 +2788,7 @@ describe("Vault and season persistence", () => {
 
     await user.click(await screen.findByRole("checkbox", { name: "Select Lightning Bolt" }));
     expect(closeWithWarning()).toBe(true);
-    await user.click(screen.getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(screen.getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
 
     expect(await screen.findByText(/^Weekly Add saved: 1 of 6 cards for Pre-Week 1\./)).toBeTruthy();
@@ -2879,7 +2798,7 @@ describe("Vault and season persistence", () => {
       );
     });
     // The window stays open on the saved picks, which close without a warning; Cancel closes it.
-    expect(screen.getByText("Pre-Week 1: 6 allowed, 1 used, 5 left.")).toBeTruthy();
+    expect(screen.getByText(weeklyAddStat("This week 1 of 6 used"))).toBeTruthy();
     expect(closeWithWarning()).toBe(false);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(close).toHaveBeenCalled();
@@ -2910,8 +2829,8 @@ describe("Vault and season persistence", () => {
         <AppRoutes />
       </MemoryDataRouter>
     );
-    expect(await screen.findByText("Pre-Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
-    expect(screen.getByText("Selected: 0 cards.")).toBeTruthy();
+    expect(await screen.findByText(weeklyAddStat("This week 0 of 6 used"))).toBeTruthy();
+    expect(screen.getByText(/^0 cards · /)).toBeTruthy();
 
     // Another page saved a Lightning Bolt for this week; another season's save changes nothing here.
     served = weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 1 }], {
@@ -2922,50 +2841,51 @@ describe("Vault and season persistence", () => {
     const loadsBefore = submissionLoads();
     otherPage.postMessage({ deckIds: [], from: "season-page", seasonId: "season-2", type: "season-pool-changed" });
     otherPage.postMessage({ deckIds: [], from: "season-page", seasonId: "season-1", type: "season-pool-changed" });
-    expect(await screen.findByText("Pre-Week 1: 6 allowed, 1 used, 5 left.")).toBeTruthy();
-    expect(screen.getByText("Selected: 1 card.")).toBeTruthy();
+    expect(await screen.findByText(weeklyAddStat("This week 1 of 6 used"))).toBeTruthy();
+    expect(screen.getByText(/^1 card · /)).toBeTruthy();
     expect(submissionLoads()).toBe(loadsBefore + 1);
 
     // Unsaved picks (the Lightning Bolt taken out) stay through the next save elsewhere; its allowance shows.
     await user.click(await screen.findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await confirmStep(user, "Remove pick");
-    expect(screen.getByText("Selected: 0 cards.")).toBeTruthy();
+    expect(screen.getByText(/^0 cards · /)).toBeTruthy();
     served = weeklySubmissionEnvelope([{ card: boltCard, finish: "nonfoil", quantity: 2 }], {
       ...EMPTY_WEEK_ALLOWANCE,
+      allowance_cards: 8,
       submitted_cards: 2,
-      remaining_cards: 4
+      remaining_cards: 6
     });
     otherPage.postMessage({ deckIds: [], from: "season-page", seasonId: "season-1", type: "season-pool-changed" });
-    expect(await screen.findByText("Pre-Week 1: 6 allowed, 2 used, 4 left.")).toBeTruthy();
-    expect(screen.getByText("Selected: 0 cards.")).toBeTruthy();
+    expect(await screen.findByText(weeklyAddStat("This week 0 of 8 used"))).toBeTruthy();
+    expect(screen.getByText(/^0 cards · /)).toBeTruthy();
   });
 
   it("keeps a Weekly Add window's own save when a refresh sent before it answers after it", async () => {
     const window = mountHeldWeeklyAddWindow();
-    expect(await screen.findByText("Pre-Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+    expect(await screen.findByText(weeklyAddStat("This week 0 of 6 used"))).toBeTruthy();
 
     // Another page's save starts a refresh, which answers with the picks as they stood: none.
     window.holdLoads();
     window.otherPage.postMessage({ deckIds: [], from: "season-page", seasonId: "season-1", type: "season-pool-changed" });
     await waitFor(() => expect(window.heldLoads).toHaveLength(1));
     await window.user.click(await screen.findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    await window.user.click(screen.getByRole("button", { name: "Save Weekly Add" }));
+    await window.user.click(screen.getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(window.user, "Save Weekly Add");
     expect(await screen.findByText(/^Weekly Add saved: 1 of 6 cards/)).toBeTruthy();
-    expect(screen.getByText("Pre-Week 1: 6 allowed, 1 used, 5 left.")).toBeTruthy();
+    expect(screen.getByText(weeklyAddStat("This week 1 of 6 used"))).toBeTruthy();
 
     await act(async () => {
       window.heldLoads[0]?.();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    expect(screen.getByText("Pre-Week 1: 6 allowed, 1 used, 5 left.")).toBeTruthy();
-    expect(screen.getByText("Selected: 1 card.")).toBeTruthy();
+    expect(screen.getByText(weeklyAddStat("This week 1 of 6 used"))).toBeTruthy();
+    expect(screen.getByText(/^1 card · /)).toBeTruthy();
   });
 
   it("keeps the newer of two Weekly Add refreshes when the older one answers last", async () => {
     const window = mountHeldWeeklyAddWindow();
-    expect(await screen.findByText("Pre-Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+    expect(await screen.findByText(weeklyAddStat("This week 0 of 6 used"))).toBeTruthy();
 
     window.holdLoads();
     window.serve(1);
@@ -2976,14 +2896,14 @@ describe("Vault and season persistence", () => {
     await waitFor(() => expect(window.heldLoads).toHaveLength(2));
 
     window.heldLoads[1]?.();
-    expect(await screen.findByText("Pre-Week 1: 6 allowed, 2 used, 4 left.")).toBeTruthy();
+    expect(await screen.findByText(weeklyAddStat("This week 2 of 6 used"))).toBeTruthy();
     await act(async () => {
       window.heldLoads[0]?.();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    expect(screen.getByText("Pre-Week 1: 6 allowed, 2 used, 4 left.")).toBeTruthy();
-    expect(screen.getByText("Selected: 2 cards.")).toBeTruthy();
+    expect(screen.getByText(weeklyAddStat("This week 2 of 6 used"))).toBeTruthy();
+    expect(screen.getByText(/^2 cards · /)).toBeTruthy();
   });
 
   it("keeps a Weekly Add window's own save when its first load answers after a refresh and the save", async () => {
@@ -2994,9 +2914,9 @@ describe("Vault and season persistence", () => {
     window.otherPage.postMessage({ deckIds: [], from: "season-page", seasonId: "season-1", type: "season-pool-changed" });
     await waitFor(() => expect(window.heldLoads).toHaveLength(2));
     window.heldLoads[1]?.();
-    expect(await screen.findByText("Pre-Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+    expect(await screen.findByText(weeklyAddStat("This week 0 of 6 used"))).toBeTruthy();
     await window.user.click(await screen.findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    await window.user.click(screen.getByRole("button", { name: "Save Weekly Add" }));
+    await window.user.click(screen.getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(window.user, "Save Weekly Add");
     expect(await screen.findByText(/^Weekly Add saved: 1 of 6 cards/)).toBeTruthy();
 
@@ -3005,8 +2925,8 @@ describe("Vault and season persistence", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    expect(screen.getByText("Pre-Week 1: 6 allowed, 1 used, 5 left.")).toBeTruthy();
-    expect(screen.getByText("Selected: 1 card.")).toBeTruthy();
+    expect(screen.getByText(weeklyAddStat("This week 1 of 6 used"))).toBeTruthy();
+    expect(screen.getByText(/^1 card · /)).toBeTruthy();
   });
 
   it("shows no load error in the open in-page Weekly Add when a week's first load fails after a refresh", async () => {
@@ -3044,14 +2964,15 @@ describe("Vault and season persistence", () => {
     await waitFor(() => expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false"));
     await user.click(weeklyAddButton);
     const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-    expect(await within(dialog).findByText("Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+    expect(await within(dialog).findByText(weeklyAddStat("This week 0 of 6 used"))).toBeTruthy();
 
     // Pre-Week 1's first load is held, to fail; another page's save meanwhile starts a refresh, which answers.
     failNextLoad = true;
     await user.selectOptions(within(dialog).getByLabelText("Week"), "1");
     await waitFor(() => expect(failHeldLoads).toHaveLength(1));
+    expect(within(dialog).queryByText(weeklyAddStat("This week 0 of 6 used"))).toBeNull();
     otherPage.postMessage({ deckIds: [], from: "season-page", seasonId: "season-1", type: "season-pool-changed" });
-    expect(await within(dialog).findByText("Pre-Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+    expect(await within(dialog).findByText(weeklyAddStat("This week 0 of 6 used"))).toBeTruthy();
 
     await act(async () => {
       failHeldLoads[0]?.();
@@ -3059,28 +2980,29 @@ describe("Vault and season persistence", () => {
     });
 
     expect(screen.queryByText("Weekly Add status is unavailable.")).toBeNull();
-    expect(within(dialog).getByText("Pre-Week 1: 6 allowed, 0 used, 6 left.")).toBeTruthy();
+    expect(within(dialog).getByText(weeklyAddStat("This week 0 of 6 used"))).toBeTruthy();
   });
 
   it("keeps unsaved picks in the open in-page Weekly Add when a save elsewhere changes its allowance", async () => {
     const served = { ...TWO_BOLTS_SUBMISSION };
     const { dialog, user } = await openWeeklyAddVault({ submission: served });
-    expect(await within(dialog).findByText("Pre-Week 1: 6 allowed, 2 used, 4 left.")).toBeTruthy();
+    expect(await within(dialog).findByText(weeklyAddStat("This week 2 of 6 used"))).toBeTruthy();
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
     await confirmStep(user, "Remove pick");
-    expect(within(dialog).getByText("Selected: 0 cards.")).toBeTruthy();
+    expect(within(dialog).getByText(/^0 cards · /)).toBeTruthy();
 
     served.submission = weeklySubmissionEnvelope([{ card: BASE_SEARCH_CARDS[0], finish: "nonfoil", quantity: 3 }], {
       ...EMPTY_WEEK_ALLOWANCE,
+      allowance_cards: 8,
       submitted_cards: 3,
-      remaining_cards: 3
+      remaining_cards: 5
     }).submission;
     const weeklyAddWindow = new BroadcastChannel("psl");
     onTestFinished(() => weeklyAddWindow.close());
     weeklyAddWindow.postMessage({ deckIds: [], from: "weekly-add-window", seasonId: "season-1", type: "season-pool-changed" });
 
-    expect(await within(dialog).findByText("Pre-Week 1: 6 allowed, 3 used, 3 left.")).toBeTruthy();
-    expect(within(dialog).getByText("Selected: 0 cards.")).toBeTruthy();
+    expect(await within(dialog).findByText(weeklyAddStat("This week 0 of 8 used"))).toBeTruthy();
+    expect(within(dialog).getByText(/^0 cards · /)).toBeTruthy();
     expect(screen.getByRole("dialog", { name: "Weekly Add" })).toBe(dialog);
   });
 
@@ -3130,7 +3052,7 @@ describe("Vault and season persistence", () => {
       </MemoryDataRouter>
     );
     await user.click(await screen.findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    await user.click(screen.getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(screen.getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
 
     expect(
@@ -3138,7 +3060,7 @@ describe("Vault and season persistence", () => {
         "Weekly Add saved: 1 of 6 cards for Pre-Week 1. Other open PSL windows may not show this change until you reload them."
       )
     ).toBeTruthy();
-    expect(screen.getByText("Pre-Week 1: 6 allowed, 1 used, 5 left.")).toBeTruthy();
+    expect(screen.getByText(weeklyAddStat("This week 1 of 6 used"))).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -3154,7 +3076,7 @@ describe("Vault and season persistence", () => {
     });
     expect(heldLoads).toHaveLength(1);
 
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
     await waitFor(() => expect(heldLoads).toHaveLength(2));
     await settlePoolLoads(() => heldLoads[1]!.release());
@@ -3191,7 +3113,7 @@ describe("Vault and season persistence", () => {
     // A Weekly Add save takes a Lightning Bolt out of Deck X, which resets the deck and reloads it; the reload waits.
     const heldLoads = holdDeckLoads(deck);
     const reopened = await reopenWeeklyAdd(user);
-    await user.click(within(reopened).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(reopened).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
     await waitFor(() => expect(heldLoads).toHaveLength(1));
 
@@ -3240,7 +3162,7 @@ describe("Vault and season persistence", () => {
     // With Deck Y open, a Weekly Add save takes a Lightning Bolt out of Deck X, which resets it unloaded.
     await openDeckFromDeckHome("Deck Y");
     const reopened = await reopenWeeklyAdd(user);
-    await user.click(within(reopened).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(reopened).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
     await screen.findByText(/^Weekly Add saved/);
     const loadsBeforeReopen = deckXLoads();
@@ -3270,7 +3192,7 @@ describe("Vault and season persistence", () => {
     const deckPanel = screen.getByRole("region", { name: "Deck X" });
     const deckLoadError = () => screen.queryByText("The request could not be completed. Please try again.");
 
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
     await waitFor(() => expect(heldLoads).toHaveLength(2));
     await settlePoolLoads(() => heldLoads[0]!.fail());
@@ -3303,7 +3225,7 @@ describe("Vault and season persistence", () => {
     await screen.findByRole("region", { name: "Deck Y" });
     await user.click(screen.getByRole("button", { name: "Weekly Add" }));
     const reopenedDialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-    await user.click(within(reopenedDialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(reopenedDialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
     await screen.findByText(/^Weekly Add saved/);
 
@@ -3345,7 +3267,7 @@ describe("Vault and season persistence", () => {
     await user.click(await screen.findByRole("button", { name: /^Deck Y.*cards/ }));
     await user.click(screen.getByRole("button", { name: "Weekly Add" }));
     const reopenedDialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-    await user.click(within(reopenedDialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(reopenedDialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
     await screen.findByText(/^Weekly Add saved/);
     // Deck X's loads answer after the save made them stale.
@@ -3373,7 +3295,7 @@ describe("Vault and season persistence", () => {
     await createEmptySeasonDeck(user, "Deck C");
     await user.click(screen.getByRole("button", { name: "Weekly Add" }));
     const reopenedDialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-    await user.click(within(reopenedDialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(reopenedDialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
     await screen.findByText(/^Weekly Add saved/);
     await settlePoolLoads(() => heldLoads[0]!.release());
@@ -3403,7 +3325,7 @@ describe("Vault and season persistence", () => {
     });
     const deckPanel = screen.getByRole("region", { name: "Deck X" });
 
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
     await screen.findByText(/^Weekly Add saved/);
 
@@ -3442,7 +3364,7 @@ describe("Vault and season persistence", () => {
     await screen.findByText("Deck deleted.");
     await user.click(screen.getByRole("button", { name: "Weekly Add" }));
     const reopenedDialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-    await user.click(within(reopenedDialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(reopenedDialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
     await screen.findByText(/^Weekly Add saved/);
     await settlePoolLoads(() => heldLoads.forEach((load) => load.release()));
@@ -3499,7 +3421,7 @@ describe("Vault and season persistence", () => {
     deckX = await openDeckFromDeckHome("Deck X");
 
     const reopened = await reopenWeeklyAdd(user);
-    await user.click(within(reopened).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(reopened).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
     await screen.findByText(/^Weekly Add saved/);
     const deckXLoads = loadsOf("season-deck-1");
@@ -3544,8 +3466,8 @@ describe("Vault and season persistence", () => {
       })
     });
 
-    expect(within(dialog).getByText("Pre-Week 1: 2 allowed, 2 used, 0 left.")).toBeTruthy();
-    expect(((await within(dialog).findByLabelText("Lightning Bolt quantity")) as HTMLInputElement).value).toBe("2");
+    expect(within(dialog).getByText(weeklyAddStat("This week 2 of 2 used"))).toBeTruthy();
+    expect(weeklyAddPickRows(dialog)).toEqual([["2", "Lightning Bolt", "M10", "nonfoil"]]);
   });
 
   it("says there is nothing to add instead of showing an empty picker", async () => {
@@ -3561,8 +3483,8 @@ describe("Vault and season persistence", () => {
     });
 
     expect(within(dialog).getByText("Nothing to add this week.")).toBeTruthy();
-    expect(within(dialog).queryByRole("button", { name: "Select all Weekly Add cards" })).toBeNull();
-    expect((within(dialog).getByRole("button", { name: "Save Weekly Add" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(dialog).queryByRole("button", { name: "Add 1 of each on this page" })).toBeNull();
+    expect((within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }) as HTMLButtonElement).disabled).toBe(true);
     expect((within(dialog).getByRole("button", { name: "Import" }) as HTMLButtonElement).disabled).toBe(true);
     expect(fetchMock.mock.calls.some(([input]) => requestUrl(input).pathname.endsWith("/cards/search"))).toBe(false);
   });
@@ -3619,9 +3541,11 @@ describe("Vault and season persistence", () => {
     await user.click(within(wizard).getByRole("button", { name: "Add to Weekly Add" }));
 
     expect(screen.queryByRole("dialog", { name: "Import cards" })).toBeNull();
-    expect((within(dialog).getByLabelText("Lightning Bolt quantity") as HTMLInputElement).value).toBe("3");
-    expect((within(dialog).getByLabelText("Ornithopter quantity") as HTMLInputElement).value).toBe("1");
-    expect(within(dialog).getByText("Selected: 4 cards.")).toBeTruthy();
+    expect(weeklyAddPickRows(dialog)).toEqual([
+      ["3", "Lightning Bolt", "M10", "nonfoil"],
+      ["1", "Ornithopter", "M10", "foil"]
+    ]);
+    expect(within(dialog).getByText(/^4 cards · /)).toBeTruthy();
     expect(screen.getByRole("status").textContent).toBe("3 cards added to Weekly Add. Save Weekly Add to keep this.");
     // Nothing is saved until the player saves Weekly Add as usual.
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
@@ -3631,9 +3555,9 @@ describe("Vault and season persistence", () => {
     const leaveDialog = await findLeaveDialog();
     expect(within(leaveDialog).getByText("You have unsaved changes to this Weekly Add. Leave without saving?")).toBeTruthy();
     await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
-    expect(within(dialog).getByText("Selected: 4 cards.")).toBeTruthy();
+    expect(within(dialog).getByText(/^4 cards · /)).toBeTruthy();
 
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
 
     await waitFor(() => {
@@ -3699,10 +3623,8 @@ describe("Vault and season persistence", () => {
     });
     // Four picks not saved yet leave 1 card to import.
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    const boltQuantity = within(dialog).getByLabelText("Lightning Bolt quantity");
-    await user.clear(boltQuantity);
-    await user.type(boltQuantity, "4");
-    expect(within(dialog).getByText("Selected: 4 cards.")).toBeTruthy();
+    stepPick(dialog, "Lightning Bolt", 3);
+    expect(within(dialog).getByText(/^4 cards · /)).toBeTruthy();
 
     await user.click(within(dialog).getByRole("button", { name: "Import" }));
     const wizard = await screen.findByRole("dialog", { name: "Import cards" });
@@ -3769,7 +3691,7 @@ describe("Vault and season persistence", () => {
     await user.click(weeklyAddButton);
     let dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
     expect(await within(dialog).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
-    await user.click(within(dialog).getByRole("button", { name: "Close Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
     // Season B's submission arrives while its season (and so its sets) is still loading.
     const callsBeforeSwitch = fetchMock.mock.calls.length;
@@ -3782,7 +3704,7 @@ describe("Vault and season persistence", () => {
     });
     await user.click(screen.getByRole("button", { name: "Weekly Add" }));
     dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-    expect(await within(dialog).findByText("Pre-Week 1: 4 allowed, 0 used, 4 left.")).toBeTruthy();
+    expect(await within(dialog).findByText(weeklyAddStat("This week 0 of 4 used"))).toBeTruthy();
     expect(searchSetsSince(callsBeforeSwitch)).toEqual([]);
     expect(within(dialog).getByText("Loading cards.")).toBeTruthy();
     expect(within(dialog).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
@@ -3792,7 +3714,7 @@ describe("Vault and season persistence", () => {
     expect(searchSetsSince(callsBeforeSwitch)).toEqual(["dmu"]);
 
     await user.click(within(dialog).getByRole("checkbox", { name: "Select Serra Angel" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -3900,10 +3822,10 @@ describe("Vault and season persistence", () => {
     });
     await user.click(weeklyAddButton);
     const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-    expect(within(dialog).getByText("Pre-Week 1: 4 allowed, 0 used, 4 left.")).toBeTruthy();
-    expect(within(dialog).getByText("Selected: 0 cards.")).toBeTruthy();
+    expect(within(dialog).getByText(weeklyAddStat("This week 0 of 4 used"))).toBeTruthy();
+    expect(within(dialog).getByText(/^0 cards · /)).toBeTruthy();
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
     await waitFor(() => {
       expect(putCalls()).toHaveLength(1);
@@ -3975,7 +3897,7 @@ describe("Vault and season persistence", () => {
     await user.click(weeklyAddButton);
     const seasonADialog = await screen.findByRole("dialog", { name: "Weekly Add" });
     await user.click(await within(seasonADialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    await user.click(within(seasonADialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(seasonADialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
     expect(await within(seasonADialog).findByRole("button", { name: "Saving…" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Switch season" }));
@@ -3994,7 +3916,7 @@ describe("Vault and season persistence", () => {
     });
     await user.click(weeklyAddButton);
     const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-    expect(within(dialog).getByText("Pre-Week 1: 4 allowed, 0 used, 4 left.")).toBeTruthy();
+    expect(within(dialog).getByText(weeklyAddStat("This week 0 of 4 used"))).toBeTruthy();
 
     finishSeasonASave(
       jsonResponse(
@@ -4006,7 +3928,7 @@ describe("Vault and season persistence", () => {
       )
     );
     await user.click(await within(dialog).findByRole("checkbox", { name: "Select Lightning Bolt" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
 
     // Only season B's own save closes its Weekly Add and confirms it.
@@ -4365,7 +4287,7 @@ describe("Vault and season persistence", () => {
     await waitFor(() => expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false"));
     await user.click(weeklyAddButton);
     const weeklyAdd = await screen.findByRole("dialog", { name: "Weekly Add" });
-    await user.click(within(weeklyAdd).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(weeklyAdd).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
     await waitFor(() => expect(heldLoads).toHaveLength(1));
 
@@ -4666,7 +4588,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
 
     await user.click(weeklyAddButton);
     const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-    await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+    await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
     await confirmStep(user, "Save Weekly Add");
 
     expect(
@@ -5183,7 +5105,7 @@ async function openDeckXChangedByWeeklyAdd() {
   });
   await user.click(weeklyAddButton);
   const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
-  await user.click(within(dialog).getByRole("button", { name: "Save Weekly Add" }));
+  await user.click(within(dialog).getByRole("button", { name: SAVE_WEEKLY_ADD }));
   await confirmStep(user, "Save Weekly Add");
   expect(await within(deckPanel).findByText(WEEKLY_ADD_CHANGED_DECK_NOTE)).toBeTruthy();
   expect(within(deckPanel).getByText(deckCount("3 of 40 cards"))).toBeTruthy();
@@ -6015,17 +5937,28 @@ async function reopenWeeklyAdd(user: ReturnType<typeof userEvent.setup>) {
   return screen.findByRole("dialog", { name: "Weekly Add" });
 }
 
-// Each picks-table row as its cells' text, with the Qty and Finish cells as their control's value.
+// Each of Your picks as its copies, card, set and finish (#702).
 function weeklyAddPickRows(dialog: HTMLElement) {
-  const table = within(dialog).getByRole("table", { name: "Weekly Add picks" });
-  return within(table)
-    .getAllByRole("row")
-    .slice(1)
-    .map((row) =>
-      within(row)
-        .getAllByRole("cell")
-        .map((cell) => cell.querySelector<HTMLInputElement | HTMLSelectElement>("input, select")?.value ?? cell.textContent)
-    );
+  return within(within(dialog).getByRole("list", { name: "Weekly Add picks" }))
+    .getAllByRole("listitem")
+    .map((row) => {
+      const set = within(row).getByText(/^[A-Z0-9]{3}$/);
+      return [
+        within(row).getByLabelText(/^\d+ selected /).textContent,
+        set.previousElementSibling?.textContent,
+        set.textContent,
+        (within(row).getByRole("combobox") as HTMLSelectElement).value
+      ];
+    });
+}
+
+// Presses + or − on a pick's row once per copy. fireEvent, because the stepper's mousedown guard, for dragging cards,
+// swallows user-event's pointer sequence.
+function stepPick(dialog: HTMLElement, name: string, copies: number) {
+  const list = within(dialog).getByRole("list", { name: "Weekly Add picks" });
+  for (let step = 0; step < Math.abs(copies); step += 1) {
+    fireEvent.click(within(list).getByRole("button", { name: `${copies > 0 ? "Add" : "Remove"} one ${name}` }));
+  }
 }
 
 // A stored Season Pool row of the M10 Lightning Bolt, whose printing is non-foil and foil.

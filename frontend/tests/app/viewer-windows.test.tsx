@@ -257,7 +257,7 @@ describe("openViewerWindow", () => {
     expect(vi.mocked(window.open).mock.calls).toEqual([
       ["/window/seasons/season-1/pools/user-2", "psl-pool", "popup,width=1200,height=850"],
       ["/window/seasons/season-1/pools/user-3", "psl-pool", "popup,width=1200,height=850"],
-      ["/window/seasons/season-1/weekly-add?week=3", "psl-weekly-add", "popup,width=1200,height=900"]
+      ["/window/seasons/season-1/weekly-add?week=3", "psl-weekly-add", "popup,width=1440,height=900"]
     ]);
     expect(opened.focus).toHaveBeenCalledTimes(3);
   });
