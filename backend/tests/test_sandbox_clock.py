@@ -534,6 +534,7 @@ def test_weekly_intake_closes_after_a_jump_past_the_week_end() -> None:
                     actor_user_id=member.id,
                     week_number=1,
                     items=[],
+                    version=card_pool_services.weekly_submission_version({}),
                 )
             )
     finally:

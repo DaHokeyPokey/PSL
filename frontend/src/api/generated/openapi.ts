@@ -5491,6 +5491,8 @@ export interface components {
         WeeklySubmissionRequest: {
             /** Items */
             items: components["schemas"]["WeeklySubmissionItemRequest"][];
+            /** Version */
+            version?: string | null;
             /** Week Number */
             week_number: number;
         };
@@ -5499,6 +5501,8 @@ export interface components {
             allowance: components["schemas"]["WeeklyIntakeAllowanceResponse"];
             /** Items */
             items: components["schemas"]["WeeklySubmissionItemResponse"][];
+            /** Version */
+            version: string;
             /** Week Number */
             week_number: number;
         };

@@ -167,6 +167,7 @@ async def upsert_weekly_submission(
                 }
                 for item in payload.items
             ],
+            version=payload.version,
             request_id=request_context.request_id,
         )
     except card_pool_services.CardPoolServiceError as exc:

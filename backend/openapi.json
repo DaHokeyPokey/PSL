@@ -9690,6 +9690,18 @@
             "title": "Items",
             "type": "array"
           },
+          "version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
           "week_number": {
             "maximum": 1000.0,
             "minimum": 1.0,
@@ -9716,6 +9728,10 @@
             "title": "Items",
             "type": "array"
           },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          },
           "week_number": {
             "title": "Week Number",
             "type": "integer"
@@ -9724,7 +9740,8 @@
         "required": [
           "week_number",
           "items",
-          "allowance"
+          "allowance",
+          "version"
         ],
         "title": "WeeklySubmissionResponse",
         "type": "object"

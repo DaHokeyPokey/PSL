@@ -696,6 +696,7 @@ def _weekly_add(world: SimpleNamespace) -> Coroutine[Any, Any, Any]:
         actor_user_id=world.one_id,
         week_number=1,
         items=[{"card_printing_id": world.card, "finish": CardFinish.NONFOIL, "quantity": 1}],
+        version=vault_services.weekly_submission_version({}),
         now=world.now,
     )
 

@@ -159,12 +159,15 @@ export interface UpsertWeeklySubmissionRequest {
   seasonId: string;
   weekNumber: number;
   items: UpsertWeeklySubmissionItem[];
+  // The version of the saved picks the items were built on; picks changed since refuse the save (#809).
+  version: string | null;
 }
 
 export interface WeeklySubmission {
   weekNumber: number;
   items: WeeklySubmissionItem[];
   allowance: WeeklySubmissionAllowance;
+  version: string | null;
 }
 
 // Copies of one card a Weekly Add save moved to another printing or took out of a season deck.
@@ -304,6 +307,7 @@ export async function loadWeeklySubmission({
 export async function upsertWeeklySubmission({
   items,
   seasonId,
+  version,
   weekNumber
 }: UpsertWeeklySubmissionRequest): Promise<SavedWeeklySubmission> {
   const response = await apiFetch<unknown>(
@@ -315,7 +319,8 @@ export async function upsertWeeklySubmission({
           card_printing_id: item.cardPrintingId,
           finish: item.finish,
           quantity: item.quantity
-        }))
+        })),
+        version
       },
       method: "PUT"
     }
@@ -359,7 +364,8 @@ function normalizeWeeklySubmissionEnvelope(response: unknown): WeeklySubmission 
   return {
     weekNumber: readNumber(submission, "week_number", "Invalid weekly submission response."),
     items: readArray(submission, "items").map(normalizeWeeklySubmissionItem),
-    allowance: normalizeWeeklySubmissionAllowance(submission.allowance)
+    allowance: normalizeWeeklySubmissionAllowance(submission.allowance),
+    version: readNullableString(submission, "version")
   };
 }
 

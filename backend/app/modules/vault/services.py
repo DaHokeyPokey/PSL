@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping, Sequence
@@ -241,6 +242,8 @@ class WeeklySubmission:
     week_number: int
     items: list[WeeklySubmissionItem]
     allowance: WeeklyIntakeAllowance
+    # The picks' digest, which a save built on them sends back (#809).
+    version: str
     # Only a save fills it in (#335).
     deck_changes: tuple[SeasonDeckChange, ...] = ()
 
@@ -284,6 +287,16 @@ class CardPoolPlayerEditNotAllowedError(CardPoolServiceError):
             status_code=403,
             code="card_pool_player_edit_not_allowed",
             message="Your season pool changes only through the Weekly Add.",
+        )
+
+
+class WeeklySubmissionStaleError(CardPoolServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=409,
+            code="weekly_submission_stale",
+            message="This week's picks changed since the page loaded them, so your changes aren't "
+            "saved. Load the saved picks and make your changes again.",
         )
 
 
@@ -492,6 +505,15 @@ async def _load_weekly_submission_quantities(
         (cast(uuid.UUID, card_printing_id), cast(CardFinish, finish)): int(quantity or 0)
         for card_printing_id, finish, quantity in result.all()
     }
+
+
+def weekly_submission_version(quantities: Mapping[tuple[uuid.UUID, CardFinish], int]) -> str:
+    """A digest of a week's saved picks, so a save can tell they changed since its page loaded."""
+    rows = sorted(
+        f"{card_printing_id}:{finish.value}:{quantity}"
+        for (card_printing_id, finish), quantity in quantities.items()
+    )
+    return hashlib.sha256("\n".join(rows).encode()).hexdigest()
 
 
 async def _load_owner_season_pool_total(
@@ -2056,6 +2078,7 @@ async def _weekly_submission_for_owner(
             allowance=allowance,
             timestamp=timestamp,
         ),
+        version=weekly_submission_version(quantities),
     )
 
 
@@ -2117,9 +2140,16 @@ async def upsert_weekly_submission(
     actor_global_roles: tuple[GlobalRole, ...] = (),
     week_number: int,
     items: list[dict[str, object]],
+    version: str | None,
     request_id: str | None = None,
     now: datetime | None = None,
 ) -> WeeklySubmission:
+    """Replace the caller's picks for the week with `items`.
+
+    `version` is the version of the picks the list was built on. If the saved picks have changed
+    since, or a page sends none, a list that differs from them is refused: it would take out
+    every pick it doesn't know (#809).
+    """
     timestamp = now or utc_now()
     try:
         _validate_week_number(week_number)
@@ -2158,6 +2188,9 @@ async def upsert_weekly_submission(
             for key in set(existing) | set(desired)
         ]
         changed_keys = {key for key, delta in deltas if delta != 0}
+        # A list equal to the saved picks changes nothing, so a repeated save stays safe (#405).
+        if changed_keys and version != weekly_submission_version(existing):
+            raise WeeklySubmissionStaleError()
         changed_card_ids = {card_id for card_id, _ in changed_keys}
         # A pick moved to another finish leaves its printing's total as it was (D-119).
         net_delta_by_card_id: Counter[uuid.UUID] = Counter()
