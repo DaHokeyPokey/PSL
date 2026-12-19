@@ -411,6 +411,7 @@ export function SeasonMatchPage() {
     }
     const agreedText = moment ? formatMatchTime(moment) : describeAgreed(null, day);
     const theirTimes = moment ? othersTimes(moment, others, { withZone: false }).join(", ") : "";
+    const forOthers = theirTimes ? ` (${theirTimes})` : "";
     writeAgreedTime(
       "save",
       {
@@ -419,7 +420,7 @@ export function SeasonMatchPage() {
           <>
             {moment ? "Save the agreed time: " : "Save the agreed day: "}
             <b className="psl-match-agreed-text">{agreedText}</b>
-            {theirTimes ? ` (${theirTimes})` : null}?
+            {forOthers}?
             {moment ? null : " Result entry opens at the start of the day, New York time."}
             {notice}
           </>
@@ -428,7 +429,7 @@ export function SeasonMatchPage() {
       },
       moment?.toISOString() ?? null,
       moment ? null : day,
-      `Agreed time saved: ${agreedText}.${notified}`
+      `Agreed time saved: ${agreedText}${forOthers}.${notified}`
     );
   }
 

@@ -18,6 +18,7 @@ import {
   type AgreedPick,
   type OtherPlayer,
   checkPick,
+  dayMoment,
   describeAgreed,
   describeEntryOpening,
   formatWallClock,
@@ -76,7 +77,7 @@ export function MatchTimePicker({
   const [isOther, setIsOther] = useState(false);
   const isOtherPicked = isOther || Boolean(pick.time && !QUICK_TIMES.includes(pick.time));
   const day = pickedDay(pick);
-  const days = offeredDays(round, [savedPick(match).viewerDay, day]);
+  const days = offeredDays(round, [savedPick(match).viewerDay, day], isOtherPicked);
   const today = viewerWallClock(appDate().toISOString()).slice(0, 10);
   const checked = checkPick(pick, match.agreedMatchTimeAt, round);
   const error = form.error ?? checked.error;
@@ -84,7 +85,7 @@ export function MatchTimePicker({
   const canSave = canSend && !isBusy && checked.problem === null;
   // Zones are named for the picked day, else the round's first (EST or EDT).
   const zoneDay = day || round.firstDay;
-  const zoneMoment = checked.moment ?? (zoneDay ? viewerTime(`${zoneDay}T00:00`) : appDate());
+  const zoneMoment = checked.moment ?? (zoneDay ? dayMoment(zoneDay) : appDate());
   const theirTimes = checked.moment && !checked.problem ? othersTimes(checked.moment, others, { withZone: true }).join(" · ") : "";
   const theirTypedTimes =
     checked.moment && !checked.problem && !isPhone ? othersTimes(checked.moment, others, { withZone: false }).join(" · ") : "";
@@ -286,6 +287,7 @@ export function AgreedTimeCard({
   changeRef,
   form,
   hints,
+  inCatchUp,
   match,
   notice,
   onChange,
@@ -298,6 +300,8 @@ export function AgreedTimeCard({
   form: AgreedTimeForm | null;
   // Under the time; the other player's time reads in the text color.
   hints: Array<{ isTheirs?: boolean; text: string }>;
+  // The server notifies nobody of a time set while the season catches up.
+  inCatchUp: boolean;
   match: ScheduleMatch;
   notice: string | null;
   onChange: () => void;
@@ -318,7 +322,9 @@ export function AgreedTimeCard({
       {picker ? (
         <div className="psl-match-body">
           {picker}
-          <span className="psl-match-hint">Admins can set the time for both players; both get a notification.</span>
+          <span className="psl-match-hint">
+            {`Admins can set the time for both players${inCatchUp ? "" : "; both get a notification"}.`}
+          </span>
         </div>
       ) : (
         <div className="psl-match-agreed">
