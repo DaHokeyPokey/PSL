@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.security import hash_secret, hash_shared_correlation_value, secrets_match
-from app.modules.audit.models import AuditOutcome
+from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.audit.service import (
     REDACTED,
     AuditEventNameError,
@@ -1086,9 +1086,6 @@ def test_change_password_updates_hash_after_current_password_match(
     user.password_hash = hash_password("Current1!")
     seen: dict[str, object] = {}
 
-    async def fake_load_user(*args: object, **kwargs: object) -> User:
-        return user
-
     async def fake_audit(*args: object, **kwargs: object) -> None:
         seen["audit_action"] = kwargs["action"]
         seen["audit_outcome"] = kwargs["outcome"]
@@ -1097,11 +1094,18 @@ def test_change_password_updates_hash_after_current_password_match(
         seen["revoked_user_id"] = kwargs["user_id"]
         return 2
 
-    monkeypatch.setattr(auth_services, "_load_user_by_id", fake_load_user)
     monkeypatch.setattr(auth_services, "_write_auth_audit", fake_audit)
     monkeypatch.setattr(auth_services, "revoke_all_user_sessions", fake_revoke_sessions)
 
-    session = FakeSession()
+    session = FakeSession([user])
+    open_during_password_work: list[bool] = []
+
+    async def recording_password_work(func: Any, /, *args: Any, **kwargs: Any) -> Any:
+        open_during_password_work.append(session.in_transaction())
+        return func(*args, **kwargs)
+
+    monkeypatch.setattr(auth_services, "run_password_work", recording_password_work)
+
     asyncio.run(
         auth_services.change_password(
             cast(AsyncSession, session),
@@ -1120,7 +1124,121 @@ def test_change_password_updates_hash_after_current_password_match(
         "audit_outcome": AuditOutcome.SUCCEEDED,
         "revoked_user_id": user.id,
     }
-    assert session.commit_count == 1
+    # The check, then the hash: neither holds a pool connection (#808, as sign-in in #389).
+    assert open_during_password_work == [False, False]
+    assert not session.in_transaction()
+
+
+def _refused_password_change(
+    monkeypatch: pytest.MonkeyPatch,
+    db: FakeSession,
+    user_id: uuid.UUID,
+    expected_error: type[auth_services.AuthServiceError],
+    *,
+    new_password: str = "correct horse battery staple with additional words",
+) -> tuple[AuditOutcome, dict[str, object]]:
+    """Expect a refusal that ends no session and commits one audit row; returns that row."""
+    revoked: list[object] = []
+
+    async def record_revocation(*args: object, **kwargs: object) -> int:
+        revoked.append(kwargs["user_id"])
+        return 0
+
+    monkeypatch.setattr(auth_services, "verify_password", lambda *args: True)
+    monkeypatch.setattr(auth_services, "revoke_all_user_sessions", record_revocation)
+
+    with pytest.raises(expected_error):
+        asyncio.run(
+            auth_services.change_password(
+                cast(AsyncSession, db),
+                user_id=user_id,
+                current_password="Current1!",
+                new_password=new_password,
+            )
+        )
+
+    assert revoked == []
+    assert not db.in_transaction()
+    (audit,) = db.added
+    assert isinstance(audit, AuditLog)
+    assert (audit.action, audit.actor_user_id) == ("auth.password_change", user_id)
+    return audit.outcome, audit.metadata_json
+
+
+@pytest.mark.parametrize("change", ["password", "disabled", "deleted"])
+def test_change_password_refuses_an_account_that_changed_during_the_password_work(
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    # #808: the account is read again before the write, and refused as it would be today.
+    user = make_user()
+    db = FakeSession([user])
+
+    def change_the_account_while_hashing(*args: object, **kwargs: object) -> str:
+        if change == "password":
+            user.password_hash = "$argon2id$accepted-first"
+        elif change == "disabled":
+            user.status = UserStatus.DISABLED
+        else:
+            db.execute_values = []
+        return "$argon2id$too-late"
+
+    monkeypatch.setattr(auth_services, "hash_password", change_the_account_while_hashing)
+
+    expected_error, expected_audit = {
+        "disabled": (
+            auth_services.AccountDisabledError,
+            (AuditOutcome.DENIED, {"reason": "account_disabled"}),
+        ),
+    }.get(
+        change,
+        (
+            auth_services.InvalidCredentialsError,
+            (AuditOutcome.FAILED, {"reason": "invalid_credentials"}),
+        ),
+    )
+    audit = _refused_password_change(monkeypatch, db, user.id, expected_error)
+
+    assert audit == expected_audit
+    assert user.password_hash == (
+        "$argon2id$accepted-first" if change == "password" else "$argon2id$hash"
+    )
+
+
+def test_change_password_refuses_a_disabled_account_before_the_policy_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+    user.status = UserStatus.DISABLED
+
+    audit = _refused_password_change(
+        monkeypatch,
+        FakeSession([user]),
+        user.id,
+        auth_services.AccountDisabledError,
+        new_password="short",
+    )
+
+    assert audit == (AuditOutcome.DENIED, {"reason": "account_disabled"})
+    assert user.password_hash == "$argon2id$hash"
+
+
+def test_change_password_refuses_a_new_password_that_fails_the_policy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+
+    outcome, metadata = _refused_password_change(
+        monkeypatch,
+        FakeSession([user]),
+        user.id,
+        auth_services.PasswordPolicyFailedError,
+        new_password="short",
+    )
+
+    assert (outcome, metadata["reason"]) == (AuditOutcome.FAILED, "policy_failed")
+    assert "password_too_short" in cast(list[str], metadata["policy_error_codes"])
+    assert user.password_hash == "$argon2id$hash"
 
 
 def make_user() -> User:

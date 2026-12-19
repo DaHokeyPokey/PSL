@@ -1801,6 +1801,90 @@ def test_a_sign_in_locks_the_account_row_until_its_session_commits_in_postgres(
     integration_loop.run_until_complete(scenario())
 
 
+@pytest.mark.usefixtures("postgres_engine")
+def test_only_one_of_two_password_changes_from_the_same_password_succeeds_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # #808: both changes check the same current password before either writes. The second waits
+    # for the first one's row lock, then reads the replaced hash and is refused.
+    password = "Shared-Start-Passw0rd!"
+    new_passwords = ("First-Rival-Passw0rd!", "Second-Rival-Passw0rd!")
+    user_id = uuid4()
+    real_revoke_all_user_sessions = auth_services.revoke_all_user_sessions
+    both_hashed = asyncio.Barrier(2)
+    first_wrote, resume = asyncio.Event(), asyncio.Event()
+
+    async def password_work(func: Any, /, *args: Any, **kwargs: Any) -> Any:
+        result = await auth_passwords.run_password_work(func, *args, **kwargs)
+        if func is auth_passwords.hash_password:
+            await both_hashed.wait()
+        return result
+
+    async def revoke_then_pause_the_first(*args: Any, **kwargs: Any) -> int:
+        revoked = await real_revoke_all_user_sessions(*args, **kwargs)
+        if not first_wrote.is_set():
+            first_wrote.set()
+            await resume.wait()
+        return revoked
+
+    async def change_to(new_password: str) -> type[auth_services.AuthServiceError] | None:
+        async with db_session.get_sessionmaker()() as session:
+            try:
+                await auth_services.change_password(
+                    session, user_id=user_id, current_password=password, new_password=new_password
+                )
+            except auth_services.AuthServiceError as exc:
+                return type(exc)
+        return None
+
+    async def scenario() -> None:
+        await _add_sign_in_user(
+            user_id, f"rivals_{user_id.hex[:12]}", auth_services.hash_password(password)
+        )
+        async with db_session.get_sessionmaker().begin() as session:
+            for _ in range(2):
+                await create_user_session(session, user_id=user_id)
+        monkeypatch.setattr(auth_services, "run_password_work", password_work)
+        monkeypatch.setattr(auth_services, "revoke_all_user_sessions", revoke_then_pause_the_first)
+
+        changes = [asyncio.create_task(change_to(new_password)) for new_password in new_passwords]
+        try:
+            async with asyncio.timeout(10):
+                await first_wrote.wait()
+            await _wait_for_a_blocked_connection(db_session.get_sessionmaker())
+        finally:
+            resume.set()
+            async with asyncio.timeout(10):
+                errors = await asyncio.gather(*changes)
+
+        assert errors.count(None) == 1
+        assert errors.count(auth_services.InvalidCredentialsError) == 1
+        stored_hash, sessions = await _stored_hash_and_session_count(user_id)
+        # A bare bool, so a failure prints no password or hash.
+        stored_is_the_winners = auth_passwords.verify_password(
+            stored_hash or "", new_passwords[errors.index(None)]
+        )
+        assert stored_is_the_winners
+        assert sessions == 2
+        async with db_session.get_engine().connect() as connection:
+            live_sessions = await connection.scalar(
+                select(func.count())
+                .select_from(UserSession)
+                .where(UserSession.user_id == user_id, UserSession.revoked_at.is_(None))
+            )
+            audits = await connection.execute(
+                select(AuditLog.outcome, AuditLog.metadata_json).where(
+                    AuditLog.actor_user_id == user_id, AuditLog.action == "auth.password_change"
+                )
+            )
+            outcomes = sorted((outcome.value, row.get("reason")) for outcome, row in audits)
+        assert live_sessions == 0
+        assert outcomes == [("failed", "invalid_credentials"), ("succeeded", None)]
+
+    integration_loop.run_until_complete(scenario())
+
+
 class EmptyScryfallClient:
     async def fetch_default_cards_bulk(self) -> ScryfallBulkFile:
         # No updated_at, so no run here is ever skipped as already read.
