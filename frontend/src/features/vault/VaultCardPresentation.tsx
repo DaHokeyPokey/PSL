@@ -2238,6 +2238,7 @@ export function mergeProfileDeckSummaries(currentDecks: VaultDeck[], summaries: 
       ...profileVaultDeckFromSummary(summary),
       cards: existingDeck ? cloneDeckCards(existingDeck.cards) : [],
       savedCards: existingDeck ? cloneDeckCards(existingDeck.savedCards) : [],
+      version: existingDeck?.version ?? null,
       isLoaded: existingDeck?.isLoaded ?? false,
       // Summaries carry no sets; keep the ones a loaded Collection detail brought (#283).
       collection: existingDeck?.collection ?? null
@@ -2254,6 +2255,7 @@ export function mergeSeasonDeckSummaries(currentDecks: VaultDeck[], summaries: S
       ...seasonVaultDeckFromSummary(summary),
       cards: existingDeck ? cloneDeckCards(existingDeck.cards) : [],
       savedCards: existingDeck ? cloneDeckCards(existingDeck.savedCards) : [],
+      version: existingDeck?.version ?? null,
       isLoaded: existingDeck?.isLoaded ?? false,
       // Summaries carry no match list; keep the one a loaded detail brought.
       matches: existingDeck?.matches ?? null
@@ -2283,7 +2285,8 @@ export function profileVaultDeckFromSummary(summary: ProfileDeckSummary): VaultD
     representativeCard: summary.representativeCard,
     savedCards: [],
     stats: null,
-    updatedAt: summary.updatedAt
+    updatedAt: summary.updatedAt,
+    version: null
   };
 }
 
@@ -2304,7 +2307,8 @@ export function profileVaultDeckFromDetail(currentDeck: VaultDeck, detail: Profi
     name: detail.name,
     representativeCard: detail.representativeCard,
     savedCards: cloneDeckCards(cards),
-    updatedAt: detail.updatedAt
+    updatedAt: detail.updatedAt,
+    version: detail.version
   };
 }
 
@@ -2328,7 +2332,8 @@ export function seasonVaultDeckFromSummary(summary: SeasonDeckSummary): VaultDec
     representativeCard: summary.representativeCard,
     savedCards: [],
     stats: summary.stats,
-    updatedAt: summary.updatedAt
+    updatedAt: summary.updatedAt,
+    version: null
   };
 }
 
@@ -2351,7 +2356,8 @@ export function seasonVaultDeckFromDetail(currentDeck: VaultDeck, detail: Season
     representativeCard: detail.representativeCard,
     stats: detail.stats,
     savedCards: cloneDeckCards(cards),
-    updatedAt: detail.updatedAt
+    updatedAt: detail.updatedAt,
+    version: detail.version
   };
 }
 

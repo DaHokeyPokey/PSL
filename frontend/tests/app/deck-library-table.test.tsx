@@ -539,6 +539,7 @@ function panelDeck(index: number, overrides: Partial<PanelDeck> = {}): PanelDeck
     savedCards: [],
     stats: null,
     updatedAt: "2026-06-01T12:00:00Z",
+    version: null,
     ...overrides
   };
 }

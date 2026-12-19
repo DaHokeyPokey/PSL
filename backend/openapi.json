@@ -4217,6 +4217,10 @@
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
           }
         },
         "required": [
@@ -4231,7 +4235,8 @@
           "created_at",
           "updated_at",
           "has_ownership_warnings",
-          "groups"
+          "groups",
+          "version"
         ],
         "title": "ProfileDeckDetailResponse",
         "type": "object"
@@ -6235,6 +6240,18 @@
             },
             "title": "Cards",
             "type": "array"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [
@@ -6277,6 +6294,18 @@
             },
             "title": "Cards",
             "type": "array"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [
@@ -7459,6 +7488,10 @@
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
           }
         },
         "required": [
@@ -7480,6 +7513,7 @@
           "has_ownership_warnings",
           "has_copy_limit_warnings",
           "groups",
+          "version",
           "matches"
         ],
         "title": "SeasonDeckDetailResponse",

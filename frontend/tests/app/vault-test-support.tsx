@@ -485,6 +485,8 @@ export function profileDeckDetailEnvelope({
       created_at: "2026-06-05T12:00:00Z",
       updated_at: "2026-06-05T12:00:00Z",
       has_ownership_warnings: false,
+      // Changes with the cards, as the server's does (#810).
+      version: `profile-version-${cards.length}`,
       groups: cards.length
         ? [
             {
@@ -597,8 +599,27 @@ export function ownershipCheckDraft(init?: RequestInit): Map<string, number> {
   return new Map((body.cards ?? []).map((card) => [card.card_printing_id, card.quantity]));
 }
 
+// Creates profile decks, which each answer an empty detail (#810).
+function createdDecksFetch() {
+  const details = new Map<string, unknown>();
+  return (url: URL, init?: RequestInit): Response | undefined => {
+    if (url.pathname.endsWith("/profile/me/decks") && init?.method === "POST") {
+      const requestBody = typeof init.body === "string" ? JSON.parse(init.body) : {};
+      const deck = {
+        deckId: `deck-${details.size + 1}`,
+        minimumLegalCardCount: Number(requestBody.minimum_legal_card_count ?? 60),
+        name: typeof requestBody.name === "string" ? requestBody.name : `Deck ${details.size + 1}`
+      };
+      details.set(deck.deckId, profileDeckDetailEnvelope(deck));
+      return jsonResponse(profileDeckEnvelope(deck), { status: 201 });
+    }
+    const detail = init?.method ? undefined : details.get(url.pathname.split("/profile/me/decks/")[1] ?? "");
+    return detail ? jsonResponse(detail) : undefined;
+  };
+}
+
 export function vaultRouteFetch() {
-  let createdDeckCount = 0;
+  const createdDecks = createdDecksFetch();
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
     // An all-clear answer; a test that needs warnings answers the check itself.
@@ -608,24 +629,16 @@ export function vaultRouteFetch() {
     if (url.pathname.endsWith("/profile/me/vault")) {
       return jsonResponse({ vault: { owner: { id: "user-1", username: "planeswalker", display_name: "Planeswalker" }, items: [] } });
     }
-    if (url.pathname.endsWith("/profile/me/decks") && init?.method === "POST") {
-      createdDeckCount += 1;
-      const requestBody = typeof init.body === "string" ? JSON.parse(init.body) : {};
-      return jsonResponse(
-        profileDeckEnvelope({
-          deckId: `deck-${createdDeckCount}`,
-          minimumLegalCardCount: Number(requestBody.minimum_legal_card_count ?? 60),
-          name: typeof requestBody.name === "string" ? requestBody.name : `Deck ${createdDeckCount}`
-        }),
-        { status: 201 }
-      );
+    const createdDeck = createdDecks(url, init);
+    if (createdDeck) {
+      return createdDeck;
     }
     if (url.pathname.endsWith("/profile/me/decks/deck-1/copy") && init?.method === "POST") {
       return jsonResponse(
         profileDeckEnvelope({
           deckId: "deck-copy-1",
           name: "Deck 1 Copy",
-          position: createdDeckCount + 1
+          position: 2
         }),
         { status: 201 }
       );
@@ -647,23 +660,15 @@ export function vaultRouteFetch() {
 }
 
 export function vaultTransformRouteFetch() {
-  let createdDeckCount = 0;
+  const createdDecks = createdDecksFetch();
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
     if (url.pathname.endsWith("/profile/me/vault")) {
       return jsonResponse({ vault: { owner: { id: "user-1", username: "planeswalker", display_name: "Planeswalker" }, items: [] } });
     }
-    if (url.pathname.endsWith("/profile/me/decks") && init?.method === "POST") {
-      createdDeckCount += 1;
-      const requestBody = typeof init.body === "string" ? JSON.parse(init.body) : {};
-      return jsonResponse(
-        profileDeckEnvelope({
-          deckId: `deck-${createdDeckCount}`,
-          minimumLegalCardCount: Number(requestBody.minimum_legal_card_count ?? 60),
-          name: typeof requestBody.name === "string" ? requestBody.name : `Deck ${createdDeckCount}`
-        }),
-        { status: 201 }
-      );
+    const createdDeck = createdDecks(url, init);
+    if (createdDeck) {
+      return createdDeck;
     }
     if (url.pathname.endsWith("/profile/me/decks")) {
       return jsonResponse(profileDeckListEnvelope());

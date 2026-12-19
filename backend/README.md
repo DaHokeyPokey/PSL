@@ -141,6 +141,8 @@ Season-deck routes under `/api/v1/seasons/{season_id}/decks`:
 - `POST /api/v1/seasons/{season_id}/decks/{deck_id}/export`
 - `DELETE /api/v1/seasons/{season_id}/decks/{deck_id}`
 
+A profile or season deck's detail has a `version` of its cards. A card save (`PUT .../cards`) sends back the `version` its list was built on. When the deck changed since, or no `version` is sent, a different list is refused with `409` `profile_deck_stale` or `season_deck_stale`; the list the deck already holds can be sent again.
+
 Behavior to preserve:
 
 - Profile-deck warnings derive from the last saved profile-vault state and preserve exact selected printings beneath grouped UI stacks.

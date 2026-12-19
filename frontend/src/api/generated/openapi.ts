@@ -3502,6 +3502,8 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** Version */
+            version: string;
         };
         /** ProfileDeckEnvelope */
         ProfileDeckEnvelope: {
@@ -4257,6 +4259,8 @@ export interface components {
         SaveProfileDeckCardsRequest: {
             /** Cards */
             cards: components["schemas"]["SaveProfileDeckCardRequest"][];
+            /** Version */
+            version?: string | null;
         };
         /** SaveSeasonDeckCardRequest */
         SaveSeasonDeckCardRequest: {
@@ -4272,6 +4276,8 @@ export interface components {
         SaveSeasonDeckCardsRequest: {
             /** Cards */
             cards: components["schemas"]["SaveSeasonDeckCardRequest"][];
+            /** Version */
+            version?: string | null;
         };
         /** ScheduleAgreedMatchTimeRequest */
         ScheduleAgreedMatchTimeRequest: {
@@ -4717,6 +4723,8 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** Version */
+            version: string;
         };
         /** SeasonDeckEnvelope */
         SeasonDeckEnvelope: {

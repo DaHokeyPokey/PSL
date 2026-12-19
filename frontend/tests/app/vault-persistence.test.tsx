@@ -725,7 +725,8 @@ describe("Vault and season persistence", () => {
         "/api/v1/profile/me/decks/deck-1/cards",
         expect.objectContaining({
           body: JSON.stringify({
-            cards: [{ card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id }]
+            cards: [{ card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id }],
+            version: "profile-version-0"
           }),
           method: "PUT"
         })
@@ -4429,6 +4430,7 @@ describe("Vault and season persistence", () => {
             minimum_size_shortfall: 0,
             has_ownership_warnings: false,
             has_copy_limit_warnings: true,
+            version: "season-version",
             groups: [
               {
                 name: "Lightning Bolt",
@@ -5326,7 +5328,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
     expect(
       within(await findStepDialog("Save Deck")).getByText(
-        "Save Deck X? 1 card added. Your Weekly Add changed this deck; saving replaces that change with your edits."
+        "Save Deck X? 1 card added. Your Weekly Add changed this deck, so this save may be refused. Reload on the deck shows the change."
       )
     ).toBeTruthy();
     await confirmStep(user, "Save Deck");
@@ -5416,6 +5418,168 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
   });
 });
 
+const STALE_DECK_MESSAGE = "This deck changed since you opened it. Reload it, then make your changes again.";
+const REFUSED_SAVE_DECK_NOTE =
+  "This deck changed since you opened it. Reload it to see the change; reloading drops your unsaved edits.";
+
+function staleDeckResponse(kind: "profile" | "season") {
+  return jsonResponse({ error: { code: `${kind}_deck_stale`, message: STALE_DECK_MESSAGE } }, { status: 409 });
+}
+
+// /vault with a deck of one saved card open and a second one unsaved. The server refuses a save sent with another
+// version than its deck's; another tab's save is a new server.copies (#810).
+async function openDeckOnAVersionedServer(kind: "profile" | "season") {
+  const isSeason = kind === "season";
+  const server = { copies: 1 };
+  const { fetchMock, user } = renderVaultWithSeason({ deck: server, profileDeckHasSerra: true });
+  const deckDetail = () =>
+    isSeason
+      ? seasonDeckDetailEnvelope(server.copies)
+      : profileDeckDetailEnvelope({ cards: savedSerras(server.copies), name: "Profile Deck" });
+  const sentVersions: unknown[] = [];
+  const baseFetch = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) => {
+    const { pathname } = requestUrl(input);
+    if (pathname.endsWith("/profile/me/decks/deck-1") && !isSeason && !init?.method) {
+      return jsonResponse(deckDetail());
+    }
+    if (!/\/decks\/[^/]+\/cards$/.test(pathname) || init?.method !== "PUT") {
+      return baseFetch(input, init);
+    }
+    const { cards, version } = JSON.parse(String(init.body)) as { cards: unknown[]; version?: string };
+    sentVersions.push(version);
+    if (version !== `${kind}-version-${server.copies}`) {
+      return staleDeckResponse(kind);
+    }
+    server.copies = cards.length;
+    return jsonResponse(deckDetail());
+  });
+
+  const deckName = isSeason ? "Deck X" : "Profile Deck";
+  if (isSeason) {
+    await openVaultSeasonModule(user, "left", "Season Pool");
+    await openVaultSeasonModule(user, "right", "Season Decks");
+  } else {
+    await user.click(await screen.findByRole("button", { name: "Open left Vault" }));
+    await user.click(screen.getByRole("button", { name: "Open right Decks" }));
+  }
+  await user.click(await screen.findByRole("button", { name: new RegExp(`^${deckName}.*cards`) }));
+  const deckPanel = await screen.findByRole("region", { name: deckName });
+  const findCount = (copies: number) =>
+    within(deckPanel).findByText(deckCount(`${copies} of ${isSeason ? 40 : 60} cards`));
+  const addCard = async () => {
+    const card = { name: isSeason ? "Lightning Bolt" : "Serra Angel" };
+    dragSelectedTileToTarget(await findNamedCardTile(workspacePane("left"), card), deckPanel);
+  };
+  await findCount(1);
+  await addCard();
+  expect(await findCount(2)).toBeTruthy();
+
+  // Saves the open deck, which another tab saved with three cards meanwhile; the refused step closes.
+  const saveAfterAnotherTab = async () => {
+    server.copies = 3;
+    await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+    await confirmStep(user, "Save Deck");
+    const step = await findStepDialog("Save Deck");
+    expect(await within(step).findByText(STALE_DECK_MESSAGE)).toBeTruthy();
+    await user.click(within(step).getByRole("button", { name: "Cancel" }));
+  };
+  return { addCard, deckName, deckPanel, findCount, saveAfterAnotherTab, sentVersions, user };
+}
+
+describe("a deck another tab changed (#810)", () => {
+  it.each(["profile", "season"] as const)(
+    "keeps the draft of a refused %s deck save, says why, and saves again after Reload",
+    async (kind) => {
+      const { addCard, deckName, deckPanel, findCount, saveAfterAnotherTab, sentVersions, user } =
+        await openDeckOnAVersionedServer(kind);
+      await saveAfterAnotherTab();
+
+      // The edits stay, and the deck says what happened once the step is closed.
+      expect(await findCount(2)).toBeTruthy();
+      expect(within(deckPanel).getByText("Unsaved changes")).toBeTruthy();
+      expect(within(deckPanel).getByText(REFUSED_SAVE_DECK_NOTE)).toBeTruthy();
+      await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+      const step = await findStepDialog("Save Deck");
+      expect(
+        within(step).getByText(
+          `Save ${deckName}? 1 card added. This deck changed since you opened it, so this save may be refused. Reload on the deck shows the change.`
+        )
+      ).toBeTruthy();
+      await user.click(within(step).getByRole("button", { name: "Cancel" }));
+
+      await user.click(within(deckPanel).getByRole("button", { name: "Reload" }));
+      expect(await findCount(3)).toBeTruthy();
+      expect(within(deckPanel).queryByText("Unsaved changes")).toBeNull();
+      expect(within(deckPanel).queryByText(REFUSED_SAVE_DECK_NOTE)).toBeNull();
+
+      await addCard();
+      expect(await findCount(4)).toBeTruthy();
+      await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+      await confirmStep(user, "Save Deck");
+      expect(await screen.findByText("Deck saved.")).toBeTruthy();
+      expect(sentVersions).toEqual([`${kind}-version-1`, `${kind}-version-3`]);
+    }
+  );
+
+  it("discards the edits of a refused deck save by loading the deck the server holds", async () => {
+    const { deckPanel, findCount, saveAfterAnotherTab, user } = await openDeckOnAVersionedServer("profile");
+    await saveAfterAnotherTab();
+
+    await user.click(within(deckPanel).getByRole("button", { name: "Discard Deck" }));
+    await confirmStep(user, "Discard Deck");
+    expect(await findCount(3)).toBeTruthy();
+    expect(within(deckPanel).queryByText("Unsaved changes")).toBeNull();
+    expect(within(deckPanel).queryByText(REFUSED_SAVE_DECK_NOTE)).toBeNull();
+  });
+
+  it("brings the draft back when a Weekly Add reset the deck while the save it refuses was out", async () => {
+    const { deck, deckPanel, fetchMock, pool, user } = await openDeckXWithUnsavedBolt();
+    const deckSave = holdSave(fetchMock, "/seasons/season-1/decks/season-deck-1/cards");
+    await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+    await confirmStep(user, "Save Deck");
+    await waitFor(() => expect(deckSave.answer).toBeDefined());
+    const heldLoads = holdDeckLoads(deck);
+    await announceWeeklyAddChangedDeckX({ deck, fetchMock, pool });
+    await waitFor(() => expect(heldLoads).toHaveLength(1));
+
+    await settlePoolLoads(() => deckSave.answer?.(staleDeckResponse("season")));
+    const step = await findStepDialog("Save Deck");
+    expect(within(step).getByText(STALE_DECK_MESSAGE)).toBeTruthy();
+    await user.click(within(step).getByRole("button", { name: "Cancel" }));
+    // The reload sent by the reset answers last and no longer replaces the draft.
+    await settlePoolLoads(() => heldLoads[0]!.release());
+    expect(within(deckPanel).getByText(deckCount("3 of 40 cards"))).toBeTruthy();
+    expect(within(deckPanel).getByText("Unsaved changes")).toBeTruthy();
+    expect(within(deckPanel).getByText(REFUSED_SAVE_DECK_NOTE)).toBeTruthy();
+
+    await user.click(within(deckPanel).getByRole("button", { name: "Reload" }));
+    await waitFor(() => expect(heldLoads).toHaveLength(2));
+    await settlePoolLoads(() => heldLoads[1]!.release());
+    expect(await within(deckPanel).findByText(deckCount("1 of 40 cards"))).toBeTruthy();
+    expect(within(deckPanel).queryByText("Unsaved changes")).toBeNull();
+  });
+
+  it("loads a new deck whose first detail load failed once a card is added to it", async () => {
+    const { fetchMock, user } = renderVaultWithSeason();
+    const baseFetch = fetchMock.getMockImplementation()!;
+    let failLoads = true;
+    fetchMock.mockImplementation(async (input, init) =>
+      failLoads && requestUrl(input).pathname.endsWith("/season-deck-3")
+        ? jsonResponse({ error: { code: "server_error", message: "Deck unavailable." } }, { status: 500 })
+        : baseFetch(input, init)
+    );
+    await openVaultSeasonModule(user, "left", "Season Pool");
+    await openVaultSeasonModule(user, "right", "Season Decks");
+    const deckPanel = await createEmptySeasonDeck(user, "Deck Z");
+
+    failLoads = false;
+    dragSelectedTileToTarget(await findNamedCardTile(workspacePane("left"), { name: "Lightning Bolt" }), deckPanel);
+    expect(await within(deckPanel).findByText(deckCount("1 of 40 cards"))).toBeTruthy();
+    expect(within(deckPanel).getByText("Unsaved changes")).toBeTruthy();
+  });
+});
+
 const WEEKLY_ADD_CHANGED_DECK_NOTE =
   "Your Weekly Add changed this deck. Reload it to see the change; reloading drops your unsaved edits.";
 
@@ -5491,6 +5655,15 @@ async function announceWeeklyAddChangedDeckX({
   weeklyAddWindow.close();
 }
 
+// The server's copies of a profile deck's Serra Angels.
+function savedSerras(copies: number) {
+  return Array.from({ length: copies }, (_, index) => ({
+    ...PROFILE_VAULT_SERRA_ANGEL_CARD,
+    cardId: PROFILE_VAULT_SERRA_ANGEL_CARD.id,
+    selectedCardId: `selected-serra-${index + 1}`
+  }));
+}
+
 // The /vault page for a player whose current season is season-1 ("Week Two Season"): a profile Vault of two
 // Serra Angels and "Profile Deck" (empty, or one Serra Angel), plus the season's pool, deck X and Weekly Add (#471).
 // Opening the user menu loads the profile again, with menuSeason's current season.
@@ -5522,25 +5695,11 @@ function renderVaultWithSeason({
     avatarUrl: null,
     currentSeason: { seasonId: "season-1", seasonName: "Week Two Season", state: "current" }
   } as unknown as ProfileDetail);
-  const profileDeckCards = profileDeckHasSerra
-    ? [
-        {
-          cardId: PROFILE_VAULT_SERRA_ANGEL_CARD.id,
-          collectorNumber: PROFILE_VAULT_SERRA_ANGEL_CARD.collectorNumber,
-          manaCost: PROFILE_VAULT_SERRA_ANGEL_CARD.manaCost,
-          manaValue: PROFILE_VAULT_SERRA_ANGEL_CARD.manaValue,
-          name: PROFILE_VAULT_SERRA_ANGEL_CARD.name,
-          rarity: PROFILE_VAULT_SERRA_ANGEL_CARD.rarity,
-          selectedCardId: "selected-serra-1",
-          setCode: PROFILE_VAULT_SERRA_ANGEL_CARD.setCode,
-          setName: PROFILE_VAULT_SERRA_ANGEL_CARD.setName,
-          typeLine: PROFILE_VAULT_SERRA_ANGEL_CARD.typeLine
-        }
-      ]
-    : [];
+  const profileDeckCards = savedSerras(profileDeckHasSerra ? 1 : 0);
   const profileDeck = (
     profileDeckEnvelope({ cardCount: profileDeckCards.length, name: "Profile Deck" }) as { deck: unknown }
   ).deck;
+  const createdSeasonDecks = createdSeasonDecksFetch();
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
     const path = url.pathname;
@@ -5562,15 +5721,16 @@ function renderVaultWithSeason({
       return jsonResponse({ decks: deck ? [seasonDeckSummary(deck.copies)] : [] });
     }
     if (deck && path.endsWith("/seasons/season-1/decks/user-1/season-deck-1")) {
-      return jsonResponse(seasonDeckDetailEnvelope(deck.copies));
+      const response = jsonResponse(seasonDeckDetailEnvelope(deck.copies));
+      return deck.hold ? deck.hold(response) : response;
     }
     if (deck && path.endsWith("/seasons/season-1/decks/user-1/season-deck-copy")) {
       const { deck: copied } = seasonDeckDetailEnvelope(deck.copies);
       return jsonResponse({ deck: { ...copied, id: "season-deck-copy", name: "Deck X Copy", position: 1 } });
     }
-    if (path.endsWith("/seasons/season-1/decks") && method === "POST") {
-      const { name } = JSON.parse(String(init?.body)) as { name: string };
-      return jsonResponse({ deck: { ...seasonDeckSummary(0), id: "season-deck-3", name, position: 2 } });
+    const createdSeasonDeck = createdSeasonDecks(url, init);
+    if (createdSeasonDeck) {
+      return createdSeasonDeck;
     }
     if (deck && path.endsWith("/seasons/season-1/decks/season-deck-1/copy")) {
       return jsonResponse({ deck: { ...seasonDeckSummary(deck.copies), id: "season-deck-copy", name: "Deck X Copy", position: 1 } });
@@ -6201,6 +6361,7 @@ async function mountWeeklyAddVault({
   withDeckY?: boolean;
 }) {
   const deckY = { ...seasonDeckSummary(0), id: "season-deck-2", name: "Deck Y", position: 1 };
+  const createdSeasonDecks = createdSeasonDecksFetch();
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
     if (url.pathname.endsWith("/imports/preview") && importPreview) {
@@ -6219,11 +6380,11 @@ async function mountWeeklyAddVault({
     if (withDeckY && url.pathname.endsWith("/seasons/season-1/decks/user-1/season-deck-2")) {
       return jsonResponse({ deck: { ...seasonDeckDetailEnvelope(0).deck, ...deckY, groups: [] } });
     }
-    // Creating a season deck answers with an empty "season-deck-3"; deleting any season deck succeeds.
-    if (pool && url.pathname.endsWith("/seasons/season-1/decks") && init?.method === "POST") {
-      const { name } = JSON.parse(String(init.body)) as { name: string };
-      return jsonResponse({ deck: { ...seasonDeckSummary(0), id: "season-deck-3", name, position: 2 } });
+    const createdSeasonDeck = pool && createdSeasonDecks(url, init);
+    if (createdSeasonDeck) {
+      return createdSeasonDeck;
     }
+    // Deleting any season deck succeeds.
     if (pool && url.pathname.includes("/seasons/season-1/decks/") && init?.method === "DELETE") {
       return new Response(null, { status: 204 });
     }
@@ -6340,6 +6501,22 @@ function seasonDeckSummary(copies: number) {
   };
 }
 
+// Creating a season deck answers with an empty "season-deck-3", whose detail has the name it was made with.
+function createdSeasonDecksFetch() {
+  let created: ReturnType<typeof seasonDeckSummary> | null = null;
+  return (url: URL, init?: RequestInit): Response | undefined => {
+    if (url.pathname.endsWith("/seasons/season-1/decks") && init?.method === "POST") {
+      const { name } = JSON.parse(String(init.body)) as { name: string };
+      created = { ...seasonDeckSummary(0), id: "season-deck-3", name, position: 2 };
+      return jsonResponse({ deck: created });
+    }
+    if (created && url.pathname.endsWith("/seasons/season-1/decks/user-1/season-deck-3")) {
+      return jsonResponse({ deck: { ...seasonDeckDetailEnvelope(0).deck, ...created, groups: [] } });
+    }
+    return undefined;
+  };
+}
+
 function seasonDeckDetailEnvelope(copies: number) {
   const boltCard = BASE_SEARCH_CARDS[0] as SearchCardFixture;
   return {
@@ -6349,6 +6526,7 @@ function seasonDeckDetailEnvelope(copies: number) {
       minimum_size_shortfall: 40 - copies,
       has_ownership_warnings: false,
       has_copy_limit_warnings: false,
+      version: `season-version-${copies}`,
       groups: [
         {
           name: boltCard.name,

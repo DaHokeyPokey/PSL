@@ -542,6 +542,7 @@ test("navigates into Vault and creates, reloads, and removes a persisted profile
           deck: {
             ...deckSummary,
             has_ownership_warnings: false,
+            version: "list-version",
             groups: listCards.map((card) => ({
               name: card.name,
               representative_card: card,

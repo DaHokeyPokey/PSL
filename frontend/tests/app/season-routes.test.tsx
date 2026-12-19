@@ -3039,6 +3039,7 @@ describe("season routes", () => {
             minimum_size_shortfall: 40,
             has_ownership_warnings: false,
             has_copy_limit_warnings: false,
+            version: "season-version",
             groups: []
           }
         });

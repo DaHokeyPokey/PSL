@@ -11,10 +11,16 @@ from sqlalchemy import select
 
 from app.modules.cards.enums import CardFinish
 from app.modules.cards.models import CardPrinting, ScryfallSet
-from app.modules.decks.profile_decks import DeckDbSession, ProfileDeckSaveCard, _is_basic_land
+from app.modules.decks.profile_decks import (
+    DeckDbSession,
+    ProfileDeckSaveCard,
+    _is_basic_land,
+    deck_cards_version,
+)
 from app.modules.decks.services import (
     SeasonDeckServiceError,
     _load_season_deck_by_name,
+    _load_season_deck_card_rows,
     _require_season_write_participant,
     create_season_deck,
     save_season_deck_cards,
@@ -193,12 +199,14 @@ async def update_sandbox_deck(
         # Create and save commit separately; a failed save keeps the deck id in the outcome,
         # and the next run fills that same deck.
         deck_id = deck.id
+        saved_rows = await _load_season_deck_card_rows(db, deck_id=deck_id)
         saved = await save_season_deck_cards(
             db,
             season_id=season_id,
             actor_user_id=user_id,
             deck_id=deck_id,
             cards=cards,
+            version=deck_cards_version({deck_card.id: card.id for deck_card, card, _ in saved_rows}),
             request_id=request_id,
             now=now,
         )

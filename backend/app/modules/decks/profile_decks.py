@@ -8,10 +8,11 @@ loaders and builders from here.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -38,6 +39,9 @@ from app.modules.vault.models import ProfileVaultEntry
 
 DECK_NAME_MAX_LENGTH = 120
 PROFILE_DECK_COPY_SUFFIX = " (Copy)"
+DECK_STALE_MESSAGE = (
+    "This deck changed since you opened it. Reload it, then make your changes again."
+)
 # The unique name constraint on a player's profile decks (models.py).
 PROFILE_DECK_NAME_CONSTRAINT = "profile_decks_user_name_uq"
 _COLLECTOR_NUMBER_RE = re.compile(r"^(\d+)(.*)$")
@@ -104,6 +108,47 @@ class ProfileDeckCardGroupResult:
     has_copy_limit_warning: bool = False
 
 
+def deck_cards_version(saved_cards: Mapping[uuid.UUID, uuid.UUID]) -> str:
+    """A digest of a deck's cards (entry id to printing id), so a save can tell they changed
+    since its page loaded them (#810).
+
+    Both ids: a pool change can swap an entry's printing in place.
+    """
+    rows = sorted(f"{entry_id}:{printing_id}" for entry_id, printing_id in saved_cards.items())
+    return hashlib.sha256("\n".join(rows).encode()).hexdigest()
+
+
+def _is_stale_deck_save(
+    version: str | None,
+    cards: list[ProfileDeckSaveCard],
+    saved_cards: Mapping[uuid.UUID, uuid.UUID],
+) -> bool:
+    """Whether a save's list was built on other cards than the deck holds and would change them.
+
+    A list equal to the saved cards, with every entry it names still among them, is safe to
+    repeat: a retry after a lost answer, or two tabs saving the same change (#420).
+    """
+    if version == deck_cards_version(saved_cards):
+        return False
+    return Counter(item.card_printing_id for item in cards) != Counter(
+        saved_cards.values()
+    ) or any(
+        item.selected_card_id is not None
+        and saved_cards.get(item.selected_card_id) != item.card_printing_id
+        for item in cards
+    )
+
+
+def _groups_version(groups: Iterable[ProfileDeckCardGroupResult]) -> str:
+    return deck_cards_version(
+        {
+            selected.selected_card_id: selected.card.id
+            for group in groups
+            for selected in group.selected_cards
+        }
+    )
+
+
 KEY_CARD_LIMIT = 3
 # Mana values 0 to 6, then 7+ (the frontend deck analytics' buckets).
 EMPTY_MANA_CURVE: tuple[int, ...] = (0,) * 8
@@ -165,6 +210,11 @@ class ProfileDeckResult:
     # A Collection's detail only (#283).
     collection: ProfileDeckCollectionResult | None = None
 
+    @property
+    def version(self) -> str:
+        """Of a detail's cards; summaries list none."""
+        return _groups_version(self.groups)
+
 
 @dataclass(frozen=True)
 class DeckOwnershipCheckResult:
@@ -207,6 +257,11 @@ class ProfileDeckNotFoundError(ProfileDeckServiceError):
             code="profile_deck_not_found",
             message="Profile deck not found.",
         )
+
+
+class ProfileDeckStaleError(ProfileDeckServiceError):
+    def __init__(self) -> None:
+        super().__init__(status_code=409, code="profile_deck_stale", message=DECK_STALE_MESSAGE)
 
 
 class ProfileDeckValidationError(ProfileDeckServiceError):
@@ -1146,6 +1201,7 @@ async def _write_profile_deck_cards(
     user_id: uuid.UUID,
     deck_id: uuid.UUID,
     cards: list[ProfileDeckSaveCard],
+    version: str | None,
     request_id: str | None,
     timestamp: datetime,
 ) -> ProfileDeckResult:
@@ -1166,6 +1222,11 @@ async def _write_profile_deck_cards(
         selected_card.id: (selected_card, card, set_record)
         for selected_card, card, set_record in existing_rows
     }
+    # Checked under the deck lock and before the entry ids, so an old draft hears the deck changed.
+    if _is_stale_deck_save(
+        version, cards, {selected_card.id: card.id for selected_card, card, _ in existing_rows}
+    ):
+        raise ProfileDeckStaleError()
 
     seen_selected_card_ids: set[uuid.UUID] = set()
     new_card_printing_ids = {
@@ -1266,15 +1327,22 @@ async def save_profile_deck_cards(
     user_id: uuid.UUID,
     deck_id: uuid.UUID,
     cards: list[ProfileDeckSaveCard],
+    version: str | None = None,
     request_id: str | None = None,
     now: datetime | None = None,
 ) -> ProfileDeckResult:
+    """Replace the deck's cards with `cards`.
+
+    `version` is the version of the cards the list was built on; a different list built on
+    cards the deck no longer holds, or with no version, is refused (#810).
+    """
     try:
         result = await _write_profile_deck_cards(
             db,
             user_id=user_id,
             deck_id=deck_id,
             cards=cards,
+            version=version,
             request_id=request_id,
             timestamp=now or utc_now(),
         )
@@ -1392,6 +1460,8 @@ async def import_profile_deck(
                 for card_id, quantity in quantities.items()
                 for _ in range(quantity)
             ],
+            # The deck was just made, so it is empty.
+            version=deck_cards_version({}),
             request_id=request_id,
             timestamp=timestamp,
         )

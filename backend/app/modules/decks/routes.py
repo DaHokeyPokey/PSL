@@ -181,6 +181,7 @@ async def save_profile_deck_cards(
             user_id=context.user.id,
             deck_id=deck_id,
             cards=[card.to_service_card() for card in payload.cards],
+            version=payload.version,
             request_id=request_context.request_id,
         )
     except deck_services.ProfileDeckServiceError as exc:

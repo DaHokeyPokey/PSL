@@ -239,6 +239,7 @@ function seasonDeckDetail(
       minimum_size_shortfall: 40 - copies,
       has_ownership_warnings: false,
       has_copy_limit_warnings: true,
+      version: `season-version-${copies}`,
       groups: [
         {
           name: "Lightning Bolt",
@@ -309,6 +310,13 @@ function fetchCalls(matches: (pathname: string, init?: RequestInit) => boolean) 
 function sentDeckCards(savePath: string): unknown {
   const [save] = fetchCalls((pathname, init) => init?.method === "PUT" && pathname.endsWith(savePath));
   return save ? (JSON.parse(String(save[1]?.body)) as { cards: unknown }).cards : undefined;
+}
+
+// The version each save of a deck sent, oldest first (#810).
+function sentDeckVersions(savePath: string): unknown[] {
+  return fetchCalls((pathname, init) => init?.method === "PUT" && pathname.endsWith(savePath)).map(
+    ([, init]) => (JSON.parse(String(init?.body)) as { version: unknown }).version
+  );
 }
 
 function cssAtRuleBlock(prelude: string): string {
@@ -1643,6 +1651,16 @@ describe("Edits made while a save runs", () => {
       const status = deckStatus(deckPanel);
       expect(within(status).getByText(deckCount(addedDuringSave ? "2 of 60 cards" : "1 of 60 cards"))).toBeTruthy();
       expect(within(status).queryByText("Unsaved changes") !== null).toBe(addedDuringSave);
+
+      // The next save sends the version the first one answered with, whether cards were added during it or after.
+      if (!addedDuringSave) {
+        await addSearchCardToDeck(user, searchPanel, deckPanel, SERRA_ANGEL_CARD);
+      }
+      await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+      await confirmStep(user, "Save Deck");
+      await waitFor(() =>
+        expect(sentDeckVersions("/profile/me/decks/deck-1/cards")).toEqual(["profile-version-0", "profile-version-1"])
+      );
     }
   );
 
@@ -1679,6 +1697,16 @@ describe("Edits made while a save runs", () => {
     await confirmStep(user, "Discard Deck");
     expect(within(deckStatus(deckPanel)).getByText(deckCount("4 of 40 cards"))).toBeTruthy();
     expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes")).toBeNull();
+
+    await addPooledBolt();
+    await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+    await confirmStep(user, "Save Deck");
+    await waitFor(() =>
+      expect(sentDeckVersions("/seasons/season-1/decks/season-deck-1/cards")).toEqual([
+        "season-version-3",
+        "season-version-4"
+      ])
+    );
   });
 
   // Drops a Lightning Bolt on Deck 1's Deck home tile, which loads the deck and its saved Serra Angel first
@@ -1961,7 +1989,8 @@ describe("A deck answered incompletely", () => {
       cards: [
         { card_printing_id: PROFILE_VAULT_SERRA_ANGEL_CARD.id, selected_card_id: "selected-serra-1" },
         { card_printing_id: PROFILE_VAULT_LIGHTNING_BOLT_CARD.id }
-      ]
+      ],
+      version: "profile-version-1"
     });
   });
 });
