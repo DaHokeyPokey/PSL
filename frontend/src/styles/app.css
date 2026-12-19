@@ -5238,10 +5238,10 @@ a.button:where(:hover, :focus-visible) {
   font-weight: 700;
 }
 
-/* The mockup's .rk2: the player's place, close to their name. */
+/* The mockup's .rk2: the player's place, close to their name; muted instead of its disabled color, which is under 4.5:1. */
 .psl-season-match-rank {
   margin-right: -4px;
-  color: var(--psl-text-disabled);
+  color: var(--psl-text-muted);
   font-size: 0.71875rem;
 }
 

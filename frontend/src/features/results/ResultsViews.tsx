@@ -800,6 +800,7 @@ export function MatchResultPanel({
       changeRef={changeTimeButton}
       form={canChangeSavedTime ? timeForm : null}
       hints={agreedHints()}
+      inCatchUp={season.inCatchUp}
       match={match}
       notice={timeNotice}
       onChange={() => setIsChangingTime(true)}
@@ -811,7 +812,8 @@ export function MatchResultPanel({
       canChange={isPlayer && timeForm !== null && hasAgreedTime && !isChangingTime && canChangeSavedTime}
       changeRef={changeTimeButton}
       isFixed={isTimeFixed}
-      isManaged={canManageResults}
+      // A phone's band has no room for the week once a time is agreed, so a manager who plays keeps its end here.
+      isManaged={canManageResults && !(isPhone && isPlayer)}
       isPhone={isPhone}
       isWaitingForPlayer={isWaitingForPlayer}
       match={match}
@@ -839,7 +841,7 @@ export function MatchResultPanel({
       <div className="psl-match-grid">
         <div className="psl-match-column">
           {isPlayer && picker ? (
-            <AgreeTimeCard isPhone={isPhone} opponentName={others[0].name} round={round}>
+            <AgreeTimeCard inCatchUp={season.inCatchUp} isPhone={isPhone} opponentName={others[0].name} round={round}>
               {picker}
             </AgreeTimeCard>
           ) : isPlayersCard ? (
@@ -1203,11 +1205,14 @@ function MatchSteps({ view }: { view: MatchView }) {
 // The next step's panel around a player's time picker.
 function AgreeTimeCard({
   children,
+  inCatchUp,
   isPhone,
   opponentName,
   round
 }: {
   children: ReactNode;
+  // The server notifies nobody of a time set while the season catches up.
+  inCatchUp: boolean;
   isPhone: boolean;
   opponentName: string;
   round: MatchRound;
@@ -1232,8 +1237,9 @@ function AgreeTimeCard({
       </p>
       <div className="psl-match-body">{children}</div>
       <p className="psl-match-foot psl-match-hint">
-        Only you and {opponentName} can set it. Either of you can change or clear it until a result is entered;{" "}
-        {opponentName} gets a notification.
+        {`Only you and ${opponentName} can set it. Either of you can change or clear it until a result is entered${
+          inCatchUp ? "" : `; ${opponentName} gets a notification`
+        }.`}
       </p>
     </section>
   );
@@ -1481,7 +1487,12 @@ function ResultSummary({ onOpenDeck, view }: { onOpenDeck: OpenDeck; view: Match
             <ShieldCheck aria-hidden="true" size={16} />
             <span>
               <b>A commissioner will decide.</b>
-              {isPlayer ? " You'll get a notification when it's settled; nothing to do for now." : null}
+              {isPlayer
+                ? // Catch-up settles regular matches silently; playoff results always notify.
+                  view.season.inCatchUp && !view.round.isPlayoff
+                  ? " Nothing to do for now."
+                  : " You'll get a notification when it's settled; nothing to do for now."
+                : null}
             </span>
           </p>
         )}

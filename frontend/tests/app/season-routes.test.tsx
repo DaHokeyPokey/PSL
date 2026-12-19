@@ -9177,6 +9177,92 @@ describe("season page redesign (#704)", () => {
     expect(screen.getByRole("dialog", { name: "Weekly Add" })).toBe(dialog);
   });
 
+  // A withdrawn result takes its week away; a match that starts locks it (#702).
+  describe("an edited Weekly Add whose week closes", () => {
+    const weekOpen = (week_number: number) => ({
+      closes_at: null,
+      closes_with: "next_match",
+      eligible: true,
+      submitted_cards: 2,
+      week_number
+    });
+
+    async function editedWeekly(edit: RegExp) {
+      const [poolItem] = (cardPoolEnvelope() as { pool: { items: Array<{ card: unknown }> } }).pool.items;
+      const twoHunters = [{ card: poolItem.card, finish: "nonfoil", quantity: 2 }];
+      const answers: { season: unknown; submission: unknown } = { season: seasonWith({}), submission: undefined };
+      const refreshWith = (allowance: Record<string, unknown>) => {
+        answers.submission = weeklyAddStatusWith({ submitted_cards: 2, remaining_cards: 0, ...allowance }, twoHunters);
+      };
+      refreshWith({ open_weeks: [weekOpen(2)] });
+      seasonPageFetch(answers);
+      const user = userEvent.setup();
+      renderAt("/seasons/season-1");
+      const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
+      await waitForWeeklyAddUsed(weeklyAdd, "This week 2 of 14 used");
+      await user.click(within(weeklyAdd).getByRole("button", { name: "Weekly Add" }));
+      const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+      const picks = await within(dialog).findByRole("list", { name: "Weekly Add picks" });
+      fireEvent.click(within(picks).getByRole("button", { name: edit }));
+      return {
+        dialog,
+        refresh: (allowance: Record<string, unknown>) => {
+          refreshWith(allowance);
+          act(() => {
+            window.dispatchEvent(new Event("focus"));
+          });
+        },
+        user,
+        week: () => within(dialog).getByRole("combobox", { name: "Week" }) as HTMLSelectElement
+      };
+    }
+
+    it("still names a week that is no longer open, takes no changes to it, and keeps the picks for when it opens again", async () => {
+      const { dialog, refresh, user, week } = await editedWeekly(/^Remove one Helpful Hunter/);
+
+      refresh({ open_weeks: [weekOpen(1)], locked_weeks: [] });
+
+      expect(
+        await within(dialog).findByText(
+          "Your changes to these picks aren't saved, because Week 1 is no longer open. Switching weeks drops them."
+        )
+      ).toBeTruthy();
+      expect(week().selectedOptions[0]?.textContent).toBe("Week 1 (not open)");
+      expect([...week().options].map((option) => option.value)).toEqual(["1", "2"]);
+      expect(within(dialog).queryByRole("list", { name: "Weekly Add picks" })).toBeNull();
+      expect(within(dialog).getByRole("listitem").textContent).toMatch(/^1 × Helpful Hunter/);
+      expect(within(dialog).getByRole("button", { name: "Import" })).toHaveProperty("disabled", true);
+      expect(within(dialog).getByRole("button", { name: /^Save Weekly Add/ })).toHaveProperty("disabled", true);
+
+      // The result is entered again.
+      refresh({ open_weeks: [weekOpen(1), weekOpen(2)], locked_weeks: [] });
+      expect(await within(dialog).findByRole("list", { name: "Weekly Add picks" })).toBeTruthy();
+      expect(within(dialog).getByText(/^1 card · /)).toBeTruthy();
+      expect(within(dialog).queryByText(/no longer open/)).toBeNull();
+
+      refresh({ open_weeks: [weekOpen(1)], locked_weeks: [] });
+      expect(await within(dialog).findByText(/no longer open/)).toBeTruthy();
+      await user.selectOptions(week(), "1");
+      expect(await findStepDialog("Switch without saving")).toBeTruthy();
+    });
+
+    it("doesn't ask to remove cards from a week that locked over its limit", async () => {
+      const { dialog, refresh, week } = await editedWeekly(/^Add one Helpful Hunter/);
+      expect(within(dialog).getByText(/^Too many cards selected/)).toBeTruthy();
+
+      refresh({ open_weeks: [], locked_weeks: [{ submitted_cards: 2, week_number: 2 }] });
+
+      expect(
+        await within(dialog).findByText(
+          "Your changes to these picks aren't saved, because Week 1 is no longer open. Switching weeks drops them."
+        )
+      ).toBeTruthy();
+      expect(within(dialog).queryByText(/^Too many cards selected/)).toBeNull();
+      expect(week().selectedOptions[0]?.textContent).toBe("Week 1 (locked)");
+      expect(within(dialog).getByRole("listitem").textContent).toMatch(/^3 × Helpful Hunter/);
+    });
+  });
+
   it("keeps a Weekly Add opened and edited while a focus refresh is out, on its week, when a newer week opens (#704)", async () => {
     const [poolItem] = (cardPoolEnvelope() as { pool: { items: Array<{ card: unknown }> } }).pool.items;
     const twoHunters = [{ card: poolItem.card, finish: "nonfoil", quantity: 2 }];
@@ -9937,7 +10023,7 @@ describe("Season page as its mockup (#785)", () => {
     expect(
       wrongLooks(within(own).getByText("#2"), [
         ["font-size", "0.71875rem"],
-        ["color", "var(--psl-text-disabled)"],
+        ["color", "var(--psl-text-muted)"],
         ["margin-right", "-4px"]
       ])
     ).toEqual([]);
@@ -10226,6 +10312,54 @@ describe("Season page as its mockup (#785)", () => {
     expect(
       wrongLooks(within(champion).getByRole("img", { name: "Planeswalker profile picture" }), [["width", "38px"], ["height", "38px"]])
     ).toEqual([]);
+  });
+
+  it("puts the champion's games first when they won the final from the second seat (56)", async () => {
+    const { playoff_bracket: bracket } = playoffBracketEnvelope("finalized") as {
+      playoff_bracket: { matches: Array<Record<string, unknown>> };
+    };
+    const { result } = matchResultEnvelope("confirmed", [], "match-5") as { result: Record<string, unknown> };
+    seasonPageFetch({
+      bracket: {
+        playoff_bracket: {
+          ...bracket,
+          matches: bracket.matches.map((match) =>
+            match.match_id === "match-5" ? { ...match, player_one_user_id: "user-2", player_two_user_id: "user-1" } : match
+          )
+        }
+      },
+      result: { result: { ...result, player_one_game_wins: 1, player_two_game_wins: 2 } },
+      season: seasonWith({ lifecycle_phase: "archive_ready", status: "completed" })
+    });
+
+    renderAt("/seasons/season-1");
+
+    const champion = await screen.findByRole("region", { name: "Champion" });
+    expect(await within(champion).findByText("Won the final 2-1 · 1-0 in the regular season")).toBeTruthy();
+  });
+
+  it("names the champion and their record when the final's result can't be read (56)", async () => {
+    const fetchMock = seasonPageFetch({
+      bracket: playoffBracketEnvelope("finalized"),
+      season: seasonWith({ lifecycle_phase: "archive_ready", status: "completed" })
+    });
+    const pageAnswer = fetchMock.getMockImplementation() as (input: RequestInfo | URL) => Promise<Response>;
+    const refused = vi.fn(() => jsonResponse({ error: { code: "internal_error", message: "Broken." } }, { status: 500 }));
+    fetchMock.mockImplementation((input: RequestInfo | URL) =>
+      String(input).endsWith("/matches/match-5/result") ? Promise.resolve(refused()) : pageAnswer(input)
+    );
+
+    renderAt("/seasons/season-1");
+
+    await waitFor(() => expect(refused).toHaveBeenCalled());
+    // Let the refusal reach the page before reading it.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const champion = screen.getByRole("region", { name: "Champion" });
+    expect(part(champion, ".psl-season-champion-record").textContent).toBe("1-0 in the regular season");
+    expect(within(champion).getByText("Planeswalker")).toBeTruthy();
+    expect(screen.queryByText("Broken.")).toBeNull();
   });
 
   it("holds the band's and the panels' space while the season loads (57)", async () => {
@@ -10647,6 +10781,32 @@ describe("match page redesign (#733)", () => {
     }
     expect(within(await findBand()).getByText(chip)).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Decks" })).toBeNull();
+  });
+
+  it.each([
+    ["promises nothing about a regular match, which is settled silently", "match-1", false],
+    ["still promises the notification for a playoff match", "match-5", true]
+  ])("while the season catches up, a dispute %s", async (_name, matchId, promises) => {
+    answerMatchPage({
+      bracket: playoffBracketEnvelope(),
+      onRequest: (_method, path) => {
+        if (path !== "/seasons/season-1") {
+          return undefined;
+        }
+        const { season } = seasonEnvelope("member", "scheduled") as { season: Record<string, unknown> };
+        return jsonResponse({ season: { ...season, catch_up: true, in_catch_up: true } });
+      },
+      result: withResult(
+        matchResultEnvelope("disputed", [resultSubmissionEnvelope("Close games."), memberEntry({ kind: "dispute" })], matchId)
+      )
+    });
+
+    renderAt(`/seasons/season-1/matches/${matchId}`);
+
+    const decides = (await screen.findByText("A commissioner will decide.")).parentElement;
+    expect(decides?.textContent).toBe(
+      `A commissioner will decide. ${promises ? "You'll get a notification when it's settled; nothing" : "Nothing"} to do for now.`
+    );
   });
 
   it("says what happens next in a dispute (#734)", async () => {
@@ -12677,7 +12837,7 @@ describe("match page redesign (#733)", () => {
       ).toBeTruthy();
       await confirmStep(user, "Save agreed time");
       expect(text(await screen.findByText(/^Agreed time saved/))).toBe(
-        "Agreed time saved: Tue, Dec 15, 8:00 PM CST. Troi was notified."
+        "Agreed time saved: Tue, Dec 15, 8:00 PM CST (9:00 PM for Troi). Troi was notified."
       );
       expect(sentRequests(fetchMock, "PUT")).toEqual([
         [
@@ -13000,7 +13160,7 @@ describe("match page redesign (#733)", () => {
       );
       await confirmStep(user, "Save agreed time");
       expect(text(await screen.findByText(/^Agreed time saved/))).toBe(
-        "Agreed time saved: Tue, Dec 15, 7:00 PM MST. Both players were notified."
+        "Agreed time saved: Tue, Dec 15, 7:00 PM MST (8:00 PM for Data, 9:00 PM for Troi). Both players were notified."
       );
       expect(sentRequests(fetchMock, "PUT")).toHaveLength(1);
       expect(shownButtonsIn(".psl-match-agreed")).toEqual(["Change time", "Clear time"]);
@@ -13060,10 +13220,93 @@ describe("match page redesign (#733)", () => {
       );
     });
 
+    it("takes an hour of the week that falls on the day before it here, under Other time…", async () => {
+      const fetchMock = openMatch();
+      const user = userEvent.setup();
+      await region("Agree a time with Troi");
+      await waitFor(() => expect(names("Time")).toEqual(CHIPS));
+      expect(names("Day")).toHaveLength(7);
+
+      await user.click(time("Other time…"));
+      expect(names("Day")[0]).toBe("Saturday, December 12");
+      await user.click(dayButton("Saturday, December 12"));
+      fireEvent.change(screen.getByLabelText("Other time"), { target: { value: "22:30" } });
+      expect(saveButton().disabled).toBe(true);
+      fireEvent.change(screen.getByLabelText("Other time"), { target: { value: "23:30" } });
+      expect(summary()[0]).toBe("Sat, Dec 12 at 11:30 PM CST");
+      await user.click(saveButton());
+      await confirmStep(user, "Save agreed time");
+      await waitFor(() => expect(sentRequests(fetchMock, "PUT")[0][1]).toEqual({ agreed_match_time_at: "2026-12-13T05:30:00.000Z" }));
+    });
+
+    it("shows a day whose midnight the clocks skip", async () => {
+      openMatch({ now: "2026-09-04T18:00:00Z", roundStart: "2026-09-06", viewerZone: "America/Santiago" });
+      const user = userEvent.setup();
+      await region("Agree a time with Troi");
+
+      await user.click(dayButton("Sunday, September 6"));
+      expect(summary()[0]).toBe("Sun, Sep 6, any time");
+      expect(screen.getByText("your time, GMT-3")).toBeTruthy();
+      await user.click(time("Other time…"));
+      fireEvent.change(screen.getByLabelText("Other time"), { target: { value: "00:30" } });
+      expect(text(screen.getByRole("alert"))).toBe(
+        "12:30 AM doesn't exist on Sun, Sep 6 in GMT-3 because the clocks change. Pick another time."
+      );
+      fireEvent.change(screen.getByLabelText("Other time"), { target: { value: "01:30" } });
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(saveButton().disabled).toBe(false);
+    });
+
+    it("keeps the week's end on the phone of a commissioner who plays the match", async () => {
+      onPhone();
+      openMatch({ agreedAt: "2026-12-14T02:00:00Z", role: "commissioner", setBy: "user-2" });
+
+      const panel = await region("Match time");
+      expect(text(within(panel).getByText("Week ends").nextElementSibling)).toBe("Sat, Dec 19, 10:59 PM");
+    });
+
+    it("keeps a playoff round's end on the phone of a commissioner who plays the match", async () => {
+      onPhone();
+      const bracket = playoffBracketEnvelope() as { playoff_bracket: { matches: Array<Record<string, unknown>> } };
+      bracket.playoff_bracket.matches[0].agreed_match_time_at = "2026-06-07T20:00:00Z";
+      answerMatchPage({ bracket, role: "commissioner" });
+
+      renderAt("/seasons/season-1/matches/match-5");
+
+      const panel = await region("Match time");
+      expect(within(panel).getByText("Round ends")).toBeTruthy();
+    });
+
+    it("promises an admin's players no notification while the season catches up", async () => {
+      openMatch({ inCatchUp: true, role: null, roles: ["admin"], viewer: "other" });
+      const user = userEvent.setup();
+      const panel = await region("Match time");
+      await user.click(await within(panel).findByRole("button", { name: "Set the time" }));
+
+      expect(within(panel).getByText("Admins can set the time for both players.")).toBeTruthy();
+      expect(panel.textContent).not.toContain("notification");
+    });
+
+    it("moves focus to the Other time field, not to the day it adds before the week", async () => {
+      openMatch({ role: null, roles: ["admin"], viewer: "other" });
+      const user = userEvent.setup();
+      const panel = await region("Match time");
+      await user.click(await within(panel).findByRole("button", { name: "Set the time" }));
+      expect(document.activeElement).toBe(dayButton("Sunday, December 13"));
+
+      await user.click(time("Other time…"));
+
+      expect(names("Day")[0]).toBe("Saturday, December 12");
+      expect(document.activeElement).toBe(screen.getByLabelText("Other time"));
+    });
+
     it("says nobody was notified while the season catches up, as the server sends nothing then", async () => {
       openMatch({ inCatchUp: true });
       const user = userEvent.setup();
-      await region("Agree a time with Troi");
+      const agree = await region("Agree a time with Troi");
+      expect(text(part(agree, ".psl-match-foot"))).toBe(
+        "Only you and Troi can set it. Either of you can change or clear it until a result is entered."
+      );
       await waitFor(() => expect(names("Time")).toEqual(CHIPS));
 
       await user.click(dayButton("Tuesday, December 15"));
@@ -13071,7 +13314,9 @@ describe("match page redesign (#733)", () => {
       await user.click(saveButton());
       expect(text(await findStepDialog("Save agreed time"))).not.toContain("notification");
       await confirmStep(user, "Save agreed time");
-      expect(text(await screen.findByText(/^Agreed time saved/))).toBe("Agreed time saved: Tue, Dec 15, 8:00 PM CST.");
+      expect(text(await screen.findByText(/^Agreed time saved/))).toBe(
+        "Agreed time saved: Tue, Dec 15, 8:00 PM CST (9:00 PM for Troi)."
+      );
     });
 
     it("draws the picker in the mockup's sizes (frame 1)", async () => {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -28,19 +28,22 @@ function serveWeeklyAdd({
   allowance = {},
   finishes,
   items = [],
-  lockedItems = []
+  lockedItems = [],
+  onSeason
 }: {
   allowance?: Record<string, unknown>;
   finishes?: string[];
   items?: Pick[];
   lockedItems?: Pick[];
+  // Answers the season itself, to fail it, change it or hold it back.
+  onSeason?: () => Response | Promise<Response>;
 } = {}) {
   const saved = items.reduce((total, item) => total + item.quantity, 0);
   const lockedSaved = lockedItems.reduce((total, item) => total + item.quantity, 0);
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
     if (url.pathname.endsWith("/seasons/season-1")) {
-      return jsonResponse({ season: SEASON });
+      return onSeason ? onSeason() : jsonResponse({ season: SEASON });
     }
     if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
       const week = Number(url.searchParams.get("week_number"));
@@ -343,6 +346,25 @@ describe("Weekly Add: an open week (frame 4, #702)", () => {
     expect(search.queryByRole("button", { name: "Remove filter: Common" })).toBeNull();
   });
 
+  it("searches without a filter as soon as its chip is removed, keeping the rest of the last search", async () => {
+    const { fetchMock, user, weeklyAdd } = await openPicker();
+    const search = within(weeklyAdd);
+    const lastSearch = () =>
+      fetchMock.mock.calls.map(([input]) => requestUrl(input)).filter((url) => url.pathname.endsWith("/cards/search")).at(-1);
+    await user.click(search.getByRole("button", { name: /^Rarity/ }));
+    await user.click(search.getByLabelText("Common"));
+    await user.type(search.getByLabelText("Card search"), "o");
+    await user.click(search.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(lastSearch()?.search).toContain("common"));
+
+    // Typed since, and not searched for yet.
+    await user.type(search.getByLabelText("Card search"), "rnith");
+    await user.click(search.getByRole("button", { name: "Remove filter: Common" }));
+
+    await waitFor(() => expect(lastSearch()?.search).not.toContain("common"));
+    expect(lastSearch()?.searchParams.get("q")).toBe("o");
+  });
+
   it("adds one of each card on the page and clears every pick from the results bar", async () => {
     const { header, user, weeklyAdd } = await openPicker({ items: [pick(BOLT, 3)] });
     const addAll = within(weeklyAdd).getByRole("button", { name: "Add 1 of each on this page" }) as HTMLButtonElement;
@@ -534,7 +556,104 @@ describe("Weekly Add: over the allowance (frame 5, #702)", () => {
   });
 });
 
+describe("Weekly Add: the season answers after its Weekly Add (#702)", () => {
+  const CATCH_UP = {
+    locked_weeks: [],
+    open_weeks: [1, 2, 3].map((week_number) => ({
+      closes_at: null,
+      closes_with: "catch_up",
+      eligible: true,
+      submitted_cards: 2,
+      week_number
+    }))
+  };
+  const catchUpSeason = () => jsonResponse({ season: { ...SEASON, catch_up: true, in_catch_up: true } });
+
+  async function openDialog(onSeason: () => Response | Promise<Response>) {
+    serveWeeklyAdd({ allowance: CATCH_UP, items: [pick(BOLT, 2)], lockedItems: [pick(BOLT, 2)], onSeason });
+    const user = userEvent.setup();
+    renderSeasonVaultRoute();
+    const open = await screen.findByRole("button", { name: "Weekly Add" });
+    await waitFor(() => expect(open.getAttribute("aria-disabled")).toBe("false"));
+    await user.click(open);
+    const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+    const week = within(dialog).getByRole("combobox", { name: "Week" }) as HTMLSelectElement;
+    return { dialog, user, week };
+  }
+
+  it("keeps the week the player chose, its picks and the dialog when the season's own week comes late", async () => {
+    const held: Array<() => void> = [];
+    const { dialog, user, week } = await openDialog(
+      () => new Promise<Response>((resolve) => held.push(() => resolve(catchUpSeason())))
+    );
+    await waitFor(() => expect(week.value).toBe("3"));
+    await user.selectOptions(week, "2");
+    const picks = await within(dialog).findByRole("list", { name: "Weekly Add picks" });
+    await user.click(within(picks).getByRole("button", { name: "Add one Lightning Bolt" }));
+    expect(within(dialog).getByText(/^3 cards · /)).toBeTruthy();
+
+    await act(async () => held.forEach((answer) => answer()));
+    // The season is in: its sets are searched.
+    expect(await within(dialog).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+
+    expect(screen.getByRole("dialog", { name: "Weekly Add" })).toBe(dialog);
+    expect(week.value).toBe("2");
+    expect(within(dialog).getByText(/^3 cards · /)).toBeTruthy();
+    await user.selectOptions(week, "3");
+    expect(await findStepDialog("Switch without saving")).toBeTruthy();
+  });
+
+  it("keeps picks edited on the week it opened on, before any week is chosen", async () => {
+    const held: Array<() => void> = [];
+    const { dialog, user, week } = await openDialog(
+      () =>
+        new Promise<Response>((resolve) =>
+          held.push(() => resolve(jsonResponse({ season: { ...SEASON, weekly_add_current_week: 2 } })))
+        )
+    );
+    await waitFor(() => expect(week.value).toBe("3"));
+    const picks = await within(dialog).findByRole("list", { name: "Weekly Add picks" });
+    await user.click(within(picks).getByRole("button", { name: "Add one Lightning Bolt" }));
+
+    await act(async () => held.forEach((answer) => answer()));
+    expect(await within(dialog).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+
+    expect(screen.getByRole("dialog", { name: "Weekly Add" })).toBe(dialog);
+    expect(week.value).toBe("3");
+    expect(within(dialog).getByText(/^3 cards · /)).toBeTruthy();
+  });
+
+  it("keeps a chosen week and its picks when the season answered first", async () => {
+    const { dialog, user, week } = await openDialog(catchUpSeason);
+    await user.selectOptions(week, "2");
+    const picks = await within(dialog).findByRole("list", { name: "Weekly Add picks" });
+    await user.click(within(picks).getByRole("button", { name: "Add one Lightning Bolt" }));
+
+    expect(week.value).toBe("2");
+    expect(within(dialog).getByText(/^3 cards · /)).toBeTruthy();
+    await user.selectOptions(week, "1");
+    expect(await findStepDialog("Switch without saving")).toBeTruthy();
+  });
+});
+
 describe("Weekly Add: a locked week (frame 6, #702)", () => {
+  it.each([
+    { name: "once the season is over", season: { status: "completed" }, week: 2 },
+    { name: "for Pre-Week 1 of an archived season", season: { status: "archived" }, week: 1 }
+  ])("says the season is over, not that a match started, $name", async ({ season, week }) => {
+    const { header } = await openWindow({
+      allowance: { locked_weeks: [1, 2, 3].map((week_number) => ({ submitted_cards: 0, week_number })), open_weeks: [] },
+      onSeason: () => jsonResponse({ season: { ...SEASON, ...season } }),
+      week
+    });
+    expect(await within(header).findByText("Locked: the season is over")).toBeTruthy();
+  });
+
+  it("gives no reason for the lock when the season can't be read", async () => {
+    const { header } = await openWindow({ onSeason: () => jsonResponse({}, { status: 500 }), week: 2 });
+    expect(await within(header).findByText("Locked")).toBeTruthy();
+  });
+
   it("shows the lock, one sentence and Close over the list of what was added", async () => {
     const { header, weeklyAdd } = await openWindow({
       lockedItems: [pick(BOLT, 2), pick(ORNITHOPTER, 1, "foil"), pick({ ...BOLT, id: "plains", name: "Plains" }, 3)],

@@ -123,6 +123,15 @@ export function WeeklyAddVault({
     };
   }, [order, page, pageSize, seasonSets, submittedFilters]);
 
+  // Removing a filter the last search used searches again right away, as Clear all does.
+  function clearFilter(facet: Exclude<keyof VaultCardFilterSnapshot, "query">, clear: () => void) {
+    clear();
+    if (submittedFilters[facet].length > 0) {
+      setSubmittedFilters((current) => ({ ...current, [facet]: [] }));
+      filters.setPage(1);
+    }
+  }
+
   const pageCards = results?.items ?? [];
   const pagination = vaultSearchPagination(
     results && { items: pageCards.map(vaultCardFromSearchItem), pagination: results.pagination },
@@ -282,10 +291,10 @@ export function WeeklyAddVault({
             filterState={filters.openFilter}
             manaOptions={VAULT_MANA_FILTERS}
             manaValueOptions={VAULT_MANA_VALUE_OPTIONS}
-            onClearManaColors={filters.clearManaColors}
-            onClearManaValues={filters.clearManaValues}
-            onClearRarities={filters.clearRarities}
-            onClearSetCodes={filters.clearSetCodes}
+            onClearManaColors={() => clearFilter("manaColors", filters.clearManaColors)}
+            onClearManaValues={() => clearFilter("manaValues", filters.clearManaValues)}
+            onClearRarities={() => clearFilter("rarities", filters.clearRarities)}
+            onClearSetCodes={() => clearFilter("setCodes", filters.clearSetCodes)}
             onCloseFilter={filters.closeFilter}
             onSearchQueryChange={filters.setQuery}
             onSetFilterQueryChange={filters.setSetFilterQuery}

@@ -50,19 +50,21 @@ export function pickedDay({ leagueDay, time, viewerDay }: AgreedPick): string {
   return time === "" ? leagueDay : viewerDay;
 }
 
-// The least of the week a day outside its seven needs to get a button.
+// The least of the week a day outside its seven needs to get a button beside the quick times; with less, none of those
+// fits on it.
 const EXTRA_DAY_MS = 3 * 60 * 60 * 1000;
 
 // The days the picker offers: the round's seven, and the viewer's day before or after them when at least three hours of the
-// New York week fall on it (Pacific and west, Europe and east), so no evening of it is out of reach (#780). A saved or
-// picked day always shows. None for a round with no dates.
-export function offeredDays({ firstDay, lastDay }: MatchRound, shownDays: string[]): string[] {
+// New York week fall on it (Pacific and west, Europe and east), so no evening of it is out of reach (#780). Any part of
+// the week is enough for Other time…, which can pick it. A saved or picked day always shows. None for a round with no dates.
+export function offeredDays({ firstDay, lastDay }: MatchRound, shownDays: string[], isOtherTime = false): string[] {
   if (!firstDay || !lastDay) {
     return [];
   }
   const [start, end] = leagueDaysSpan(firstDay, lastDay);
   const viewerDay = (moment: number) => viewerWallClock(new Date(moment).toISOString()).slice(0, 10);
-  const days = [viewerDay(start.getTime() + EXTRA_DAY_MS - 1), viewerDay(end.getTime() - EXTRA_DAY_MS), ...shownDays];
+  const least = isOtherTime ? 1 : EXTRA_DAY_MS;
+  const days = [viewerDay(start.getTime() + least - 1), viewerDay(end.getTime() - least), ...shownDays];
   for (let day = firstDay; day <= lastDay; day = addDays(day, 1)) {
     days.push(day);
   }
@@ -73,6 +75,12 @@ export function offeredDays({ firstDay, lastDay }: MatchRound, shownDays: string
 // hour the clocks skip gives an invalid Date.
 function agreedMoment(wallClock: string, storedAt: string | null): Date {
   return storedAt && wallClock === viewerWallClock(storedAt) ? new Date(storedAt) : viewerTime(wallClock);
+}
+
+// A moment to name the viewer's zone at on a day: its midnight, or its noon where the clocks skip that (Chile, Cuba).
+export function dayMoment(day: string): Date {
+  const midnight = viewerTime(`${day}T00:00`);
+  return Number.isNaN(midnight.getTime()) ? viewerTime(`${day}T12:00`) : midnight;
 }
 
 export interface CheckedPick {
@@ -103,7 +111,7 @@ export function checkPick(pick: AgreedPick, storedAt: string | null, round: Matc
   const moment = agreedMoment(`${day}T${pick.time}`, storedAt);
   if (Number.isNaN(moment.getTime())) {
     // Named for that day's zone (#737).
-    const zone = timeZoneName(viewerTime(`${day}T00:00`));
+    const zone = timeZoneName(dayMoment(day));
     return refuse(
       "The clocks skip this time",
       `${formatWallClock(pick.time)} doesn't exist on ${formatMatchDate(day)} in ${zone} because the clocks change. Pick another time.`

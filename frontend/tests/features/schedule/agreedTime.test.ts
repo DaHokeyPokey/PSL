@@ -25,7 +25,7 @@ function plain(text: string | null): string | null {
 describe("the days the match time picker offers (#795)", () => {
   it.each([
     { days: 7, first: "2026-12-13", last: "2026-12-19", zone: "America/New_York" },
-    // One and two hours of the week fall on Sat, Dec 12 there, so the mockup's seven days stand.
+    // Only one and two late hours of the week fall on Sat, Dec 12 there, so the mockup's seven days stand.
     { days: 7, first: "2026-12-13", last: "2026-12-19", zone: "America/Chicago" },
     { days: 7, first: "2026-12-13", last: "2026-12-19", zone: "America/Denver" },
     // The week starts at 9:00 PM on Sat, Dec 12 there (#780).
@@ -37,6 +37,20 @@ describe("the days the match time picker offers (#795)", () => {
     setViewerTimeZone(zone);
 
     const offered = offeredDays(WEEK, [""]);
+
+    expect([offered.length, offered[0], offered.at(-1)]).toEqual([days, first, last]);
+  });
+
+  it.each([
+    { days: 7, first: "2026-12-13", last: "2026-12-19", zone: "America/New_York" },
+    { days: 8, first: "2026-12-12", last: "2026-12-19", zone: "America/Chicago" },
+    { days: 8, first: "2026-12-12", last: "2026-12-19", zone: "America/Denver" },
+    { days: 8, first: "2026-12-12", last: "2026-12-19", zone: "America/Los_Angeles" },
+    { days: 8, first: "2026-12-13", last: "2026-12-20", zone: "America/Halifax" }
+  ])("offers every day the week touches in $zone once Other time… is picked", ({ days, first, last, zone }) => {
+    setViewerTimeZone(zone);
+
+    const offered = offeredDays(WEEK, [""], true);
 
     expect([offered.length, offered[0], offered.at(-1)]).toEqual([days, first, last]);
   });
@@ -62,6 +76,39 @@ describe("what the match time picker may save (#795)", () => {
     const checked = checkPick(pick("2026-12-19", time), null, WEEK);
 
     expect([plain(checked.error), checked.problem]).toEqual([error, problem]);
+  });
+
+  it.each([
+    { day: "2026-12-12", inside: "23:00", outside: "22:59", problem: "Before the week starts", zone: "America/Chicago" },
+    { day: "2026-12-12", inside: "22:00", outside: "21:59", problem: "Before the week starts", zone: "America/Denver" },
+    { day: "2026-12-20", inside: "00:59", outside: "01:00", problem: "After the week ends", zone: "America/Halifax" }
+  ])("takes $inside but not $outside on a day the week only touches in $zone", ({ day, inside, outside, problem, zone }) => {
+    setViewerTimeZone(zone);
+
+    expect(checkPick(pick(day, inside), null, WEEK).problem).toBeNull();
+    expect(checkPick(pick(day, outside), null, WEEK).problem).toBe(problem);
+    // Just the day is a New York date of the week.
+    expect(checkPick(pick(day, ""), null, WEEK).problem).toBe("Outside Week 3");
+  });
+
+  it("names the zone of a day whose midnight the clocks skip", () => {
+    // Chile's clocks go from 11:59 PM on Sat, Sep 5 to 1:00 AM on Sun, Sep 6, 2026.
+    setViewerTimeZone("America/Santiago");
+    const week = {
+      ...WEEK,
+      dates: "Sun, Sep 6 – Sat, Sep 12",
+      endsAt: new Date("2026-09-13T03:59:00Z"),
+      firstDay: "2026-09-06",
+      lastDay: "2026-09-12"
+    };
+
+    const skipped = checkPick(pick("2026-09-06", "00:30"), null, week);
+
+    expect([plain(skipped.error), skipped.problem]).toEqual([
+      "12:30 AM doesn't exist on Sun, Sep 6 in GMT-3 because the clocks change. Pick another time.",
+      "The clocks skip this time"
+    ]);
+    expect(checkPick(pick("2026-09-06", "01:30"), null, week).problem).toBeNull();
   });
 
   it("names a playoff round, not a week", () => {
