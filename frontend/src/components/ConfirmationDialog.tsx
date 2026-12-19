@@ -164,6 +164,12 @@ export function ConfirmationDialog({
   );
 }
 
+// Call before the pressed button is disabled or goes away: the browser would drop its focus to the page, out of reach
+// of the dialog's Escape and Tab.
+export function focusOpenDialog() {
+  document.activeElement?.closest<HTMLElement>('[role="dialog"]')?.focus();
+}
+
 function adjacentCandidate(focusable: HTMLElement[], from: Element, backwards: boolean): HTMLElement | undefined {
   if (!backwards) {
     // Descendants count as following, so from the dialog root this is the first candidate.

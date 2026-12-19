@@ -164,7 +164,7 @@ export function SeasonRulesEditor({
               Cancel
             </button>
             <button
-              className="button psl-vault-action-button"
+              className="button is-danger"
               onClick={() => pendingCopy && void copyRules(pendingCopy)}
               type="button"
             >
