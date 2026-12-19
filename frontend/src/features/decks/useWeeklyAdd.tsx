@@ -528,7 +528,8 @@ export function useWeeklyAdd(
   }
 
   // The notice's one button, so it keeps the focus: it reads the saved picks again after a failed read, and only a
-  // separate click replaces the player's picks with them (#809).
+  // separate press replaces the player's picks with them (#809). The read can come in before a double-click's second
+  // click or while Enter is held, so neither of those counts: `detail` here, `repeat` on the button.
   function loadSavedPicks(event: MouseEvent<HTMLButtonElement>) {
     if (!seasonId || weeklySubmission === null) {
       return;
@@ -536,7 +537,6 @@ export function useWeeklyAdd(
     if (hasFailedRead) {
       refreshOpenSubmission(seasonId, { tellFailure: true });
     } else if (event.detail <= 1) {
-      // The second click of a double-click on Try again can land here, once its read is in.
       showSavedPicks(weeklySubmission);
     }
   }
@@ -682,6 +682,11 @@ export function useWeeklyAdd(
               className="button is-small"
               disabled={isSavingWeeklyAdd}
               onClick={loadSavedPicks}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && event.repeat) {
+                  event.preventDefault();
+                }
+              }}
               ref={keepFocusInWeeklyAdd}
               type="button"
             >

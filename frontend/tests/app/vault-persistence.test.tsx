@@ -3265,16 +3265,7 @@ describe("Vault and season persistence", () => {
   });
 
   it("does not load the saved picks on the second click of a double-click on Try again (#809)", async () => {
-    const page = await openCheckedWeeklyAddWindow("Lightning Bolt");
-    await page.select("Ornithopter");
-    page.saveElsewhere("Lightning Bolt", "Counterspell");
-    page.beforeReads(failRead);
-    await page.save();
-    await within(page.weeklyAdd).findByText(FAILED_READ_NOTE);
-    await page.user.click(within(await findStepDialog("Save Weekly Add")).getByRole("button", { name: "Cancel" }));
-    page.beforeReads(() => undefined);
-
-    const button = within(page.weeklyAdd).getByRole("button", { name: "Try again" });
+    const { button, page } = await openWeeklyAddWithFailedRead();
     fireEvent.click(button, { detail: 1 });
     await within(page.weeklyAdd).findByText(STALE_PICKS_NOTE);
     fireEvent.click(button, { detail: 2 });
@@ -3283,14 +3274,24 @@ describe("Vault and season persistence", () => {
 
     fireEvent.click(button, { detail: 1 });
     expect(page.pickedNames()).toEqual(["Lightning Bolt", "Counterspell"]);
+  });
 
-    // Enter on the focused button loads them too.
-    await page.select("Ornithopter");
-    page.saveElsewhere("Serra Angel");
-    page.announce();
-    (await within(page.weeklyAdd).findByRole("button", { name: "Load saved picks" })).focus();
-    await page.user.keyboard("{Enter}");
-    expect(page.pickedNames()).toEqual(["Serra Angel"]);
+  it("does not load the saved picks while Enter is still held from Try again (#809)", async () => {
+    const { button, page } = await openWeeklyAddWithFailedRead();
+    button.focus();
+    await page.user.keyboard("{Enter>}");
+    await within(page.weeklyAdd).findByText(STALE_PICKS_NOTE);
+    // As a browser does: each repeated Enter clicks the focused button, unless its keydown is prevented.
+    if (fireEvent.keyDown(button, { code: "Enter", key: "Enter", repeat: true })) {
+      fireEvent.click(button, { detail: 0 });
+    }
+    expect(page.pickedNames()).toEqual(["Lightning Bolt", "Ornithopter"]);
+    expect(button.textContent).toBe("Load saved picks");
+    expect(document.activeElement).toBe(button);
+
+    await page.user.keyboard("{/Enter}{Enter}");
+    expect(page.pickedNames()).toEqual(["Lightning Bolt", "Counterspell"]);
+    expect(page.sentVersions).toHaveLength(1);
   });
 
   it("keeps the failed-read note through a refresh sent before the save was refused, but not a later one (#809)", async () => {
@@ -6147,6 +6148,19 @@ async function openCheckedWeeklyAddWindow(...picks: PickFixture[]) {
     user,
     weeklyAdd
   };
+}
+
+// That window after a refused save whose read of the saved picks failed, with its Try again button; reads work again.
+async function openWeeklyAddWithFailedRead() {
+  const page = await openCheckedWeeklyAddWindow("Lightning Bolt");
+  await page.select("Ornithopter");
+  page.saveElsewhere("Lightning Bolt", "Counterspell");
+  page.beforeReads(failRead);
+  await page.save();
+  await within(page.weeklyAdd).findByText(FAILED_READ_NOTE);
+  await page.user.click(within(await findStepDialog("Save Weekly Add")).getByRole("button", { name: "Cancel" }));
+  page.beforeReads(() => undefined);
+  return { button: within(page.weeklyAdd).getByRole("button", { name: "Try again" }), page };
 }
 
 const STALE_PICKS_NOTE =
