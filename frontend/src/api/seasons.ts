@@ -836,8 +836,9 @@ export async function loadCatchUpStatus(seasonId: string): Promise<SeasonCatchUp
     `/seasons/${encodeURIComponent(seasonId)}/catch-up`
   );
   const body = requireRecord(response, "Invalid catch-up response.");
+  // A missing list would read as nothing missing, and finishing catch-up can't be undone.
   return {
-    missingResults: readArray(body, "missing_results").map((item) => {
+    missingResults: readRequiredArray(body, "missing_results", "Invalid catch-up response.").map((item) => {
       const row = requireRecord(item, "Invalid catch-up response.");
       return {
         matchId: readString(row, "match_id", "Invalid catch-up response."),
@@ -846,12 +847,17 @@ export async function loadCatchUpStatus(seasonId: string): Promise<SeasonCatchUp
         playerTwoName: readString(row, "player_two_name", "Invalid catch-up response.")
       };
     }),
-    missingWeeklyAdds: readArray(body, "missing_weekly_adds").map((item) => {
+    missingWeeklyAdds: readRequiredArray(body, "missing_weekly_adds", "Invalid catch-up response.").map((item) => {
       const row = requireRecord(item, "Invalid catch-up response.");
       return {
         userId: readString(row, "user_id", "Invalid catch-up response."),
         displayName: readString(row, "display_name", "Invalid catch-up response."),
-        weekNumbers: readArray(row, "week_numbers").filter((week): week is number => typeof week === "number")
+        weekNumbers: readRequiredArray(row, "week_numbers", "Invalid catch-up response.").map((week) => {
+          if (typeof week !== "number") {
+            throw new Error("Invalid catch-up response.");
+          }
+          return week;
+        })
       };
     })
   };
@@ -2141,6 +2147,17 @@ type ArrayValue<T, Field extends keyof T> = Extract<T[Field], readonly unknown[]
 function readArray<T, Field extends keyof T>(value: T, field: Field): ArrayValue<T, Field> {
   const fieldValue = value[field];
   return (Array.isArray(fieldValue) ? fieldValue : []) as ArrayValue<T, Field>;
+}
+
+function readRequiredArray<T, Field extends keyof T>(
+  value: T,
+  field: Field,
+  errorMessage: string
+): ArrayValue<T, Field> {
+  if (!Array.isArray(value[field])) {
+    throw new Error(errorMessage);
+  }
+  return readArray(value, field);
 }
 
 function readStringArray<T, Field extends keyof T>(value: T, field: Field): string[] {

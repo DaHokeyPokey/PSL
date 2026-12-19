@@ -1868,6 +1868,37 @@ describe("Commissioner portal routes", () => {
     );
   });
 
+  it("treats a catch-up check without its lists as failed, not as nothing missing (#729)", async () => {
+    const fetchMock = catchUpDashboardFetch(
+      jsonResponse({}),
+      jsonResponse({ missing_results: [], missing_weekly_adds: [] })
+    );
+    const user = userEvent.setup();
+    const nothingMissing = "Every past match has a result and every player has a Weekly Add for each past week.";
+
+    renderAt("/commissioner");
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(5);
+    });
+    await user.click(screen.getByRole("button", { name: "Finish catch-up" }));
+    const dialog = await screen.findByRole("dialog", { name: "Finish catch-up" });
+    const finish = within(dialog).getByRole("button", { name: "Finish catch-up" }) as HTMLButtonElement;
+    expect((await within(dialog).findByRole("alert")).textContent).toBe("What catch-up is missing could not be loaded.");
+    expect(within(dialog).queryByText(nothingMissing)).toBeNull();
+    expect(finish.disabled).toBe(true);
+    fireEvent.click(finish);
+
+    await user.click(within(dialog).getByRole("button", { name: "Try again" }));
+    expect(await within(dialog).findByText(nothingMissing)).toBeTruthy();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    expect(finish.disabled).toBe(false);
+    // Only checks went out, never a finish.
+    expect(fetchMock.mock.calls.slice(5).map(([url]) => url)).toEqual(
+      Array(2).fill("/api/v1/seasons/season-1/catch-up")
+    );
+  });
+
   it("keeps a scheduled player the member list hides available in the match editor", async () => {
     const fetchMock = vi
       .fn()
