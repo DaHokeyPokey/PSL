@@ -22,6 +22,7 @@ import { FallbackImage } from "../components/FallbackImage";
 import { NavigationSuccessToast } from "../components/NavigationSuccessToast";
 import { useConfirmAction } from "../components/useConfirmAction";
 import { currentUnsavedChanges, leaveWarningMessage } from "../components/useUnsavedChangesWarning";
+import { MatchLoading, MatchShell } from "../features/schedule/MatchShell";
 
 type NavbarPageConfig = {
   iconClass: MagicSymbolClass;
@@ -599,7 +600,17 @@ export function AppShell() {
         <main className={mainClassName}>
           <div className="container">
             <NavbarTitleContext.Provider value={setNavbarTitle}>
-              <Suspense fallback={<RouteLoadingState windowTitle={isViewerWindow ? viewerWindowTitle(location.pathname) : null} />}>
+              <Suspense
+                fallback={
+                  isSeasonMatchPath(location.pathname) ? (
+                    <MatchShell busy>
+                      <MatchLoading />
+                    </MatchShell>
+                  ) : (
+                    <RouteLoadingState windowTitle={isViewerWindow ? viewerWindowTitle(location.pathname) : null} />
+                  )
+                }
+              >
                 <NavigationSuccessToast />
                 <Outlet />
                 {/* After the page, so Sign out's confirm step opens over any dialog the page has open (#361). */}
@@ -672,7 +683,7 @@ export function getNavbarPageConfig(pathname: string): NavbarPageConfig | null {
     };
   }
 
-  if (isSeasonPagePath(pathname)) {
+  if (isSeasonPagePath(pathname) || isSeasonMatchPath(pathname)) {
     return {
       iconClass: "ms-u",
       manaClass: "mana-blue",
@@ -726,6 +737,11 @@ function isSeasonVaultPath(pathname: string): boolean {
 // The season page itself, not its match, playoff or workspace pages.
 function isSeasonPagePath(pathname: string): boolean {
   return matchPath("/seasons/:seasonId", pathname) !== null;
+}
+
+// A match's page, titled Season until its season's name loads (#792).
+function isSeasonMatchPath(pathname: string): boolean {
+  return matchPath("/seasons/:seasonId/matches/:matchId", pathname) !== null;
 }
 
 function isSeasonRoutePath(pathname: string): boolean {

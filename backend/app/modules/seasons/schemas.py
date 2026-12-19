@@ -30,6 +30,7 @@ from app.modules.seasons.models import (
 )
 from app.modules.seasons.playoffs import PlayoffBracketResult
 from app.modules.seasons.results import (
+    MatchPlayerTimeZone,
     MatchResultContext,
     MatchResultScore,
     MatchResultView,
@@ -1308,11 +1309,37 @@ class MatchResultEnvelope(BaseModel):
     def from_context(cls, context: MatchResultContext) -> Self:
         return cls(result=MatchResultResponse.from_context(context))
 
+
+class MatchResultPlayerResponse(BaseModel):
+    id: uuid.UUID
+    time_zone: str | None = Field(
+        description=(
+            "The player's profile time zone, an IANA name; None if they saved none. Only the match's "
+            "two players, admins and the season's commissioners see it; None for everyone else."
+        )
+    )
+
+    @classmethod
+    def from_player(cls, player: MatchPlayerTimeZone) -> Self:
+        return cls(id=player.user_id, time_zone=player.time_zone)
+
+
+class MatchResultReadEnvelope(MatchResultEnvelope):
+    # The read's own envelope: no result write answers with the players (D-214).
+    player_one: MatchResultPlayerResponse | None
+    player_two: MatchResultPlayerResponse | None
+
     @classmethod
     def from_view(cls, view: MatchResultView) -> Self:
         return cls(
             result=MatchResultResponse.from_context(view.context) if view.context else None,
             locked_reason=view.locked_reason,
+            player_one=(
+                MatchResultPlayerResponse.from_player(view.player_one) if view.player_one else None
+            ),
+            player_two=(
+                MatchResultPlayerResponse.from_player(view.player_two) if view.player_two else None
+            ),
         )
 
 
@@ -1572,6 +1599,8 @@ class RegularSeasonSnapshotEnvelope(BaseModel):
 
 __all__ = [
     "MatchResultEnvelope",
+    "MatchResultPlayerResponse",
+    "MatchResultReadEnvelope",
     "NotificationEnvelope",
     "NotificationsResponse",
     "PlayoffBracketEnvelope",

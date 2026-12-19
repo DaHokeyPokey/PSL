@@ -13,7 +13,7 @@ import {
   Undo2,
   XCircle
 } from "lucide-react";
-import { FormEvent, MouseEvent, ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { FormEvent, MouseEvent, ReactNode, Ref, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
@@ -45,17 +45,23 @@ import { useAuthSession } from "../../app/AuthSessionContext";
 import {
   agreedMatchStart,
   formatAgreedMatchTime,
+  formatMatchDate,
+  formatMatchMoment,
   formatMatchTime,
-  leagueDaysSpan,
-  viewerWallClock
+  isSupportedTimeZone,
+  timeZoneLabel
 } from "../../app/formatTime";
 import { scoreText, winnerFirstScore } from "../../app/matchScore";
 import { appNow } from "../../app/sandboxClock";
 import { announce, openViewerWindow, useAnnouncements } from "../../app/viewerWindows";
 import { playerName } from "../../app/playerName";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
+import { ShortOnPhones } from "../../components/ShortOnPhones";
 import { CANNOT_UNDO, type ConfirmActionRequest, type useConfirmAction } from "../../components/useConfirmAction";
+import { useIsPhone } from "../../components/useIsPhone";
 import { useTimerAt } from "../../components/useTimerAt";
+import { type OtherPlayer, describeEntryOpening, describeZones, othersTimes, zonesMoment } from "../schedule/agreedTime";
+import { AgreedTimeCard, type AgreedTimeForm, MatchTimePicker } from "../schedule/MatchTimePicker";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { ResultDeckCurrentName } from "./ResultDeckName";
 import { SubmittedDeckModal } from "./SubmittedDeckModal";
@@ -102,28 +108,8 @@ export interface MatchRound {
   // The round's first and last days, which bound the agreed date (#737).
   firstDay: string | null;
   lastDay: string | null;
-  // When the round ends, in the viewer's zone.
-  endsAt: string | null;
-}
-
-// The page's agreed-time form (#737); the panel shows it to a player, or to an admin in the Commissioner panel.
-export interface AgreedTimeForm {
-  date: string;
-  error: string | null;
-  // The date or time differs from the saved agreement.
-  isDirty: boolean;
-  isClearing: boolean;
-  isSaving: boolean;
-  onClear: () => void;
-  onDateChange: (value: string) => void;
-  // A result fixed the time (#737): puts the saved date and time back and closes a save or clear still to confirm.
-  onFixed: () => void;
-  // Puts the saved date and time back, when a player closes the form unsaved.
-  onReset: () => void;
-  onSave: () => void;
-  onTimeChange: (value: string) => void;
-  time: string;
-  zoneName: string;
+  endsAt: Date | null;
+  isPlayoff: boolean;
 }
 
 // The page's one confirm step and toast spot (#738).
@@ -142,9 +128,10 @@ interface MatchResultPanelProps {
   onResultChanged?: (saved: MatchResult) => void;
   // Whether a result form here holds unsaved edits, for the page's one leave warning (#361).
   onUnsavedChange?: (hasUnsavedChanges: boolean) => void;
-  // Beside each player in the band: rank and record, or a playoff seed, by user id.
-  playerNotes: Record<string, string>;
-  // A playoff slot still empty, named after the match that fills it (#739); "To be decided" when none is given.
+  // Beside each player in the band: rank and record, or a playoff seed, by user id. A phone shows the first (#792).
+  playerNotes: Record<string, string[]>;
+  // A playoff slot still empty, named after the match that fills it (#739) with that match's round (#792); "To be
+  // decided" when none is given.
   slotNames?: SlotNames;
   // Grows each time the page reloads in the background: the result and the season decks reload too (#735).
   refreshKey?: number;
@@ -152,7 +139,7 @@ interface MatchResultPanelProps {
   season: SeasonDetail;
 }
 
-export type SlotNames = Partial<Record<"playerOne" | "playerTwo", string>>;
+export type SlotNames = Partial<Record<"playerOne" | "playerTwo", { name: string; round: string }>>;
 
 // A result form reports whether it holds unsaved edits; the panel tracks them by form.
 type ReportDirty = (form: string, isDirty: boolean) => void;
@@ -205,12 +192,15 @@ export function MatchResultPanel({
     return () => onUnsavedChange?.(false);
   }, [hasUnsavedChanges, onUnsavedChange]);
   const session = useAuthSession();
+  const isPhone = useIsPhone();
   const isPlayer = isMatchParticipant(match, currentUserId);
   const [result, setResult] = useState<MatchResult | null>(null);
   // Until a read succeeds the result is unknown, not empty: nothing on the page may act on it or describe it (#780).
   const [hasReadResult, setHasReadResult] = useState(false);
   // Why the result can't change, as the server words it (#736).
   const [lockedReason, setLockedReason] = useState<string | null>(null);
+  // The players' time zones, as the last read gave them: a result action answers without them, so they stay (D-214).
+  const [timeZones, setTimeZones] = useState<Record<string, string | null>>({});
   // A result action's warning, and apart from it the result's load error, which a refresh that loads drops (#735).
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -247,6 +237,7 @@ export function MatchResultPanel({
         if (isMounted && actionsBefore === ownActions.current) {
           setResult(loaded.result);
           setLockedReason(loaded.lockedReason);
+          setTimeZones(loaded.timeZones);
           setResultRequestedAt(requestedAt);
           setHasReadResult(true);
         }
@@ -286,6 +277,7 @@ export function MatchResultPanel({
           setLoadError(null);
           setResult(loaded.result);
           setLockedReason(loaded.lockedReason);
+          setTimeZones(loaded.timeZones);
           setResultRequestedAt(requestedAt);
           setHasReadResult(true);
         }
@@ -476,6 +468,7 @@ export function MatchResultPanel({
           setError(reloadMessage);
           setResult(reloaded.result);
           setLockedReason(reloaded.lockedReason);
+          setTimeZones(reloaded.timeZones);
           setResultRequestedAt(reloadedAt);
           return null;
         } finally {
@@ -664,6 +657,7 @@ export function MatchResultPanel({
     deckLoadError: hasDeckLoadError,
     entry,
     isLoading,
+    isPhone,
     isPlayer,
     isResultEntryLocked,
     isResultKnown: hasReadResult,
@@ -673,7 +667,7 @@ export function MatchResultPanel({
     round,
     season
   };
-  // Only a player picks a time, until a result is entered; an admin who isn't playing gets it in the panel (#737).
+  // Only a player picks a time, or an admin who isn't playing, until a result is entered (#737).
   const isTimeFixed = hasResultEntered(result, entry);
   const isWaitingForPlayer = !match.playerOne || !match.playerTwo;
   const timeForm = agreedTime && !isTimeFixed && !isWaitingForPlayer ? agreedTime : null;
@@ -684,6 +678,15 @@ export function MatchResultPanel({
   // Typing never sends: a change to a saved time goes out only once a read showed no result fixing it (#780).
   const canSendTime = hasReadResult || !hasAgreedTime;
   const [isChangingTime, setIsChangingTime] = useState(false);
+  // Cancel puts the card back in the picker's place, and focus back on its button.
+  const changeTimeButton = useRef<HTMLButtonElement>(null);
+  const [isTimeCancelled, setIsTimeCancelled] = useState(false);
+  useEffect(() => {
+    if (isTimeCancelled) {
+      changeTimeButton.current?.focus();
+      setIsTimeCancelled(false);
+    }
+  }, [isTimeCancelled]);
   // Read when the agreement changes: a time being typed keeps the form open through a background reload (#735).
   const latestTimeForm = useRef(agreedTime);
   useEffect(() => {
@@ -703,11 +706,80 @@ export function MatchResultPanel({
       setIsChangingTime(false);
     }
   }, [isTimeFixed]);
-  const showTimeCard = isPlayer && timeForm !== null && (!hasAgreedTime || isChangingTime);
-  const adminTimeForm = canManageResults && !isPlayer && canChangeSavedTime ? timeForm : null;
-  // The steps follow a result that has read, and end with a cancelled or forfeited match (#780).
+  const others: OtherPlayer[] = [match.playerOne, match.playerTwo].flatMap((player) =>
+    player && player.id !== currentUserId ? [{ name: playerName(player), timeZone: timeZones[player.id] }] : []
+  );
+  // One Match time panel at a time (#795): the picker, or the agreed card in its place until the match starts. An admin
+  // picks the time in the card itself, which managers keep until a result fixes the time.
+  const isManager = canManageResults && !isPlayer;
+  const isCard =
+    !isTimeFixed &&
+    !isWaitingForPlayer &&
+    (isManager ? isResultEntryLocked || hasReadResult : isResultEntryLocked && hasAgreedTime && !isChangingTime);
+  const canPickTime = isPlayer ? !hasAgreedTime || isChangingTime : isChangingTime && canChangeSavedTime;
+  const picker =
+    timeForm && canPickTime ? (
+      <MatchTimePicker
+        // The agreed card clears the time too, so only a started match's picker does.
+        canClear={isPlayer && hasAgreedTime && !isResultEntryLocked}
+        canSend={canSendTime}
+        form={timeForm}
+        match={match}
+        onCancel={
+          isChangingTime
+            ? () => {
+                timeForm.onReset();
+                setIsChangingTime(false);
+                setIsTimeCancelled(true);
+              }
+            : undefined
+        }
+        others={others}
+        round={round}
+      />
+    ) : null;
+  // A closed picker's message, such as a save that a changed agreement closed unsent, shows in the panel (#780).
+  const timeNotice = picker ? null : (agreedTime?.error ?? null);
+  // The steps follow a result that has read, and end with a cancelled or forfeited match (#780); a phone's final result
+  // needs none (#792).
   const showsSteps =
-    isPlayer && !isWaitingForPlayer && hasReadResult && result?.status !== "cancelled" && result?.status !== "forfeit";
+    isPlayer &&
+    !isWaitingForPlayer &&
+    hasReadResult &&
+    result?.status !== "cancelled" &&
+    result?.status !== "forfeit" &&
+    !(isPhone && result?.status === "confirmed");
+
+  // What the agreed card says under the time, by who looks (D-214): the two players see each other's zone, managers both,
+  // and other members only their own.
+  function agreedHints(): Array<{ isTheirs?: boolean; text: string }> {
+    const agreedAt = match.agreedMatchTimeAt ? new Date(match.agreedMatchTimeAt) : null;
+    const opening =
+      hasAgreedTime && isResultEntryLocked ? describeEntryOpening(agreedAt, match.agreedMatchDate ?? "") : "";
+    const setterId = match.agreedMatchTimeSetByUserId;
+    const setter = setterId && (setterId === currentUserId ? "you" : setByName(match, setterId).replace("An admin", "an admin"));
+    const setBy = hasAgreedTime && setter ? `Set by ${setter}` : "";
+    if (!isPlayer && !isManager) {
+      const notTold = agreedAt ? "Your time. The players' time zones aren't shown to other members." : opening;
+      // The band says who set it, except on a phone.
+      return [notTold, isPhone ? setBy : ""].filter(Boolean).map((text) => ({ text }));
+    }
+    const line = (...parts: string[]) => ({ text: parts.filter(Boolean).join(" · ") });
+    if (isManager) {
+      return [line(describeZones(others, zonesMoment(match, round))), line(setBy, opening)].filter(({ text }) => text);
+    }
+    const [opponent] = others;
+    if (agreedAt && opponent.timeZone === null) {
+      return [line(`${opponent.name} hasn't set a time zone`, setBy)];
+    }
+    if (agreedAt && opponent.timeZone && isSupportedTimeZone(opponent.timeZone)) {
+      const [theirs] = othersTimes(agreedAt, others, { withZone: true });
+      return theirs
+        ? [{ isTheirs: true, text: `That's ${theirs}` }, line(setBy, opening)]
+        : [line(`Same time zone as ${opponent.name}`, setBy)];
+    }
+    return [line(setBy, opening)];
+  }
 
   const resultPanel = (
     <ResultPanel
@@ -722,21 +794,43 @@ export function MatchResultPanel({
       view={view}
     />
   );
+  const timePanel = isCard ? (
+    <AgreedTimeCard
+      canSend={canSendTime}
+      changeRef={changeTimeButton}
+      form={canChangeSavedTime ? timeForm : null}
+      hints={agreedHints()}
+      inCatchUp={season.inCatchUp}
+      match={match}
+      notice={timeNotice}
+      onChange={() => setIsChangingTime(true)}
+      picker={isManager ? picker : null}
+      round={round}
+    />
+  ) : (
+    <MatchTimeCard
+      canChange={isPlayer && timeForm !== null && hasAgreedTime && !isChangingTime && canChangeSavedTime}
+      changeRef={changeTimeButton}
+      isFixed={isTimeFixed}
+      // A phone's band has no room for the week once a time is agreed, so a manager who plays keeps its end here.
+      isManaged={canManageResults && !(isPhone && isPlayer)}
+      isPhone={isPhone}
+      isWaitingForPlayer={isWaitingForPlayer}
+      match={match}
+      notice={timeNotice}
+      onChange={() => setIsChangingTime(true)}
+      opponent={isPlayer ? others[0] : undefined}
+      result={result}
+      round={round}
+    />
+  );
+  const isPlayersCard = isPlayer && isCard;
   const sideCards = (
     <>
-      <MatchTimeCard
-        canChange={isPlayer && timeForm !== null && hasAgreedTime && !isChangingTime && canChangeSavedTime}
-        isFixed={isTimeFixed}
-        isWaitingForPlayer={isWaitingForPlayer}
-        match={match}
-        // A closed time form's message, such as a save that a changed agreement closed unsent, shows here (#780).
-        notice={showTimeCard || adminTimeForm ? null : (agreedTime?.error ?? null)}
-        onChange={() => setIsChangingTime(true)}
-        result={result}
-        round={round}
-      />
-      <DecksCard onOpenDeck={openSubmittedDeck} view={view} />
-      {isFinalResult(result) ? null : <HowResultsWork />}
+      {isPlayersCard ? null : timePanel}
+      {/* The Commissioner view ends with the match time, as its mockup; a final result keeps its decks in reach (#792). */}
+      {canManageResults && result?.status !== "confirmed" ? null : <DecksCard onOpenDeck={openSubmittedDeck} view={view} />}
+      {canManageResults || isFinalResult(result) ? null : <HowResultsWork />}
     </>
   );
 
@@ -746,19 +840,12 @@ export function MatchResultPanel({
       {showsSteps ? <MatchSteps view={view} /> : null}
       <div className="psl-match-grid">
         <div className="psl-match-column">
-          {showTimeCard && timeForm ? (
-            <AgreeTimeCard
-              canSend={canSendTime}
-              form={timeForm}
-              isChanging={isChangingTime}
-              match={match}
-              onClose={() => {
-                timeForm.onReset();
-                setIsChangingTime(false);
-              }}
-              round={round}
-              viewerId={currentUserId}
-            />
+          {isPlayer && picker ? (
+            <AgreeTimeCard inCatchUp={season.inCatchUp} isPhone={isPhone} opponentName={others[0].name} round={round}>
+              {picker}
+            </AgreeTimeCard>
+          ) : isPlayersCard ? (
+            timePanel
           ) : null}
           {resultPanel}
           {canManageResults ? sideCards : null}
@@ -767,8 +854,6 @@ export function MatchResultPanel({
           {canManageResults ? (
             <CommissionerPanel
               actions={actions}
-              adminTimeForm={adminTimeForm}
-              canSendTime={canSendTime}
               reportDirty={reportDirty}
               view={view}
               viewerName={session.status === "authenticated" ? playerName(session.user) : null}
@@ -800,6 +885,8 @@ interface MatchView {
   deckLoadError: boolean;
   entry: ResultSubmission | undefined;
   isLoading: boolean;
+  // Phones show less of the page than wider screens, as their mockup (#792).
+  isPhone: boolean;
   isPlayer: boolean;
   isResultEntryLocked: boolean;
   // A read succeeded, so result is the match's result; until then it is unknown, even when null (#780).
@@ -886,6 +973,21 @@ function matchChip(view: MatchView): [string, ChipTone] | null {
   return ["Waiting for a result", "is-wait"];
 }
 
+// The agreed day, "Tue, Dec 15", or the day and the time, "Tue, Dec 15, 8:00 PM", without the zone (#792).
+function agreedMoment(match: ScheduleMatch, parts: "day" | "dayTime"): string | null {
+  if (match.agreedMatchTimeAt) {
+    return formatMatchMoment(match.agreedMatchTimeAt, parts);
+  }
+  return match.agreedMatchDate ? formatMatchDate(match.agreedMatchDate) : null;
+}
+
+// A phone fits about 10 letters of a word beside the score and 13 in the smaller size; with a longer word the players
+// stand one above the other, so no name breaks in the middle of a word (#792).
+function faceoffFit(names: string[]): "" | " is-stacked" | " is-tight" {
+  const longest = Math.max(...names.flatMap((name) => name.split(/\s+/)).map((word) => word.length));
+  return longest > 13 ? " is-stacked" : longest > 10 ? " is-tight" : "";
+}
+
 function MatchBand({
   backLink,
   playerNotes,
@@ -894,12 +996,12 @@ function MatchBand({
   view
 }: {
   backLink: { label: string; to: string };
-  playerNotes: Record<string, string>;
+  playerNotes: Record<string, string[]>;
   round: MatchRound;
   slotNames: SlotNames;
   view: MatchView;
 }) {
-  const { currentUserId, match, result, season } = view;
+  const { currentUserId, isPhone, match, result, season } = view;
   const chip = matchChip(view);
   const hasScore =
     (result?.status === "confirmed" || result?.status === "forfeit") &&
@@ -907,13 +1009,31 @@ function MatchBand({
     result.playerOneGameWins !== null &&
     result.playerTwoGameWins !== null;
   const winnerId = hasScore ? result.winnerUserId : null;
+  const isPlayed = hasScore || result?.status === "disputed";
   const agreed = formatAgreedMatchTime(match);
   const setBy = match.agreedMatchTimeSetByUserId ? setByName(match, match.agreedMatchTimeSetByUserId) : null;
+  const names = {
+    playerOne: match.playerOne ? playerName(match.playerOne) : (slotNames.playerOne?.name ?? "To be decided"),
+    playerTwo: match.playerTwo ? playerName(match.playerTwo) : (slotNames.playerTwo?.name ?? "To be decided")
+  };
+  const status = chip ? (
+    <span className={`psl-season-status ${chip[1]}`}>
+      {/* The final result's chip carries the mockups' check (#790), and a disputed one their flag (#792). */}
+      {chip[1] === "is-done" ? <CheckCircle2 aria-hidden="true" size={16} /> : null}
+      {chip[1] === "is-bad" ? <Flag aria-hidden="true" size={16} /> : null}
+      {chip[0]}
+    </span>
+  ) : null;
 
-  function side(player: SchedulePlayer | null, isRight: boolean) {
-    const name = player ? playerName(player) : ((isRight ? slotNames.playerTwo : slotNames.playerOne) ?? "To be decided");
-    const note = player ? playerNotes[player.id] : undefined;
+  function side(slot: "playerOne" | "playerTwo") {
+    const isRight = slot === "playerTwo";
+    const player = match[slot];
+    const name = names[slot];
     const isYou = player !== null && player.id === currentUserId;
+    const standing = (player ? playerNotes[player.id] : undefined) ?? [];
+    const note = player
+      ? [...(isYou ? ["You"] : []), ...standing.slice(0, isPhone ? 1 : undefined)].join(" · ")
+      : slotNames[slot]?.round;
     const outcome = winnerId === null || player === null ? "" : player.id === winnerId ? " is-winner" : " is-loser";
     return (
       <div className={`psl-match-player${isRight ? " is-right" : ""}${outcome}`}>
@@ -921,7 +1041,7 @@ function MatchBand({
         <div className="psl-match-player-name">
           {outcome === " is-winner" ? <span className="psl-match-winner-tag">WINNER</span> : null}
           <b>{name}</b>
-          {isYou || note ? <small>{[isYou ? "You" : null, note].filter(Boolean).join(" · ")}</small> : null}
+          {note ? <small>{note}</small> : null}
         </div>
       </div>
     );
@@ -935,11 +1055,15 @@ function MatchBand({
           <span aria-hidden="true">‹ </span>
           {backLink.label}
         </Link>
-        <span aria-hidden="true">·</span>
-        <span>Match</span>
+        {isPhone ? null : (
+          <>
+            <span aria-hidden="true">·</span>
+            <span>Match</span>
+          </>
+        )}
       </div>
-      <div className="psl-match-faceoff">
-        {side(match.playerOne, false)}
+      <div className={`psl-match-faceoff${faceoffFit(Object.values(names))}`}>
+        {side("playerOne")}
         <div className="psl-match-mid">
           {hasScore ? (
             <span className="psl-match-score">
@@ -948,42 +1072,48 @@ function MatchBand({
           ) : (
             <span className="psl-match-vs">VS</span>
           )}
-          {chip ? (
-            <span className={`psl-season-status ${chip[1]}`}>
-              {/* The final result's chip carries the mockups' check (#790). */}
-              {chip[1] === "is-done" ? <CheckCircle2 aria-hidden="true" size={16} /> : null}
-              {chip[0]}
-            </span>
-          ) : null}
+          {isPhone && !hasScore ? null : status}
         </div>
-        {side(match.playerTwo, true)}
+        {side("playerTwo")}
       </div>
-      <div className="psl-match-meta">
-        <span className="psl-match-meta-item">
-          <CalendarDays aria-hidden="true" size={16} />
+      {isPhone ? (
+        // One line for the week and the match time, with the status beside it until there is a score.
+        <div className="psl-match-meta">
           <span>
             <b>{round.label}</b>
-            {round.dates ? ` · ${round.dates}` : null}
+            {agreed ? ` · ${isPlayed ? `played ${agreedMoment(match, "day")}` : agreed}` : round.dates ? ` · ${round.dates}` : null}
           </span>
-        </span>
-        {match.playerOne && match.playerTwo ? (
+          {match.isMainTable ? <span className="psl-season-status">Main table</span> : null}
+          {hasScore ? null : status}
+        </div>
+      ) : (
+        <div className="psl-match-meta">
           <span className="psl-match-meta-item">
-            <Clock aria-hidden="true" size={16} />
-            {hasScore && agreed ? (
-              <span>
-                Played <b>{agreed}</b>
-              </span>
-            ) : (
-              <span>
-                Agreed time: <b>{agreed ?? "not set"}</b>
-                {agreed && setBy ? ` · set by ${setBy}` : null}
-              </span>
-            )}
+            <CalendarDays aria-hidden="true" size={16} />
+            <span>
+              <b>{round.label}</b>
+              {round.dates ? ` · ${round.dates}` : null}
+            </span>
           </span>
-        ) : null}
-        {match.isMainTable ? <span className="psl-season-status">Main table</span> : null}
-        <span className="psl-match-meta-season">{season.name}</span>
-      </div>
+          {match.playerOne && match.playerTwo ? (
+            <span className="psl-match-meta-item">
+              <Clock aria-hidden="true" size={16} />
+              {isPlayed && agreed ? (
+                <span>
+                  Played <b>{agreed}</b>
+                </span>
+              ) : (
+                <span>
+                  Agreed time: <b>{agreed ?? "not set"}</b>
+                  {agreed && setBy ? ` · set by ${setBy}` : null}
+                </span>
+              )}
+            </span>
+          ) : null}
+          {match.isMainTable ? <span className="psl-season-status">Main table</span> : null}
+          <span className="psl-match-meta-season">{season.name}</span>
+        </div>
+      )}
     </section>
   );
 }
@@ -991,7 +1121,7 @@ function MatchBand({
 // The players' steps (#733): agree a time, play, enter the result, the other player confirms.
 function MatchSteps({ view }: { view: MatchView }) {
   const { currentUserId, entry, isResultEntryLocked, match, result, round } = view;
-  const agreed = formatAgreedMatchTime(match);
+  const agreed = agreedMoment(match, "dayTime");
   const hasStarted = !isResultEntryLocked;
   const isFinal = result?.status === "confirmed";
   const isDisputed = result?.status === "disputed";
@@ -1012,14 +1142,22 @@ function MatchSteps({ view }: { view: MatchView }) {
     { long: "Agree a time", note: agreed ?? "Not set yet", short: "Time", state: agreed ? "done" : "now" },
     {
       long: "Play",
-      note: hasStarted ? "Started" : agreed ? "At the agreed time" : `Any day in ${round.label}`,
+      note: isFinal && agreed
+        ? (agreedMoment(match, "day") ?? "")
+        : hasStarted
+          ? match.agreedMatchTimeAt
+            ? `Started ${formatMatchMoment(match.agreedMatchTimeAt, "time")}`
+            : "Started"
+          : agreed
+            ? "At the agreed time"
+            : `Any day in ${round.label}`,
       short: "Play",
       state: hasStarted ? "done" : agreed ? "now" : ""
     },
     {
       long: "Enter the result",
       note: entrant
-        ? `${entrant.userId === currentUserId ? "You" : playerNameById(match, entrant.userId)} entered it`
+        ? `${playerNameById(match, entrant.userId)} entered it`
         : hasStarted
           ? "Either of you"
           : "Opens at the match time",
@@ -1029,7 +1167,7 @@ function MatchSteps({ view }: { view: MatchView }) {
     isFinal
       ? {
           long: confirmation ? `${playerNameById(match, confirmation.userId)} confirmed` : "Confirmed",
-          note: settledAt ? formatMatchTime(settledAt) : "Final",
+          note: settledAt ? formatMatchMoment(settledAt, "day") : "Final",
           short: "Confirm",
           state: "done"
         }
@@ -1054,10 +1192,7 @@ function MatchSteps({ view }: { view: MatchView }) {
           <i aria-hidden="true">{step.state === "done" ? "✓" : index + 1}</i>
           <span>
             <b>
-              <span className="psl-match-step-long">{step.long}</span>
-              <span aria-hidden="true" className="psl-match-step-short">
-                {step.short}
-              </span>
+              <ShortOnPhones short={step.short}>{step.long}</ShortOnPhones>
             </b>
             <small>{step.note}</small>
           </span>
@@ -1067,136 +1202,46 @@ function MatchSteps({ view }: { view: MatchView }) {
   );
 }
 
+// The next step's panel around a player's time picker.
 function AgreeTimeCard({
-  canSend,
-  form,
-  isChanging,
-  match,
-  onClose,
-  round,
-  viewerId
+  children,
+  inCatchUp,
+  isPhone,
+  opponentName,
+  round
 }: {
-  canSend: boolean;
-  form: AgreedTimeForm;
-  isChanging: boolean;
-  match: ScheduleMatch;
-  onClose: () => void;
+  children: ReactNode;
+  // The server notifies nobody of a time set while the season catches up.
+  inCatchUp: boolean;
+  isPhone: boolean;
+  opponentName: string;
   round: MatchRound;
-  viewerId: string | null;
 }) {
-  const opponent = match.playerOne?.id === viewerId ? match.playerTwo : match.playerOne;
-  const opponentName = opponent ? playerName(opponent) : "your opponent";
   return (
-    <section aria-labelledby="match-agree-heading" className="box psl-match-panel is-next">
+    <section aria-labelledby="match-agree-heading" className="box psl-match-panel is-next is-picking">
       <div className="psl-match-panel-head">
-        <Clock aria-hidden="true" size={18} />
-        <h2 className="psl-match-panel-title" id="match-agree-heading">
+        <Clock aria-hidden="true" size={16} />
+        <h2 className="psl-season-panel-title" id="match-agree-heading">
           Agree a time with {opponentName}
         </h2>
       </div>
       <p className="psl-match-lead">
-        Result entry opens at the time you agree, so <b>set it first</b>. Pick a day in {round.label}. The time is optional:
-        with a date alone, entry opens at the start of that day (New York time).
+        {isPhone ? (
+          "Result entry opens at the time you agree. Pick a day, then a time."
+        ) : (
+          <>
+            Result entry opens at the time you agree, so <b>set it first</b>. Pick a day in {round.label}, then a time or{" "}
+            <b>Just the day</b>.
+          </>
+        )}
       </p>
-      <AgreedTimeFields canSend={canSend} form={form} onCancel={isChanging ? onClose : undefined} round={round} />
+      <div className="psl-match-body">{children}</div>
       <p className="psl-match-foot psl-match-hint">
-        Only you, {opponentName} or an admin can set it. Either of you can change or clear it until a result is
-        entered; {opponentName} gets a notification.
+        {`Only you and ${opponentName} can set it. Either of you can change or clear it until a result is entered${
+          inCatchUp ? "" : `; ${opponentName} gets a notification`
+        }.`}
       </p>
     </section>
-  );
-}
-
-// The days the date input offers (#780): the week's New York days for a date alone, and every day in the viewer's zone
-// that a moment of the week falls on, for a time; saving checks which applies.
-function weekInputDays(firstDay: string, lastDay: string): [string, string] {
-  const [start, end] = leagueDaysSpan(firstDay, lastDay);
-  const viewerFirst = viewerWallClock(start.toISOString()).slice(0, 10);
-  const viewerLast = viewerWallClock(new Date(end.getTime() - 1).toISOString()).slice(0, 10);
-  return [viewerFirst < firstDay ? viewerFirst : firstDay, viewerLast > lastDay ? viewerLast : lastDay];
-}
-
-function AgreedTimeFields({
-  canSend,
-  form,
-  onCancel,
-  round
-}: {
-  canSend: boolean;
-  form: AgreedTimeForm;
-  onCancel?: () => void;
-  round: MatchRound;
-}) {
-  const id = useId();
-  const isBusy = form.isSaving || form.isClearing;
-  const [minDay, maxDay] = round.firstDay && round.lastDay ? weekInputDays(round.firstDay, round.lastDay) : [];
-  return (
-    <form
-      className="psl-match-time-form"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (canSend) {
-          form.onSave();
-        }
-      }}
-    >
-      <div className="psl-match-field psl-match-date-field">
-        <label htmlFor={`${id}-date`}>Match date</label>
-        <input
-          className="input"
-          id={`${id}-date`}
-          max={maxDay}
-          min={minDay}
-          onChange={(event) => form.onDateChange(event.target.value)}
-          type="date"
-          value={form.date}
-        />
-        {round.dates ? <span className="psl-match-help">New York week: {round.dates}</span> : null}
-      </div>
-      <div className="psl-match-field psl-match-time-field">
-        <label htmlFor={`${id}-time`}>
-          Time <span className="psl-match-optional">optional · {form.zoneName}</span>
-        </label>
-        <input
-          aria-describedby={form.error ? `${id}-error` : undefined}
-          aria-invalid={Boolean(form.error)}
-          className="input"
-          id={`${id}-time`}
-          onChange={(event) => form.onTimeChange(event.target.value)}
-          type="time"
-          value={form.time}
-        />
-      </div>
-      <div className="psl-match-actions">
-        <ActionButton
-          busyLabel="Saving agreed time"
-          className="button is-primary"
-          disabled={isBusy || !canSend || (!form.date && !form.time)}
-          icon={<CheckCircle2 aria-hidden="true" size={17} />}
-          isBusy={form.isSaving}
-          type="submit"
-        >
-          Save agreed time
-        </ActionButton>
-        {form.date || form.time ? (
-          <ActionButton busyLabel="Clearing time" disabled={isBusy || !canSend} isBusy={form.isClearing} onClick={form.onClear}>
-            Clear time
-          </ActionButton>
-        ) : null}
-        {onCancel ? (
-          <button className="button is-ghost" disabled={isBusy} onClick={onCancel} type="button">
-            Cancel
-          </button>
-        ) : null}
-      </div>
-      {canSend ? null : <p className="psl-match-hint">You can save it once the result loads.</p>}
-      {form.error ? (
-        <p className="psl-match-inline is-error" id={`${id}-error`} role="alert">
-          <AlertCircle aria-hidden="true" size={16} />
-          <span>{form.error}</span>
-        </p>
-      ) : null}
-    </form>
   );
 }
 
@@ -1230,6 +1275,12 @@ function ResultPanel({
   const canEnter = canAct && isResultKnown && isOpen && !entry;
   const isAnswerer = canAct && entry !== undefined && entry.userId !== currentUserId;
   const isAuthor = canAct && entry !== undefined && entry.userId === currentUserId;
+  // The entry whose Edit or Dispute form is open. The panel marked as the next step waits for this player's answer or
+  // shows what they entered, and the form takes its place (#792).
+  const [openFormFor, setOpenFormFor] = useState<string | null>(null);
+  const isFormOpen = entry !== undefined && openFormFor === entry.id;
+  const setIsFormOpen = (isOpenNow: boolean) => setOpenFormFor(isOpenNow && entry ? entry.id : null);
+  const isNext = canEnter || ((isAnswerer || isAuthor) && !isFormOpen);
   const title = canEnter
     ? "Enter the result"
     : isAnswerer && entry
@@ -1238,7 +1289,7 @@ function ResultPanel({
         ? "How it was decided"
         : "Result";
   const tag = isResultKnown ? resultTag(result, entry !== undefined || hasHiddenEntry(view)) : null;
-  const deckWarning = view.deckLoadError ? (
+  const deckWarning = view.deckLoadError && !(isAnswerer && isFormOpen) ? (
     <p className="psl-match-inline is-error">
       <AlertCircle aria-hidden="true" size={16} />
       <span>
@@ -1246,7 +1297,7 @@ function ResultPanel({
           ? "We couldn't load your season decks. You can still confirm without one."
           : "We couldn't load your season decks. You can still submit without one."}
       </span>
-      <button className="button is-small is-ghost" onClick={onRetryDecks} type="button">
+      <button className="psl-match-link" onClick={onRetryDecks} type="button">
         Try again
       </button>
     </p>
@@ -1257,7 +1308,7 @@ function ResultPanel({
     // Loading lines, or nothing beside the load error and Try again.
     body = isLoading ? (
       <div aria-hidden="true" className="psl-match-body">
-        <div className="psl-match-skeleton" />
+        <span className="psl-skeleton" />
       </div>
     ) : null;
   } else if (isWaitingForPlayer) {
@@ -1269,7 +1320,9 @@ function ResultPanel({
         autoConfirmAt={result.autoConfirmAt}
         deckWarning={deckWarning}
         entry={entry}
+        isEditing={isFormOpen}
         match={match}
+        onEditingChange={setIsFormOpen}
         onOpenDeck={onOpenDeck}
         reportDirty={reportDirty}
         season={view.season}
@@ -1283,7 +1336,10 @@ function ResultPanel({
         autoConfirmAt={result.autoConfirmAt}
         deckWarning={deckWarning}
         entry={entry}
+        isDisputing={isFormOpen}
+        isPhone={view.isPhone}
         match={match}
+        onDisputingChange={setIsFormOpen}
         reportDirty={reportDirty}
         season={view.season}
         seasonDecks={seasonDecks}
@@ -1292,7 +1348,7 @@ function ResultPanel({
   } else if (canEnter) {
     body = (
       <>
-        <p className="psl-match-lead">
+        <p className="psl-match-lead psl-text-long">
           Either player can enter it. {opponentName(match, currentUserId ?? "")} then confirms it, or disputes it and a
           commissioner decides.
         </p>
@@ -1315,13 +1371,15 @@ function ResultPanel({
   return (
     <section
       aria-labelledby={MATCH_RESULT_HEADING_ID}
-      className={`box psl-match-panel${canEnter || isAnswerer ? " is-next" : ""}`}
+      className={`box psl-match-panel${isNext ? " is-next" : ""}`}
     >
       <div className="psl-match-panel-head">
-        <h2 className="psl-match-panel-title" id={MATCH_RESULT_HEADING_ID} tabIndex={-1}>
+        {canEnter ? <Flag aria-hidden="true" size={16} /> : null}
+        <h2 className="psl-season-panel-title" id={MATCH_RESULT_HEADING_ID} tabIndex={-1}>
           {title}
         </h2>
-        {tag ? <span className={`psl-season-status ${tag[1]}`}>{tag[0]}</span> : null}
+        {/* The next step's title already says what its tag would, so only screen readers get the tag (#792). */}
+        {tag ? <span className={`psl-season-status ${tag[1]}${isNext ? " is-sr-only" : ""}`}>{tag[0]}</span> : null}
       </div>
       {error ? (
         <div className="psl-match-inline is-error">
@@ -1364,7 +1422,7 @@ function hasHiddenEntry({ canSeeEntries, match, result }: MatchView): boolean {
 function LockNote({ children, title }: { children: ReactNode; title: string }) {
   return (
     <div className="psl-match-lock">
-      <Lock aria-hidden="true" size={18} />
+      <Lock aria-hidden="true" size={16} />
       <span>
         <b>{title}</b>
         <span>{children}</span>
@@ -1383,7 +1441,7 @@ function ResultSummary({ onOpenDeck, view }: { onOpenDeck: OpenDeck; view: Match
       <div className="psl-match-body">
         <div className="psl-match-entry">
           <span className="psl-match-entry-who">Cancelled</span>
-          <span className="psl-match-entry-text">This match was cancelled with no points awarded.</span>
+          <span className="psl-match-entry-result is-small">This match was cancelled with no points awarded.</span>
         </div>
       </div>
     );
@@ -1403,7 +1461,7 @@ function ResultSummary({ onOpenDeck, view }: { onOpenDeck: OpenDeck; view: Match
   }
 
   if (result?.status === "confirmed") {
-    return <DecisionTrail match={match} result={result} />;
+    return <DecisionTrail isPhone={view.isPhone} match={match} result={result} />;
   }
 
   if (result?.status === "disputed") {
@@ -1417,6 +1475,7 @@ function ResultSummary({ onOpenDeck, view }: { onOpenDeck: OpenDeck; view: Match
               match={match}
               onOpenDeck={onOpenDeck}
               submission={submission}
+              time={formatMatchMoment(submission.submittedAt, isManager ? "dayTime" : "weekdayTime")}
             />
           ))}
         </div>
@@ -1428,7 +1487,12 @@ function ResultSummary({ onOpenDeck, view }: { onOpenDeck: OpenDeck; view: Match
             <ShieldCheck aria-hidden="true" size={16} />
             <span>
               <b>A commissioner will decide.</b>
-              {isPlayer ? " You'll get a notification when it's settled; nothing to do for now." : null}
+              {isPlayer
+                ? // Catch-up settles regular matches silently; playoff results always notify.
+                  view.season.inCatchUp && !view.round.isPlayoff
+                  ? " Nothing to do for now."
+                  : " You'll get a notification when it's settled; nothing to do for now."
+                : null}
             </span>
           </p>
         )}
@@ -1438,21 +1502,11 @@ function ResultSummary({ onOpenDeck, view }: { onOpenDeck: OpenDeck; view: Match
 
   if (entry && result) {
     // A manager, or a player before the match time or on a locked result, sees the entry waiting for its answer.
-    const deadline = result.autoConfirmAt ? formatMatchTime(result.autoConfirmAt) : null;
-    const confirmer = opponentName(match, entry.userId);
     return (
       <div className="psl-match-body">
         <EntryCard currentUserId={currentUserId} match={match} onOpenDeck={onOpenDeck} submission={entry} />
         {lockedReason ? null : (
-          <p className="psl-match-lead is-flush">
-            Waiting for <b>{confirmer}</b> to confirm.
-            {deadline ? (
-              <>
-                {" "}
-                It confirms on its own on <b>{deadline}</b> unless {confirmer} disputes it.
-              </>
-            ) : null}
-          </p>
+          <WaitingLead autoConfirmAt={result.autoConfirmAt} confirmer={opponentName(match, entry.userId)} />
         )}
       </div>
     );
@@ -1464,10 +1518,10 @@ function ResultSummary({ onOpenDeck, view }: { onOpenDeck: OpenDeck; view: Match
       <div className="psl-match-body">
         <div className="psl-match-entry">
           <span className="psl-match-entry-who">
-            <Clock aria-hidden="true" size={15} />
+            <Clock aria-hidden="true" size={16} />
             Result entered
           </span>
-          <span className="psl-match-entry-text">Waiting for the other player to confirm</span>
+          <span className="psl-match-entry-result is-small">Waiting for the other player to confirm</span>
           <span className="psl-match-entry-who">The score shows once it's confirmed.</span>
         </div>
       </div>
@@ -1481,8 +1535,8 @@ function ResultSummary({ onOpenDeck, view }: { onOpenDeck: OpenDeck; view: Match
         {start
           ? `It opens on ${formatAgreedMatchTime(match)}.`
           : agreedTime
-            ? "Set a match date above first."
-            : "A match date comes first."}{" "}
+            ? "Set a match time above first."
+            : "A match time comes first."}{" "}
         Once the match starts, either of you enters the result here, with the deck you played, and the other confirms or
         disputes it.
       </LockNote>
@@ -1498,8 +1552,34 @@ function ResultSummary({ onOpenDeck, view }: { onOpenDeck: OpenDeck; view: Match
   );
 }
 
-// "How it was decided" (#692, #733): who entered what, who answered, and how it became final, each with its time.
-function DecisionTrail({ match, result }: { match: ScheduleMatch; result: MatchResult }) {
+// Whom the entry waits for, and when it confirms without them.
+function WaitingLead({ autoConfirmAt, confirmer }: { autoConfirmAt: string | null; confirmer: string }) {
+  return (
+    <p className="psl-match-lead is-flush">
+      Waiting for <b>{confirmer}</b> to confirm.
+      {autoConfirmAt ? (
+        <>
+          {" "}
+          It confirms on its own on <b>{formatMatchTime(autoConfirmAt)}</b> unless {confirmer} disputes it.
+        </>
+      ) : null}
+    </p>
+  );
+}
+
+// "How it was decided" (#692, #733): who entered what, who answered, and how it became final, each with its time. A
+// result its player confirmed has full times; the others' are shorter, and so is a phone's whole trail (#792).
+function DecisionTrail({ isPhone, match, result }: { isPhone: boolean; match: ScheduleMatch; result: MatchResult }) {
+  const entry = result.submissions.find((submission) => submission.kind === "entry");
+  const isSettled = result.resolutionSource === "submission_chosen" || result.resolutionSource === "corrected";
+  const timeText = (value: string) =>
+    isPhone
+      ? formatMatchMoment(value, "weekdayTime").replace(",", "")
+      : isSettled
+        ? formatMatchMoment(value, "weekdayTime")
+        : result.resolutionSource === "deadline_confirm"
+          ? formatMatchMoment(value, "dayTime")
+          : formatMatchTime(value);
   const lines: Array<{ key: string; text: ReactNode; time: string | null; tone: "" | "is-good" | "is-bad" | "is-note" }> = [];
   for (const submission of result.submissions) {
     const name = playerNameById(match, submission.userId);
@@ -1508,7 +1588,13 @@ function DecisionTrail({ match, result }: { match: ScheduleMatch; result: MatchR
         key: submission.id,
         text: (
           <>
-            <b>{name}</b> entered <b>{formatEntryOutcome(match, submission)}</b>
+            <b>{name}</b> entered{" "}
+            {/* The band shows who won, so a phone names only a winner the result didn't keep. */}
+            {isPhone && formatEntryOutcome(match, submission) === finalOutcome(match, result) ? (
+              submissionScore(match, submission)?.score
+            ) : (
+              <b>{formatEntryOutcome(match, submission)}</b>
+            )}
           </>
         ),
         time: submission.submittedAt,
@@ -1519,7 +1605,8 @@ function DecisionTrail({ match, result }: { match: ScheduleMatch; result: MatchR
         key: submission.id,
         text: (
           <>
-            <b>{name}</b> {submission.kind === "confirm" ? "confirmed it" : "disputed it"}
+            <b>{name}</b> {submission.kind === "confirm" ? "confirmed" : "disputed"}
+            {isPhone ? null : " it"}
           </>
         ),
         time: submission.submittedAt,
@@ -1530,7 +1617,6 @@ function DecisionTrail({ match, result }: { match: ScheduleMatch; result: MatchR
       lines.push({ key: `${submission.id}:note`, text: submission.note, time: null, tone: "is-note" });
     }
   }
-  const entry = result.submissions.find((submission) => submission.kind === "entry");
   if (result.resolutionSource === "deadline_confirm") {
     lines.push({
       key: "resolution",
@@ -1538,7 +1624,7 @@ function DecisionTrail({ match, result }: { match: ScheduleMatch; result: MatchR
       time: result.resolvedAt,
       tone: "is-good"
     });
-  } else if (result.resolutionSource === "submission_chosen" || result.resolutionSource === "corrected") {
+  } else if (isSettled) {
     lines.push({
       key: "resolution",
       text: (
@@ -1559,7 +1645,7 @@ function DecisionTrail({ match, result }: { match: ScheduleMatch; result: MatchR
         <li className={line.tone || undefined} key={line.key}>
           <span aria-hidden="true" className="psl-match-dot" />
           <span>{line.text}</span>
-          {line.time ? <small>{formatMatchTime(line.time)}</small> : null}
+          {line.time ? <small>{timeText(line.time)}</small> : null}
         </li>
       ))}
     </ul>
@@ -1570,12 +1656,14 @@ function EntryCard({
   currentUserId,
   match,
   onOpenDeck,
-  submission
+  submission,
+  time = formatMatchTime(submission.submittedAt)
 }: {
   currentUserId: string | null;
   match: ScheduleMatch;
-  onOpenDeck?: OpenDeck;
+  onOpenDeck: OpenDeck;
   submission: ResultSubmission;
+  time?: string;
 }) {
   const who = submission.userId === currentUserId ? "You" : playerNameById(match, submission.userId);
   const verb = submission.kind === "entry" ? "entered" : submission.kind === "confirm" ? "confirmed" : "disputed";
@@ -1583,14 +1671,14 @@ function EntryCard({
   return (
     <div className={`psl-match-entry${isDispute ? " is-disputed" : ""}`}>
       <span className="psl-match-entry-who">
-        {isDispute ? <Flag aria-hidden="true" size={15} /> : <CheckCircle2 aria-hidden="true" size={15} />}
-        {`${who} ${verb} · ${formatMatchTime(submission.submittedAt)}`}
+        {isDispute ? <Flag aria-hidden="true" size={16} /> : <CheckCircle2 aria-hidden="true" size={16} />}
+        {`${who} ${verb} · ${time}`}
       </span>
       <span className="psl-match-entry-result">
         {submission.kind === "confirm" ? "Confirmed" : formatEntryOutcome(match, submission)}
       </span>
       {submission.note ? <span className="psl-match-entry-note">{submission.note}</span> : null}
-      {submission.submittedDeck && onOpenDeck ? (
+      {submission.submittedDeck ? (
         <span className="psl-match-entry-who">
           Deck: <DeckLink onOpenDeck={onOpenDeck} submission={submission} />
         </span>
@@ -1609,7 +1697,7 @@ function DeckLink({ onOpenDeck, submission }: { onOpenDeck: OpenDeck; submission
       <button className="psl-result-deck-link" onClick={(event) => onOpenDeck(event, submission)} type="button">
         {deck.seasonDeckName}
       </button>
-      <ResultDeckCurrentName currentName={deck.currentDeckName} name={deck.seasonDeckName} />
+      <ResultDeckCurrentName currentName={deck.currentDeckName} name={deck.seasonDeckName} prefix="now " />
     </>
   );
 }
@@ -1619,7 +1707,9 @@ function OwnEntry({
   autoConfirmAt,
   deckWarning,
   entry,
+  isEditing,
   match,
+  onEditingChange,
   onOpenDeck,
   reportDirty,
   season,
@@ -1629,16 +1719,14 @@ function OwnEntry({
   autoConfirmAt: string | null;
   deckWarning: ReactNode;
   entry: ResultSubmission;
+  isEditing: boolean;
   match: ScheduleMatch;
+  onEditingChange: (isEditing: boolean) => void;
   onOpenDeck: OpenDeck;
   reportDirty: ReportDirty;
   season: SeasonDetail;
   seasonDecks: ShownDecks | null;
 }) {
-  const [isEditing, setIsEditing] = useState(false);
-  const confirmer = opponentName(match, entry.userId);
-  const deadline = autoConfirmAt ? formatMatchTime(autoConfirmAt) : null;
-
   if (isEditing) {
     return (
       <>
@@ -1652,8 +1740,8 @@ function OwnEntry({
           entry={entry}
           key={`${entry.id}:${entry.updatedAt}`}
           match={match}
-          onCancel={() => setIsEditing(false)}
-          onSubmit={(payload) => actions.onEdit(payload, () => setIsEditing(false))}
+          onCancel={() => onEditingChange(false)}
+          onSubmit={(payload) => actions.onEdit(payload, () => onEditingChange(false))}
           reportDirty={reportDirty}
           season={season}
           seasonDecks={seasonDecks}
@@ -1666,11 +1754,7 @@ function OwnEntry({
     <>
       <div className="psl-match-body">
         <EntryCard currentUserId={entry.userId} match={match} onOpenDeck={onOpenDeck} submission={entry} />
-        <p className="psl-match-lead is-flush">
-          {deadline
-            ? `Waiting for ${confirmer} to confirm. It confirms on its own on ${deadline} unless ${confirmer} disputes it.`
-            : `Waiting for ${confirmer} to confirm.`}
-        </p>
+        <WaitingLead autoConfirmAt={autoConfirmAt} confirmer={opponentName(match, entry.userId)} />
       </div>
       <div className="psl-match-actions psl-match-foot">
         <ActionButton
@@ -1678,7 +1762,7 @@ function OwnEntry({
           disabled={actions.isMutating}
           icon={<Pencil aria-hidden="true" size={17} />}
           isBusy={false}
-          onClick={() => setIsEditing(true)}
+          onClick={() => onEditingChange(true)}
         >
           Edit result
         </ActionButton>
@@ -1702,7 +1786,10 @@ function EntryAnswer({
   autoConfirmAt,
   deckWarning,
   entry,
+  isDisputing,
+  isPhone,
   match,
+  onDisputingChange,
   reportDirty,
   season,
   seasonDecks
@@ -1711,14 +1798,16 @@ function EntryAnswer({
   autoConfirmAt: string | null;
   deckWarning: ReactNode;
   entry: ResultSubmission;
+  isDisputing: boolean;
+  isPhone: boolean;
   match: ScheduleMatch;
+  onDisputingChange: (isDisputing: boolean) => void;
   reportDirty: ReportDirty;
   season: SeasonDetail;
   seasonDecks: ShownDecks | null;
 }) {
   const [chosenDeckId, setSeasonDeckId] = useState("");
   const seasonDeckId = listedDeckId(chosenDeckId, seasonDecks);
-  const [isDisputing, setIsDisputing] = useState(false);
   const [note, setNote] = useState("");
   const noteId = useId();
   // A chosen deck, or a dispute note while disputing, is an unsaved answer.
@@ -1735,27 +1824,45 @@ function EntryAnswer({
       }}
     >
       <div className="psl-match-body">
-        <EntryCard currentUserId={null} match={match} submission={entry} />
+        <div className="psl-match-entry">
+          {/* A phone's title names who entered it already. */}
+          {isPhone ? null : (
+            <span className="psl-match-entry-who">
+              {isDisputing ? null : <Flag aria-hidden="true" size={16} />}
+              {`${playerNameById(match, entry.userId)} entered`}
+              {isDisputing ? null : ` · ${formatMatchTime(entry.submittedAt)}`}
+            </span>
+          )}
+          <span className="psl-match-entry-result">{formatEntryOutcome(match, entry)}</span>
+          {entry.note && !isDisputing ? <span className="psl-match-entry-note">{entry.note}</span> : null}
+        </div>
         {isDisputing ? null : (
-          <p className="psl-match-lead is-flush">
-            Is this right? <b>Confirm</b> it, or <b>dispute</b> it and a commissioner decides.
-            {deadline ? (
-              <>
-                {" "}
-                If you do nothing it confirms on its own on <b>{deadline}</b>.
-              </>
-            ) : null}
-          </p>
+          <>
+            <p className="psl-match-lead is-flush">
+              {isPhone ? (
+                "Confirm it, or dispute it and a commissioner decides."
+              ) : (
+                <>
+                  Is this right? <b>Confirm</b> it, or <b>dispute</b> it and a commissioner decides.
+                </>
+              )}
+              {deadline ? (
+                <>
+                  {isPhone ? " It confirms" : " If you do nothing it confirms"} on its own on <b>{deadline}</b>.
+                </>
+              ) : null}
+            </p>
+            {deckWarning}
+            <DeckPlayedField
+              label="Deck you played"
+              matchId={match.id}
+              minimumCardCount={season.deckMinimumSize}
+              onChange={setSeasonDeckId}
+              seasonDecks={seasonDecks}
+              value={seasonDeckId}
+            />
+          </>
         )}
-        {deckWarning}
-        <DeckPlayedField
-          label="Deck you played"
-          matchId={match.id}
-          minimumCardCount={season.deckMinimumSize}
-          onChange={setSeasonDeckId}
-          seasonDecks={seasonDecks}
-          value={seasonDeckId}
-        />
         {isDisputing ? (
           <div className="psl-match-field">
             <label htmlFor={noteId}>
@@ -1767,7 +1874,7 @@ function EntryAnswer({
               id={noteId}
               maxLength={5000}
               onChange={(event) => setNote(event.target.value)}
-              rows={3}
+              rows={2}
               value={note}
             />
             <span className="psl-match-help" id={`${noteId}-help`}>
@@ -1788,7 +1895,7 @@ function EntryAnswer({
           >
             Submit dispute
           </ActionButton>
-          <button className="button is-ghost" disabled={actions.isMutating} onClick={() => setIsDisputing(false)} type="button">
+          <button className="button is-ghost" disabled={actions.isMutating} onClick={() => onDisputingChange(false)} type="button">
             Cancel
           </button>
           <span className="psl-match-hint">A commissioner decides the result.</span>
@@ -1808,7 +1915,7 @@ function EntryAnswer({
           <button
             className="button is-danger is-outlined"
             disabled={actions.isMutating}
-            onClick={() => setIsDisputing(true)}
+            onClick={() => onDisputingChange(true)}
             type="button"
           >
             <Flag aria-hidden="true" size={17} />
@@ -1831,6 +1938,7 @@ function OptionalMark() {
 
 function DeckPlayedField({
   deletedDeckName = null,
+  help = null,
   label = "Deck played",
   matchId,
   minimumCardCount,
@@ -1841,11 +1949,13 @@ function DeckPlayedField({
 }: {
   // The entry's own deck, deleted since: no deck id, so the server keeps what it stored (#511).
   deletedDeckName?: string | null;
+  help?: string | null;
   label?: string;
   matchId: string;
   minimumCardCount: number;
   onChange: (seasonDeckId: string) => void;
-  // The entry's own deck, kept: offered under its saved name until a deck list has it (#735).
+  // The entry's own deck, kept: offered under its saved name, with its name now beside it once a deck list has it under
+  // another (#735, #792).
   savedDeck?: { id: string; name: string | null } | null;
   seasonDecks: ShownDecks | null;
   value: string;
@@ -1854,6 +1964,7 @@ function DeckPlayedField({
   // A deck under the season's minimum is allowed; the field says so (#756).
   const chosen = seasonDecks?.decks.find((deck) => deck.id === value);
   const isShort = chosen !== undefined && chosen.cardCount < minimumCardCount;
+  const describedBy = [help ? `${fieldId}-help` : null, isShort ? `${fieldId}-warning` : null].filter(Boolean).join(" ");
   return (
     <div className="psl-match-field">
       <label htmlFor={fieldId}>
@@ -1861,7 +1972,7 @@ function DeckPlayedField({
       </label>
       <div className="select is-fullwidth">
         <select
-          aria-describedby={isShort ? `${fieldId}-warning` : undefined}
+          aria-describedby={describedBy || undefined}
           id={fieldId}
           onChange={(event) => onChange(event.target.value)}
           value={value}
@@ -1869,7 +1980,9 @@ function DeckPlayedField({
           <option value="">{deletedDeckName === null ? "No deck" : `${deletedDeckName} (deleted)`}</option>
           {(seasonDecks?.decks ?? []).map((deck) => (
             <option key={deck.id} value={deck.id}>
-              {`${deck.name} · ${deck.cardCount} / ${minimumCardCount} cards`}
+              {deck.id === savedDeck?.id && savedDeck.name && savedDeck.name !== deck.name
+                ? `${savedDeck.name} (now ${deck.name})`
+                : deck.name}
             </option>
           ))}
           {savedDeck && !seasonDecks?.decks.some((deck) => deck.id === savedDeck.id) ? (
@@ -1877,6 +1990,11 @@ function DeckPlayedField({
           ) : null}
         </select>
       </div>
+      {help ? (
+        <span className="psl-match-help psl-text-long" id={`${fieldId}-help`}>
+          {help}
+        </span>
+      ) : null}
       {isShort && chosen ? (
         <span className="psl-match-help is-warning" id={`${fieldId}-warning`}>
           {`${chosen.name} has ${chosen.cardCount} of ${minimumCardCount} cards. Enter it anyway, or pick No deck.`}
@@ -1886,65 +2004,73 @@ function DeckPlayedField({
   );
 }
 
-// Two player buttons and a 2-0 / 2-1 switch, with nothing picked until someone picks (#738).
-function WinnerAndScore({
+// The winner's two player buttons, with nothing picked until someone picks (#738).
+function WinnerField({
   currentUserId,
-  idPrefix,
-  legends,
+  legend,
+  legendClassName,
   match,
-  onScoreChange,
-  onWinnerChange,
-  score,
-  winnerUserId
+  name,
+  onChange,
+  value
 }: {
   currentUserId: string | null;
-  idPrefix: string;
-  legends: { score: ReactNode; winner: string; scoreClassName?: string; winnerClassName?: string };
+  legend: string;
+  legendClassName?: string;
   match: ScheduleMatch;
-  onScoreChange: (score: ScoreChoice) => void;
-  onWinnerChange: (userId: string) => void;
-  score: ScoreChoice | "";
-  winnerUserId: string;
+  name: string;
+  onChange: (userId: string) => void;
+  value: string;
 }) {
   const players = [match.playerOne, match.playerTwo].filter((player): player is SchedulePlayer => player !== null);
   return (
-    <>
-      <fieldset className="psl-match-field">
-        <legend className={legends.winnerClassName}>{legends.winner}</legend>
-        <div className="psl-match-winner-pick">
-          {players.map((player) => (
-            <label className={`psl-match-winner-option${winnerUserId === player.id ? " is-picked" : ""}`} key={player.id}>
-              <input
-                checked={winnerUserId === player.id}
-                name={`${idPrefix}-winner`}
-                onChange={() => onWinnerChange(player.id)}
-                type="radio"
-                value={player.id}
-              />
-              <span>{playerName(player)}</span>
-              {player.id === currentUserId ? <small>You</small> : null}
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      <fieldset className="psl-match-field">
-        <legend className={legends.scoreClassName}>{legends.score}</legend>
-        <div className="psl-match-score-switch">
-          {(["2-0", "2-1"] as const).map((choice) => (
-            <label className={score === choice ? "is-picked" : undefined} key={choice}>
-              <input
-                checked={score === choice}
-                name={`${idPrefix}-score`}
-                onChange={() => onScoreChange(choice)}
-                type="radio"
-                value={choice}
-              />
-              <span>{scoreText(choice)}</span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
-    </>
+    <fieldset className="psl-match-field">
+      <legend className={legendClassName}>{legend}</legend>
+      <div className="psl-match-winner-pick">
+        {players.map((player) => (
+          <label className={`psl-match-winner-option${value === player.id ? " is-picked" : ""}`} key={player.id}>
+            <input
+              checked={value === player.id}
+              name={name}
+              onChange={() => onChange(player.id)}
+              type="radio"
+              value={player.id}
+            />
+            <span>{playerName(player)}</span>
+            {player.id === currentUserId ? <small>You</small> : null}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+// The 2–0 / 2–1 switch, with nothing picked until someone picks (#738).
+function ScoreField({
+  legend,
+  legendClassName,
+  name,
+  onChange,
+  value
+}: {
+  legend: ReactNode;
+  legendClassName?: string;
+  name: string;
+  onChange: (score: ScoreChoice) => void;
+  value: ScoreChoice | "";
+}) {
+  return (
+    <fieldset className="psl-match-field">
+      <legend className={legendClassName}>{legend}</legend>
+      <div className="psl-match-score-switch">
+        {(["2-0", "2-1"] as const).map((choice) => (
+          <label className={value === choice ? "is-picked" : undefined} key={choice}>
+            <input checked={value === choice} name={name} onChange={() => onChange(choice)} type="radio" value={choice} />
+            <span>{scoreText(choice)}</span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
   );
 }
 
@@ -2007,32 +2133,37 @@ function ResultSubmissionForm({
   return (
     <form onSubmit={handleSubmit}>
       <div className="psl-match-body">
-        <WinnerAndScore
+        <WinnerField
           currentUserId={currentUserId}
-          idPrefix={formId}
-          legends={{
-            score: (
-              <>
-                Score <span className="psl-match-optional">best of three, winner's games first</span>
-              </>
-            ),
-            winner: "Winner"
-          }}
+          legend="Winner"
           match={match}
-          onScoreChange={setScore}
-          onWinnerChange={setWinnerUserId}
-          score={score}
-          winnerUserId={winnerUserId}
+          name={`${formId}-winner`}
+          onChange={setWinnerUserId}
+          value={winnerUserId}
         />
-        <DeckPlayedField
-          deletedDeckName={entry && entryDeckId === "" ? entry.seasonDeckName : null}
-          matchId={match.id}
-          minimumCardCount={season.deckMinimumSize}
-          onChange={setSeasonDeckId}
-          savedDeck={entry && entryDeckId !== "" ? { id: entryDeckId, name: entry.seasonDeckName } : null}
-          seasonDecks={seasonDecks}
-          value={seasonDeckId}
-        />
+        <div className="psl-match-pair">
+          <ScoreField
+            legend={
+              <>
+                Score{" "}
+                <span className="psl-match-optional psl-text-long">best of three, winner's games first</span>
+              </>
+            }
+            name={`${formId}-score`}
+            onChange={setScore}
+            value={score}
+          />
+          <DeckPlayedField
+            deletedDeckName={entry && entryDeckId === "" ? entry.seasonDeckName : null}
+            help={`Your ${season.name} decks. ${opponentName(match, currentUserId ?? "")} sees it once the result is confirmed.`}
+            matchId={match.id}
+            minimumCardCount={season.deckMinimumSize}
+            onChange={setSeasonDeckId}
+            savedDeck={entry && entryDeckId !== "" ? { id: entryDeckId, name: entry.seasonDeckName } : null}
+            seasonDecks={seasonDecks}
+            value={seasonDeckId}
+          />
+        </div>
         <div className="psl-match-field">
           <label htmlFor={`${formId}-note`}>
             Note <OptionalMark />
@@ -2044,10 +2175,10 @@ function ResultSubmissionForm({
             maxLength={5000}
             onChange={(event) => setNote(event.target.value)}
             placeholder={`Anything ${opponentName(match, currentUserId ?? "")} or a commissioner should know`}
-            rows={3}
+            rows={2}
             value={note}
           />
-          <span className="psl-match-help" id={`${formId}-note-help`}>
+          <span className="psl-match-help psl-text-long" id={`${formId}-note-help`}>
             {opponentName(match, currentUserId ?? "")} and the commissioners see it now; everyone in the season once the
             result is confirmed or disputed. Up to 5,000 characters.
           </span>
@@ -2075,6 +2206,7 @@ function ResultSubmissionForm({
             Cancel
           </button>
         ) : null}
+        {onCancel ? <span className="psl-match-hint">Cancel asks before it drops your changes.</span> : null}
         {scoreValues ? null : (
           <span className="psl-match-hint is-warning" id={`${formId}-pick`}>
             Pick a winner and a score.
@@ -2087,20 +2219,16 @@ function ResultSubmissionForm({
 
 function CommissionerPanel({
   actions,
-  adminTimeForm,
-  canSendTime,
   reportDirty,
   view,
   viewerName
 }: {
   actions: ResultActions;
-  adminTimeForm: AgreedTimeForm | null;
-  canSendTime: boolean;
   reportDirty: ReportDirty;
   view: MatchView;
   viewerName: string | null;
 }) {
-  const { isResultKnown, lockedReason, match, result, round } = view;
+  const { isResultKnown, lockedReason, match, result } = view;
   const formId = useId();
   const [correctionWinnerUserId, setCorrectionWinnerUserId] = useState("");
   const [correctionScore, setCorrectionScore] = useState<ScoreChoice | "">("");
@@ -2120,19 +2248,12 @@ function CommissionerPanel({
   return (
     <section aria-labelledby="match-commissioner-heading" className="box psl-match-panel is-commissioner">
       <div className="psl-match-panel-head">
-        <ShieldCheck aria-hidden="true" size={18} />
-        <h2 className="psl-match-panel-title" id="match-commissioner-heading">
+        <ShieldCheck aria-hidden="true" size={16} />
+        <h2 className="psl-season-panel-title" id="match-commissioner-heading">
           Commissioner
         </h2>
         {viewerName ? <small className="psl-match-panel-note">{viewerName}</small> : null}
       </div>
-      {adminTimeForm ? (
-        <div className="psl-match-commissioner-group">
-          <span className="psl-match-label">MATCH TIME</span>
-          <AgreedTimeFields canSend={canSendTime} form={adminTimeForm} round={round} />
-          <span className="psl-match-hint">Admins can set the time for both players; both get a notification.</span>
-        </div>
-      ) : null}
       {lockedReason ? (
         <LockNote title="This result can't change">{lockedReason}</LockNote>
       ) : isWaitingForPlayer ? null : !isResultKnown ? (
@@ -2182,22 +2303,23 @@ function CommissionerPanel({
             }}
           >
             <span className="psl-match-label">{entries.length > 0 ? "OR ENTER THE CORRECT RESULT" : "ENTER THE CORRECT RESULT"}</span>
-            <WinnerAndScore
+            <WinnerField
               currentUserId={null}
-              idPrefix={`${formId}-correction`}
-              legends={{
-                score: "Correction score",
-                scoreClassName: "is-sr-only",
-                winner: "Correction winner",
-                winnerClassName: "is-sr-only"
-              }}
+              legend="Correction winner"
+              legendClassName="is-sr-only"
               match={match}
-              onScoreChange={setCorrectionScore}
-              onWinnerChange={setCorrectionWinnerUserId}
-              score={correctionScore}
-              winnerUserId={correctionWinnerUserId}
+              name={`${formId}-correction-winner`}
+              onChange={setCorrectionWinnerUserId}
+              value={correctionWinnerUserId}
             />
             <div className="psl-match-actions">
+              <ScoreField
+                legend="Correction score"
+                legendClassName="is-sr-only"
+                name={`${formId}-correction-score`}
+                onChange={setCorrectionScore}
+                value={correctionScore}
+              />
               <ActionButton
                 busyLabel="Saving corrected result"
                 className="button is-primary"
@@ -2234,7 +2356,6 @@ function CommissionerPanel({
               </div>
               <ActionButton
                 busyLabel="Recording forfeit"
-                className="button is-danger is-outlined"
                 describedBy={forfeitWinnerUserId ? undefined : `${formId}-forfeit-pick`}
                 disabled={actions.isMutating || !forfeitWinnerUserId}
                 icon={<Ban aria-hidden="true" size={17} />}
@@ -2292,64 +2413,90 @@ function CommissionerPanel({
 
 function MatchTimeCard({
   canChange,
+  changeRef,
   isFixed,
+  isManaged,
+  isPhone,
   isWaitingForPlayer,
   match,
   notice,
   onChange,
+  opponent,
   result,
   round
 }: {
   canChange: boolean;
+  changeRef: Ref<HTMLButtonElement>;
   isFixed: boolean;
+  isManaged: boolean;
+  isPhone: boolean;
   isWaitingForPlayer: boolean;
   match: ScheduleMatch;
   notice: string | null;
   onChange: () => void;
+  // For a player: whose time zone helps agree a time, until a result fixes it (#795).
+  opponent: OtherPlayer | undefined;
   result: MatchResult | null;
   round: MatchRound;
 }) {
+  // A phone's band says when a finished match was played (#792).
+  if (isPhone && isFinalResult(result) && !notice) {
+    return null;
+  }
   const agreed = formatAgreedMatchTime(match);
-  const setBy = match.agreedMatchTimeSetByUserId ? setByName(match, match.agreedMatchTimeSetByUserId) : null;
+  const rows: Array<{ isMuted?: boolean; isOnPhones?: boolean; text: string; title: string }> = [
+    {
+      isMuted: isWaitingForPlayer || !agreed,
+      text: isWaitingForPlayer ? "Set once both players are known" : (agreed ?? "Not set"),
+      title: "Agreed time"
+    }
+  ];
+  if (agreed && match.agreedMatchTimeSetByUserId) {
+    rows.push({ isOnPhones: true, text: setByName(match, match.agreedMatchTimeSetByUserId), title: "Set by" });
+  }
+  // The Commissioner view shows only the agreement (#792).
+  if (!isManaged) {
+    rows.push(
+      round.isPlayoff
+        ? { text: [round.label, round.dates].filter(Boolean).join(" · "), title: "Round" }
+        : { text: round.dates ?? "Not set", title: round.label }
+    );
+    if (round.endsAt && !isFinalResult(result)) {
+      rows.push({
+        isOnPhones: true,
+        text: isPhone ? formatMatchMoment(round.endsAt, "dayTime") : formatMatchTime(round.endsAt),
+        title: round.isPlayoff ? "Round ends" : "Week ends"
+      });
+    }
+  }
+  if (opponent?.timeZone && isSupportedTimeZone(opponent.timeZone) && !isFixed) {
+    rows.push({
+      isOnPhones: true,
+      text: timeZoneLabel(zonesMoment(match, round), opponent.timeZone),
+      title: `${opponent.name}'s time zone`
+    });
+  }
+  // A phone's band shows the week and the agreed time already, so its card keeps the rest, when there is any (#792).
+  const phoneRows = isPhone ? rows.filter((row) => row.isOnPhones) : [];
   return (
     <section aria-labelledby="match-time-heading" className="box psl-match-panel">
       <div className="psl-match-panel-head">
-        <h2 className="psl-match-panel-title" id="match-time-heading">
+        <h2 className="psl-season-panel-title" id="match-time-heading">
           Match time
         </h2>
         {canChange ? (
-          <button className="psl-match-link" onClick={onChange} type="button">
+          <button className="psl-match-link" onClick={onChange} ref={changeRef} type="button">
             Change time
           </button>
         ) : null}
       </div>
       <dl className="psl-match-facts">
-        <div>
-          <dt>Agreed time</dt>
-          {isWaitingForPlayer ? (
-            <dd className="is-muted">Set once both players are known</dd>
-          ) : agreed ? (
-            <dd>{agreed}</dd>
-          ) : (
-            <dd className="is-muted">Not set</dd>
-          )}
-        </div>
-        {agreed && setBy ? (
-          <div>
-            <dt>Set by</dt>
-            <dd>{setBy}</dd>
+        {(phoneRows.length > 0 ? phoneRows : rows).map((row) => (
+          <div key={row.title}>
+            <dt>{row.title}</dt>
+            <dd className={row.isMuted ? "is-muted" : undefined}>{row.text}</dd>
           </div>
-        ) : null}
-        <div>
-          <dt>{round.label}</dt>
-          <dd>{round.dates ?? "Not set"}</dd>
-        </div>
-        {round.endsAt && !isFinalResult(result) ? (
-          <div>
-            <dt>{round.label.startsWith("Week") ? "Week ends" : "Round ends"}</dt>
-            <dd>{round.endsAt}</dd>
-          </div>
-        ) : null}
+        ))}
       </dl>
       {notice ? (
         <p className="psl-match-inline is-error" role="alert">
@@ -2357,14 +2504,14 @@ function MatchTimeCard({
           <span>{notice}</span>
         </p>
       ) : null}
-      {isFixed ? <p className="psl-match-foot psl-match-hint">The time is fixed once a result is entered.</p> : null}
+      {isFixed ? <p className="psl-season-panel-foot">The time is fixed once a result is entered.</p> : null}
     </section>
   );
 }
 
 // The decks each player played, as the server lets this viewer see them (#452, #494).
 function DecksCard({ onOpenDeck, view }: { onOpenDeck: OpenDeck; view: MatchView }) {
-  const { currentUserId, entry, isPlayer, isResultEntryLocked, isResultKnown, lockedReason, match, result } = view;
+  const { currentUserId, entry, isPhone, isPlayer, isResultEntryLocked, isResultKnown, lockedReason, match, result } = view;
   // Until the result reads, nothing here can say whose deck shows or what to pick (#780).
   const hasNoDecks = result?.status === "forfeit" || result?.status === "cancelled";
   if (!isResultKnown || hasNoDecks || !match.playerOne || !match.playerTwo) {
@@ -2398,10 +2545,10 @@ function DecksCard({ onOpenDeck, view }: { onOpenDeck: OpenDeck; view: MatchView
   return (
     <section aria-labelledby="match-decks-heading" className="box psl-match-panel">
       <div className="psl-match-panel-head">
-        <h2 className="psl-match-panel-title" id="match-decks-heading">
+        <h2 className="psl-season-panel-title" id="match-decks-heading">
           Decks
         </h2>
-        {hasLinks ? <small className="psl-match-panel-note">Open in the deck viewer</small> : null}
+        {hasLinks && !isPhone ? <small className="psl-match-panel-note">Open in the deck viewer</small> : null}
       </div>
       <dl className="psl-match-facts">
         {players.map((player) => {
@@ -2428,11 +2575,11 @@ function HowResultsWork() {
   return (
     <section aria-labelledby="match-how-heading" className="box psl-match-panel">
       <div className="psl-match-panel-head">
-        <h2 className="psl-match-panel-title" id="match-how-heading">
+        <h2 className="psl-season-panel-title" id="match-how-heading">
           How results work
         </h2>
       </div>
-      <p className="psl-match-lead">
+      <p className="psl-match-how">
         Best of three: <b>2–0</b> or <b>2–1</b>. One player enters the result and the other confirms it or disputes it; a
         commissioner settles a dispute. An entry nobody answers <b>confirms on its own</b> at the end of the week, or 48
         hours after it was entered if that's later.

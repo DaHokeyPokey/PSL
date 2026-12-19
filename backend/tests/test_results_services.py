@@ -1227,6 +1227,8 @@ def test_match_result_shows_submitted_decks_only_to_allowed_viewers(
             [schedule],
             [participants[viewer]] if viewer in participants else [],
             [result],
+            # The players' time zones, for the same viewers who see pending entries (D-214).
+            *([[]] if viewer != "member" else []),
             list(submissions.values()),
             # Looked up only for the decks this viewer may see.
             *([[*deck_cards]] if shown_decks else []),
@@ -1279,6 +1281,18 @@ def test_match_result_shows_submitted_decks_only_to_allowed_viewers(
     } == {name: f"Deck {name}" if name in shown_decks else None for name in by_submitter}
 
 
+def _result_view(db: FakeResultsSession, world: SimpleNamespace, viewer: User, *roles: GlobalRole) -> Any:
+    return asyncio.run(
+        get_match_result_view(
+            db,
+            season_id=world.season.id,
+            match_id=world.match.id,
+            actor_user_id=viewer.id,
+            actor_global_roles=roles,
+        )
+    )
+
+
 @pytest.mark.parametrize("finalized", [False, True])
 def test_a_match_with_no_result_answers_no_result_and_whether_it_is_locked(
     finalized: bool,
@@ -1288,18 +1302,17 @@ def test_a_match_with_no_result_answers_no_result_and_whether_it_is_locked(
     if finalized:
         world.season.regular_season_finalized_at = ENTERED_AT
     db = FakeResultsSession(
-        execute_results=[[world.season], [world.match], [world.schedule], [world.one_participant], []]
+        execute_results=[
+            [world.season],
+            [world.match],
+            [world.schedule],
+            [world.one_participant],
+            [],
+            [],
+        ]
     )
 
-    view = asyncio.run(
-        get_match_result_view(
-            db,
-            season_id=world.season.id,
-            match_id=world.match.id,
-            actor_user_id=world.one.id,
-            actor_global_roles=(),
-        )
-    )
+    view = _result_view(db, world, world.one)
 
     assert view.context is None
     assert view.locked_reason == (
@@ -1307,6 +1320,99 @@ def test_a_match_with_no_result_answers_no_result_and_whether_it_is_locked(
         if finalized
         else None
     )
+    assert db.execute_results == []
+
+
+@pytest.mark.parametrize("kind", list(SeasonScheduleKind))
+@pytest.mark.parametrize(
+    ("viewer", "shown"),
+    [
+        ("one", True),
+        ("two", True),
+        ("commissioner", True),
+        ("admin", True),
+        ("member", False),
+        # Manages another season, and only plays in this one.
+        ("other_commissioner", False),
+    ],
+)
+def test_a_match_shows_its_players_time_zones_only_to_them_and_the_managers(
+    viewer: str, shown: bool, kind: SeasonScheduleKind
+) -> None:
+    # D-214: the players agree a time with each other, and managers set one for them.
+    world = _two_players(kind=kind)
+    viewers = {
+        "one": (world.one, world.one_participant),
+        "two": (world.two, world.two_participant),
+        "commissioner": (world.commissioner, world.commissioner_participant),
+        "admin": (_user(username="admin"), None),
+    }
+    if viewer not in viewers:
+        member = _user(username=viewer)
+        viewers[viewer] = (member, _participant(season_id=world.season.id, user_id=member.id))
+    actor, participant = viewers[viewer]
+    # The later-match check finds the match's bracket row again.
+    playoff_rows = [*world.bracket_lookups, world.bracket_lookups[0]] if world.bracket_lookups else []
+    db = FakeResultsSession(
+        execute_results=[
+            [world.season],
+            [world.match],
+            [world.schedule],
+            [participant] if participant else [],
+            [],
+            *playoff_rows,
+            # Looked up only for who may see them; Player Two never saved a zone.
+            *([[(world.two.id, None), (world.one.id, "America/Chicago")]] if shown else []),
+        ]
+    )
+
+    view = _result_view(db, world, actor, *((GlobalRole.ADMIN,) if viewer == "admin" else ()))
+
+    assert (view.player_one.user_id, view.player_one.time_zone) == (
+        world.one.id,
+        "America/Chicago" if shown else None,
+    )
+    assert (view.player_two.user_id, view.player_two.time_zone) == (world.two.id, None)
+    assert db.execute_results == []
+
+
+def test_a_match_with_an_empty_seat_shows_only_its_one_players_time_zone() -> None:
+    world = _two_players()
+    world.match.player_two_user_id = None
+    db = FakeResultsSession(
+        execute_results=[
+            [world.season],
+            [world.match],
+            [world.schedule],
+            [world.one_participant],
+            [],
+            [(world.one.id, "America/Chicago")],
+        ]
+    )
+
+    view = _result_view(db, world, world.one)
+
+    assert view.player_one.time_zone == "America/Chicago"
+    assert view.player_two is None
+
+
+def test_a_bye_has_no_players_to_show_a_time_zone_for() -> None:
+    world = _two_players()
+    world.match.player_one_user_id = world.match.player_two_user_id = None
+    world.match.bye_user_id = world.one.id
+    db = FakeResultsSession(
+        execute_results=[
+            [world.season],
+            [world.match],
+            [world.schedule],
+            [world.commissioner_participant],
+            [],
+        ]
+    )
+
+    view = _result_view(db, world, world.commissioner)
+
+    assert (view.player_one, view.player_two) == (None, None)
     assert db.execute_results == []
 
 
