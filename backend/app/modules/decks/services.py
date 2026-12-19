@@ -42,11 +42,11 @@ from app.modules.decks.profile_decks import (
     _build_group_results,
     _copy_name,
     _cover_change_metadata,
+    _current_save_cards,
     _draft_check_result,
     _flush_profile_deck_name,
     _groups_version,
     _is_basic_land,
-    _is_stale_deck_save,
     _kept_cover,
     _load_card_printings,
     _load_draft_detail_rows,
@@ -1054,10 +1054,12 @@ async def save_season_deck_cards(
             for selected_card, card, set_record in existing_rows
         }
         # As in a profile deck save; a pool change fitting the deck changes its version too (#810).
-        if _is_stale_deck_save(
+        current_cards = _current_save_cards(
             version, cards, {selected_card.id: card.id for selected_card, card, _ in existing_rows}
-        ):
+        )
+        if current_cards is None:
             raise SeasonDeckStaleError()
+        cards = current_cards
 
         seen_selected_card_ids: set[uuid.UUID] = set()
         new_card_printing_ids = {

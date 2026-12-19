@@ -7290,8 +7290,16 @@ async def _seed_open_deck(sessionmaker: Any, kind: str) -> SimpleNamespace:
         )
     letters = {card_id: letter for letter, card_id in cards.items()}
 
+    def answer(detail: Any) -> SimpleNamespace:
+        """The deck's version, its save list as answered, and its cards by letter."""
+        selected = [card for group in detail.groups for card in group.selected_cards]
+        return SimpleNamespace(
+            version=detail.version,
+            draft=[ProfileDeckSaveCard(card.selected_card_id, card.card.id) for card in selected],
+            letters=sorted(letters[card.card.id] for card in selected),
+        )
+
     async def load() -> SimpleNamespace:
-        """The deck's version, its save list as loaded, and its cards by letter."""
         async with sessionmaker() as session:
             detail: Any = (
                 await profile_decks.get_profile_deck(session, user_id=world.one_id, deck_id=deck.id)
@@ -7304,21 +7312,16 @@ async def _seed_open_deck(sessionmaker: Any, kind: str) -> SimpleNamespace:
                     deck_id=deck.id,
                 )
             )
-        selected = [card for group in detail.groups for card in group.selected_cards]
-        return SimpleNamespace(
-            version=detail.version,
-            draft=[ProfileDeckSaveCard(card.selected_card_id, card.card.id) for card in selected],
-            letters=sorted(letters[card.card.id] for card in selected),
-        )
+        return answer(detail)
 
-    async def save(draft: list[ProfileDeckSaveCard], version: str | None) -> None:
+    async def save(draft: list[ProfileDeckSaveCard], version: str | None) -> SimpleNamespace:
         async with sessionmaker() as session:
-            if kind == "profile":
+            detail: Any = (
                 await profile_decks.save_profile_deck_cards(
                     session, user_id=world.one_id, deck_id=deck.id, cards=draft, version=version
                 )
-            else:
-                await deck_services.save_season_deck_cards(
+                if kind == "profile"
+                else await deck_services.save_season_deck_cards(
                     session,
                     season_id=world.season_id,
                     actor_user_id=world.one_id,
@@ -7326,6 +7329,8 @@ async def _seed_open_deck(sessionmaker: Any, kind: str) -> SimpleNamespace:
                     cards=draft,
                     version=version,
                 )
+            )
+        return answer(detail)
 
     return SimpleNamespace(
         world=world,
@@ -7370,6 +7375,29 @@ def test_an_older_tabs_deck_save_keeps_the_card_another_tab_added_in_postgres(
         without_a = [card for card in current.draft if card.card_printing_id != page.cards["a"]]
         await page.save(without_a, current.version)
         assert (await page.load()).letters == ["b", "c"]
+
+    integration_loop.run_until_complete(play())
+
+
+@pytest.mark.usefixtures("postgres_engine")
+@pytest.mark.parametrize("kind", ["profile", "season"])
+def test_two_tabs_saving_the_same_change_share_its_entries_and_version_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop, kind: str
+) -> None:
+    # The second tab's list equals the cards the first one saved, so it leaves them as they are and
+    # the first tab can go on from its own answer (#810).
+    async def play() -> None:
+        page = await _seed_open_deck(db_session.get_sessionmaker(), kind)
+        loaded = await page.load()
+        same_change = [*loaded.draft, page.added("b")]
+        first = await page.save(same_change, loaded.version)
+        second = await page.save(same_change, loaded.version)
+
+        assert first.letters == ["a", "b"]
+        assert set(second.draft) == set(first.draft) == set((await page.load()).draft)
+        assert second.version == first.version
+        third = await page.save([*first.draft, page.added("c")], first.version)
+        assert third.letters == ["a", "b", "c"]
 
     integration_loop.run_until_complete(play())
 

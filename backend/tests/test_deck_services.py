@@ -2422,10 +2422,12 @@ def test_a_deck_save_of_the_cards_the_deck_holds_can_be_repeated(kind: str) -> N
     loaded = _load_kind_deck(world, deck)
     cards = [*_draft_of(loaded), _added(burst)]
 
-    for version in (loaded.version, loaded.version, None):
+    first = _save_kind_deck(world, deck, cards, loaded.version)
+    for version in (loaded.version, None):
         saved = _save_kind_deck(world, deck, cards, version)
         assert _deck_names(saved) == ["Arid Mesa", "Burst Lightning"]
-        assert saved.version == _load_kind_deck(world, deck).version
+        # The entries stay, so the page that saved first still holds the current version.
+        assert saved.version == first.version == _load_kind_deck(world, deck).version
 
 
 @pytest.mark.parametrize("kind", ["profile", "season"])

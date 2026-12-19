@@ -118,25 +118,29 @@ def deck_cards_version(saved_cards: Mapping[uuid.UUID, uuid.UUID]) -> str:
     return hashlib.sha256("\n".join(rows).encode()).hexdigest()
 
 
-def _is_stale_deck_save(
+def _current_save_cards(
     version: str | None,
     cards: list[ProfileDeckSaveCard],
     saved_cards: Mapping[uuid.UUID, uuid.UUID],
-) -> bool:
-    """Whether a save's list was built on other cards than the deck holds and would change them.
+) -> list[ProfileDeckSaveCard] | None:
+    """The list a save writes, or None when it was built on other cards than the deck holds.
 
     A list equal to the saved cards, with every entry it names still among them, is safe to
-    repeat: a retry after a lost answer, or two tabs saving the same change (#420).
+    repeat: a retry after a lost answer, or two tabs saving the same change (#420). It becomes the
+    saved entries, so they and their version stay.
     """
     if version == deck_cards_version(saved_cards):
-        return False
-    return Counter(item.card_printing_id for item in cards) != Counter(
-        saved_cards.values()
-    ) or any(
+        return cards
+    if Counter(item.card_printing_id for item in cards) != Counter(saved_cards.values()) or any(
         item.selected_card_id is not None
         and saved_cards.get(item.selected_card_id) != item.card_printing_id
         for item in cards
-    )
+    ):
+        return None
+    return [
+        ProfileDeckSaveCard(selected_card_id=entry_id, card_printing_id=printing_id)
+        for entry_id, printing_id in saved_cards.items()
+    ]
 
 
 def _groups_version(groups: Iterable[ProfileDeckCardGroupResult]) -> str:
@@ -1223,10 +1227,12 @@ async def _write_profile_deck_cards(
         for selected_card, card, set_record in existing_rows
     }
     # Checked under the deck lock and before the entry ids, so an old draft hears the deck changed.
-    if _is_stale_deck_save(
+    current_cards = _current_save_cards(
         version, cards, {selected_card.id: card.id for selected_card, card, _ in existing_rows}
-    ):
+    )
+    if current_cards is None:
         raise ProfileDeckStaleError()
+    cards = current_cards
 
     seen_selected_card_ids: set[uuid.UUID] = set()
     new_card_printing_ids = {

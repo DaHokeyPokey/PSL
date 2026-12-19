@@ -697,7 +697,7 @@ export function requestUrl(input: RequestInfo | URL): URL {
   return new URL(rawUrl, "http://localhost");
 }
 
-export type HeldSave = { answer?: (response: Response) => void };
+export type HeldSave = { answer?: (response: Response | Promise<Response>) => void };
 
 // Serves baseFetch, but holds the save PUT to savePath until the test answers it.
 export function holdSave(

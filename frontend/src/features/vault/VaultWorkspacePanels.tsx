@@ -1050,7 +1050,12 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
                     <p role="status">
                       {activeDeckChange}. Reload it to see the change; reloading drops your unsaved edits.
                     </p>
-                    <button className="button psl-vault-action-button" onClick={reloadActiveDeck} type="button">
+                    <button
+                      className="button psl-vault-action-button"
+                      disabled={isSavingDeck}
+                      onClick={reloadActiveDeck}
+                      type="button"
+                    >
                       Reload
                     </button>
                   </div>

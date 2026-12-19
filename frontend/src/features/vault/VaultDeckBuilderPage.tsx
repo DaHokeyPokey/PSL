@@ -707,7 +707,7 @@ function useVaultWorkspace({
   const isSeasonPoolLoadOutRef = useRef(false);
   // Bumped per deck by each deck detail load, so only that deck's latest load may change it.
   const deckDetailRequestRef = useRef<Record<string, number>>({});
-  // Decks whose own save is out; only a Weekly Add reload loads one before that save answers.
+  // Decks whose own save is out; nothing clears one before that save answers.
   const savingDeckIdsRef = useRef(new Set<string>());
   // Bumped by each deck name reload after a rename, so only the latest one applies (AID-414).
   const deckNameReloadRef = useRef(0);
@@ -976,8 +976,11 @@ function useVaultWorkspace({
   const activeDeckChange = activeDeck ? deckChanges[activeDeck.deckId] : undefined;
   // Read when a confirm step runs, which may be after a Weekly Add marked the deck (#534).
   const deckChangesRef = useRef(deckChanges);
+  // Read when a deck's save answers, which may be after its cards changed.
+  const decksRef = useRef(decks);
   useEffect(() => {
     deckChangesRef.current = deckChanges;
+    decksRef.current = decks;
   });
   const { confirmAction, confirmElements } = useConfirmAction();
 
@@ -1203,14 +1206,13 @@ function useVaultWorkspace({
       void loadSeasonPool(seasonId, currentUserId);
     }
     if (changedDeckIds.length > 0) {
-      // A deck with unsaved edits keeps them and is marked instead (#534); one whose own save is out reloads as before.
+      // A deck with unsaved edits, or whose own save is out, keeps its cards and is marked instead (#534, #810).
       const editedDeckIds = decks
         .filter(
           (deck) =>
             changedDeckIds.includes(deck.deckId) &&
             deck.isLoaded &&
-            !deckCardsMatch(deck.cards, deck.savedCards) &&
-            !savingDeckIdsRef.current.has(deck.deckId)
+            (!deckCardsMatch(deck.cards, deck.savedCards) || savingDeckIdsRef.current.has(deck.deckId))
         )
         .map((deck) => deck.deckId);
       const reloadedDeckIds = changedDeckIds.filter((deckId) => !editedDeckIds.includes(deckId));
@@ -1221,8 +1223,8 @@ function useVaultWorkspace({
         )
       }));
       // The save moved or removed copies in these decks (#335): each loads again, the open one now.
-      // Any load of them sent before the save is stale, open deck or not.
-      for (const deckId of reloadedDeckIds) {
+      // Any load or save of a changed deck sent before this may answer with its older cards, open deck or not.
+      for (const deckId of changedDeckIds) {
         deckDetailRequestRef.current[deckId] = (deckDetailRequestRef.current[deckId] ?? 0) + 1;
       }
       setDecks((currentDecks) =>
@@ -1329,7 +1331,7 @@ function useVaultWorkspace({
         return {};
       }
       // A failed load opened nothing. Otherwise the deck may well show: a change in the other pane makes it stale too,
-      // and so does a load another one overtook or skipped (null), so this page can only say it can't confirm (#797).
+      // and so does a load another one overtook (null), so this page can only say it can't confirm (#797).
       return typeof outcome === "string" ? { refused: true } : { refused: true, unconfirmed: true };
     }
     // Import windows make profile decks only.
@@ -1563,15 +1565,11 @@ function useVaultWorkspace({
   }
 
   // Answers undefined once the deck is loaded, this load's failure message, which the cover gallery shows (#467), or
-  // null when this load was skipped or a newer load of the deck overtook it, so its outcome is that load's (#755).
+  // null when a newer load of the deck overtook it, so its outcome is that load's (#755).
   async function ensureDeckDetailLoaded(deckId: string, { reload = false } = {}): Promise<string | null | undefined> {
     const deck = decks.find((candidate) => candidate.deckId === deckId);
     if (!deck || (!reload && deck.isLoaded)) {
       return;
-    }
-    // A deck's own save loads it when it answers; a load landing first would hide what that save stored.
-    if (!reload && savingDeckIdsRef.current.has(deckId)) {
-      return null;
     }
     // Latest load wins per deck: a reload after a Weekly Add save overtakes a load sent before it.
     const request = (deckDetailRequestRef.current[deckId] ?? 0) + 1;
@@ -1759,16 +1757,26 @@ function useVaultWorkspace({
 
     const sentCards = activeDeck.cards;
     const sentDetailRequest = deckDetailRequestRef.current[activeDeck.deckId] ?? 0;
-    // Cards changed while the save ran stay on the deck as unsaved changes.
-    const takeSavedDeck = (currentDeck: VaultDeck, savedDeck: VaultDeck) => {
-      if (currentDeck.cards === sentCards) {
-        return savedDeck;
+    const takeSavedDeck = (savedDeck: (currentDeck: VaultDeck) => VaultDeck) => {
+      // A Weekly Add changed the deck while this save was out, so the answer may hold its cards from before that (#335).
+      const answerMayBeOld = (deckDetailRequestRef.current[activeDeck.deckId] ?? 0) !== sentDetailRequest;
+      if (answerMayBeOld && decksRef.current.find((deck) => deck.deckId === activeDeck.deckId)?.cards === sentCards) {
+        reloadDeck(activeDeck.deckId);
+        return;
       }
-      // The counter moves only when a Weekly Add reset (#335) or a newer load supersedes this save; that load fills the deck.
-      if ((deckDetailRequestRef.current[currentDeck.deckId] ?? 0) !== sentDetailRequest) {
-        return currentDeck;
+      // Cards changed while the save ran stay on the deck as unsaved changes; on an old answer the deck stays marked.
+      setDecks((currentDecks) =>
+        currentDecks.map((currentDeck) => {
+          if (currentDeck.deckId !== activeDeck.deckId) {
+            return currentDeck;
+          }
+          const nextDeck = savedDeck(currentDeck);
+          return currentDeck.cards === sentCards ? nextDeck : { ...nextDeck, cards: currentDeck.cards };
+        })
+      );
+      if (!answerMayBeOld) {
+        setDeckChanges((changes) => ({ ...changes, [activeDeck.deckId]: undefined }));
       }
-      return { ...savedDeck, cards: currentDeck.cards };
     };
     setIsSavingDeck(true);
     setDeckError(null);
@@ -1778,24 +1786,11 @@ function useVaultWorkspace({
       const cards = saveDeckCardsFromDraft(sentCards.map(deckDraftCardFromDeckCard));
       if (isSeasonWorkspace) {
         const detail = await saveSeasonDeckCards(seasonId!, activeDeck.deckId, cards, activeDeck.version);
-        setDecks((currentDecks) =>
-          currentDecks.map((currentDeck) =>
-            currentDeck.deckId === activeDeck.deckId
-              ? takeSavedDeck(currentDeck, seasonVaultDeckFromDetail(currentDeck, detail))
-              : currentDeck
-          )
-        );
+        takeSavedDeck((currentDeck) => seasonVaultDeckFromDetail(currentDeck, detail));
       } else {
         const detail = await saveProfileDeckCards(activeDeck.deckId, cards, activeDeck.version);
-        setDecks((currentDecks) =>
-          currentDecks.map((currentDeck) =>
-            currentDeck.deckId === activeDeck.deckId
-              ? takeSavedDeck(currentDeck, profileVaultDeckFromDetail(currentDeck, detail))
-              : currentDeck
-          )
-        );
+        takeSavedDeck((currentDeck) => profileVaultDeckFromDetail(currentDeck, detail));
       }
-      setDeckChanges((changes) => ({ ...changes, [activeDeck.deckId]: undefined }));
       setDeckSuccess("Deck saved.");
     } catch (caught) {
       if (
@@ -1803,18 +1798,6 @@ function useVaultWorkspace({
         (caught.error?.code === "profile_deck_stale" || caught.error?.code === "season_deck_stale")
       ) {
         setDeckChanges((changes) => ({ ...changes, [activeDeck.deckId]: REFUSED_SAVE_CHANGED_DECK }));
-        // A Weekly Add reset the deck while this save was out (#335): its draft comes back instead of that reload.
-        if ((deckDetailRequestRef.current[activeDeck.deckId] ?? 0) !== sentDetailRequest) {
-          deckDetailRequestRef.current[activeDeck.deckId] = (deckDetailRequestRef.current[activeDeck.deckId] ?? 0) + 1;
-          setLoadingDeckIds((deckIds) => deckIds.filter((deckId) => deckId !== activeDeck.deckId));
-          setDecks((currentDecks) =>
-            currentDecks.map((currentDeck) =>
-              currentDeck.deckId === activeDeck.deckId
-                ? { ...currentDeck, cards: sentCards, isLoaded: true, savedCards: activeDeck.savedCards, version: activeDeck.version }
-                : currentDeck
-            )
-          );
-        }
       }
       throw new Error(safeDeckPersistenceError(caught, "We could not save this deck."));
     } finally {
