@@ -2418,16 +2418,85 @@ def test_a_deck_save_of_the_cards_the_deck_holds_can_be_repeated(kind: str) -> N
     world = _rename_world()
     mesa, burst, _ = _cover_cards(world)
     deck = _cover_kind_deck(world, kind)
-    _store_deck_cards(world, deck, mesa)
+    _store_deck_cards(world, deck, mesa, mesa)
     loaded = _load_kind_deck(world, deck)
     cards = [*_draft_of(loaded), _added(burst)]
 
     first = _save_kind_deck(world, deck, cards, loaded.version)
+    all_added = [_added(mesa), _added(mesa), _added(burst)]
     for version in (loaded.version, None):
-        saved = _save_kind_deck(world, deck, cards, version)
-        assert _deck_names(saved) == ["Arid Mesa", "Burst Lightning"]
-        # The entries stay, so the page that saved first still holds the current version.
-        assert saved.version == first.version == _load_kind_deck(world, deck).version
+        for repeated in (cards, all_added):
+            saved = _save_kind_deck(world, deck, repeated, version)
+            assert _deck_names(saved) == ["Arid Mesa", "Arid Mesa", "Burst Lightning"]
+            # The entries stay, so the page that saved first still holds the current version.
+            assert set(_draft_of(saved)) == set(_draft_of(first))
+            assert saved.version == first.version == _load_kind_deck(world, deck).version
+
+
+def _refused_deck_save(
+    world: SimpleNamespace,
+    deck: ProfileDeck | SeasonDeck,
+    cards: list[profile_decks.ProfileDeckSaveCard],
+    version: str | None,
+) -> tuple[int, str]:
+    try:
+        _save_kind_deck(world, deck, cards, version)
+    except (deck_services.ProfileDeckServiceError, deck_services.SeasonDeckServiceError) as refusal:
+        return refusal.status_code, refusal.code
+    pytest.fail("The save went through.")
+
+
+@pytest.mark.parametrize("kind", ["profile", "season"])
+def test_a_deck_save_naming_an_entry_twice_is_refused_whatever_its_version(kind: str) -> None:
+    world = _rename_world()
+    mesa, burst, _ = _cover_cards(world)
+    deck = _cover_kind_deck(world, kind)
+    _store_deck_cards(world, deck, mesa, mesa)
+    loaded = _load_kind_deck(world, deck)
+    first = _save_kind_deck(world, deck, [*_draft_of(loaded), _added(burst)], loaded.version)
+    one_mesa, _other_mesa, saved_burst = _draft_of(first)
+
+    # As many Arid Mesa as the deck holds, but one entry named twice in place of the other.
+    for version in (first.version, loaded.version, None):
+        assert _refused_deck_save(world, deck, [one_mesa, one_mesa, saved_burst], version) == (
+            422,
+            f"duplicate_{kind}_deck_selected_card",
+        )
+    # A list that differs from the deck still hears the deck changed first.
+    assert _refused_deck_save(world, deck, [one_mesa, one_mesa], loaded.version) == (
+        409,
+        f"{kind}_deck_stale",
+    )
+
+    kept = _load_kind_deck(world, deck)
+    assert (set(_draft_of(kept)), kept.version) == (set(_draft_of(first)), first.version)
+    audits = [item for item in world.db.added if isinstance(item, AuditLog)]
+    assert [(audit.outcome, (audit.metadata_json or {}).get("reason")) for audit in audits] == [
+        (AuditOutcome.SUCCEEDED, None),
+        *[(AuditOutcome.FAILED, f"duplicate_{kind}_deck_selected_card")] * 3,
+        (AuditOutcome.FAILED, f"{kind}_deck_stale"),
+    ]
+
+
+@pytest.mark.parametrize("kind", ["profile", "season"])
+def test_an_old_deck_save_with_equal_counts_but_a_wrong_entry_is_stale(kind: str) -> None:
+    world = _rename_world()
+    mesa, burst, _ = _cover_cards(world)
+    deck = _cover_kind_deck(world, kind)
+    _store_deck_cards(world, deck, mesa, mesa)
+    loaded = _load_kind_deck(world, deck)
+    first = _save_kind_deck(world, deck, [*_draft_of(loaded), _added(burst)], loaded.version)
+    one_mesa, _other_mesa, saved_burst = _draft_of(first)
+
+    unknown_entry = profile_decks.ProfileDeckSaveCard(uuid.uuid4(), mesa.id)
+    wrong_printing = profile_decks.ProfileDeckSaveCard(saved_burst.selected_card_id, mesa.id)
+    for wrong in (unknown_entry, wrong_printing):
+        for version in (loaded.version, None):
+            assert _refused_deck_save(world, deck, [one_mesa, wrong, _added(burst)], version) == (
+                409,
+                f"{kind}_deck_stale",
+            )
+    assert _load_kind_deck(world, deck).version == first.version
 
 
 @pytest.mark.parametrize("kind", ["profile", "season"])

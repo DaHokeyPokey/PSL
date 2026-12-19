@@ -137,6 +137,10 @@ def _current_save_cards(
         for item in cards
     ):
         return None
+    named_entries = [item.selected_card_id for item in cards if item.selected_card_id is not None]
+    if len(set(named_entries)) < len(named_entries):
+        # Not a repeat: the save's own check refuses an entry listed twice.
+        return cards
     return [
         ProfileDeckSaveCard(selected_card_id=entry_id, card_printing_id=printing_id)
         for entry_id, printing_id in saved_cards.items()
