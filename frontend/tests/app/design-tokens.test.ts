@@ -1281,6 +1281,8 @@ describe("app header, phone menu and shared pieces (#790)", () => {
       "--psl-chip-purple-border": "rgba(141, 104, 204, 0.6)",
       "--psl-chip-purple-text": "#e2d6f6",
       "--psl-chip-done-bg": "rgba(201, 163, 95, 0.16)",
+      "--psl-import-exact-text": "#8fc79a",
+      "--psl-import-inferred-text": "#9fb6c8",
       "--psl-deck-link": "#9cc3ea",
       "--psl-dot-good": "#7fb08a",
       "--psl-dot-bad": "#d26a4b",
@@ -1299,6 +1301,8 @@ describe("app header, phone menu and shared pieces (#790)", () => {
       "--psl-chip-purple-text",
       "--psl-error-text",
       "--psl-info-text",
+      "--psl-import-exact-text",
+      "--psl-import-inferred-text",
       "--psl-deck-link",
       "--psl-warning-text"
     ]) {

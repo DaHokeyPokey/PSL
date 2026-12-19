@@ -192,6 +192,15 @@ export function resultsCount(text: string) {
     element?.classList.contains("psl-vault-results-count") === true && element.textContent === text;
 }
 
+// The Weekly Add's Save button with its count of picks (#702); the confirm step's button is plain "Save Weekly Add".
+export const SAVE_WEEKLY_ADD = /^Save Weekly Add · \d+$/;
+
+// A Weekly Add meter's text, bold numbers and all: "This week 12 of 84 used" or "Season 87 of 84 · 3 over" (#702).
+export function weeklyAddStat(text: string) {
+  return (_content: string, element: Element | null) =>
+    element?.classList.contains("psl-weekly-add-stat") === true && element.textContent === text;
+}
+
 // A Collection's set row reads "Magic 2010: 2 / 249" over its bar (#788).
 export function setCompletionRow(text: string) {
   return (_content: string, element: Element | null) =>

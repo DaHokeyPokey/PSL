@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useId, useRef, type FormEvent, type ReactNode } from "react";
 
+import { Meter } from "../../components/Meter";
 import type { DeckOwnershipCheckStatus } from "../decks/deckDrafts";
 import { boldCounts, deckCardCountLabel } from "./VaultCardPresentation";
 
@@ -286,7 +287,7 @@ export function ActiveDeckHeader({
           </li>
           {deck.minimumCardCount === null ? null : (
             <li aria-hidden="true" className="psl-active-deck-meter">
-              <i style={{ width: `${Math.min(100, (deck.cardCount / Math.max(1, deck.minimumCardCount)) * 100)}%` }} />
+              <Meter max={deck.minimumCardCount} value={deck.cardCount} />
             </li>
           )}
           {shortBy > 0 ? <li className="psl-active-deck-short">{shortBy} short</li> : null}

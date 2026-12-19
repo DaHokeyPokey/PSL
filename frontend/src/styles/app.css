@@ -55,6 +55,7 @@
   --field-bg: #120e0b;
   --danger-text: #ec9a80;
   --danger-border: rgba(210, 106, 75, 0.6);
+  --psl-meter-over: #d26a4b;
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
@@ -117,6 +118,9 @@
   --psl-chip-purple-border: rgba(141, 104, 204, 0.6);
   --psl-chip-purple-text: #e2d6f6;
   --psl-chip-done-bg: rgba(201, 163, 95, 0.16);
+  /* The import rows' status words (#794). */
+  --psl-import-exact-text: #8fc79a;
+  --psl-import-inferred-text: #9fb6c8;
   /* The mockups' Dispute chip, warning strip, season emblem and table rows (#785). The emblem is a dark seal in both themes. */
   --psl-chip-red-bg: rgba(135, 59, 44, 0.3);
   --psl-banner-red-bg: rgba(135, 59, 44, 0.22);
@@ -173,6 +177,7 @@
   --field-bg: var(--input-bg);
   --danger-text: #873b2c;
   --danger-border: rgba(135, 59, 44, 0.6);
+  --psl-meter-over: #873b2c;
   --psl-blue-soft: rgba(39, 77, 115, 0.16);
   --psl-green-soft: rgba(45, 95, 63, 0.15);
   --psl-red-soft: rgba(135, 59, 44, 0.14);
@@ -194,6 +199,8 @@
   --psl-chip-purple-border: rgba(74, 45, 115, 0.55);
   --psl-chip-purple-text: #4a2d73;
   --psl-chip-done-bg: rgba(138, 100, 32, 0.16);
+  --psl-import-exact-text: #2d5f3f;
+  --psl-import-inferred-text: #274d73;
   --psl-chip-red-bg: rgba(135, 59, 44, 0.2);
   --psl-banner-red-bg: rgba(135, 59, 44, 0.14);
   --psl-deck-link: #274d73;
@@ -2324,6 +2331,14 @@ a.button:where(:hover, :focus-visible) {
 
 .button.is-small.psl-button-icon {
   width: 1.875rem;
+}
+
+/* A list footer's ‹ ›, 26px (#702). */
+.button.psl-button-mini {
+  width: 1.625rem;
+  height: 1.625rem;
+  min-block-size: 1.625rem;
+  font-family: var(--psl-font-ui);
 }
 
 /* The mockups' week steps (#785): 32 by 34 beside a week field, 36 by 30 in a panel's head. */
@@ -10563,6 +10578,19 @@ html.psl-document-vault {
   white-space: nowrap;
 }
 
+/* A bar with links beside its count keeps them together at the start (#702). */
+.psl-vault-results-count:has(+ .psl-vault-results-actions) {
+  margin-right: 0;
+}
+
+.psl-vault-results-actions {
+  display: flex;
+  flex-wrap: wrap;
+  margin-right: auto;
+  gap: 0.5rem;
+  white-space: nowrap;
+}
+
 .psl-vault-results-count b {
   color: var(--text-primary);
   font-weight: 600;
@@ -10786,6 +10814,28 @@ html.psl-document-vault {
   color: var(--text-primary);
 }
 
+/* The Weekly Add's Add under a card that isn't picked, where its stepper will be (#702). */
+.psl-vault-card-add {
+  box-sizing: border-box;
+  height: 1.75rem;
+  min-block-size: 1.75rem;
+  margin-top: 0.3125rem;
+  padding: 0;
+  border: 1px dashed var(--border-color-strong);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--psl-font-ui);
+  font-size: 0.78125rem;
+  cursor: pointer;
+}
+
+.psl-vault-card-add:hover,
+.psl-vault-card-add:focus-visible {
+  border-color: var(--accent-gold);
+  color: var(--text-primary);
+}
+
 /* The table's stepper is 24×72 (#788). */
 .psl-vault-card-table .psl-vault-card-stepper {
   width: 4.5rem;
@@ -10887,19 +10937,28 @@ html.psl-document-vault {
 }
 
 .psl-active-deck-meter {
-  position: relative;
   flex: 1 1 6rem;
+}
+
+/* The mockups' .meter, components/Meter.tsx: the open deck's size, a Collection's sets and the Weekly Add's limits. */
+.psl-meter {
+  position: relative;
+  display: block;
   height: 0.5rem;
   overflow: hidden;
   border-radius: 4px;
   background: var(--surface-overlay);
 }
 
-.psl-active-deck-meter > i {
+.psl-meter > i {
   position: absolute;
   inset: 0 auto 0 0;
   border-radius: inherit;
   background: var(--accent-gold);
+}
+
+.psl-meter.is-over > i {
+  background: var(--psl-meter-over);
 }
 
 /* A Collection's set completion (the mockup's .setdone, #788): sets in two columns beside the value. */
@@ -10933,8 +10992,7 @@ html.psl-document-vault {
   white-space: nowrap;
 }
 
-.psl-collection-sets-list .psl-active-deck-meter {
-  display: block;
+.psl-collection-sets-list .psl-meter {
   height: 0.375rem;
   margin-top: 0.25rem;
 }
@@ -11842,8 +11900,7 @@ td > .psl-included-tag {
   gap: 1rem;
 }
 
-.psl-vault-card-header-actions,
-.psl-vault-selection-actions {
+.psl-vault-card-header-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -11861,7 +11918,6 @@ td > .psl-included-tag {
   gap: 0.2rem;
 }
 
-.button.psl-vault-selection-button,
 .button.psl-vault-source-switch-button {
   min-width: 0;
   white-space: nowrap;
@@ -12499,6 +12555,13 @@ td > .psl-included-tag {
   font-size: 1.12rem;
 }
 
+/* A lone tile keeps the size it has beside another, in the middle, instead of filling the pane. */
+.psl-source-home-card:only-child {
+  grid-column: 1 / -1;
+  justify-self: center;
+  width: calc(50% - 0.5rem);
+}
+
 /* /vault's season modules name their season under the module name (#471). */
 .psl-source-home-card-text {
   display: grid;
@@ -12774,118 +12837,394 @@ td > .psl-included-tag {
   width: 100%;
 }
 
-/* The import form is taller than other dialogs, so it scrolls instead of leaving small screens. */
-.psl-vault-modal:has(.psl-import-wizard) {
-  max-height: calc(100dvh - 2rem);
+/* The Weekly Add (#702), frames 4 to 6 of the card search mockup: one header row over content that reaches the edges.
+   The panel is the mockup's 1440px frame in the page's dialog, and the whole of its own window. The import shares the
+   panel and its header row (#794). */
+.psl-headed-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.psl-vault-modal.psl-headed-panel {
+  gap: 0;
+  width: min(90rem, 100%);
+  padding: 0;
+  border-color: var(--border-color-strong);
+  border-radius: 10px;
+  background: var(--bg-primary);
+}
+
+/* The cards and the picks each scroll under the header, so the panel keeps one height. */
+.psl-vault-modal.psl-headed-panel:has(> .psl-weekly-add-vault) {
+  height: calc(100dvh - 2rem);
+}
+
+/* Its panes scroll on their own; Bulma would draw an empty page scrollbar beside them. */
+html:has(.psl-viewer-window.has-own-header) {
   overflow-y: auto;
 }
 
-.psl-import-wizard {
-  display: grid;
-  gap: 0.75rem;
-  min-width: 0;
-  margin: 0;
+.psl-main:has(> .container > .psl-viewer-window.has-own-header) {
   padding: 0;
-  border: 0;
 }
 
-.psl-import-step-heading {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 700;
+.psl-main > .container:has(> .psl-viewer-window.has-own-header) {
+  max-width: none;
 }
 
-.psl-import-fieldset {
+.psl-viewer-window.has-own-header > .psl-headed-panel {
+  height: 100dvh;
+}
+
+.psl-headed-panel > .psl-window-blocked-note {
+  flex: none;
+  margin: 0.75rem 1rem;
+}
+
+.psl-panel-header {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
-  gap: 0.5rem 1rem;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-primary);
 }
 
-.psl-import-wizard .radio {
+.psl-panel-header > img {
+  flex: none;
+  width: 2.375rem;
+  height: 2.375rem;
+}
+
+.psl-panel-header > .psl-panel-title {
+  margin: 0 0.25rem 0 0;
+  color: var(--text-primary);
+  font-family: var(--psl-font-display);
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: normal;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.psl-weekly-add-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 9.375rem;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: normal;
+  white-space: nowrap;
+}
+
+.psl-weekly-add-stat b,
+.psl-weekly-add-sentence b {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.psl-weekly-add-stat.is-over b {
+  color: var(--danger-text);
+}
+
+.psl-weekly-add-stat > .psl-meter {
+  height: 0.375rem;
+}
+
+/* The mockups' .badge: a 28px pill for a deadline, red with a lock once it has passed (#702). */
+.psl-badge {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.375rem;
+  min-height: 1.75rem;
+  padding: 0.125rem 0.625rem;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 14px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+  line-height: normal;
+  white-space: nowrap;
+}
+
+.psl-badge.is-locked {
+  border-color: var(--danger-border);
+  background: var(--psl-red-soft);
+}
+
+.psl-weekly-add-sentence {
   margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.90625rem;
 }
 
-.psl-import-drop-zone {
-  display: grid;
-  gap: 0.5rem;
-  padding: 1rem;
-  border: 1px dashed var(--psl-border-soft);
-  border-radius: 12px;
-}
-
-.psl-import-selected-file {
+/* The buttons wrap to the next line together, at its end. */
+.psl-panel-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  overflow-wrap: anywhere;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  margin-left: auto;
 }
 
-/* Workbook and sheet names can be long unbroken strings; wrap them anywhere so phones never scroll sideways. */
-.psl-import-worksheet-step {
-  overflow-wrap: anywhere;
-}
-
-.psl-import-worksheet-list {
-  display: grid;
-  gap: 0.5rem;
-  min-width: 0;
+/* The mockups' .errstrip: what is wrong, edge to edge under a header row (#702). */
+.psl-error-strip {
+  flex: none;
   margin: 0;
-  padding: 0;
-  border: 0;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--danger-border);
+  background: var(--psl-red-soft);
+  color: var(--psl-error-text);
+  font-size: 0.84375rem;
 }
 
-/* Six review columns need more room than the source form; the table still scrolls sideways on phones. */
-.psl-vault-modal:has(.psl-import-review) {
-  width: min(64rem, 100%);
-  /* A shrinkable track, so the wide table scrolls inside its container instead of widening the dialog. */
-  grid-template-columns: minmax(0, 1fr);
+.psl-weekly-add-vault {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr) 20rem;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
 }
 
-/* The Weekly Add picker holds the Vault filter bar and a card grid, so it needs a wide, scrolling dialog. */
-.psl-vault-modal:has(.psl-weekly-add-vault) {
-  width: min(72rem, 100%);
-  max-height: calc(100dvh - 2rem);
-  overflow-y: auto;
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.psl-weekly-add-vault,
 .psl-weekly-add-cards {
   display: grid;
-  gap: 0.75rem;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--border-color);
 }
 
-/* A Bulma input fills its cell, so without a width the picks table could squeeze the Qty column shut. */
-.psl-weekly-add-quantity {
-  width: 5rem;
+/* The Vault's rows without its panel's box: here the pane is the box. */
+.psl-weekly-add-cards > .psl-vault-search-panel {
+  gap: 0.625rem;
+  padding: 0.75rem 0.875rem 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
-.psl-import-summary {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
-  gap: 0.5rem 1rem;
+.psl-weekly-add-cards .psl-vault-results-bar {
+  margin-inline: -0.875rem;
+  padding: 0.5rem 0.875rem;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.psl-weekly-add-cards > .psl-vault-card-scroll-area {
+  height: 100%;
+  max-height: none;
+  padding: 0.875rem;
+  scrollbar-gutter: auto;
+}
+
+.psl-weekly-add-picks {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--psl-panel-bg);
+}
+
+/* Inside the list's edges: it fills its side of the window, so an outer glow would be cut off. */
+.psl-weekly-add-picks.psl-deck-drop-target {
+  box-shadow: inset 0 0 0 2px rgba(214, 168, 73, 0.5);
+}
+
+.psl-weekly-add-picks.psl-deck-drop-target-active {
+  background: rgba(214, 168, 73, 0.08);
+  box-shadow: inset 0 0 0 3px var(--accent-gold);
+}
+
+.psl-weekly-add-picks > :is(h2, h3) {
   margin: 0;
+  padding: 0.875rem 1rem 0.25rem;
+  color: var(--text-primary);
+  font-family: var(--psl-font-display);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: normal;
+  text-transform: uppercase;
+}
+
+.psl-weekly-add-picks-count {
+  padding: 0 1rem 0.625rem;
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: normal;
+}
+
+.psl-weekly-add-picks p {
+  margin: 0;
+}
+
+.psl-weekly-add-picks > .psl-weekly-add-no-picks {
+  padding: 0.5625rem 1rem;
+  color: var(--text-secondary);
+  font-size: 0.84375rem;
+}
+
+.psl-weekly-add-picks > ul {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  scrollbar-width: thin;
+}
+
+.psl-weekly-add-pick {
+  display: grid;
+  grid-template-columns: 4.625rem minmax(0, 1fr) auto 1.125rem;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5625rem 1rem;
+  border-bottom: 1px solid rgba(201, 163, 95, 0.08);
+  font-size: 0.84375rem;
+  line-height: normal;
   overflow-wrap: anywhere;
 }
 
-.psl-import-summary dt {
-  color: var(--psl-text-muted);
-  font-size: 0.85rem;
+.psl-weekly-add-pick small {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
 }
 
-.psl-import-summary dd {
+.psl-weekly-add-pick .psl-vault-card-stepper {
+  height: 1.625rem;
   margin: 0;
-  font-weight: 700;
+}
+
+.psl-weekly-add-pick .psl-vault-card-step-button {
+  min-block-size: 1.5rem;
+}
+
+.psl-weekly-add-pick .select.is-small,
+.psl-weekly-add-pick .select.is-small select {
+  height: 1.625rem;
+  min-block-size: 1.625rem;
+  font-size: 0.75rem;
+}
+
+.psl-weekly-add-pick .select.is-small select {
+  padding: 0 1.5rem 0 0.5rem;
+}
+
+/* × keeps its 24px target (#684), centered over the mockup's 18px column. */
+.psl-weekly-add-pick > .psl-icon-action {
+  margin-inline: -0.1875rem;
+  color: var(--text-secondary);
+}
+
+/* The mockups' .picksfoot: a list's range at its start and ‹ › at its end (#702). */
+.psl-list-pager {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.625rem 1rem;
+  border-top: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: 0.78125rem;
+}
+
+.psl-list-pager > p {
+  margin-right: auto;
+}
+
+.psl-weekly-add-message {
+  display: grid;
+  gap: 0.5rem;
+  min-height: 0;
+  padding: 1rem 1.25rem 1.375rem;
+  overflow-y: auto;
+}
+
+.psl-weekly-add-message > p {
+  margin: 0;
+}
+
+/* Three columns, or as many 12rem ones as fit. */
+.psl-weekly-add-locked-items {
+  margin: 0;
+  padding: 0;
+  columns: 3 12rem;
+  font-size: 0.875rem;
+  list-style: none;
+}
+
+.psl-weekly-add-locked-items > li {
+  padding: 0.3125rem 0;
+  border-bottom: 1px solid rgba(201, 163, 95, 0.08);
+  break-inside: avoid;
+}
+
+.psl-weekly-add-locked-items b {
+  margin-right: 0.125rem;
+  color: var(--accent-gold-hover);
+  font-weight: 600;
+}
+
+.psl-weekly-add-locked-items small {
+  color: var(--text-secondary);
+}
+
+/* On a phone, or a screen too short for two panes under the header, the panel scrolls as one: the cards keep their own
+   scroll area, as before, and the picks follow them. */
+@media screen and (max-width: 768px), screen and (max-height: 480px) {
+  .psl-vault-modal.psl-headed-panel:has(> .psl-weekly-add-vault),
+  .psl-viewer-window.has-own-header > .psl-headed-panel {
+    height: auto;
+  }
+
+  .psl-weekly-add-vault {
+    flex: none;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+  }
+
+  .psl-weekly-add-cards {
+    border-right: 0;
+  }
+
+  .psl-weekly-add-cards > .psl-vault-card-scroll-area {
+    height: auto;
+    max-height: clamp(24rem, calc(100vh - 21rem), 58rem);
+  }
+
+  .psl-weekly-add-picks {
+    border-top: 1px solid var(--border-color);
+  }
+
+  .psl-weekly-add-picks > ul,
+  .psl-weekly-add-message {
+    flex: none;
+    overflow-y: visible;
+  }
+}
+
+/* The header wraps on a phone, with the two meters on its first line (#674). */
+@media screen and (max-width: 768px) {
+  .psl-weekly-add-stat {
+    flex: 1 1 calc(50% - 0.5rem);
+    order: -1;
+    min-width: 0;
+    white-space: normal;
+  }
+
+  .psl-badge {
+    white-space: normal;
+  }
 }
 
 /* The export dialog's formats (#274): name and use on the left, Download (and Copy) on the right. */
@@ -12914,67 +13253,850 @@ td > .psl-included-tag {
   gap: 0.5rem;
 }
 
-.psl-import-filters,
-.psl-import-readiness,
-.psl-import-pager {
+/* The import (#794), frames 1 to 6 of its mockup: where it is and the step's buttons in the header row, over a step that
+   scrolls on its own. */
+.psl-vault-modal.psl-headed-panel:has(> .psl-import-body) {
+  width: min(68.75rem, 100%);
+}
+
+.psl-import-steps {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.375rem;
+  margin: 0;
+  padding: 0;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: normal;
+  list-style: none;
 }
 
-.psl-import-review-table td {
+.psl-import-steps > li {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.psl-import-steps > li + li::before {
+  width: 0.75rem;
+  height: 1px;
+  background: var(--border-color-strong);
+  content: "";
+}
+
+.psl-import-steps > li > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  height: 1.75rem;
+  padding: 0 0.625rem 0 0.25rem;
+  border-radius: 14px;
+  white-space: nowrap;
+}
+
+.psl-import-steps i {
+  display: grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font-size: 0.6875rem;
+  font-style: normal;
+  font-weight: 700;
+}
+
+.psl-import-steps > .is-done i {
+  border-color: var(--accent-gold);
+  background: var(--psl-chip-done-bg);
+  color: var(--accent-gold-hover);
+}
+
+.psl-import-steps > [aria-current] > span {
+  background: var(--psl-chip-done-bg);
+  color: var(--accent-gold-hover);
+  box-shadow: inset 0 0 0 1px var(--accent-gold);
+}
+
+.psl-import-steps > [aria-current] i {
+  border-color: var(--accent-gold);
+  background: var(--accent-gold);
+  color: var(--interactive-text);
+}
+
+.psl-import-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  line-height: normal;
+}
+
+/* The step is laid out by its own grid; a fieldset's inner box doesn't reliably fill a set height. */
+.psl-import-body > form,
+.psl-import-wizard {
+  display: contents;
+}
+
+/* Workbook and sheet names can be long unbroken strings; wrap them anywhere so phones never scroll sideways. */
+.psl-import-worksheet-step {
   overflow-wrap: anywhere;
 }
 
+.psl-import-step {
+  display: grid;
+  flex: 1 0 auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* The mockup's height, or what a shorter screen leaves under the header. */
+.psl-import-step:has(> .psl-import-side) {
+  grid-template-columns: minmax(0, 1fr) 17.5rem;
+  min-height: min(35rem, 100dvh - 6.25rem);
+}
+
+.psl-import-step.is-short {
+  min-height: min(23.75rem, 100dvh - 6.25rem);
+}
+
+.psl-import-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+  min-width: 0;
+  padding: 1rem 1.125rem 1.125rem;
+}
+
+.psl-import-main:has(+ .psl-import-side) {
+  border-right: 1px solid var(--border-color);
+}
+
+/* Confirm and Done are the mockup's small windows. */
+.psl-import-main.is-narrow {
+  gap: 0.625rem;
+  max-width: 33rem;
+  font-size: 0.84375rem;
+}
+
+/* Frozen while a request is out, or for good when its outcome is unknown: dimmed as in the mockup, but still 4.5:1, and
+   the alert that says why stays clear. */
+.psl-import-wizard:disabled .psl-import-step > * > :not(.notification) {
+  opacity: 0.85;
+}
+
+/* Bulma's own disabled colors are fainter. */
+.psl-import-wizard:disabled :is(.input, .textarea, select) {
+  border-color: var(--border-color);
+  background: var(--field-bg);
+  color: var(--text-primary);
+}
+
+.psl-import-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.psl-import-side {
+  min-width: 0;
+  background: var(--psl-panel-bg);
+}
+
+.psl-import-step-heading,
+.psl-import-side-title {
+  margin: 0;
+  color: var(--text-primary);
+  font-family: var(--psl-font-display);
+  font-size: 0.9375rem;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  line-height: normal;
+}
+
+.psl-import-side-title {
+  padding: 0.875rem 1rem 0.5rem;
+  letter-spacing: 0.03em;
+}
+
+.psl-import-body p {
+  margin: 0;
+}
+
+.psl-import-body .label {
+  margin: 0 0 0.375rem;
+  color: var(--text-secondary);
+  font-family: var(--psl-font-display);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  line-height: normal;
+}
+
+.psl-import-body .help {
+  margin: 0.375rem 0 0;
+  font-size: 0.78125rem;
+  line-height: normal;
+}
+
+/* The pop-up opens inside a page section, whose paragraphs are muted; the window's are not. */
+.psl-import-body p:not([class]) {
+  color: inherit;
+}
+
+.psl-import-error {
+  color: var(--danger-text);
+}
+
+.psl-import-body .textarea {
+  min-height: 15.625rem;
+  padding: 0.625rem 0.75rem;
+  line-height: 1.6;
+}
+
+.psl-import-body .textarea:focus {
+  border-color: var(--accent-gold);
+  box-shadow: 0 0 0 2px var(--psl-gold-soft);
+}
+
+/* The source tabs and the review's filters are the Vault's tab strip, as wide as their own tabs. */
+.psl-import-tabs,
+.psl-import-filters {
+  width: fit-content;
+  max-width: 100%;
+}
+
+.psl-vault-pane-tabs.psl-import-filters {
+  flex-wrap: wrap;
+}
+
+.psl-import-tabs > .psl-vault-pane-tab,
+.psl-import-filters > .psl-vault-pane-tab {
+  position: relative;
+  gap: 0.375rem;
+}
+
+.psl-import-tabs > .psl-vault-pane-tab > .psl-vault-icon {
+  --psl-vault-icon-size: 1rem;
+}
+
+.psl-import-filters span {
+  font-size: 0.75rem;
+}
+
+/* A real radio and a real file input, unseen over the tab and the button drawn for them, which show their focus. */
+.psl-import-tabs input,
+.psl-import-choose-file > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.psl-import-tabs > .psl-vault-pane-tab:has(input:focus-visible),
+.psl-import-filters > .psl-vault-pane-tab:focus-visible,
+.psl-import-choose-file:has(input:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.psl-import-drop-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5625rem;
+  padding: 1.125rem 0.875rem;
+  border: 1.5px dashed var(--border-color-strong);
+  border-radius: 10px;
+  color: var(--text-secondary);
+  font-size: 0.84375rem;
+  text-align: center;
+}
+
+.psl-import-drop-zone > .psl-vault-icon {
+  --psl-vault-icon-size: 1.5rem;
+  color: var(--accent-gold);
+}
+
+.psl-import-body .psl-import-drop-zone + .help {
+  margin-top: 0.625rem;
+}
+
+.psl-import-file {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.5625rem 0.75rem;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.psl-import-file > .psl-vault-icon {
+  color: var(--accent-gold);
+}
+
+.psl-import-file > .button {
+  flex: none;
+  margin-left: auto;
+}
+
+.is-short .psl-import-file,
+.psl-import-sheets {
+  max-width: 26.25rem;
+}
+
+/* The mockups' round choice mark: a 16px ring, gold with a gold dot once picked. */
+.psl-radio {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  padding: 0.1875rem;
+  border: 1.5px solid var(--text-secondary);
+  border-radius: 50%;
+  appearance: none;
+  cursor: pointer;
+}
+
+.psl-radio:checked {
+  border-color: var(--accent-gold);
+  background: var(--accent-gold) content-box;
+}
+
+.psl-import-sheets {
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+}
+
+.psl-import-sheets > label {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.625rem 0.75rem;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.psl-import-sheets > label + label {
+  border-top: 1px solid rgba(201, 163, 95, 0.08);
+}
+
+.psl-import-sheets > label:has(:checked) {
+  background: var(--psl-chip-done-bg);
+  color: var(--accent-gold-hover);
+}
+
+.psl-import-option {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.125rem minmax(0, 1fr);
+  align-items: start;
+  column-gap: 0.625rem;
+  margin: 0 0.75rem 0.5rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--field-bg);
+  font-size: 0.875rem;
+}
+
+.psl-import-option:has(:checked) {
+  border-color: var(--accent-gold);
+  background: var(--psl-chip-done-bg);
+}
+
+.psl-import-option > .psl-radio {
+  position: relative;
+  z-index: 1;
+  margin-top: 0.125rem;
+}
+
+/* The name's click area is the whole card. */
+.psl-import-option > label::after {
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+  content: "";
+}
+
+.psl-import-option > small {
+  grid-column: 2;
+  margin-top: 0.1875rem;
+  color: var(--text-secondary);
+  font-size: 0.78125rem;
+  line-height: 1.35;
+}
+
+.psl-import-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.4375rem 0.75rem;
+  margin: 0;
+  padding: 0.625rem 1rem 0.75rem;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 0.84375rem;
+  overflow-wrap: anywhere;
+}
+
+.psl-import-summary > div {
+  display: contents;
+}
+
+.psl-import-summary dt {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.psl-import-summary dd {
+  margin: 0;
+  color: var(--text-primary);
+  font-weight: 500;
+  text-align: right;
+}
+
+.psl-import-counts {
+  border-bottom: 0;
+}
+
+.psl-import-counts dd {
+  font-weight: 600;
+}
+
+.psl-import-totals {
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+}
+
+.psl-import-deck-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7.5rem;
+  gap: 0.625rem;
+}
+
+.psl-import-deck-fields .select,
+.psl-import-deck-fields select {
+  width: 100%;
+}
+
+.psl-import-result {
+  font-size: 0.90625rem;
+}
+
+/* The mockup's alerts: gold for what to know, red for an import that failed. */
+.psl-import-body .notification.is-light {
+  margin: 0;
+  padding: 0.5625rem 0.75rem;
+  border-color: var(--border-color-strong);
+  border-radius: 8px;
+  background: var(--psl-chip-gold-bg);
+  color: var(--text-primary);
+  font-size: 0.84375rem;
+  line-height: 1.45;
+}
+
+.psl-import-body .notification.is-danger {
+  border-color: var(--danger-border);
+  background: var(--psl-red-soft);
+  color: var(--psl-error-text);
+}
+
+.psl-import-body > .notification.is-light {
+  flex: none;
+  margin: 1rem 1.125rem 0;
+}
+
+.psl-import-body .notification p + p {
+  margin-top: 0.25rem;
+}
+
+.psl-import-ready {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 8px;
+  background: var(--psl-chip-gold-bg);
+  color: var(--text-primary);
+  font-size: 0.84375rem;
+}
+
+.psl-import-ready.is-ready {
+  border-color: var(--psl-chip-green-border);
+  background: var(--psl-green-soft);
+  color: var(--psl-chip-green-text);
+}
+
+.psl-import-ready > .psl-vault-selection-link {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.psl-import-summary-line,
+.psl-import-empty,
+.psl-import-bulk,
+.psl-import-pager {
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.psl-import-body .psl-import-empty {
+  font-size: 0.875rem;
+}
+
+.psl-import-body .psl-import-bulk:not(:empty) {
+  margin-top: 0.5rem;
+}
+
+.psl-import-body .table-container {
+  margin: 0;
+}
+
+.psl-import-body .psl-import-review-table td {
+  padding: 0.375rem;
+}
+
+.psl-import-body .psl-import-review-table .psl-import-wrap {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.psl-import-review-table select {
+  max-width: 18.125rem;
+}
+
+/* A long printing ends in "…". */
+.psl-import-body select {
+  text-overflow: ellipsis;
+}
+
+.psl-import-body select:has(> option[value=""]:checked) {
+  color: var(--text-secondary);
+}
+
+/* The box's 36px target (#684) reaches past its cell's line, so the rows keep the mockup's height. */
+.psl-import-review-table .psl-row-checkbox {
+  margin: -0.625rem;
+  vertical-align: middle;
+}
+
 .psl-import-status {
-  display: inline-block;
-  padding: 0 0.4rem;
-  border: 1px solid transparent;
-  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  font-size: 0.78125rem;
   white-space: nowrap;
 }
 
 .psl-import-status-exact {
-  background: var(--psl-green-soft);
+  color: var(--psl-import-exact-text);
 }
 
 .psl-import-status-inferred {
-  background: var(--psl-blue-soft);
+  color: var(--psl-import-inferred-text);
 }
 
 .psl-import-status-ambiguous {
-  background: var(--psl-gold-soft);
+  color: var(--accent-gold-hover);
 }
 
 .psl-import-status-unresolved,
 .psl-import-status-parse_error {
-  background: var(--psl-red-soft);
+  color: var(--danger-text);
 }
 
-/* A section the destination skips, not a missing card: outlined and muted instead of the error fill. */
 .psl-import-status-unsupported {
-  border: 1px dashed var(--psl-border-soft);
-  color: var(--psl-text-muted);
+  color: var(--text-secondary);
 }
 
 .psl-import-row-note {
   display: block;
-  color: var(--psl-text-muted);
-  font-size: 0.85rem;
+  margin-top: 0.1875rem;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
 }
 
-/* Muted, with an "Excluded" badge, so the state is never color alone. */
-.psl-import-row-excluded td {
+/* A row that blocks Continue. */
+.psl-import-review-table .psl-import-row-blocking td,
+.psl-import-rows > .psl-import-row-blocking {
+  background: rgba(217, 164, 65, 0.07);
+}
+
+.psl-import-review-table .psl-import-row-blocking td:first-child,
+.psl-import-rows > .psl-import-row-blocking {
+  box-shadow: inset 3px 0 0 #d9a441;
+}
+
+/* Muted, with an "Excluded" tag, so the state is never color alone. */
+.psl-import-rows > .psl-import-row-excluded,
+.psl-import-review-table .psl-import-row-excluded td {
   color: var(--psl-text-muted);
 }
 
 .psl-import-excluded {
-  margin-left: 0.4rem;
-  padding: 0 0.4rem;
-  border: 1px dashed var(--psl-border-soft);
-  border-radius: 999px;
+  margin-left: 0.375rem;
+  padding: 0.0625rem 0.375rem;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 8px;
+  color: var(--text-secondary);
+  font-size: 0.6875rem;
   white-space: nowrap;
+}
+
+/* A phone's rows: one card each, with the Include box beside its lines. */
+.psl-import-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.psl-import-rows > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 2.75rem;
+  gap: 0.25rem 0.5rem;
+  padding: 0.625rem 0;
+  border-bottom: 1px solid rgba(201, 163, 95, 0.1);
+  font-size: 0.84375rem;
+  overflow-wrap: anywhere;
+}
+
+.psl-import-rows > .psl-import-row-blocking {
+  padding-left: 0.625rem;
+}
+
+.psl-import-rows > li > div {
+  grid-column: 1;
+}
+
+.psl-import-rows .psl-import-row-line {
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+.psl-import-rows > .psl-import-row-excluded .psl-import-status {
+  color: inherit;
+}
+
+.psl-import-rows .select,
+.psl-import-rows select {
+  width: 100%;
+}
+
+.psl-import-rows .psl-row-checkbox {
+  grid-row: 1 / span 3;
+  grid-column: 2;
+  min-inline-size: 2.75rem;
+  min-block-size: 2.75rem;
+  align-self: start;
+}
+
+.psl-import-pager {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.psl-import-pager > p {
+  margin-right: auto;
+}
+
+.psl-weekly-add-allowance {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  font-size: 0.84375rem;
+}
+
+.psl-weekly-add-allowance > .psl-import-error {
+  margin-top: 0.25rem;
+}
+
+/* On a phone the import fills the screen: the title and ×, the tracker, the step, then the buttons in a bar that stays. */
+@media screen and (max-width: 768px) {
+  .psl-vault-modal-backdrop:has(> .psl-headed-panel > .psl-import-body) {
+    padding: 0;
+  }
+
+  .psl-vault-modal.psl-headed-panel:has(> .psl-import-body) {
+    width: 100%;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .psl-vault-modal.psl-headed-panel:has(> .psl-import-body),
+  .psl-viewer-window.has-own-header > .psl-headed-panel:has(> .psl-import-body) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    height: 100dvh;
+  }
+
+  /* Its parts take their places in the panel's grid. */
+  .psl-import-header {
+    display: contents;
+  }
+
+  .psl-import-header > img {
+    display: none;
+  }
+
+  .psl-import-header > .psl-panel-title {
+    display: flex;
+    grid-area: 1 / 1 / auto / span 2;
+    align-items: center;
+    min-height: 3.1875rem;
+    margin: 0;
+    padding: 0.625rem 0.875rem;
+    border-bottom: 1px solid var(--border-color);
+    font-size: 1rem;
+    text-transform: none;
+  }
+
+  .psl-import-header > .psl-vault-modal-close {
+    grid-area: 1 / 2;
+    align-self: center;
+    width: 1.875rem;
+    height: 1.875rem;
+    min-block-size: 1.875rem;
+    margin-right: 0.875rem;
+    border-color: var(--border-color-strong);
+    border-radius: var(--radius-control);
+    background: transparent;
+  }
+
+  .psl-import-steps {
+    grid-area: 2 / 1 / auto / span 2;
+    gap: 0.25rem;
+    padding: 0.875rem 0.875rem 0;
+    font-size: 0.75rem;
+  }
+
+  .psl-import-steps > li {
+    gap: 0.25rem;
+  }
+
+  .psl-import-steps > li > span {
+    height: 1.5rem;
+    padding: 0 0.5rem 0 0.1875rem;
+  }
+
+  .psl-import-steps i {
+    width: 1.0625rem;
+    height: 1.0625rem;
+    font-size: 0.625rem;
+  }
+
+  .psl-import-body {
+    grid-area: 3 / 1 / auto / span 2;
+  }
+
+  .psl-import-header > .psl-panel-actions {
+    grid-area: 4 / 1 / auto / span 2;
+    flex-wrap: nowrap;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0.625rem 0.875rem 0.875rem;
+    border-top: 1px solid var(--border-color);
+  }
+
+  .psl-import-header > .psl-panel-actions > .button {
+    flex: 1;
+  }
+
+  .psl-import-header > .psl-panel-actions > .button.is-ghost {
+    flex: none;
+  }
+
+  .psl-import-step,
+  .psl-import-step:has(> .psl-import-side) {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 0.75rem;
+    min-height: 0;
+    padding: 0.75rem 0.875rem 0.875rem;
+  }
+
+  .psl-import-main,
+  .psl-import-main:has(+ .psl-import-side) {
+    gap: 0.75rem;
+    padding: 0;
+    border: 0;
+  }
+
+  .psl-import-side {
+    background: none;
+  }
+
+  .psl-import-side-title {
+    padding: 0 0 0.5rem;
+  }
+
+  .psl-import-body > .notification.is-light {
+    margin: 0.75rem 0.875rem 0;
+  }
+
+  .psl-import-body .textarea {
+    min-height: 10.625rem;
+  }
+
+  .psl-import-tabs {
+    width: auto;
+  }
+
+  .psl-import-tabs > .psl-vault-pane-tab {
+    flex: 1;
+    justify-content: center;
+  }
+
+  .psl-import-tabs > .psl-vault-pane-tab > .psl-vault-icon {
+    display: none;
+  }
+
+  .psl-vault-pane-tabs.psl-import-filters {
+    flex-wrap: nowrap;
+  }
+
+  .psl-import-option {
+    margin: 0 0 0.5rem;
+  }
+
+  .psl-import-ready {
+    flex-wrap: wrap;
+    gap: 0.375rem;
+  }
+
+  .psl-import-ready > .psl-vault-selection-link {
+    margin-left: 0;
+  }
+
+  .psl-import-summary {
+    padding: 0;
+    border: 0;
+  }
+
+  .psl-import-totals {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .psl-import-deck-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+
+  .psl-import-deck-fields .select {
+    width: 7.5rem;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -13753,6 +14875,11 @@ textarea.textarea.is-small,
 input.input.is-small,
 .select.is-small select {
   height: 1.875rem;
+}
+
+/* The box centers its text; Bulma's padding left 17px for a 19.5px line and cut the tails off letters such as "g" (#794). */
+.select.is-small select {
+  padding-block: 0;
 }
 
 .psl-admin-permission-tree-menu label,

@@ -1,6 +1,5 @@
 import {
   Archive,
-  Check,
   ChevronDown,
   ChevronRight,
   Minus,
@@ -21,6 +20,7 @@ import {
   type MouseEvent,
   type ReactNode
 } from "react";
+import { flushSync } from "react-dom";
 
 import {
   searchCards,
@@ -133,11 +133,11 @@ export function VaultConfirmationDialog({
 export function VaultSearchCardTile({
   card,
   finishLabel,
-  imageButtonLabel = `View details for ${card.name}`,
   isSelected,
   isDraggable = false,
   isIncluded = false,
   isUnowned = false,
+  onAdd,
   onDecreaseQuantity,
   onDragEnd,
   onDragStart,
@@ -155,14 +155,14 @@ export function VaultSearchCardTile({
   card: VaultCardSummary;
   // An owned card's finish, under the card (#577), as the Season page pool pop-up shows it.
   finishLabel?: string;
-  // Names what onSelect does; callers whose click is not "view details" pass their own.
-  imageButtonLabel?: string;
   isSelected: boolean;
   isDraggable?: boolean;
   // A Season Pool's included basic land copy, tagged Included.
   isIncluded?: boolean;
   // A printing the player does not own: dimmed at quantity 0 and never selected.
   isUnowned?: boolean;
+  // With showActions: an unselected card has Add under it in place of its rarity and number, as in the Weekly Add (#702).
+  onAdd?: () => void;
   onDecreaseQuantity?: () => void;
   onDragEnd?: () => void;
   onDragStart?: (event: DragEvent<HTMLElement>) => void;
@@ -180,6 +180,7 @@ export function VaultSearchCardTile({
   showActions?: boolean;
   stackCount?: number;
 }) {
+  const tileRef = useRef<HTMLElement>(null);
   const [isActionOverlayVisible, setIsActionOverlayVisible] = useState(false);
   const showsStepper = showActions && isSelected && typeof selectedQuantity === "number" && selectedQuantity > 0;
   const [shownFaceIndex, setShownFaceIndex] = useState(0);
@@ -214,6 +215,15 @@ export function VaultSearchCardTile({
     setShownFaceIndex((current) => (current > 0 ? 0 : 1));
   }
 
+  // Add and the stepper take each other's place, so the focus of the one that goes moves to the other's add button.
+  function changeCopies(change: (() => void) | undefined) {
+    const hadFocus = tileRef.current?.contains(document.activeElement);
+    flushSync(() => change?.());
+    if (hadFocus && !tileRef.current?.contains(document.activeElement)) {
+      tileRef.current?.querySelector<HTMLElement>(".psl-vault-card-add, .psl-vault-card-stepper > :last-child")?.focus();
+    }
+  }
+
   return (
     <article
       aria-label={card.name}
@@ -225,6 +235,7 @@ export function VaultSearchCardTile({
       onMouseLeave={() => setIsActionOverlayVisible(false)}
       onMouseDown={onMouseDown}
       onMouseUp={onMouseUp}
+      ref={tileRef}
     >
       <div className="psl-vault-search-card-frame">
         {onSelectionChange ? (
@@ -240,7 +251,7 @@ export function VaultSearchCardTile({
           </label>
         ) : null}
         <button
-          aria-label={imageButtonLabel}
+          aria-label={`View details for ${card.name}`}
           className="psl-vault-search-card-button"
           draggable={isDraggable || undefined}
           onDragEnd={onDragEnd}
@@ -300,10 +311,19 @@ export function VaultSearchCardTile({
       {showsStepper ? (
         <VaultCardStepper
           cardName={card.name}
-          onDecrease={onDecreaseQuantity}
+          onDecrease={onAdd ? () => changeCopies(onDecreaseQuantity) : onDecreaseQuantity}
           onIncrease={onIncreaseQuantity}
           quantity={selectedQuantity}
         />
+      ) : showActions && onAdd ? (
+        <button
+          aria-label={`Add one ${card.name}`}
+          className="psl-vault-card-add"
+          onClick={() => changeCopies(onAdd)}
+          type="button"
+        >
+          Add
+        </button>
       ) : showActions ? (
         // The mockup's row under a card (#788): rarity on the left, set and number on the right; a Vault card's
         // finish follows its rarity (#577), unless it is the default Nonfoil (AID-707). The title keeps both.
@@ -630,47 +650,6 @@ export function VaultSelectionBar({
       <span className="psl-vault-row-spacer" />
       {hint ? <span className="psl-vault-selection-hint">{hint}</span> : null}
       {bulkAction}
-    </div>
-  );
-}
-
-export function VaultSelectionActions({
-  allSelected,
-  extraAction,
-  onSelectAll,
-  onSelectNone,
-  selectAllLabel,
-  selectNoneLabel
-}: {
-  allSelected: boolean;
-  extraAction?: ReactNode;
-  onSelectAll: () => void;
-  onSelectNone: () => void;
-  selectAllLabel: string;
-  selectNoneLabel: string;
-}) {
-  return (
-    <div className="psl-vault-selection-actions">
-      <button
-        aria-label={selectAllLabel}
-        className="button psl-vault-toolbar-button psl-vault-selection-button"
-        disabled={allSelected}
-        onClick={onSelectAll}
-        type="button"
-      >
-        <Check aria-hidden="true" size={14} />
-        <span>All</span>
-      </button>
-      {extraAction}
-      <button
-        aria-label={selectNoneLabel}
-        className="button psl-vault-toolbar-button psl-vault-selection-button"
-        onClick={onSelectNone}
-        type="button"
-      >
-        <X aria-hidden="true" size={14} />
-        <span>None</span>
-      </button>
     </div>
   );
 }
@@ -1525,6 +1504,7 @@ export function SetFilterOption({
 }
 
 export function SourceResultControls({
+  actions,
   currentPage,
   firstPageLabel = "First source page",
   lastPageLabel = "Last source page",
@@ -1545,6 +1525,8 @@ export function SourceResultControls({
   totalCardCountText,
   totalPages
 }: {
+  // The bar's links beside its count, such as the Weekly Add's "Clear all picks" (#702).
+  actions?: ReactNode;
   currentPage: number;
   firstPageLabel?: string;
   lastPageLabel?: string;
@@ -1671,6 +1653,7 @@ export function SourceResultControls({
     return (
       <div className="psl-vault-results-bar">
         <div className="psl-vault-results-count">{counts}</div>
+        {actions ? <div className="psl-vault-results-actions">{actions}</div> : null}
         {orderControl}
         {pageSizeControl}
         {pagination}
