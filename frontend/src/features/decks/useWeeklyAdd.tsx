@@ -55,6 +55,8 @@ export function useWeeklyAdd(
   const [seasonStartDate, setSeasonStartDate] = useState<string | null>(null);
   // The server locks every week once the season is over; null until the season loads.
   const [hasSeasonEnded, setHasSeasonEnded] = useState<boolean | null>(null);
+  // Counts the season reads, so only the newest one says whether the season is over.
+  const seasonReadRef = useRef(0);
   const [seasonSets, setSeasonSets] = useState<VaultSetSearchItem[] | null>(null);
   // Only an active member saves a Weekly Add (#632): the button goes once the season says the viewer is not one.
   // Null while the season loads, so a member's Weekly Add still opens before then.
@@ -115,12 +117,15 @@ export function useWeeklyAdd(
     setLockedWeeks([]);
     shownLocksRef.current = null;
     weekChosenRef.current = windowWeek !== null;
+    const seasonRead = ++seasonReadRef.current;
     void loadSeason(seasonId)
       .then((season) => {
         if (isMounted) {
           setSeasonName(season.name);
           setSeasonStartDate(season.seasonStartDate);
-          setHasSeasonEnded(isSeasonOver(season));
+          if (seasonReadRef.current === seasonRead) {
+            setHasSeasonEnded(isSeasonOver(season));
+          }
           setIsMember(season.userIsParticipant);
           // The server works out the week, on the clock and dates it closes weeks by (#461).
           setCatchUpLastWeek(season.inCatchUp ? season.weeklyAddCurrentWeek : null);
@@ -260,9 +265,10 @@ export function useWeeklyAdd(
     }
     // The season's end locks its weeks too, so a new lock gives no reason until the season says whether it is over.
     setHasSeasonEnded(null);
+    const seasonRead = ++seasonReadRef.current;
     void loadSeason(answeredSeasonId).then(
       (season) => {
-        if (seasonIdRef.current === answeredSeasonId) {
+        if (seasonReadRef.current === seasonRead) {
           setHasSeasonEnded(isSeasonOver(season));
         }
       },
@@ -332,9 +338,7 @@ export function useWeeklyAdd(
   const picksDifferRef = useRef(false);
   const isWeeklyAddOpenRef = useRef(isWeeklyAddOpen);
   const isDialogOpenRef = useRef(false);
-  const seasonIdRef = useRef(seasonId);
   useEffect(() => {
-    seasonIdRef.current = seasonId;
     picksDifferRef.current = picksDiffer;
     isWeeklyAddOpenRef.current = isWeeklyAddOpen;
     isDialogOpenRef.current = isWeeklyAddDialogOpen;
@@ -432,6 +436,7 @@ export function useWeeklyAdd(
     const items = Object.values(weeklyDraftItems).filter((item) => item.quantity > 0);
     const savePeriod = weeklyPeriodRef.current;
     const isStillThisPeriod = () => weeklyPeriodRef.current === savePeriod;
+    const sequenceWhenSent = submissionSequenceRef.current;
     setIsSavingWeeklyAdd(true);
     return upsertWeeklySubmission({
       seasonId,
@@ -447,11 +452,17 @@ export function useWeeklyAdd(
         if (!isStillThisPeriod()) {
           return null;
         }
+        const hasRefreshedSince = submissionSequenceRef.current !== sequenceWhenSent;
         // Newer than any refresh still out.
         submissionTakenRef.current = ++submissionSequenceRef.current;
         setWeeklySubmission(submission);
         setWeeklyDraftItems(draftItemsFromSubmission(submission));
-        showWeeks(seasonId, submission.allowance);
+        if (hasRefreshedSince) {
+          // That refresh may have seen a week lock after this save went through: its weeks stay until they load again.
+          refreshOpenSubmission(seasonId);
+        } else {
+          showWeeks(seasonId, submission.allowance);
+        }
         setIsWeeklyAddOpen(false);
         const deckIds = submission.deckChanges.map((change) => change.deckId);
         setChangedDeckIds(deckIds);
