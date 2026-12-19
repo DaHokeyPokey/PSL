@@ -1885,6 +1885,61 @@ def test_only_one_of_two_password_changes_from_the_same_password_succeeds_in_pos
     integration_loop.run_until_complete(scenario())
 
 
+@pytest.mark.parametrize("missing_at", ["first read", "locked reread"])
+@pytest.mark.usefixtures("postgres_engine")
+def test_a_password_change_for_a_missing_account_is_refused_and_audited_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+    missing_at: str,
+) -> None:
+    # #808 (AID-734): audit_logs.actor_user_id is a foreign key to users, so the refusal names a
+    # missing account only as the resource; as the actor, the audit write would fail.
+    password = "Missing-Account-Passw0rd!"
+    user_id = uuid4()
+    revocations: list[object] = []
+
+    async def password_work(func: Any, /, *args: Any, **kwargs: Any) -> Any:
+        if func is auth_passwords.hash_password:
+            async with db_session.get_sessionmaker().begin() as other:
+                await other.execute(delete(User).where(User.id == user_id))
+        return await auth_passwords.run_password_work(func, *args, **kwargs)
+
+    async def record_revocation(*args: Any, **kwargs: Any) -> int:
+        revocations.append(kwargs["user_id"])
+        return 0
+
+    async def scenario() -> None:
+        if missing_at == "locked reread":
+            await _add_sign_in_user(
+                user_id, f"missing_{user_id.hex[:12]}", auth_services.hash_password(password)
+            )
+        monkeypatch.setattr(auth_services, "run_password_work", password_work)
+        monkeypatch.setattr(auth_services, "revoke_all_user_sessions", record_revocation)
+
+        async with asyncio.timeout(10), db_session.get_sessionmaker()() as session:
+            with pytest.raises(auth_services.InvalidCredentialsError):
+                await auth_services.change_password(
+                    session,
+                    user_id=user_id,
+                    current_password=password,
+                    new_password="Never-Stored-Passw0rd!",
+                )
+
+        assert revocations == []
+        async with db_session.get_engine().connect() as connection:
+            rows = await connection.execute(
+                select(
+                    AuditLog.action, AuditLog.outcome, AuditLog.actor_user_id, AuditLog.metadata_json
+                ).where(AuditLog.resource_id == user_id)
+            )
+            audits = [tuple(row) for row in rows]
+        assert audits == [
+            ("auth.password_change", AuditOutcome.FAILED, None, {"reason": "invalid_credentials"})
+        ]
+
+    integration_loop.run_until_complete(scenario())
+
+
 class EmptyScryfallClient:
     async def fetch_default_cards_bulk(self) -> ScryfallBulkFile:
         # No updated_at, so no run here is ever skipped as already read.

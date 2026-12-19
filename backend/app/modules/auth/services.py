@@ -848,6 +848,7 @@ async def _reject_invalid_password_change(
     db: AsyncSession,
     *,
     user_id: uuid.UUID,
+    user: User | None,
     context: AuthRequestContext | None,
 ) -> InvalidCredentialsError:
     await _write_auth_audit(
@@ -855,7 +856,8 @@ async def _reject_invalid_password_change(
         action="auth.password_change",
         outcome=AuditOutcome.FAILED,
         context=context,
-        actor_user_id=user_id,
+        # A foreign key to users: naming a missing account would fail the audit write.
+        actor_user_id=user.id if user is not None else None,
         resource_id=user_id,
         metadata={"reason": "invalid_credentials"},
     )
@@ -896,13 +898,13 @@ async def change_password(
         await db.commit()
         if user is None:
             raise await _reject_invalid_password_change(
-                db, user_id=user_id, context=request_context
+                db, user_id=user_id, user=user, context=request_context
             )
 
         verified_hash = user.password_hash
         if not await run_password_work(verify_password, verified_hash, current_password):
             raise await _reject_invalid_password_change(
-                db, user_id=user_id, context=request_context
+                db, user_id=user_id, user=user, context=request_context
             )
 
         if user.status is UserStatus.DISABLED:
@@ -958,7 +960,7 @@ async def change_password(
         )
         if user is None or user.password_hash != verified_hash:
             raise await _reject_invalid_password_change(
-                db, user_id=user_id, context=request_context
+                db, user_id=user_id, user=user, context=request_context
             )
 
         if user.status is UserStatus.DISABLED:

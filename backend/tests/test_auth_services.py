@@ -1060,6 +1060,7 @@ def test_change_password_requires_current_password(
 
     async def fake_audit(*args: object, **kwargs: object) -> None:
         seen["audit_action"] = kwargs["action"]
+        seen["actor_user_id"] = kwargs["actor_user_id"]
         seen["reason"] = cast(dict[str, Any], kwargs["metadata"])["reason"]
 
     monkeypatch.setattr(auth_services, "_load_user_by_id", fake_load_user)
@@ -1076,7 +1077,11 @@ def test_change_password_requires_current_password(
         )
 
     assert verify_password(user.password_hash, "Current1!")
-    assert seen == {"audit_action": "auth.password_change", "reason": "invalid_credentials"}
+    assert seen == {
+        "audit_action": "auth.password_change",
+        "actor_user_id": user.id,
+        "reason": "invalid_credentials",
+    }
 
 
 def test_change_password_updates_hash_after_current_password_match(
@@ -1136,6 +1141,7 @@ def _refused_password_change(
     expected_error: type[auth_services.AuthServiceError],
     *,
     new_password: str = "correct horse battery staple with additional words",
+    account_exists: bool = True,
 ) -> tuple[AuditOutcome, dict[str, object]]:
     """Expect a refusal that ends no session and commits one audit row; returns that row."""
     revoked: list[object] = []
@@ -1161,7 +1167,9 @@ def _refused_password_change(
     assert not db.in_transaction()
     (audit,) = db.added
     assert isinstance(audit, AuditLog)
-    assert (audit.action, audit.actor_user_id) == ("auth.password_change", user_id)
+    assert (audit.action, audit.resource_id) == ("auth.password_change", user_id)
+    # The actor is a foreign key to users, so a missing account is only the resource (AID-734).
+    assert audit.actor_user_id == (user_id if account_exists else None)
     return audit.outcome, audit.metadata_json
 
 
@@ -1197,7 +1205,9 @@ def test_change_password_refuses_an_account_that_changed_during_the_password_wor
             (AuditOutcome.FAILED, {"reason": "invalid_credentials"}),
         ),
     )
-    audit = _refused_password_change(monkeypatch, db, user.id, expected_error)
+    audit = _refused_password_change(
+        monkeypatch, db, user.id, expected_error, account_exists=change != "deleted"
+    )
 
     assert audit == expected_audit
     assert user.password_hash == (
