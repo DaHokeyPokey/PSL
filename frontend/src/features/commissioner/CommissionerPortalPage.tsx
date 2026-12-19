@@ -46,7 +46,7 @@ import { GENERATE_PLAYOFFS_AGAIN_STEP } from "../playoffs/playoffFormat";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
 import { formatScheduleMatch, formatScheduleWeekLabel } from "../schedule/ScheduleWeekTable";
 import { todayDateString } from "../../app/sandboxClock";
-import { ConfirmationDialog } from "../../components/ConfirmationDialog";
+import { ConfirmationDialog, focusOpenDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
 import { leaveWarningMessage, useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
@@ -427,6 +427,7 @@ function CommissionerDashboard() {
     if (!cancelableSeasonId) {
       return;
     }
+    focusOpenDialog();
     setIsCancelingSeason(true);
     setActionError(null);
     setNotice(null);
@@ -452,6 +453,8 @@ function CommissionerDashboard() {
   async function requestFinishCatchUp(seasonId: string) {
     catchUpRequestRef.current += 1;
     const request = catchUpRequestRef.current;
+    // From the dialog's own Try again, which goes while the check runs.
+    focusOpenDialog();
     setCatchUpSeasonId(seasonId);
     setCatchUpStatus(null);
     setCatchUpStatusError(null);
@@ -479,6 +482,7 @@ function CommissionerDashboard() {
     if (seasonId === null) {
       return;
     }
+    focusOpenDialog();
     setIsFinishingCatchUp(true);
     try {
       const finishedSeason = await finishCatchUp(seasonId);
@@ -559,6 +563,7 @@ function CommissionerDashboard() {
     setScheduleError(null);
     confirmAction({
       confirmLabel: replaceExisting ? "Regenerate schedule" : "Generate schedule",
+      danger: replaceExisting,
       message: replaceExisting
         ? "Regenerate and publish the schedule? This replaces the current draft schedule. Pending invites are cancelled and no one else can join."
         : "Generate and publish the schedule? Pending invites are cancelled and no one else can join.",
@@ -743,6 +748,7 @@ function CommissionerDashboard() {
       isOpen={catchUpSeasonId !== null}
       onCancel={closeFinishCatchUp}
       onConfirm={() => void confirmFinishCatchUp()}
+      onRetryCheck={() => catchUpSeasonId !== null && void requestFinishCatchUp(catchUpSeasonId)}
       status={catchUpStatus}
     />
   );
@@ -987,10 +993,17 @@ function CommissionerDashboard() {
       <DashboardCancelSeasonDialog
         error={cancelSeasonError}
         isCanceling={isCancelingSeason}
-        onBack={() => setCancelSeasonDialogStep("first")}
+        onBack={() => {
+          focusOpenDialog();
+          setCancelSeasonDialogStep("first");
+        }}
         onCancel={() => setCancelSeasonDialogStep(null)}
         onConfirm={() => void confirmCancelSeason()}
-        onContinue={() => setCancelSeasonDialogStep("final")}
+        onContinue={() => {
+          // So a held Enter doesn't press the final confirm, which takes Continue's place.
+          focusOpenDialog();
+          setCancelSeasonDialogStep("final");
+        }}
         seasonLabel={cancelSeasonLabel}
         seasonName={activeSeason.name}
         step={cancelSeasonDialogStep}
@@ -1719,6 +1732,7 @@ function DashboardFinishCatchUpDialog({
   isOpen,
   onCancel,
   onConfirm,
+  onRetryCheck,
   status
 }: {
   error: string | null;
@@ -1726,6 +1740,7 @@ function DashboardFinishCatchUpDialog({
   isOpen: boolean;
   onCancel: () => void;
   onConfirm: () => void;
+  onRetryCheck: () => void;
   status: SeasonCatchUpStatus | null;
 }) {
   const nothingMissing =
@@ -1738,8 +1753,8 @@ function DashboardFinishCatchUpDialog({
             Keep catch-up
           </button>
           <button
-            className="button psl-vault-action-button"
-            disabled={isFinishing || (status === null && error === null)}
+            className="button is-danger"
+            disabled={isFinishing || status === null}
             onClick={onConfirm}
             type="button"
           >
@@ -1758,6 +1773,13 @@ function DashboardFinishCatchUpDialog({
         again.
       </p>
       {error ? <p className="help is-danger" role="alert">{error}</p> : null}
+      {status === null && error !== null ? (
+        <div>
+          <button className="button psl-vault-action-button" onClick={onRetryCheck} type="button">
+            Try again
+          </button>
+        </div>
+      ) : null}
       {status === null && error === null ? <p role="status">Checking what is missing…</p> : null}
       {nothingMissing ? <p>{CATCH_UP_NOTHING_MISSING}</p> : null}
       {status && status.missingResults.length > 0 ? (
@@ -1832,7 +1854,13 @@ function DashboardCancelSeasonDialog({
             Keep season
           </button>
           {isFinalStep ? (
-            <button className="button is-danger" disabled={isCanceling} onClick={onConfirm} type="button">
+            <button
+              className="button is-danger"
+              disabled={isCanceling}
+              // The second click of a double-click on Continue lands here; it isn't a choice to delete the season.
+              onClick={(event) => event.detail < 2 && onConfirm()}
+              type="button"
+            >
               <Trash2 aria-hidden="true" size={16} />
               <span>{isCanceling ? "Canceling" : "Cancel and delete season"}</span>
             </button>
@@ -1846,6 +1874,7 @@ function DashboardCancelSeasonDialog({
       headingId={headingId}
       isOpen={step !== null}
       isPending={isCanceling}
+      onClose={onCancel}
       title={isFinalStep ? `Cancel ${seasonLabel} Season Permanently` : `Cancel ${seasonLabel} Season`}
     >
       {isFinalStep ? (

@@ -1345,6 +1345,118 @@ describe("Commissioner portal routes", () => {
     expect(await screen.findByText("Upcoming season canceled.")).toBeTruthy();
   });
 
+  const cancelSeasonPages = [
+    { label: "Current", path: "/commissioner" },
+    { label: "Upcoming", path: "/commissioner/upcoming-seasons" }
+  ];
+
+  // The cancel request stays unanswered until the test answers it.
+  async function renderCancelSeasonPage({ label, path }: (typeof cancelSeasonPages)[number]) {
+    const cancel = deferredResponse();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/auth/me")) {
+        return verifiedUserResponse(["season_settings.write", "season_lifecycle.write"]);
+      }
+      if (url.includes("/seasons/commissioner/dashboard")) {
+        return commissionerDashboardResponse({
+          focus: "current",
+          season: seasonDetail({ lifecycle_phase: "regular_season", status: "active" }),
+          current_week_label: "Week 3"
+        });
+      }
+      if (url.includes("/seasons/commissioner/upcoming")) {
+        return upcomingListResponse();
+      }
+      if (url.endsWith("/seasons/season-1/cancel")) {
+        return cancel.promise;
+      }
+      return jsonResponse({ error: { code: "not_found", message: "Not found." } }, { status: 404 });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const cancelRequests = () => fetchMock.mock.calls.filter(([input]) => String(input).endsWith("/cancel")).length;
+    const user = userEvent.setup();
+    const openFirstStep = async () => {
+      await user.click(await screen.findByRole("button", { name: "Cancel season" }));
+      expect(screen.getByRole("dialog", { name: `Cancel ${label} Season` })).toBeTruthy();
+    };
+    const finalStep = () => screen.getByRole("dialog", { name: `Cancel ${label} Season Permanently` });
+
+    renderAt(path);
+    if (label === "Upcoming") {
+      await user.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
+    }
+    return { cancel, cancelRequests, finalStep, openFirstStep, user };
+  }
+
+  it.each(cancelSeasonPages)("keeps the season on Escape at both steps of Cancel $label Season (#729)", async (page) => {
+    const { cancel, cancelRequests, finalStep, openFirstStep, user } = await renderCancelSeasonPage(page);
+    const openFinalStep = async () => {
+      await openFirstStep();
+      await user.click(screen.getByRole("button", { name: "Continue" }));
+      return finalStep();
+    };
+    const escapeCloses = async () => {
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    };
+
+    await openFirstStep();
+    await escapeCloses();
+    await openFinalStep();
+    await escapeCloses();
+    // Back is gone at the first step; the focus stays in the dialog, so Escape still works.
+    await openFinalStep();
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("dialog", { name: `Cancel ${page.label} Season` })).toBe(document.activeElement);
+    await escapeCloses();
+    expect(cancelRequests()).toBe(0);
+
+    const dialog = await openFinalStep();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel and delete season" }));
+    // The buttons are off while it runs, which would drop the focus to the page in a browser.
+    expect(document.activeElement).toBe(dialog);
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    await answerLate(
+      cancel.answer,
+      jsonResponse({ error: { code: "season_locked", message: "This season cannot be canceled now." } }, { status: 409 })
+    );
+    expect(within(dialog).getByText("This season cannot be canceled now.")).toBeTruthy();
+    await escapeCloses();
+    expect(cancelRequests()).toBe(1);
+  });
+
+  // Continue and the final confirm can be the same button to the browser, so one long press could do both steps.
+  it.each(cancelSeasonPages)("stops a held Enter at the final step of Cancel $label Season (#729)", async (page) => {
+    const { cancelRequests, finalStep, openFirstStep, user } = await renderCancelSeasonPage(page);
+
+    await openFirstStep();
+    screen.getByRole("button", { name: "Continue" }).focus();
+    await user.keyboard("{Enter>3/}");
+    expect(document.activeElement).toBe(finalStep());
+    expect(cancelRequests()).toBe(0);
+
+    for (const name of ["Back", "Keep season", "Cancel and delete season"]) {
+      await user.tab();
+      expect(document.activeElement).toBe(within(finalStep()).getByRole("button", { name }));
+    }
+    await user.keyboard("{Enter}");
+    expect(cancelRequests()).toBe(1);
+  });
+
+  it.each(cancelSeasonPages)("stops a double-click at the final step of Cancel $label Season (#729)", async (page) => {
+    const { cancelRequests, finalStep, openFirstStep, user } = await renderCancelSeasonPage(page);
+
+    await openFirstStep();
+    await user.dblClick(screen.getByRole("button", { name: "Continue" }));
+    expect(finalStep()).toBeTruthy();
+    expect(cancelRequests()).toBe(0);
+
+    await user.click(within(finalStep()).getByRole("button", { name: "Cancel and delete season" }));
+    expect(cancelRequests()).toBe(1);
+  });
+
   it("says a published schedule with no weeks has none (#686)", async () => {
     const fetchMock = vi
       .fn()
@@ -1660,9 +1772,13 @@ describe("Commissioner portal routes", () => {
     expect(await within(dialog).findByText("Week 2: Commissioner vs Ember Mage")).toBeTruthy();
     // Stored week 1 is Pre-Week 1 and stored week 3 is Week 2 (#451).
     expect(within(dialog).getByText("Ember Mage: Pre-Week 1, Week 2")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Finish catch-up" }).className).toContain("is-danger");
     fireEvent.click(within(dialog).getByRole("button", { name: "Finish catch-up" }));
     // A failure stays in the dialog with the error, so the commissioner can retry (#361).
     expect(await within(dialog).findByText("Catch-up changed; try again.")).toBeTruthy();
+    // The check is loaded, so Finish is the retry (#729).
+    expect(within(dialog).queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(document.activeElement).toBe(dialog);
     expect(screen.getByRole("dialog", { name: "Finish catch-up" })).toBe(dialog);
     expect(screen.queryByText("Catch-up finished.")).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "Finish catch-up" }));
@@ -1696,6 +1812,91 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Keep catch-up" }));
     expect(screen.queryByRole("dialog", { name: "Finish catch-up" })).toBeNull();
     expect(screen.getByText(catchUpBanner)).toBeTruthy();
+  });
+
+  it("keeps Finish catch-up off until its check loads, with Try again after a failed check (#729)", async () => {
+    const failedCheck = () =>
+      jsonResponse({ error: { code: "internal_error", message: "Something went wrong." } }, { status: 500 });
+    const goodCheck = deferredResponse();
+    const fetchMock = catchUpDashboardFetch(failedCheck(), failedCheck());
+    fetchMock.mockReturnValueOnce(goodCheck.promise);
+    const user = userEvent.setup();
+
+    renderAt("/commissioner");
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(5);
+    });
+    await user.click(screen.getByRole("button", { name: "Finish catch-up" }));
+    const dialog = await screen.findByRole("dialog", { name: "Finish catch-up" });
+    const finish = within(dialog).getByRole("button", { name: "Finish catch-up" }) as HTMLButtonElement;
+    const checkError = "What catch-up is missing could not be loaded.";
+    expect((await within(dialog).findByRole("alert")).textContent).toBe(checkError);
+    expect(finish.disabled).toBe(true);
+    fireEvent.click(finish);
+
+    await user.click(within(dialog).getByRole("button", { name: "Try again" }));
+    expect((await within(dialog).findByRole("alert")).textContent).toBe(checkError);
+    expect(fetchMock).toHaveBeenCalledTimes(7);
+    expect(finish.disabled).toBe(true);
+
+    await user.click(within(dialog).getByRole("button", { name: "Try again" }));
+    expect(within(dialog).getByText("Checking what is missing…")).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(finish.disabled).toBe(true);
+    // Try again is gone; the focus stays in the dialog, so Escape and Tab keep working.
+    expect(document.activeElement).toBe(dialog);
+    await answerLate(
+      goodCheck.answer,
+      jsonResponse({
+        missing_results: [
+          { match_id: "match-1", round_number: 2, player_one_name: "Commissioner", player_two_name: "Ember Mage" }
+        ],
+        missing_weekly_adds: []
+      })
+    );
+    expect(within(dialog).getByText("Week 2: Commissioner vs Ember Mage")).toBeTruthy();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    expect(finish.disabled).toBe(false);
+    expect(document.activeElement).toBe(dialog);
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // Only checks went out, never a finish.
+    expect(fetchMock.mock.calls.slice(5).map(([url]) => url)).toEqual(
+      Array(3).fill("/api/v1/seasons/season-1/catch-up")
+    );
+  });
+
+  it("treats a catch-up check without its lists as failed, not as nothing missing (#729)", async () => {
+    const fetchMock = catchUpDashboardFetch(
+      jsonResponse({}),
+      jsonResponse({ missing_results: [], missing_weekly_adds: [] })
+    );
+    const user = userEvent.setup();
+    const nothingMissing = "Every past match has a result and every player has a Weekly Add for each past week.";
+
+    renderAt("/commissioner");
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(5);
+    });
+    await user.click(screen.getByRole("button", { name: "Finish catch-up" }));
+    const dialog = await screen.findByRole("dialog", { name: "Finish catch-up" });
+    const finish = within(dialog).getByRole("button", { name: "Finish catch-up" }) as HTMLButtonElement;
+    expect((await within(dialog).findByRole("alert")).textContent).toBe("What catch-up is missing could not be loaded.");
+    expect(within(dialog).queryByText(nothingMissing)).toBeNull();
+    expect(finish.disabled).toBe(true);
+    fireEvent.click(finish);
+
+    await user.click(within(dialog).getByRole("button", { name: "Try again" }));
+    expect(await within(dialog).findByText(nothingMissing)).toBeTruthy();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    expect(finish.disabled).toBe(false);
+    // Only checks went out, never a finish.
+    expect(fetchMock.mock.calls.slice(5).map(([url]) => url)).toEqual(
+      Array(2).fill("/api/v1/seasons/season-1/catch-up")
+    );
   });
 
   it("keeps a scheduled player the member list hides available in the match editor", async () => {
@@ -2062,11 +2263,13 @@ describe("Commissioner portal routes", () => {
     expect(within(schedule).queryByRole("alert")).toBeNull();
 
     fireEvent.click(regenerate);
+    const step = await findStepDialog("Regenerate schedule");
     expect(
-      within(await findStepDialog("Regenerate schedule")).getByText(
+      within(step).getByText(
         "Regenerate and publish the schedule? This replaces the current draft schedule. Pending invites are cancelled and no one else can join."
       )
     ).toBeTruthy();
+    expect(within(step).getByRole("button", { name: "Regenerate schedule" }).className).toContain("is-danger");
     await fireConfirmStep("Regenerate schedule");
 
     expect(await within(schedule).findByText("Week 1 of 3")).toBeTruthy();
@@ -2174,11 +2377,12 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(within(await findStepDialog("Generate schedule")).getByRole("button", { name: "Cancel" }));
     expect(postedUrls(fetchMock)).toEqual([]);
     fireEvent.click(generate);
+    const step = await findStepDialog("Generate schedule");
     expect(
-      within(await findStepDialog("Generate schedule")).getByText(
-        "Generate and publish the schedule? Pending invites are cancelled and no one else can join."
-      )
+      within(step).getByText("Generate and publish the schedule? Pending invites are cancelled and no one else can join.")
     ).toBeTruthy();
+    // It replaces nothing, so it isn't marked as a risky step (#729).
+    expect(within(step).getByRole("button", { name: "Generate schedule" }).className).not.toContain("is-danger");
     await fireConfirmStep("Generate schedule");
     expect(generate.hasAttribute("disabled")).toBe(true);
 
@@ -2903,6 +3107,58 @@ describe("Commissioner portal routes", () => {
     expect(screen.getAllByText("1/10").length).toBeGreaterThanOrEqual(2);
   });
 
+  it("keeps the edits on Escape in the Save Upcoming Season changes dialog, unsaved and not discarded (#729)", async () => {
+    const save = deferredResponse();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/auth/me")) {
+        return verifiedUserResponse(["season_settings.write"]);
+      }
+      if (url.includes("/seasons/commissioner/upcoming")) {
+        return upcomingListResponse();
+      }
+      if (url.endsWith("/seasons/season-1/settings") && init?.method === "PUT") {
+        return save.promise;
+      }
+      return jsonResponse({ error: { code: "not_found", message: "Not found." } }, { status: 404 });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const saves = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT").length;
+    const user = userEvent.setup();
+    const openSaveDialog = async () => {
+      await user.click(screen.getByRole("button", { name: "Close upcoming season settings editor" }));
+      return screen.getByRole("dialog", { name: "Save Upcoming Season changes" });
+    };
+    const escapeKeepsEdits = async () => {
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect((screen.getByLabelText("Participant limit") as HTMLSelectElement).value).toBe("9");
+    };
+
+    renderAt("/commissioner/upcoming-seasons");
+    await user.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
+    await user.click(screen.getByRole("button", { name: "Edit upcoming season settings" }));
+    await user.selectOptions(screen.getByLabelText("Participant limit"), "9");
+
+    await openSaveDialog();
+    await escapeKeepsEdits();
+    expect(saves()).toBe(0);
+
+    const dialog = await openSaveDialog();
+    await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    // The buttons are off while it runs, which would drop the focus to the page in a browser.
+    expect(document.activeElement).toBe(dialog);
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    await answerLate(
+      save.answer,
+      jsonResponse({ error: { code: "season_locked", message: "Settings are locked." } }, { status: 409 })
+    );
+    expect(within(dialog).getByText("Settings are locked.")).toBeTruthy();
+    await escapeKeepsEdits();
+    expect(saves()).toBe(1);
+  });
+
   it("saves the shared default for an upcoming setting with no number, as Create a Season and Manage Season do", async () => {
     const fetchMock = vi
       .fn()
@@ -3072,6 +3328,8 @@ describe("Commissioner portal routes", () => {
     expect(within(schedule).getByRole("button", { name: "Shuffle schedule" }).hasAttribute("disabled")).toBe(true);
 
     fireEvent.click(generate);
+    const step = await findStepDialog("Generate schedule");
+    expect(within(step).getByRole("button", { name: "Generate schedule" }).className).not.toContain("is-danger");
     await fireConfirmStep("Generate schedule");
     expect(generate.hasAttribute("disabled")).toBe(true);
 
@@ -3357,6 +3615,7 @@ describe("Commissioner portal routes", () => {
     fireEvent.click(within(schedule).getByRole("button", { name: "Shuffle schedule" }));
     const shuffleDialog = await findStepDialog("Shuffle schedule");
     expect(within(shuffleDialog).getByText("Replace this draft round robin with a shuffled version?")).toBeTruthy();
+    expect(within(shuffleDialog).getByRole("button", { name: "Shuffle schedule" }).className).toContain("is-danger");
     expect(fetchMock).toHaveBeenCalledTimes(4);
     fireEvent.click(within(shuffleDialog).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog", { name: "Shuffle schedule" })).toBeNull();
@@ -5648,6 +5907,7 @@ describe("Commissioner season rules", () => {
     expect(
       within(confirmation).getByText("Replace the current rules text with Thursday Sealed's rules?")
     ).toBeTruthy();
+    expect(within(confirmation).getByRole("button", { name: "Replace" }).className).toContain("is-danger");
     await user.click(within(confirmation).getByRole("button", { name: "Cancel" }));
     expect(editor.value).toBe(oldRules);
 

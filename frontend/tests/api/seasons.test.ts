@@ -1054,6 +1054,35 @@ describe("season API", () => {
     expect(fetchMock).toHaveBeenNthCalledWith(3, "/api/v1/seasons/season-1/catch-up", expect.anything());
   });
 
+  // A list the server left out must not read as nothing missing: finishing catch-up can't be undone (#729).
+  it.each([
+    ["no lists", {}],
+    ["no missing_results", { missing_weekly_adds: [] }],
+    ["no missing_weekly_adds", { missing_results: [] }],
+    ["missing_results that isn't a list", { missing_results: null, missing_weekly_adds: [] }],
+    ["missing_weekly_adds that isn't a list", { missing_results: [], missing_weekly_adds: {} }],
+    [
+      "a player without week_numbers",
+      { missing_results: [], missing_weekly_adds: [{ user_id: "user-2", display_name: "bo" }] }
+    ],
+    [
+      "a week that isn't a number",
+      { missing_results: [], missing_weekly_adds: [{ user_id: "user-2", display_name: "bo", week_numbers: [1, "3"] }] }
+    ]
+  ])("refuses a catch-up answer with %s (#729)", async (_name, answer) => {
+    globalThis.fetch = vi.fn().mockResolvedValueOnce(jsonResponse(answer)) as unknown as typeof fetch;
+
+    await expect(loadCatchUpStatus("season-1")).rejects.toThrow("Invalid catch-up response.");
+  });
+
+  it("reads two empty catch-up lists as nothing missing (#729)", async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ missing_results: [], missing_weekly_adds: [] })) as unknown as typeof fetch;
+
+    expect(await loadCatchUpStatus("season-1")).toEqual({ missingResults: [], missingWeeklyAdds: [] });
+  });
+
   it("cancels an upcoming season through the scoped lifecycle endpoint", async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(new Response(null, { status: 204 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;

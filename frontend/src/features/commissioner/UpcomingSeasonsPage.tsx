@@ -32,7 +32,7 @@ import {
   shuffleDraftSchedule,
   updateSeasonSettings
 } from "../../api/seasons";
-import { ConfirmationDialog } from "../../components/ConfirmationDialog";
+import { ConfirmationDialog, focusOpenDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
@@ -327,6 +327,7 @@ export function UpcomingSeasonsPage() {
     if (!selectedSeason) {
       return;
     }
+    focusOpenDialog();
     setIsSavingSettings(true);
     setError(null);
     setSaveSettingsError(null);
@@ -398,6 +399,7 @@ export function UpcomingSeasonsPage() {
     setError(null);
     confirmAction({
       confirmLabel: "Shuffle schedule",
+      danger: true,
       message: "Replace this draft round robin with a shuffled version?",
       run: async () => {
         setIsScheduleMutating(true);
@@ -432,6 +434,7 @@ export function UpcomingSeasonsPage() {
       return;
     }
     const canceledSeasonId = selectedSeason.id;
+    focusOpenDialog();
     setIsCancelingSeason(true);
     setError(null);
     setNotice(null);
@@ -870,10 +873,17 @@ export function UpcomingSeasonsPage() {
       <CancelSeasonDialog
         error={cancelSeasonError}
         isCanceling={isCancelingSeason}
-        onBack={() => setCancelSeasonDialogStep("first")}
+        onBack={() => {
+          focusOpenDialog();
+          setCancelSeasonDialogStep("first");
+        }}
         onCancel={() => setCancelSeasonDialogStep(null)}
         onConfirm={() => void confirmCancelSeason()}
-        onContinue={() => setCancelSeasonDialogStep("final")}
+        onContinue={() => {
+          // So a held Enter doesn't press the final confirm, which takes Continue's place.
+          focusOpenDialog();
+          setCancelSeasonDialogStep("final");
+        }}
         seasonName={selectedSeason?.name ?? ""}
         step={cancelSeasonDialogStep}
       />
@@ -936,6 +946,7 @@ function SaveChangesDialog({
       headingId="save-upcoming-season-dialog-heading"
       isOpen={isOpen}
       isPending={isSaving}
+      onClose={onCancel}
       title="Save Upcoming Season changes"
     >
       <p>Save edited optional settings for this upcoming season?</p>
@@ -991,7 +1002,13 @@ function CancelSeasonDialog({
             Keep season
           </button>
           {isFinalStep ? (
-            <button className="button is-danger" disabled={isCanceling} onClick={onConfirm} type="button">
+            <button
+              className="button is-danger"
+              disabled={isCanceling}
+              // The second click of a double-click on Continue lands here; it isn't a choice to delete the season.
+              onClick={(event) => event.detail < 2 && onConfirm()}
+              type="button"
+            >
               <Trash2 aria-hidden="true" size={16} />
               <span>{isCanceling ? "Canceling" : "Cancel and delete season"}</span>
             </button>
@@ -1005,6 +1022,7 @@ function CancelSeasonDialog({
       headingId={headingId}
       isOpen={step !== null}
       isPending={isCanceling}
+      onClose={onCancel}
       title={isFinalStep ? "Cancel Upcoming Season Permanently" : "Cancel Upcoming Season"}
     >
       {isFinalStep ? (
