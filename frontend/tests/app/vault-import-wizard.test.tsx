@@ -3,6 +3,7 @@ import { describe, expect, it, onTestFinished, vi, type Mock } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { confirmStep } from "../confirmStep";
+import { browserCascadedValue, cascadedValue, DESKTOP_VIEWPORT, PHONE_VIEWPORT } from "../cssCascade";
 import { headingProblems } from "../headings";
 import { switchLocale } from "../locale";
 import { MemoryRouter } from "react-router-dom";
@@ -293,10 +294,17 @@ function filterButtons(dialog: HTMLElement): HTMLButtonElement[] {
   return within(group).getAllByRole("button") as HTMLButtonElement[];
 }
 
+// A control's text without its decoration, such as a filter's status symbol.
+function spokenText(element: HTMLElement): string | null {
+  const copy = element.cloneNode(true) as HTMLElement;
+  copy.querySelectorAll("[aria-hidden='true']").forEach((node) => node.remove());
+  return copy.textContent;
+}
+
 function pressedFilters(dialog: HTMLElement): (string | null)[] {
   return filterButtons(dialog)
     .filter((button) => button.getAttribute("aria-pressed") === "true")
-    .map((button) => button.textContent);
+    .map(spokenText);
 }
 
 function filterButton(dialog: HTMLElement, name: string): HTMLButtonElement {
@@ -621,10 +629,10 @@ describe("Profile import wizard source step", () => {
     // Focus is still parked on the dialog itself, so both directions must land on its edges.
     expect(document.activeElement).toBe(dialog);
     await user.tab({ shift: true });
-    expect(document.activeElement).toBe(previewButton(dialog));
+    expect(document.activeElement).toBe(within(dialog).getByRole("radio", { name: "My Vault" }));
     dialog.focus();
     await user.tab();
-    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close import" }));
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Cancel" }));
   });
 
   it("stays on the source step with a neutral error when the preview fails", async () => {
@@ -689,10 +697,16 @@ describe("Profile import wizard source step", () => {
     expect(within(dialog).getByText("Selected file: deck.csv")).toBeTruthy();
   });
 
-  it("keeps the import dialog scrollable inside small mobile viewports", () => {
-    expect(normalizedAppStyles).toMatch(
-      /\.psl-vault-modal:has\(\.psl-import-wizard\) \{\n {2}max-height: calc\(100dvh - 2rem\);\n {2}overflow-y: auto;/
-    );
+  it("scrolls a step under the header, and fills a phone's screen with the pop-up (#794)", () => {
+    const dialog = renderWizard();
+    const body = dialog.querySelector(".psl-import-body") as HTMLElement;
+
+    expect(cascadedValue(body, "overflow-y")).toBe("auto");
+    expect(cascadedValue(body, "min-height")).toBe("0");
+    expect(cascadedValue(dialog, "max-height")).toBe("calc(100dvh - 2rem)");
+    expect(cascadedValue(dialog, "height", [], PHONE_VIEWPORT)).toBe("100dvh");
+    expect(cascadedValue(dialog, "max-height", [], PHONE_VIEWPORT)).toBe("none");
+    expect(cascadedValue(dialog.parentElement as HTMLElement, "padding", [], PHONE_VIEWPORT)).toBe("0");
   });
 });
 
@@ -957,7 +971,6 @@ describe("Profile import wizard review step", () => {
     expect(summaryPairs(dialog)).toEqual([
       ["Source", "book.xlsx"],
       ["Format", "XLSX"],
-      ["Provider", "Moxfield"],
       ["Worksheet", "Main"],
       ["Destination", "New Profile Deck"],
       ["Total rows", "21"],
@@ -965,7 +978,6 @@ describe("Profile import wizard review step", () => {
       ["~ Inferred", "5"],
       ["⚠ Needs review", "4"],
       ["✕ Not found", "3"],
-      ["⊘ Unsupported section", "2"],
       ["✕ Unreadable", "1"]
     ]);
     // The symbols are decoration; the text label carries the meaning.
@@ -974,7 +986,6 @@ describe("Profile import wizard review step", () => {
       "~",
       "⚠",
       "✕",
-      "⊘",
       "✕"
     ]);
 
@@ -1024,14 +1035,13 @@ describe("Profile import wizard review step", () => {
       ["6", "", "", "", "✕ Unreadable", "Line 6 has no valid quantity.", ""]
     ]);
 
-    // Each status has its own class, and an unsupported section is styled apart from a card that was not found.
-    expect(new Set(Array.from(table.querySelectorAll(".psl-import-status"), (node) => node.className)).size).toBe(6);
-    expect(normalizedAppStyles).toMatch(/\.psl-import-status-unsupported \{\n {2}border: 1px dashed/);
-    // The table scrolls sideways inside a wider dialog instead of squeezing six columns.
+    // Each status has its own class, and an unsupported section is colored apart from a card that was not found.
+    const statuses = Array.from(table.querySelectorAll(".psl-import-status"));
+    expect(new Set(statuses.map((node) => node.className)).size).toBe(6);
+    expect(cascadedValue(statuses[4] as Element, "color")).not.toBe(cascadedValue(statuses[3] as Element, "color"));
+    // The table scrolls sideways inside the mockup's 1100px dialog instead of squeezing seven columns (#794).
     expect(table.parentElement?.classList.contains("table-container")).toBe(true);
-    expect(normalizedAppStyles).toMatch(
-      /\.psl-vault-modal:has\(\.psl-import-review\) \{\n {2}width: min\(64rem, 100%\);\n.*\n {2}grid-template-columns: minmax\(0, 1fr\);/
-    );
+    expect(cascadedValue(dialog, "width")).toBe("min(68.75rem, 100%)");
 
     // Rows hold only their printing selectors and include checkboxes.
     expect(within(table).queryAllByRole("button")).toEqual([]);
@@ -1049,14 +1059,14 @@ describe("Profile import wizard review step", () => {
     const user = userEvent.setup();
     const { dialog, fetchMock } = await openReviewStep(user, MIXED_PREVIEW);
 
-    expect(filterButtons(dialog).map((button) => [button.textContent, button.getAttribute("aria-pressed")])).toEqual([
+    expect(filterButtons(dialog).map((button) => [spokenText(button), button.getAttribute("aria-pressed")])).toEqual([
       ["All (6)", "true"],
       ["Exact (1)", "false"],
       ["Inferred (1)", "false"],
       ["Needs review (1)", "false"],
-      ["Unresolved (1)", "false"],
-      ["Excluded/Unsupported (1)", "false"],
-      ["Errors (1)", "false"]
+      ["Not found (1)", "false"],
+      ["Excluded (1)", "false"],
+      ["Unreadable (1)", "false"]
     ]);
     expect(lineNumbers(dialog)).toEqual(["1", "2", "3", "4", "5", "6"]);
 
@@ -1064,9 +1074,9 @@ describe("Profile import wizard review step", () => {
       ["Exact (1)", ["1"]],
       ["Inferred (1)", ["2"]],
       ["Needs review (1)", ["3"]],
-      ["Unresolved (1)", ["4"]],
-      ["Excluded/Unsupported (1)", ["5"]],
-      ["Errors (1)", ["6"]],
+      ["Not found (1)", ["4"]],
+      ["Excluded (1)", ["5"]],
+      ["Unreadable (1)", ["6"]],
       ["All (6)", ["1", "2", "3", "4", "5", "6"]]
     ];
     for (const [name, lines] of views) {
@@ -1099,7 +1109,7 @@ describe("Profile import wizard review step", () => {
 
     expect(lineNumbers(dialog)).toEqual(["1", "2", "2", "3"]);
     expect(cardNames()).toEqual(["Card 1", "Island", "Isle of Nowhere", "Card 3"]);
-    await user.click(filterButton(dialog, "Unresolved (1)"));
+    await user.click(filterButton(dialog, "Not found (1)"));
     expect(cardNames()).toEqual(["Isle of Nowhere"]);
     await user.click(filterButton(dialog, "Exact (2)"));
     expect(cardNames()).toEqual(["Card 1", "Island"]);
@@ -1165,11 +1175,11 @@ describe("Profile import wizard review step", () => {
     await user.click(within(dialog).getByRole("button", { name: "Next" }));
     expect(lineNumbers(dialog)[0]).toBe("101");
 
-    await user.click(filterButton(dialog, "Errors (200)"));
+    await user.click(filterButton(dialog, "Unreadable (200)"));
     expect(rangeText(dialog)).toBe("Showing 1–100 of 200");
     expect(lineNumbers(dialog)[0]).toBe("9801");
 
-    await user.click(filterButton(dialog, "Excluded/Unsupported (0)"));
+    await user.click(filterButton(dialog, "Excluded (0)"));
     expect(within(dialog).queryByRole("table")).toBeNull();
     expect(within(dialog).getByText("No rows match this filter.")).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -1350,23 +1360,23 @@ describe("Profile import wizard row reconciliation", () => {
     expect(readinessText(dialog)).toBe("Not ready: include at least one row.");
   });
 
-  it("lists excluded rows under Excluded/Unsupported with a live count and keeps every row's state across filters", async () => {
+  it("lists excluded rows under Excluded with a live count and keeps every row's state across filters", async () => {
     const user = userEvent.setup();
     const { dialog, fetchMock } = await openReviewStep(user, MIXED_PREVIEW);
 
     await user.selectOptions(printingSelect(dialog, "Forest, line 3"), BETA_FOREST);
     await user.click(includeBox(dialog, "Lightning Bolt, line 1"));
-    await user.click(filterButton(dialog, "Excluded/Unsupported (2)"));
+    await user.click(filterButton(dialog, "Excluded (2)"));
     expect(lineNumbers(dialog)).toEqual(["1", "5"]);
 
     await user.click(filterButton(dialog, "Needs review (1)"));
     expect(selectedPrinting(printingSelect(dialog, "Forest, line 3"))).toBe(BETA_FOREST);
 
     // Restoring a row drops it from this filter, so focus moves to the filter instead of out of the dialog.
-    await user.click(filterButton(dialog, "Excluded/Unsupported (2)"));
+    await user.click(filterButton(dialog, "Excluded (2)"));
     await user.click(includeBox(dialog, "Lightning Bolt, line 1"));
     expect(lineNumbers(dialog)).toEqual(["5"]);
-    expect(document.activeElement).toBe(filterButton(dialog, "Excluded/Unsupported (1)"));
+    expect(document.activeElement).toBe(filterButton(dialog, "Excluded (1)"));
     await user.click(filterButton(dialog, "All (6)"));
     expect(includedStates(dialog)).toEqual([true, true, true, true, false, true]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -1408,7 +1418,7 @@ describe("Profile import wizard row reconciliation", () => {
     expect(printingSelect(dialog, "Island, line 3").value).toBe("");
     expect(includedStates(dialog)).toEqual([true, false]);
 
-    await user.click(filterButton(dialog, "Excluded/Unsupported (1)"));
+    await user.click(filterButton(dialog, "Excluded (1)"));
     expect(within(dialog).queryByRole("checkbox", { name: "Include Forest, line 3" })).toBeNull();
     expect(cells("Island, line 3")).toEqual([...islandCells, "Excluded"]);
     await user.click(includeBox(dialog, "Island, line 3"));
@@ -1425,12 +1435,12 @@ describe("Profile import wizard row reconciliation", () => {
     expectNoCommitRequest(fetchMock);
   });
 
-  it("falls back to the first Excluded/Unsupported page and keeps focus on the filter when a later page's only row is restored", async () => {
+  it("falls back to the first Excluded page and keeps focus on the filter when a later page's only row is restored", async () => {
     const user = userEvent.setup();
     const { dialog, fetchMock } = await openReviewStep(user, previewOf({ unresolved: 101 }));
 
     await user.click(within(dialog).getByRole("button", { name: "Import resolved rows only" }));
-    await user.click(filterButton(dialog, "Excluded/Unsupported (101)"));
+    await user.click(filterButton(dialog, "Excluded (101)"));
     await user.click(within(dialog).getByRole("button", { name: "Next" }));
     expect(rangeText(dialog)).toBe("Showing 101–101 of 101");
     expect(lineNumbers(dialog)).toEqual(["101"]);
@@ -1440,7 +1450,7 @@ describe("Profile import wizard row reconciliation", () => {
     expect(rangeText(dialog)).toBe("Showing 1–100 of 100");
     expect(lineNumbers(dialog)).toEqual(Array.from({ length: 100 }, (_, index) => String(index + 1)));
     expect(within(dialog).queryByRole("button", { name: "Next" })).toBeNull();
-    expect(document.activeElement).toBe(filterButton(dialog, "Excluded/Unsupported (100)"));
+    expect(document.activeElement).toBe(filterButton(dialog, "Excluded (100)"));
 
     await user.click(filterButton(dialog, "All (101)"));
     await user.click(within(dialog).getByRole("button", { name: "Next" }));
@@ -1514,6 +1524,15 @@ function namedButton(dialog: HTMLElement, name: string): HTMLButtonElement {
 
 function commitCalls(fetchMock: FetchMock) {
   return fetchMock.mock.calls.filter(([input]) => String(input).includes("/imports/commit"));
+}
+
+// The success message's text; the window's result step says the same sentence (#794).
+async function findSuccessToast(text: string): Promise<HTMLElement> {
+  return waitFor(() => {
+    const toast = document.querySelector<HTMLElement>(".psl-toast-notification-success");
+    expect(toast?.textContent).toContain(text);
+    return toast as HTMLElement;
+  });
 }
 
 function alertParagraphs(alert: HTMLElement): (string | null)[] {
@@ -1629,9 +1648,9 @@ describe("Profile import wizard confirmation step", () => {
       onVaultImported
     });
 
-    // The confirm step's buttons match the shared confirm step (#361).
+    // The confirm step's buttons are its mockup's: a gold action and a plain Cancel (#794).
     expect(namedButton(dialog, "Add to My Vault").className).toBe("button is-primary");
-    expect(namedButton(dialog, "Cancel").className).toBe("button");
+    expect(namedButton(dialog, "Cancel").className).toBe("button is-ghost");
     await user.click(namedButton(dialog, "Add to My Vault"));
     const pendingButton = namedButton(dialog, "Importing…");
     expect(pendingButton.disabled).toBe(true);
@@ -1653,9 +1672,7 @@ describe("Profile import wizard confirmation step", () => {
     const resultHeading = await within(dialog).findByRole("heading", { name: "Added to My Vault" });
     expect(document.activeElement).toBe(resultHeading);
     // The result is a success message, as for every other change (#361).
-    expect(
-      (await screen.findByText("Added 2 rows, 7 cards in total, to My Vault.")).closest(".psl-toast-notification-success")
-    ).toBeTruthy();
+    await findSuccessToast("Added 2 rows, 7 cards in total, to My Vault.");
     expect(within(dialog).queryByRole("status")).toBeNull();
     expect(onVaultImported).toHaveBeenCalledTimes(1);
     expect(onVaultImported.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ items: [expect.anything()] }));
@@ -1697,7 +1714,7 @@ describe("Profile import wizard confirmation step", () => {
     expect(sideboardBox.checked).toBe(false);
     expect(sideboardBox.disabled).toBe(true);
     expect(within(tableRowOf(sideboardBox)).getByText("Rows in the sideboard section aren't added to a Profile Deck.")).toBeTruthy();
-    expect(filterButton(dialog, "Excluded/Unsupported (1)")).toBeTruthy();
+    expect(filterButton(dialog, "Excluded (1)")).toBeTruthy();
     expect(readinessText(dialog)).toBe("Ready: 2 rows to import.");
 
     await continueToConfirmation(user, dialog, DECK_CONFIRM_HEADING);
@@ -1732,7 +1749,7 @@ describe("Profile import wizard confirmation step", () => {
 
     const resultHeading = await within(dialog).findByRole("heading", { name: "Profile Deck created" });
     expect(document.activeElement).toBe(resultHeading);
-    expect((await screen.findByText("Created Burn with 5 cards.")).closest(".psl-toast-notification-success")).toBeTruthy();
+    await findSuccessToast("Created Burn with 5 cards.");
     expect(fetchMock).toHaveBeenLastCalledWith(
       "/api/v1/imports/commit/profile-deck",
       expect.objectContaining({
@@ -2037,7 +2054,8 @@ describe("Profile import wizard on the Vault page", () => {
     expect(within(dialog).getByText("Your browser blocked the window, so it's shown here.")).toBeTruthy();
     // The note is no status message: the import's result stays the only one.
     await user.click(namedButton(dialog, "Add to My Vault"));
-    expect((await screen.findByText("Added 1 row, 4 cards in total, to My Vault.")).closest('[role="status"]')).toBeTruthy();
+    const toast = await findSuccessToast("Added 1 row, 4 cards in total, to My Vault.");
+    expect(toast.getAttribute("role")).toBe("status");
   });
 
   it("opens Import in its own window, answers it about unsaved Vault changes, and takes what it imported", async () => {
@@ -2065,7 +2083,7 @@ describe("Profile import wizard on the Vault page", () => {
     const vaultPanel = await openSourceFromHome(user, "Vault");
 
     await user.click(within(vaultPanel).getByRole("button", { name: "Import" }));
-    expect(window.open).toHaveBeenCalledWith(`/window/import?opener=${PAGE_ID}`, "psl-import", "popup,width=900,height=850");
+    expect(window.open).toHaveBeenCalledWith(`/window/import?opener=${PAGE_ID}`, "psl-import", "popup,width=1100,height=850");
     expect(screen.queryByRole("dialog")).toBeNull();
 
     // Before a Vault import the window asks whether this page's Vault has unsaved changes.
@@ -2806,6 +2824,643 @@ describe("Profile import wizard on the Vault page", () => {
 
     expect(screen.queryByRole("dialog", { name: "Import cards" })).toBeNull();
     expect(await screen.findByRole("region", { name: "Burn" })).toBeTruthy();
+  });
+});
+
+// A phone-width screen, as matchMedia answers it.
+function onPhone() {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    addEventListener: () => undefined,
+    matches: query === "(max-width: 768px)",
+    media: query,
+    removeEventListener: () => undefined
+  }));
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+}
+
+// With Bulma's rules under app.css's, as the browser has them.
+const onDesktop = (element: Element | null | undefined, property: string | string[], states: string[] = []) =>
+  browserCascadedValue(element as Element, property, states, DESKTOP_VIEWPORT);
+const onPhoneScreen = (element: Element | null | undefined, property: string | string[]) =>
+  browserCascadedValue(element as Element, property, [], PHONE_VIEWPORT);
+
+// The step tracker as it reads: each step's mark and name, and the one it names as current.
+function tracker(container: HTMLElement): { current: string | null; steps: string[] } {
+  const items = within(within(container).getByRole("list", { name: "Steps" })).getAllByRole("listitem");
+  return {
+    current: items.find((item) => item.getAttribute("aria-current") === "step")?.textContent ?? null,
+    steps: items.map((item) => item.textContent ?? "")
+  };
+}
+
+function header(container: HTMLElement): HTMLElement {
+  return container.querySelector("header") as HTMLElement;
+}
+
+function headerButtons(container: HTMLElement): (string | null)[] {
+  return within(header(container))
+    .getAllByRole("button")
+    .map((button) => button.textContent || button.getAttribute("aria-label"));
+}
+
+// Line numbers of the rows drawn with the amber stripe.
+function stripedLines(dialog: HTMLElement): string[] {
+  return Array.from(dialog.querySelectorAll<HTMLTableRowElement>("tr.psl-import-row-blocking"), (row) => row.cells[0]?.textContent ?? "");
+}
+
+// Frames 1 to 6 of PSL mockups/psl-import-window-mockup.html.
+describe("Import window drawn as its mockup (#794)", () => {
+  it("marks the step it is on in the header, and checks the steps before it off", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openReviewStep(user, VAULT_READY_PREVIEW, { commits: [() => jsonResponse(profileVaultEnvelope())] });
+    expect(tracker(header(dialog))).toEqual({ current: "2Review", steps: ["✓Source", "2Review", "3Confirm"] });
+
+    await user.click(namedButton(dialog, "Back"));
+    expect(tracker(dialog)).toEqual({ current: "1Source", steps: ["1Source", "2Review", "3Confirm"] });
+    await user.click(previewButton(dialog));
+    await within(dialog).findByRole("heading", { name: REVIEW_HEADING });
+
+    await user.click(namedButton(dialog, "Import resolved rows only"));
+    await continueToConfirmation(user, dialog, VAULT_CONFIRM_HEADING);
+    expect(tracker(dialog)).toEqual({ current: "3Confirm", steps: ["✓Source", "✓Review", "3Confirm"] });
+
+    await user.click(namedButton(dialog, "Add to My Vault"));
+    await within(dialog).findByRole("heading", { name: "Added to My Vault" });
+    expect(tracker(dialog)).toEqual({ current: null, steps: ["✓Source", "✓Review", "✓Confirm"] });
+  });
+
+  it("adds Worksheet to the tracker only for a workbook that needs the step", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openWorksheetStep(user, [
+      worksheetRequiredResponse([
+        { index: 0, name: "Pulls" },
+        { index: 1, name: "Trades" }
+      ]),
+      jsonResponse(previewEnvelope({ filename: "book.xlsx", source_format: "xlsx" })),
+      jsonResponse(previewEnvelope({ filename: "book.xlsx", source_format: "xlsx" }))
+    ]);
+    expect(tracker(dialog)).toEqual({ current: "2Worksheet", steps: ["✓Source", "2Worksheet", "3Review", "4Confirm"] });
+
+    await user.click(within(dialog).getByRole("radio", { name: "Pulls" }));
+    await user.click(continueButton(dialog));
+    await within(dialog).findByRole("heading", { name: REVIEW_HEADING });
+    expect(tracker(dialog)).toEqual({ current: "3Review", steps: ["✓Source", "✓Worksheet", "3Review", "4Confirm"] });
+
+    // Back on the source step nothing is known about the next preview, and that one needs no worksheet.
+    await user.click(namedButton(dialog, "Back"));
+    await user.click(namedButton(dialog, "Back"));
+    expect(tracker(dialog).steps).toEqual(["1Source", "2Review", "3Confirm"]);
+    await user.click(previewButton(dialog));
+    await within(dialog).findByRole("heading", { name: REVIEW_HEADING });
+    expect(tracker(dialog).steps).toEqual(["✓Source", "2Review", "3Confirm"]);
+  });
+
+  it("draws the tracker at the mockup's sizes, smaller on a phone", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openReviewStep(user, VAULT_READY_PREVIEW);
+    const [done, current, next] = Array.from(dialog.querySelectorAll(".psl-import-steps > li > span"));
+
+    expect(onDesktop(current, "height")).toBe("1.75rem");
+    expect(onDesktop(current, "padding")).toBe("0 0.625rem 0 0.25rem");
+    expect(onDesktop(current, "box-shadow")).toBe("inset 0 0 0 1px var(--accent-gold)");
+    expect(onDesktop(current, "color")).toBe("var(--accent-gold-hover)");
+    expect(onDesktop(done, "box-shadow")).toBeUndefined();
+    expect(onDesktop(next, "box-shadow")).toBeUndefined();
+    expect(onDesktop(current?.querySelector("i"), "width")).toBe("1.25rem");
+    expect(onDesktop(current?.querySelector("i"), "background")).toBe("var(--accent-gold)");
+    expect(onPhoneScreen(current, "height")).toBe("1.5rem");
+    expect(onPhoneScreen(current?.querySelector("i"), "width")).toBe("1.0625rem");
+  });
+
+  it("puts the emblem, the title, the steps and each step's buttons, once, in one header row", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openReviewStep(user, VAULT_READY_PREVIEW, { commits: [() => jsonResponse(profileVaultEnvelope())] });
+    const all = () => within(dialog).getAllByRole("button").map((button) => button.textContent);
+
+    expect(header(dialog).querySelector("img")?.getAttribute("src")).toBe("/psl-symbol.png");
+    expect(within(header(dialog)).getByRole("heading", { level: 2, name: "Import cards" })).toBeTruthy();
+    expect(headerButtons(dialog)).toEqual(["Back", "Close", "Continue", "Close import"]);
+    expect(all().filter((name) => name === "Continue")).toHaveLength(1);
+    expect(dialog.querySelector(".psl-vault-confirmation-actions")).toBeNull();
+    expect(continueButton(dialog).className).toBe("button is-primary");
+
+    await user.click(namedButton(dialog, "Back"));
+    expect(headerButtons(dialog)).toEqual(["Cancel", "Preview import", "Close import"]);
+    expect(previewButton(dialog).className).toBe("button is-primary");
+    expect(namedButton(dialog, "Cancel").className).toBe("button is-ghost");
+    await user.click(previewButton(dialog));
+    await within(dialog).findByRole("heading", { name: REVIEW_HEADING });
+    await user.click(namedButton(dialog, "Import resolved rows only"));
+    await continueToConfirmation(user, dialog, VAULT_CONFIRM_HEADING);
+    expect(headerButtons(dialog)).toEqual(["Back", "Cancel", "Add to My Vault", "Close import"]);
+    await user.click(namedButton(dialog, "Add to My Vault"));
+    await within(dialog).findByRole("heading", { name: "Added to My Vault" });
+    expect(headerButtons(dialog)).toEqual(["Close", "Open Vault", "Close import"]);
+    expect(namedButton(dialog, "Open Vault").className).toBe("button is-primary");
+  });
+
+  it("keeps the header one row on a desktop, and pins its buttons under the step on a phone", () => {
+    onPhone();
+    const dialog = renderWizard();
+    const actions = previewButton(dialog).parentElement as HTMLElement;
+    const title = within(dialog).getByRole("heading", { name: "Import cards" });
+    const body = dialog.querySelector(".psl-import-body");
+
+    expect(onDesktop(header(dialog), "display")).toBe("flex");
+    expect(onDesktop(header(dialog), "padding")).toBe("0.75rem 1rem");
+    expect(onDesktop(title, "font-size")).toBe("1.25rem");
+    expect(onDesktop(actions, "margin-left")).toBe("auto");
+
+    // The header's parts join the dialog's own grid: the title and ×, the steps, the step itself, then its buttons.
+    expect(onPhoneScreen(header(dialog), "display")).toBe("contents");
+    expect(onPhoneScreen(dialog, "display")).toBe("grid");
+    expect(onPhoneScreen(dialog, "grid-template-rows")).toBe("auto auto minmax(0, 1fr) auto");
+    expect(onPhoneScreen(title, "grid-area")).toBe("1 / 1 / auto / span 2");
+    expect(onPhoneScreen(dialog.querySelector(".psl-import-steps"), "grid-area")).toBe("2 / 1 / auto / span 2");
+    expect(onPhoneScreen(body, "grid-area")).toBe("3 / 1 / auto / span 2");
+    expect(onPhoneScreen(actions, "grid-area")).toBe("4 / 1 / auto / span 2");
+    expect(onPhoneScreen(title, "font-size")).toBe("1rem");
+    expect(onPhoneScreen(title, "text-transform")).toBe("none");
+    expect(onPhoneScreen(header(dialog).querySelector("img"), "display")).toBe("none");
+    // The buttons share the bar, and the plain one keeps its own width.
+    expect(onPhoneScreen(previewButton(dialog), "flex")).toBe("1");
+    expect(onPhoneScreen(namedButton(dialog, "Cancel"), "flex")).toBe("none");
+  });
+
+  it("makes Back the bar's plain button on a phone, and Cancel beside it a full one", async () => {
+    onPhone();
+    const user = userEvent.setup();
+    const { dialog } = await openVaultConfirmation(user);
+
+    expect(namedButton(dialog, "Back").className).toBe("button is-ghost");
+    expect(namedButton(dialog, "Cancel").className).toBe("button");
+  });
+
+  it("fills its own window with the same header, named by an h1 and without the pop-up's ×", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    render(
+      <MemoryRouter initialEntries={["/window/import?opener=opener-page"]}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+    const panel = await screen.findByRole("region", { name: "Import cards" });
+
+    expect(within(header(panel)).getByRole("heading", { level: 1, name: "Import cards" })).toBeTruthy();
+    expect(headerButtons(panel)).toEqual(["Cancel", "Preview import"]);
+    expect(document.querySelector(".psl-viewer-window-header")).toBeNull();
+    expect(onDesktop(panel, "height")).toBe("100dvh");
+    expect(onPhoneScreen(panel, "height")).toBe("100dvh");
+    // A short, wide window too, so a long list scrolls under the buttons and never takes them away.
+    expect(cascadedValue(panel, "height", undefined, { height: 450, width: 900 })).toBe("100dvh");
+    expect(onDesktop(panel.querySelector(".psl-import-body"), "overflow-y")).toBe("auto");
+    expect(onDesktop(document.querySelector("main"), "padding")).toBe("0");
+    expect(headingProblems()).toEqual([]);
+  });
+
+  it("starts on the step's heading, so Enter can't close the window it opened in", () => {
+    const dialog = renderWizard();
+    expect(document.activeElement).toBe(within(dialog).getByRole("heading", { name: "Choose a source and destination" }));
+  });
+
+  it("draws the two sources as tabs over real radios", async () => {
+    const user = userEvent.setup();
+    const dialog = renderWizard();
+    const tabs = within(dialog).getByRole("radiogroup", { name: "Source" }).querySelector(".psl-import-tabs");
+    const tab = (name: string) => within(dialog).getByRole("radio", { name }).closest("label") as HTMLElement;
+
+    expect((within(dialog).getByRole("radio", { name: "Paste text" }) as HTMLInputElement).checked).toBe(true);
+    expect(tabs?.contains(tab("Paste text"))).toBe(true);
+    expect(onDesktop(tabs, "background")).toBe("var(--field-bg)");
+    expect(onDesktop(tabs, "padding")).toBe("0.1875rem");
+    expect(onDesktop(tab("Paste text"), "box-shadow")).toBe("inset 0 0 0 1px var(--accent-gold)");
+    expect(onDesktop(tab("Paste text"), "height")).toBe("1.875rem");
+    expect(onDesktop(tab("Upload a file"), "box-shadow")).toBeUndefined();
+    // The radio is unseen but still takes the keyboard, and its tab shows the focus.
+    expect(onDesktop(within(dialog).getByRole("radio", { name: "Paste text" }), "opacity")).toBe("0");
+    expect(onPhoneScreen(tab("Paste text"), "flex")).toBe("1");
+
+    await user.click(within(dialog).getByRole("radio", { name: "Upload a file" }));
+    expect(onDesktop(tab("Upload a file"), "box-shadow")).toBe("inset 0 0 0 1px var(--accent-gold)");
+    expect(onDesktop(tab("Paste text"), "box-shadow")).toBeUndefined();
+  });
+
+  it("draws each destination as a card with a hint, beside the source and gold once picked", async () => {
+    const user = userEvent.setup();
+    const dialog = renderWizard();
+    const destinations = within(dialog).getByRole("radiogroup", { name: "Destination" });
+    const hints = within(destinations).getAllByRole("radio").map((radio) => {
+      const hint = document.getElementById(radio.getAttribute("aria-describedby") ?? "");
+      return [(radio as HTMLInputElement).labels?.[0]?.textContent, hint?.textContent];
+    });
+    expect(hints).toEqual([
+      ["My Vault", "Adds the copies to the cards already in My Vault."],
+      ["New Profile Deck", "Creates a new deck. Only mainboard and commander rows go in."]
+    ]);
+
+    const side = destinations.closest(".psl-import-side");
+    expect(onDesktop(side?.parentElement, "grid-template-columns")).toBe("minmax(0, 1fr) 17.5rem");
+    expect(onPhoneScreen(side?.parentElement, "grid-template-columns")).toBe("minmax(0, 1fr)");
+    const card = (name: string) => within(destinations).getByRole("radio", { name }).closest(".psl-import-option");
+    expect(onDesktop(card("My Vault"), "background")).toBe("var(--field-bg)");
+    // The radio sits above the name's card-wide click area, so a pointer on it reaches it.
+    const radio = within(destinations).getByRole("radio", { name: "My Vault" });
+    expect(onDesktop(radio, "position")).toBe("relative");
+    expect(onDesktop(radio, "z-index")).toBe("1");
+    await user.click(within(destinations).getByRole("radio", { name: "My Vault" }));
+    expect(onDesktop(card("My Vault"), "background")).toBe("var(--psl-chip-done-bg)");
+    expect(onDesktop(card("My Vault"), "border-color")).toBe("var(--accent-gold)");
+    expect(onDesktop(card("New Profile Deck"), "background")).toBe("var(--field-bg)");
+  });
+
+  it("asks for a file with a small button in the drop box, and swaps the types line for a wrong file's error", async () => {
+    const user = userEvent.setup({ applyAccept: false });
+    const dialog = renderWizard();
+    await user.click(within(dialog).getByRole("radio", { name: "Upload a file" }));
+    const input = within(dialog).getByLabelText("Choose a file") as HTMLInputElement;
+
+    expect(input.closest("label")?.className).toContain("button is-small");
+    expect(onDesktop(input, "opacity")).toBe("0");
+    expect(document.getElementById(input.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+      "Supported files: .txt, .csv, .tsv, .xlsx"
+    );
+    await user.upload(input, new File(["x"], "binder.xls"));
+    const alert = within(dialog).getByRole("alert");
+    expect(alert.textContent).toBe("binder.xls is not a supported file. Choose a .txt, .csv, .tsv, or .xlsx file.");
+    expect(within(dialog).getByLabelText("Choose a file").getAttribute("aria-describedby")).toBe(alert.id);
+    expect(within(dialog).queryByText(/^Supported files/)).toBeNull();
+  });
+
+  it("sums the file up beside the worksheets: source, format and destination", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openWorksheetStep(user, [worksheetRequiredResponse([{ index: 0, name: "Pulls" }, { index: 1, name: "Trades" }])]);
+
+    expect(within(dialog).getByRole("heading", { name: "Summary" }).closest(".psl-import-side")).toBeTruthy();
+    expect(summaryPairs(dialog)).toEqual([
+      ["Source", "book.xlsx"],
+      ["Format", "XLSX"],
+      ["Destination", "My Vault"]
+    ]);
+    const sheet = within(dialog).getByRole("radio", { name: "Pulls" });
+    await user.click(sheet);
+    expect(onDesktop(sheet.closest("label"), "background")).toBe("var(--psl-chip-done-bg)");
+  });
+
+  it("leads each filter with its status symbol, in the words the rows use", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openReviewStep(user, MIXED_PREVIEW);
+
+    expect(filterButtons(dialog).map((button) => button.textContent)).toEqual([
+      "All (6)",
+      "✓Exact (1)",
+      "~Inferred (1)",
+      "⚠Needs review (1)",
+      "✕Not found (1)",
+      "⊘Excluded (1)",
+      "✕Unreadable (1)"
+    ]);
+    const filters = within(dialog).getByRole("group", { name: "Filter rows by status" });
+    expect(onDesktop(filters, "flex-wrap")).toBe("wrap");
+    // One row that scrolls sideways on a phone.
+    expect(onPhoneScreen(filters, "flex-wrap")).toBe("nowrap");
+    expect(onPhoneScreen(filters, "overflow-x")).toBe("auto");
+    expect(onDesktop(filterButton(dialog, "All (6)"), "box-shadow")).toBe("inset 0 0 0 1px var(--accent-gold)");
+    expect(onDesktop(filterButton(dialog, "Exact (1)"), "box-shadow")).toBeUndefined();
+  });
+
+  it("sums the preview up in a side column, without a Provider line or an Unsupported section count", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openReviewStep(
+      user,
+      previewOf({ exact: 2, unsupported: 1 }, { filename: "data-vault.csv", provider_hint: "Moxfield", source_format: "csv" })
+    );
+    const side = within(dialog).getByRole("heading", { name: "Summary" }).closest(".psl-import-side") as HTMLElement;
+
+    expect(summaryPairs(side)).toEqual([
+      ["Source", "data-vault.csv"],
+      ["Format", "CSV"],
+      ["Destination", "My Vault"],
+      ["Total rows", "3"],
+      ["✓ Exact", "2"],
+      ["~ Inferred", "0"],
+      ["⚠ Needs review", "0"],
+      ["✕ Not found", "0"],
+      ["✕ Unreadable", "0"]
+    ]);
+    expect(dialog.textContent).not.toContain("Moxfield");
+    expect(onDesktop(side.parentElement, "grid-template-columns")).toBe("minmax(0, 1fr) 17.5rem");
+  });
+
+  it("shrinks the summary to one line on a phone", async () => {
+    onPhone();
+    const user = userEvent.setup();
+    const { dialog } = await openReviewStep(user, previewOf({ exact: 9 }, { filename: "data-vault.csv", source_format: "csv" }));
+    expect(within(dialog).getByText("data-vault.csv · CSV · My Vault · 9 rows")).toBeTruthy();
+    expect(within(dialog).queryByRole("heading", { name: "Summary" })).toBeNull();
+    expect(summaryPairs(dialog)).toEqual([]);
+  });
+
+  it("breaks a long file name in that line, so the step never scrolls sideways", async () => {
+    onPhone();
+    const user = userEvent.setup();
+    const filename = `${"a".repeat(100)}.csv`;
+    const { dialog } = await openReviewStep(user, previewOf({ exact: 1 }, { filename, source_format: "csv" }));
+    const line = within(dialog).getByText(`${filename} · CSV · My Vault · 1 row`);
+    expect(onPhoneScreen(line, "overflow-wrap")).toBe("anywhere");
+  });
+
+  it("names pasted text once in a phone's summary line", async () => {
+    onPhone();
+    const user = userEvent.setup();
+    const { dialog } = await openReviewStep(user, previewOf({ exact: 1 }));
+    expect(within(dialog).getByText("Pasted text · My Vault · 1 row")).toBeTruthy();
+  });
+
+  it("stripes exactly the rows that block Continue", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openReviewStep(user, MIXED_PREVIEW);
+
+    // The Vault takes no suggested printing on trust, so the inferred row blocks too.
+    expect(stripedLines(dialog)).toEqual(["2", "3", "4", "6"]);
+    expect(readinessText(dialog)).toContain("4 rows to resolve");
+    const row = tableRowOf(includeBox(dialog, "line 6")) as HTMLTableRowElement;
+    expect(onDesktop(row.cells[0], "box-shadow")).toBe("inset 3px 0 0 #d9a441");
+    expect(onDesktop(row.cells[1], "background")).toBe("rgba(217, 164, 65, 0.07)");
+    expect(onDesktop(row.cells[1], "box-shadow")).toBeUndefined();
+
+    await user.selectOptions(printingSelect(dialog, "Forest, line 3"), BETA_FOREST);
+    expect(stripedLines(dialog)).toEqual(["2", "4", "6"]);
+    await user.click(namedButton(dialog, "Import resolved rows only"));
+    expect(stripedLines(dialog)).toEqual([]);
+    expect(readinessText(dialog)).toContain("Ready:");
+    await user.click(includeBox(dialog, "line 6"));
+    expect(stripedLines(dialog)).toEqual(["6"]);
+  });
+
+  it("turns the readiness line green once the rows can go in", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openReviewStep(user, VAULT_READY_PREVIEW);
+    const strip = () => within(dialog).getByText(/^(Ready|Not ready):/).closest(".psl-import-ready");
+
+    expect(onDesktop(strip(), "background")).toBe("var(--psl-chip-gold-bg)");
+    expect(strip()?.contains(namedButton(dialog, "Import resolved rows only"))).toBe(true);
+    await user.click(namedButton(dialog, "Import resolved rows only"));
+    expect(onDesktop(strip(), "background")).toBe("var(--psl-green-soft)");
+  });
+
+  it("draws one card per row on a phone, with the table's controls and nothing twice", async () => {
+    onPhone();
+    const user = userEvent.setup();
+    const { dialog } = await openReviewStep(user, MIXED_PREVIEW);
+    expect(within(dialog).queryByRole("table")).toBeNull();
+    const cards = within(within(dialog).getByRole("list", { name: "Preview rows" })).getAllByRole("listitem");
+    const lines = (card: HTMLElement) =>
+      Array.from(card.querySelectorAll<HTMLElement>(":scope > div"), (line) => visibleText(line)?.trim());
+
+    expect(cards.map(lines)).toEqual([
+      ["4 × Lightning Bolt", "Line 1 · mainboard · ✓ Exact", "Magic 2010 (M10) #146"],
+      ["2 × Counterspell", "Line 2 · ~ Inferred", "Suggested by PSL"],
+      ["1 × Forest", "Line 3 · mainboard · ⚠ Needs review", "12 printings match"],
+      ["1 × 1 ??? (ZZZ) 999", "Line 4 · ✕ Not found", "No card matches this row."],
+      ["1 × Sol Ring Excluded", "Line 5 · maybeboard · ⊘ Unsupported section", "Maybeboard cards are not imported."],
+      ["Line 6 · ✕ Unreadable", "Line 6 has no valid quantity."]
+    ]);
+    expect(cards.map((card) => card.className.includes("psl-import-row-blocking"))).toEqual([false, true, true, true, false, true]);
+    expect(onPhoneScreen(cards[1], "box-shadow")).toBe("inset 3px 0 0 #d9a441");
+
+    // Every line under the name is small, also on a card with no name; its status keeps its color unless it is excluded.
+    const firstLine = (card?: HTMLElement) => card?.querySelector(":scope > div");
+    const status = (card?: HTMLElement) => card?.querySelector(".psl-import-status");
+    expect(onPhoneScreen(firstLine(cards[0]), "font-size")).toBeUndefined();
+    expect(onPhoneScreen(firstLine(cards[5]), "font-size")).toBe("0.75rem");
+    expect(onPhoneScreen(status(cards[3]), "color")).toBe("var(--danger-text)");
+    expect(onPhoneScreen(status(cards[4]), "color")).toBe("inherit");
+    expect(onPhoneScreen(printingSelect(dialog, "Forest, line 3"), "width")).toBe("100%");
+
+    // Include keeps a 44px target, and the choices work as they do in the table.
+    const box = includeBox(dialog, "Forest, line 3");
+    expect(onPhoneScreen(box.parentElement, ["min-inline-size", "width"])).toBe("2.75rem");
+    await user.selectOptions(printingSelect(dialog, "Forest, line 3"), BETA_FOREST);
+    expect(within(cards[2] as HTMLElement).getByText("Chosen by you")).toBeTruthy();
+    await user.click(box);
+    expect(within(cards[2] as HTMLElement).getByText("Excluded")).toBeTruthy();
+  });
+
+  it("says what was added under the Vault's result heading, where the toast can't fade it", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openVaultConfirmation(user, { commits: [() => jsonResponse(profileVaultEnvelope())] });
+    await user.click(namedButton(dialog, "Add to My Vault"));
+
+    const heading = await within(dialog).findByRole("heading", { name: "Added to My Vault" });
+    expect(heading.nextElementSibling?.textContent).toBe("Added 2 rows, 7 cards in total, to My Vault.");
+  });
+
+  it("says what was created under the deck's result heading", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openDeckConfirmation(user, {
+      commits: [() => jsonResponse(profileDeckEnvelope({ cardCount: 5, deckId: "deck-9", name: "Burn" }), { status: 201 })]
+    });
+    await user.click(namedButton(dialog, "Create Profile Deck"));
+
+    const heading = await within(dialog).findByRole("heading", { name: "Profile Deck created" });
+    expect(heading.nextElementSibling?.textContent).toBe("Created Burn with 5 cards.");
+  });
+
+  it("shows a refused import in the red alert, and a warning in the gold one", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openVaultConfirmation(user, {
+      commits: [() => jsonResponse({ error: { code: "import_printing_not_found", message: "Gone." } }, { status: 422 })]
+    });
+    const warning = within(dialog).getByText("1 row will not be imported.").closest(".notification");
+    expect(onDesktop(warning, "background")).toBe("var(--psl-chip-gold-bg)");
+    expect(onDesktop(warning, "padding")).toBe("0.5625rem 0.75rem");
+    await user.click(namedButton(dialog, "Add to My Vault"));
+    const alert = await within(dialog).findByRole("alert");
+    expect(onDesktop(alert, "background")).toBe("var(--psl-red-soft)");
+    expect(onDesktop(alert, "color")).toBe("var(--psl-error-text)");
+  });
+
+  it("draws the source step's parts at the mockup's sizes", async () => {
+    const user = userEvent.setup();
+    const dialog = renderWizard();
+    const list = within(dialog).getByRole("textbox", { name: "Card list" });
+    const label = dialog.querySelector('label[for="import-text"]');
+    const help = within(dialog).getByText(/^Paste one card per line/);
+
+    expect(onDesktop(dialog.querySelector(".psl-import-main"), "padding")).toBe("1rem 1.125rem 1.125rem");
+    expect(onDesktop(dialog.querySelector("h3"), "font-size")).toBe("0.9375rem");
+    expect(onDesktop(dialog.querySelector("h3"), "font-weight")).toBe("400");
+    expect(onDesktop(label, ["margin", "margin-bottom"])).toBe("0 0 0.375rem");
+    expect(onDesktop(label, "font-weight")).toBe("400");
+    expect(onDesktop(label, "color")).toBe("var(--text-secondary)");
+    expect(onDesktop(list, "min-height")).toBe("15.625rem");
+    expect(onPhoneScreen(list, "min-height")).toBe("10.625rem");
+    expect(onDesktop(list, "padding")).toBe("0.625rem 0.75rem");
+    expect(onDesktop(list, "border-color", [":focus"])).toBe("var(--accent-gold)");
+    expect(onDesktop(help, ["margin", "margin-top"])).toBe("0.375rem 0 0");
+    expect(onDesktop(help, "font-size")).toBe("0.78125rem");
+
+    await user.click(within(dialog).getByRole("radio", { name: "Upload a file" }));
+    const zone = within(dialog).getByRole("group", { name: "File upload" });
+    expect(onDesktop(zone, "border")).toBe("1.5px dashed var(--border-color-strong)");
+    expect(onDesktop(zone, "padding")).toBe("1.125rem 0.875rem");
+    await user.upload(within(dialog).getByLabelText("Choose a file"), new File(["1 Bolt"], "list.txt"));
+    const chip = within(dialog).getByText("Selected file: list.txt").parentElement;
+    expect(onDesktop(chip, "padding")).toBe("0.5625rem 0.75rem");
+    expect(namedButton(dialog, "Remove file").className).toBe("button is-small");
+    expect(onDesktop(namedButton(dialog, "Remove file"), "margin-left")).toBe("auto");
+  });
+
+  it("draws the review's parts at the mockup's sizes", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openReviewStep(user, MIXED_PREVIEW);
+    const row = tableRowOf(includeBox(dialog, "Forest, line 3")) as HTMLTableRowElement;
+    const select = printingSelect(row, "Forest, line 3");
+    const reason = within(dialog).getByText("No card matches this row.");
+
+    expect(onDesktop(row.cells[0], "padding")).toBe("0.375rem");
+    expect(onDesktop(row.cells[0], "border-bottom")).toBe("1px solid rgba(201, 163, 95, 0.08)");
+    expect(onDesktop(row.cells[0], "white-space")).toBe("nowrap");
+    expect(onDesktop(reason, "white-space")).toBe("normal");
+    expect(onDesktop(select, "max-width")).toBe("18.125rem");
+    expect(onDesktop(select, ["min-block-size", "height"])).toBe("1.875rem");
+    // A long printing ends in "…", and letters such as "g" keep their tails in the 30px box.
+    expect(onDesktop(select, "text-overflow")).toBe("ellipsis");
+    expect(onDesktop(select, ["padding-top", "padding-block", "padding"])).toBe("0");
+    expect(onDesktop(within(row).getByText("12 printings match"), "font-size")).toBe("0.75rem");
+    expect(onDesktop(dialog.querySelector(".psl-import-status-exact"), "color")).toBe("var(--psl-import-exact-text)");
+    expect(onDesktop(dialog.querySelector(".psl-import-status-inferred"), "color")).toBe("var(--psl-import-inferred-text)");
+    expect(onDesktop(row.querySelector(".psl-import-status"), "font-size")).toBe("0.78125rem");
+    expect(onDesktop(row.closest(".table-container"), ["margin", "margin-bottom"])).toBe("0");
+    expect(onDesktop(dialog.querySelector(".psl-import-summary dd"), "font-weight")).toBe("500");
+    expect(onDesktop(dialog.querySelector(".psl-import-counts dd"), "font-weight")).toBe("600");
+  });
+
+  it("keeps its messages as bright in the Vault page's pop-up as in the window", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openVaultConfirmation(user);
+    dialog.parentElement?.classList.add("psl-page-section");
+
+    expect(onDesktop(within(dialog).getByText("1 row will not be imported."), "color")).toBe("inherit");
+  });
+
+  it("gives each step its own buttons, so none of them fades from the last step's color", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openReviewStep(user, VAULT_READY_PREVIEW);
+    await user.click(namedButton(dialog, "Import resolved rows only"));
+    const close = namedButton(dialog, "Close");
+    await continueToConfirmation(user, dialog, VAULT_CONFIRM_HEADING);
+
+    expect(close.isConnected).toBe(false);
+  });
+
+  it("ignores the second click of a double-click on Continue, which lands on the import button", async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openVaultConfirmation(user, { commits: [() => jsonResponse(profileVaultEnvelope())] });
+    const add = namedButton(dialog, "Add to My Vault");
+
+    fireEvent.click(add, { detail: 2 });
+    expect(commitCalls(fetchMock)).toHaveLength(0);
+    fireEvent.click(add, { detail: 1 });
+    expect(commitCalls(fetchMock)).toHaveLength(1);
+    expect(await within(dialog).findByRole("heading", { name: "Added to My Vault" })).toBeTruthy();
+  });
+
+  it("dims a step that is frozen while it previews", async () => {
+    const user = userEvent.setup();
+    mockPreviewFetch(() => new Promise<Response>(() => undefined));
+    const dialog = renderWizard();
+    await user.type(within(dialog).getByRole("textbox", { name: "Card list" }), "4 Lightning Bolt");
+    await user.click(within(dialog).getByRole("radio", { name: "My Vault" }));
+    const list = within(dialog).getByRole("textbox", { name: "Card list" });
+    expect(onDesktop(list.parentElement, "opacity")).toBeUndefined();
+    await user.click(previewButton(dialog));
+
+    expect(onDesktop(list.parentElement, "opacity")).toBe("0.85");
+    expect(onDesktop(list, ["background-color", "background"])).toBe("var(--field-bg)");
+    expect(onDesktop(list, "color")).toBe("var(--text-primary)");
+    expect(onDesktop(dialog.querySelector(".psl-import-option"), "opacity")).toBe("0.85");
+  });
+
+  it("never dims the alert over a confirmation frozen for good", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openVaultConfirmation(user, { commits: [() => Promise.reject(new TypeError("offline"))] });
+    await user.click(namedButton(dialog, "Add to My Vault"));
+    const alert = await within(dialog).findByRole("alert");
+
+    expect(onDesktop(dialog.querySelector("dl"), "opacity")).toBe("0.85");
+    expect(onDesktop(alert, "opacity")).toBeUndefined();
+  });
+
+  it("lays the confirmation out in the mockup's two pairs a line, one on a phone, with the deck fields side by side", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openDeckConfirmation(user);
+    const facts = dialog.querySelector("dl");
+    const fields = within(dialog).getByRole("textbox", { name: "Deck name" }).closest(".psl-import-deck-fields");
+
+    expect(onDesktop(facts, "grid-template-columns")).toBe("auto minmax(0, 1fr) auto minmax(0, 1fr)");
+    expect(onPhoneScreen(facts, "grid-template-columns")).toBe("auto minmax(0, 1fr)");
+    expect(onDesktop(fields, "grid-template-columns")).toBe("minmax(0, 1fr) 7.5rem");
+    expect(onPhoneScreen(fields, "grid-template-columns")).toBe("minmax(0, 1fr)");
+  });
+});
+
+describe("Ambiguous rows with and without printings to choose from (#793)", () => {
+  // What the server sends with no candidates (backend/app/modules/imports/resolution.py).
+  const NO_CANDIDATES = [
+    { code: "import_ambiguous_printing", message: "More than one PSL printing has this set code and collector number." },
+    {
+      code: "import_conflicting_identifiers",
+      message: "The Scryfall ID and the set code and collector number name different printings."
+    }
+  ];
+  const preview = (row: Record<string, unknown>) =>
+    previewEnvelope({
+      total_rows: 2,
+      counts: { ...NO_COUNTS, exact: 1, ambiguous: 1 },
+      rows: [previewRow(1, "exact", { printing: BOLT }), row],
+      candidate_sets: MIXED_CANDIDATE_SETS
+    });
+
+  it.each(NO_CANDIDATES)("shows the server's message and no picker when there is nothing to choose from: $code", async (issue) => {
+    const user = userEvent.setup();
+    const { dialog } = await openReviewStep(user, preview(previewRow(2, "ambiguous", { card_name: "Forest", issue })));
+    const row = tableRowOf(includeBox(dialog, "Forest, line 2"));
+
+    expect(within(row).getByText(issue.message)).toBeTruthy();
+    expect(dialog.textContent).not.toContain("0 printings match");
+    expect(within(row).queryByRole("combobox")).toBeNull();
+  });
+
+  it.each(NO_CANDIDATES)("lets that row only be excluded, and blocks Continue until it is: $code", async (issue) => {
+    const user = userEvent.setup();
+    const { dialog } = await openReviewStep(user, preview(previewRow(2, "ambiguous", { card_name: "Forest", issue })));
+
+    expect(stripedLines(dialog)).toEqual(["2"]);
+    expect(continueButton(dialog).disabled).toBe(true);
+    await user.click(includeBox(dialog, "Forest, line 2"));
+    expect(continueButton(dialog).disabled).toBe(false);
+  });
+
+  it("keeps the count and the picker when there are printings, even beside a server message", async () => {
+    const user = userEvent.setup();
+    const { dialog } = await openReviewStep(
+      user,
+      preview(
+        previewRow(2, "ambiguous", {
+          card_name: "Forest",
+          candidate_count: 2,
+          candidate_set: 1,
+          issue: { code: "import_ambiguous_card_name", message: "More than one PSL printing has this card name." }
+        })
+      )
+    );
+    const row = tableRowOf(includeBox(dialog, "Forest, line 2"));
+
+    expect(within(row).getByText("2 printings match")).toBeTruthy();
+    expect(within(row).queryByText("More than one PSL printing has this card name.")).toBeNull();
+    expect(printingSelect(row, "Forest, line 2").value).toBe("");
   });
 });
 

@@ -111,12 +111,12 @@ test("adds an uploaded CSV to My Vault after a required printing choice, merging
   await expect(dialog.getByRole("heading", { name: "Review import preview" })).toBeVisible();
   await expect(dialog.getByRole("group", { name: "Filter rows by status" }).getByRole("button")).toHaveText([
     "All (4)",
-    "Exact (3)",
-    "Inferred (0)",
-    "Needs review (1)",
-    "Unresolved (0)",
-    "Excluded/Unsupported (0)",
-    "Errors (0)"
+    "✓Exact (3)",
+    "~Inferred (0)",
+    "⚠Needs review (1)",
+    "✕Not found (0)",
+    "⊘Excluded (0)",
+    "✕Unreadable (0)"
   ]);
 
   // The preview alone changes nothing.
@@ -169,8 +169,10 @@ test("adds an uploaded CSV to My Vault after a required printing choice, merging
   // `ok()` only: Chromium can evict a response body (AID-092), so the Vault is read through the API below.
   expect((await committed).ok()).toBe(true);
   await expect(dialog.getByRole("heading", { name: "Added to My Vault" })).toBeVisible();
-  // The result is a success message beside the dialog (#361).
-  await expect(page.getByText("Added 4 rows, 6 cards in total, to My Vault.")).toBeVisible();
+  // The result stays in the dialog, and a success message shows beside it (#361, #794).
+  const added4 = "Added 4 rows, 6 cards in total, to My Vault.";
+  await expect(dialog.getByText(added4)).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: added4 })).toBeVisible();
   expect(importPaths).toEqual([previewPath, commitPath]);
 
   await dialog.getByRole("button", { name: "Open Vault" }).click();

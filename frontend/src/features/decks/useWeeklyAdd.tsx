@@ -522,9 +522,9 @@ export function useWeeklyAdd(
   // The one header row (#702): the week, how much of each limit the picks use, when the week closes, and the actions.
   // A locked week has its reason, one sentence and Close instead.
   const header = (
-    <header className="psl-weekly-add-header">
+    <header className="psl-panel-header">
       <img alt="" src="/psl-symbol.png" />
-      <Title className="psl-weekly-add-title" id="weekly-add-title">
+      <Title className="psl-panel-title" id="weekly-add-title">
         Weekly Add
       </Title>
       {listedWeeks.length > 0 ? (
@@ -570,7 +570,7 @@ export function useWeeklyAdd(
           <b>{formatCount(allowance.seasonRemainingCards)}</b> left for the season
         </p>
       ) : null}
-      <div className="psl-weekly-add-actions">
+      <div className="psl-panel-actions">
         {isLockedWeek ? (
           <button className="button" disabled={isSavingWeeklyAdd} onClick={closeWeeklyAdd} type="button">
             Close

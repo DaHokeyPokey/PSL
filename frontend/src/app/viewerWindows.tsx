@@ -7,7 +7,8 @@ import type { ProfileDeckSummary } from "../api/decks";
 // Cards open in the in-page pop-up, never a window (#523).
 const VIEWER_WINDOW_SIZES = {
   deck: [1200, 850],
-  import: [900, 850],
+  // As wide as its mockup (#794).
+  import: [1100, 850],
   pool: [1200, 850],
   rules: [760, 850],
   // A saved rules version waiting on its Restore keeps a window apart from the season rules (#755).
@@ -210,7 +211,7 @@ export function ViewerWindowFrame({
   title
 }: {
   children?: ReactNode;
-  // The viewer has its own header row and fills the window with it, as the Weekly Add does (#702).
+  // The viewer has its own header row and fills the window with it, as the Weekly Add (#702) and the Import (#794) do.
   hasOwnHeader?: boolean;
   isLoading?: boolean;
   loadError?: string | null;

@@ -273,7 +273,7 @@ describe("openViewerWindow", () => {
     expect(vi.mocked(window.open).mock.calls.map(([, name, features]) => [name, features])).toEqual([
       ["psl-pool", "popup,width=1200,height=850"],
       ["psl-deck", "popup,width=1200,height=850"],
-      ["psl-import", "popup,width=900,height=850"],
+      ["psl-import", "popup,width=1100,height=850"],
       ["psl-rules", "popup,width=760,height=850"]
     ]);
   });
