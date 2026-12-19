@@ -13180,10 +13180,10 @@ html:has(.psl-viewer-window.has-own-header) {
 }
 
 /* On a phone, or a screen too short for two panes under the header, the panel scrolls as one: the cards keep their own
-   scroll area, as before, and the picks follow them. */
+   scroll area, as before, and the picks follow them. The import keeps its height: its step scrolls under its buttons. */
 @media screen and (max-width: 768px), screen and (max-height: 480px) {
   .psl-vault-modal.psl-headed-panel:has(> .psl-weekly-add-vault),
-  .psl-viewer-window.has-own-header > .psl-headed-panel {
+  .psl-viewer-window.has-own-header > .psl-headed-panel:not(:has(> .psl-import-body)) {
     height: auto;
   }
 
@@ -13748,6 +13748,10 @@ html:has(.psl-viewer-window.has-own-header) {
 .psl-import-pager {
   color: var(--text-secondary);
   font-size: 0.8125rem;
+}
+
+.psl-import-summary-line {
+  overflow-wrap: anywhere;
 }
 
 .psl-import-body .psl-import-empty {

@@ -3012,6 +3012,9 @@ describe("Import window drawn as its mockup (#794)", () => {
     expect(document.querySelector(".psl-viewer-window-header")).toBeNull();
     expect(onDesktop(panel, "height")).toBe("100dvh");
     expect(onPhoneScreen(panel, "height")).toBe("100dvh");
+    // A short, wide window too, so a long list scrolls under the buttons and never takes them away.
+    expect(cascadedValue(panel, "height", undefined, { height: 450, width: 900 })).toBe("100dvh");
+    expect(onDesktop(panel.querySelector(".psl-import-body"), "overflow-y")).toBe("auto");
     expect(onDesktop(document.querySelector("main"), "padding")).toBe("0");
     expect(headingProblems()).toEqual([]);
   });
@@ -3156,6 +3159,15 @@ describe("Import window drawn as its mockup (#794)", () => {
     expect(within(dialog).getByText("data-vault.csv · CSV · My Vault · 9 rows")).toBeTruthy();
     expect(within(dialog).queryByRole("heading", { name: "Summary" })).toBeNull();
     expect(summaryPairs(dialog)).toEqual([]);
+  });
+
+  it("breaks a long file name in that line, so the step never scrolls sideways", async () => {
+    onPhone();
+    const user = userEvent.setup();
+    const filename = `${"a".repeat(100)}.csv`;
+    const { dialog } = await openReviewStep(user, previewOf({ exact: 1 }, { filename, source_format: "csv" }));
+    const line = within(dialog).getByText(`${filename} · CSV · My Vault · 1 row`);
+    expect(onPhoneScreen(line, "overflow-wrap")).toBe("anywhere");
   });
 
   it("names pasted text once in a phone's summary line", async () => {
@@ -3395,12 +3407,14 @@ describe("Import window drawn as its mockup (#794)", () => {
 });
 
 describe("Ambiguous rows with and without printings to choose from (#793)", () => {
-  const NO_CANDIDATES_MESSAGE = "More than one PSL printing has this set code and collector number.";
-  // What the server sends when a set code and collector number match several printings: its reason, and no candidates.
-  const withoutCandidates = previewRow(2, "ambiguous", {
-    card_name: "Forest",
-    issue: { code: "import_ambiguous_printing", message: NO_CANDIDATES_MESSAGE }
-  });
+  // What the server sends with no candidates (backend/app/modules/imports/resolution.py).
+  const NO_CANDIDATES = [
+    { code: "import_ambiguous_printing", message: "More than one PSL printing has this set code and collector number." },
+    {
+      code: "import_conflicting_identifiers",
+      message: "The Scryfall ID and the set code and collector number name different printings."
+    }
+  ];
   const preview = (row: Record<string, unknown>) =>
     previewEnvelope({
       total_rows: 2,
@@ -3409,19 +3423,19 @@ describe("Ambiguous rows with and without printings to choose from (#793)", () =
       candidate_sets: MIXED_CANDIDATE_SETS
     });
 
-  it("shows the server's message and no picker when there is nothing to choose from", async () => {
+  it.each(NO_CANDIDATES)("shows the server's message and no picker when there is nothing to choose from: $code", async (issue) => {
     const user = userEvent.setup();
-    const { dialog } = await openReviewStep(user, preview(withoutCandidates));
+    const { dialog } = await openReviewStep(user, preview(previewRow(2, "ambiguous", { card_name: "Forest", issue })));
     const row = tableRowOf(includeBox(dialog, "Forest, line 2"));
 
-    expect(within(row).getByText(NO_CANDIDATES_MESSAGE)).toBeTruthy();
+    expect(within(row).getByText(issue.message)).toBeTruthy();
     expect(dialog.textContent).not.toContain("0 printings match");
     expect(within(row).queryByRole("combobox")).toBeNull();
   });
 
-  it("lets that row only be excluded, and blocks Continue until it is", async () => {
+  it.each(NO_CANDIDATES)("lets that row only be excluded, and blocks Continue until it is: $code", async (issue) => {
     const user = userEvent.setup();
-    const { dialog } = await openReviewStep(user, preview(withoutCandidates));
+    const { dialog } = await openReviewStep(user, preview(previewRow(2, "ambiguous", { card_name: "Forest", issue })));
 
     expect(stripedLines(dialog)).toEqual(["2"]);
     expect(continueButton(dialog).disabled).toBe(true);
