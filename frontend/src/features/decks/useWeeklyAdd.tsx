@@ -1,8 +1,8 @@
 import { Lock, Upload } from "lucide-react";
-import { type MouseEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type MouseEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { loadSeason } from "../../api/seasons";
+import { loadSeason, type SeasonDetail } from "../../api/seasons";
 import {
   loadWeeklySubmission,
   upsertWeeklySubmission,
@@ -25,7 +25,7 @@ import {
 import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { Meter } from "../../components/Meter";
 import { ToastNotification } from "../../components/ToastNotification";
-import { useConfirmAction } from "../../components/useConfirmAction";
+import { type ConfirmActionRequest, useConfirmAction } from "../../components/useConfirmAction";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { weeklyAddWeekLabel } from "../seasons/weeklyAddWeeks";
 import { ImportWizardDialog } from "../vault/ImportWizardDialog";
@@ -68,6 +68,8 @@ export function useWeeklyAdd(
   const [openWeeks, setOpenWeeks] = useState<WeeklyAddOpenWeek[]>([]);
   // The weeks that locked since they opened: listed, and opened read-only (#527).
   const [lockedWeeks, setLockedWeeks] = useState<WeeklyAddLockedWeek[]>([]);
+  // The locked weeks the season's last answer had, to tell when another locks; null until its first one.
+  const shownLocksRef = useRef<number[] | null>(null);
   const [isWeeklyAddDialogOpen, setIsWeeklyAddOpen] = useState(false);
   const isWeeklyAddOpen = inWindow !== undefined || isWeeklyAddDialogOpen;
   // Set when the in-page dialog stands in for a window the browser blocked.
@@ -76,7 +78,9 @@ export function useWeeklyAdd(
   const [submissionReloadKey, setSubmissionReloadKey] = useState(0);
   const [isWeeklyImportOpen, setIsWeeklyImportOpen] = useState(false);
   const [weeklyDraftItems, setWeeklyDraftItems] = useState<WeeklyAddDraft>({});
-  const { confirmAction, confirmElements, showSuccess } = useConfirmAction();
+  const { awaitingRequest, cancelAction, confirmAction, confirmElements, showSuccess } = useConfirmAction();
+  // The last confirm step that changes or saves the week's picks.
+  const editStepRef = useRef<ConfirmActionRequest | null>(null);
   const [inspectedCard, setInspectedCard] = useState<VaultCardSummary | null>(null);
   const [isSavingWeeklyAdd, setIsSavingWeeklyAdd] = useState(false);
   const [weeklyAddNotice, setWeeklyAddNotice] = useState<string | null>(null);
@@ -109,13 +113,14 @@ export function useWeeklyAdd(
     setCatchUpLastWeek(null);
     setOpenWeeks([]);
     setLockedWeeks([]);
+    shownLocksRef.current = null;
     weekChosenRef.current = windowWeek !== null;
     void loadSeason(seasonId)
       .then((season) => {
         if (isMounted) {
           setSeasonName(season.name);
           setSeasonStartDate(season.seasonStartDate);
-          setHasSeasonEnded(season.status === "completed" || season.status === "archived");
+          setHasSeasonEnded(isSeasonOver(season));
           setIsMember(season.userIsParticipant);
           // The server works out the week, on the clock and dates it closes weeks by (#461).
           setCatchUpLastWeek(season.inCatchUp ? season.weeklyAddCurrentWeek : null);
@@ -169,7 +174,7 @@ export function useWeeklyAdd(
           return;
         }
         submissionTakenRef.current = sequence;
-        showWeeks(submission.allowance);
+        showWeeks(seasonId, submission.allowance);
         const newestWeek = newestWeekNumber(submission.allowance);
         if (!weekChosenRef.current && newestWeek > 0 && newestWeek !== currentWeekNumber) {
           keepWeeklyAddOpenRef.current = true;
@@ -219,7 +224,7 @@ export function useWeeklyAdd(
         }
         submissionTakenRef.current = sequence;
         setWeeklySubmissionError(null);
-        showWeeks(submission.allowance);
+        showWeeks(refreshSeasonId, submission.allowance);
         const newestWeek = newestWeekNumber(submission.allowance);
         const mayMoveWeek =
           followNewestWeek && !weekChosenRef.current && !isWeeklyAddOpenRef.current && !picksDifferRef.current;
@@ -245,9 +250,24 @@ export function useWeeklyAdd(
     }
   }
 
-  function showWeeks({ lockedWeeks: locked, openWeeks: open }: WeeklySubmissionAllowance) {
+  function showWeeks(answeredSeasonId: string, { lockedWeeks: locked, openWeeks: open }: WeeklySubmissionAllowance) {
+    const shownLocks = shownLocksRef.current;
+    shownLocksRef.current = locked.map((week) => week.weekNumber);
     setOpenWeeks(open);
     setLockedWeeks(locked);
+    if (shownLocks === null || shownLocksRef.current.every((weekNumber) => shownLocks.includes(weekNumber))) {
+      return;
+    }
+    // The season's end locks its weeks too, so a new lock gives no reason until the season says whether it is over.
+    setHasSeasonEnded(null);
+    void loadSeason(answeredSeasonId).then(
+      (season) => {
+        if (seasonIdRef.current === answeredSeasonId) {
+          setHasSeasonEnded(isSeasonOver(season));
+        }
+      },
+      () => undefined
+    );
   }
 
   const allowance = weeklySubmission?.allowance ?? null;
@@ -312,11 +332,27 @@ export function useWeeklyAdd(
   const picksDifferRef = useRef(false);
   const isWeeklyAddOpenRef = useRef(isWeeklyAddOpen);
   const isDialogOpenRef = useRef(false);
+  const seasonIdRef = useRef(seasonId);
   useEffect(() => {
+    seasonIdRef.current = seasonId;
     picksDifferRef.current = picksDiffer;
     isWeeklyAddOpenRef.current = isWeeklyAddOpen;
     isDialogOpenRef.current = isWeeklyAddDialogOpen;
   });
+  // An import or a step that changes or saves the picks goes with the picker it opened from, so a week that closed
+  // takes no more changes (#702); a save already sent stays until it answers. The opener is gone or disabled by then,
+  // so the Weekly Add takes the focus.
+  useLayoutEffect(() => {
+    const isEditStepOpen = awaitingRequest !== null && awaitingRequest === editStepRef.current;
+    if (showWeeklyAddPicker || !(isWeeklyImportOpen || isEditStepOpen)) {
+      return;
+    }
+    setIsWeeklyImportOpen(false);
+    if (isEditStepOpen) {
+      cancelAction();
+    }
+    document.getElementById("weekly-add-title")?.closest<HTMLElement>(".psl-headed-panel")?.focus();
+  }, [awaitingRequest, cancelAction, isWeeklyImportOpen, showWeeklyAddPicker]);
   // A week that closed keeps the player's picks, read-only, until they switch weeks or it opens again.
   const keptPicks = Object.entries(weeklyDraftItems).filter(([, item]) => item.quantity > 0);
   const weekLabel = weeklyAddWeekLabel(currentWeekNumber);
@@ -374,11 +410,16 @@ export function useWeeklyAdd(
     });
   }
 
+  function confirmEdit(request: ConfirmActionRequest) {
+    editStepRef.current = request;
+    confirmAction(request);
+  }
+
   function confirmSaveWeeklyAdd() {
     if (!seasonId || overageMessage !== null) {
       return;
     }
-    confirmAction({
+    confirmEdit({
       confirmLabel: "Save Weekly Add",
       message: `Save Weekly Add for ${weeklyAddWeekLabel(currentWeekNumber)}? ${draftTotal} of ${allowance?.allowanceCards ?? 0} cards.`,
       run: () => saveWeeklyAdd(seasonId),
@@ -410,7 +451,7 @@ export function useWeeklyAdd(
         submissionTakenRef.current = ++submissionSequenceRef.current;
         setWeeklySubmission(submission);
         setWeeklyDraftItems(draftItemsFromSubmission(submission));
-        showWeeks(submission.allowance);
+        showWeeks(seasonId, submission.allowance);
         setIsWeeklyAddOpen(false);
         const deckIds = submission.deckChanges.map((change) => change.deckId);
         setChangedDeckIds(deckIds);
@@ -576,7 +617,7 @@ export function useWeeklyAdd(
           <WeeklyAddVault
             allowanceNote={byeNote}
             cardsLeftThisWeek={cardsLeftThisWeek}
-            confirmAction={confirmAction}
+            confirmAction={confirmEdit}
             draftItems={weeklyDraftItems}
             // The window has no pop-up title, so its title is the h1 (#684).
             heading={inWindow ? "h2" : "h3"}
@@ -692,6 +733,10 @@ function draftItemsFromSubmission(submission: WeeklySubmission): WeeklyAddDraft 
 // The server closes a week at closesAt, so it stays open through the minute before.
 function lastOpenMinute(closesAt: string): Date {
   return new Date(Date.parse(closesAt) - 60_000);
+}
+
+function isSeasonOver({ status }: SeasonDetail): boolean {
+  return status === "completed" || status === "archived";
 }
 
 // Why a week is locked (#527). The server sends no reason, so it stays out until the season says whether it is over:

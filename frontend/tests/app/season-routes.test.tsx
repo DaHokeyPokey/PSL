@@ -9205,6 +9205,7 @@ describe("season page redesign (#704)", () => {
       const picks = await within(dialog).findByRole("list", { name: "Weekly Add picks" });
       fireEvent.click(within(picks).getByRole("button", { name: edit }));
       return {
+        answers,
         dialog,
         refresh: (allowance: Record<string, unknown>) => {
           refreshWith(allowance);
@@ -9260,6 +9261,180 @@ describe("season page redesign (#704)", () => {
       expect(within(dialog).queryByText(/^Too many cards selected/)).toBeNull();
       expect(week().selectedOptions[0]?.textContent).toBe("Week 1 (locked)");
       expect(within(dialog).getByRole("listitem").textContent).toMatch(/^3 × Helpful Hunter/);
+    });
+
+    const LOCKED = { open_weeks: [], locked_weeks: [{ submitted_cards: 2, week_number: 2 }] };
+    const WITHDRAWN = { open_weeks: [weekOpen(1)], locked_weeks: [] };
+    const NOT_SAVED = "Your changes to these picks aren't saved, because Week 1 is no longer open. Switching weeks drops them.";
+
+    // Answers the import preview with one card that fits, and saves as `onSave` says; every other request goes to the page's.
+    function answerEdits(onSave: () => Promise<Response> = () => Promise.resolve(jsonResponse({}, { status: 409 }))) {
+      const pageFetch = globalThis.fetch;
+      const saves: unknown[] = [];
+      globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === "PUT") {
+          saves.push(init.body);
+          return onSave();
+        }
+        if (String(input).includes("/imports/preview")) {
+          return Promise.resolve(jsonResponse(oneCardPreview()));
+        }
+        return pageFetch(input, init);
+      }) as typeof fetch;
+      return saves;
+    }
+
+    function oneCardPreview() {
+      return {
+        preview: {
+          status: "ready",
+          destination: "season_weekly_add",
+          source_format: "text",
+          filename: null,
+          provider_hint: null,
+          worksheets: [],
+          selected_worksheet: null,
+          total_rows: 1,
+          counts: { exact: 1, inferred: 0, ambiguous: 0, unresolved: 0, unsupported: 0, parse_error: 0 },
+          rows: [
+            {
+              line_number: 1,
+              status: "exact",
+              issue: null,
+              source_text: "1 Grizzly Bears",
+              quantity: 1,
+              card_name: "Grizzly Bears",
+              section: "collection",
+              set_code: null,
+              collector_number: null,
+              scryfall_id: null,
+              finish_hint: null,
+              source_metadata: {},
+              printing: {
+                id: "card-2",
+                name: "Grizzly Bears",
+                collector_number: "1",
+                rarity: "common",
+                finishes: ["nonfoil"],
+                set: { id: "set-1", code: "fdn", name: "Foundations", released_at: null }
+              },
+              candidate_set: null,
+              candidate_count: 0
+            }
+          ],
+          candidate_sets: []
+        }
+      };
+    }
+
+    type Edited = Awaited<ReturnType<typeof editedWeekly>>;
+    const OPEN_STEPS: Array<{ confirm: string; open: (edited: Edited) => Promise<void> }> = [
+      {
+        confirm: "Remove pick",
+        open: ({ dialog, user }) =>
+          user.click(within(dialog).getByRole("button", { name: "Remove Helpful Hunter from Weekly Add" }))
+      },
+      {
+        confirm: "Save Weekly Add",
+        open: ({ dialog, user }) => user.click(within(dialog).getByRole("button", { name: /^Save Weekly Add/ }))
+      },
+      {
+        confirm: "Add to Weekly Add",
+        open: async ({ dialog, user }) => {
+          await user.click(within(dialog).getByRole("button", { name: "Import" }));
+          const wizard = await screen.findByRole("dialog", { name: "Import cards" });
+          await user.type(within(wizard).getByRole("textbox", { name: "Card list" }), "1 Grizzly Bears");
+          await user.click(within(wizard).getByRole("button", { name: "Preview import" }));
+          await user.click(await within(wizard).findByRole("button", { name: "Continue" }));
+        }
+      }
+    ];
+
+    it.each(
+      OPEN_STEPS.flatMap((step) => [
+        { ...step, closed: LOCKED, how: "locks" },
+        { ...step, closed: WITHDRAWN, how: "is withdrawn" }
+      ])
+    )("closes an open $confirm step when its week $how, changing and sending nothing", async ({ closed, confirm, open }) => {
+      const edited = await editedWeekly(/^Remove one Helpful Hunter/);
+      const saves = answerEdits();
+      await open(edited);
+      expect(await findStepDialog(confirm)).not.toBe(edited.dialog);
+
+      edited.refresh(closed);
+
+      expect(await within(edited.dialog).findByText(NOT_SAVED)).toBeTruthy();
+      expect(screen.getAllByRole("dialog")).toEqual([edited.dialog]);
+      // The button that opened the step is gone or disabled, so the Weekly Add itself has the focus.
+      expect(document.activeElement).toBe(edited.dialog);
+      expect(within(edited.dialog).getByRole("listitem").textContent).toMatch(/^1 × Helpful Hunter/);
+      expect(screen.queryByText(/Save Weekly Add to keep this/)).toBeNull();
+
+      // The week opens again: the picks as the player left them, and no step.
+      edited.refresh({ open_weeks: [weekOpen(2)], locked_weeks: [] });
+      expect(await within(edited.dialog).findByRole("list", { name: "Weekly Add picks" })).toBeTruthy();
+      expect(within(edited.dialog).getByText(/^1 card · /)).toBeTruthy();
+      expect(screen.getAllByRole("dialog")).toEqual([edited.dialog]);
+      expect(saves).toEqual([]);
+    });
+
+    it("closes a save refused while its week closed, instead of offering it again", async () => {
+      const { dialog, refresh, user } = await editedWeekly(/^Remove one Helpful Hunter/);
+      let refuse: () => void = () => undefined;
+      const saves = answerEdits(
+        () => new Promise((resolve) => (refuse = () => resolve(jsonResponse({}, { status: 409 }))))
+      );
+      await user.click(within(dialog).getByRole("button", { name: /^Save Weekly Add/ }));
+      await confirmStep(user, "Save Weekly Add");
+
+      refresh(LOCKED);
+      expect(await within(dialog).findByText(NOT_SAVED)).toBeTruthy();
+      // Already sent, so it stays up until the server answers.
+      expect(screen.getAllByRole("dialog")).toHaveLength(2);
+      await act(async () => refuse());
+
+      await waitFor(() => expect(screen.getAllByRole("dialog")).toEqual([dialog]));
+      expect(within(dialog).getByRole("listitem").textContent).toMatch(/^1 × Helpful Hunter/);
+      expect(saves).toHaveLength(1);
+    });
+
+    it("keeps asking before another week drops the picks when their week closes", async () => {
+      const { dialog, refresh, user, week } = await editedWeekly(/^Remove one Helpful Hunter/);
+      refresh({ open_weeks: [weekOpen(1), weekOpen(2)], locked_weeks: [] });
+      await waitFor(() => expect(week().options).toHaveLength(2));
+      await user.selectOptions(week(), "1");
+      const step = await findStepDialog("Switch without saving");
+
+      refresh(WITHDRAWN);
+
+      expect(await within(dialog).findByText(NOT_SAVED)).toBeTruthy();
+      expect(step.isConnected).toBe(true);
+      await confirmStep(user, "Switch without saving");
+      await waitFor(() => expect(week().value).toBe("1"));
+    });
+
+    it.each([
+      { answer: { status: "completed" }, name: "says the season is over when it ended meanwhile", text: "Locked: the season is over" },
+      { answer: {}, name: "says the next match started while the season goes on", text: "Locked: your next match has started" },
+      { answer: null, name: "gives no reason when the season can't be read", text: "Locked" }
+    ])("$name, for a week that locks while it is shown", async ({ answer, text }) => {
+      const { dialog, refresh } = await editedWeekly(/^Remove one Helpful Hunter/);
+      const pageFetch = globalThis.fetch;
+      let answerSeason: () => void = () => undefined;
+      globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+        String(input).endsWith("/seasons/season-1")
+          ? new Promise<Response>((resolve) => {
+              answerSeason = () =>
+                resolve(answer ? jsonResponse(seasonWith(answer)) : jsonResponse({}, { status: 500 }));
+            })
+          : pageFetch(input, init)) as typeof fetch;
+
+      refresh(LOCKED);
+
+      // No reason until the season says whether it is over.
+      expect(await within(dialog).findByText("Locked")).toBeTruthy();
+      await act(async () => answerSeason());
+      expect(await within(dialog).findByText(text)).toBeTruthy();
     });
   });
 
