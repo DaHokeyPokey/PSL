@@ -198,7 +198,8 @@ class _MatchStart:
 class _PlayerRounds:
     """A player's regular-season rounds: their byes (not cancelled), their matches (cancelled
     ones too), and which of those matches have an entered result or were cancelled; when each
-    match that is not cancelled starts, and when their first playoff match does (#527)."""
+    round's first match that is not cancelled starts, and when their first playoff match does
+    (#527, #812)."""
 
     byes: frozenset[int] = frozenset()
     results: frozenset[int] = frozenset()
@@ -794,7 +795,19 @@ def _player_rounds(rows: Sequence[Any], user_id: uuid.UUID) -> _PlayerRounds:
         if is_cancelled:
             cancelled.add(number)
         else:
-            starts[number] = start
+            # A moved match can give a player two in one round (#316): the one agreed to start
+            # first counts, whatever the row order, and it has started once either is entered.
+            other = starts.get(number, start)
+            first = min(
+                start,
+                other,
+                key=lambda match: (
+                    match.agreed_start is None,
+                    match.agreed_start,
+                    match.agreed_time_at is None,
+                ),
+            )
+            starts[number] = replace(first, entered=start.entered or other.entered)
     return _PlayerRounds(
         byes=frozenset(byes),
         results=frozenset(results),
@@ -963,10 +976,8 @@ async def _load_post_match_allowance_cards(
             ),
         )
     )
-    rows = result.all()
-    if not rows:
-        return 0
-    return _result_packs(rows[0][0], owner_user_id) * _PACK_SIZE
+    # Every result of the round counts, as in load_packs_earned: a player can have two (#316).
+    return sum(_result_packs(row[0], owner_user_id) for row in result.all()) * _PACK_SIZE
 
 
 async def _has_regular_season_bye(
