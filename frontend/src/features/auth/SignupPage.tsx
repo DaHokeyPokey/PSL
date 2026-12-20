@@ -4,12 +4,13 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import { registerUser } from "../../api/auth";
 import { useConfirmAction } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
-import { AuthResultCard, BackToLogin } from "./AuthResultCard";
+import { AuthResultCard, BackToLogin, LogInResultCard } from "./AuthResultCard";
 import {
   AuthField,
   isLinkRefused,
   MarkedFieldsAlert,
   PASSWORD_HELP,
+  passwordLength,
   refusedFields,
   type FieldErrors
 } from "./authForm";
@@ -90,20 +91,14 @@ export function SignupPage() {
   }
 
   if (result === "created") {
+    const createdName = <b>{username.trim()}</b>;
     return (
-      <AuthResultCard
-        message={
-          <>
-            Your account <b>{username.trim()}</b> is ready. Log in to get started.
-          </>
-        }
+      <LogInResultCard
+        logInStep="Log in to get started."
+        outcome={<>Your account {createdName} is ready.</>}
+        signOutStep={<>Sign out to log in as {createdName}.</>}
         title="Account created"
-        tone="done"
-      >
-        <Link className="button is-primary psl-button-wide" to="/login">
-          Log in
-        </Link>
-      </AuthResultCard>
+      />
     );
   }
 
@@ -226,7 +221,7 @@ function validateSignup(username: string, password: string, confirmPassword: str
   } else if (/admin|commissioner/i.test(username)) {
     errors.username = 'Usernames can\'t contain "admin" or "commissioner".';
   }
-  if (password.length < 8 || password.length > 128) {
+  if (passwordLength(password) < 8 || passwordLength(password) > 128) {
     errors.password = PASSWORD_HELP;
   }
   if (password !== confirmPassword) {

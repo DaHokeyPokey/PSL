@@ -6,6 +6,11 @@ import { ApiClientError } from "../../api/client";
 export const PASSWORD_HELP =
   "Use 8 to 128 characters. Avoid common, repeated, sequential, or account-related passwords.";
 
+// A password's length as the server counts it (check_password_strength, auth/passwords.py): an emoji is one, not two.
+export function passwordLength(password: string): number {
+  return [...password].length;
+}
+
 // Each refused field's reason, by the field's name in the request.
 export type FieldErrors = Partial<Record<string, string>>;
 

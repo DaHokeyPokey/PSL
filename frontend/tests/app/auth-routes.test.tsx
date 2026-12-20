@@ -26,6 +26,11 @@ function jsonResponse(body: unknown, init?: ResponseInit): Response {
   });
 }
 
+// A verified account other than verifiedUserResponse's.
+function userResponse(id: string, username: string): Response {
+  return jsonResponse({ user: { id, email: `${username}@example.test`, username, email_verified: true, global_roles: ["user"] } });
+}
+
 function verifiedUserResponse(displayName = "Planeswalker"): Response {
   return jsonResponse({
     user: {
@@ -208,6 +213,19 @@ async function expectResultPage(name: string) {
   expect(document.querySelector(".psl-toast-notification")).toBeNull();
 }
 
+// A browser still signed in can't reach Log in, so the card offers the shell's own sign-out, which asks first (#752).
+async function signOutFromResult(user: ReturnType<typeof userEvent.setup>, fetchMock: ReturnType<typeof vi.fn>) {
+  expect(screen.queryByRole("link", { name: "Log in" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Sign out" }));
+  const dialog = await findStepDialog("Sign out");
+  expect(within(dialog).getByText("Sign out?")).toBeTruthy();
+  expect(fetchMock).not.toHaveBeenCalledWith("/api/v1/auth/logout", expect.anything());
+  await confirmStep(user, "Sign out");
+  expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+  expect(await screen.findByText("Signed out.")).toBeTruthy();
+  expect(fetchMock).toHaveBeenCalledWith("/api/v1/auth/logout", expect.objectContaining({ method: "POST" }));
+}
+
 // A refused field is marked, and described by its reason (#752).
 function expectMarked(label: string, reason: string) {
   const field = screen.getByLabelText(label);
@@ -388,7 +406,9 @@ describe("auth route behavior", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }))
-      .mockResolvedValueOnce(jsonResponse({ message: "Password reset." }));
+      .mockResolvedValueOnce(jsonResponse({ message: "Password reset." }))
+      // A finished reset checks the session again (#752).
+      .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
@@ -409,7 +429,9 @@ describe("auth route behavior", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }))
-      .mockResolvedValueOnce(jsonResponse({ message: "Password reset." }));
+      .mockResolvedValueOnce(jsonResponse({ message: "Password reset." }))
+      // A finished reset checks the session again (#752).
+      .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
@@ -434,7 +456,7 @@ describe("auth route behavior", () => {
     await expectResultPage("Password reset");
     expect(screen.getByText("Log in with your new password.")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Log in" }).getAttribute("href")).toBe("/login");
-    expect(fetchMock).toHaveBeenLastCalledWith(
+    expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/auth/password-reset/confirm",
       expect.objectContaining({
         body: JSON.stringify({ password: "Passw0rd!", token: "raw-reset-token" }),
@@ -994,6 +1016,46 @@ describe("auth route behavior", () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
+    // The server counts code points: an emoji outside the basic plane is one character, not its two UTF-16 units.
+    describe.each([
+      ["Sign up", "/signup#token=signup-invite-token", "/auth/register", "Create account", ["Password", "Confirm password"]],
+      ["Reset password", "/reset-password#token=raw-reset-token", "/auth/password-reset/confirm", "Reset password", ["New password"]]
+    ])("a password of emoji on %s", (_page, path, endpoint, confirm, labels) => {
+      async function submitEmoji(count: number) {
+        const password = "\u{1F9D9}".repeat(count);
+        const fetchMock = answerSignedOut(endpoint, () => refused(429, "rate_limit_exceeded", "Too many requests."));
+        const user = userEvent.setup();
+        renderAt(path);
+        await screen.findByLabelText(labels[0]);
+        if (screen.queryByLabelText("Username")) {
+          await user.type(screen.getByLabelText("Username"), "Pending1");
+        }
+        for (const label of labels) {
+          await user.click(screen.getByLabelText(label));
+          await user.paste(password);
+        }
+        await user.click(screen.getByRole("button", { name: confirm }));
+        return { fetchMock, password, user };
+      }
+
+      it.each([7, 129])("marks %i of them", async (count) => {
+        const { fetchMock } = await submitEmoji(count);
+
+        expectMarked(labels[0], PASSWORD_RULE);
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      });
+
+      it.each([8, 128])("sends %i of them unchanged after the confirm step", async (count) => {
+        const { fetchMock, password, user } = await submitEmoji(count);
+
+        await confirmStep(user, confirm);
+        await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+        const [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+        expect(JSON.parse(String(init.body)).password).toBe(password);
+      });
+    });
+
     it.each([
       ["", "Enter your email address."],
       ["data", "Enter a full email address, like name@example.com."],
@@ -1323,6 +1385,11 @@ describe("auth route behavior", () => {
     await confirmStep(user, "Create account");
 
     await expectResultPage("Account created");
+    expect(
+      screen.getByText(
+        hasText("Your account Pending1 is ready. You're still signed in as planeswalker. Sign out to log in as Pending1.")
+      )
+    ).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/auth/register",
       expect.objectContaining({
@@ -1334,6 +1401,7 @@ describe("auth route behavior", () => {
         method: "POST"
       })
     );
+    await signOutFromResult(user, fetchMock);
     expect(paths).not.toContain("/home");
   });
 
@@ -1363,7 +1431,187 @@ describe("auth route behavior", () => {
         method: "POST"
       })
     );
+    // The reset was another account's, so this browser's session goes on (#752).
+    expect(
+      screen.getByText(hasText("You're still signed in as planeswalker. Sign out to log in with your new password."))
+    ).toBeTruthy();
+    await signOutFromResult(user, fetchMock);
     expect(paths).not.toContain("/home");
+  });
+
+  describe("after a finished sign-in form (#752)", () => {
+    async function signUp(user: ReturnType<typeof userEvent.setup>) {
+      await user.type(await screen.findByLabelText("Username"), "Pending1");
+      await user.type(screen.getByLabelText("Password"), "correct horse battery staple");
+      await user.type(screen.getByLabelText("Confirm password"), "correct horse battery staple");
+      await user.click(screen.getByRole("button", { name: "Create account" }));
+      await confirmStep(user, "Create account");
+      await expectResultPage("Account created");
+    }
+
+    async function resetPassword(user: ReturnType<typeof userEvent.setup>) {
+      await user.type(await screen.findByLabelText("New password"), "Passw0rd!");
+      await user.click(screen.getByRole("button", { name: "Reset password" }));
+      await confirmStep(user, "Reset password");
+      await expectResultPage("Password reset");
+    }
+
+    async function verifyCode(user: ReturnType<typeof userEvent.setup>) {
+      await user.type(await screen.findByLabelText("Verification code"), "typed-verification-token");
+      await user.click(screen.getByRole("button", { name: "Verify email" }));
+      await confirmStep(user, "Verify email");
+    }
+
+    // Signed in as "planeswalker" until the reset; then the session check answers this.
+    function answerReset(afterReset: () => Response) {
+      const sessionFetch = sessionAwareFetch({ loggedIn: true });
+      let isReset = false;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === "/api/v1/auth/password-reset/confirm") {
+          isReset = true;
+          return jsonResponse({ message: "Password reset." });
+        }
+        return isReset && String(input) === "/api/v1/auth/me" ? afterReset() : sessionFetch(input, init);
+      }) as unknown as typeof fetch;
+    }
+
+    it.each([
+      [
+        "its own session was ended",
+        () => jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
+      ],
+      [
+        "the session check fails",
+        () => {
+          throw new TypeError("Failed to fetch");
+        }
+      ]
+    ])("stays on Password reset when %s, and Log in opens the form", async (_case, afterReset) => {
+      const paths: string[] = [];
+      answerReset(afterReset);
+      const user = userEvent.setup();
+      renderAt("/reset-password#token=raw-reset-token", (path) => paths.push(path));
+      expect(await screen.findByRole("navigation", { name: "main navigation" })).toBeTruthy();
+
+      await resetPassword(user);
+
+      expect(paths.at(-1)).toBe("/reset-password");
+      expect(screen.getByText("Log in with your new password.")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+      await user.click(screen.getByRole("link", { name: "Log in" }));
+      expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+      expect(paths).not.toContain("/home");
+    });
+
+    it.each([
+      ["pending_player", unverifiedUserResponse, "You're still signed in as pending_player."],
+      [
+        "no one it can name",
+        () => jsonResponse({ error: { code: "email_verification_required", message: "Verify." } }, { status: 403 }),
+        "You're still signed in to another account."
+      ]
+    ])("offers Sign out to an unverified session with %s", async (_who, me, stillSignedIn) => {
+      let isSignedIn = true;
+      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/v1/auth/register") {
+          return verifiedUserResponse("Pending Player");
+        }
+        if (url === "/api/v1/auth/logout") {
+          isSignedIn = false;
+          return new Response(undefined, { status: 204 });
+        }
+        return isSignedIn ? me() : jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 });
+      });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
+      renderAt("/signup#token=signup-invite-token");
+
+      await signUp(user);
+
+      expect(
+        screen.getByText(hasText(`Your account Pending1 is ready. ${stillSignedIn} Sign out to log in as Pending1.`))
+      ).toBeTruthy();
+      await signOutFromResult(user, fetchMock);
+    });
+
+    it.each([
+      ["unverified", unverifiedUserResponse, "pending_player"],
+      ["verified", () => userResponse("user-9", "other_player"), "other_player"]
+    ])("offers Sign out when another account's email is verified in a browser signed in as %s", async (_kind, me, username) => {
+      let isSignedIn = true;
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/v1/auth/verify-email") {
+          return verifiedUserResponse();
+        }
+        if (url === "/api/v1/auth/logout") {
+          isSignedIn = false;
+          return new Response(undefined, { status: 204 });
+        }
+        if (url === "/api/v1/auth/me") {
+          return isSignedIn ? me() : jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 });
+        }
+        return sessionAwareFetch({ loggedIn: true })(input, init);
+      });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
+      renderAt("/verify-email");
+
+      await verifyCode(user);
+
+      await expectResultPage("Email verified");
+      expect(
+        screen.getByText(
+          hasText(`Your email is verified. You're still signed in as ${username}. Sign out to log in.`)
+        )
+      ).toBeTruthy();
+      await signOutFromResult(user, fetchMock);
+    });
+
+    it("goes Home when the signed-in account's own email is verified", async () => {
+      const paths: string[] = [];
+      const sessionFetch = sessionAwareFetch({ loggedIn: true });
+      let isVerified = false;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/v1/auth/verify-email") {
+          isVerified = true;
+          return verifiedUserResponse();
+        }
+        return url === "/api/v1/auth/me" && !isVerified ? unverifiedUserResponse() : sessionFetch(input, init);
+      }) as unknown as typeof fetch;
+      const user = userEvent.setup();
+      renderAt("/verify-email", (path) => paths.push(path));
+
+      await verifyCode(user);
+
+      expect(await screen.findByText("Email verified.")).toBeTruthy();
+      expect(paths.at(-1)).toBe("/home");
+    });
+
+    it.each([
+      ["Account created", "/signup#token=signup-invite-token", signUp],
+      ["Password reset", "/reset-password#token=raw-reset-token", resetPassword],
+      ["Email verified", "/verify-email", verifyCode]
+    ])("signed out, Log in on %s opens the form", async (title, path, finishForm) => {
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) =>
+        String(input) === "/api/v1/auth/me"
+          ? jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
+          : String(input).startsWith("/api/v1/auth/password-reset")
+            ? jsonResponse({ message: "Password reset." })
+            : verifiedUserResponse()
+      ) as unknown as typeof fetch;
+      const user = userEvent.setup();
+      renderAt(path);
+
+      await finishForm(user);
+      await expectResultPage(title);
+      expect(document.body.textContent).not.toContain("still signed in");
+      expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+      await user.click(screen.getByRole("link", { name: "Log in" }));
+      expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+    });
   });
 
   it("signs out when a signed-in page's data load gets a 401, and returns to that page after signing in", async () => {

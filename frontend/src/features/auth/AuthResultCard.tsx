@@ -2,6 +2,8 @@ import { CircleCheck, Clock, Mail } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
+import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionContext";
+
 const TONE_ICONS = { done: CircleCheck, info: Mail, warn: Clock };
 
 interface AuthResultCardProps {
@@ -35,6 +37,51 @@ export function AuthResultCard({ children, message, title, tone }: AuthResultCar
         {children}
       </div>
     </section>
+  );
+}
+
+interface LogInResultCardProps {
+  logInStep: string;
+  outcome?: ReactNode;
+  signOutStep: ReactNode;
+  title: string;
+}
+
+// A finished form whose next step is Log in. A browser still signed in can't reach that form (RedirectAuthenticated), so
+// there the card names the account and offers the shell's own sign-out, which asks first and ends on the form.
+export function LogInResultCard({ logInStep, outcome, signOutStep, title }: LogInResultCardProps) {
+  const session = useAuthSession();
+  const { signOut } = useAuthSessionActions();
+  const isSignedIn = session.status === "authenticated" || session.status === "unverified";
+  const username = isSignedIn ? session.user?.username : undefined;
+
+  return (
+    <AuthResultCard
+      message={
+        <>
+          {outcome ? <>{outcome} </> : null}
+          {isSignedIn ? (
+            <>
+              You're still signed in {username ? <>as <b>{username}</b></> : "to another account"}. {signOutStep}
+            </>
+          ) : (
+            logInStep
+          )}
+        </>
+      }
+      title={title}
+      tone="done"
+    >
+      {isSignedIn ? (
+        <button className="button is-primary psl-button-wide" onClick={signOut} type="button">
+          Sign out
+        </button>
+      ) : (
+        <Link className="button is-primary psl-button-wide" to="/login">
+          Log in
+        </Link>
+      )}
+    </AuthResultCard>
   );
 }
 

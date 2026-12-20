@@ -2,14 +2,16 @@ import { FormEvent, useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 import { requestPasswordReset, resetPasswordWithToken } from "../../api/auth";
+import { useAuthSessionActions } from "../../app/AuthSessionContext";
 import { useConfirmAction } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
-import { AuthResultCard, BackToLogin } from "./AuthResultCard";
+import { AuthResultCard, BackToLogin, LogInResultCard } from "./AuthResultCard";
 import {
   AuthField,
   isLinkRefused,
   MarkedFieldsAlert,
   PASSWORD_HELP,
+  passwordLength,
   refusedFields,
   type FieldErrors
 } from "./authForm";
@@ -26,6 +28,7 @@ export function ResetPasswordPage() {
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
+  const { refreshSession } = useAuthSessionActions();
   const { confirmAction, confirmElements } = useConfirmAction();
   // A typed email or new password warns before leaving; only whether one is typed is kept, never the text (#361).
   const leaveWarning = useUnsavedChangesWarning(view !== "sent" && (email !== "" || newPassword !== ""), "this form");
@@ -49,7 +52,7 @@ export function ResetPasswordPage() {
 
   // Both forms confirm first (#361); a result page or the marked field says how it went (#752).
   async function runConfirmed(
-    change: () => Promise<string>,
+    change: () => Promise<unknown>,
     doneView: "reset" | "sent",
     reasons: Record<string, string>
   ) {
@@ -92,7 +95,7 @@ export function ResetPasswordPage() {
     event.preventDefault();
 
     // Over the limit is said here; a maxLength on the field would cut a longer paste without a word (#752).
-    if (newPassword.length < 8 || newPassword.length > 128) {
+    if (passwordLength(newPassword) < 8 || passwordLength(newPassword) > 128) {
       setFieldErrors({ password: newPassword ? PASSWORD_HELP : "Enter a new password." });
       return;
     }
@@ -102,9 +105,16 @@ export function ResetPasswordPage() {
       confirmLabel: "Reset password",
       message: "Reset your password? You'll use the new password the next time you sign in.",
       run: () =>
-        runConfirmed(() => resetPasswordWithToken({ password: newPassword, token: resetToken }), "reset", {
-          password: PASSWORD_HELP
-        }),
+        runConfirmed(
+          async () => {
+            await resetPasswordWithToken({ password: newPassword, token: resetToken });
+            // The reset ended every session of its account, maybe this browser's, so the result page asks who is still
+            // signed in. A check that fails comes back as an error session, never as a throw.
+            await refreshSession();
+          },
+          "reset",
+          { password: PASSWORD_HELP }
+        ),
       title: "Reset password"
     });
   }
@@ -139,11 +149,11 @@ export function ResetPasswordPage() {
 
   if (view === "reset") {
     return (
-      <AuthResultCard message="Log in with your new password." title="Password reset" tone="done">
-        <Link className="button is-primary psl-button-wide" to="/login">
-          Log in
-        </Link>
-      </AuthResultCard>
+      <LogInResultCard
+        logInStep="Log in with your new password."
+        signOutStep="Sign out to log in with your new password."
+        title="Password reset"
+      />
     );
   }
 

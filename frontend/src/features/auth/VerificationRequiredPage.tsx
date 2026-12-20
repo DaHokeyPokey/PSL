@@ -6,7 +6,7 @@ import { verifyEmailToken } from "../../api/auth";
 import { ApiClientError } from "../../api/client";
 import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionContext";
 import { useConfirmAction } from "../../components/useConfirmAction";
-import { AuthResultCard } from "./AuthResultCard";
+import { LogInResultCard } from "./AuthResultCard";
 import { AuthField, MarkedFieldsAlert, refusedFields, type FieldErrors } from "./authForm";
 
 const CODE_INCOMPLETE = "That code isn't complete. Paste the whole code from your email.";
@@ -50,16 +50,16 @@ export function VerificationRequiredPage() {
     }
 
     setFieldErrors({});
-    // Verifying confirms first (#361). Signed in, a toast on Home says so; signed out, the result page does (#752).
+    // Verifying confirms first (#361). For the signed-in account a toast on Home says so; else the result page (#752).
     confirmAction({
       confirmLabel: "Verify email",
       message: "Verify your email with this code?",
       run: async () => {
         setIsSubmitting(true);
         try {
-          await verifyEmailToken(token);
+          const verifiedUser = await verifyEmailToken(token);
           const nextSession = await refreshSession();
-          if (nextSession.status === "authenticated") {
+          if (nextSession.status === "authenticated" && nextSession.user.id === verifiedUser.id) {
             navigate("/home", { replace: true, state: { successMessage: "Email verified." } });
           } else {
             setIsVerified(true);
@@ -80,11 +80,12 @@ export function VerificationRequiredPage() {
 
   if (isVerified) {
     return (
-      <AuthResultCard message="Your email is verified. Log in to continue." title="Email verified" tone="done">
-        <Link className="button is-primary psl-button-wide" to="/login">
-          Log in
-        </Link>
-      </AuthResultCard>
+      <LogInResultCard
+        logInStep="Log in to continue."
+        outcome="Your email is verified."
+        signOutStep="Sign out to log in."
+        title="Email verified"
+      />
     );
   }
 

@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 
 import { loginUser } from "../../api/auth";
 import { useAuthSessionActions } from "../../app/AuthSessionContext";
-import { AuthField, formErrorMessage, MarkedFieldsAlert, type FieldErrors } from "./authForm";
+import { AuthField, formErrorMessage, MarkedFieldsAlert, passwordLength, type FieldErrors } from "./authForm";
 
 export function LoginPage() {
   const [identifier, setIdentifier] = useState("");
@@ -24,7 +24,7 @@ export function LoginPage() {
       return;
     }
     // Said here, not cut by a maxLength: a pasted password cut short would come back as a wrong one (#752).
-    if ([...password].length > 128) {
+    if (passwordLength(password) > 128) {
       setFieldErrors({ password: "PSL passwords have 128 characters at most, and this one is longer." });
       return;
     }
