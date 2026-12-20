@@ -16,12 +16,15 @@ import {
 } from "lucide-react";
 import {
   Fragment,
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type Dispatch,
   type ReactNode,
+  type RefObject,
   type SetStateAction
 } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
@@ -79,6 +82,13 @@ const CATCH_UP_NOTHING_MISSING =
   "Every past match has a result and every player has a Weekly Add for each past week.";
 
 type CancelSeasonDialogStep = "first" | "final";
+interface CancelSeasonDialogState {
+  // A failed cancel stays in its dialog (#361).
+  error: string | null;
+  isCanceling: boolean;
+  seasonId: string;
+  step: CancelSeasonDialogStep;
+}
 type CommissionerMessageQueue = "ask" | "disputes";
 // Why the published schedule is missing, when the commissioner can fix it from the dashboard.
 // "ready": a valid draft waits for the commissioner to publish it; loading the page never does (#586).
@@ -103,8 +113,27 @@ export function CommissionerPortalPage() {
   // The dashboard's last answer, shared so the sidebar can name its focus season on every page (#724). null until it
   // loads, when that fails, and once a page changes something that can move the focus.
   const [dashboard, setDashboard] = useState<CommissionerDashboardResponse | null>(null);
-  // Advanced when the answer is dropped, so a request still on its way is dropped too and asked again.
+  // Advanced when the answer is dropped, so the page shown asks for it again.
   const [dashboardLoadKey, setDashboardLoadKey] = useState(0);
+  // Its requests are numbered. One asked for before the last answer or the last drop is out of date: it changes nothing,
+  // whoever asked and whether it answers or fails.
+  const lastRequestRef = useRef(0);
+  const outdatedRequestRef = useRef(0);
+  const requestDashboard = useCallback(async () => {
+    lastRequestRef.current += 1;
+    const request = lastRequestRef.current;
+    try {
+      const response = await loadCommissionerDashboard();
+      if (request > outdatedRequestRef.current) {
+        outdatedRequestRef.current = request;
+        setDashboard(response);
+      }
+    } catch (caught) {
+      if (request > outdatedRequestRef.current) {
+        throw caught;
+      }
+    }
+  }, []);
   // The season whose Manage or Rules page is open, once it loads.
   const [openedSeason, setOpenedSeason] = useState<SeasonDetail | null>(null);
   const rulesSeasonId = section === "rules" ? seasonId : undefined;
@@ -125,23 +154,11 @@ export function CommissionerPortalPage() {
 
   // These two pages don't load the dashboard themselves, so the sidebar asks for it when no page has yet.
   useEffect(() => {
-    if (dashboard !== null || (activeSection !== "create-season" && activeSection !== "upcoming-seasons")) {
-      return undefined;
-    }
-    let isMounted = true;
-    void loadCommissionerDashboard().then(
-      (response) => {
-        if (isMounted) {
-          setDashboard(response);
-        }
-      },
+    if (dashboard === null && (activeSection === "create-season" || activeSection === "upcoming-seasons")) {
       // The sidebar does without the season; the Dashboard itself says when it can't load.
-      () => undefined
-    );
-    return () => {
-      isMounted = false;
-    };
-  }, [activeSection, dashboard, dashboardLoadKey]);
+      void requestDashboard().catch(() => undefined);
+    }
+  }, [activeSection, dashboard, dashboardLoadKey, requestDashboard]);
 
   // Kept between one season's two pages, and forgotten on leaving them: Back can return to a season that is gone.
   useEffect(() => () => setOpenedSeason(null), [seasonId]);
@@ -156,6 +173,7 @@ export function CommissionerPortalPage() {
     seasonId === undefined ? focusSeason : [openedSeason, focusSeason].find((season) => season?.id === seasonId);
   const sidebarSeasonPath = sidebarSeason ? `/commissioner/seasons/${encodeURIComponent(sidebarSeason.id)}` : "";
   const forgetDashboard = () => {
+    outdatedRequestRef.current = lastRequestRef.current;
     setDashboard(null);
     setDashboardLoadKey((key) => key + 1);
   };
@@ -229,6 +247,7 @@ export function CommissionerPortalPage() {
               lastDashboard={dashboard}
               loadKey={dashboardLoadKey}
               onForget={forgetDashboard}
+              requestDashboard={requestDashboard}
               setDashboard={setDashboard}
             />
           )}
@@ -267,26 +286,139 @@ function SidebarItem({
   );
 }
 
+// Loads the answer and keeps what outlives it: the message and the page's section. The rest is DashboardContent's, which
+// goes away with the answer, so no open step or late error of one season reaches the next (#724).
 function CommissionerDashboard({
   lastDashboard,
   loadKey,
   onForget,
+  requestDashboard,
   setDashboard
 }: {
   lastDashboard: CommissionerDashboardResponse | null;
   loadKey: number;
   // Drops the answer and loads it again.
   onForget: () => void;
+  requestDashboard: () => Promise<void>;
   setDashboard: Dispatch<SetStateAction<CommissionerDashboardResponse | null>>;
 }) {
-  const navigate = useNavigate();
-  const [isLoading, setIsLoading] = useState(true);
-  // Each visit loads it again. Until then the last answer only names the sidebar's season: nothing of it loads or shows.
-  const dashboard = isLoading ? null : lastDashboard;
-  const [loadError, setLoadError] = useState<string | null>(null);
   const dashboardRef = useRef<HTMLElement>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Each visit loads it again. Until then the last answer only names the sidebar's season: nothing of it loads or shows.
+  const [loadedKey, setLoadedKey] = useState<number | null>(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    void requestDashboard()
+      .catch(() => {
+        if (isMounted) {
+          setDashboard(null);
+        }
+      })
+      .finally(() => {
+        if (isMounted) {
+          setLoadedKey(loadKey);
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [loadKey, requestDashboard, setDashboard]);
+
+  // After a cancel or a failed load (#723). The last season is dropped first, so nothing of it loads or shows under the
+  // next one. The button pressed goes away, so the focus moves to the page's section, the same element in every state.
+  function reloadDashboard() {
+    dashboardRef.current?.focus();
+    onForget();
+  }
+
+  // Beside every state, so a cancel's message stays while the dashboard loads again and when that fails.
+  const withNotice = (state: ReactNode) => (
+    <>
+      {notice ? (
+        <ToastNotification onDismiss={() => setNotice(null)} tone="success">
+          {notice}
+        </ToastNotification>
+      ) : null}
+      {state}
+    </>
+  );
+
+  if (loadedKey !== loadKey) {
+    return withNotice(
+      <section
+        aria-label="Commissioner Dashboard"
+        aria-live="polite"
+        className="psl-commissioner-panel psl-current-season-control-panel psl-current-season-state-panel"
+        ref={dashboardRef}
+        role="status"
+        tabIndex={-1}
+      >
+        <p>Loading Commissioner dashboard…</p>
+      </section>
+    );
+  }
+
+  // Loaded without an answer: the load failed.
+  if (!lastDashboard) {
+    return withNotice(
+      <section
+        aria-label="Commissioner Dashboard"
+        className="psl-commissioner-panel psl-current-season-control-panel psl-current-season-state-panel"
+        ref={dashboardRef}
+        tabIndex={-1}
+      >
+        <LoadError message="Commissioner Dashboard could not be loaded." onRetry={reloadDashboard} />
+      </section>
+    );
+  }
+
+  const focusedSeason = lastDashboard.focus === "none" ? null : lastDashboard.season;
+  return withNotice(
+    <section
+      aria-labelledby="commissioner-dashboard-heading"
+      className={
+        focusedSeason
+          ? "psl-commissioner-dashboard"
+          : "psl-commissioner-panel psl-current-season-control-panel psl-current-season-state-panel"
+      }
+      ref={dashboardRef}
+      tabIndex={-1}
+    >
+      <DashboardContent
+        dashboard={lastDashboard}
+        dashboardRef={dashboardRef}
+        focusedSeason={focusedSeason}
+        onReload={reloadDashboard}
+        requestDashboard={requestDashboard}
+        setDashboard={setDashboard}
+        setNotice={setNotice}
+      />
+    </section>
+  );
+}
+
+function DashboardContent({
+  dashboard,
+  dashboardRef,
+  focusedSeason,
+  onReload,
+  requestDashboard,
+  setDashboard,
+  setNotice
+}: {
+  dashboard: CommissionerDashboardResponse;
+  dashboardRef: RefObject<HTMLElement | null>;
+  focusedSeason: SeasonDetail | null;
+  onReload: () => void;
+  // Keeps the content in place, unlike onReload.
+  requestDashboard: () => Promise<void>;
+  setDashboard: Dispatch<SetStateAction<CommissionerDashboardResponse | null>>;
+  setNotice: Dispatch<SetStateAction<string | null>>;
+}) {
+  const navigate = useNavigate();
+  const [actionError, setActionError] = useState<string | null>(null);
   const [schedule, setSchedule] = useState<SeasonSchedule | null>(null);
   const [isScheduleLoading, setIsScheduleLoading] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
@@ -306,10 +438,7 @@ function CommissionerDashboard({
   const [playoffError, setPlayoffError] = useState<string | null>(null);
   const [playoffReloadKey, setPlayoffReloadKey] = useState(0);
   const [isGeneratingPlayoffBracket, setIsGeneratingPlayoffBracket] = useState(false);
-  const [cancelSeasonDialogStep, setCancelSeasonDialogStep] = useState<CancelSeasonDialogStep | null>(null);
-  const [isCancelingSeason, setIsCancelingSeason] = useState(false);
-  // A failed cancel stays in its dialog (#361).
-  const [cancelSeasonError, setCancelSeasonError] = useState<string | null>(null);
+  const [cancelDialog, setCancelDialog] = useState<CancelSeasonDialogState | null>(null);
   // The season the Finish catch-up dialog is open for: the focus or one from the list (#628).
   const [catchUpSeasonId, setCatchUpSeasonId] = useState<string | null>(null);
   // Counts dialog opens and closes, so a late status answer for an earlier one is dropped.
@@ -325,48 +454,15 @@ function CommissionerDashboard({
     editingMatch !== null && JSON.stringify(editForm) !== JSON.stringify(matchEditFormFromMatch(editingMatch));
   const leaveWarning = useUnsavedChangesWarning(isMatchEditDirty, "this form");
 
-  useEffect(() => {
-    let isMounted = true;
-    void loadCommissionerDashboard()
-      .then((response) => {
-        if (isMounted) {
-          setDashboard(response);
-        }
-      })
-      .catch(() => {
-        if (isMounted) {
-          setDashboard(null);
-          setLoadError("Commissioner Dashboard could not be loaded.");
-        }
-      })
-      .finally(() => {
-        if (isMounted) {
-          setIsLoading(false);
-        }
-      });
-
-    return () => {
-      isMounted = false;
-    };
-  }, [loadKey, setDashboard]);
-
-  // After a cancel or a failed load (#723). The last season is dropped first, so nothing of it loads or shows under the
-  // next one. The button pressed goes away, so the focus moves to the page's section, the same element in every state.
-  function reloadDashboard() {
-    dashboardRef.current?.focus();
-    onForget();
-    setLoadError(null);
-    setIsLoading(true);
-  }
-
-  // After a change made here. An answer that arrives once the viewer left is dropped: another page may have changed the
-  // seasons since.
-  async function refreshDashboard() {
-    const response = await loadCommissionerDashboard();
-    if (dashboardRef.current) {
-      setDashboard(response);
-    }
-  }
+  // A dropped answer takes the focused button or dialog with it, so the page's section gets the focus (#723).
+  useLayoutEffect(
+    () => () => {
+      if (dashboardRef.current?.contains(document.activeElement)) {
+        dashboardRef.current.focus();
+      }
+    },
+    [dashboardRef]
+  );
 
   // The league date playoff prep reads, again on focus so a tab left open past midnight moves on (#679).
   const [today, setToday] = useState(todayDateString);
@@ -376,17 +472,20 @@ function CommissionerDashboard({
     return () => window.removeEventListener("focus", refreshToday);
   }, []);
 
-  const focusedSeason = dashboard?.season ?? null;
-  const isCurrentSeason = dashboard?.focus === "current";
+  const isCurrentSeason = dashboard.focus === "current";
   const currentSeasonId = isCurrentSeason && focusedSeason ? focusedSeason.id : "";
-  const isUpcomingSeason = dashboard?.focus === "upcoming";
-  const isSeasonOver = dashboard?.focus === "latest_completed";
+  const isUpcomingSeason = dashboard.focus === "upcoming";
+  const isSeasonOver = dashboard.focus === "latest_completed";
   // A finished season still opens its playoff page (#724); one that hasn't started has none.
   const playoffSeasonId = isSeasonOver && focusedSeason ? focusedSeason.id : currentSeasonId;
   // The backend cancels both current and not-yet-started seasons.
   const cancelableSeasonId =
     (isCurrentSeason || isUpcomingSeason) && focusedSeason ? focusedSeason.id : "";
   const cancelSeasonLabel = isUpcomingSeason ? "Upcoming" : "Current";
+  // A refresh can put another season in focus; the confirmation doesn't move to it.
+  if (cancelDialog && cancelDialog.seasonId !== cancelableSeasonId) {
+    setCancelDialog(null);
+  }
   const invites = useSeasonInvites(canInviteUsers ? focusedSeason : null, setNotice, setActionError);
   const { rememberInviteExpiries } = invites;
 
@@ -556,8 +655,7 @@ function CommissionerDashboard({
     if (!cancelableSeasonId) {
       return;
     }
-    setCancelSeasonDialogStep("first");
-    setCancelSeasonError(null);
+    setCancelDialog({ error: null, isCanceling: false, seasonId: cancelableSeasonId, step: "first" });
     setActionError(null);
     setNotice(null);
   }
@@ -595,22 +693,23 @@ function CommissionerDashboard({
   }
 
   async function confirmCancelSeason() {
-    if (!cancelableSeasonId) {
+    if (!cancelDialog) {
       return;
     }
+    const { seasonId } = cancelDialog;
     focusOpenDialog();
-    setIsCancelingSeason(true);
+    setCancelDialog({ ...cancelDialog, isCanceling: true });
     setActionError(null);
     setNotice(null);
     try {
-      await cancelSeason(cancelableSeasonId);
-      setCancelSeasonDialogStep(null);
-      reloadDashboard();
+      await cancelSeason(seasonId);
+      onReload();
       setNotice(`${cancelSeasonLabel} season canceled.`);
     } catch (caught) {
-      setCancelSeasonError(safeSeasonError(caught, `${cancelSeasonLabel} season could not be canceled.`));
-    } finally {
-      setIsCancelingSeason(false);
+      const error = safeSeasonError(caught, `${cancelSeasonLabel} season could not be canceled.`);
+      setCancelDialog((current) =>
+        current?.seasonId === seasonId ? { ...current, error, isCanceling: false } : current
+      );
     }
   }
 
@@ -651,14 +750,15 @@ function CommissionerDashboard({
     try {
       const finishedSeason = await finishCatchUp(seasonId);
       setCatchUpSeasonId(null);
-      if (seasonId === dashboard?.season?.id) {
-        setDashboard((current) => (current ? { ...current, season: finishedSeason } : current));
+      if (seasonId === focusedSeason?.id) {
+        // Another season can be in focus by now.
+        setDashboard((current) => (current?.season?.id === seasonId ? { ...current, season: finishedSeason } : current));
         setNotice("Catch-up finished.");
         return;
       }
       // A listed season: the focus and the list recompute, and it may now need Archive (#628).
       try {
-        await refreshDashboard();
+        await requestDashboard();
         setNotice("Catch-up finished.");
       } catch {
         setNotice("Catch-up finished. Reload the page to see the latest dashboard.");
@@ -713,7 +813,7 @@ function CommissionerDashboard({
     setScheduleReloadKey((key) => key + 1);
     setStandingsReloadKey((key) => key + 1);
     try {
-      await refreshDashboard();
+      await requestDashboard();
       return undefined;
     } catch {
       return `${success} Reload the page to see the latest dashboard.`;
@@ -826,7 +926,7 @@ function CommissionerDashboard({
 
   function scheduledPlayerName(userId: string): string {
     const player = [
-      ...(dashboard?.members ?? []).map((member) => member.user),
+      ...dashboard.members.map((member) => member.user),
       ...(schedule?.participants ?? []),
       ...(schedule?.matches ?? []).flatMap((match) => [match.playerOne, match.playerTwo])
     ].find((candidate) => candidate?.id === userId);
@@ -883,46 +983,6 @@ function CommissionerDashboard({
     }
   }
 
-  // Beside every state, so a cancel's message stays while the dashboard loads again and when that fails.
-  const withNotice = (state: ReactNode) => (
-    <>
-      {notice ? (
-        <ToastNotification onDismiss={() => setNotice(null)} tone="success">
-          {notice}
-        </ToastNotification>
-      ) : null}
-      {state}
-    </>
-  );
-
-  if (isLoading) {
-    return withNotice(
-      <section
-        aria-label="Commissioner Dashboard"
-        aria-live="polite"
-        className="psl-commissioner-panel psl-current-season-control-panel psl-current-season-state-panel"
-        ref={dashboardRef}
-        role="status"
-        tabIndex={-1}
-      >
-        <p>Loading Commissioner dashboard…</p>
-      </section>
-    );
-  }
-
-  if (loadError) {
-    return withNotice(
-      <section
-        aria-label="Commissioner Dashboard"
-        className="psl-commissioner-panel psl-current-season-control-panel psl-current-season-state-panel"
-        ref={dashboardRef}
-        tabIndex={-1}
-      >
-        <LoadError message={loadError} onRetry={reloadDashboard} />
-      </section>
-    );
-  }
-
   const finishCatchUpDialog = (
     <DashboardFinishCatchUpDialog
       error={catchUpStatusError}
@@ -935,14 +995,9 @@ function CommissionerDashboard({
     />
   );
 
-  if (!dashboard || dashboard.focus === "none" || !dashboard.season) {
-    return withNotice(
-      <section
-        aria-labelledby="commissioner-dashboard-heading"
-        className="psl-commissioner-panel psl-current-season-control-panel psl-current-season-state-panel"
-        ref={dashboardRef}
-        tabIndex={-1}
-      >
+  if (!focusedSeason) {
+    return (
+      <>
         <div className="psl-commissioner-dashboard-header">
           <div>
             <p className="heading">Dashboard</p>
@@ -954,26 +1009,21 @@ function CommissionerDashboard({
         </div>
         <DashboardSeasonsNeedingAction
           onFinishCatchUp={(seasonId) => void requestFinishCatchUp(seasonId)}
-          seasons={dashboard?.seasonsNeedingAction ?? []}
+          seasons={dashboard.seasonsNeedingAction}
         />
         {finishCatchUpDialog}
-      </section>
+      </>
     );
   }
 
-  const activeSeason = dashboard.season;
+  const activeSeason = focusedSeason;
   const openMatch = (matchId: string) =>
     navigate(`/seasons/${encodeURIComponent(activeSeason.id)}/matches/${encodeURIComponent(matchId)}?from=commissioner`);
   const openPlayoff = (playoffId: string) =>
     navigate(`/seasons/${encodeURIComponent(activeSeason.id)}/playoffs/${encodeURIComponent(playoffId)}`);
 
-  return withNotice(
-    <section
-      aria-labelledby="commissioner-dashboard-heading"
-      className="psl-commissioner-dashboard"
-      ref={dashboardRef}
-      tabIndex={-1}
-    >
+  return (
+    <>
       {confirmElements}
       {actionError ? (
         <p className="notification is-danger is-light" role="alert">
@@ -1138,27 +1188,27 @@ function CommissionerDashboard({
         />
       ) : null}
       <DashboardCancelSeasonDialog
-        error={cancelSeasonError}
-        isCanceling={isCancelingSeason}
+        error={cancelDialog?.error ?? null}
+        isCanceling={cancelDialog?.isCanceling ?? false}
         onBack={() => {
           focusOpenDialog();
-          setCancelSeasonDialogStep("first");
+          setCancelDialog((current) => current && { ...current, step: "first" });
         }}
-        onCancel={() => setCancelSeasonDialogStep(null)}
+        onCancel={() => setCancelDialog(null)}
         onConfirm={() => void confirmCancelSeason()}
         onContinue={() => {
           // So a held Enter doesn't press the final confirm, which takes Continue's place.
           focusOpenDialog();
-          setCancelSeasonDialogStep("final");
+          setCancelDialog((current) => current && { ...current, step: "final" });
         }}
         seasonLabel={cancelSeasonLabel}
         seasonName={activeSeason.name}
-        step={cancelSeasonDialogStep}
+        step={cancelDialog?.step ?? null}
       />
       {finishCatchUpDialog}
       {/* Last, so Back or a link opens it over any dialog still open (#361). */}
       {leaveWarning}
-    </section>
+    </>
   );
 }
 
