@@ -611,9 +611,11 @@ describe("Current week: the same week on every page", () => {
     expect(screen.getAllByRole("combobox")).toHaveLength(1);
   });
 
-  it("commissioner dashboard week label", async () => {
+  it("commissioner dashboard week label and schedule", async () => {
     renderAt("/commissioner");
     expect((await screen.findByText("Stage")).nextElementSibling?.textContent).toBe("Week 2");
+    const schedule = screen.getByLabelText("Current season schedule");
+    expect(await within(schedule).findByText(/^Week 2 of /)).toBeTruthy();
   });
 
   it("profile next opponent", async () => {

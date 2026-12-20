@@ -46,6 +46,7 @@ import {
   playoffPlayerCount,
   playoffRoundName
 } from "../playoffs/playoffFormat";
+import { findCurrentWeek } from "../schedule/currentWeek";
 import { buildScheduleWeeks, formatScheduleWeekLabel } from "../schedule/ScheduleWeekTable";
 import { CatchUpBanner } from "./CatchUpBanner";
 import { safeSeasonError, safeSeasonWindowError } from "./seasonErrors";
@@ -217,15 +218,7 @@ export function SeasonPage() {
     () => (isUpcomingPage ? [] : buildMatchWeeks(data?.schedule ?? null)),
     [data?.schedule, isUpcomingPage]
   );
-  // The latest week started by today's league date, else the first: the profile's and the commissioner
-  // dashboard's current week (#514). A week without a start date has not started.
-  const currentWeek = useMemo(
-    () =>
-      matchWeeks.filter((week) => week.roundStartDate !== null && week.roundStartDate <= today).at(-1) ??
-      matchWeeks[0] ??
-      null,
-    [matchWeeks, today]
-  );
+  const currentWeek = useMemo(() => findCurrentWeek(matchWeeks, today), [matchWeeks, today]);
   // The page stays on the week the player picked, else follows the current week (#247).
   const week = matchWeeks.find((option) => option.id === weekId) ?? currentWeek;
   const currentUserId = session.status === "authenticated" ? session.user.id : null;

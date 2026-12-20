@@ -12,7 +12,7 @@ import {
   Trash2,
   X
 } from "lucide-react";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
@@ -24,6 +24,7 @@ import {
   generatePlayoffBracket,
   loadCatchUpStatus,
   loadCommissionerDashboard,
+  loadMatchResultState,
   loadPlayoffBracket,
   loadSeasonParticipants,
   loadSeasonSchedule,
@@ -32,6 +33,7 @@ import {
   setScheduleMainTable,
   validateDraftSchedule,
   type CommissionerDashboardResponse,
+  type MatchResult,
   type PlayoffBracket,
   type ScheduleMatch,
   type SchedulePlayer,
@@ -40,13 +42,15 @@ import {
   type StandingRow
 } from "../../api/seasons";
 import { countLabel } from "../../app/formatCount";
-import { addDays, formatDate, formatOptionalDate } from "../../app/formatTime";
+import { addDays, formatDate, formatMatchMoment, formatOptionalDate } from "../../app/formatTime";
 import { playerName } from "../../app/playerName";
 import { GENERATE_PLAYOFFS_AGAIN_STEP } from "../playoffs/playoffFormat";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
+import { findCurrentWeek } from "../schedule/currentWeek";
 import { formatScheduleMatch, formatScheduleWeekLabel } from "../schedule/ScheduleWeekTable";
 import { todayDateString } from "../../app/sandboxClock";
 import { ConfirmationDialog, focusOpenDialog } from "../../components/ConfirmationDialog";
+import { LoadError } from "../../components/LoadError";
 import { ToastNotification } from "../../components/ToastNotification";
 import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
 import { leaveWarningMessage, useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
@@ -67,6 +71,13 @@ type CommissionerMessageQueue = "ask" | "disputes";
 // Why the published schedule is missing, when the commissioner can fix it from the dashboard.
 // "ready": a valid draft waits for the commissioner to publish it; loading the page never does (#586).
 type DraftScheduleProblem = "missing" | "ready" | "roster_changed" | "exceeds_regular_season";
+
+interface DisputedMatch {
+  matchId: string;
+  players: string;
+  // "Week 2", or a playoff match's own label, "Quarterfinal 2".
+  round: string;
+}
 
 interface DashboardMatchEditForm {
   roundNumber: string;
@@ -169,6 +180,8 @@ function CommissionerDashboard() {
   const [dashboard, setDashboard] = useState<CommissionerDashboardResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [dashboardLoadKey, setDashboardLoadKey] = useState(0);
+  const dashboardRef = useRef<HTMLElement>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [schedule, setSchedule] = useState<SeasonSchedule | null>(null);
@@ -177,15 +190,18 @@ function CommissionerDashboard() {
   const [draftProblem, setDraftProblem] = useState<DraftScheduleProblem | null>(null);
   const [isGeneratingSchedule, setIsGeneratingSchedule] = useState(false);
   const [scheduleReloadKey, setScheduleReloadKey] = useState(0);
-  const [standings, setStandings] = useState<StandingRow[]>([]);
-  const [isStandingsLoading, setIsStandingsLoading] = useState(false);
+  // null until they load.
+  const [standings, setStandings] = useState<StandingRow[] | null>(null);
   const [standingsError, setStandingsError] = useState<string | null>(null);
+  const [standingsReloadKey, setStandingsReloadKey] = useState(0);
   const [editingMatchId, setEditingMatchId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<DashboardMatchEditForm>(() => emptyMatchEditForm());
   const [schedulePageIndex, setSchedulePageIndex] = useState(0);
   const [isSavingMatch, setIsSavingMatch] = useState(false);
   const [playoffBracket, setPlayoffBracket] = useState<PlayoffBracket | null>(null);
   const [isPlayoffLoading, setIsPlayoffLoading] = useState(false);
+  const [playoffError, setPlayoffError] = useState<string | null>(null);
+  const [playoffReloadKey, setPlayoffReloadKey] = useState(0);
   const [isGeneratingPlayoffBracket, setIsGeneratingPlayoffBracket] = useState(false);
   const [cancelSeasonDialogStep, setCancelSeasonDialogStep] = useState<CancelSeasonDialogStep | null>(null);
   const [isCancelingSeason, setIsCancelingSeason] = useState(false);
@@ -198,7 +214,6 @@ function CommissionerDashboard() {
   const [catchUpStatus, setCatchUpStatus] = useState<SeasonCatchUpStatus | null>(null);
   const [catchUpStatusError, setCatchUpStatusError] = useState<string | null>(null);
   const [isFinishingCatchUp, setIsFinishingCatchUp] = useState(false);
-  const [activeMessageQueue, setActiveMessageQueue] = useState<CommissionerMessageQueue>("disputes");
   const [canInviteUsers, setCanInviteUsers] = useState(false);
   const { confirmAction, confirmElements } = useConfirmAction();
   const editingMatch = schedule?.matches.find((match) => match.id === editingMatchId) ?? null;
@@ -209,8 +224,6 @@ function CommissionerDashboard() {
 
   useEffect(() => {
     let isMounted = true;
-    setIsLoading(true);
-    setLoadError(null);
     void loadCommissionerDashboard()
       .then((response) => {
         if (isMounted) {
@@ -231,7 +244,17 @@ function CommissionerDashboard() {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [dashboardLoadKey]);
+
+  // After a cancel or a failed load (#723). The last season is dropped first, so nothing of it loads or shows under the
+  // next one. The button pressed goes away, so the focus moves to the page's section, the same element in every state.
+  function reloadDashboard() {
+    dashboardRef.current?.focus();
+    setDashboard(null);
+    setLoadError(null);
+    setIsLoading(true);
+    setDashboardLoadKey((key) => key + 1);
+  }
 
   // The league date playoff prep reads, again on focus so a tab left open past midnight moves on (#679).
   const [today, setToday] = useState(todayDateString);
@@ -260,7 +283,6 @@ function CommissionerDashboard() {
     setDraftProblem(null);
     setEditingMatchId(null);
     setEditForm(emptyMatchEditForm());
-    setSchedulePageIndex(0);
 
     if (!currentSeasonId) {
       setIsScheduleLoading(false);
@@ -273,7 +295,10 @@ function CommissionerDashboard() {
     void loadSeasonSchedule(currentSeasonId, "published")
       .then((response) => {
         if (isMounted) {
+          const weeks = buildDashboardScheduleWeeks(response);
+          const currentWeek = findCurrentWeek(weeks, todayDateString());
           setSchedule(response);
+          setSchedulePageIndex(currentWeek ? weeks.indexOf(currentWeek) : 0);
         }
       })
       .catch(async (caught) => {
@@ -312,42 +337,32 @@ function CommissionerDashboard() {
 
   useEffect(() => {
     let isMounted = true;
-    setStandings([]);
+    setStandings(null);
     setStandingsError(null);
 
-    if (!currentSeasonId) {
-      setIsStandingsLoading(false);
-      return () => {
-        isMounted = false;
-      };
+    if (currentSeasonId) {
+      void loadSeasonStandings(currentSeasonId)
+        .then((response) => {
+          if (isMounted) {
+            setStandings(response);
+          }
+        })
+        .catch((caught) => {
+          if (isMounted) {
+            setStandingsError(safeSeasonError(caught, "Standings could not be loaded."));
+          }
+        });
     }
-
-    setIsStandingsLoading(true);
-    void loadSeasonStandings(currentSeasonId)
-      .then((response) => {
-        if (isMounted) {
-          setStandings(response);
-        }
-      })
-      .catch((caught) => {
-        if (isMounted) {
-          setStandingsError(safeSeasonError(caught, "Standings could not be loaded."));
-        }
-      })
-      .finally(() => {
-        if (isMounted) {
-          setIsStandingsLoading(false);
-        }
-      });
 
     return () => {
       isMounted = false;
     };
-  }, [currentSeasonId, scheduleReloadKey]);
+  }, [currentSeasonId, standingsReloadKey]);
 
   useEffect(() => {
     let isMounted = true;
     setPlayoffBracket(null);
+    setPlayoffError(null);
 
     if (!currentSeasonId) {
       setIsPlayoffLoading(false);
@@ -365,7 +380,7 @@ function CommissionerDashboard() {
       })
       .catch((caught) => {
         if (isMounted) {
-          setActionError(safeSeasonError(caught, "Playoff status could not be loaded."));
+          setPlayoffError(safeSeasonError(caught, "Playoff status could not be loaded."));
         }
       })
       .finally(() => {
@@ -377,9 +392,50 @@ function CommissionerDashboard() {
     return () => {
       isMounted = false;
     };
-  }, [currentSeasonId]);
+  }, [currentSeasonId, playoffReloadKey]);
 
   const scheduleWeeks = useMemo(() => buildDashboardScheduleWeeks(schedule), [schedule]);
+  // With no schedule loaded, the schedule's error is its load's, not a match edit's.
+  const scheduleLoadError = schedule === null ? scheduleError : null;
+  const disputesError = scheduleLoadError ?? playoffError;
+
+  // null while unknown. A season that hasn't started has none; a finished one's schedule isn't loaded here.
+  function findDisputedMatches(): DisputedMatch[] | null {
+    if (isUpcomingSeason) {
+      return [];
+    }
+    if (!isCurrentSeason || disputesError || isPlayoffLoading || (schedule === null && draftProblem === null)) {
+      return null;
+    }
+    return [
+      ...scheduleWeeks
+        .flatMap((week) => week.matches)
+        .filter((match) => match.resultSummary?.status === "dispute")
+        .map((match) => ({
+          matchId: match.id,
+          players: formatScheduleMatch(match),
+          round: formatScheduleWeekLabel(match.roundLabel)
+        })),
+      ...(playoffBracket?.matches ?? []).flatMap((match) =>
+        match.resultStatus === "dispute" && match.matchId && match.playerOneUserId && match.playerTwoUserId
+          ? {
+              matchId: match.matchId,
+              players: `${scheduledPlayerName(match.playerOneUserId)} vs ${scheduledPlayerName(match.playerTwoUserId)}`,
+              round: match.label
+            }
+          : []
+      )
+    ];
+  }
+
+  function retryDisputes() {
+    if (scheduleLoadError) {
+      setScheduleReloadKey((key) => key + 1);
+    }
+    if (playoffError) {
+      setPlayoffReloadKey((key) => key + 1);
+    }
+  }
 
   function requestCancelSeason() {
     if (!cancelableSeasonId) {
@@ -433,15 +489,8 @@ function CommissionerDashboard() {
     setNotice(null);
     try {
       await cancelSeason(cancelableSeasonId);
-      setDashboard((current) => ({
-        focus: "none",
-        season: null,
-        currentWeekLabel: null,
-        members: [],
-        seasonsNeedingAction: current?.seasonsNeedingAction ?? []
-      }));
-      setSchedule(null);
       setCancelSeasonDialogStep(null);
+      reloadDashboard();
       setNotice(`${cancelSeasonLabel} season canceled.`);
     } catch (caught) {
       setCancelSeasonError(safeSeasonError(caught, `${cancelSeasonLabel} season could not be canceled.`));
@@ -547,6 +596,7 @@ function CommissionerDashboard() {
   // Runs once a publish went through: a failed refresh then ends the step with a warning, not a retry.
   async function reloadAfterPublish(success: string): Promise<string | undefined> {
     setScheduleReloadKey((key) => key + 1);
+    setStandingsReloadKey((key) => key + 1);
     try {
       setDashboard(await loadCommissionerDashboard());
       return undefined;
@@ -717,13 +767,27 @@ function CommissionerDashboard() {
     }
   }
 
+  // Beside every state, so a cancel's message stays while the dashboard loads again and when that fails.
+  const withNotice = (state: ReactNode) => (
+    <>
+      {notice ? (
+        <ToastNotification onDismiss={() => setNotice(null)} tone="success">
+          {notice}
+        </ToastNotification>
+      ) : null}
+      {state}
+    </>
+  );
+
   if (isLoading) {
-    return (
+    return withNotice(
       <section
         aria-label="Commissioner Dashboard"
         aria-live="polite"
         className="psl-commissioner-panel psl-current-season-control-panel psl-current-season-state-panel"
+        ref={dashboardRef}
         role="status"
+        tabIndex={-1}
       >
         <p>Loading Commissioner dashboard…</p>
       </section>
@@ -731,12 +795,14 @@ function CommissionerDashboard() {
   }
 
   if (loadError) {
-    return (
+    return withNotice(
       <section
         aria-label="Commissioner Dashboard"
         className="psl-commissioner-panel psl-current-season-control-panel psl-current-season-state-panel"
+        ref={dashboardRef}
+        tabIndex={-1}
       >
-        <p role="alert">{loadError}</p>
+        <LoadError message={loadError} onRetry={reloadDashboard} />
       </section>
     );
   }
@@ -754,16 +820,13 @@ function CommissionerDashboard() {
   );
 
   if (!dashboard || dashboard.focus === "none" || !dashboard.season) {
-    return (
+    return withNotice(
       <section
         aria-labelledby="commissioner-dashboard-heading"
         className="psl-commissioner-panel psl-current-season-control-panel psl-current-season-state-panel"
+        ref={dashboardRef}
+        tabIndex={-1}
       >
-        {notice ? (
-          <ToastNotification onDismiss={() => setNotice(null)} tone="success">
-            {notice}
-          </ToastNotification>
-        ) : null}
         <div className="psl-commissioner-dashboard-header">
           <div>
             <p className="heading">Dashboard</p>
@@ -786,13 +849,13 @@ function CommissionerDashboard() {
   const openMatch = (matchId: string) =>
     navigate(`/seasons/${encodeURIComponent(activeSeason.id)}/matches/${encodeURIComponent(matchId)}?from=commissioner`);
 
-  return (
-    <section className="psl-commissioner-dashboard" aria-labelledby="commissioner-dashboard-heading">
-      {notice ? (
-        <ToastNotification onDismiss={() => setNotice(null)} tone="success">
-          {notice}
-        </ToastNotification>
-      ) : null}
+  return withNotice(
+    <section
+      aria-labelledby="commissioner-dashboard-heading"
+      className="psl-commissioner-dashboard"
+      ref={dashboardRef}
+      tabIndex={-1}
+    >
       {confirmElements}
       {actionError ? (
         <p className="notification is-danger is-light" role="alert">
@@ -826,59 +889,15 @@ function CommissionerDashboard() {
           <TimelinePoint label="Playoffs end" value={formatOptionalDate(activeSeason.playoffEndDate)} />
         </ol>
 
-        <section className="psl-current-season-message-center" aria-labelledby="current-season-message-center-heading">
-          <div className="psl-current-season-message-head">
-            <div>
-              <p className="heading">Commissioner attention</p>
-              <h3 className="title is-6" id="current-season-message-center-heading">
-                Message center
-              </h3>
-            </div>
-          </div>
-          <div className="psl-current-season-message-workspace">
-            <div className="psl-current-season-message-queues" role="tablist" aria-label="Commissioner message queues">
-              <button
-                aria-selected={activeMessageQueue === "disputes"}
-                className={activeMessageQueue === "disputes" ? "is-active" : undefined}
-                onClick={() => setActiveMessageQueue("disputes")}
-                role="tab"
-                type="button"
-              >
-                <span>Disputes</span>
-                <strong>0</strong>
-              </button>
-              <button
-                aria-selected={activeMessageQueue === "ask"}
-                className={activeMessageQueue === "ask" ? "is-active" : undefined}
-                onClick={() => setActiveMessageQueue("ask")}
-                role="tab"
-                type="button"
-              >
-                <span>Ask a commissioner</span>
-                <strong>0</strong>
-              </button>
-            </div>
-            <div className="psl-current-season-message-inbox" role="tabpanel">
-              <p className="psl-current-season-message-empty">
-                {activeMessageQueue === "disputes"
-                  ? "No dispute messages are connected to this dashboard yet."
-                  : "No ask-a-commissioner messages are connected to this dashboard yet."}
-              </p>
-            </div>
-            <div className="psl-current-season-message-reader" aria-label="Selected message">
-              <p className="heading">Message</p>
-              <p>Select a connected message to read the thread, reply, or mark it addressed.</p>
-              <div className="psl-current-season-message-actions">
-                <button className="button psl-vault-action-button" disabled type="button">
-                  Reply
-                </button>
-                <button className="button psl-vault-action-button" disabled type="button">
-                  Mark addressed
-                </button>
-              </div>
-            </div>
-          </div>
-        </section>
+        <DashboardMessageCenter
+          disputes={findDisputedMatches()}
+          error={disputesError}
+          isSeasonOver={dashboard.focus === "latest_completed"}
+          onOpenMatch={openMatch}
+          onRetry={retryDisputes}
+          playerNameOf={scheduledPlayerName}
+          seasonId={activeSeason.id}
+        />
 
         <div className="psl-commissioner-dashboard-actions">
           <button
@@ -951,7 +970,7 @@ function CommissionerDashboard() {
           }
           schedule={schedule}
           scheduleError={scheduleError}
-          standings={standings}
+          standings={standings ?? []}
           members={dashboard.members}
           today={today}
         />
@@ -959,8 +978,8 @@ function CommissionerDashboard() {
       {isCurrentSeason ? (
         <DashboardStandingsSection
           error={standingsError}
-          isLoading={isStandingsLoading}
           members={dashboard.members}
+          onRetry={() => setStandingsReloadKey((key) => key + 1)}
           standings={standings}
         />
       ) : null}
@@ -983,6 +1002,7 @@ function CommissionerDashboard() {
           onPageChange={setSchedulePageIndex}
           onPublish={publishSchedule}
           onRegenerate={() => generateSchedule(true)}
+          onRetry={() => setScheduleReloadKey((key) => key + 1)}
           onSave={saveEditedMatch}
           onUpdateEditField={updateEditField}
           pageIndex={schedulePageIndex}
@@ -1012,6 +1032,146 @@ function CommissionerDashboard() {
       {/* Last, so Back or a link opens it over any dialog still open (#361). */}
       {leaveWarning}
     </section>
+  );
+}
+
+// The disputed matches of the schedule and the bracket, each with Open match (#723).
+function DashboardMessageCenter({
+  disputes,
+  error,
+  isSeasonOver,
+  onOpenMatch,
+  onRetry,
+  playerNameOf,
+  seasonId
+}: {
+  // null while unknown, so an unknown count never reads as 0.
+  disputes: DisputedMatch[] | null;
+  error: string | null;
+  isSeasonOver: boolean;
+  onOpenMatch: (matchId: string) => void;
+  onRetry: () => void;
+  playerNameOf: (userId: string) => string;
+  seasonId: string;
+}) {
+  const [queue, setQueue] = useState<CommissionerMessageQueue>("disputes");
+
+  return (
+    <section
+      aria-labelledby="current-season-message-center-heading"
+      className="box psl-season-panel psl-commissioner-message-center"
+    >
+      <div className="psl-season-panel-head">
+        <h3 className="psl-season-panel-title" id="current-season-message-center-heading">
+          Message center
+        </h3>
+        <div aria-label="Message center view" className="psl-season-toggle psl-season-panel-action" role="group">
+          <button
+            aria-pressed={queue === "disputes"}
+            className="psl-season-toggle-button"
+            onClick={() => setQueue("disputes")}
+            type="button"
+          >
+            {disputes ? `Disputes · ${disputes.length}` : "Disputes"}
+          </button>
+          <button
+            aria-pressed={queue === "ask"}
+            className="psl-season-toggle-button"
+            onClick={() => setQueue("ask")}
+            type="button"
+          >
+            Ask a commissioner · 0
+          </button>
+        </div>
+      </div>
+      {queue === "ask" ? <p className="psl-season-empty">Ask a commissioner isn&apos;t built yet.</p> : null}
+      {/* Hidden rather than gone, so each dispute's result loads once. */}
+      <div hidden={queue !== "disputes"}>
+        {error ? (
+          <LoadError message={error} onRetry={onRetry} />
+        ) : isSeasonOver ? (
+          <p className="psl-season-empty">This season is over. Open the season to see its matches.</p>
+        ) : disputes === null ? (
+          <p className="psl-season-empty" role="status">
+            Loading disputed matches…
+          </p>
+        ) : disputes.length === 0 ? (
+          <p className="psl-season-empty">No disputed matches.</p>
+        ) : (
+          <>
+            <ul>
+              {disputes.map((match) => (
+                <DisputedMatchRow
+                  key={match.matchId}
+                  match={match}
+                  onOpenMatch={onOpenMatch}
+                  playerNameOf={playerNameOf}
+                  seasonId={seasonId}
+                />
+              ))}
+            </ul>
+            <div className="psl-season-panel-foot">
+              Resolve it on the match page: Resolve with a player&apos;s submission, Save corrected result, Record
+              forfeit or Reset result.
+            </div>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function DisputedMatchRow({
+  match: { matchId, players, round },
+  onOpenMatch,
+  playerNameOf,
+  seasonId
+}: {
+  match: DisputedMatch;
+  onOpenMatch: (matchId: string) => void;
+  playerNameOf: (userId: string) => string;
+  seasonId: string;
+}) {
+  const [result, setResult] = useState<MatchResult | null>(null);
+  useEffect(() => {
+    let isMounted = true;
+    void loadMatchResultState(seasonId, matchId).then(
+      (state) => {
+        if (isMounted) {
+          setResult(state.result);
+        }
+      },
+      // The row stands without its line; the match page says who disputed it.
+      () => undefined
+    );
+    return () => {
+      isMounted = false;
+    };
+  }, [matchId, seasonId]);
+  // A dispute from before results were confirmed (#498) holds two entries and no dispute, so it has no line.
+  const entry = result?.submissions.find((submission) => submission.kind === "entry");
+  const dispute = result?.submissions.find((submission) => submission.kind === "dispute");
+
+  return (
+    <li className="psl-commissioner-dispute">
+      <span className="psl-season-status is-bad">Disputed</span>
+      <div>
+        <b>{`${round} · ${players}`}</b>
+        {entry && dispute ? (
+          <small>
+            {`${playerNameOf(dispute.userId)} disputed the result ${playerNameOf(entry.userId)} entered · ${formatMatchMoment(dispute.submittedAt, "day")}`}
+          </small>
+        ) : null}
+      </div>
+      <button
+        aria-label={`Open match ${players}`}
+        className="button is-small"
+        onClick={() => onOpenMatch(matchId)}
+        type="button"
+      >
+        Open match
+      </button>
+    </li>
   );
 }
 
@@ -1059,14 +1219,15 @@ function DashboardSeasonsNeedingAction({
 
 function DashboardStandingsSection({
   error,
-  isLoading,
   members,
+  onRetry,
   standings
 }: {
   error: string | null;
-  isLoading: boolean;
   members: CommissionerDashboardResponse["members"];
-  standings: StandingRow[];
+  onRetry: () => void;
+  // null until they load.
+  standings: StandingRow[] | null;
 }) {
   const memberCompliance = new Map(
     members.map((member) => [
@@ -1089,14 +1250,14 @@ function DashboardStandingsSection({
       </div>
 
       {error ? (
-        <p className="notification is-danger is-light" role="alert">
-          {error}
+        <LoadError message={error} onRetry={onRetry} />
+      ) : standings === null ? (
+        <p className="psl-commissioner-empty-copy" role="status">
+          Loading standings…
         </p>
-      ) : null}
-      {!isLoading && !error && standings.length === 0 ? (
+      ) : standings.length === 0 ? (
         <p className="psl-commissioner-empty-copy">No standings yet.</p>
-      ) : null}
-      {standings.length > 0 ? (
+      ) : (
         <div className="psl-commissioner-table-wrap">
           <table className="table is-fullwidth psl-commissioner-standings-table">
             <thead>
@@ -1138,7 +1299,7 @@ function DashboardStandingsSection({
             </tbody>
           </table>
         </div>
-      ) : null}
+      )}
     </section>
   );
 }
@@ -1161,6 +1322,7 @@ function DashboardScheduleSection({
   onPageChange,
   onPublish,
   onRegenerate,
+  onRetry,
   onSave,
   onUpdateEditField,
   pageIndex,
@@ -1185,6 +1347,7 @@ function DashboardScheduleSection({
   onPageChange: (pageIndex: number) => void;
   onPublish: () => void;
   onRegenerate: () => void;
+  onRetry: () => void;
   onSave: () => void;
   onUpdateEditField: <K extends keyof DashboardMatchEditForm>(
     field: K,
@@ -1223,14 +1386,17 @@ function DashboardScheduleSection({
         </div>
         <CalendarDays aria-hidden="true" size={22} />
       </div>
-      {error ? (
+      {/* A match edit's error is fixed in its form; without a schedule the load failed. */}
+      {error && schedule ? (
         <p className="notification is-danger is-light" role="alert">
           {error}
         </p>
-      ) : null}
-
-      {!isLoading && !schedule && !draftProblem ? (
-        <p className="psl-commissioner-empty-copy">Schedule pending.</p>
+      ) : error ? (
+        <LoadError message={error} onRetry={onRetry} />
+      ) : !schedule && !draftProblem ? (
+        <p className="psl-commissioner-empty-copy" role="status">
+          Loading schedule…
+        </p>
       ) : null}
       {!isLoading && (draftProblem === "roster_changed" || draftProblem === "exceeds_regular_season") ? (
         <div className="psl-commissioner-empty-copy" role="status">
@@ -1364,27 +1530,29 @@ function DashboardScheduleSection({
                     <span className={`tag ${closeout.tone}`}>{closeout.label}</span>
                   </td>
                   <td>
-                    <div className="buttons are-small">
-                      <button
-                        aria-label={`Open match ${matchLabel}`}
-                        className="button is-light"
-                        onClick={() => onOpenMatch(match.id)}
-                        type="button"
-                      >
-                        Open match
-                      </button>
-                      {canEdit ? (
+                    {match.isBye ? null : (
+                      <div className="buttons are-small">
                         <button
-                          aria-label={`Edit match ${matchLabel}`}
-                          className="button psl-vault-action-button psl-commissioner-dashboard-edit-match-button"
-                          onClick={() => onEdit(match)}
+                          aria-label={`Open match ${matchLabel}`}
+                          className="button is-light"
+                          onClick={() => onOpenMatch(match.id)}
                           type="button"
                         >
-                          <Pencil aria-hidden="true" size={16} />
-                          <span>Edit match</span>
+                          Open match
                         </button>
-                      ) : null}
-                    </div>
+                        {canEdit ? (
+                          <button
+                            aria-label={`Edit match ${matchLabel}`}
+                            className="button psl-vault-action-button psl-commissioner-dashboard-edit-match-button"
+                            onClick={() => onEdit(match)}
+                            type="button"
+                          >
+                            <Pencil aria-hidden="true" size={16} />
+                            <span>Edit match</span>
+                          </button>
+                        ) : null}
+                      </div>
+                    )}
                   </td>
                 </tr>
                 {isEditing ? (
@@ -1688,6 +1856,7 @@ interface DashboardScheduleWeek {
   label: string;
   matches: ScheduleMatch[];
   roundNumber: number;
+  roundStartDate: string | null;
 }
 
 function buildDashboardScheduleWeeks(schedule: SeasonSchedule | null): DashboardScheduleWeek[] {
@@ -1703,7 +1872,8 @@ function buildDashboardScheduleWeeks(schedule: SeasonSchedule | null): Dashboard
   const weeks = schedule.rounds.map((round) => ({
     label: round.label,
     matches: matchesByRound.get(round.roundNumber) ?? [],
-    roundNumber: round.roundNumber
+    roundNumber: round.roundNumber,
+    roundStartDate: round.roundStartDate
   }));
   return weeks.sort((first, second) => first.roundNumber - second.roundNumber);
 }

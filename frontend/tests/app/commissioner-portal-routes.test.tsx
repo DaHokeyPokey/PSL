@@ -764,12 +764,6 @@ describe("Commissioner portal routes", () => {
     expect(screen.getByText("Sat, Sep 5, 2026")).toBeTruthy();
     expect(screen.queryByText(/\d{4}-\d{2}-\d{2}/)).toBeNull();
     expect(screen.getByRole("heading", { name: "Message center" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Disputes 0" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Ask a commissioner 0" })).toBeTruthy();
-    expect(screen.getByText("No dispute messages are connected to this dashboard yet.")).toBeTruthy();
-    expect(screen.getByLabelText("Selected message")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Reply" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: "Mark addressed" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByRole("button", { name: "Open season" })).toBeTruthy();
     const standings = await screen.findByLabelText("Current season standings");
     expect(within(standings).getByRole("heading", { name: "Standings" })).toBeTruthy();
@@ -1262,7 +1256,8 @@ describe("Commissioner portal routes", () => {
         jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
       )
       .mockResolvedValueOnce(jsonResponse({ error: { code: "season_locked", message: "This season cannot be canceled now." } }, { status: 409 }))
-      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(commissionerDashboardResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/commissioner");
@@ -1295,7 +1290,7 @@ describe("Commissioner portal routes", () => {
       );
     });
     expect(await screen.findByText("Current season canceled.")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "No active season" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "No active season" })).toBeTruthy();
   });
 
   it("cancels an upcoming Dashboard season after two confirmations", async () => {
@@ -1455,6 +1450,422 @@ describe("Commissioner portal routes", () => {
 
     await user.click(within(finalStep()).getByRole("button", { name: "Cancel and delete season" }));
     expect(cancelRequests()).toBe(1);
+  });
+
+  describe("the Dashboard's current week, disputes and load states (#723)", () => {
+    const worf = { id: "user-1", username: "worf", display_name: "Worf" };
+    const yar = { id: "user-2", username: "yar", display_name: "Yar" };
+    const guinan = { id: "user-3", username: "guinan", display_name: "Guinan" };
+    const SCHEDULE = "/api/v1/seasons/season-1/schedule";
+    const STANDINGS = "/api/v1/seasons/season-1/standings";
+    const PLAYOFFS = "/api/v1/seasons/season-1/playoffs";
+    const DASHBOARD = "/api/v1/seasons/commissioner/dashboard";
+    const weekTwoResult = "/api/v1/seasons/season-1/matches/match-2/result";
+    const serverError = () =>
+      jsonResponse({ error: { code: "internal_error", message: "Internal error." } }, { status: 500 });
+
+    function currentDashboard(season: Record<string, unknown> = {}): Response {
+      return commissionerDashboardResponse({
+        focus: "current",
+        season: seasonDetail({ lifecycle_phase: "regular_season", name: "Current Season", status: "active", ...season }),
+        current_week_label: "Week 2"
+      });
+    }
+
+    // Weeks run Saturday to Friday. Worf plays Yar in each, and Guinan has the bye.
+    function threeWeeks(weekTwoStatus: string | null = null): Response {
+      const match = (id: string, round: number, start: string, bye: boolean, resultStatus: string | null = null) => ({
+        id,
+        round_number: round,
+        round_label: `Round ${round}`,
+        round_start_date: start,
+        status: "scheduled",
+        is_bye: bye,
+        is_main_table: false,
+        player_one: bye ? null : worf,
+        player_two: bye ? null : yar,
+        bye_player: bye ? guinan : null,
+        agreed_match_time_at: null,
+        agreed_match_date: null,
+        agreed_match_time_set_by_user_id: null,
+        result_summary: resultStatus
+          ? {
+              status: resultStatus,
+              winner_user_id: null,
+              player_one_game_wins: null,
+              player_two_game_wins: null,
+              display_text: ""
+            }
+          : null
+      });
+      const starts = ["2026-06-06", "2026-06-13", "2026-06-20"];
+      return scheduleEnvelope({
+        rounds: starts.map((start, index) => ({
+          id: `round-${index + 1}`,
+          round_number: index + 1,
+          label: `Round ${index + 1}`,
+          round_start_date: start
+        })),
+        matches: starts.flatMap((start, index) => [
+          match(`match-${index + 1}`, index + 1, start, false, index === 1 ? weekTwoStatus : null),
+          match(`bye-${index + 1}`, index + 1, start, true)
+        ]),
+        participants: [worf, yar, guinan]
+      });
+    }
+
+    function disputedResult(matchId: string): Response {
+      const submission = (id: string, userId: string, kind: string, submittedAt: string) => ({
+        id,
+        user_id: userId,
+        kind,
+        winner_user_id: kind === "entry" ? userId : null,
+        player_one_game_wins: kind === "entry" ? 2 : null,
+        player_two_game_wins: kind === "entry" ? 1 : null,
+        note: null,
+        season_deck_id: null,
+        season_deck_name: null,
+        has_deck: false,
+        submitted_deck: null,
+        submitted_at: submittedAt,
+        updated_at: submittedAt
+      });
+      return jsonResponse({
+        locked_reason: null,
+        player_one: null,
+        player_two: null,
+        result: {
+          id: "result-1",
+          match_id: matchId,
+          status: "disputed",
+          winner_user_id: null,
+          player_one_game_wins: null,
+          player_two_game_wins: null,
+          attempt_number: 1,
+          auto_confirm_at: null,
+          resolved_by_user_id: null,
+          resolved_at: null,
+          resolution_source: null,
+          submissions: [
+            submission("entry-1", "user-1", "entry", "2026-06-14T16:00:00Z"),
+            // 9 PM Monday in New York, already Tuesday in UTC.
+            submission("dispute-1", "user-2", "dispute", "2026-06-16T01:00:00Z")
+          ]
+        }
+      });
+    }
+
+    // Each path's answer is read at every request, so a test can change it. Wednesday of Week 2.
+    function renderDashboard(answers: Record<string, () => Response | Promise<Response>> = {}) {
+      vi.useFakeTimers({ now: new Date("2026-06-17T16:00:00Z"), toFake: ["Date"] });
+      const routes: typeof answers = {
+        "/api/v1/auth/me": () => verifiedUserResponse(["season_settings.write", "season_lifecycle.write"]),
+        [DASHBOARD]: () => currentDashboard(),
+        [SCHEDULE]: () => threeWeeks(),
+        [STANDINGS]: () => standingsResponse(),
+        [PLAYOFFS]: () =>
+          jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 }),
+        ...answers
+      };
+      const requests: string[] = [];
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), "http://localhost").pathname;
+        requests.push(path);
+        const answer = routes[path];
+        return answer
+          ? answer()
+          : jsonResponse({ error: { code: "not_found", message: "Not found." } }, { status: 404 });
+      }) as unknown as typeof fetch;
+      const user = userEvent.setup();
+      renderAt("/commissioner");
+      return { answers: routes, countOf: (path: string) => requests.filter((request) => request === path).length, user };
+    }
+
+    const scheduleSection = () => screen.findByLabelText("Current season schedule");
+    const messageCenter = () => screen.findByRole("region", { name: "Message center" });
+
+    it("opens the schedule on the current week, and Previous and Next move from there", async () => {
+      const { user } = renderDashboard();
+
+      const schedule = await scheduleSection();
+      expect(await within(schedule).findByText("Week 2 of 3")).toBeTruthy();
+      expect(within(schedule).getAllByText("Sat, Jun 13, 2026").length).toBeGreaterThan(0);
+      await user.click(within(schedule).getByRole("button", { name: "Previous week" }));
+      expect(within(schedule).getByText("Week 1 of 3")).toBeTruthy();
+      await user.click(within(schedule).getByRole("button", { name: "Next week" }));
+      await user.click(within(schedule).getByRole("button", { name: "Next week" }));
+      expect(within(schedule).getByText("Week 3 of 3")).toBeTruthy();
+    });
+
+    it("offers no Open match on a bye", async () => {
+      renderDashboard();
+
+      const schedule = await scheduleSection();
+      const byeRow = (await within(schedule).findByRole("rowheader", { name: "Guinan has a bye" })).closest("tr")!;
+      expect(within(byeRow).queryByRole("button")).toBeNull();
+      expect(within(schedule).getByRole("button", { name: "Open match Worf vs Yar" })).toBeTruthy();
+    });
+
+    it("lists a disputed match in the Message center with who disputed it, and opens it", async () => {
+      const { countOf, user } = renderDashboard({
+        [SCHEDULE]: () => threeWeeks("dispute"),
+        [weekTwoResult]: () => disputedResult("match-2")
+      });
+
+      const center = await messageCenter();
+      const disputes = await within(center).findByRole("button", { name: "Disputes · 1" });
+      expect(disputes.getAttribute("aria-pressed")).toBe("true");
+      const row = within(center).getByRole("listitem");
+      expect(within(row).getByText("Disputed")).toBeTruthy();
+      expect(within(row).getByText("Week 2 · Worf vs Yar")).toBeTruthy();
+      expect(await within(row).findByText("Yar disputed the result Worf entered · Mon, Jun 15")).toBeTruthy();
+      expect(
+        within(center).getByText(
+          "Resolve it on the match page: Resolve with a player's submission, Save corrected result, Record forfeit or Reset result."
+        )
+      ).toBeTruthy();
+      expect(countOf(weekTwoResult)).toBe(1);
+
+      await user.click(within(row).getByRole("button", { name: "Open match Worf vs Yar" }));
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Message center" })).toBeNull());
+    });
+
+    it("lists a disputed playoff match by its round's name, without the line when its result can't load", async () => {
+      const bracket = (await playoffBracketEnvelope("published").json()) as {
+        playoff_bracket: { matches: Record<string, unknown>[] };
+      };
+      bracket.playoff_bracket.matches[0].result_status = "dispute";
+      const { countOf } = renderDashboard({
+        [PLAYOFFS]: () => jsonResponse(bracket),
+        "/api/v1/seasons/season-1/matches/match-5/result": serverError
+      });
+
+      const center = await messageCenter();
+      expect(await within(center).findByRole("button", { name: "Disputes · 1" })).toBeTruthy();
+      const row = within(center).getByRole("listitem");
+      expect(within(row).getByText("Semifinal · Worf vs Yar")).toBeTruthy();
+      await waitFor(() => expect(countOf("/api/v1/seasons/season-1/matches/match-5/result")).toBe(1));
+      expect(within(row).queryByText(/disputed the result/)).toBeNull();
+      expect(within(row).getByRole("button", { name: "Open match Worf vs Yar" })).toBeTruthy();
+    });
+
+    it("says when nothing is disputed, and that Ask a commissioner isn't built yet", async () => {
+      const { user } = renderDashboard();
+
+      const center = await messageCenter();
+      expect(await within(center).findByRole("button", { name: "Disputes · 0" })).toBeTruthy();
+      expect(within(center).getByText("No disputed matches.")).toBeTruthy();
+      expect(within(center).queryByText(/Resolve it on the match page/)).toBeNull();
+
+      const ask = within(center).getByRole("button", { name: "Ask a commissioner · 0" });
+      expect(ask.getAttribute("aria-pressed")).toBe("false");
+      await user.click(ask);
+      expect(ask.getAttribute("aria-pressed")).toBe("true");
+      expect(within(center).getByText("Ask a commissioner isn't built yet.")).toBeTruthy();
+      expect(within(center).queryByRole("button", { name: "Reply" })).toBeNull();
+      expect(within(center).queryByRole("button", { name: "Mark addressed" })).toBeNull();
+      expect(screen.queryByLabelText("Selected message")).toBeNull();
+    });
+
+    it.each([
+      // Nothing has been played, so none is the truth.
+      { focus: "upcoming", text: "No disputed matches.", toggle: "Disputes · 0" },
+      // Its schedule isn't loaded here, so the count is unknown.
+      {
+        focus: "latest_completed",
+        text: "This season is over. Open the season to see its matches.",
+        toggle: "Disputes"
+      }
+    ])("shows $toggle for a season in focus as $focus, without loading its schedule", async ({ focus, text, toggle }) => {
+      const { countOf } = renderDashboard({
+        [DASHBOARD]: () => commissionerDashboardResponse({ focus, season: seasonDetail({ name: "Other Season" }) })
+      });
+
+      const center = await messageCenter();
+      expect(within(center).getByRole("button", { name: toggle })).toBeTruthy();
+      expect(within(center).getByText(text)).toBeTruthy();
+      expect(within(center).queryByRole("status")).toBeNull();
+      expect(countOf(SCHEDULE)).toBe(0);
+    });
+
+    it("counts no disputes for a season without a published schedule", async () => {
+      const notFound = () =>
+        jsonResponse({ error: { code: "schedule_not_found", message: "Schedule not found." } }, { status: 404 });
+      renderDashboard({ [SCHEDULE]: notFound, "/api/v1/seasons/season-1/schedule/draft/validation": notFound });
+
+      expect(await within(await scheduleSection()).findByText("This season has no schedule yet.")).toBeTruthy();
+      expect(within(await messageCenter()).getByRole("button", { name: "Disputes · 0" })).toBeTruthy();
+    });
+
+    it("says the standings, schedule and disputes are loading, with no count and no empty text", async () => {
+      const pendingSchedule = deferredResponse();
+      const pendingStandings = deferredResponse();
+      renderDashboard({ [SCHEDULE]: () => pendingSchedule.promise, [STANDINGS]: () => pendingStandings.promise });
+
+      const schedule = await scheduleSection();
+      const standings = screen.getByLabelText("Current season standings");
+      const center = await messageCenter();
+      expect(within(schedule).getByRole("status").textContent).toBe("Loading schedule…");
+      expect(within(schedule).queryByText("Schedule pending.")).toBeNull();
+      expect(within(standings).getByRole("status").textContent).toBe("Loading standings…");
+      expect(within(standings).queryByText("No standings yet.")).toBeNull();
+      expect(within(center).getByRole("status").textContent).toBe("Loading disputed matches…");
+      expect(within(center).getByRole("button", { name: "Disputes" })).toBeTruthy();
+
+      await answerLate(pendingSchedule.answer, threeWeeks());
+      await answerLate(pendingStandings.answer, jsonResponse({ standings: [] }));
+      expect(within(schedule).getByText("Week 2 of 3")).toBeTruthy();
+      expect(within(standings).getByText("No standings yet.")).toBeTruthy();
+      expect(within(center).getByRole("button", { name: "Disputes · 0" })).toBeTruthy();
+      for (const section of [schedule, standings, center]) {
+        expect(within(section).queryByRole("status")).toBeNull();
+      }
+    });
+
+    it.each(["schedule", "message center"])(
+      "shows a failed schedule with Try again in the %s, without Schedule pending or a count",
+      async (place) => {
+        const { answers, countOf, user } = renderDashboard({ [SCHEDULE]: serverError });
+
+        const schedule = await scheduleSection();
+        const center = await messageCenter();
+        expect(await within(schedule).findByText("Schedule could not be loaded.")).toBeTruthy();
+        expect(within(schedule).queryByText("Schedule pending.")).toBeNull();
+        expect(within(schedule).queryByText("Loading schedule…")).toBeNull();
+        expect(within(center).getByText("Schedule could not be loaded.")).toBeTruthy();
+        expect(within(center).getByRole("button", { name: "Disputes" })).toBeTruthy();
+        expect(within(center).queryByText("No disputed matches.")).toBeNull();
+
+        answers[SCHEDULE] = () => threeWeeks();
+        await user.click(
+          within(place === "schedule" ? schedule : center).getByRole("button", { name: "Try again" })
+        );
+        expect(await within(schedule).findByText("Week 2 of 3")).toBeTruthy();
+        expect(within(center).getByRole("button", { name: "Disputes · 0" })).toBeTruthy();
+        expect(screen.queryByText("Schedule could not be loaded.")).toBeNull();
+        expect(countOf(SCHEDULE)).toBe(2);
+        // The rest of the page stays as it was.
+        expect(countOf(STANDINGS)).toBe(1);
+      }
+    );
+
+    it("counts no disputes while the playoff bracket is unknown, and Try again loads only that", async () => {
+      const { answers, countOf, user } = renderDashboard({ [PLAYOFFS]: serverError });
+
+      const center = await messageCenter();
+      expect(await within(center).findByText("Playoff status could not be loaded.")).toBeTruthy();
+      expect(within(center).getByRole("button", { name: "Disputes" })).toBeTruthy();
+      expect(within(await scheduleSection()).getByText("Week 2 of 3")).toBeTruthy();
+
+      answers[PLAYOFFS] = () => playoffBracketEnvelope("published");
+      await user.click(within(center).getByRole("button", { name: "Try again" }));
+      expect(await within(center).findByRole("button", { name: "Disputes · 0" })).toBeTruthy();
+      expect(screen.queryByText("Playoff status could not be loaded.")).toBeNull();
+      expect(countOf(SCHEDULE)).toBe(1);
+    });
+
+    it("shows failed standings with Try again, which loads only them", async () => {
+      const { answers, countOf, user } = renderDashboard({ [STANDINGS]: serverError });
+
+      const standings = await screen.findByLabelText("Current season standings");
+      expect(await within(standings).findByText("Standings could not be loaded.")).toBeTruthy();
+      expect(within(standings).queryByText("No standings yet.")).toBeNull();
+
+      answers[STANDINGS] = () => standingsResponse();
+      await user.click(within(standings).getByRole("button", { name: "Try again" }));
+      expect(await within(standings).findByText("#1")).toBeTruthy();
+      expect(within(standings).queryByText("Standings could not be loaded.")).toBeNull();
+      expect(countOf(SCHEDULE)).toBe(1);
+    });
+
+    it("shows a failed dashboard with Try again, which loads it again and keeps the focus on it", async () => {
+      const { answers, countOf, user } = renderDashboard({ [DASHBOARD]: serverError });
+
+      const alert = (await screen.findByText("Commissioner Dashboard could not be loaded.")).closest('[role="alert"]');
+      answers[DASHBOARD] = () => currentDashboard();
+      await user.click(within(alert as HTMLElement).getByRole("button", { name: "Try again" }));
+      expect(await screen.findByRole("heading", { name: "Current Season" })).toBeTruthy();
+      expect(screen.queryByText("Commissioner Dashboard could not be loaded.")).toBeNull();
+      expect(countOf(DASHBOARD)).toBe(2);
+      expect(document.activeElement).toBe(screen.getByRole("region", { name: "Current Season" }));
+    });
+
+    async function cancelSeason(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(await screen.findByRole("button", { name: "Cancel season" }));
+      await user.click(screen.getByRole("button", { name: "Continue" }));
+      await user.click(screen.getByRole("button", { name: "Cancel and delete season" }));
+    }
+
+    it("loads the dashboard again after a cancel, with the next season, the message and the focus on it", async () => {
+      const { answers, countOf, user } = renderDashboard({
+        [SCHEDULE]: () => threeWeeks("dispute"),
+        [weekTwoResult]: () => disputedResult("match-2"),
+        "/api/v1/seasons/season-1/cancel": () => new Response(null, { status: 204 })
+      });
+      await within(await messageCenter()).findByRole("button", { name: "Disputes · 1" });
+      const nextDashboard = deferredResponse();
+      answers[DASHBOARD] = () => nextDashboard.promise;
+
+      await cancelSeason(user);
+      expect(await screen.findByText("Loading Commissioner dashboard…")).toBeTruthy();
+      expect(screen.getByText("Current season canceled.")).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+
+      await answerLate(nextDashboard.answer, currentDashboard({ id: "season-2", name: "Next Season" }));
+      expect(screen.getByRole("heading", { name: "Next Season" })).toBeTruthy();
+      expect(screen.getByText("Current season canceled.")).toBeTruthy();
+      expect(document.activeElement).toBe(screen.getByRole("region", { name: "Next Season" }));
+      expect(countOf(DASHBOARD)).toBe(2);
+      // Nothing of the canceled season is asked for under the new one.
+      expect(countOf("/api/v1/seasons/season-2/matches/match-2/result")).toBe(0);
+    });
+
+    it("shows the load error beside the success message when the dashboard can't load after a cancel", async () => {
+      const { answers, user } = renderDashboard({
+        "/api/v1/seasons/season-1/cancel": () => new Response(null, { status: 204 })
+      });
+      await screen.findByRole("button", { name: "Cancel season" });
+      answers[DASHBOARD] = serverError;
+
+      await cancelSeason(user);
+      expect(await screen.findByText("Commissioner Dashboard could not be loaded.")).toBeTruthy();
+      expect(screen.getByText("Current season canceled.")).toBeTruthy();
+      expect(screen.queryByText(/could not be canceled/)).toBeNull();
+
+      answers[DASHBOARD] = () => commissionerDashboardResponse();
+      await user.click(screen.getByRole("button", { name: "Try again" }));
+      expect(await screen.findByRole("heading", { name: "No active season" })).toBeTruthy();
+      expect(screen.getByText("Current season canceled.")).toBeTruthy();
+    });
+
+    it("draws the Message center as the mockup's panel, tabs, row and foot", async () => {
+      renderDashboard({
+        [SCHEDULE]: () => threeWeeks("dispute"),
+        [weekTwoResult]: () => disputedResult("match-2")
+      });
+
+      const center = await messageCenter();
+      const row = await within(center).findByRole("listitem");
+      const line = await within(row).findByText(/^Yar disputed/);
+      const style = (element: Element, property: string | string[]) => browserCascadedValue(element, property);
+      // .panel and .phead with .ph3, and .seg2 at the head's end.
+      expect(style(center, "border-radius")).toBe("var(--radius-panel)");
+      expect(style(center, ["margin", "margin-bottom"])).toBe("0");
+      expect(style(within(center).getByRole("heading", { name: "Message center" }), "font-size")).toBe("0.9375rem");
+      const tabs = within(center).getByRole("group", { name: "Message center view" });
+      expect(style(tabs, "margin-left")).toBe("auto");
+      expect(style(within(tabs).getByRole("button", { name: "Disputes · 1" }), "min-block-size")).toBe("1.75rem");
+      // .vrow: 13px text with a muted 12px line, 9px by 14px of padding.
+      expect(style(row, "padding")).toBe("0.5625rem 0.875rem");
+      expect(style(row, "gap")).toBe("0.625rem");
+      expect(style(row, "font-size")).toBe("0.8125rem");
+      expect(style(line, "font-size")).toBe("0.75rem");
+      expect(style(line, "color")).toBe("var(--psl-text-muted)");
+      // .rchip.bad, .btn.sm and .tfoot.
+      expect(within(row).getByText("Disputed").className).toBe("psl-season-status is-bad");
+      expect(style(within(row).getByRole("button"), "min-block-size")).toBe("1.875rem");
+      expect(style(within(center).getByText(/^Resolve it on the match page/), "font-size")).toBe("0.78125rem");
+    });
   });
 
   it("says a published schedule with no weeks has none (#686)", async () => {
@@ -1681,8 +2092,11 @@ describe("Commissioner portal routes", () => {
     renderAt("/commissioner");
 
     const schedule = await screen.findByLabelText("Current season schedule");
-    await within(schedule).findByText("Week 1 of 3");
-    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    // The schedule opens on the week that runs (#723): Week 2 from midnight on.
+    await within(schedule).findByText(canEdit ? "Week 1 of 3" : "Week 2 of 3");
+    if (canEdit) {
+      fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    }
     expect(within(schedule).getByText("Commissioner vs Ember Mage")).toBeTruthy();
 
     expect(
@@ -1754,8 +2168,8 @@ describe("Commissioner portal routes", () => {
 
     expect(await screen.findByText(catchUpBanner)).toBeTruthy();
     const schedule = await screen.findByLabelText("Current season schedule");
-    await within(schedule).findByText("Week 1 of 3");
-    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    await within(schedule).findByText("Week 3 of 3");
+    fireEvent.click(within(schedule).getByRole("button", { name: "Previous week" }));
     fireEvent.click(within(schedule).getByRole("button", { name: "Edit match Commissioner vs Ember Mage" }));
     const weekOptions = within(within(schedule).getByLabelText("Match week")).getAllByRole("option");
     expect(weekOptions.map((option) => option.textContent)).toEqual(["Week 1", "Week 2", "Week 3"]);
@@ -2094,16 +2508,20 @@ describe("Commissioner portal routes", () => {
         })
       )
       .mockResolvedValueOnce(
-        scheduleEnvelope({
-          matches: [
-            weekMatch("match-1", 1, commish, embermage),
-            weekMatch("match-2", 1, commish, stormcaller),
-            weekMatch("match-3", 2, embermage, stormcaller),
-            weekMatch("match-4", 3, commish, stormcaller),
-            weekMatch("bye-1", 3, null, null, embermage)
-          ],
-          participants: [commish, embermage, stormcaller, duskblade]
-        })
+        scheduleEnvelope(
+          {
+            matches: [
+              weekMatch("match-1", 1, commish, embermage),
+              weekMatch("match-2", 1, commish, stormcaller),
+              weekMatch("match-3", 2, embermage, stormcaller),
+              weekMatch("match-4", 3, commish, stormcaller),
+              weekMatch("bye-1", 3, null, null, embermage)
+            ],
+            participants: [commish, embermage, stormcaller, duskblade]
+          },
+          "2099-07-11",
+          "2099-07-18"
+        )
       )
       .mockResolvedValueOnce(standingsResponse())
       .mockResolvedValueOnce(
@@ -2149,7 +2567,7 @@ describe("Commissioner portal routes", () => {
     const byeRow = within(schedule).getByRole("rowheader", { name: "Ember Mage has a bye" }).closest("tr");
     expect(byeRow).not.toBeNull();
     expect(within(byeRow as HTMLElement).getAllByText("Bye")).toHaveLength(2);
-    expect(within(byeRow as HTMLElement).getByRole("button", { name: "Open match Ember Mage has a bye" })).toBeTruthy();
+    expect(within(byeRow as HTMLElement).queryByRole("button")).toBeNull();
   });
 
   it("notes a roster player hidden from the member list as missing", async () => {
@@ -2848,8 +3266,8 @@ describe("Commissioner portal routes", () => {
     renderAt("/commissioner");
 
     const schedule = await screen.findByLabelText("Current season schedule");
-    expect(await within(schedule).findByText("Week 1 of 3")).toBeTruthy();
-    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    expect(await within(schedule).findByText("Week 3 of 3")).toBeTruthy();
+    fireEvent.click(within(schedule).getByRole("button", { name: "Previous week" }));
     const firstMainTable = within(schedule).getByRole("checkbox", {
       name: "Main table Commissioner vs Ember Mage"
     }) as HTMLInputElement;
