@@ -382,7 +382,7 @@ export interface ResultSubmission {
   hasDeck: boolean;
   submittedDeck: SubmittedDeck | null;
   submittedAt: string;
-  // The entry's version, which Confirm and Dispute send back.
+  // The entry's version, which Edit, Withdraw, Confirm and Dispute send back.
   updatedAt: string;
 }
 

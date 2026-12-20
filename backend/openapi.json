@@ -6223,7 +6223,7 @@
             ]
           },
           "updated_at": {
-            "description": "The entry's version, which Confirm and Dispute send back.",
+            "description": "The entry's version, which Edit, Withdraw, Confirm and Dispute send back.",
             "format": "date-time",
             "title": "Updated At",
             "type": "string"

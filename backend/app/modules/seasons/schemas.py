@@ -1198,7 +1198,7 @@ class ResultSubmissionResponse(BaseModel):
     submitted_deck: SubmittedDeckResponse | None
     submitted_at: datetime
     updated_at: datetime = Field(
-        description="The entry's version, which Confirm and Dispute send back."
+        description="The entry's version, which Edit, Withdraw, Confirm and Dispute send back."
     )
 
 

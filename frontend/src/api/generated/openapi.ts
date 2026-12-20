@@ -4256,7 +4256,7 @@ export interface components {
             /**
              * Updated At
              * Format: date-time
-             * @description The entry's version, which Confirm and Dispute send back.
+             * @description The entry's version, which Edit, Withdraw, Confirm and Dispute send back.
              */
             updated_at: string;
             /**

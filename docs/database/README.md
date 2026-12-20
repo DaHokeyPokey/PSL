@@ -269,7 +269,7 @@ Migration `20261202_0036` adds nullable `users.timezone` (`String(64)`) with no 
 
 Migration `20261204_0040` moves match results to one entry per match (#498): one player enters the result, the other confirms or disputes it. The upgrade:
 
-- Adds `season_result_submissions.kind` (new enum type `season_result_submission_kind`: `entry`, `confirm` or `dispute`; server default `entry`) and `updated_at` (server default `now()`; existing rows copy `submitted_at`). `updated_at` is the entry's version that Confirm and Dispute send back.
+- Adds `season_result_submissions.kind` (new enum type `season_result_submission_kind`: `entry`, `confirm` or `dispute`; server default `entry`) and `updated_at` (server default `now()`; existing rows copy `submitted_at`). `updated_at` is the entry's version that Edit, Withdraw, Confirm and Dispute send back.
 - Labels existing rows: on a confirmed result, the later of two rows with the same winner and score becomes `confirm`; every other row stays `entry`.
 - Makes `winner_user_id`, `player_one_game_wins` and `player_two_game_wins` nullable. The new `season_result_submissions_score_ck` requires them on `entry` and `confirm` rows and requires them empty on `dispute` rows.
 - Adds `match_result_entered` to `notification_type` with `ALTER TYPE ... ADD VALUE IF NOT EXISTS`. That step commits on its own, so the value stays even if the rest of the upgrade fails, and a rerun skips it. The upgrade then moves `system` notifications titled "Match result entered", "Match result edited" or "Match result withdrawn" (left by an earlier downgrade) onto it.
