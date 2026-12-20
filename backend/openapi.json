@@ -5941,6 +5941,65 @@
         "title": "ResultDisputeRequest",
         "type": "object"
       },
+      "ResultEditRequest": {
+        "properties": {
+          "entry_version": {
+            "description": "The entry's updated_at as the player saw it; a changed entry is refused.",
+            "format": "date-time",
+            "title": "Entry Version",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 5000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "player_one_game_wins": {
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Player One Game Wins",
+            "type": "integer"
+          },
+          "player_two_game_wins": {
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Player Two Game Wins",
+            "type": "integer"
+          },
+          "season_deck_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Season Deck Id"
+          },
+          "winner_user_id": {
+            "format": "uuid",
+            "title": "Winner User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "winner_user_id",
+          "player_one_game_wins",
+          "player_two_game_wins",
+          "entry_version"
+        ],
+        "title": "ResultEditRequest",
+        "type": "object"
+      },
       "ResultForfeitRequest": {
         "properties": {
           "winner_user_id": {
@@ -23962,6 +24021,18 @@
               "title": "Match Id",
               "type": "string"
             }
+          },
+          {
+            "description": "The entry's updated_at as the player saw it; a changed entry is refused.",
+            "in": "query",
+            "name": "entry_version",
+            "required": true,
+            "schema": {
+              "description": "The entry's updated_at as the player saw it; a changed entry is refused.",
+              "format": "date-time",
+              "title": "Entry Version",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -24270,7 +24341,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ResultSubmissionRequest"
+                "$ref": "#/components/schemas/ResultEditRequest"
               }
             }
           },

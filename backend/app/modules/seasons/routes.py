@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Annotated, NoReturn
 
 from fastapi import APIRouter, Depends, Query, Request, status
@@ -41,6 +42,7 @@ from app.modules.seasons import services as season_services
 from app.modules.seasons import snapshots as snapshot_services
 from app.modules.seasons.models import NotificationStatus
 from app.modules.seasons.schemas import (
+    ENTRY_VERSION_DESCRIPTION,
     CommissionerDashboardResponse,
     CommissionerSeasonFocusResponse,
     MatchResultEnvelope,
@@ -54,6 +56,7 @@ from app.modules.seasons.schemas import (
     RegularSeasonSnapshotEnvelope,
     ResultConfirmRequest,
     ResultDisputeRequest,
+    ResultEditRequest,
     ResultForfeitRequest,
     ResultResolutionRequest,
     ResultSubmissionRequest,
@@ -1113,7 +1116,7 @@ async def submit_match_result(
 async def edit_match_result(
     season_id: uuid.UUID,
     match_id: uuid.UUID,
-    payload: ResultSubmissionRequest,
+    payload: ResultEditRequest,
     request: Request,
     context: AuthenticatedSessionContext = Depends(require_permission("results.write")),
     db: result_services.ResultDbSession = Depends(get_db_session),
@@ -1126,6 +1129,7 @@ async def edit_match_result(
             match_id=match_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            entry_version=payload.entry_version,
             score=payload.to_score(),
             note=payload.note,
             season_deck_id=payload.season_deck_id,
@@ -1143,6 +1147,7 @@ async def edit_match_result(
 async def withdraw_match_result(
     season_id: uuid.UUID,
     match_id: uuid.UUID,
+    entry_version: Annotated[datetime, Query(description=ENTRY_VERSION_DESCRIPTION)],
     request: Request,
     context: AuthenticatedSessionContext = Depends(require_permission("results.write")),
     db: result_services.ResultDbSession = Depends(get_db_session),
@@ -1155,6 +1160,7 @@ async def withdraw_match_result(
             match_id=match_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            entry_version=entry_version,
             request_id=request_context.request_id,
         )
     except result_services.ResultServiceError as exc:
