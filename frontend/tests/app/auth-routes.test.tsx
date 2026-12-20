@@ -26,6 +26,11 @@ function jsonResponse(body: unknown, init?: ResponseInit): Response {
   });
 }
 
+// A verified account other than verifiedUserResponse's.
+function userResponse(id: string, username: string): Response {
+  return jsonResponse({ user: { id, email: `${username}@example.test`, username, email_verified: true, global_roles: ["user"] } });
+}
+
 function verifiedUserResponse(displayName = "Planeswalker"): Response {
   return jsonResponse({
     user: {
@@ -174,6 +179,60 @@ function leaveWarns(): boolean {
   return event.defaultPrevented;
 }
 
+// A signed-out browser whose request to this path gets this answer.
+function answerSignedOut(path: string, answer: () => Response) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
+    String(input) === `/api/v1${path}`
+      ? answer()
+      : jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
+  );
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  return fetchMock;
+}
+
+// The server's refusal (backend/app/core/errors.py); a validation_error names each field in its details.
+function refused(status: number, code: string, message: string, fields: string[] = []): Response {
+  const details =
+    code === "validation_error"
+      ? fields.map((field) => ({ loc: ["body", field], msg: "Value error, refused.", type: "value_error" }))
+      : undefined;
+  return jsonResponse({ error: { code, message, request_id: "request-1", details } }, { status });
+}
+
+// The element whose whole text this is, across a bold name inside it.
+function hasText(text: string) {
+  return (_content: string, element: Element | null) => element?.tagName === "P" && element.textContent === text;
+}
+
+// The page that replaces a finished form: its heading has the focus, with no form, step or toast beside it (#752).
+async function expectResultPage(name: string) {
+  const heading = await screen.findByRole("heading", { level: 1, name });
+  await waitFor(() => expect(document.activeElement).toBe(heading));
+  expect(document.querySelector("form")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.querySelector(".psl-toast-notification")).toBeNull();
+}
+
+// A browser still signed in can't reach Log in, so the card offers the shell's own sign-out, which asks first (#752).
+async function signOutFromResult(user: ReturnType<typeof userEvent.setup>, fetchMock: ReturnType<typeof vi.fn>) {
+  expect(screen.queryByRole("link", { name: "Log in" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Sign out" }));
+  const dialog = await findStepDialog("Sign out");
+  expect(within(dialog).getByText("Sign out?")).toBeTruthy();
+  expect(fetchMock).not.toHaveBeenCalledWith("/api/v1/auth/logout", expect.anything());
+  await confirmStep(user, "Sign out");
+  expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+  expect(await screen.findByText("Signed out.")).toBeTruthy();
+  expect(fetchMock).toHaveBeenCalledWith("/api/v1/auth/logout", expect.objectContaining({ method: "POST" }));
+}
+
+// A refused field is marked, and described by its reason (#752).
+function expectMarked(label: string, reason: string) {
+  const field = screen.getByLabelText(label);
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  expect(document.getElementById(field.getAttribute("aria-describedby") ?? "")?.textContent).toBe(reason);
+}
+
 describe("auth route behavior", () => {
   it.each([
     ["/login", false],
@@ -293,14 +352,16 @@ describe("auth route behavior", () => {
     });
     await user.type(screen.getByLabelText("Email"), "Player@Example.com");
     await user.click(screen.getByRole("button", { name: "Send reset instructions" }));
-    // Requesting a reset confirms first and answers in a toast (#361).
+    // Requesting a reset confirms first (#361); its result page replaces the form (#752).
     const requestDialog = await findStepDialog("Send reset instructions");
     expect(within(requestDialog).getByText("Send password reset instructions to Player@Example.com?")).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     await confirmStep(user, "Send reset instructions");
 
-    expect(await screen.findByText("If an account exists, reset instructions were sent.")).toBeTruthy();
-    expect(document.querySelector(".psl-auth-form .help.is-success")).toBeNull();
+    await expectResultPage("Check your email");
+    expect(
+      screen.getByText(hasText("If an account uses Player@Example.com, reset instructions are on their way. The link works for 15 minutes."))
+    ).toBeTruthy();
     expect(fetchMock).toHaveBeenLastCalledWith(
       "/api/v1/auth/password-reset/request",
       expect.objectContaining({
@@ -337,7 +398,7 @@ describe("auth route behavior", () => {
     // Once the instructions are sent, nothing is left to lose.
     await user.click(screen.getByRole("button", { name: "Send reset instructions" }));
     await confirmStep(user, "Send reset instructions");
-    expect(await screen.findByText("If an account exists, reset instructions were sent.")).toBeTruthy();
+    await expectResultPage("Check your email");
     expect(leaveWarns()).toBe(false);
   });
 
@@ -345,7 +406,9 @@ describe("auth route behavior", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }))
-      .mockResolvedValueOnce(jsonResponse({ message: "Password reset." }));
+      .mockResolvedValueOnce(jsonResponse({ message: "Password reset." }))
+      // A finished reset checks the session again (#752).
+      .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
@@ -357,7 +420,7 @@ describe("auth route behavior", () => {
     expect(leaveWarns()).toBe(true);
     await user.click(screen.getByRole("button", { name: "Reset password" }));
     await confirmStep(user, "Reset password");
-    expect(await screen.findByText("Password reset.")).toBeTruthy();
+    await expectResultPage("Password reset");
     expect(leaveWarns()).toBe(false);
   });
 
@@ -366,7 +429,9 @@ describe("auth route behavior", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }))
-      .mockResolvedValueOnce(jsonResponse({ message: "Password reset." }));
+      .mockResolvedValueOnce(jsonResponse({ message: "Password reset." }))
+      // A finished reset checks the session again (#752).
+      .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
@@ -378,7 +443,6 @@ describe("auth route behavior", () => {
     ).toBeTruthy();
     const newPassword = screen.getByLabelText("New password") as HTMLInputElement;
     expect(newPassword.minLength).toBe(8);
-    expect(newPassword.maxLength).toBe(128);
     await waitFor(() => {
       expect(paths.at(-1)).toBe("/reset-password");
     });
@@ -389,9 +453,10 @@ describe("auth route behavior", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     await confirmStep(user, "Reset password");
 
-    expect(await screen.findByText("Password reset.")).toBeTruthy();
-    expect(document.querySelector(".psl-auth-form .help.is-success")).toBeNull();
-    expect(fetchMock).toHaveBeenLastCalledWith(
+    await expectResultPage("Password reset");
+    expect(screen.getByText("Log in with your new password.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Log in" }).getAttribute("href")).toBe("/login");
+    expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/auth/password-reset/confirm",
       expect.objectContaining({
         body: JSON.stringify({ password: "Passw0rd!", token: "raw-reset-token" }),
@@ -652,7 +717,6 @@ describe("auth route behavior", () => {
     renderAt("/signup#token=signup-invite-token");
 
     expect(await screen.findByRole("img", { name: "PSL league symbol" })).toBeTruthy();
-    expect((screen.getByLabelText("Password") as HTMLInputElement).maxLength).toBe(128);
     expect(screen.queryByLabelText("Email")).toBeNull();
     expect(screen.queryByLabelText("Display name")).toBeNull();
     await user.type(screen.getByLabelText("Username"), "Pending1");
@@ -670,8 +734,9 @@ describe("auth route behavior", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     await confirmStep(user, "Create account");
 
-    expect(await screen.findByText("Account created. You can now log in.")).toBeTruthy();
-    expect(document.querySelector(".psl-auth-form .help.is-success")).toBeNull();
+    await expectResultPage("Account created");
+    expect(screen.getByText(hasText("Your account Pending1 is ready. Log in to get started."))).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Log in" }).getAttribute("href")).toBe("/login");
     expect(screen.queryByText("signup-invite-token")).toBeNull();
     expect(fetchMock).toHaveBeenLastCalledWith(
       "/api/v1/auth/register",
@@ -704,7 +769,7 @@ describe("auth route behavior", () => {
     await user.type(screen.getByLabelText("Confirm password"), "correct horse battery staple");
     await user.click(screen.getByRole("button", { name: "Create account" }));
     await confirmStep(user, "Create account");
-    expect(await screen.findByText("Account created. You can now log in.")).toBeTruthy();
+    await expectResultPage("Account created");
     expect(leaveWarns()).toBe(false);
   });
 
@@ -737,7 +802,12 @@ describe("auth route behavior", () => {
     await user.type(screen.getByLabelText("Confirm password"), "different");
     await user.click(screen.getByRole("button", { name: "Create account" }));
 
-    expect(screen.getByText("Username must be 6 to 15 letters or numbers.")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("Fix the 2 marked fields.");
+    expectMarked("Username", "Username must be 6 to 15 letters or numbers.");
+    expectMarked("Confirm password", "Passwords must match.");
+    expect(screen.getByLabelText("Password").getAttribute("aria-invalid")).not.toBe("true");
+    expect(document.activeElement).toBe(screen.getByLabelText("Username"));
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -755,7 +825,7 @@ describe("auth route behavior", () => {
     });
   });
 
-  it("verifies an email after a confirm step and says so in a toast", async () => {
+  it("verifies an email after a confirm step and says so on its own page", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === "/api/v1/auth/verify-email" && init?.method === "POST") {
@@ -768,7 +838,7 @@ describe("auth route behavior", () => {
 
     renderAt("/verify-email");
 
-    await user.type(await screen.findByLabelText("Verification code"), "typed-token");
+    await user.type(await screen.findByLabelText("Verification code"), "typed-verification-token");
     // Plain words: no "token" or "local email preview" (#686).
     expect(screen.getByText("Opening the link in your verification email fills this in.")).toBeTruthy();
     expect(screen.queryByText(/token|email preview/i)).toBeNull();
@@ -778,8 +848,414 @@ describe("auth route behavior", () => {
     expect(fetchMock).not.toHaveBeenCalledWith("/api/v1/auth/verify-email", expect.anything());
     await confirmStep(user, "Verify email");
 
-    expect(await screen.findByText("Email verified. You can log in now.")).toBeTruthy();
-    expect(document.querySelector(".psl-auth-form .help.is-success")).toBeNull();
+    await expectResultPage("Email verified");
+    expect(screen.getByText("Your email is verified. Log in to continue.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Log in" }).getAttribute("href")).toBe("/login");
+  });
+
+  it("names the signed-in account's email on Verify, and none a link's state hands it", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
+    ) as unknown as typeof fetch;
+
+    render(
+      <MemoryDataRouter initialEntries={[{ pathname: "/verify-email", state: { email: "someone@example.test" } }]}>
+        <AppRoutes />
+      </MemoryDataRouter>
+    );
+
+    expect(await screen.findByRole("heading", { name: "Verification required" })).toBeTruthy();
+    expect(screen.queryByText(/someone@example\.test/)).toBeNull();
+  });
+
+  describe("refused sign-in forms (#752)", () => {
+    const PASSWORD_RULE = "Use 8 to 128 characters. Avoid common, repeated, sequential, or account-related passwords.";
+    const USERNAME_RULE = '6 to 15 letters or numbers. It can\'t contain "admin" or "commissioner".';
+
+    async function fillSignup(user: ReturnType<typeof userEvent.setup>, username = "Pending1") {
+      await user.type(await screen.findByLabelText("Username"), username);
+      await user.type(screen.getByLabelText("Password"), "correct horse battery staple");
+      await user.type(screen.getByLabelText("Confirm password"), "correct horse battery staple");
+      await user.click(screen.getByRole("button", { name: "Create account" }));
+    }
+
+    async function fillNewPassword(user: ReturnType<typeof userEvent.setup>, password = "Passw0rd!") {
+      await user.type(await screen.findByLabelText("New password"), password);
+      await user.click(screen.getByRole("button", { name: "Reset password" }));
+    }
+
+    it.each(["DataAdmin", "commissioner1"])("marks the reserved username %s before the confirm step", async (username) => {
+      const fetchMock = answerSignedOut("/auth/register", verifiedUserResponse);
+      const user = userEvent.setup();
+      renderAt("/signup#token=signup-invite-token");
+
+      expect(await screen.findByText(USERNAME_RULE)).toBeTruthy();
+      await fillSignup(user, username);
+
+      expect(screen.getByRole("alert").textContent).toBe("Fix the marked field.");
+      expectMarked("Username", 'Usernames can\'t contain "admin" or "commissioner".');
+      expect(document.activeElement).toBe(screen.getByLabelText("Username"));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Fixed, the next try clears the mark and asks to confirm.
+      await user.clear(screen.getByLabelText("Username"));
+      await user.type(screen.getByLabelText("Username"), "Pending1");
+      await user.click(screen.getByRole("button", { name: "Create account" }));
+      await findStepDialog("Create account");
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByLabelText("Username").getAttribute("aria-invalid")).not.toBe("true");
+    });
+
+    it("closes the confirm step and marks each field the server refused", async () => {
+      answerSignedOut("/auth/register", () => refused(422, "validation_error", "Request validation failed.", ["password", "username"]));
+      const user = userEvent.setup();
+      renderAt("/signup#token=signup-invite-token");
+
+      await fillSignup(user);
+      await confirmStep(user, "Create account");
+
+      expect((await screen.findByRole("alert")).textContent).toBe("Fix the 2 marked fields.");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expectMarked("Username", USERNAME_RULE);
+      expectMarked("Password", PASSWORD_RULE);
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Username")));
+      expect(screen.queryByText(/highlighted fields/)).toBeNull();
+      // What was typed stays, to be fixed.
+      expect((screen.getByLabelText("Username") as HTMLInputElement).value).toBe("Pending1");
+      expect(leaveWarns()).toBe(true);
+    });
+
+    it("puts a refused password's reason under the password on Sign up", async () => {
+      const reason = "This password is too common. Choose one that's harder to guess.";
+      answerSignedOut("/auth/register", () => refused(422, "password_policy_failed", reason));
+      const user = userEvent.setup();
+      renderAt("/signup#token=signup-invite-token");
+
+      await fillSignup(user);
+      await confirmStep(user, "Create account");
+
+      expect((await screen.findByRole("alert")).textContent).toBe("Fix the marked field.");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expectMarked("Password", reason);
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Password")));
+    });
+
+    it("puts a refused password's reason under the new password on Reset password", async () => {
+      const reason = "Don't repeat one character 8 times in a row.";
+      answerSignedOut("/auth/password-reset/confirm", () => refused(422, "password_policy_failed", reason));
+      const user = userEvent.setup();
+      renderAt("/reset-password#token=raw-reset-token");
+
+      await fillNewPassword(user, "aaaaaaaa1");
+      await confirmStep(user, "Reset password");
+
+      expect((await screen.findByRole("alert")).textContent).toBe("Fix the marked field.");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expectMarked("New password", reason);
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("New password")));
+    });
+
+    it.each([
+      ["", "Enter a new password."],
+      ["short", PASSWORD_RULE]
+    ])("marks the new password %j before the confirm step", async (password, reason) => {
+      const fetchMock = answerSignedOut("/auth/password-reset/confirm", () => jsonResponse({ message: "Password reset." }));
+      const user = userEvent.setup();
+      renderAt("/reset-password#token=raw-reset-token");
+
+      const field = await screen.findByLabelText("New password");
+      if (password) {
+        await user.type(field, password);
+      }
+      await user.click(screen.getByRole("button", { name: "Reset password" }));
+
+      expect(screen.getByRole("alert").textContent).toBe("Fix the marked field.");
+      expectMarked("New password", reason);
+      expect(document.activeElement).toBe(field);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    // userEvent.paste cuts at a maxLength as a browser does, so a field with one would keep 128 and go on to confirm.
+    it("marks a new password over the limit on Sign up instead of cutting it", async () => {
+      const fetchMock = answerSignedOut("/auth/register", verifiedUserResponse);
+      const user = userEvent.setup();
+      renderAt("/signup#token=signup-invite-token");
+
+      await user.type(await screen.findByLabelText("Username"), "Pending1");
+      for (const label of ["Password", "Confirm password"]) {
+        await user.click(screen.getByLabelText(label));
+        await user.paste("x1".repeat(70));
+        expect((screen.getByLabelText(label) as HTMLInputElement).value.length).toBe(140);
+      }
+      await user.click(screen.getByRole("button", { name: "Create account" }));
+
+      expect(screen.getByRole("alert").textContent).toBe("Fix the marked field.");
+      expectMarked("Password", PASSWORD_RULE);
+      expect(document.activeElement).toBe(screen.getByLabelText("Password"));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("marks a new password over the limit on Reset password instead of cutting it", async () => {
+      const fetchMock = answerSignedOut("/auth/password-reset/confirm", () => jsonResponse({ message: "Password reset." }));
+      const user = userEvent.setup();
+      renderAt("/reset-password#token=raw-reset-token");
+
+      const field = (await screen.findByLabelText("New password")) as HTMLInputElement;
+      await user.click(field);
+      await user.paste("x1".repeat(70));
+      expect(field.value.length).toBe(140);
+      await user.click(screen.getByRole("button", { name: "Reset password" }));
+
+      expect(screen.getByRole("alert").textContent).toBe("Fix the marked field.");
+      expectMarked("New password", PASSWORD_RULE);
+      expect(document.activeElement).toBe(field);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    // The server counts code points: an emoji outside the basic plane is one character, not its two UTF-16 units.
+    describe.each([
+      ["Sign up", "/signup#token=signup-invite-token", "/auth/register", "Create account", ["Password", "Confirm password"]],
+      ["Reset password", "/reset-password#token=raw-reset-token", "/auth/password-reset/confirm", "Reset password", ["New password"]]
+    ])("a password of emoji on %s", (_page, path, endpoint, confirm, labels) => {
+      async function submitEmoji(count: number) {
+        const password = "\u{1F9D9}".repeat(count);
+        const fetchMock = answerSignedOut(endpoint, () => refused(429, "rate_limit_exceeded", "Too many requests."));
+        const user = userEvent.setup();
+        renderAt(path);
+        await screen.findByLabelText(labels[0]);
+        if (screen.queryByLabelText("Username")) {
+          await user.type(screen.getByLabelText("Username"), "Pending1");
+        }
+        for (const label of labels) {
+          await user.click(screen.getByLabelText(label));
+          await user.paste(password);
+        }
+        await user.click(screen.getByRole("button", { name: confirm }));
+        return { fetchMock, password, user };
+      }
+
+      it.each([7, 129])("marks %i of them", async (count) => {
+        const { fetchMock } = await submitEmoji(count);
+
+        expectMarked(labels[0], PASSWORD_RULE);
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      });
+
+      it.each([8, 128])("sends %i of them unchanged after the confirm step", async (count) => {
+        const { fetchMock, password, user } = await submitEmoji(count);
+
+        await confirmStep(user, confirm);
+        await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+        const [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+        expect(JSON.parse(String(init.body)).password).toBe(password);
+      });
+    });
+
+    it.each([
+      ["", "Enter your email address."],
+      ["data", "Enter a full email address, like name@example.com."],
+      ["a@b", "Enter a full email address, like name@example.com."]
+    ])("marks the reset email %j before the confirm step", async (email, reason) => {
+      const fetchMock = answerSignedOut("/auth/password-reset/request", () => jsonResponse({ message: "Sent." }));
+      const user = userEvent.setup();
+      renderAt("/reset-password");
+
+      const field = (await screen.findByLabelText("Email")) as HTMLInputElement;
+      expect(field.maxLength).toBe(320);
+      if (email) {
+        await user.type(field, email);
+      }
+      await user.click(screen.getByRole("button", { name: "Send reset instructions" }));
+
+      expect(screen.getByRole("alert").textContent).toBe("Fix the marked field.");
+      expectMarked("Email", reason);
+      expect(document.activeElement).toBe(field);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("marks an email the server refused", async () => {
+      answerSignedOut("/auth/password-reset/request", () => refused(422, "validation_error", "Request validation failed.", ["email"]));
+      const user = userEvent.setup();
+      renderAt("/reset-password");
+
+      await user.type(await screen.findByLabelText("Email"), "data@example.com");
+      await user.click(screen.getByRole("button", { name: "Send reset instructions" }));
+      await confirmStep(user, "Send reset instructions");
+
+      expect((await screen.findByRole("alert")).textContent).toBe("Fix the marked field.");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expectMarked("Email", "Enter a full email address, like name@example.com.");
+    });
+
+    it.each([
+      ["", "Enter the verification code from your email."],
+      ["too-short-code", "That code isn't complete. Paste the whole code from your email."]
+    ])("marks the verification code %j before the confirm step", async (code, reason) => {
+      const fetchMock = answerSignedOut("/auth/verify-email", verifiedUserResponse);
+      const user = userEvent.setup();
+      renderAt("/verify-email");
+
+      const field = (await screen.findByLabelText("Verification code")) as HTMLInputElement;
+      expect(field.maxLength).toBe(512);
+      if (code) {
+        await user.type(field, code);
+      }
+      await user.click(screen.getByRole("button", { name: "Verify email" }));
+
+      expect(screen.getByRole("alert").textContent).toBe("Fix the marked field.");
+      expectMarked("Verification code", reason);
+      expect(document.activeElement).toBe(field);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["invalid_or_expired_token", 400, "This code has expired or was already used."],
+      ["validation_error", 422, "That code isn't complete. Paste the whole code from your email."]
+    ])("marks a verification code the server refused with %s", async (code, status, reason) => {
+      answerSignedOut("/auth/verify-email", () => refused(status, code, "Invalid or expired token.", ["token"]));
+      const user = userEvent.setup();
+      renderAt("/verify-email");
+
+      await user.type(await screen.findByLabelText("Verification code"), "typed-verification-token");
+      await user.click(screen.getByRole("button", { name: "Verify email" }));
+      await confirmStep(user, "Verify email");
+
+      expect((await screen.findByRole("alert")).textContent).toBe("Fix the marked field.");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expectMarked("Verification code", reason);
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Verification code")));
+    });
+
+    it.each([
+      ["invalid_or_expired_token", 400],
+      ["validation_error", 422]
+    ])("says the reset link expired on %s and offers a new one", async (code, status) => {
+      const fetchMock = answerSignedOut("/auth/password-reset/confirm", () => refused(status, code, "Invalid or expired token.", ["token", "password"]));
+      const user = userEvent.setup();
+      renderAt("/reset-password#token=raw-reset-token");
+
+      await fillNewPassword(user);
+      await confirmStep(user, "Reset password");
+
+      await expectResultPage("Link expired");
+      expect(
+        screen.getByText("This reset link has expired or was already used. Reset links work for 15 minutes.")
+      ).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Back to log in" }).getAttribute("href")).toBe("/login");
+      expect(leaveWarns()).toBe(false);
+
+      // A new link starts at Reset password without the used token.
+      await user.click(screen.getByRole("link", { name: "Send a new link" }));
+      expect(await screen.findByRole("heading", { name: "Reset password" })).toBeTruthy();
+      expect(document.activeElement).toBe(screen.getByLabelText("Email"));
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ["invalid_or_expired_token", 400, ["token"]],
+      ["validation_error", 422, ["invite_token", "username"]]
+    ])("says the invite expired on %s", async (code, status, fields) => {
+      answerSignedOut("/auth/register", () => refused(status, code, "Invalid or expired token.", fields));
+      const user = userEvent.setup();
+      renderAt("/signup#token=signup-invite-token");
+
+      await fillSignup(user);
+      await confirmStep(user, "Create account");
+
+      await expectResultPage("Invite expired");
+      expect(
+        screen.getByText(
+          "This invite link has expired or was already used. Invites work for 7 days. Ask the person who invited you to send a new one."
+        )
+      ).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Back to log in" }).getAttribute("href")).toBe("/login");
+      expect(leaveWarns()).toBe(false);
+    });
+
+    it("goes back to the reset form to send the instructions again", async () => {
+      answerSignedOut("/auth/password-reset/request", () => jsonResponse({ message: "Sent." }, { status: 202 }));
+      const user = userEvent.setup();
+      renderAt("/reset-password");
+
+      await user.type(await screen.findByLabelText("Email"), "data@example.com");
+      await user.click(screen.getByRole("button", { name: "Send reset instructions" }));
+      await confirmStep(user, "Send reset instructions");
+      await expectResultPage("Check your email");
+      expect(screen.getByRole("link", { name: "Back to log in" }).getAttribute("href")).toBe("/login");
+
+      await user.click(screen.getByRole("link", { name: "Send it again" }));
+      const email = (await screen.findByLabelText("Email")) as HTMLInputElement;
+      expect(email.value).toBe("data@example.com");
+      expect(document.activeElement).toBe(email);
+      await user.click(screen.getByRole("button", { name: "Send reset instructions" }));
+      await confirmStep(user, "Send reset instructions");
+      await expectResultPage("Check your email");
+    });
+
+    it.each([
+      ["rate_limit_exceeded", 429, "Too many requests. Please try again later."],
+      ["registration_failed", 400, "Unable to register with those credentials."]
+    ])("keeps %s in the confirm step and marks nothing", async (code, status, message) => {
+      answerSignedOut("/auth/register", () => refused(status, code, message));
+      const user = userEvent.setup();
+      renderAt("/signup#token=signup-invite-token");
+
+      await fillSignup(user);
+      await confirmStep(user, "Create account");
+
+      const dialog = await findStepDialog("Create account");
+      expect((await within(dialog).findByRole("alert")).textContent).toBe(message);
+      expect(document.querySelector('[aria-invalid="true"]')).toBeNull();
+    });
+
+    it("says a Log in password is over the limit instead of cutting it into a wrong one", async () => {
+      const fetchMock = answerSignedOut("/auth/login", () => refused(401, "invalid_credentials", "Invalid email/username or password."));
+      const user = userEvent.setup();
+      renderAt("/login");
+
+      const password = (await screen.findByLabelText("Password")) as HTMLInputElement;
+      expect((screen.getByLabelText("Username or email") as HTMLInputElement).maxLength).toBe(320);
+      await user.type(screen.getByLabelText("Username or email"), "data");
+      await user.click(password);
+      await user.paste("x".repeat(129));
+      expect(password.value.length).toBe(129);
+      await user.click(screen.getByRole("button", { name: "Log in" }));
+
+      expect(screen.getByRole("alert").textContent).toBe("Fix the marked field.");
+      expectMarked("Password", "PSL passwords have 128 characters at most, and this one is longer.");
+      expect(document.activeElement).toBe(password);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // At the limit it is sent, and a wrong password reads as today.
+      await user.clear(password);
+      await user.click(password);
+      await user.paste("x".repeat(128));
+      await user.click(screen.getByRole("button", { name: "Log in" }));
+      expect((await screen.findByText("Invalid email/username or password.")).getAttribute("role")).toBe("alert");
+      expect(password.getAttribute("aria-describedby")).toBe("login-error");
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("draws the result card, the marked field and the alert as the sign-in mockup does", () => {
+      const card = cssRule(".psl-auth-result");
+      expect(card).toContain("max-width: 26.25rem;");
+      expect(card).toContain("gap: 0.75rem;");
+      expect(card).toContain("padding: 1.375rem 1.5rem 1.25rem;");
+      expect(card).toContain("border-radius: 16px;");
+      expect(cssRule(".psl-auth-result h1")).toContain("font-size: 1.5rem;");
+      expect(cssRule(".psl-auth-result-icon")).toContain("width: 3rem;");
+      expect(cssRule(".button.psl-button-wide")).toContain("min-block-size: 2.625rem;");
+      expect(cssRule(".psl-auth-form .input.is-refused")).toContain("border-color: var(--psl-dot-bad);");
+      expect(cssRule(".psl-auth-form .psl-field-reason")).toContain("color: var(--psl-field-reason-text);");
+      expect(cssRule(".psl-match-inline.psl-auth-alert")).toContain("padding: 0.5625rem 0.75rem;");
+    });
   });
 
   it("logs out through the backend and returns to the login page", async () => {
@@ -908,7 +1384,12 @@ describe("auth route behavior", () => {
     await user.click(screen.getByRole("button", { name: "Create account" }));
     await confirmStep(user, "Create account");
 
-    expect(await screen.findByText("Account created. You can now log in.")).toBeTruthy();
+    await expectResultPage("Account created");
+    expect(
+      screen.getByText(
+        hasText("Your account Pending1 is ready. You're still signed in as planeswalker. Sign out to log in as Pending1.")
+      )
+    ).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/auth/register",
       expect.objectContaining({
@@ -920,6 +1401,7 @@ describe("auth route behavior", () => {
         method: "POST"
       })
     );
+    await signOutFromResult(user, fetchMock);
     expect(paths).not.toContain("/home");
   });
 
@@ -941,7 +1423,7 @@ describe("auth route behavior", () => {
     await user.click(screen.getByRole("button", { name: "Reset password" }));
     await confirmStep(user, "Reset password");
 
-    expect(await screen.findByText("Password reset.")).toBeTruthy();
+    await expectResultPage("Password reset");
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/auth/password-reset/confirm",
       expect.objectContaining({
@@ -949,7 +1431,187 @@ describe("auth route behavior", () => {
         method: "POST"
       })
     );
+    // The reset was another account's, so this browser's session goes on (#752).
+    expect(
+      screen.getByText(hasText("You're still signed in as planeswalker. Sign out to log in with your new password."))
+    ).toBeTruthy();
+    await signOutFromResult(user, fetchMock);
     expect(paths).not.toContain("/home");
+  });
+
+  describe("after a finished sign-in form (#752)", () => {
+    async function signUp(user: ReturnType<typeof userEvent.setup>) {
+      await user.type(await screen.findByLabelText("Username"), "Pending1");
+      await user.type(screen.getByLabelText("Password"), "correct horse battery staple");
+      await user.type(screen.getByLabelText("Confirm password"), "correct horse battery staple");
+      await user.click(screen.getByRole("button", { name: "Create account" }));
+      await confirmStep(user, "Create account");
+      await expectResultPage("Account created");
+    }
+
+    async function resetPassword(user: ReturnType<typeof userEvent.setup>) {
+      await user.type(await screen.findByLabelText("New password"), "Passw0rd!");
+      await user.click(screen.getByRole("button", { name: "Reset password" }));
+      await confirmStep(user, "Reset password");
+      await expectResultPage("Password reset");
+    }
+
+    async function verifyCode(user: ReturnType<typeof userEvent.setup>) {
+      await user.type(await screen.findByLabelText("Verification code"), "typed-verification-token");
+      await user.click(screen.getByRole("button", { name: "Verify email" }));
+      await confirmStep(user, "Verify email");
+    }
+
+    // Signed in as "planeswalker" until the reset; then the session check answers this.
+    function answerReset(afterReset: () => Response) {
+      const sessionFetch = sessionAwareFetch({ loggedIn: true });
+      let isReset = false;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === "/api/v1/auth/password-reset/confirm") {
+          isReset = true;
+          return jsonResponse({ message: "Password reset." });
+        }
+        return isReset && String(input) === "/api/v1/auth/me" ? afterReset() : sessionFetch(input, init);
+      }) as unknown as typeof fetch;
+    }
+
+    it.each([
+      [
+        "its own session was ended",
+        () => jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
+      ],
+      [
+        "the session check fails",
+        () => {
+          throw new TypeError("Failed to fetch");
+        }
+      ]
+    ])("stays on Password reset when %s, and Log in opens the form", async (_case, afterReset) => {
+      const paths: string[] = [];
+      answerReset(afterReset);
+      const user = userEvent.setup();
+      renderAt("/reset-password#token=raw-reset-token", (path) => paths.push(path));
+      expect(await screen.findByRole("navigation", { name: "main navigation" })).toBeTruthy();
+
+      await resetPassword(user);
+
+      expect(paths.at(-1)).toBe("/reset-password");
+      expect(screen.getByText("Log in with your new password.")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+      await user.click(screen.getByRole("link", { name: "Log in" }));
+      expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+      expect(paths).not.toContain("/home");
+    });
+
+    it.each([
+      ["pending_player", unverifiedUserResponse, "You're still signed in as pending_player."],
+      [
+        "no one it can name",
+        () => jsonResponse({ error: { code: "email_verification_required", message: "Verify." } }, { status: 403 }),
+        "You're still signed in to another account."
+      ]
+    ])("offers Sign out to an unverified session with %s", async (_who, me, stillSignedIn) => {
+      let isSignedIn = true;
+      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/v1/auth/register") {
+          return verifiedUserResponse("Pending Player");
+        }
+        if (url === "/api/v1/auth/logout") {
+          isSignedIn = false;
+          return new Response(undefined, { status: 204 });
+        }
+        return isSignedIn ? me() : jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 });
+      });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
+      renderAt("/signup#token=signup-invite-token");
+
+      await signUp(user);
+
+      expect(
+        screen.getByText(hasText(`Your account Pending1 is ready. ${stillSignedIn} Sign out to log in as Pending1.`))
+      ).toBeTruthy();
+      await signOutFromResult(user, fetchMock);
+    });
+
+    it.each([
+      ["unverified", unverifiedUserResponse, "pending_player"],
+      ["verified", () => userResponse("user-9", "other_player"), "other_player"]
+    ])("offers Sign out when another account's email is verified in a browser signed in as %s", async (_kind, me, username) => {
+      let isSignedIn = true;
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/v1/auth/verify-email") {
+          return verifiedUserResponse();
+        }
+        if (url === "/api/v1/auth/logout") {
+          isSignedIn = false;
+          return new Response(undefined, { status: 204 });
+        }
+        if (url === "/api/v1/auth/me") {
+          return isSignedIn ? me() : jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 });
+        }
+        return sessionAwareFetch({ loggedIn: true })(input, init);
+      });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
+      renderAt("/verify-email");
+
+      await verifyCode(user);
+
+      await expectResultPage("Email verified");
+      expect(
+        screen.getByText(
+          hasText(`Your email is verified. You're still signed in as ${username}. Sign out to log in.`)
+        )
+      ).toBeTruthy();
+      await signOutFromResult(user, fetchMock);
+    });
+
+    it("goes Home when the signed-in account's own email is verified", async () => {
+      const paths: string[] = [];
+      const sessionFetch = sessionAwareFetch({ loggedIn: true });
+      let isVerified = false;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/v1/auth/verify-email") {
+          isVerified = true;
+          return verifiedUserResponse();
+        }
+        return url === "/api/v1/auth/me" && !isVerified ? unverifiedUserResponse() : sessionFetch(input, init);
+      }) as unknown as typeof fetch;
+      const user = userEvent.setup();
+      renderAt("/verify-email", (path) => paths.push(path));
+
+      await verifyCode(user);
+
+      expect(await screen.findByText("Email verified.")).toBeTruthy();
+      expect(paths.at(-1)).toBe("/home");
+    });
+
+    it.each([
+      ["Account created", "/signup#token=signup-invite-token", signUp],
+      ["Password reset", "/reset-password#token=raw-reset-token", resetPassword],
+      ["Email verified", "/verify-email", verifyCode]
+    ])("signed out, Log in on %s opens the form", async (title, path, finishForm) => {
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) =>
+        String(input) === "/api/v1/auth/me"
+          ? jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 })
+          : String(input).startsWith("/api/v1/auth/password-reset")
+            ? jsonResponse({ message: "Password reset." })
+            : verifiedUserResponse()
+      ) as unknown as typeof fetch;
+      const user = userEvent.setup();
+      renderAt(path);
+
+      await finishForm(user);
+      await expectResultPage(title);
+      expect(document.body.textContent).not.toContain("still signed in");
+      expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+      await user.click(screen.getByRole("link", { name: "Log in" }));
+      expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+    });
   });
 
   it("signs out when a signed-in page's data load gets a 401, and returns to that page after signing in", async () => {

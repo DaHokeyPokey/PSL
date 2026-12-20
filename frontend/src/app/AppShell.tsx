@@ -285,6 +285,13 @@ export function AppShell() {
     };
   }, [isNavOpen]);
 
+  // Pages get the latest handleLogout under one identity, so the context doesn't change with every render.
+  const handleLogoutRef = useRef(handleLogout);
+  useEffect(() => {
+    handleLogoutRef.current = handleLogout;
+  });
+  const signOut = useCallback(() => handleLogoutRef.current(), []);
+
   const menuCurrentSeason = menuProfile?.currentSeason ?? null;
   const authContext = useMemo(
     () => ({
@@ -293,9 +300,10 @@ export function AppShell() {
       refreshSession,
       session,
       setSession,
+      signOut,
       syncMenuProfile
     }),
-    [menuCurrentSeason, refreshMenuProfile, refreshSession, session, setSession, syncMenuProfile]
+    [menuCurrentSeason, refreshMenuProfile, refreshSession, session, setSession, signOut, syncMenuProfile]
   );
   // A viewer's own window (#475) has its slim header instead of the navbar, and no sandbox toolbar (#524).
   const isViewerWindow = matchPath({ path: "/window", end: false }, location.pathname) !== null;

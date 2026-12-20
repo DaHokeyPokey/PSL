@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import inspect
 import json
 import logging
@@ -39,6 +40,7 @@ from app.modules.auth.email import (
     build_email_verification_preview,
     build_password_reset_preview,
     build_season_invite_preview,
+    build_signup_invite_preview,
 )
 from app.modules.auth.models import AccountActionToken, AccountActionTokenType, UserSession
 from app.modules.auth.passwords import (
@@ -57,7 +59,9 @@ from app.modules.auth.sessions import (
     is_user_session_active,
 )
 from app.modules.auth.tokens import (
+    ACCOUNT_INVITE_TOKEN_TTL,
     EMAIL_VERIFICATION_TOKEN_TTL,
+    PASSWORD_RESET_TOKEN_TTL,
     TOKEN_HASH_PURPOSE,
     build_account_action_token,
     create_account_action_token,
@@ -1661,6 +1665,52 @@ def test_resend_sender_shows_link_expiry_in_the_recipients_zone_or_eastern(
     for body in (payloads[0]["html"], payloads[0]["text"]):
         assert expected_expiry in body
         assert re.search(r"\d{4}-\d{2}-\d{2}T", body) is None
+
+
+# The signup invite opens with its own subject; its link and expiry line are the verification email's (#752).
+def test_signup_invite_email_opens_with_its_own_subject() -> None:
+    payloads: list[dict[str, Any]] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        payloads.append(json.loads(request.read()))
+        return httpx.Response(200, json={"id": "email-1"})
+
+    async def send() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            sender = ResendEmailSender(
+                api_key="resend-secret",
+                from_email="PSL <noreply@example.com>",
+                http_client=client,
+            )
+            for build in (build_signup_invite_preview, build_email_verification_preview):
+                await sender.send_account_action_email(
+                    build(
+                        recipient_email="user@example.com",
+                        action_url="http://localhost:5173/signup#token=invite-token",
+                        expires_at=datetime(2026, 12, 1, 3, 15, tzinfo=UTC),
+                    )
+                )
+
+    asyncio.run(send())
+
+    invite, verification = payloads
+    assert invite["subject"] == "You're invited to PSL"
+    assert verification["subject"] == "Verify your PSL account"
+    invite_line, invite_rest = invite["text"].split("\n\n", 1)
+    verification_line, verification_rest = verification["text"].split("\n\n", 1)
+    assert (invite_line, verification_line) == (invite["subject"], verification["subject"])
+    assert invite_rest == verification_rest
+    invite_line, invite_rest = invite["html"].split("</p>", 1)
+    verification_line, verification_rest = verification["html"].split("</p>", 1)
+    assert html.unescape(invite_line) == "<p>You're invited to PSL"
+    assert verification_line == "<p>Verify your PSL account"
+    assert invite_rest == verification_rest
+
+
+# The sign-in pages say "The link works for 15 minutes." and "Invites work for 7 days." (#752).
+def test_link_lifetimes_match_the_sign_in_pages_wording() -> None:
+    assert PASSWORD_RESET_TOKEN_TTL == timedelta(minutes=15)
+    assert ACCOUNT_INVITE_TOKEN_TTL == timedelta(days=7)
 
 
 def test_resend_sender_raises_safe_delivery_error_on_failure() -> None:
