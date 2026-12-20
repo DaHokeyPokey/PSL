@@ -2983,8 +2983,7 @@ a.button:where(:hover, :focus-visible) {
 }
 
 .psl-current-season-brief-head,
-.psl-current-season-brief-kicker,
-.psl-current-season-message-head {
+.psl-current-season-brief-kicker {
   display: flex;
   justify-content: space-between;
   gap: 0.75rem 1rem;
@@ -2996,22 +2995,14 @@ a.button:where(:hover, :focus-visible) {
   border-bottom: 1px solid var(--psl-border-soft);
 }
 
-.psl-current-season-brief-kicker,
-.psl-current-season-message-head {
-  align-items: center;
-}
-
 .psl-current-season-brief-kicker {
   flex-wrap: wrap;
+  align-items: center;
 }
 
 .psl-current-season-brief-head .heading,
 .psl-current-season-brief-head .title,
-.psl-current-season-message-head .heading,
-.psl-current-season-message-head .title,
-.psl-current-season-stage,
-.psl-current-season-message-empty,
-.psl-current-season-message-reader p {
+.psl-current-season-stage {
   margin: 0;
 }
 
@@ -3023,23 +3014,8 @@ a.button:where(:hover, :focus-visible) {
   text-wrap: balance;
 }
 
-.psl-current-season-brief-subtitle,
-.psl-current-season-message-empty,
-.psl-current-season-message-reader p {
+.psl-current-season-brief-subtitle {
   color: var(--psl-text-muted);
-}
-
-.psl-current-season-message-head span {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  color: var(--psl-text-strong);
-  font-family: var(--psl-font-display);
-  font-size: var(--psl-label-size);
-  font-weight: 400;
-  letter-spacing: var(--psl-label-tracking);
-  text-transform: uppercase;
-  white-space: nowrap;
 }
 
 .psl-current-season-stage {
@@ -3107,82 +3083,45 @@ a.button:where(:hover, :focus-visible) {
   overflow-wrap: anywhere;
 }
 
-.psl-current-season-message-center {
-  display: grid;
-  gap: 0.65rem;
-  min-width: 0;
-  padding-top: 0.1rem;
+/* The Message center (#723) is the shared panel, toggle, chip and foot; its disputes are the mockup's .vrow. The
+   season card's own gap spaces it, not Bulma's margin under a box. */
+.psl-current-season-control-panel > .psl-commissioner-message-center {
+  margin: 0;
 }
 
-.psl-current-season-message-workspace {
-  display: grid;
-  grid-template-columns: minmax(11rem, 0.45fr) minmax(14rem, 0.8fr) minmax(16rem, 1fr);
-  gap: 0.85rem;
-  min-width: 0;
+.psl-commissioner-message-center .psl-match-inline {
+  margin: 0.75rem 1rem;
 }
 
-.psl-current-season-message-queues,
-.psl-current-season-message-inbox,
-.psl-current-season-message-reader {
-  display: grid;
-  align-content: start;
-  min-width: 0;
+.psl-commissioner-message-center ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.psl-current-season-message-queues {
-  gap: 0.35rem;
-}
-
-.psl-current-season-message-queues button {
+.psl-commissioner-dispute {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  min-height: 2.65rem;
-  padding: 0.5rem 0.6rem;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--psl-text);
-  cursor: pointer;
-  font: inherit;
-  text-align: left;
+  gap: 0.625rem;
+  padding: 0.5625rem 0.875rem;
+  border-bottom: 1px solid rgba(201, 163, 95, 0.08);
+  font-size: 0.8125rem;
+  line-height: normal;
 }
 
-.psl-current-season-message-queues button:hover,
-.psl-current-season-message-queues button:focus-visible,
-.psl-current-season-message-queues button.is-active {
-  border-color: var(--psl-border-soft);
-  background: rgba(255, 248, 230, 0.055);
+.psl-commissioner-dispute > div {
+  min-width: 0;
 }
 
-.psl-current-season-message-queues span,
-.psl-current-season-message-queues strong {
-  font-weight: 600;
-}
-
-.psl-current-season-message-inbox,
-.psl-current-season-message-reader {
-  gap: 0.6rem;
-  padding-left: 0.85rem;
-  border-left: 1px solid var(--psl-border-soft);
-}
-
-.psl-current-season-message-empty {
-  display: grid;
-  min-height: 6.5rem;
-  align-content: center;
+.psl-commissioner-dispute small {
+  display: block;
   color: var(--psl-text-muted);
+  font-size: 0.75rem;
 }
 
-.psl-current-season-message-reader {
-  color: var(--psl-text-muted);
-}
-
-.psl-current-season-message-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
+.psl-commissioner-dispute > .button {
+  flex-shrink: 0;
+  margin-left: auto;
 }
 
 .psl-current-season-control-panel .psl-commissioner-dashboard-actions {
@@ -14291,8 +14230,7 @@ html:has(.psl-viewer-window.has-own-header) {
   }
 
   .psl-current-season-brief-head,
-  .psl-current-season-brief-kicker,
-  .psl-current-season-message-head {
+  .psl-current-season-brief-kicker {
     align-items: flex-start;
     flex-direction: column;
   }
@@ -14305,17 +14243,8 @@ html:has(.psl-viewer-window.has-own-header) {
     text-align: left;
   }
 
-  .psl-current-season-timeline,
-  .psl-current-season-message-workspace {
+  .psl-current-season-timeline {
     grid-template-columns: 1fr;
-  }
-
-  .psl-current-season-message-inbox,
-  .psl-current-season-message-reader {
-    padding-top: 0.75rem;
-    padding-left: 0;
-    border-top: 1px solid var(--psl-border-soft);
-    border-left: 0;
   }
 
   .psl-current-season-timeline li::after {

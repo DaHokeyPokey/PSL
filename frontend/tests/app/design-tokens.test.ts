@@ -97,7 +97,6 @@ describe("design tokens (#699)", () => {
     const labels = [
       ".psl-commissioner-season-week-card span",
       ".psl-commissioner-ops-item span,\n.psl-commissioner-dashboard-status dt,\n.psl-commissioner-season-metrics dt",
-      ".psl-current-season-message-head span",
       ".psl-current-season-stage span",
       ".psl-current-season-timeline span",
       ".psl-create-season-stage::before",
@@ -379,7 +378,6 @@ describe("mockup fonts and buttons (#784)", () => {
     // [selector, weight, size]: no weight leaves the element's own; no size leaves the rule's size unchecked.
     const fontRules: [string, string | undefined, string | undefined][] = [
       // Labels and kickers, like the mockups' .mcard .k and .hm-k: Cinzel regular.
-      [".psl-current-season-message-head span", "400", "var(--psl-label-size)"],
       [".psl-current-season-stage span", "400", "var(--psl-label-size)"],
       [".psl-current-season-timeline span", "400", "var(--psl-label-size)"],
       [".psl-create-season-stage::before", "400", "var(--psl-label-size)"],

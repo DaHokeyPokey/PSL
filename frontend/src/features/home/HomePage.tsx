@@ -1,4 +1,4 @@
-import { AlertCircle, Bell, Flag, Layers, Trophy, type LucideIcon } from "lucide-react";
+import { Bell, Flag, Layers, Trophy, type LucideIcon } from "lucide-react";
 import { useEffect, useId, useReducer, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -37,6 +37,7 @@ import {
   COMMISSIONER_PORTAL_PERMISSIONS,
   hasAnyPermission
 } from "../../auth/permissions";
+import { LoadError } from "../../components/LoadError";
 import { MagicSymbol, type MagicSymbolClass, type MagicSymbolToneClass } from "../../components/MagicSymbol";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
 import { ShortOnPhones } from "../../components/ShortOnPhones";
@@ -44,6 +45,7 @@ import { UnreadBadge, unreadBadgeCount } from "../../components/UnreadBadge";
 import { useTimerAt } from "../../components/useTimerAt";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { useWeeklyAdd } from "../decks/useWeeklyAdd";
+import { findCurrentWeek } from "../schedule/currentWeek";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
 
 interface HomeTile {
@@ -259,13 +261,10 @@ export function HomePage() {
           <span aria-hidden="true" className="psl-skeleton is-long" />
         </div>
       ) : seasonLoad.status === "error" ? (
-        <div className="psl-match-inline is-error" role="alert">
-          <AlertCircle aria-hidden="true" size={16} />
-          <span>We couldn&apos;t load your season.</span>
-          <button className="button is-small" onClick={() => setProfileLoadKey((key) => key + 1)} type="button">
-            Try again
-          </button>
-        </div>
+        <LoadError
+          message="We couldn't load your season."
+          onRetry={() => setProfileLoadKey((key) => key + 1)}
+        />
       ) : (
         <SeasonBand
           isPlaying={playingSeasonId !== undefined}
@@ -808,12 +807,8 @@ async function orNotFound<T>(load: Promise<T>, notFoundCode: string): Promise<T 
   }
 }
 
-// The latest week started by today's league date, else the first: the Season page's current week (#514).
 function currentWeek(schedule: SeasonSchedule): HomeWeek | null {
-  const today = todayDateString();
   const rounds = [...schedule.rounds].sort((first, second) => first.roundNumber - second.roundNumber);
-  const round =
-    rounds.filter((candidate) => candidate.roundStartDate !== null && candidate.roundStartDate <= today).at(-1) ??
-    rounds[0];
+  const round = findCurrentWeek(rounds, todayDateString());
   return round ? { count: rounds.length, roundNumber: round.roundNumber, roundStartDate: round.roundStartDate } : null;
 }
