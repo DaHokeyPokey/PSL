@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.pool import QueuePool
 
 from app.cli import admin as admin_cli
 from app.core.clock import clock_offset, real_utc_now
@@ -3438,6 +3439,384 @@ def test_dating_a_round_while_a_player_agrees_a_day_leaves_no_day_outside_it_in_
         assert (stored, [getattr(outcome, "code", outcome) for outcome in outcomes]) == (
             (agreed_on, agreed_at, world.one_id) if in_the_round else (None, None, None),
             [None, "agreed_date_outside_round" if refused else None],
+        )
+
+    integration_loop.run_until_complete(race())
+
+
+# The seasons below play 9 weeks, then 8 players' playoffs. With the archive week that reserves
+# 86 days; a ninth player adds a week.
+_RESERVED_DAYS = 86
+
+
+def _reserved_window(first_day: date, *, days: int = _RESERVED_DAYS) -> tuple[date, date]:
+    return first_day, first_day + timedelta(days=days - 1)
+
+
+def _window_settings(first_day: date) -> dict[str, Any]:
+    return {
+        "selected_set_id": None,
+        "secondary_selected_set_id": None,
+        "season_start_date": first_day,
+        # A season starts on its week start day; WeekDay counts from Sunday.
+        "week_start_day": list(WeekDay)[first_day.isoweekday() % 7],
+        "business_timezone": season_shared.BUSINESS_TIMEZONE,
+        "season_end_date": first_day + timedelta(weeks=8),
+        "playoff_start_date": first_day + timedelta(weeks=9),
+        "playoff_end_date": first_day + timedelta(weeks=11, days=1),
+        "playoff_slots": 4,
+        "participant_limit": 8,
+        "deck_minimum_size": 40,
+        "initial_pack_count": 6,
+        "season_pack_count": 15,
+        "secondary_season_pack_count": 0,
+        "max_copies_per_card": None,
+    }
+
+
+# Each of these prepares one save that reserves dates: the season it changes (None: it creates
+# one), the window stored for that season before and after the save, and the save itself.
+
+
+async def _create_save(sessionmaker: Any, first_day: date) -> SimpleNamespace:
+    commissioner_id = uuid4()
+    async with sessionmaker.begin() as session:
+        await _insert_players(session, commissioner_id)
+
+    async def save(session: AsyncSession) -> None:
+        await season_services.create_season(
+            session,
+            actor_user_id=commissioner_id,
+            name=f"Integration Created {commissioner_id.hex[:12]}",
+            **_window_settings(first_day),
+        )
+
+    return SimpleNamespace(
+        season_id=None, before=None, after=_reserved_window(first_day), save=save
+    )
+
+
+async def _store_window(sessionmaker: Any, season_id: UUID, first_day: date, **values: Any) -> None:
+    async with sessionmaker.begin() as session:
+        await session.execute(
+            update(Season)
+            .where(Season.id == season_id)
+            .values(**{**_window_settings(first_day), **values})
+        )
+
+
+async def _settings_save(sessionmaker: Any, first_day: date) -> SimpleNamespace:
+    draft = await _seed_draft_season(sessionmaker)
+
+    async def save(session: AsyncSession) -> None:
+        await season_services.update_season_settings(
+            session,
+            season_id=draft.season_id,
+            actor_user_id=draft.commissioner_id,
+            actor_is_admin=False,
+            name=None,
+            **_window_settings(first_day),
+        )
+
+    return SimpleNamespace(
+        season_id=draft.season_id, before=None, after=_reserved_window(first_day), save=save
+    )
+
+
+async def _settings_save_that_leaves(sessionmaker: Any, first_day: date) -> SimpleNamespace:
+    """Moves a draft from a window at `first_day` to a free one half a year later."""
+    leaving = await _settings_save(sessionmaker, first_day + timedelta(weeks=26))
+    await _store_window(sessionmaker, leaving.season_id, first_day)
+    leaving.before = _reserved_window(first_day)
+    return leaving
+
+
+async def _publish_save(sessionmaker: Any, first_day: date) -> SimpleNamespace:
+    draft = await _seed_draft_season(sessionmaker)
+    card_set = ScryfallSet(
+        id=uuid4(),
+        scryfall_id=uuid4(),
+        code=f"w{uuid4().hex[:8]}",
+        name="Window Set",
+        set_type="expansion",
+        is_allowed_for_beta=True,
+    )
+    async with sessionmaker.begin() as session:
+        session.add(card_set)
+    await _store_window(sessionmaker, draft.season_id, first_day, selected_set_id=card_set.id)
+
+    async def save(session: AsyncSession) -> None:
+        await season_services.publish_season(
+            session,
+            season_id=draft.season_id,
+            actor_user_id=draft.commissioner_id,
+            actor_is_admin=False,
+        )
+
+    window = _reserved_window(first_day)
+    return SimpleNamespace(season_id=draft.season_id, before=window, after=window, save=save)
+
+
+async def _bracket_save(sessionmaker: Any, first_day: date) -> SimpleNamespace:
+    """Generates 9 players' bracket in a season whose dates were planned for 8."""
+    commissioner_id, _, season_id = await _insert_ranked_season(
+        sessionmaker,
+        player_count=9,
+        today=first_day + timedelta(weeks=10),
+        playoff_end_date=first_day + timedelta(weeks=11, days=1),
+    )
+
+    async def save(session: AsyncSession) -> None:
+        await playoff_services.generate_playoff_bracket(
+            session, season_id=season_id, actor_user_id=commissioner_id, actor_global_roles=()
+        )
+
+    return SimpleNamespace(
+        season_id=season_id,
+        before=_reserved_window(first_day),
+        after=_reserved_window(first_day, days=_RESERVED_DAYS + 7),
+        save=save,
+    )
+
+
+async def _waits_on(sessionmaker: Any, holder_pid: int, task: asyncio.Task[None]) -> bool:
+    """Whether some connection waits on the holder's lock before `task` finishes."""
+    for _ in range(200):
+        if task.done():
+            return False
+        # A fresh session each time, for a fresh view of pg_stat_activity.
+        async with sessionmaker() as observer:
+            if await observer.scalar(
+                text(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
+                    "WHERE :holder_pid = ANY (pg_blocking_pids(pid)))"
+                ),
+                {"holder_pid": holder_pid},
+            ):
+                return True
+        await asyncio.sleep(0.05)
+    return False
+
+
+def _pause_the_first_save(
+    monkeypatch: pytest.MonkeyPatch, *, then_fail_with: str | None = None
+) -> SimpleNamespace:
+    """Stops the first season save past its check, with its dates written but not committed."""
+    pause = SimpleNamespace(reached=asyncio.Event(), resume=asyncio.Event(), pid=None)
+
+    async def pause_then_audit(db: Any, **kwargs: Any) -> None:
+        if pause.pid is None:
+            pause.pid = await db.scalar(text("SELECT pg_backend_pid()"))
+            pause.reached.set()
+            await pause.resume.wait()
+            if then_fail_with is not None:
+                raise season_services.SeasonValidationError(code=then_fail_with, message="Stopped.")
+        await write_audit_event(db, **kwargs)
+
+    for module in (season_lifecycle, playoff_services):
+        monkeypatch.setattr(module, "write_audit_event", pause_then_audit)
+    return pause
+
+
+_RACE_TIMEOUT = 30.0
+
+
+async def _race_season_saves(
+    sessionmaker: Any, first: SimpleNamespace, second: SimpleNamespace, pause: SimpleNamespace
+) -> tuple[list[Any], bool]:
+    """Starts `second` once `first` has paused, and resumes `first` once `second` waits on it.
+    Returns what each save returned or raised, and whether `second` waited."""
+
+    async def save_first() -> None:
+        async with sessionmaker() as session:
+            await first.save(session)
+
+    async def save_second() -> None:
+        async with sessionmaker() as session:
+            # This session already holds the first season as it was before the first save.
+            _held = await session.get(Season, first.season_id) if first.season_id else None
+            await second.save(session)
+
+    tasks = [asyncio.create_task(save_first())]
+    try:
+        await asyncio.wait_for(pause.reached.wait(), timeout=_RACE_TIMEOUT)
+        tasks.append(asyncio.create_task(save_second()))
+        waited = await asyncio.wait_for(
+            _waits_on(sessionmaker, pause.pid, tasks[1]), timeout=_RACE_TIMEOUT
+        )
+        pause.resume.set()
+        results = await asyncio.wait_for(
+            asyncio.gather(*tasks, return_exceptions=True), timeout=_RACE_TIMEOUT
+        )
+    except BaseException:
+        # Ends both saves before the error leaves, so no task, session or lock outlives the race
+        # on the module's shared loop.
+        pause.resume.set()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+    return results, waited
+
+
+@pytest.mark.parametrize("failure", ["first-never-pauses", "observer-raises", "observer-stalls"])
+def test_a_failed_season_race_leaves_no_save_connection_or_lock_behind(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+    this_module = sys.modules[__name__]
+    pause = _pause_the_first_save(monkeypatch)
+    observe = _waits_on
+
+    async def lock_then_hang(session: AsyncSession) -> None:
+        await session.execute(season_lifecycle._SEASON_WINDOW_LOCK)
+        await asyncio.Event().wait()
+
+    async def observe_then_raise(*args: Any) -> bool:
+        assert await observe(*args)
+        raise RuntimeError("injected observer failure")
+
+    async def observe_then_stall(*args: Any) -> bool:
+        assert await observe(*args)
+        async with sessionmaker() as observer:
+            await observer.execute(text("SELECT pg_sleep(10)"))
+        return True
+
+    if failure == "observer-raises":
+        monkeypatch.setattr(this_module, "_waits_on", observe_then_raise)
+    else:
+        monkeypatch.setattr(this_module, "_RACE_TIMEOUT", 1.0)
+    if failure == "observer-stalls":
+        monkeypatch.setattr(this_module, "_waits_on", observe_then_stall)
+
+    async def race() -> None:
+        # Neither save commits, so the cases share a year.
+        first = await _create_save(sessionmaker, date(2118, 6, 1))
+        second = await _create_save(sessionmaker, date(2118, 6, 8))
+        if failure == "first-never-pauses":
+            first.save = lock_then_hang
+        await _race_season_saves(sessionmaker, first, second, pause)
+
+    async def left_behind() -> tuple[int, int, bool]:
+        tasks = asyncio.all_tasks() - {asyncio.current_task()}
+        pool = postgres_engine.pool
+        assert isinstance(pool, QueuePool)
+        checked_out = pool.checkedout()
+        lock_is_free = True
+        async with sessionmaker() as session:
+            try:
+                await asyncio.wait_for(
+                    session.execute(season_lifecycle._SEASON_WINDOW_LOCK), timeout=2
+                )
+            except TimeoutError:
+                lock_is_free = False
+        # So a failure here can't hang the next test or the schema drop.
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        return len(tasks), checked_out, lock_is_free
+
+    run = integration_loop.run_until_complete
+    with pytest.raises(RuntimeError if failure == "observer-raises" else TimeoutError):
+        run(race())
+
+    assert run(left_behind()) == (0, 0, True)
+
+
+_WINDOW_TAKEN = "season_lifecycle_conflict"
+_FIRST_FAILED = "first_save_failed"
+
+
+@pytest.mark.usefixtures("postgres_engine")
+@pytest.mark.parametrize(
+    # Each case has a year of its own: the seasons in this module share one database.
+    ("year", "first", "second", "days_later", "outcomes"),
+    [
+        pytest.param(2110, _create_save, _create_save, 7, [None, _WINDOW_TAKEN], id="two-creates"),
+        pytest.param(
+            2111, _settings_save, _settings_save, 7, [None, _WINDOW_TAKEN], id="two-moved-drafts"
+        ),
+        pytest.param(
+            2112,
+            _create_save,
+            _settings_save,
+            _RESERVED_DAYS - 1,
+            [None, _WINDOW_TAKEN],
+            id="only-the-archive-week",
+        ),
+        # The other season starts the day after the dates planned for 8 players, until the
+        # bracket takes a week more.
+        pytest.param(
+            2113,
+            _bracket_save,
+            _create_save,
+            _RESERVED_DAYS,
+            [None, _WINDOW_TAKEN],
+            id="bracket-then-create",
+        ),
+        pytest.param(
+            2114,
+            _settings_save,
+            _bracket_save,
+            -_RESERVED_DAYS,
+            [None, _WINDOW_TAKEN],
+            id="settings-then-bracket",
+        ),
+        # Publishing keeps a draft's dates, so only an overlap stored without the check can refuse
+        # it. Here that overlap goes while the publish waits.
+        pytest.param(
+            2115,
+            _settings_save_that_leaves,
+            _publish_save,
+            7,
+            [None, None],
+            id="publish-after-the-overlap-left",
+        ),
+        pytest.param(
+            2116, _create_save, _create_save, _RESERVED_DAYS, [None, None], id="separate-windows"
+        ),
+        pytest.param(
+            2117, _create_save, _settings_save, 7, [_FIRST_FAILED, None], id="first-rolls-back"
+        ),
+    ],
+)
+def test_a_season_save_sees_the_dates_the_save_before_it_reserved_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+    year: int,
+    first: Any,
+    second: Any,
+    days_later: int,
+    outcomes: list[str | None],
+) -> None:
+    # Rows use unique ids and the schema is dropped at module teardown, so there is no cleanup.
+    sessionmaker = db_session.get_sessionmaker()
+    first_day = date(year, 6, 1)
+    pause = _pause_the_first_save(monkeypatch, then_fail_with=outcomes[0])
+
+    async def race() -> None:
+        one = await first(sessionmaker, first_day)
+        other = await second(sessionmaker, first_day + timedelta(days=days_later))
+        results, waited = await _race_season_saves(sessionmaker, one, other, pause)
+
+        async with sessionmaker() as session:
+            seasons = await session.scalars(
+                select(Season).where(
+                    Season.season_start_date.between(date(year, 1, 1), date(year, 12, 31))
+                )
+            )
+            stored = {season_shared._season_lifecycle_window(season) for season in seasons}
+        kept = {
+            save.after if outcome is None else save.before
+            for save, outcome in zip((one, other), outcomes, strict=True)
+        }
+        assert ([getattr(result, "code", result) for result in results], stored, waited) == (
+            outcomes,
+            kept - {None},
+            True,
         )
 
     integration_loop.run_until_complete(race())

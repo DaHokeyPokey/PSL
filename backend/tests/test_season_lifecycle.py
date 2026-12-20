@@ -13,6 +13,8 @@ from sqlalchemy.sql.expression import ClauseElement
 
 from app.modules.audit.models import AuditLog
 from app.modules.cards.models import ScryfallSet
+from app.modules.cards.scryfall_sync import SCRYFALL_SYNC_LOCK_KEY
+from app.modules.sandbox.services import SANDBOX_CLOCK_LOCK_KEY
 from app.modules.seasons import lifecycle as season_lifecycle
 from app.modules.seasons import services as season_services
 from app.modules.seasons import shared as season_shared
@@ -38,6 +40,7 @@ from app.modules.vault import services as card_pool_services
 from tests.support.season_api_fixtures import (
     LARGEST_PACK_TOTAL_SQL,
     PUBLISHED_SCHEDULE_LAST_ROUND_SQL,
+    SEASON_WINDOW_LOCK_SQL,
 )
 from tests.support.season_api_fixtures import FakeSeasonSession as LenientSeasonSession
 
@@ -78,7 +81,7 @@ class FakeSeasonSession:
     async def execute(self, statement: object) -> FakeExecuteResult:
         if str(statement).startswith(LARGEST_PACK_TOTAL_SQL):
             return FakeExecuteResult([0])
-        if str(statement).startswith(PUBLISHED_SCHEDULE_LAST_ROUND_SQL):
+        if str(statement).startswith((PUBLISHED_SCHEDULE_LAST_ROUND_SQL, SEASON_WINDOW_LOCK_SQL)):
             return FakeExecuteResult([])
         return FakeExecuteResult(self.execute_results.pop(0))
 
@@ -521,6 +524,42 @@ def test_publish_blocks_overlapping_published_lifecycle_season() -> None:
 
     assert db.commit_count == 0
     assert db.rollback_count == 1
+
+
+def test_the_overlap_check_takes_the_window_lock_before_it_reads_the_other_seasons() -> None:
+    actor_user_id = uuid.uuid4()
+    set_record = _set_record()
+    season = _season(actor_user_id, set_record.id, playoff_end_date=date(2099, 9, 15))
+    conflict = _season(uuid.uuid4(), set_record.id, status=SeasonStatus.ACTIVE)
+    db = LenientSeasonSession(
+        # The season, its commissioner, its set, its additional sets (none), the other seasons.
+        [[season], [_participant(season.id, actor_user_id)], [set_record], [], [conflict]]
+    )
+
+    with pytest.raises(season_services.SeasonConflictError):
+        asyncio.run(
+            season_lifecycle.publish_season(
+                db,
+                season_id=season.id,
+                actor_user_id=actor_user_id,
+                actor_is_admin=False,
+            )
+        )
+
+    own_row, *_, lock, others = cast(list[Any], db.executed_statements)
+    assert str(own_row).endswith("FOR UPDATE")
+    assert str(lock).startswith(SEASON_WINDOW_LOCK_SQL)
+    assert lock.compile().params == {"lock_key": season_lifecycle.SEASON_WINDOW_LOCK_KEY}
+    assert "FROM seasons" in str(others)
+    # A season this session read before the lock must show what was committed since.
+    assert others.get_execution_options()["populate_existing"] is True
+
+
+def test_the_window_lock_shares_its_key_with_no_other_lock() -> None:
+    assert season_lifecycle.SEASON_WINDOW_LOCK_KEY not in {
+        SCRYFALL_SYNC_LOCK_KEY,
+        SANDBOX_CLOCK_LOCK_KEY,
+    }
 
 
 def test_published_season_locks_selected_set_changes() -> None:

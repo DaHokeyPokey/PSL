@@ -6,7 +6,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from typing import cast
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.orm import aliased
 
 from app.core.clock import real_utc_now
@@ -133,6 +133,12 @@ _PACK_SETTING_LABELS = {
     "season_pack_count": "Season packs",
     "secondary_season_pack_count": "Additional season packs",
 }
+# Serializes the season date checks until commit or rollback (#814); distinct from the Scryfall
+# and sandbox clock keys.
+SEASON_WINDOW_LOCK_KEY = 20_261_220
+_SEASON_WINDOW_LOCK = text("SELECT pg_advisory_xact_lock(CAST(:lock_key AS bigint))").bindparams(
+    lock_key=SEASON_WINDOW_LOCK_KEY
+)
 
 
 async def create_season(
@@ -1223,11 +1229,19 @@ async def _load_season_lifecycle_conflict(
     season_id: uuid.UUID,
     lifecycle_window: tuple[date, date],
 ) -> Season | None:
+    # Saves of an existing season lock its row before this; create holds no season row yet. So
+    # nothing that waits here holds a row the lock's holder needs.
+    await db.execute(_SEASON_WINDOW_LOCK)
+    # Relies on READ COMMITTED (PostgreSQL's default): this read's snapshot is taken after the
+    # lock. populate_existing refreshes seasons this session already loaded, but would not renew
+    # a REPEATABLE READ snapshot.
     result = await db.execute(
-        select(Season).where(
+        select(Season)
+        .where(
             Season.id != season_id,
             Season.status.in_(RESERVED_LIFECYCLE_STATUSES),
         )
+        .execution_options(populate_existing=True)
     )
     candidates = cast(list[Season], result.scalars().all())
     for candidate in candidates:

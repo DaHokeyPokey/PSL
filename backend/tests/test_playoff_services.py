@@ -55,6 +55,7 @@ from app.modules.seasons.playoffs import (
 from app.modules.seasons.schemas import PlayoffBracketResponse
 from app.modules.seasons.shared import _playoff_round_count
 from app.modules.users.models import User, UserStatus
+from tests.support.season_api_fixtures import SEASON_WINDOW_LOCK_SQL
 
 
 class FakeScalarResult:
@@ -95,7 +96,8 @@ class FakePlayoffSession:
         self.deleted.append(value)
 
     async def execute(self, statement: object) -> FakeExecuteResult:
-        del statement
+        if str(statement).startswith(SEASON_WINDOW_LOCK_SQL):
+            return FakeExecuteResult([])
         return FakeExecuteResult(self.execute_results.pop(0))
 
     async def flush(self) -> None:
