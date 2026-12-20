@@ -2376,6 +2376,9 @@ describe("Profile import wizard on the Vault page", () => {
       askOpenDeck("deck-9", "open-1");
       await waitFor(() => expect(loadsOf("deck-9")).toHaveLength(1));
       await confirmStep(user, "Create deck");
+      // The new deck loads its own detail before it opens (#810).
+      await waitFor(() => expect(loadsOf("deck-1")).toHaveLength(1));
+      loadsOf("deck-1")[0](jsonResponse(profileDeckDetailEnvelope({ deckId: "deck-1", name: "Fresh" })));
       expect(await screen.findByRole("region", { name: "Fresh" })).toBeTruthy();
 
       loadsOf("deck-9")[0](burnDetail());

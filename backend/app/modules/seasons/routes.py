@@ -645,6 +645,7 @@ async def save_season_deck_cards(
             actor_user_id=context.user.id,
             deck_id=deck_id,
             cards=[card.to_service_card() for card in payload.cards],
+            version=payload.version,
             request_id=request_context.request_id,
         )
     except deck_services.SeasonDeckServiceError as exc:

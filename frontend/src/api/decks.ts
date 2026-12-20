@@ -72,6 +72,8 @@ export interface ProfileDeckSummary {
 export interface ProfileDeckDetail extends ProfileDeckSummary {
   hasOwnershipWarnings: boolean;
   groups: ProfileDeckCardGroup[];
+  // Of these cards; a save sends back the one its list was built on (#810).
+  version: string;
   // A Collection's sets and value; null for a deck.
   collection: ProfileDeckCollection | null;
 }
@@ -144,6 +146,8 @@ export interface SeasonDeckDetail extends SeasonDeckSummary {
   hasOwnershipWarnings: boolean;
   hasCopyLimitWarnings: boolean;
   groups: SeasonDeckCardGroup[];
+  // As on ProfileDeckDetail.
+  version: string;
   // The matches the stats count, in week order.
   matches: SeasonDeckMatch[];
 }
@@ -235,10 +239,11 @@ export async function loadProfileDeck(deckId: string): Promise<ProfileDeckDetail
 
 export async function saveProfileDeckCards(
   deckId: string,
-  cards: SaveDeckCardInput[]
+  cards: SaveDeckCardInput[],
+  version: string | null
 ): Promise<ProfileDeckDetail> {
   const response = await apiFetch<unknown>(`/profile/me/decks/${encodeURIComponent(deckId)}/cards`, {
-    body: { cards: cards.map(saveDeckCardRequestBody) },
+    body: { cards: cards.map(saveDeckCardRequestBody), version },
     method: "PUT"
   });
   return normalizeProfileDeckDetailEnvelope(response);
@@ -323,12 +328,13 @@ export async function loadSeasonDeck(
 export async function saveSeasonDeckCards(
   seasonId: string,
   deckId: string,
-  cards: SaveDeckCardInput[]
+  cards: SaveDeckCardInput[],
+  version: string | null
 ): Promise<SeasonDeckDetail> {
   const response = await apiFetch<unknown>(
     `/seasons/${encodeURIComponent(seasonId)}/decks/${encodeURIComponent(deckId)}/cards`,
     {
-      body: { cards: cards.map(saveDeckCardRequestBody) },
+      body: { cards: cards.map(saveDeckCardRequestBody), version },
       method: "PUT"
     }
   );
@@ -511,6 +517,7 @@ function normalizeProfileDeckDetail(value: unknown): ProfileDeckDetail {
     ...summary,
     hasOwnershipWarnings: readBoolean(deck, "has_ownership_warnings"),
     groups,
+    version: readString(deck, "version", INVALID_DECK_RESPONSE),
     collection: isRecord(deck.collection) ? normalizeProfileDeckCollection(deck.collection) : null
   };
 }
@@ -591,6 +598,7 @@ function normalizeSeasonDeckDetail(value: unknown): SeasonDeckDetail {
     hasOwnershipWarnings: readBoolean(deck, "has_ownership_warnings"),
     hasCopyLimitWarnings: readBoolean(deck, "has_copy_limit_warnings"),
     groups,
+    version: readString(deck, "version", INVALID_DECK_RESPONSE),
     matches: readArray(deck, "matches").map(normalizeSeasonDeckMatch)
   };
 }

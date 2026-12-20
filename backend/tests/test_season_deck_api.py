@@ -15,6 +15,7 @@ from app.modules.auth.dependencies import require_verified_user
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.decks import services as deck_services
 from app.modules.decks.models import ProfileDeck
+from app.modules.decks.profile_decks import deck_cards_version
 from app.modules.imports import limits
 from app.modules.vault.models import ProfileVaultEntry
 from tests.support.season_api_fixtures import (
@@ -303,6 +304,45 @@ def test_season_deck_ownership_check_refuses_whom_the_season_deck_save_refuses(
     checked, saved = check(), save()
     assert checked.status_code == saved.status_code == 404
     assert checked.json()["error"]["code"] == saved.json()["error"]["code"] == "season_deck_not_found"
+
+
+def test_save_season_deck_cards_route_sends_the_version_and_answers_the_new_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    actor = _user(username="member")
+    season = _season(_set_record().id, actor.id)
+    deck = _season_deck(season_id=season.id, user_id=actor.id, name="Izzet Control")
+    versions: list[object] = []
+
+    async def fake_save(*args: object, **kwargs: object) -> deck_services.SeasonDeckResult:
+        versions.append(kwargs["version"])
+        if kwargs["version"] is None:
+            raise deck_services.SeasonDeckStaleError()
+        return deck_services.SeasonDeckResult(
+            deck=deck, season=season, minimum_legal_card_count=season.deck_minimum_size
+        )
+
+    monkeypatch.setattr(deck_services, "save_season_deck_cards", fake_save, raising=False)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("season_decks.write",), user=actor
+    )
+    client = TestClient(app)
+    path = f"/api/v1/seasons/{season.id}/decks/{deck.id}/cards"
+
+    saved = client.put(path, json={"cards": [], "version": "loaded-version"})
+    stale = client.put(path, json={"cards": []})
+    too_long = client.put(path, json={"cards": [], "version": "x" * 65})
+
+    assert versions == ["loaded-version", None]
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["deck"]["version"] == deck_cards_version({})
+    assert stale.status_code == 409
+    assert (stale.json()["error"]["code"], stale.json()["error"]["message"]) == (
+        "season_deck_stale",
+        "This deck changed since you opened it. Reload it, then make your changes again.",
+    )
+    assert too_long.status_code == 422
 
 
 def test_rename_season_deck_route_renames_the_current_users_deck(

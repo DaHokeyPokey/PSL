@@ -17,7 +17,12 @@ from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.decks import services as deck_services
 from app.modules.decks.models import ProfileDeck
-from app.modules.decks.profile_decks import CollectionSetResult, ProfileDeckCollectionResult
+from app.modules.decks.profile_decks import (
+    CollectionSetResult,
+    ProfileDeckCollectionResult,
+    ProfileDeckStaleError,
+    deck_cards_version,
+)
 from app.modules.decks.services import (
     ProfileDeckCardGroupResult,
     ProfileDeckCardResult,
@@ -773,13 +778,19 @@ def test_save_profile_deck_cards_route_uses_current_user(
             "cards": [
                 {"card_printing_id": str(bolt.id)},
                 {"selected_card_id": str(second_selected_id), "card_printing_id": str(plains.id)},
-            ]
+            ],
+            "version": "loaded-version",
         },
     )
 
     assert response.status_code == 200
     assert seen["user_id"] == user.id
     assert seen["deck_id"] == deck.id
+    assert seen["version"] == "loaded-version"
+    # The answer carries the saved cards' version, which the next save sends (#810).
+    assert response.json()["deck"]["version"] == deck_cards_version(
+        {first_selected_id: bolt.id, second_selected_id: plains.id}
+    )
     assert seen["cards"] == [
         ProfileDeckSaveCard(selected_card_id=None, card_printing_id=bolt.id),
         ProfileDeckSaveCard(selected_card_id=second_selected_id, card_printing_id=plains.id),
@@ -788,6 +799,31 @@ def test_save_profile_deck_cards_route_uses_current_user(
     assert response.json()["deck"]["groups"][0]["selected_cards"][0]["selected_card_id"] == str(
         first_selected_id
     )
+
+
+def test_save_profile_deck_cards_route_answers_a_stale_deck_with_a_conflict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def refuse(*args: object, **kwargs: object) -> ProfileDeckResult:
+        # A save without a version reaches the service as None, which counts as an old one.
+        assert kwargs["version"] is None
+        raise ProfileDeckStaleError()
+
+    monkeypatch.setattr(deck_services, "save_profile_deck_cards", refuse)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(make_user())
+    client = TestClient(app)
+    path = f"/api/v1/profile/me/decks/{uuid.uuid4()}/cards"
+
+    stale = client.put(path, json={"cards": []})
+    too_long = client.put(path, json={"cards": [], "version": "x" * 65})
+
+    assert stale.status_code == 409
+    assert (stale.json()["error"]["code"], stale.json()["error"]["message"]) == (
+        "profile_deck_stale",
+        "This deck changed since you opened it. Reload it, then make your changes again.",
+    )
+    assert too_long.status_code == 422
 
 
 def test_save_profile_deck_cards_takes_the_largest_real_deck(

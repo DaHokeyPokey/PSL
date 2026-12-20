@@ -75,6 +75,7 @@ function collectionDetail({ cardCount, owned, value }: { cardCount: number; owne
     deck: {
       ...collectionSummary(cardCount),
       has_ownership_warnings: false,
+      version: "collection-version",
       groups: [],
       collection: {
         sets: [

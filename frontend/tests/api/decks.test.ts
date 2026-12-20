@@ -76,6 +76,7 @@ function profileDeckDetailEnvelope(): unknown {
       created_at: "2026-06-05T12:00:00Z",
       updated_at: "2026-06-05T12:00:00Z",
       has_ownership_warnings: true,
+      version: "profile-version",
       groups: [
         {
           name: "Lightning Bolt",
@@ -233,6 +234,7 @@ function seasonDeckDetailEnvelope(): unknown {
       minimum_size_shortfall: 37,
       has_ownership_warnings: true,
       has_copy_limit_warnings: true,
+      version: "season-version",
       groups: [
         {
           name: "Helpful Hunter",
@@ -520,10 +522,11 @@ describe("deck API", () => {
       name: "Profile Burn"
     });
     const detail = await loadProfileDeck("deck-1");
-    const saved = await saveProfileDeckCards("deck-1", [
-      { cardPrintingId: "card-1" },
-      { cardPrintingId: "card-2", selectedCardId: "selected-2" }
-    ]);
+    const saved = await saveProfileDeckCards(
+      "deck-1",
+      [{ cardPrintingId: "card-1" }, { cardPrintingId: "card-2", selectedCardId: "selected-2" }],
+      detail.version
+    );
     const reordered = await reorderProfileDecks(["deck-1"]);
     const copied = await copyProfileDeck("deck-1");
     await deleteProfileDeck("deck-1");
@@ -536,7 +539,7 @@ describe("deck API", () => {
     // A set without the fields normalizes to no icon and no group.
     expect(detail.groups[0]?.representativeCard.set.iconSvgUri).toBeNull();
     expect(detail.groups[0]?.representativeCard.set.groupCode).toBeNull();
-    expect(saved.hasOwnershipWarnings).toBe(true);
+    expect(saved).toMatchObject({ hasOwnershipWarnings: true, version: "profile-version" });
     expect(reordered[0]?.cardCount).toBe(2);
     expect(copied.name).toBe("Profile Burn");
     expect(fetchMock).toHaveBeenNthCalledWith(
@@ -563,7 +566,8 @@ describe("deck API", () => {
           cards: [
             { card_printing_id: "card-1" },
             { card_printing_id: "card-2", selected_card_id: "selected-2" }
-          ]
+          ],
+          version: "profile-version"
         }),
         method: "PUT"
       })
@@ -616,6 +620,7 @@ describe("deck API", () => {
           deck: {
             ...collection,
             has_ownership_warnings: false,
+            version: "collection-version",
             groups: [],
             collection: {
               sets: [
@@ -676,9 +681,12 @@ describe("deck API", () => {
     const decks = await loadSeasonDecks("season-1", "user-1");
     const created = await createSeasonDeck("season-1", { name: "Season Main" });
     const detail = await loadSeasonDeck("season-1", "user-1", "season-deck-1");
-    const saved = await saveSeasonDeckCards("season-1", "season-deck-1", [
-      { cardPrintingId: "card-1" }
-    ]);
+    const saved = await saveSeasonDeckCards(
+      "season-1",
+      "season-deck-1",
+      [{ cardPrintingId: "card-1" }],
+      detail.version
+    );
     const reordered = await reorderSeasonDecks("season-1", ["season-deck-1"]);
     const copied = await copySeasonDeck("season-1", "season-deck-1");
     const exported = await exportSeasonDeckToProfile("season-1", "season-deck-1");
@@ -687,7 +695,7 @@ describe("deck API", () => {
     expect(decks[0]?.name).toBe("Season Main");
     expect(created.name).toBe("Season Main");
     expect(detail.minimumSizeShortfall).toBe(37);
-    expect(saved.hasCopyLimitWarnings).toBe(true);
+    expect(saved).toMatchObject({ hasCopyLimitWarnings: true, version: "season-version" });
     expect(reordered[0]?.ownerUserId).toBe("user-1");
     expect(copied.name).toBe("Season Main");
     expect(exported.name).toBe("Profile Burn");
@@ -709,7 +717,8 @@ describe("deck API", () => {
       "/api/v1/seasons/season-1/decks/season-deck-1/cards",
       expect.objectContaining({
         body: JSON.stringify({
-          cards: [{ card_printing_id: "card-1" }]
+          cards: [{ card_printing_id: "card-1" }],
+          version: "season-version"
         }),
         method: "PUT"
       })
@@ -771,6 +780,18 @@ describe("deck API", () => {
       status: 422,
       error: { code: "season_deck_name_exists", message: "Deck name already exists." }
     });
+  });
+
+  it.each([
+    { code: "profile_deck_stale", save: () => saveProfileDeckCards("deck-1", [], "old-version") },
+    { code: "season_deck_stale", save: () => saveSeasonDeckCards("season-1", "season-deck-1", [], "old-version") }
+  ])("rejects a save the server refuses as $code with its reason (#810)", async ({ code, save }) => {
+    const message = "This deck changed since you opened it. Reload it, then make your changes again.";
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValue(jsonResponse({ error: { code, message } }, { status: 409 })) as unknown as typeof fetch;
+
+    await expect(save()).rejects.toMatchObject({ error: { code }, status: 409, userMessage: message });
   });
 
   it("chooses and clears profile and season deck covers, and maps the chosen cover (#467)", async () => {
@@ -841,7 +862,8 @@ describe("incomplete deck details (#427)", () => {
       }
     },
     { answer: "groups that add up to less than the deck's card count", change: (deck) => (deck.card_count += 1) },
-    { answer: "an empty list for a deck with cards", change: (deck) => (deck.groups = []) }
+    { answer: "an empty list for a deck with cards", change: (deck) => (deck.groups = []) },
+    { answer: "no version", change: (deck) => Reflect.deleteProperty(deck, "version") }
   ];
 
   function answerWith(envelope: () => unknown, change: (deck: DeckBody) => unknown) {

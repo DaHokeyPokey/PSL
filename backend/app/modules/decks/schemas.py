@@ -224,6 +224,8 @@ class ProfileDeckCollectionResponse(BaseModel):
 class ProfileDeckDetailResponse(ProfileDeckResponse):
     has_ownership_warnings: bool
     groups: list[ProfileDeckCardGroupResponse]
+    # Of the cards above; a save sends back the one its list was built on (#810).
+    version: str
     # A Collection's sets and value; null for a deck.
     collection: ProfileDeckCollectionResponse | None = None
 
@@ -252,6 +254,7 @@ class ProfileDeckDetailResponse(ProfileDeckResponse):
             updated_at=result.deck.updated_at,
             has_ownership_warnings=result.has_ownership_warnings,
             groups=[ProfileDeckCardGroupResponse.from_result(group) for group in result.groups],
+            version=result.version,
             collection=(
                 ProfileDeckCollectionResponse.from_result(result.collection)
                 if result.collection is not None
@@ -323,6 +326,9 @@ class SaveProfileDeckCardRequest(BaseModel):
 
 class SaveProfileDeckCardsRequest(BaseModel):
     cards: list[SaveProfileDeckCardRequest]
+    # The version of the deck the list was built on; a deck changed since refuses a different list
+    # (409), as does a missing version. A SHA-256 hex digest is 64 characters.
+    version: str | None = Field(default=None, max_length=64)
 
 
 class ReorderProfileDecksRequest(BaseModel):
@@ -458,6 +464,8 @@ class SeasonDeckDetailResponse(SeasonDeckResponse):
     has_ownership_warnings: bool
     has_copy_limit_warnings: bool
     groups: list[SeasonDeckCardGroupResponse]
+    # As on a profile deck's detail.
+    version: str
     matches: list[SeasonDeckMatchResponse]
 
     @classmethod
@@ -491,6 +499,7 @@ class SeasonDeckDetailResponse(SeasonDeckResponse):
             has_ownership_warnings=result.has_ownership_warnings,
             has_copy_limit_warnings=result.has_copy_limit_warnings,
             groups=[SeasonDeckCardGroupResponse.from_result(group) for group in result.groups],
+            version=result.version,
             matches=[SeasonDeckMatchResponse.from_match(match) for match in result.matches],
         )
 
@@ -564,6 +573,8 @@ class SaveSeasonDeckCardRequest(SaveProfileDeckCardRequest):
 
 class SaveSeasonDeckCardsRequest(BaseModel):
     cards: list[SaveSeasonDeckCardRequest]
+    # As on SaveProfileDeckCardsRequest.
+    version: str | None = Field(default=None, max_length=64)
 
 
 class ReorderSeasonDecksRequest(BaseModel):

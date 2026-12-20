@@ -748,6 +748,7 @@ function deckFetch(checks: unknown[]) {
           minimum_size_shortfall: 27,
           has_ownership_warnings: true,
           has_copy_limit_warnings: true,
+          version: "season-version",
           groups: deckGroups
         }
       });

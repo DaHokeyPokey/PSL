@@ -311,14 +311,20 @@ function runReadProfile(data) {
 }
 
 function runWriteProfile(data) {
-  checkResponse(
-    get(`/profile/me/decks/${data.profileDeckId}`, data.memberCookie, "deck_load_before_save"),
-    "deck load before save",
+  const loadedDeck = get(
+    `/profile/me/decks/${data.profileDeckId}`,
+    data.memberCookie,
+    "deck_load_before_save",
   );
+  checkResponse(loadedDeck, "deck load before save");
   checkResponse(
     put(
       `/profile/me/decks/${data.profileDeckId}/cards`,
-      { cards: [{ card_printing_id: data.cardPrintingId }] },
+      {
+        cards: [{ card_printing_id: data.cardPrintingId }],
+        // The server refuses a different list sent without the deck's current version.
+        version: loadedDeck.status === 200 ? loadedDeck.json("deck.version") : null,
+      },
       data.memberCookie,
       "deck_save",
     ),

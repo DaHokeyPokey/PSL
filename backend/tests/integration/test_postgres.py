@@ -4242,6 +4242,7 @@ def test_two_overlapping_profile_deck_saves_add_their_new_card_once_in_postgres(
                     user_id=user_id,
                     deck_id=deck_id,
                     cards=[ProfileDeckSaveCard(selected_card_id=None, card_printing_id=card_id)],
+                    version=profile_decks.deck_cards_version({}),
                 )
 
         first = asyncio.create_task(save())
@@ -4287,7 +4288,7 @@ def test_a_profile_deck_save_and_a_delete_of_the_same_deck_both_finish_in_postgr
     monkeypatch.setattr(profile_decks, "_load_card_printings", hold_the_save)
 
     async def race() -> tuple[list[Any], int | None]:
-        user_id, deck_id = uuid4(), uuid4()
+        user_id, deck_id, dropped_copy_id = uuid4(), uuid4(), uuid4()
         dropped_card_id, new_card_id = await _seed_vault_floor_printings(sessionmaker, 2)
         async with sessionmaker.begin() as session:
             session.add(
@@ -4308,7 +4309,7 @@ def test_a_profile_deck_save_and_a_delete_of_the_same_deck_both_finish_in_postgr
             await session.flush()
             session.add(
                 ProfileDeckCard(
-                    id=uuid4(), profile_deck_id=deck_id, card_printing_id=dropped_card_id
+                    id=dropped_copy_id, profile_deck_id=deck_id, card_printing_id=dropped_card_id
                 )
             )
 
@@ -4320,6 +4321,7 @@ def test_a_profile_deck_save_and_a_delete_of_the_same_deck_both_finish_in_postgr
                     user_id=user_id,
                     deck_id=deck_id,
                     cards=[ProfileDeckSaveCard(selected_card_id=None, card_printing_id=new_card_id)],
+                    version=profile_decks.deck_cards_version({dropped_copy_id: dropped_card_id}),
                 )
 
         async def delete() -> None:
@@ -7238,6 +7240,7 @@ def test_a_season_deck_save_waits_for_a_pool_save_and_reads_its_ownership_in_pos
                         ProfileDeckSaveCard(selected_card_id=kept_copy_id, card_printing_id=card_id),
                         ProfileDeckSaveCard(selected_card_id=None, card_printing_id=card_id),
                     ],
+                    version=profile_decks.deck_cards_version({kept_copy_id: card_id}),
                     now=world.now,
                 )
 
@@ -7259,6 +7262,251 @@ def test_a_season_deck_save_waits_for_a_pool_save_and_reads_its_ownership_in_pos
     (group,) = result.groups
     assert (group.total_quantity, group.owned_quantity) == (2, 1)
     assert result.has_ownership_warnings
+
+
+async def _seed_open_deck(sessionmaker: Any, kind: str) -> SimpleNamespace:
+    """A player's profile or season deck holding card A of A, B and C, and a page's load and save."""
+    world = await _seed_sandbox_week(sessionmaker)
+    cards = dict(zip("abc", await _seed_vault_floor_printings(sessionmaker, 3)))
+    deck = (
+        ProfileDeck(
+            id=uuid4(), user_id=world.one_id, name="Two Tabs", minimum_legal_card_count=40
+        )
+        if kind == "profile"
+        else _season_deck(season_id=world.season_id, user_id=world.one_id)
+    )
+    async with sessionmaker.begin() as session:
+        season = cast(Season, await session.get(Season, world.season_id))
+        season.selected_set_id = cast(CardPrinting, await session.get(CardPrinting, cards["a"])).set_id
+        for card_id in cards.values():
+            session.add(_pool_entry(world.season_id, world.one_id, card_id, CardFinish.NONFOIL, 1))
+            session.add(_vault_entry(world.one_id, card_id, 0, 1))
+        session.add(deck)
+        await session.flush()
+        session.add(
+            ProfileDeckCard(profile_deck_id=deck.id, card_printing_id=cards["a"])
+            if kind == "profile"
+            else SeasonDeckCard(season_deck_id=deck.id, card_printing_id=cards["a"])
+        )
+    letters = {card_id: letter for letter, card_id in cards.items()}
+
+    def answer(detail: Any) -> SimpleNamespace:
+        """The deck's version, its save list as answered, and its cards by letter."""
+        selected = [card for group in detail.groups for card in group.selected_cards]
+        return SimpleNamespace(
+            version=detail.version,
+            draft=[ProfileDeckSaveCard(card.selected_card_id, card.card.id) for card in selected],
+            letters=sorted(letters[card.card.id] for card in selected),
+        )
+
+    async def load() -> SimpleNamespace:
+        async with sessionmaker() as session:
+            detail: Any = (
+                await profile_decks.get_profile_deck(session, user_id=world.one_id, deck_id=deck.id)
+                if kind == "profile"
+                else await deck_services.get_season_deck(
+                    session,
+                    season_id=world.season_id,
+                    owner_user_id=world.one_id,
+                    actor_user_id=world.one_id,
+                    deck_id=deck.id,
+                )
+            )
+        return answer(detail)
+
+    async def save(draft: list[ProfileDeckSaveCard], version: str | None) -> SimpleNamespace:
+        async with sessionmaker() as session:
+            detail: Any = (
+                await profile_decks.save_profile_deck_cards(
+                    session, user_id=world.one_id, deck_id=deck.id, cards=draft, version=version
+                )
+                if kind == "profile"
+                else await deck_services.save_season_deck_cards(
+                    session,
+                    season_id=world.season_id,
+                    actor_user_id=world.one_id,
+                    deck_id=deck.id,
+                    cards=draft,
+                    version=version,
+                )
+            )
+        return answer(detail)
+
+    return SimpleNamespace(
+        world=world,
+        cards=cards,
+        load=load,
+        save=save,
+        added=lambda letter: ProfileDeckSaveCard(None, cards[letter]),
+        stale=(
+            profile_decks.ProfileDeckServiceError
+            if kind == "profile"
+            else deck_services.SeasonDeckServiceError
+        ),
+    )
+
+
+@pytest.mark.usefixtures("postgres_engine")
+@pytest.mark.parametrize("kind", ["profile", "season"])
+def test_an_older_tabs_deck_save_keeps_the_card_another_tab_added_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop, kind: str
+) -> None:
+    # Both tabs load a deck of A. Tab one adds B and saves; tab two adds C to the deck it loaded
+    # and saves without reloading, which took B out (#810).
+    async def play() -> None:
+        page = await _seed_open_deck(db_session.get_sessionmaker(), kind)
+        loaded = await page.load()
+        tab_one, tab_two = [*loaded.draft, page.added("b")], [*loaded.draft, page.added("c")]
+        await page.save(tab_one, loaded.version)
+
+        with pytest.raises(page.stale) as refused:
+            await page.save(tab_two, loaded.version)
+        assert (refused.value.status_code, refused.value.code) == (409, f"{kind}_deck_stale")
+        assert (await page.load()).letters == ["a", "b"]
+
+        # Tab one sends its save again, as after a lost answer: no card doubles.
+        await page.save(tab_one, loaded.version)
+        reloaded = await page.load()
+        assert reloaded.letters == ["a", "b"]
+        # Tab two reloads and adds C again; a draft of the current deck also still removes a card.
+        await page.save([*reloaded.draft, page.added("c")], reloaded.version)
+        current = await page.load()
+        assert current.letters == ["a", "b", "c"]
+        without_a = [card for card in current.draft if card.card_printing_id != page.cards["a"]]
+        await page.save(without_a, current.version)
+        assert (await page.load()).letters == ["b", "c"]
+
+    integration_loop.run_until_complete(play())
+
+
+@pytest.mark.usefixtures("postgres_engine")
+@pytest.mark.parametrize("kind", ["profile", "season"])
+def test_two_tabs_saving_the_same_change_share_its_entries_and_version_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop, kind: str
+) -> None:
+    # The second tab's list equals the cards the first one saved, so it leaves them as they are and
+    # the first tab can go on from its own answer (#810).
+    async def play() -> None:
+        page = await _seed_open_deck(db_session.get_sessionmaker(), kind)
+        loaded = await page.load()
+        same_change = [*loaded.draft, page.added("b")]
+        first = await page.save(same_change, loaded.version)
+        second = await page.save(same_change, loaded.version)
+
+        assert first.letters == ["a", "b"]
+        assert set(second.draft) == set(first.draft) == set((await page.load()).draft)
+        assert second.version == first.version
+        third = await page.save([*first.draft, page.added("c")], first.version)
+        assert third.letters == ["a", "b", "c"]
+
+    integration_loop.run_until_complete(play())
+
+
+@pytest.mark.usefixtures("postgres_engine")
+@pytest.mark.parametrize("kind", ["profile", "season"])
+def test_two_overlapping_deck_saves_of_different_drafts_keep_the_first_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    # The second save waits for the first, then compares its version with the deck that one left.
+    sessionmaker = db_session.get_sessionmaker()
+    first_save_written, release = asyncio.Event(), asyncio.Event()
+
+    async def hold_the_first_save(*args: Any, **kwargs: Any) -> Any:
+        # A save writes its audit after its cards and before its commit.
+        if not first_save_written.is_set():
+            first_save_written.set()
+            await release.wait()
+        return await write_audit_event(*args, **kwargs)
+
+    monkeypatch.setattr(
+        profile_decks if kind == "profile" else deck_services, "write_audit_event", hold_the_first_save
+    )
+
+    async def race() -> None:
+        page = await _seed_open_deck(sessionmaker, kind)
+        loaded = await page.load()
+        first = asyncio.create_task(page.save([*loaded.draft, page.added("b")], loaded.version))
+        try:
+            await asyncio.wait_for(first_save_written.wait(), timeout=30)
+            second = asyncio.create_task(page.save([*loaded.draft, page.added("c")], loaded.version))
+            await _wait_for_a_blocked_connection(sessionmaker)
+        finally:
+            # Ends the first save even when the second never waits, so no lock outlives the test.
+            release.set()
+            await first
+        with pytest.raises(page.stale) as refused:
+            await second
+        assert (refused.value.status_code, refused.value.code) == (409, f"{kind}_deck_stale")
+        assert (await page.load()).letters == ["a", "b"]
+
+    integration_loop.run_until_complete(race())
+
+
+@pytest.mark.usefixtures("postgres_engine")
+@pytest.mark.parametrize(
+    ("picks_after", "deck_after"),
+    [((), []), (("b",), ["b"])],
+    ids=["trimmed", "printing-swapped"],
+)
+def test_a_season_deck_a_pool_change_fitted_refuses_an_older_draft_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop, picks_after: tuple[str, ...], deck_after: list[str]
+) -> None:
+    # A Weekly Add save takes A out of the pool, so out of the deck, or swaps it for B, another
+    # printing of the same card, in the deck's own entry. A page that loaded the deck before adds C.
+    sessionmaker = db_session.get_sessionmaker()
+
+    async def play() -> None:
+        page = await _seed_open_deck(sessionmaker, "season")
+        world, cards = page.world, page.cards
+        async with sessionmaker.begin() as session:
+            same_card = cast(CardPrinting, await session.get(CardPrinting, cards["b"]))
+            same_card.name, same_card.search_name = "Floor Card 0", "floor card 0"
+            await session.execute(
+                delete(SeasonCardPoolEntry).where(
+                    SeasonCardPoolEntry.season_id == world.season_id,
+                    SeasonCardPoolEntry.card_printing_id == cards["b"],
+                )
+            )
+            session.add(
+                SeasonCardPoolWeeklyIntakeEntry(
+                    id=uuid4(),
+                    season_id=world.season_id,
+                    user_id=world.one_id,
+                    week_number=1,
+                    card_printing_id=cards["a"],
+                    finish=CardFinish.NONFOIL,
+                    quantity_delta=1,
+                    entry_type="player_add",
+                    created_by_user_id=world.one_id,
+                    created_at=world.now,
+                )
+            )
+        loaded = await page.load()
+        async with sessionmaker() as session:
+            await vault_services.upsert_weekly_submission(
+                session,
+                season_id=world.season_id,
+                actor_user_id=world.one_id,
+                week_number=1,
+                items=[
+                    {"card_printing_id": cards[letter], "finish": CardFinish.NONFOIL, "quantity": 1}
+                    for letter in picks_after
+                ],
+                version=_picks_version({cards["a"]: 1}),
+                now=world.now,
+            )
+        fitted = await page.load()
+        assert fitted.letters == deck_after
+        # A swap keeps the entry, so its id alone would not tell the two decks apart.
+        loaded_ids = [card.selected_card_id for card in loaded.draft]
+        assert [card.selected_card_id for card in fitted.draft] == (loaded_ids if deck_after else [])
+
+        with pytest.raises(page.stale) as refused:
+            await page.save([*loaded.draft, page.added("c")], loaded.version)
+        assert (refused.value.status_code, refused.value.code) == (409, "season_deck_stale")
+        assert (await page.load()).letters == deck_after
+
+    integration_loop.run_until_complete(play())
 
 
 @pytest.mark.usefixtures("postgres_engine")

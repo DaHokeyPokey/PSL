@@ -114,6 +114,8 @@ export interface VaultDeck {
   ownerUserId: string | null;
   representativeCard: DeckCardSummary | null;
   savedCards: DeckCard[];
+  // The server's version of savedCards, which a save sends back (#810); null until they load.
+  version: string | null;
   // Season match stats; profile decks have none.
   stats: SeasonDeckStats | null;
   // The season deck's counted matches, from its detail; null until loaded and for profile decks.

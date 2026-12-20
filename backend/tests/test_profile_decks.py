@@ -673,6 +673,7 @@ def test_save_profile_deck_cards_replaces_cards_and_groups_warnings() -> None:
                     card_printing_id=plains.id,
                 ),
             ],
+            version=profile_decks.deck_cards_version({}),
             request_id="req-save",
             now=timestamp,
         )

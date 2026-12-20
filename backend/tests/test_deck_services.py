@@ -12,11 +12,12 @@ import pytest
 from sqlalchemy import Delete
 from sqlalchemy.exc import IntegrityError
 
-from app.modules.audit.models import AuditLog
+from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.decks import profile_decks
 from app.modules.decks import services as deck_services
 from app.modules.decks.models import ProfileDeck, ProfileDeckCard, SeasonDeck, SeasonDeckCard
+from app.modules.decks.profile_decks import deck_cards_version
 from app.modules.decks.schemas import (
     ProfileDeckListEnvelope,
     ProfileDeckResponse,
@@ -903,6 +904,7 @@ def test_save_season_deck_cards_uses_season_settings_and_owned_cards() -> None:
                     card_printing_id=plains.id,
                 ),
             ],
+            version=deck_cards_version({}),
             request_id="req-season-save",
             now=timestamp,
         )
@@ -962,6 +964,7 @@ def test_save_season_deck_cards_accepts_card_from_additional_season_set() -> Non
                     card_printing_id=additional_card.id,
                 ),
             ],
+            version=deck_cards_version({}),
             request_id="req-season-save-additional-set",
             now=datetime(2026, 6, 5, 13, 0, tzinfo=UTC),
         )
@@ -1005,6 +1008,7 @@ def test_save_season_deck_cards_rejects_card_outside_season_sets() -> None:
                         card_printing_id=unrelated_card.id,
                     ),
                 ],
+                version=deck_cards_version({}),
                 request_id="req-season-save-unrelated-set",
                 now=datetime(2026, 6, 5, 13, 0, tzinfo=UTC),
             )
@@ -1048,6 +1052,7 @@ def test_save_season_deck_cards_accepts_fallback_set_basic_lands() -> None:
                 deck_services.ProfileDeckSaveCard(selected_card_id=None, card_printing_id=plains.id)
                 for _ in range(2)
             ],
+            version=deck_cards_version({}),
             request_id="req-season-save-fallback-basics",
             now=datetime(2026, 6, 5, 13, 0, tzinfo=UTC),
         )
@@ -1097,6 +1102,7 @@ def test_save_season_deck_cards_rejects_a_fallback_set_card_that_is_not_a_basic_
                     )
                     for card in (plains, shock)
                 ],
+                version=deck_cards_version({}),
                 request_id="req-season-save-fallback-nonbasic",
                 now=datetime(2026, 6, 5, 13, 0, tzinfo=UTC),
             )
@@ -1161,6 +1167,7 @@ def test_save_season_deck_cards_rejects_a_basic_land_no_pool_includes(
                         selected_card_id=None, card_printing_id=plains.id
                     ),
                 ],
+                version=deck_cards_version({saved_shock.id: shock.id}),
                 request_id="req-season-save-basic-outside-pool",
                 now=datetime(2026, 6, 5, 13, 0, tzinfo=UTC),
             )
@@ -2282,3 +2289,249 @@ def test_use_default_with_no_chosen_cover_changes_nothing_and_writes_no_audit(ki
     stored = world.db.session.get(type(deck), deck.id)
     assert (stored.cover_card_printing_id, stored.updated_at) == (None, updated_at)
     assert _cover_audits(world) == []
+
+
+type _DeckResult = profile_decks.ProfileDeckResult | deck_services.SeasonDeckResult
+
+
+def _load_kind_deck(world: SimpleNamespace, deck: ProfileDeck | SeasonDeck) -> _DeckResult:
+    if isinstance(deck, ProfileDeck):
+        return asyncio.run(
+            deck_services.get_profile_deck(world.db, user_id=world.me.id, deck_id=deck.id)
+        )
+    return asyncio.run(
+        deck_services.get_season_deck(
+            world.db,
+            season_id=world.season.id,
+            owner_user_id=world.me.id,
+            actor_user_id=world.me.id,
+            deck_id=deck.id,
+        )
+    )
+
+
+def _save_kind_deck(
+    world: SimpleNamespace,
+    deck: ProfileDeck | SeasonDeck,
+    cards: list[profile_decks.ProfileDeckSaveCard],
+    version: str | None,
+) -> _DeckResult:
+    already_added = len(world.db.added)
+    result: _DeckResult = (
+        asyncio.run(
+            deck_services.save_profile_deck_cards(
+                world.db, user_id=world.me.id, deck_id=deck.id, cards=cards, version=version
+            )
+        )
+        if isinstance(deck, ProfileDeck)
+        else asyncio.run(
+            deck_services.save_season_deck_cards(
+                world.db,
+                season_id=world.season.id,
+                actor_user_id=world.me.id,
+                deck_id=deck.id,
+                cards=cards,
+                version=version,
+            )
+        )
+    )
+    # The world's session only lists what a save adds, so its new cards are stored here.
+    _store_rows(
+        world,
+        *(
+            row
+            for row in world.db.added[already_added:]
+            if isinstance(row, ProfileDeckCard | SeasonDeckCard)
+        ),
+    )
+    return result
+
+
+def _draft_of(result: _DeckResult) -> list[profile_decks.ProfileDeckSaveCard]:
+    """The save list of a page that loaded the deck and changed nothing."""
+    return [
+        profile_decks.ProfileDeckSaveCard(selected.selected_card_id, selected.card.id)
+        for group in result.groups
+        for selected in group.selected_cards
+    ]
+
+
+def _added(card: CardPrinting) -> profile_decks.ProfileDeckSaveCard:
+    return profile_decks.ProfileDeckSaveCard(selected_card_id=None, card_printing_id=card.id)
+
+
+def _deck_names(result: _DeckResult) -> list[str]:
+    return [group.name for group in result.groups for _ in group.selected_cards]
+
+
+@pytest.mark.parametrize("kind", ["profile", "season"])
+def test_a_deck_save_built_on_older_cards_is_refused_and_the_newer_card_stays(kind: str) -> None:
+    # Two tabs load a deck of Arid Mesa; the first adds Burst Lightning, the second Zap (#810).
+    world = _rename_world()
+    mesa, burst, zap = _cover_cards(world)
+    deck = _cover_kind_deck(world, kind)
+    _store_deck_cards(world, deck, mesa)
+    loaded = _load_kind_deck(world, deck)
+    draft = _draft_of(loaded)
+    first = _save_kind_deck(world, deck, [*draft, _added(burst)], loaded.version)
+    assert _deck_names(first) == ["Arid Mesa", "Burst Lightning"]
+
+    # A missing version counts as an old one.
+    for version in (loaded.version, None):
+        with pytest.raises(
+            (deck_services.ProfileDeckServiceError, deck_services.SeasonDeckServiceError)
+        ) as refusal:
+            _save_kind_deck(world, deck, [*draft, _added(zap)], version)
+        assert isinstance(
+            refusal.value,
+            deck_services.ProfileDeckServiceError | deck_services.SeasonDeckServiceError,
+        )
+        assert (refusal.value.status_code, refusal.value.code, refusal.value.message) == (
+            409,
+            f"{kind}_deck_stale",
+            "This deck changed since you opened it. Reload it, then make your changes again.",
+        )
+
+    kept = _load_kind_deck(world, deck)
+    assert (_deck_names(kept), kept.version) == (_deck_names(first), first.version)
+    assert [
+        item.metadata_json
+        for item in world.db.added
+        if isinstance(item, AuditLog) and item.outcome is AuditOutcome.FAILED
+    ] == [{"reason": f"{kind}_deck_stale", "card_count": 2}] * 2
+    # A draft of the deck as it is now still removes a card.
+    removed = _save_kind_deck(
+        world, deck, [card for card in _draft_of(kept) if card.card_printing_id != mesa.id], kept.version
+    )
+    assert _deck_names(removed) == ["Burst Lightning"]
+    # The old draft names a card that left the deck: it still hears the deck changed.
+    with pytest.raises(
+        (deck_services.ProfileDeckServiceError, deck_services.SeasonDeckServiceError)
+    ) as older:
+        _save_kind_deck(world, deck, [*draft, _added(burst)], loaded.version)
+    assert getattr(older.value, "code", None) == f"{kind}_deck_stale"
+
+
+@pytest.mark.parametrize("kind", ["profile", "season"])
+def test_a_deck_save_of_the_cards_the_deck_holds_can_be_repeated(kind: str) -> None:
+    # A retry after a lost answer sends the same list and the version from before the save (#810).
+    world = _rename_world()
+    mesa, burst, _ = _cover_cards(world)
+    deck = _cover_kind_deck(world, kind)
+    _store_deck_cards(world, deck, mesa, mesa)
+    loaded = _load_kind_deck(world, deck)
+    cards = [*_draft_of(loaded), _added(burst)]
+
+    first = _save_kind_deck(world, deck, cards, loaded.version)
+    all_added = [_added(mesa), _added(mesa), _added(burst)]
+    for version in (loaded.version, None):
+        for repeated in (cards, all_added):
+            saved = _save_kind_deck(world, deck, repeated, version)
+            assert _deck_names(saved) == ["Arid Mesa", "Arid Mesa", "Burst Lightning"]
+            # The entries stay, so the page that saved first still holds the current version.
+            assert set(_draft_of(saved)) == set(_draft_of(first))
+            assert saved.version == first.version == _load_kind_deck(world, deck).version
+
+
+def _refused_deck_save(
+    world: SimpleNamespace,
+    deck: ProfileDeck | SeasonDeck,
+    cards: list[profile_decks.ProfileDeckSaveCard],
+    version: str | None,
+) -> tuple[int, str]:
+    try:
+        _save_kind_deck(world, deck, cards, version)
+    except (deck_services.ProfileDeckServiceError, deck_services.SeasonDeckServiceError) as refusal:
+        return refusal.status_code, refusal.code
+    pytest.fail("The save went through.")
+
+
+@pytest.mark.parametrize("kind", ["profile", "season"])
+def test_a_deck_save_naming_an_entry_twice_is_refused_whatever_its_version(kind: str) -> None:
+    world = _rename_world()
+    mesa, burst, _ = _cover_cards(world)
+    deck = _cover_kind_deck(world, kind)
+    _store_deck_cards(world, deck, mesa, mesa)
+    loaded = _load_kind_deck(world, deck)
+    first = _save_kind_deck(world, deck, [*_draft_of(loaded), _added(burst)], loaded.version)
+    one_mesa, _other_mesa, saved_burst = _draft_of(first)
+
+    # As many Arid Mesa as the deck holds, but one entry named twice in place of the other.
+    for version in (first.version, loaded.version, None):
+        assert _refused_deck_save(world, deck, [one_mesa, one_mesa, saved_burst], version) == (
+            422,
+            f"duplicate_{kind}_deck_selected_card",
+        )
+    # A list that differs from the deck still hears the deck changed first.
+    assert _refused_deck_save(world, deck, [one_mesa, one_mesa], loaded.version) == (
+        409,
+        f"{kind}_deck_stale",
+    )
+
+    kept = _load_kind_deck(world, deck)
+    assert (set(_draft_of(kept)), kept.version) == (set(_draft_of(first)), first.version)
+    audits = [item for item in world.db.added if isinstance(item, AuditLog)]
+    assert [(audit.outcome, (audit.metadata_json or {}).get("reason")) for audit in audits] == [
+        (AuditOutcome.SUCCEEDED, None),
+        *[(AuditOutcome.FAILED, f"duplicate_{kind}_deck_selected_card")] * 3,
+        (AuditOutcome.FAILED, f"{kind}_deck_stale"),
+    ]
+
+
+@pytest.mark.parametrize("kind", ["profile", "season"])
+def test_an_old_deck_save_with_equal_counts_but_a_wrong_entry_is_stale(kind: str) -> None:
+    world = _rename_world()
+    mesa, burst, _ = _cover_cards(world)
+    deck = _cover_kind_deck(world, kind)
+    _store_deck_cards(world, deck, mesa, mesa)
+    loaded = _load_kind_deck(world, deck)
+    first = _save_kind_deck(world, deck, [*_draft_of(loaded), _added(burst)], loaded.version)
+    one_mesa, _other_mesa, saved_burst = _draft_of(first)
+
+    unknown_entry = profile_decks.ProfileDeckSaveCard(uuid.uuid4(), mesa.id)
+    wrong_printing = profile_decks.ProfileDeckSaveCard(saved_burst.selected_card_id, mesa.id)
+    for wrong in (unknown_entry, wrong_printing):
+        for version in (loaded.version, None):
+            assert _refused_deck_save(world, deck, [one_mesa, wrong, _added(burst)], version) == (
+                409,
+                f"{kind}_deck_stale",
+            )
+    assert _load_kind_deck(world, deck).version == first.version
+
+
+@pytest.mark.parametrize("kind", ["profile", "season"])
+def test_a_deck_version_changes_with_its_cards_and_not_with_its_name(kind: str) -> None:
+    world = _rename_world()
+    mesa, burst, _ = _cover_cards(world)
+    deck = _cover_kind_deck(world, kind)
+    _store_deck_cards(world, deck, mesa)
+    loaded = _load_kind_deck(world, deck)
+
+    renamed = (
+        deck_services.rename_profile_deck(
+            world.db, user_id=world.me.id, deck_id=deck.id, name="Burn Again"
+        )
+        if kind == "profile"
+        else deck_services.rename_season_deck(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=world.me.id,
+            deck_id=deck.id,
+            name="Burn Again",
+        )
+    )
+    asyncio.run(cast(Coroutine[object, object, object], renamed))
+    assert _load_kind_deck(world, deck).version == loaded.version
+
+    _store_deck_cards(world, deck, burst)
+    assert _load_kind_deck(world, deck).version != loaded.version
+
+
+def test_a_deck_version_names_each_entry_with_its_printing() -> None:
+    first, second, mesa, burst = (uuid.uuid4() for _ in range(4))
+    version = deck_cards_version({first: mesa, second: burst})
+
+    assert version == deck_cards_version({second: burst, first: mesa})
+    # A pool change can swap an entry's printing in place.
+    assert version != deck_cards_version({first: mesa, second: mesa})
+    assert version != deck_cards_version({uuid.uuid4(): mesa, second: burst})

@@ -24,6 +24,7 @@ from app.modules.decks.models import (
 )
 from app.modules.decks.profile_decks import (
     DECK_NAME_MAX_LENGTH,
+    DECK_STALE_MESSAGE,
     EMPTY_MANA_CURVE,
     PROFILE_DECK_COPY_SUFFIX,
     DeckCardUsage,
@@ -41,8 +42,10 @@ from app.modules.decks.profile_decks import (
     _build_group_results,
     _copy_name,
     _cover_change_metadata,
+    _current_save_cards,
     _draft_check_result,
     _flush_profile_deck_name,
+    _groups_version,
     _is_basic_land,
     _kept_cover,
     _load_card_printings,
@@ -156,6 +159,11 @@ class SeasonDeckResult:
     # Loaded for the deck detail only; summaries leave it empty.
     matches: tuple[SeasonDeckMatch, ...] = ()
 
+    @property
+    def version(self) -> str:
+        """Of a detail's cards; summaries list none."""
+        return _groups_version(self.groups)
+
 
 @dataclass(frozen=True)
 class SeasonCardUsageResult:
@@ -179,6 +187,11 @@ class SeasonDeckNotFoundError(SeasonDeckServiceError):
             code="season_deck_not_found",
             message="Season deck not found.",
         )
+
+
+class SeasonDeckStaleError(SeasonDeckServiceError):
+    def __init__(self) -> None:
+        super().__init__(status_code=409, code="season_deck_stale", message=DECK_STALE_MESSAGE)
 
 
 class SeasonDeckValidationError(SeasonDeckServiceError):
@@ -1005,9 +1018,11 @@ async def save_season_deck_cards(
     actor_user_id: uuid.UUID,
     deck_id: uuid.UUID,
     cards: list[ProfileDeckSaveCard],
+    version: str | None = None,
     request_id: str | None = None,
     now: datetime | None = None,
 ) -> SeasonDeckResult:
+    """Replace the deck's cards with `cards`; `version` as in save_profile_deck_cards (#810)."""
     timestamp = now or utc_now()
 
     try:
@@ -1038,6 +1053,13 @@ async def save_season_deck_cards(
             selected_card.id: (selected_card, card, set_record)
             for selected_card, card, set_record in existing_rows
         }
+        # As in a profile deck save; a pool change fitting the deck changes its version too (#810).
+        current_cards = _current_save_cards(
+            version, cards, {selected_card.id: card.id for selected_card, card, _ in existing_rows}
+        )
+        if current_cards is None:
+            raise SeasonDeckStaleError()
+        cards = current_cards
 
         seen_selected_card_ids: set[uuid.UUID] = set()
         new_card_printing_ids = {
@@ -1711,6 +1733,7 @@ __all__ = [
     "SeasonDeckNotFoundError",
     "SeasonDeckResult",
     "SeasonDeckServiceError",
+    "SeasonDeckStaleError",
     "SeasonDeckStats",
     "SeasonDeckValidationError",
     "check_profile_deck_ownership",
