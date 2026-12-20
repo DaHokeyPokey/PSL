@@ -218,7 +218,8 @@ export function ViewerWindowFrame({
   title: string;
 }) {
   useEffect(() => {
-    document.title = `${title} · PSL`;
+    // An address no viewer has is titled "PSL" alone (#753).
+    document.title = title === "PSL" ? title : `${title} · PSL`;
   }, [title]);
 
   return (

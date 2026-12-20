@@ -3,7 +3,9 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-
 
 import { useAuthSession } from "../app/AuthSessionContext";
 import { AppShell, getNavbarPageConfig } from "../app/AppShell";
+import { isViewerWindowPath } from "../app/viewerWindows";
 import { ADMIN_PORTAL_PERMISSIONS, COMMISSIONER_PORTAL_PERMISSIONS } from "../auth/permissions";
+import { AuthResultCard, DisabledSessionCard, FailedSessionCard } from "../features/auth/AuthResultCard";
 import { LoginPage } from "../features/auth/LoginPage";
 import { ResetPasswordPage } from "../features/auth/ResetPasswordPage";
 import { SignupPage } from "../features/auth/SignupPage";
@@ -12,7 +14,8 @@ import { HomePage } from "../features/home/HomePage";
 import {
   RedirectAuthenticated,
   RequireAnyPermission,
-  RequireAuthenticated
+  RequireAuthenticated,
+  RouteStatus
 } from "./RouteGuards";
 
 const AdminPortalPage = lazy(() =>
@@ -190,13 +193,7 @@ function AuthStateNotFound() {
   const navigate = useNavigate();
 
   if (session.status === "loading") {
-    return (
-      <section className="section psl-page-section">
-        <div className="notification is-info is-light" role="status">
-          Checking your PSL session...
-        </div>
-      </section>
-    );
+    return <RouteStatus message="Checking your PSL session..." />;
   }
 
   if (session.status === "unauthenticated") {
@@ -207,13 +204,24 @@ function AuthStateNotFound() {
     return <Navigate replace to="/verification-required" />;
   }
 
-  if (session.status !== "authenticated") {
+  if (session.status === "disabled") {
+    return <DisabledSessionCard />;
+  }
+
+  if (session.status === "error") {
+    return <FailedSessionCard message={session.message} />;
+  }
+
+  // Back would send a window to Home with the site's navigation (#753).
+  if (isViewerWindowPath(location.pathname)) {
     return (
-      <section className="section psl-page-section">
-        <div className="notification is-warning is-light" role="status">
-          This page is unavailable.
+      <AuthResultCard message="That page doesn't exist or has moved." title="Page not found">
+        <div className="buttons is-centered">
+          <button className="button is-medium" onClick={() => window.close()} type="button">
+            Close
+          </button>
         </div>
-      </section>
+      </AuthResultCard>
     );
   }
 
