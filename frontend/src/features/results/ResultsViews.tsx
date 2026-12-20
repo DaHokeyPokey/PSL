@@ -21,6 +21,7 @@ import { SeasonDeckSummary, loadSeasonDecks } from "../../api/decks";
 import {
   AnswerMatchResultPayload,
   DisputeMatchResultPayload,
+  EditMatchResultPayload,
   MatchResult,
   ResolveMatchResultPayload,
   ResultSubmission,
@@ -622,7 +623,7 @@ export function MatchResultPanel({
         undefined,
         payload.seasonDeckId
       ),
-    onWithdraw: () =>
+    onWithdraw: (entryVersion) =>
       mutateResult(
         "withdraw",
         {
@@ -632,7 +633,7 @@ export function MatchResultPanel({
           message: "Withdraw your result? You can enter it again.",
           title: "Withdraw result"
         },
-        () => withdrawMatchResult(season.id, match.id),
+        () => withdrawMatchResult(season.id, match.id, entryVersion),
         "Result withdrawn."
       ),
     // Cancel in Edit result asks before it drops the changes, as leaving the page does (#738).
@@ -905,12 +906,12 @@ interface ResultActions {
   onConfirm: (payload: AnswerMatchResultPayload) => void;
   onDispute: (payload: DisputeMatchResultPayload) => void;
   onDropChanges: (drop: () => void) => void;
-  onEdit: (payload: ResultScorePayload, onSaved: () => void) => void;
+  onEdit: (payload: Required<EditMatchResultPayload>, onSaved: () => void) => void;
   onForfeit: (winnerUserId: string, onSaved: () => void) => void;
   onReset: () => void;
   onResolve: (payload: ResolveMatchResultPayload, onSaved?: () => void) => void;
   onSubmit: (payload: ResultScorePayload) => void;
-  onWithdraw: () => void;
+  onWithdraw: (entryVersion: string) => void;
 }
 
 // A button that says it runs while its action does (#738).
@@ -1727,6 +1728,8 @@ function OwnEntry({
   season: SeasonDetail;
   seasonDecks: ShownDecks | null;
 }) {
+  // Both name the entry as this player saw it, so a newer one from another tab is never overwritten (#811).
+  const entryVersion = entry.updatedAt;
   if (isEditing) {
     return (
       <>
@@ -1741,7 +1744,7 @@ function OwnEntry({
           key={`${entry.id}:${entry.updatedAt}`}
           match={match}
           onCancel={() => onEditingChange(false)}
-          onSubmit={(payload) => actions.onEdit(payload, () => onEditingChange(false))}
+          onSubmit={(payload) => actions.onEdit({ ...payload, entryVersion }, () => onEditingChange(false))}
           reportDirty={reportDirty}
           season={season}
           seasonDecks={seasonDecks}
@@ -1771,7 +1774,7 @@ function OwnEntry({
           disabled={actions.isMutating}
           icon={<Undo2 aria-hidden="true" size={17} />}
           isBusy={actions.busyAction === "withdraw"}
-          onClick={actions.onWithdraw}
+          onClick={() => actions.onWithdraw(entryVersion)}
         >
           Withdraw
         </ActionButton>

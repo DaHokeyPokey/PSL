@@ -892,8 +892,8 @@ class SeasonResultSubmission(Base):
         nullable=False,
         server_default=func.now(),
     )
-    # The entry's version: set on entry and on each edit. Confirm and Dispute send the version
-    # the player saw, so an entry changed underneath is refused (#498).
+    # The entry's version: set on entry and on each edit. Edit, Withdraw, Confirm and Dispute send
+    # the version the player saw, so an entry changed underneath is refused (#498, #811).
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

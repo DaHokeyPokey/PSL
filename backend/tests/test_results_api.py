@@ -226,26 +226,27 @@ def _player_client(actor: User, permissions: tuple[str, ...] = ("results.write",
     return TestClient(app)
 
 
-@pytest.mark.parametrize(
-    ("method", "suffix", "body"),
-    [
-        (
-            "PATCH",
-            "",
-            {
-                "winner_user_id": str(uuid.uuid4()),
-                "player_one_game_wins": 2,
-                "player_two_game_wins": 0,
-            },
-        ),
-        ("DELETE", "", None),
-        ("POST", "/confirm", {"entry_version": "2099-06-02T12:00:00Z"}),
-        ("POST", "/dispute", {"entry_version": "2099-06-02T12:00:00Z"}),
-    ],
-)
-def test_result_entry_actions_require_results_write_permission(
-    method: str, suffix: str, body: dict[str, object] | None
-) -> None:
+# Each action on an existing entry: its method, what follows the result's path, and its body.
+_ENTRY_ACTIONS: dict[str, tuple[str, str, dict[str, object] | None]] = {
+    "edit": (
+        "PATCH",
+        "",
+        {
+            "winner_user_id": str(uuid.uuid4()),
+            "player_one_game_wins": 2,
+            "player_two_game_wins": 0,
+            "entry_version": "2099-06-02T12:00:00Z",
+        },
+    ),
+    "withdraw": ("DELETE", "?entry_version=2099-06-02T12:00:00Z", None),
+    "confirm": ("POST", "/confirm", {"entry_version": "2099-06-02T12:00:00Z"}),
+    "dispute": ("POST", "/dispute", {"entry_version": "2099-06-02T12:00:00Z"}),
+}
+
+
+@pytest.mark.parametrize("action", list(_ENTRY_ACTIONS))
+def test_result_entry_actions_require_results_write_permission(action: str) -> None:
+    method, suffix, body = _ENTRY_ACTIONS[action]
     client = _player_client(_user(), permissions=("results.read",))
 
     response = client.request(
@@ -287,9 +288,10 @@ def test_editing_and_withdrawing_an_entry_reach_the_entering_players_services(
             "player_two_game_wins": 0,
             "note": "  Fixed the score.  ",
             "season_deck_id": None,
+            "entry_version": "2099-06-02T12:00:00.123456Z",
         },
     )
-    withdrawn = client.delete(path)
+    withdrawn = client.delete(path, params={"entry_version": "2099-06-02T12:00:00.123456+00:00"})
 
     assert edited.status_code == 200
     assert edited.json()["result"]["submissions"][0]["kind"] == "entry"
@@ -301,6 +303,34 @@ def test_editing_and_withdrawing_an_entry_reach_the_entering_players_services(
     assert withdrawn.status_code == 200
     assert withdrawn.json()["result"]["submissions"] == []
     assert calls["withdraw"]["match_id"] == match_id
+    # Both name the entry as the player saw it, to the microsecond (#811).
+    seen = datetime(2099, 6, 2, 12, 0, 0, 123456, tzinfo=UTC)
+    assert (calls["edit"]["entry_version"], calls["withdraw"]["entry_version"]) == (seen, seen)
+
+
+@pytest.mark.parametrize("method", ["PATCH", "DELETE"])
+def test_editing_or_withdrawing_without_the_entry_version_is_refused(
+    monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    # No fallback to a write that can't tell whether the entry changed (#811).
+    async def unreachable(*_args: object, **_kwargs: object) -> MatchResultContext:
+        raise AssertionError("The service must not run without a version.")
+
+    monkeypatch.setattr(result_services, "edit_match_result", unreachable)
+    monkeypatch.setattr(result_services, "withdraw_match_result", unreachable)
+    score = {
+        "winner_user_id": str(uuid.uuid4()),
+        "player_one_game_wins": 2,
+        "player_two_game_wins": 0,
+    }
+
+    response = _player_client(_user()).request(
+        method,
+        f"/api/v1/seasons/{uuid.uuid4()}/matches/{uuid.uuid4()}/result",
+        json=score if method == "PATCH" else None,
+    )
+
+    assert response.status_code == 422
 
 
 @pytest.mark.parametrize("answer", ["confirm", "dispute"])
@@ -341,18 +371,22 @@ def test_the_other_player_answers_with_the_entry_version_they_saw(
         assert "note" not in call
 
 
-def test_a_changed_entry_answers_409_with_its_code(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def fake_confirm(*_args: object, **_kwargs: object) -> MatchResultContext:
+@pytest.mark.parametrize("action", list(_ENTRY_ACTIONS))
+def test_a_changed_entry_answers_409_with_its_code(
+    monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    async def refuse(*_args: object, **_kwargs: object) -> MatchResultContext:
         raise result_services.ResultConflictError(
             code="result_entry_changed", message="The result was changed. Check it again."
         )
 
-    monkeypatch.setattr(result_services, "confirm_match_result", fake_confirm)
-    client = _player_client(_user())
+    monkeypatch.setattr(result_services, f"{action}_match_result", refuse)
+    method, suffix, body = _ENTRY_ACTIONS[action]
 
-    response = client.post(
-        f"/api/v1/seasons/{uuid.uuid4()}/matches/{uuid.uuid4()}/result/confirm",
-        json={"entry_version": "2099-06-02T12:00:00Z"},
+    response = _player_client(_user()).request(
+        method,
+        f"/api/v1/seasons/{uuid.uuid4()}/matches/{uuid.uuid4()}/result{suffix}",
+        json=body,
     )
 
     assert response.status_code == 409

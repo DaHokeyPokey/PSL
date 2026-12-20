@@ -723,13 +723,14 @@ def test_the_entering_player_edits_or_withdraws_until_the_other_player_answers(
         (result_services.withdraw_match_result, {}),
     ):
         with pytest.raises(result_services.ResultForbiddenError):
-            run(_act(action, **_player(world, world.bea), **extra))
+            run(_act(action, **_player(world, world.bea), entry_version=entered_late, **extra))
 
     edited_at = datetime(2026, 6, 10, 12, 0, tzinfo=UTC)
     edited = run(
         _act(
             result_services.edit_match_result,
             **_player(world, world.ann),
+            entry_version=entered_late,
             score=_bea_wins(world),
             note="I misread the score.",
             season_deck_id=None,
@@ -764,6 +765,7 @@ def test_the_entering_player_edits_or_withdraws_until_the_other_player_answers(
         _act(
             result_services.withdraw_match_result,
             **_player(world, world.ann),
+            entry_version=edited_at,
             request_id="w-1",
             now=edited_at,
         )
@@ -778,7 +780,7 @@ def test_the_entering_player_edits_or_withdraws_until_the_other_player_answers(
         (result_services.withdraw_match_result, {}),
     ):
         with pytest.raises(result_services.ResultConflictError):
-            run(_act(action, **_player(world, world.ann), **extra))
+            run(_act(action, **_player(world, world.ann), entry_version=edited_at, **extra))
     with pytest.raises(result_services.ResultConflictError):
         run(
             _act(
@@ -821,6 +823,85 @@ def test_the_entering_player_edits_or_withdraws_until_the_other_player_answers(
         )
     )
     assert again.visible_submissions[0].user_id == world.bea.id
+
+
+@pytest.mark.parametrize("since", ["corrected", "re_entered"])
+@pytest.mark.parametrize("action", ["edit", "withdraw"])
+def test_an_older_tab_can_not_edit_or_withdraw_a_newer_entry(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+    action: str,
+    since: str,
+) -> None:
+    # Ann corrects her entry in one tab, or withdraws and enters it again; her other tab still
+    # shows the first one (#811).
+    del postgres_engine
+    run = integration_loop.run_until_complete
+    world = _world()
+    run(_seed(world, *_with_decks(world)))
+    ann = _player(world, world.ann)
+    run(
+        _act(
+            result_services.submit_match_result,
+            **ann,
+            score=_ann_wins(world),
+            now=DURING_WEEK_ONE,
+        )
+    )
+    changed_at = DURING_WEEK_ONE + timedelta(hours=1)
+    newer = {
+        "score": _bea_wins(world),
+        "note": "Corrected.",
+        "season_deck_id": world.ann_deck.id,
+        "now": changed_at,
+    }
+    if since == "corrected":
+        changed = run(
+            _act(result_services.edit_match_result, **ann, entry_version=DURING_WEEK_ONE, **newer)
+        )
+    else:
+        run(
+            _act(
+                result_services.withdraw_match_result,
+                **ann,
+                entry_version=DURING_WEEK_ONE,
+                now=changed_at,
+            )
+        )
+        changed = run(_act(result_services.submit_match_result, **ann, **newer))
+    [entry] = changed.visible_submissions
+
+    write, extra = {
+        "edit": (result_services.edit_match_result, {"score": _ann_wins(world)}),
+        "withdraw": (result_services.withdraw_match_result, {}),
+    }[action]
+    later = changed_at + timedelta(hours=1)
+
+    def side_effects() -> tuple[list[str], list[str]]:
+        return (
+            [audit.action for audit in run(_audits(world.matches[0].id))],
+            sorted(notice.title for notice in run(_notifications(world.season.id))),
+        )
+
+    before = side_effects()
+    with pytest.raises(result_services.ResultConflictError) as stale:
+        run(_act(write, **ann, entry_version=DURING_WEEK_ONE, now=later, **extra))
+    assert (stale.value.status_code, stale.value.code) == (409, "result_entry_changed")
+
+    # The newer score, note and deck stay, with nothing logged and nobody told.
+    [kept] = run(_act(result_services.get_match_result_context, **ann)).visible_submissions
+    assert (kept.id, kept.updated_at, kept.note) == (entry.id, changed_at, "Corrected.")
+    assert (kept.winner_user_id, kept.player_two_game_wins) == (world.bea.id, 2)
+    assert kept.season_deck_id == world.ann_deck.id
+    assert run(_snapshot_deck_ids(entry.id)) == [world.ann_deck.id]
+    assert side_effects() == before
+
+    # Once the tab shows the newer entry, the same step works.
+    done = run(_act(write, **ann, entry_version=entry.updated_at, now=later, **extra))
+    assert [
+        (submission.winner_user_id, submission.updated_at)
+        for submission in done.visible_submissions
+    ] == ([(world.ann.id, later)] if action == "edit" else [])
 
 
 def test_confirming_the_entry_as_seen_confirms_it_with_the_confirmers_deck(
@@ -1147,6 +1228,7 @@ def test_an_unanswered_entry_confirms_itself_once_at_its_deadline(
         _act(
             result_services.edit_match_result,
             **_player(world, world.ann, late),
+            entry_version=datetime(2026, 6, 9, 12, 0, tzinfo=UTC),
             score=_bea_wins(world),
             now=edited_at,
         )
@@ -1461,6 +1543,7 @@ def test_the_schedule_shows_an_entered_result_as_awaiting_confirmation(
         _act(
             result_services.withdraw_match_result,
             **_player(world, world.ann, entered),
+            entry_version=DURING_WEEK_ONE,
             now=DURING_WEEK_ONE,
         )
     )
@@ -1649,6 +1732,7 @@ def test_two_players_entering_the_result_at_once_store_one_entry(
             _act(
                 result_services.withdraw_match_result,
                 **_player(world, world.ann),
+                entry_version=DURING_WEEK_ONE,
                 now=DURING_WEEK_ONE,
             )
         )
@@ -1693,6 +1777,7 @@ def _rival_write(world: SimpleNamespace, rival: str) -> Coroutine[Any, Any, Any]
         return _act(
             result_services.edit_match_result,
             **_player(world, world.ann),
+            entry_version=DURING_WEEK_ONE,
             score=_bea_wins(world),
             now=JUST_BEFORE_WEEK_ONE_ENDS,
         )
@@ -1700,6 +1785,7 @@ def _rival_write(world: SimpleNamespace, rival: str) -> Coroutine[Any, Any, Any]
         return _act(
             result_services.withdraw_match_result,
             **_player(world, world.ann),
+            entry_version=DURING_WEEK_ONE,
             now=JUST_BEFORE_WEEK_ONE_ENDS,
         )
     if rival == "dispute":
@@ -1821,6 +1907,38 @@ def test_a_confirmation_and_a_competing_write_end_in_one_outcome(
     _assert_one_outcome(
         run, world, advanced, _RIVAL_OUTCOMES[rival] if rival_first else _CONFIRM_OUTCOME
     )
+
+
+def test_a_withdrawal_that_waited_for_an_edit_in_another_tab_is_refused(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Both tabs showed the same entry (#811): the withdrawal checks its version only once it
+    # holds the locks, so it finds the edit.
+    del postgres_engine
+    run = integration_loop.run_until_complete
+    world = _world()
+    run(_seed(world))
+    run(
+        _act(
+            result_services.submit_match_result,
+            **_player(world, world.ann),
+            score=_ann_wins(world),
+            now=DURING_WEEK_ONE,
+        )
+    )
+    advanced = _count_playoff_advances(monkeypatch)
+    held = _hold_the_next_write(monkeypatch, world.matches[0])
+
+    edited, withdrawn = run(
+        _race(_rival_write(world, "edit"), _rival_write(world, "withdraw"), held)
+    )
+
+    assert not isinstance(edited, BaseException)
+    assert isinstance(withdrawn, result_services.ResultConflictError)
+    assert (withdrawn.status_code, withdrawn.code) == (409, "result_entry_changed")
+    _assert_one_outcome(run, world, advanced, _RIVAL_OUTCOMES["edit"])
 
 
 @pytest.mark.parametrize("withdrawal_first", [True, False], ids=["withdraw_first", "pass_first"])
@@ -2058,6 +2176,7 @@ def test_deleting_a_deck_its_results_used_keeps_each_results_stored_deck(
         _act(
             result_services.edit_match_result,
             **_player(world, world.ann, world.matches[1]),
+            entry_version=entries[1].updated_at,
             score=_ann_wins(world),
             note="Edited.",
             now=datetime(2026, 6, 4, 16, 0, tzinfo=UTC),
@@ -2106,6 +2225,7 @@ def test_an_edit_keeps_a_deleted_decks_stored_deck_until_another_deck_is_picked(
         _act(
             result_services.edit_match_result,
             **_player(world, world.ann),
+            entry_version=DURING_WEEK_ONE,
             score=_bea_wins(world),
             note="Bea won.",
             now=edited_at,
@@ -2127,6 +2247,7 @@ def test_an_edit_keeps_a_deleted_decks_stored_deck_until_another_deck_is_picked(
         _act(
             result_services.edit_match_result,
             **_player(world, world.ann),
+            entry_version=edited_at,
             score=_bea_wins(world),
             season_deck_id=spare.id,
             now=edited_at + timedelta(hours=1),
@@ -2554,12 +2675,16 @@ def test_correcting_a_playoff_result_keeps_the_next_matchs_undone_entry_in_postg
             now=DURING_WEEK_ONE,
         )
     )
-    undo_action, actor = {
-        "withdraw": (result_services.withdraw_match_result, world.ann),
-        "reset": (result_services.reset_match_result, world.commissioner),
-        "cancel": (result_services.cancel_match, world.commissioner),
+    undo_action, actor, extra = {
+        "withdraw": (
+            result_services.withdraw_match_result,
+            world.ann,
+            {"entry_version": DURING_WEEK_ONE},
+        ),
+        "reset": (result_services.reset_match_result, world.commissioner, {}),
+        "cancel": (result_services.cancel_match, world.commissioner, {}),
     }[undo]
-    run(_act(undo_action, **_player(world, actor, final), now=DURING_WEEK_ONE))
+    run(_act(undo_action, **_player(world, actor, final), now=DURING_WEEK_ONE, **extra))
 
     run(
         _act(

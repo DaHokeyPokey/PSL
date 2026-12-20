@@ -4966,7 +4966,8 @@ describe("season routes", () => {
             player_one_game_wins: 2,
             player_two_game_wins: 1,
             note: "Kept my note.",
-            season_deck_id: "deck-1"
+            season_deck_id: "deck-1",
+            entry_version: ENTRY_VERSION
           }),
           method: "PATCH"
         })
@@ -4981,9 +4982,10 @@ describe("season routes", () => {
     expect(within(withdrawDialog).getByRole("button", { name: "Withdraw result" }).className).not.toContain("is-danger");
     await confirmStep(user, "Withdraw result");
 
+    // Withdraws the version the edit saved, which is the one shown.
     await waitFor(() => {
       expect(fetchMock).toHaveBeenLastCalledWith(
-        "/api/v1/seasons/season-1/matches/match-1/result",
+        "/api/v1/seasons/season-1/matches/match-1/result?entry_version=2026-06-07T21%3A00%3A00Z",
         expect.objectContaining({ method: "DELETE" })
       );
     });
@@ -5028,7 +5030,8 @@ describe("season routes", () => {
             player_one_game_wins: 2,
             player_two_game_wins: 1,
             note: "Kept my note.",
-            season_deck_id: null
+            season_deck_id: null,
+            entry_version: ENTRY_VERSION
           }),
           method: "PATCH"
         })
@@ -5076,6 +5079,99 @@ describe("season routes", () => {
     await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Stay" }));
     expect(await findStepDialog("Save changes")).toBeTruthy();
     expect(pickedScore()).toBe("2-1");
+  });
+
+  describe.each([
+    ["corrected", "submission-1"],
+    ["withdrew and entered again", "submission-9"]
+  ])("in a tab that still shows the entry the player %s in another one (#811)", (_case, newerId) => {
+    const resultUrl = "/api/v1/seasons/season-1/matches/match-1/result";
+    const newerEntry = resultSubmissionEnvelope("Fixed in my other tab.", {
+      id: newerId,
+      player_one_game_wins: 1,
+      player_two_game_wins: 2,
+      season_deck_id: null,
+      season_deck_name: null,
+      updated_at: "2026-06-07T21:00:00Z",
+      winner_user_id: "user-2"
+    });
+
+    // The page loads the first entry; its write is refused, the reload finds the newer one, and the next write works.
+    function renderOlderTab(saved: unknown) {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(verifiedUserResponse())
+        .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
+        .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
+        .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending", [resultSubmissionEnvelope("Kept my note.")])))
+        .mockResolvedValueOnce(jsonResponse(seasonDecksEnvelope()))
+        .mockResolvedValueOnce(
+          jsonResponse({ error: { code: "result_entry_changed", message: "The result changed." } }, { status: 409 })
+        )
+        .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending", [newerEntry])))
+        .mockResolvedValueOnce(jsonResponse(saved));
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      answerStandings();
+      renderAt("/seasons/season-1/matches/match-1");
+      return fetchMock;
+    }
+
+    it("refuses Save changes, then edits the newer entry", async () => {
+      const fetchMock = renderOlderTab(matchResultEnvelope("pending", [newerEntry]));
+      const sentVersions = () =>
+        fetchMock.mock.calls
+          .filter(([, init]) => init?.method === "PATCH")
+          .map(([, init]) => (JSON.parse(String(init?.body)) as { entry_version?: string }).entry_version);
+      const user = userEvent.setup();
+
+      await user.click(await screen.findByRole("button", { name: "Edit result" }));
+      await user.click(screen.getByRole("radio", { name: "2–1" }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      await confirmStep(user, "Save changes");
+
+      expect(await screen.findByText("The result was changed. Check it again.")).toBeTruthy();
+      expect(sentVersions()).toEqual([ENTRY_VERSION]);
+      expect(screen.queryByText("Result updated.")).toBeNull();
+      if (newerId !== "submission-1") {
+        // Entered again, it is another entry, so it shows instead of the old one's editor (#792).
+        expect(await findOwnEntry("Member won 2–1")).toBeTruthy();
+        await user.click(screen.getByRole("button", { name: "Edit result" }));
+      }
+      // The editor starts from the newer entry, so a save now builds on it.
+      expect([pickedWinner(), pickedScore()]).toEqual(["user-2", "2-1"]);
+      expect((screen.getByLabelText("Note (optional)") as HTMLTextAreaElement).value).toBe("Fixed in my other tab.");
+
+      await user.type(screen.getByLabelText("Note (optional)"), " Sorry!");
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      await confirmStep(user, "Save changes");
+      expect(await screen.findByText("Result updated.")).toBeTruthy();
+      expect(sentVersions()).toEqual([ENTRY_VERSION, "2026-06-07T21:00:00Z"]);
+    });
+
+    it("refuses Withdraw, then withdraws the newer entry", async () => {
+      const fetchMock = renderOlderTab(matchResultEnvelope("pending"));
+      const withdrawals = () =>
+        fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([url]) => url as string);
+      const user = userEvent.setup();
+
+      await user.click(await screen.findByRole("button", { name: "Withdraw" }));
+      await confirmStep(user, "Withdraw result");
+
+      expect(await screen.findByText("The result was changed. Check it again.")).toBeTruthy();
+      expect(await findOwnEntry("Member won 2–1")).toBeTruthy();
+      expect(screen.getByText("Fixed in my other tab.")).toBeTruthy();
+      expect(screen.queryByText("Result withdrawn.")).toBeNull();
+      const seen = `${resultUrl}?${new URLSearchParams({ entry_version: ENTRY_VERSION })}`;
+      expect(withdrawals()).toEqual([seen]);
+
+      await user.click(screen.getByRole("button", { name: "Withdraw" }));
+      await confirmStep(user, "Withdraw result");
+      expect(await screen.findByText("Result withdrawn.")).toBeTruthy();
+      expect(withdrawals()).toEqual([
+        seen,
+        `${resultUrl}?${new URLSearchParams({ entry_version: "2026-06-07T21:00:00Z" })}`
+      ]);
+    });
   });
 
   it("keeps a stale edit's step open with the error and the editor's edits when the result cannot be reloaded", async () => {
@@ -5854,6 +5950,8 @@ describe("season routes", () => {
 
         expect(await screen.findByText("Result updated.")).toBeTruthy();
         expect(lastBody(fetchMock, "PATCH", "/matches/match-1/result")).toEqual({
+          // The refreshed entry's version, since the editor started again from it.
+          entry_version: "2026-06-07T21:00:00Z",
           note: "Close games. Rematch soon.",
           player_one_game_wins: 2,
           player_two_game_wins: 1,
@@ -5901,6 +5999,7 @@ describe("season routes", () => {
 
         expect(await screen.findByText("Result updated.")).toBeTruthy();
         expect(lastBody(fetchMock, "PATCH", "/matches/match-1/result")).toEqual({
+          entry_version: ENTRY_VERSION,
           note: "Close games. Fixed.",
           player_one_game_wins: 2,
           player_two_game_wins: 0,
@@ -11688,7 +11787,7 @@ describe("match page redesign (#733)", () => {
   it("keeps a Save agreed time step open after the player withdrew their result, and shows the empty result as it is (#780)", async () => {
     const fetchMock = answerMatchPage({
       onRequest: (method, path) =>
-        method === "DELETE" && path.endsWith("/matches/match-1/result")
+        method === "DELETE" && path.includes("/matches/match-1/result?entry_version=")
           ? jsonResponse(matchResultEnvelope("pending"))
           : method === "PUT"
             ? jsonResponse(matchEnvelope("2026-06-07T21:00:00Z"))

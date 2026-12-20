@@ -382,7 +382,7 @@ export interface ResultSubmission {
   hasDeck: boolean;
   submittedDeck: SubmittedDeck | null;
   submittedAt: string;
-  // The entry's version, which Confirm and Dispute send back.
+  // The entry's version, which Edit, Withdraw, Confirm and Dispute send back.
   updatedAt: string;
 }
 
@@ -418,6 +418,10 @@ export interface SubmitMatchResultPayload {
   playerTwoGameWins: number;
   note?: string | null;
   seasonDeckId?: string | null;
+}
+
+export interface EditMatchResultPayload extends SubmitMatchResultPayload {
+  entryVersion: string;
 }
 
 export interface AnswerMatchResultPayload {
@@ -1051,21 +1055,29 @@ export async function submitMatchResult(
 export async function editMatchResult(
   seasonId: string,
   matchId: string,
-  payload: SubmitMatchResultPayload
+  payload: EditMatchResultPayload
 ): Promise<MatchResult> {
   const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/matches/{match_id}/result", "patch">>(
     matchResultPath(seasonId, matchId),
     {
-      body: resultScoreRequestBody(payload),
+      body: {
+        ...resultScoreRequestBody(payload),
+        entry_version: payload.entryVersion
+      } satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/matches/{match_id}/result", "patch">,
       method: "PATCH"
     }
   );
   return normalizeMatchResultEnvelope(response);
 }
 
-export async function withdrawMatchResult(seasonId: string, matchId: string): Promise<MatchResult> {
+export async function withdrawMatchResult(
+  seasonId: string,
+  matchId: string,
+  entryVersion: string
+): Promise<MatchResult> {
+  const params = new URLSearchParams({ entry_version: entryVersion });
   const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/matches/{match_id}/result", "delete">>(
-    matchResultPath(seasonId, matchId),
+    `${matchResultPath(seasonId, matchId)}?${params.toString()}`,
     { method: "DELETE" }
   );
   return normalizeMatchResultEnvelope(response);

@@ -915,10 +915,10 @@ async def _load_open_entry(
     db: ResultDbSession,
     *,
     match: SeasonMatch,
-    entry_version: datetime | None = None,
+    entry_version: datetime,
 ) -> tuple[SeasonMatchResult, tuple[SeasonResultSubmission, ...], SeasonResultSubmission]:
-    """The locked pending result and its unanswered entry. An entry withdrawn, answered or, given
-    the version a player saw, edited since is refused, so the page reloads it."""
+    """The locked pending result and its unanswered entry. An entry withdrawn, answered or edited
+    since the version the player saw is refused, so the page reloads it."""
     result = await _load_match_result(db, match_id=match.id, for_update=True)
     if result is None or result.status is not SeasonMatchResultStatus.PENDING:
         raise _entry_changed_error()
@@ -926,7 +926,7 @@ async def _load_open_entry(
         db, match_id=match.id, attempt_number=result.attempt_number
     )
     entry = _entry_of(submissions)
-    if entry is None or (entry_version is not None and entry.updated_at != entry_version):
+    if entry is None or entry.updated_at != entry_version:
         raise _entry_changed_error()
     return result, submissions, entry
 
@@ -1235,14 +1235,15 @@ async def edit_match_result(
     match_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...],
+    entry_version: datetime,
     score: MatchResultScore,
     note: str | None = None,
     season_deck_id: uuid.UUID | None = None,
     request_id: str | None = None,
     now: Any | None = None,
 ) -> MatchResultContext:
-    """The entering player replaces their entry, deck snapshot included, until it's answered or
-    its deadline passes."""
+    """The entering player replaces their entry as they saw it, deck snapshot included, until it's
+    answered or its deadline passes."""
     try:
         timestamp = now or utc_now()
         action = await _load_player_action(
@@ -1254,7 +1255,9 @@ async def edit_match_result(
         )
         match = action.match
         _validate_score(match=match, score=score)
-        result, submissions, entry = await _load_open_entry(db, match=match)
+        result, submissions, entry = await _load_open_entry(
+            db, match=match, entry_version=entry_version
+        )
         if entry.user_id != actor_user_id:
             raise ResultForbiddenError()
         if timestamp >= await _entry_auto_confirm_at(db, match=match, entry=entry):
@@ -1280,7 +1283,7 @@ async def edit_match_result(
         entry.player_one_game_wins = score.player_one_game_wins
         entry.player_two_game_wins = score.player_two_game_wins
         entry.note = note
-        # The new version: an answer sent for the old one is refused.
+        # The new version: an answer, edit or withdrawal sent for the old one is refused.
         entry.updated_at = timestamp
         if not keeps_deleted_deck:
             _set_deck(db, entry, deck, card_rows)
@@ -1326,11 +1329,12 @@ async def withdraw_match_result(
     match_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...],
+    entry_version: datetime,
     request_id: str | None = None,
     now: Any | None = None,
 ) -> MatchResultContext:
-    """The entering player removes their entry until it's answered or its deadline passes; the
-    match has no result."""
+    """The entering player removes their entry as they saw it, until it's answered or its deadline
+    passes; the match has no result."""
     try:
         timestamp = now or utc_now()
         action = await _load_player_action(
@@ -1341,7 +1345,9 @@ async def withdraw_match_result(
             actor_global_roles=actor_global_roles,
         )
         match = action.match
-        result, _submissions, entry = await _load_open_entry(db, match=match)
+        result, _submissions, entry = await _load_open_entry(
+            db, match=match, entry_version=entry_version
+        )
         if entry.user_id != actor_user_id:
             raise ResultForbiddenError()
         if timestamp >= await _entry_auto_confirm_at(db, match=match, entry=entry):

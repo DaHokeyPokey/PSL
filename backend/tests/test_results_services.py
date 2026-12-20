@@ -941,8 +941,12 @@ def test_an_entry_once_the_match_starts_is_accepted(
 # Each result write: the service, who makes it, and its own fields.
 _RESULT_WRITES: dict[str, tuple[Any, str, Any]] = {
     "enter": (submit_match_result, "one", lambda world: {"score": _one_wins(world)}),
-    "edit": (edit_match_result, "one", lambda world: {"score": _one_wins(world)}),
-    "withdraw": (withdraw_match_result, "one", lambda world: {}),
+    "edit": (
+        edit_match_result,
+        "one",
+        lambda world: {"score": _one_wins(world), "entry_version": ENTERED_AT},
+    ),
+    "withdraw": (withdraw_match_result, "one", lambda world: {"entry_version": ENTERED_AT}),
     "confirm": (confirm_match_result, "two", lambda world: {"entry_version": ENTERED_AT}),
     "dispute": (dispute_match_result, "two", lambda world: {"entry_version": ENTERED_AT}),
     "resolve": (resolve_match_result, "commissioner", lambda world: {"score": _one_wins(world)}),
@@ -1139,6 +1143,49 @@ def test_an_answer_to_a_changed_entry_or_to_ones_own_entry_is_refused(
         assert isinstance(refused.value, ResultForbiddenError)
     assert db.added == []
     assert db.rollback_count == 1
+
+
+@pytest.mark.parametrize("action", ["edit", "withdraw"])
+def test_editing_or_withdrawing_a_version_the_player_no_longer_has_is_refused(action: str) -> None:
+    # The player corrected the entry in another tab, so this tab's older version changes nothing
+    # (#811): the newer score, note and deck stay, and nobody is told.
+    world = _two_players()
+    write, _actor, fields = _RESULT_WRITES[action]
+    entry = _entry(world)
+    corrected_at = ENTERED_AT + timedelta(minutes=5)
+    entry.updated_at, entry.note = corrected_at, "Corrected."
+    entry.player_two_game_wins = 0
+    db = FakeResultsSession(
+        execute_results=[
+            [world.season],
+            [world.match],
+            [world.schedule],
+            [world.one_participant],
+            [_pending_result(world)],
+            [entry],
+        ]
+    )
+
+    with pytest.raises(ResultConflictError) as refused:
+        asyncio.run(
+            write(
+                db,
+                season_id=world.season.id,
+                match_id=world.match.id,
+                actor_user_id=world.one.id,
+                actor_global_roles=(),
+                now=corrected_at,
+                **fields(world),
+            )
+        )
+
+    assert (refused.value.status_code, refused.value.code) == (409, "result_entry_changed")
+    assert (entry.updated_at, entry.note, entry.player_two_game_wins) == (
+        corrected_at,
+        "Corrected.",
+        0,
+    )
+    assert (db.added, db.commit_count, db.rollback_count) == ([], 0, 1)
 
 
 @pytest.mark.parametrize(
@@ -2474,11 +2521,9 @@ def test_once_the_next_playoff_matchs_entry_is_withdrawn_or_reset_the_match_befo
     cast(SeasonResultSubmission, final_rows[-1]).updated_at = ENTERED_AT
     winner_seat = _participant(season_id=rows["season"].id, user_id=rows["winner"].id)
     db = _routed_session(rows, *final_rows, winner_seat)
-    undo_action, actor = (
-        (withdraw_match_result, rows["winner"])
-        if undo == "withdraw"
-        else (reset_match_result, rows["commissioner"])
-    )
+    undo_action: Any = withdraw_match_result if undo == "withdraw" else reset_match_result
+    actor = rows["winner"] if undo == "withdraw" else rows["commissioner"]
+    version = {"entry_version": ENTERED_AT} if undo == "withdraw" else {}
 
     asyncio.run(
         undo_action(
@@ -2488,6 +2533,7 @@ def test_once_the_next_playoff_matchs_entry_is_withdrawn_or_reset_the_match_befo
             actor_user_id=actor.id,
             actor_global_roles=(),
             now=ENTERED_AT,
+            **version,
         )
     )
     asyncio.run(_correct_with_resolve(db, rows))

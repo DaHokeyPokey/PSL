@@ -1485,7 +1485,7 @@ describe("season API", () => {
     );
   });
 
-  it("edits or withdraws an entry, and confirms or disputes the version the player saw", async () => {
+  it("edits, withdraws, confirms or disputes the version of the entry the player saw", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("pending")))
@@ -1495,13 +1495,14 @@ describe("season API", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     await editMatchResult("season-1", "match-1", {
+      entryVersion: "2026-06-07T20:30:00.123456Z",
       winnerUserId: "user-1",
       playerOneGameWins: 2,
       playerTwoGameWins: 0,
       note: "Fixed the score.",
       seasonDeckId: null
     });
-    const withdrawn = await withdrawMatchResult("season-1", "match-1");
+    const withdrawn = await withdrawMatchResult("season-1", "match-1", "2026-06-07T20:30:00.123456+00:00");
     await confirmMatchResult("season-1", "match-1", {
       entryVersion: "2026-06-07T20:30:00.123456Z",
       seasonDeckId: "deck-2"
@@ -1532,12 +1533,18 @@ describe("season API", () => {
           player_one_game_wins: 2,
           player_two_game_wins: 0,
           note: "Fixed the score.",
-          season_deck_id: null
+          season_deck_id: null,
+          entry_version: "2026-06-07T20:30:00.123456Z"
         }),
         method: "PATCH"
       })
     );
-    expect(fetchMock).toHaveBeenNthCalledWith(2, path, expect.objectContaining({ method: "DELETE" }));
+    // Encoded, so the server doesn't read the "+" as a space.
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      `${path}?entry_version=2026-06-07T20%3A30%3A00.123456%2B00%3A00`,
+      expect.objectContaining({ method: "DELETE" })
+    );
     expect(fetchMock).toHaveBeenNthCalledWith(
       3,
       `${path}/confirm`,

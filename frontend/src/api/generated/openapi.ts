@@ -4156,6 +4156,28 @@ export interface components {
             /** Season Deck Id */
             season_deck_id?: string | null;
         };
+        /** ResultEditRequest */
+        ResultEditRequest: {
+            /**
+             * Entry Version
+             * Format: date-time
+             * @description The entry's updated_at as the player saw it; a changed entry is refused.
+             */
+            entry_version: string;
+            /** Note */
+            note?: string | null;
+            /** Player One Game Wins */
+            player_one_game_wins: number;
+            /** Player Two Game Wins */
+            player_two_game_wins: number;
+            /** Season Deck Id */
+            season_deck_id?: string | null;
+            /**
+             * Winner User Id
+             * Format: uuid
+             */
+            winner_user_id: string;
+        };
         /** ResultForfeitRequest */
         ResultForfeitRequest: {
             /**
@@ -4234,7 +4256,7 @@ export interface components {
             /**
              * Updated At
              * Format: date-time
-             * @description The entry's version, which Confirm and Dispute send back.
+             * @description The entry's version, which Edit, Withdraw, Confirm and Dispute send back.
              */
             updated_at: string;
             /**
@@ -15825,7 +15847,10 @@ export interface operations {
     };
     withdraw_match_result_api_v1_seasons__season_id__matches__match_id__result_delete: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description The entry's updated_at as the player saw it; a changed entry is refused. */
+                entry_version: string;
+            };
             header?: never;
             path: {
                 match_id: string;
@@ -15957,7 +15982,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ResultSubmissionRequest"];
+                "application/json": components["schemas"]["ResultEditRequest"];
             };
         };
         responses: {

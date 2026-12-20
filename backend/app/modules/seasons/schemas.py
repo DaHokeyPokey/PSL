@@ -1102,12 +1102,19 @@ class ResultSubmissionRequest(BaseModel):
         )
 
 
+ENTRY_VERSION_DESCRIPTION = (
+    "The entry's updated_at as the player saw it; a changed entry is refused."
+)
+
+
+class ResultEditRequest(ResultSubmissionRequest):
+    entry_version: datetime = Field(description=ENTRY_VERSION_DESCRIPTION)
+
+
 class ResultConfirmRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    entry_version: datetime = Field(
-        description="The entry's updated_at as the player saw it; a changed entry is refused."
-    )
+    entry_version: datetime = Field(description=ENTRY_VERSION_DESCRIPTION)
     season_deck_id: uuid.UUID | None = None
 
 
@@ -1191,7 +1198,7 @@ class ResultSubmissionResponse(BaseModel):
     submitted_deck: SubmittedDeckResponse | None
     submitted_at: datetime
     updated_at: datetime = Field(
-        description="The entry's version, which Confirm and Dispute send back."
+        description="The entry's version, which Edit, Withdraw, Confirm and Dispute send back."
     )
 
 
@@ -1609,6 +1616,7 @@ __all__ = [
     "RegularSeasonSnapshotEnvelope",
     "ResultConfirmRequest",
     "ResultDisputeRequest",
+    "ResultEditRequest",
     "ResultForfeitRequest",
     "ResultResolutionRequest",
     "ResultSubmissionRequest",
