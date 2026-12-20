@@ -14,7 +14,7 @@ from app.core.security import utc_now
 from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.audit.service import write_audit_event
 from app.modules.auth import rbac
-from app.modules.auth.email import EmailPreview, build_email_verification_preview
+from app.modules.auth.email import EmailPreview, build_signup_invite_preview
 from app.modules.auth.models import (
     AccountActionToken,
     AccountActionTokenType,
@@ -443,7 +443,7 @@ async def create_account_invite(
             sent_to_email=normalized_email,
             ttl=ACCOUNT_INVITE_TOKEN_TTL,
         )
-        preview = build_email_verification_preview(
+        preview = build_signup_invite_preview(
             recipient_email=normalized_email,
             action_url=_signup_invite_action_url(
                 base_url=invitation_base_url,

@@ -2,19 +2,27 @@ import { FormEvent, useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 import { registerUser } from "../../api/auth";
-import { ApiClientError } from "../../api/client";
 import { useConfirmAction } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
+import { AuthResultCard, BackToLogin, LogInResultCard } from "./AuthResultCard";
+import {
+  AuthField,
+  isLinkRefused,
+  MarkedFieldsAlert,
+  PASSWORD_HELP,
+  passwordLength,
+  refusedFields,
+  type FieldErrors
+} from "./authForm";
 
-const USERNAME_HELP = "Username must be 6 to 15 letters or numbers.";
-const PASSWORD_HELP =
-  "Use 8 to 128 characters. Avoid common, repeated, sequential, or account-related passwords.";
+const USERNAME_HELP = '6 to 15 letters or numbers. It can\'t contain "admin" or "commissioner".';
 
 export function SignupPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [password, setPassword] = useState("");
+  const [result, setResult] = useState<"created" | "expired" | null>(null);
   const [username, setUsername] = useState("");
   const [searchParams] = useSearchParams();
   const location = useLocation();
@@ -22,7 +30,7 @@ export function SignupPage() {
   const { confirmAction, confirmElements } = useConfirmAction();
   // Typed entries warn before leaving; only whether one is typed is kept, never the text (#361).
   const leaveWarning = useUnsavedChangesWarning(
-    username !== "" || password !== "" || confirmPassword !== "",
+    result === null && (username !== "" || password !== "" || confirmPassword !== ""),
     "this form"
   );
   const [inviteToken] = useState(
@@ -43,22 +51,23 @@ export function SignupPage() {
     navigate(`${location.pathname}${nextSearch ? `?${nextSearch}` : ""}`, { replace: true });
   }, [location.hash, location.pathname, navigate, searchParams]);
 
+  // The result page replaces the form, so nothing typed in it is kept but the username the page names.
+  function finish(next: "created" | "expired") {
+    setConfirmPassword("");
+    setPassword("");
+    setResult(next);
+  }
+
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setErrorMessage(null);
 
-    const validationError = validateSignup(username, password, confirmPassword);
-    if (validationError) {
-      setErrorMessage(validationError);
+    const errors = validateSignup(username, password, confirmPassword);
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
       return;
     }
 
-    if (!inviteToken) {
-      setErrorMessage("Use the signup link from your PSL invite email.");
-      return;
-    }
-
-    // Creating the account confirms first and says so in a toast (#361).
+    // Creating the account confirms first (#361); a result page or the marked fields say how it went (#752).
     confirmAction({
       confirmLabel: "Create account",
       message: `Create the account ${username.trim()}?`,
@@ -66,18 +75,43 @@ export function SignupPage() {
         setIsSubmitting(true);
         try {
           await registerUser({ inviteToken, password, username: username.trim() });
-          setConfirmPassword("");
-          setPassword("");
-          setUsername("");
+          finish("created");
         } catch (error) {
-          throw new Error(error instanceof ApiClientError ? error.userMessage : safeFormError());
+          if (isLinkRefused(error, "invite_token")) {
+            finish("expired");
+          } else {
+            setFieldErrors(refusedFields(error, { username: USERNAME_HELP, password: PASSWORD_HELP }));
+          }
         } finally {
           setIsSubmitting(false);
         }
       },
-      success: "Account created. You can now log in.",
       title: "Create account"
     });
+  }
+
+  if (result === "created") {
+    const createdName = <b>{username.trim()}</b>;
+    return (
+      <LogInResultCard
+        logInStep="Log in to get started."
+        outcome={<>Your account {createdName} is ready.</>}
+        signOutStep={<>Sign out to log in as {createdName}.</>}
+        title="Account created"
+      />
+    );
+  }
+
+  if (result === "expired") {
+    return (
+      <AuthResultCard
+        message="This invite link has expired or was already used. Invites work for 7 days. Ask the person who invited you to send a new one."
+        title="Invite expired"
+        tone="warn"
+      >
+        <BackToLogin className="button psl-button-wide" />
+      </AuthResultCard>
+    );
   }
 
   return (
@@ -119,63 +153,46 @@ export function SignupPage() {
             <p className="subtitle login-slogan">Build your Deck. Battle each season. Become a legend.</p>
           </div>
 
-          <div className="field">
-            <label className="label" htmlFor="signup-username">
-              Username
-            </label>
-            <div className="control">
-              <input
-                autoComplete="username"
-                className="input arcane-input"
-                id="signup-username"
-                maxLength={15}
-                onChange={(event) => setUsername(event.target.value)}
-                placeholder="Planeswalker name"
-                type="text"
-                value={username}
-              />
-            </div>
-            <p className="help">6 to 15 letters or numbers.</p>
-          </div>
+          <MarkedFieldsAlert errors={fieldErrors} />
 
-          <div className="field">
-            <label className="label" htmlFor="signup-password">
-              Password
-            </label>
-            <div className="control">
-              <input
-                autoComplete="new-password"
-                className="input arcane-input"
-                id="signup-password"
-                maxLength={128}
-                onChange={(event) => setPassword(event.target.value)}
-                placeholder="Password"
-                type="password"
-                value={password}
-              />
-            </div>
-            <p className="help">{PASSWORD_HELP}</p>
-          </div>
+          <AuthField
+            autoComplete="username"
+            className="input arcane-input"
+            error={fieldErrors.username}
+            help={USERNAME_HELP}
+            id="signup-username"
+            label="Username"
+            maxLength={15}
+            onChange={(event) => setUsername(event.target.value)}
+            placeholder="Planeswalker name"
+            type="text"
+            value={username}
+          />
 
-          <div className="field">
-            <label className="label" htmlFor="signup-confirm-password">
-              Confirm password
-            </label>
-            <div className="control">
-              <input
-                autoComplete="new-password"
-                className="input arcane-input"
-                id="signup-confirm-password"
-                maxLength={128}
-                onChange={(event) => setConfirmPassword(event.target.value)}
-                placeholder="Confirm password"
-                type="password"
-                value={confirmPassword}
-              />
-            </div>
-          </div>
+          <AuthField
+            autoComplete="new-password"
+            className="input arcane-input"
+            error={fieldErrors.password}
+            help={PASSWORD_HELP}
+            id="signup-password"
+            label="Password"
+            onChange={(event) => setPassword(event.target.value)}
+            placeholder="Password"
+            type="password"
+            value={password}
+          />
 
-          {errorMessage ? <p className="help is-danger">{errorMessage}</p> : null}
+          <AuthField
+            autoComplete="new-password"
+            className="input arcane-input"
+            error={fieldErrors.confirmPassword}
+            id="signup-confirm-password"
+            label="Confirm password"
+            onChange={(event) => setConfirmPassword(event.target.value)}
+            placeholder="Confirm password"
+            type="password"
+            value={confirmPassword}
+          />
 
           <div className="field is-grouped is-align-items-center psl-form-actions login-action-row">
             <div className="control">
@@ -195,19 +212,20 @@ export function SignupPage() {
   );
 }
 
-function validateSignup(username: string, password: string, confirmPassword: string): string | null {
+// The server's username rule (validate_public_username, auth/services.py), so a refusal shows before the confirm step.
+// The password fields have no maxLength: it would cut a longer paste without a word (#752).
+function validateSignup(username: string, password: string, confirmPassword: string): FieldErrors {
+  const errors: FieldErrors = {};
   if (!/^[A-Za-z0-9]{6,15}$/.test(username.trim())) {
-    return USERNAME_HELP;
+    errors.username = "Username must be 6 to 15 letters or numbers.";
+  } else if (/admin|commissioner/i.test(username)) {
+    errors.username = 'Usernames can\'t contain "admin" or "commissioner".';
   }
-  if (password.length < 8 || password.length > 128) {
-    return PASSWORD_HELP;
+  if (passwordLength(password) < 8 || passwordLength(password) > 128) {
+    errors.password = PASSWORD_HELP;
   }
   if (password !== confirmPassword) {
-    return "Passwords must match.";
+    errors.confirmPassword = "Passwords must match.";
   }
-  return null;
-}
-
-function safeFormError(): string {
-  return "We could not complete that request. Please try again.";
+  return errors;
 }

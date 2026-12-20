@@ -129,6 +129,9 @@
   --psl-dot-good: #7fb08a;
   --psl-dot-bad: #d26a4b;
   --psl-warning-text: #f0cf8a;
+  /* The sign-in mockup's done icon and a refused field's reason (#752). */
+  --psl-result-done-text: #b9dcbf;
+  --psl-field-reason-text: #f0b49f;
   --psl-emblem-bg: radial-gradient(circle at 30% 30%, #3a2a14, #120d08);
   --psl-emblem-text: #dfbd79;
   --psl-row-line: color-mix(in srgb, var(--accent-gold) 8%, transparent);
@@ -206,6 +209,8 @@
   --psl-deck-link: #274d73;
   --psl-dot-good: #2d5f3f;
   --psl-dot-bad: #a8503d;
+  --psl-result-done-text: #2d5f3f;
+  --psl-field-reason-text: #873b2c;
   --psl-warning-text: #704f18;
 }
 
@@ -2310,6 +2315,13 @@ a.button:where(:hover, :focus-visible) {
 .button.is-medium {
   min-block-size: 2.5rem;
   padding: 0 1.125rem;
+  font-size: 0.875rem;
+}
+
+/* The sign-in mockup's .btn.wide: 42px and as wide as its card (#752). */
+.button.psl-button-wide {
+  width: 100%;
+  min-block-size: 2.625rem;
   font-size: 0.875rem;
 }
 
@@ -8434,6 +8446,123 @@ html.psl-document-vault {
 .login-error {
   margin-top: 1rem;
   padding: 0.75rem 1rem;
+}
+
+/* A refused sign-in field and its reason, the sign-in mockup's .ac-in.bad and small.bad (#752). The focus ring stays. */
+.psl-auth-form .input.is-refused {
+  border-color: var(--psl-dot-bad);
+}
+
+.psl-auth-form .input.is-refused:not(:focus) {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--psl-dot-bad) 20%, transparent);
+}
+
+.psl-auth-form .psl-field-reason {
+  color: var(--psl-field-reason-text);
+  font-size: 0.78125rem;
+  line-height: 1.4;
+}
+
+/* "Fix the marked field." at the top of the form: the mockup's .ac-alert, on the shared error box (#752). */
+.psl-match-inline.psl-auth-alert {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+  padding: 0.5625rem 0.75rem;
+  line-height: 1.4;
+}
+
+.psl-auth-alert svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+/* The page that replaces a finished sign-in form (#752): the sign-in mockup's .ac-card, .ac-done and .ac-alt. */
+.psl-auth-result {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: 100%;
+  max-width: 26.25rem;
+  margin: 0 auto;
+  padding: 1.375rem 1.5rem 1.25rem;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 16px;
+  background: var(--psl-panel-bg);
+  box-shadow: 0 18px 44px var(--shadow-color);
+}
+
+.psl-auth-result-icon {
+  display: grid;
+  width: 3rem;
+  height: 3rem;
+  place-items: center;
+  align-self: center;
+  border: 1px solid var(--psl-step-done-border);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent-green) 20%, transparent);
+  color: var(--psl-result-done-text);
+}
+
+.psl-auth-result-icon.is-info {
+  border-color: var(--psl-chip-blue-border);
+  background: color-mix(in srgb, var(--accent-blue) 16%, transparent);
+  color: var(--psl-info-text);
+}
+
+.psl-auth-result-icon.is-warn {
+  border-color: color-mix(in srgb, var(--psl-dot-bad) 70%, transparent);
+  background: var(--psl-banner-red-bg);
+  color: var(--psl-error-text);
+}
+
+.psl-auth-result h1 {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: normal;
+  text-align: center;
+}
+
+/* Focused only by the page, to be read out, never by Tab. */
+.psl-auth-result h1:focus {
+  outline: none;
+}
+
+/* A long username or email wraps inside the card. */
+.psl-auth-result p {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.psl-auth-result p b {
+  color: var(--psl-text);
+  font-weight: 600;
+}
+
+.psl-auth-result-alt {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 0.375rem;
+  color: var(--psl-text-muted);
+  font-size: 0.84375rem;
+  line-height: normal;
+}
+
+.psl-auth-result-alt a {
+  color: var(--accent-gold-hover);
+}
+
+@media screen and (max-width: 768px) {
+  .psl-auth-result {
+    padding: 1.125rem 1rem;
+  }
 }
 
 @media screen and (max-width: 480px) {
