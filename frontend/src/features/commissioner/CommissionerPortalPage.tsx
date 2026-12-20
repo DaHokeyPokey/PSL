@@ -103,7 +103,9 @@ export function CommissionerPortalPage() {
   // The dashboard's last answer, shared so the sidebar can name its focus season on every page (#724). null until it
   // loads, when that fails, and once a page changes something that can move the focus.
   const [dashboard, setDashboard] = useState<CommissionerDashboardResponse | null>(null);
-  // The season the Manage or Rules page loaded last.
+  // Advanced when the answer is dropped, so a request still on its way is dropped too and asked again.
+  const [dashboardLoadKey, setDashboardLoadKey] = useState(0);
+  // The season whose Manage or Rules page is open, once it loads.
   const [openedSeason, setOpenedSeason] = useState<SeasonDetail | null>(null);
   const rulesSeasonId = section === "rules" ? seasonId : undefined;
   const manageSeasonId = section === "manage" ? seasonId : undefined;
@@ -139,7 +141,10 @@ export function CommissionerPortalPage() {
     return () => {
       isMounted = false;
     };
-  }, [activeSection, dashboard]);
+  }, [activeSection, dashboard, dashboardLoadKey]);
+
+  // Kept between one season's two pages, and forgotten on leaving them: Back can return to a season that is gone.
+  useEffect(() => () => setOpenedSeason(null), [seasonId]);
 
   if (seasonId !== undefined && isDashboardActive) {
     return <Navigate replace to="/commissioner" />;
@@ -150,7 +155,10 @@ export function CommissionerPortalPage() {
   const sidebarSeason =
     seasonId === undefined ? focusSeason : [openedSeason, focusSeason].find((season) => season?.id === seasonId);
   const sidebarSeasonPath = sidebarSeason ? `/commissioner/seasons/${encodeURIComponent(sidebarSeason.id)}` : "";
-  const forgetDashboard = () => setDashboard(null);
+  const forgetDashboard = () => {
+    setDashboard(null);
+    setDashboardLoadKey((key) => key + 1);
+  };
 
   return (
     <section className="section psl-page-section psl-commissioner-page">
@@ -217,7 +225,12 @@ export function CommissionerPortalPage() {
               seasonId={manageSeasonId}
             />
           ) : (
-            <CommissionerDashboard lastDashboard={dashboard} setDashboard={setDashboard} />
+            <CommissionerDashboard
+              lastDashboard={dashboard}
+              loadKey={dashboardLoadKey}
+              onForget={forgetDashboard}
+              setDashboard={setDashboard}
+            />
           )}
         </div>
       </div>
@@ -256,9 +269,14 @@ function SidebarItem({
 
 function CommissionerDashboard({
   lastDashboard,
+  loadKey,
+  onForget,
   setDashboard
 }: {
   lastDashboard: CommissionerDashboardResponse | null;
+  loadKey: number;
+  // Drops the answer and loads it again.
+  onForget: () => void;
   setDashboard: Dispatch<SetStateAction<CommissionerDashboardResponse | null>>;
 }) {
   const navigate = useNavigate();
@@ -266,7 +284,6 @@ function CommissionerDashboard({
   // Each visit loads it again. Until then the last answer only names the sidebar's season: nothing of it loads or shows.
   const dashboard = isLoading ? null : lastDashboard;
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [dashboardLoadKey, setDashboardLoadKey] = useState(0);
   const dashboardRef = useRef<HTMLElement>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -331,16 +348,24 @@ function CommissionerDashboard({
     return () => {
       isMounted = false;
     };
-  }, [dashboardLoadKey, setDashboard]);
+  }, [loadKey, setDashboard]);
 
   // After a cancel or a failed load (#723). The last season is dropped first, so nothing of it loads or shows under the
   // next one. The button pressed goes away, so the focus moves to the page's section, the same element in every state.
   function reloadDashboard() {
     dashboardRef.current?.focus();
-    setDashboard(null);
+    onForget();
     setLoadError(null);
     setIsLoading(true);
-    setDashboardLoadKey((key) => key + 1);
+  }
+
+  // After a change made here. An answer that arrives once the viewer left is dropped: another page may have changed the
+  // seasons since.
+  async function refreshDashboard() {
+    const response = await loadCommissionerDashboard();
+    if (dashboardRef.current) {
+      setDashboard(response);
+    }
   }
 
   // The league date playoff prep reads, again on focus so a tab left open past midnight moves on (#679).
@@ -633,7 +658,7 @@ function CommissionerDashboard({
       }
       // A listed season: the focus and the list recompute, and it may now need Archive (#628).
       try {
-        setDashboard(await loadCommissionerDashboard());
+        await refreshDashboard();
         setNotice("Catch-up finished.");
       } catch {
         setNotice("Catch-up finished. Reload the page to see the latest dashboard.");
@@ -688,7 +713,7 @@ function CommissionerDashboard({
     setScheduleReloadKey((key) => key + 1);
     setStandingsReloadKey((key) => key + 1);
     try {
-      setDashboard(await loadCommissionerDashboard());
+      await refreshDashboard();
       return undefined;
     } catch {
       return `${success} Reload the page to see the latest dashboard.`;

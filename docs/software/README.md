@@ -279,7 +279,7 @@ The app sets baseline browser hardening headers, including HSTS outside local en
 
 The Commissioner portal uses existing PSL styling and is organized as an operational control panel:
 
-- `/commissioner` focuses current, upcoming, or recently completed season data.
+- `/commissioner` focuses the current season, otherwise the latest completed one, otherwise the next upcoming one.
 - The current-season panel summarizes season identity, status, current week, schedule/compliance/standings signals, metrics, attention items, and actions.
 - Standings and schedule views are integrated with existing season data.
 - Create Season uses grouped set selectors. Primary deck set is single-select. Additional sets are multi-select and persist through `additional_selected_set_ids`; the first one is also sent as `secondary_selected_set_id`.
