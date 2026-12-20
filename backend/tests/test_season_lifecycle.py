@@ -21,6 +21,8 @@ from app.modules.seasons.models import (
     SeasonInvite,
     SeasonInviteStatus,
     SeasonMatch,
+    SeasonMatchResult,
+    SeasonMatchResultStatus,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
@@ -1037,10 +1039,25 @@ class ScheduleRoundsSession(FakeSeasonSession):
         self.schedules = schedules
         self.rounds = rounds
         self.matches: list[SeasonMatch] = []
+        self.match_results: list[SeasonMatchResult] = []
+        # The match and attempt of each result entry.
+        self.entries: list[tuple[uuid.UUID, int]] = []
 
     async def execute(self, statement: object) -> FakeExecuteResult:
         sql = str(statement)
         params = cast(ClauseElement, statement).compile().params
+        if sql.startswith("SELECT season_match_results."):
+            return FakeExecuteResult(
+                [
+                    match_result
+                    for match_result in self.match_results
+                    if match_result.match_id in params["match_id_1"]
+                ]
+            )
+        if sql.startswith("SELECT season_result_submissions."):
+            return FakeExecuteResult(
+                [entry for entry in self.entries if entry[0] in params["match_id_1"]]
+            )
         if sql.startswith("SELECT season_schedules."):
             return FakeExecuteResult(
                 [schedule for schedule in self.schedules if schedule.kind is params["kind_1"]]
@@ -1462,10 +1479,24 @@ def test_a_settings_save_that_moves_no_round_keeps_every_agreed_time() -> None:
     assert "cleared_agreed_times" not in _settings_audit(db)
 
 
-def test_dating_a_published_schedule_clears_agreed_times_outside_its_rounds_but_no_played_one() -> (
-    None
-):
-    # With no dates yet, its rounds took any day. An entry fixes its match's time (#737).
+# Each match's result on its second attempt, the attempts with an entry, and whether one was ever
+# entered: a withdrawal and a reset keep that timestamp, and a direct forfeit never sets it, so
+# it can't tell which times are fixed. The setter's matrix is in test_schedule_services.py.
+_STANDING_RESULTS: dict[str, tuple[SeasonMatchResultStatus | None, tuple[int, ...], bool]] = {
+    "no-result": (None, (), False),
+    "entry-withdrawn": (SeasonMatchResultStatus.PENDING, (), True),
+    "reset": (SeasonMatchResultStatus.PENDING, (1,), True),
+    "entry-waiting": (SeasonMatchResultStatus.PENDING, (1, 2), True),
+    "confirmed": (SeasonMatchResultStatus.CONFIRMED, (2,), True),
+    "disputed": (SeasonMatchResultStatus.DISPUTED, (2,), True),
+    "direct-forfeit": (SeasonMatchResultStatus.FORFEIT, (), False),
+    "cancelled": (SeasonMatchResultStatus.CANCELLED, (), False),
+}
+
+
+def test_dating_a_published_schedule_clears_only_the_agreed_times_that_can_still_change() -> None:
+    # With no dates yet, its rounds took any day. The setter's rule says which times are fixed
+    # (#737): a current entry or a final result keeps its date, time and setter.
     season = _season(uuid.uuid4(), None, status=SeasonStatus.SCHEDULED, season_start_date=None)
     db = _dates_session(
         season,
@@ -1477,20 +1508,36 @@ def test_dating_a_published_schedule_clears_agreed_times_outside_its_rounds_but_
         ),
     )
     first = db.rounds[0]
-    db.matches = [
-        _agreed_match(first, date(2099, 6, 7)),
-        _agreed_match(first, date(2099, 6, 8)),
-        _agreed_match(first, date(2099, 6, 8), entered=True),
-    ]
+    in_the_round = datetime(2099, 6, 7, 23, 0, tzinfo=UTC)
+    outside = datetime(2099, 6, 8, 23, 0, tzinfo=UTC)
+    db.matches = [_agreed_match(first, date(2099, 6, 7), in_the_round)]
+    for status, entry_attempts, entered in _STANDING_RESULTS.values():
+        match = _agreed_match(first, date(2099, 6, 8), outside, entered=entered)
+        db.matches.append(match)
+        db.entries += [(match.id, attempt) for attempt in entry_attempts]
+        if status is not None:
+            db.match_results.append(
+                SeasonMatchResult(
+                    id=uuid.uuid4(), match_id=match.id, status=status, attempt_number=2
+                )
+            )
 
     asyncio.run(_save_settings(db, season, season_start_date=date(2099, 6, 1)))
 
-    assert _agreements(db) == [
-        (date(2099, 6, 7), None, True),
-        (None, None, False),
-        (date(2099, 6, 8), None, True),
-    ]
-    assert _settings_audit(db)["cleared_agreed_times"] == 1
+    cleared = (None, None, False)
+    kept = (date(2099, 6, 8), outside, True)
+    assert dict(zip(["in-the-round", *_STANDING_RESULTS], _agreements(db), strict=True)) == {
+        "in-the-round": (date(2099, 6, 7), in_the_round, True),
+        "no-result": cleared,
+        "entry-withdrawn": cleared,
+        "reset": cleared,
+        "entry-waiting": kept,
+        "confirmed": kept,
+        "disputed": kept,
+        "direct-forfeit": kept,
+        "cancelled": kept,
+    }
+    assert _settings_audit(db)["cleared_agreed_times"] == 3
 
 
 class CatchUpSettingsSession(ScheduleRoundsSession):

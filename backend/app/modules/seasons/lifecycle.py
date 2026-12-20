@@ -56,6 +56,7 @@ from app.modules.vault.services import (
     move_ended_season_cards_to_profile_vaults,
 )
 
+from .schedules import _load_time_fixed_match_ids
 from .shared import (
     ARCHIVE_GRACE_PERIOD,
     ENDED_SEASON_STATUSES,
@@ -787,16 +788,18 @@ async def _clear_agreements_outside_rounds(
     *,
     rounds: list[SeasonScheduleRound],
 ) -> int:
-    """Clears the agreed times these moved rounds no longer hold (#813), and counts them. A match
-    with a result entered keeps its own, as set_agreed_match_time does (#737)."""
+    """Clears the agreed times these moved rounds no longer hold (#813), and counts them. A time
+    set_agreed_match_time would refuse to change stays."""
     if not rounds:
         return 0
     first_days = {round_record.id: round_record.round_start_date for round_record in rounds}
     result = await db.execute(select(SeasonMatch).where(SeasonMatch.round_id.in_(first_days)))
+    matches = cast(list[SeasonMatch], result.scalars().all())
+    fixed = await _load_time_fixed_match_ids(db, match_ids={match.id for match in matches})
     return sum(
         _clear_agreement_outside_round(match, first_day=first_days[match.round_id])
-        for match in cast(list[SeasonMatch], result.scalars().all())
-        if match.result_activity_started_at is None
+        for match in matches
+        if match.id not in fixed
     )
 
 

@@ -78,6 +78,7 @@ from app.modules.profile import services as profile_services
 from app.modules.sandbox import complete_week as sandbox_complete_week
 from app.modules.sandbox import services as sandbox_services
 from app.modules.sandbox import week_results as sandbox_week_results
+from app.modules.seasons import lifecycle as season_lifecycle
 from app.modules.seasons import playoffs as playoff_services
 from app.modules.seasons import results as result_services
 from app.modules.seasons import schedules as schedule_services
@@ -3317,6 +3318,129 @@ def test_publish_schedule_rereads_a_commissioner_flag_changed_after_the_season_w
         assert "schedule_membership_changed" in error.value.blockers
 
     integration_loop.run_until_complete(check_publication())
+
+
+@pytest.mark.usefixtures("postgres_engine")
+@pytest.mark.parametrize("settings_first", [True, False], ids=["settings-first", "agreement-first"])
+@pytest.mark.parametrize("in_the_round", [True, False], ids=["in-the-round", "outside-it"])
+def test_dating_a_round_while_a_player_agrees_a_day_leaves_no_day_outside_it_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+    settings_first: bool,
+    in_the_round: bool,
+) -> None:
+    # Rows use unique ids and the schema is dropped at module teardown, so there is no cleanup.
+    sessionmaker = db_session.get_sessionmaker()
+    # A Monday, in a year of its own for each case: live seasons can't overlap.
+    first_day = date(2099, 6, 1) + timedelta(weeks=52 * (2 * settings_first + in_the_round))
+    agreed_on = first_day + timedelta(days=6 if in_the_round else 7)
+    # The evening of that day in New York.
+    agreed_at = datetime(agreed_on.year, agreed_on.month, agreed_on.day, 23, 0, tzinfo=UTC)
+    first_is_paused, resume = asyncio.Event(), asyncio.Event()
+    # The settings save pauses with its round dated, the agreement with its day written; neither
+    # has committed or written a row that points at the season.
+    owner: Any = season_lifecycle if settings_first else schedule_services
+    step_name = (
+        "_clear_agreements_outside_rounds" if settings_first else "_notify_agreed_time_recipients"
+    )
+    step = getattr(owner, step_name)
+
+    async def pause_then_step(*args: Any, **kwargs: Any) -> Any:
+        first_is_paused.set()
+        await resume.wait()
+        return await step(*args, **kwargs)
+
+    monkeypatch.setattr(owner, step_name, pause_then_step)
+
+    async def race() -> None:
+        world = await _seed_sandbox_week(sessionmaker)
+        async with sessionmaker.begin() as session:
+            # A published schedule with no dates yet takes any day.
+            season = await session.get(Season, world.season_id)
+            round_record = await session.get(SeasonScheduleRound, world.round_id)
+            assert season is not None
+            assert round_record is not None
+            season.season_start_date = round_record.round_start_date = None
+            season.week_start_day = WeekDay.MONDAY
+            season.season_end_date = first_day + timedelta(weeks=13)
+            season.playoff_start_date = first_day + timedelta(weeks=14)
+            season.playoff_end_date = None
+            settings = {
+                field: getattr(season, field)
+                for field in (
+                    "selected_set_id",
+                    "secondary_selected_set_id",
+                    "week_start_day",
+                    "business_timezone",
+                    "season_end_date",
+                    "playoff_start_date",
+                    "playoff_end_date",
+                    "playoff_slots",
+                    "participant_limit",
+                    "include_commissioner_as_member",
+                    "deck_minimum_size",
+                    "initial_pack_count",
+                    "season_pack_count",
+                    "secondary_season_pack_count",
+                    "max_copies_per_card",
+                )
+            }
+
+        async def date_the_round() -> None:
+            async with sessionmaker() as session:
+                await season_services.update_season_settings(
+                    session,
+                    season_id=world.season_id,
+                    actor_user_id=world.commissioner_id,
+                    actor_is_admin=False,
+                    name=None,
+                    season_start_date=first_day,
+                    **settings,
+                )
+
+        async def agree() -> None:
+            async with sessionmaker() as session:
+                await schedule_services.set_agreed_match_time(
+                    session,
+                    season_id=world.season_id,
+                    match_id=world.match_id,
+                    actor_user_id=world.one_id,
+                    actor_global_roles=(),
+                    agreed_match_time_at=agreed_at,
+                )
+
+        first, second = (date_the_round, agree) if settings_first else (agree, date_the_round)
+        first_task = asyncio.create_task(first())
+        await asyncio.wait_for(first_is_paused.wait(), timeout=30)
+        second_task = asyncio.create_task(second())
+        # With the season lock the second waits for the first; without it, it may finish at once.
+        for _ in range(200):
+            if second_task.done() or await _blocked_connection_count(sessionmaker) > 0:
+                break
+            await asyncio.sleep(0.05)
+        else:
+            pytest.fail("The second save neither finished nor waited on the first one's lock.")
+        resume.set()
+        outcomes = await asyncio.gather(first_task, second_task, return_exceptions=True)
+
+        async with sessionmaker() as session:
+            round_record = await session.get(SeasonScheduleRound, world.round_id)
+            match = await session.get(SeasonMatch, world.match_id)
+            assert round_record is not None
+            assert match is not None
+            assert round_record.round_start_date == first_day
+            stored = (
+                match.agreed_match_date,
+                match.agreed_match_time_at,
+                match.agreed_match_time_set_by_user_id,
+            )
+        refused = settings_first and not in_the_round
+        assert (stored, [getattr(outcome, "code", outcome) for outcome in outcomes]) == (
+            (agreed_on, agreed_at, world.one_id) if in_the_round else (None, None, None),
+            [None, "agreed_date_outside_round" if refused else None],
+        )
+
+    integration_loop.run_until_complete(race())
 
 
 @pytest.mark.usefixtures("postgres_engine")

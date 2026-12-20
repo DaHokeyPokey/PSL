@@ -698,6 +698,22 @@ async def _load_entered_match_ids(
     return {match_id for match_id, attempt in rows.all() if attempts[match_id] == attempt}
 
 
+async def _load_time_fixed_match_ids(
+    db: ScheduleDbSession,
+    *,
+    match_ids: set[uuid.UUID],
+) -> set[uuid.UUID]:
+    """Matches whose agreed time is fixed (#737): a final result, or an entry on the current
+    attempt. A withdrawal or a reset frees it again until the next entry."""
+    match_results = await _load_match_results_by_match_id(db, match_ids=match_ids)
+    entered = await _load_entered_match_ids(db, match_results=match_results.values())
+    return entered | {
+        match_id
+        for match_id, match_result in match_results.items()
+        if match_result.status is not SeasonMatchResultStatus.PENDING
+    }
+
+
 def _display_name(user: User | None) -> str:
     if user is None:
         return "Player"
@@ -1822,7 +1838,8 @@ async def set_agreed_match_time(
     its date; no date and no time clears both. The date must be one of the round's (#813)."""
     try:
         actor_is_admin = _is_admin(actor_global_roles)
-        season = await _load_season(db, season_id=season_id)
+        # A settings save dates rounds under this lock, so the round read below is final (#813).
+        season = await _load_season(db, season_id=season_id, for_update=True)
         if season is None:
             raise ScheduleNotFoundError()
         await _require_member_or_admin(
@@ -1873,12 +1890,8 @@ async def set_agreed_match_time(
                 )
             agreed_match_date = time_date
         # Moving the time once a result is in would lock the page again while the entry's
-        # deadline runs (#737): any entry, or a final result, fixes it.
-        match_results = await _load_match_results_by_match_id(db, match_ids={match.id})
-        if match_results and (
-            match_results[match.id].status is not SeasonMatchResultStatus.PENDING
-            or await _load_entered_match_ids(db, match_results=match_results.values())
-        ):
+        # deadline runs (#737).
+        if await _load_time_fixed_match_ids(db, match_ids={match.id}):
             raise ScheduleValidationError(
                 ("agreed_time_fixed",),
                 code="agreed_time_fixed",

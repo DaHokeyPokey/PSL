@@ -1909,3 +1909,22 @@ def test_clearing_an_agreed_time_works_outside_its_round() -> None:
 
     assert (cleared.agreed_match_date, cleared.agreed_match_time_at) == (None, None)
     assert db.commit_count == 1
+
+
+def test_set_agreed_match_time_locks_the_season_then_the_match_before_it_reads_the_round() -> None:
+    # A settings save dates rounds under the season lock, so the round read here is final (#813).
+    _, db, save = _published_match(
+        kind=SeasonScheduleKind.REGULAR_SEASON, first_day=date(2099, 6, 1)
+    )
+
+    save(on=date(2099, 6, 2))
+
+    statements = [str(statement) for statement in db.statements]
+    locks = [sql for sql in statements if sql.endswith("FOR UPDATE")]
+    assert [sql.split(".")[0] for sql in locks] == ["SELECT seasons", "SELECT season_matches"]
+    first_round_read = next(
+        index
+        for index, sql in enumerate(statements)
+        if sql.startswith("SELECT season_schedule_rounds.")
+    )
+    assert first_round_read > statements.index(locks[-1])
