@@ -6,10 +6,10 @@ import { verifyEmailToken } from "../../api/auth";
 import { ApiClientError } from "../../api/client";
 import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionContext";
 import { useConfirmAction } from "../../components/useConfirmAction";
+import { AuthResultCard } from "./AuthResultCard";
+import { AuthField, MarkedFieldsAlert, refusedFields, type FieldErrors } from "./authForm";
 
-interface VerificationLocationState {
-  email?: string;
-}
+const CODE_INCOMPLETE = "That code isn't complete. Paste the whole code from your email.";
 
 export function VerificationRequiredPage() {
   const [searchParams] = useSearchParams();
@@ -24,10 +24,10 @@ export function VerificationRequiredPage() {
       searchParams.get("token")?.trim() ??
       "",
   );
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const state = location.state as VerificationLocationState | null;
-  const email = session.status === "unverified" ? session.user?.email : state?.email;
+  const [isVerified, setIsVerified] = useState(false);
+  const email = session.status === "unverified" ? session.user?.email : undefined;
 
   useEffect(() => {
     if (!location.hash && !searchParams.has("token")) {
@@ -42,14 +42,15 @@ export function VerificationRequiredPage() {
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setErrorMessage(null);
 
-    if (!token.trim()) {
-      setErrorMessage("Enter the verification code from your email.");
+    // The server takes 16 characters or more (VerifyEmailRequest, auth/schemas.py).
+    if (token.trim().length < 16) {
+      setFieldErrors({ token: token.trim() ? CODE_INCOMPLETE : "Enter the verification code from your email." });
       return;
     }
 
-    // Verifying confirms first and says so in a toast, on Home when it signs the player in (#361).
+    setFieldErrors({});
+    // Verifying confirms first (#361). Signed in, a toast on Home says so; signed out, the result page does (#752).
     confirmAction({
       confirmLabel: "Verify email",
       message: "Verify your email with this code?",
@@ -60,17 +61,31 @@ export function VerificationRequiredPage() {
           const nextSession = await refreshSession();
           if (nextSession.status === "authenticated") {
             navigate("/home", { replace: true, state: { successMessage: "Email verified." } });
-            return null;
+          } else {
+            setIsVerified(true);
           }
-          return "Email verified. You can log in now.";
         } catch (error) {
-          throw new Error(error instanceof ApiClientError ? error.userMessage : safeFormError());
+          setFieldErrors(
+            error instanceof ApiClientError && error.code === "invalid_or_expired_token"
+              ? { token: "This code has expired or was already used." }
+              : refusedFields(error, { token: CODE_INCOMPLETE })
+          );
         } finally {
           setIsSubmitting(false);
         }
       },
       title: "Verify email"
     });
+  }
+
+  if (isVerified) {
+    return (
+      <AuthResultCard message="Your email is verified. Log in to continue." title="Email verified" tone="done">
+        <Link className="button is-primary psl-button-wide" to="/login">
+          Log in
+        </Link>
+      </AuthResultCard>
+    );
   }
 
   return (
@@ -87,24 +102,19 @@ export function VerificationRequiredPage() {
       </div>
 
       <form className="box psl-auth-form" onSubmit={handleSubmit}>
-        <div className="field">
-          <label className="label" htmlFor="verification-token">
-            Verification code
-          </label>
-          <div className="control">
-            <input
-              autoComplete="one-time-code"
-              className="input"
-              id="verification-token"
-              onChange={(event) => setToken(event.target.value)}
-              type="text"
-              value={token}
-            />
-          </div>
-          <p className="help">Opening the link in your verification email fills this in.</p>
-        </div>
+        <MarkedFieldsAlert errors={fieldErrors} />
 
-        {errorMessage ? <p className="help is-danger">{errorMessage}</p> : null}
+        <AuthField
+          autoComplete="one-time-code"
+          error={fieldErrors.token}
+          help="Opening the link in your verification email fills this in."
+          id="verification-token"
+          label="Verification code"
+          maxLength={512}
+          onChange={(event) => setToken(event.target.value)}
+          type="text"
+          value={token}
+        />
 
         <div className="field is-grouped is-align-items-center psl-form-actions">
           <div className="control">
@@ -118,8 +128,4 @@ export function VerificationRequiredPage() {
       </form>
     </section>
   );
-}
-
-function safeFormError(): string {
-  return "We could not complete that request. Please try again.";
 }

@@ -305,6 +305,7 @@ def test_create_account_invite_creates_placeholder_with_policy_valid_password(
     )
 
     assert preview.action_url == "http://localhost:5173/signup#token=signup-invite-token"
+    assert preview.subject == "You're invited to PSL"
     # A new address has no profile timezone, so the email shows Eastern time.
     assert preview.recipient_timezone is None
     assert len(session.added) == 1

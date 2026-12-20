@@ -2,13 +2,14 @@ import { FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { loginUser } from "../../api/auth";
-import { ApiClientError } from "../../api/client";
 import { useAuthSessionActions } from "../../app/AuthSessionContext";
+import { AuthField, formErrorMessage, MarkedFieldsAlert, type FieldErrors } from "./authForm";
 
 export function LoginPage() {
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { setSession } = useAuthSessionActions();
   const navigate = useNavigate();
@@ -16,9 +17,15 @@ export function LoginPage() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setErrorMessage(null);
+    setFieldErrors({});
 
     if (!identifier.trim() || !password) {
       setErrorMessage("Enter your email or username and password.");
+      return;
+    }
+    // Said here, not cut by a maxLength: a pasted password cut short would come back as a wrong one (#752).
+    if ([...password].length > 128) {
+      setFieldErrors({ password: "PSL passwords have 128 characters at most, and this one is longer." });
       return;
     }
 
@@ -30,11 +37,9 @@ export function LoginPage() {
       // RedirectAuthenticated handles a successful login once the session is set.
       if (nextSession.status === "unverified") {
         navigate("/verification-required", { replace: true });
-      } else if (nextSession.status === "disabled") {
-        setErrorMessage("This account cannot access PSL.");
       }
     } catch (error) {
-      setErrorMessage(error instanceof ApiClientError ? error.userMessage : safeFormError());
+      setErrorMessage(formErrorMessage(error));
     } finally {
       setIsSubmitting(false);
     }
@@ -65,46 +70,35 @@ export function LoginPage() {
             Build your Deck. Battle each season. Become a legend.
           </p>
         </div>
-        <div className="field">
-          <label className="label" htmlFor="login-identifier">
-            Username or email
-          </label>
-          <div className="control">
-            <input
-              aria-describedby="login-identifier-help"
-              aria-invalid={Boolean(errorMessage)}
-              autoComplete="username"
-              className="input arcane-input"
-              id="login-identifier"
-              onChange={(event) => setIdentifier(event.target.value)}
-              placeholder="Planeswalker name"
-              type="text"
-              value={identifier}
-            />
-          </div>
-          <p className="help" id="login-identifier-help">
-            Use your PSL username or account email.
-          </p>
-        </div>
+        <MarkedFieldsAlert errors={fieldErrors} />
 
-        <div className="field">
-          <label className="label" htmlFor="login-password">
-            Password
-          </label>
-          <div className="control">
-            <input
-              aria-describedby={errorMessage ? "login-error" : undefined}
-              aria-invalid={Boolean(errorMessage)}
-              autoComplete="current-password"
-              className="input arcane-input"
-              id="login-password"
-              onChange={(event) => setPassword(event.target.value)}
-              placeholder="Password"
-              type="password"
-              value={password}
-            />
-          </div>
-        </div>
+        <AuthField
+          aria-invalid={Boolean(errorMessage)}
+          autoComplete="username"
+          className="input arcane-input"
+          help="Use your PSL username or account email."
+          id="login-identifier"
+          label="Username or email"
+          maxLength={320}
+          onChange={(event) => setIdentifier(event.target.value)}
+          placeholder="Planeswalker name"
+          type="text"
+          value={identifier}
+        />
+
+        <AuthField
+          aria-describedby={errorMessage ? "login-error" : undefined}
+          aria-invalid={Boolean(errorMessage)}
+          autoComplete="current-password"
+          className="input arcane-input"
+          error={fieldErrors.password}
+          id="login-password"
+          label="Password"
+          onChange={(event) => setPassword(event.target.value)}
+          placeholder="Password"
+          type="password"
+          value={password}
+        />
 
         {errorMessage ? (
           <p className="notification is-danger is-light login-error" id="login-error" role="alert">
@@ -131,8 +125,4 @@ export function LoginPage() {
       </form>
     </section>
   );
-}
-
-function safeFormError(): string {
-  return "We could not complete that request. Please try again.";
 }

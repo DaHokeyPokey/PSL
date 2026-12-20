@@ -3,7 +3,7 @@ from __future__ import annotations
 import html
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Protocol
 from zoneinfo import ZoneInfo
@@ -212,6 +212,23 @@ def build_email_verification_preview(
         expires_at=expires_at,
         recipient_timezone=recipient_timezone,
     )
+
+
+def build_signup_invite_preview(
+    *,
+    recipient_email: str,
+    action_url: str,
+    expires_at: datetime,
+    recipient_timezone: str | None = None,
+) -> EmailPreview:
+    # The verification email but for its subject, which also opens the body (#752).
+    preview = build_email_verification_preview(
+        recipient_email=recipient_email,
+        action_url=action_url,
+        expires_at=expires_at,
+        recipient_timezone=recipient_timezone,
+    )
+    return replace(preview, subject="You're invited to PSL")
 
 
 def build_password_reset_preview(
