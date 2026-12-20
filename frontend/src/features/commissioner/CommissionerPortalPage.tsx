@@ -691,7 +691,8 @@ function CommissionerDashboard() {
               ...current,
               matches: current.matches.map((currentMatch) => {
                 if (currentMatch.id === updatedMatch.id) {
-                  return updatedMatch;
+                  // The answer never carries the result summary, so the match keeps its own.
+                  return { ...currentMatch, isMainTable: updatedMatch.isMainTable };
                 }
                 if (isMainTable && currentMatch.roundNumber === updatedMatch.roundNumber) {
                   return { ...currentMatch, isMainTable: false };
@@ -955,6 +956,7 @@ function CommissionerDashboard() {
       {isCurrentSeason ? (
         <DashboardPlayoffPrepSection
           bracket={playoffBracket}
+          isBracketUnknown={playoffError !== null}
           isGenerating={isGeneratingPlayoffBracket}
           isLoadingBracket={isPlayoffLoading}
           isScheduleLoading={isScheduleLoading}
@@ -1634,6 +1636,7 @@ function DashboardScheduleSection({
 
 function DashboardPlayoffPrepSection({
   bracket,
+  isBracketUnknown,
   isGenerating,
   isLoadingBracket,
   isScheduleLoading,
@@ -1648,6 +1651,8 @@ function DashboardPlayoffPrepSection({
   today
 }: {
   bracket: PlayoffBracket | null;
+  // Its load failed, so null doesn't mean there is none.
+  isBracketUnknown: boolean;
   isGenerating: boolean;
   isLoadingBracket: boolean;
   isScheduleLoading: boolean;
@@ -1673,10 +1678,13 @@ function DashboardPlayoffPrepSection({
   // Every player makes the playoffs, seeded by the standings.
   const seedPreview = standings;
   const allScheduledMatchesClosed = schedule !== null && unresolvedMatches.length === 0;
-  const canGeneratePlayoffBracket = allScheduledMatchesClosed && seedPreview.length > 0 && !isLoadingBracket;
+  const canGeneratePlayoffBracket =
+    allScheduledMatchesClosed && seedPreview.length > 0 && !isLoadingBracket && !isBracketUnknown;
   const generateTitle = canGeneratePlayoffBracket
     ? undefined
-    : "Complete match closeout and standings readiness before generating playoffs.";
+    : isBracketUnknown
+      ? "Playoff status could not be loaded. Try again in the Message center."
+      : "Complete match closeout and standings readiness before generating playoffs.";
   const lastRound = [...(schedule?.rounds ?? [])].sort((first, second) => first.roundNumber - second.roundNumber).at(-1);
 
   // Before the last week starts there is nothing to prepare, unless a bracket exists or could be generated.

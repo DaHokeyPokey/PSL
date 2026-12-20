@@ -6,6 +6,8 @@ import { confirmStep, fireConfirmStep, findLeaveDialog, findStepDialog } from ".
 import { browserCascadedValue, cascadedValue, PHONE_VIEWPORT } from "../cssCascade";
 import { MemoryDataRouter } from "../dataRouter";
 import { headingProblems } from "../headings";
+import { useEffect } from "react";
+import { useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
@@ -507,12 +509,19 @@ function createSeasonWithSetSearchFetchMock(drafts: Record<string, unknown>[] = 
     );
 }
 
-function renderAt(path: string) {
+function renderAt(path: string, onPathChange?: (path: string) => void) {
   return render(
     <MemoryDataRouter initialEntries={[path]}>
+      {onPathChange ? <PathRecorder onPathChange={onPathChange} /> : null}
       <AppRoutes />
     </MemoryDataRouter>
   );
+}
+
+function PathRecorder({ onPathChange }: { onPathChange: (path: string) => void }) {
+  const { pathname, search } = useLocation();
+  useEffect(() => onPathChange(`${pathname}${search}`), [onPathChange, pathname, search]);
+  return null;
 }
 
 // Each Before you can publish row as a screen reader reads it: its status, then its words (#688).
@@ -1577,8 +1586,14 @@ describe("Commissioner portal routes", () => {
           : jsonResponse({ error: { code: "not_found", message: "Not found." } }, { status: 404 });
       }) as unknown as typeof fetch;
       const user = userEvent.setup();
-      renderAt("/commissioner");
-      return { answers: routes, countOf: (path: string) => requests.filter((request) => request === path).length, user };
+      const onPathChange = vi.fn<(path: string) => void>();
+      renderAt("/commissioner", onPathChange);
+      return {
+        answers: routes,
+        countOf: (path: string) => requests.filter((request) => request === path).length,
+        onPathChange,
+        user
+      };
     }
 
     const scheduleSection = () => screen.findByLabelText("Current season schedule");
@@ -1607,7 +1622,7 @@ describe("Commissioner portal routes", () => {
     });
 
     it("lists a disputed match in the Message center with who disputed it, and opens it", async () => {
-      const { countOf, user } = renderDashboard({
+      const { countOf, onPathChange, user } = renderDashboard({
         [SCHEDULE]: () => threeWeeks("dispute"),
         [weekTwoResult]: () => disputedResult("match-2")
       });
@@ -1627,7 +1642,51 @@ describe("Commissioner portal routes", () => {
       expect(countOf(weekTwoResult)).toBe(1);
 
       await user.click(within(row).getByRole("button", { name: "Open match Worf vs Yar" }));
-      await waitFor(() => expect(screen.queryByRole("region", { name: "Message center" })).toBeNull());
+      await waitFor(() =>
+        expect(onPathChange).toHaveBeenLastCalledWith("/seasons/season-1/matches/match-2?from=commissioner")
+      );
+    });
+
+    it("keeps a disputed match listed when its main table is set and cleared", async () => {
+      const mainTable = `${SCHEDULE}/matches/match-2/main-table`;
+      const { answers, countOf, user } = renderDashboard({
+        [SCHEDULE]: () => threeWeeks("dispute"),
+        [weekTwoResult]: () => disputedResult("match-2")
+      });
+      // As the server answers: the match, always without its result summary.
+      const answerMainTable = async (isMainTable: boolean) => {
+        const { schedule } = (await threeWeeks().json()) as { schedule: { matches: { id: string }[] } };
+        const match = schedule.matches.find(({ id }) => id === "match-2");
+        return jsonResponse({ match: { ...match, is_main_table: isMainTable } });
+      };
+
+      const center = await messageCenter();
+      await within(center).findByText("Yar disputed the result Worf entered · Mon, Jun 15");
+      const row = within(center).getByRole("listitem");
+      const checkbox = within(await scheduleSection()).getByRole("checkbox", {
+        name: "Main table Worf vs Yar"
+      }) as HTMLInputElement;
+      expect(checkbox.checked).toBe(false);
+
+      for (const [isMainTable, step, success] of [
+        [true, "Set main table", "Main table updated."],
+        [false, "Clear main table", "Main table cleared."]
+      ] as const) {
+        answers[mainTable] = () => answerMainTable(isMainTable);
+        await user.click(checkbox);
+        await confirmStep(user, step);
+
+        expect(await screen.findByText(success)).toBeTruthy();
+        expect(checkbox.checked).toBe(isMainTable);
+        expect(within(center).getByRole("button", { name: "Disputes · 1" })).toBeTruthy();
+        expect(within(center).getByRole("listitem")).toBe(row);
+        expect(within(row).getByText("Week 2 · Worf vs Yar")).toBeTruthy();
+        expect(within(row).getByRole("button", { name: "Open match Worf vs Yar" })).toBeTruthy();
+      }
+      expect(countOf(mainTable)).toBe(2);
+      for (const path of [DASHBOARD, SCHEDULE, weekTwoResult]) {
+        expect(countOf(path)).toBe(1);
+      }
     });
 
     it("lists a disputed playoff match by its round's name, without the line when its result can't load", async () => {
@@ -1635,7 +1694,7 @@ describe("Commissioner portal routes", () => {
         playoff_bracket: { matches: Record<string, unknown>[] };
       };
       bracket.playoff_bracket.matches[0].result_status = "dispute";
-      const { countOf } = renderDashboard({
+      const { countOf, onPathChange, user } = renderDashboard({
         [PLAYOFFS]: () => jsonResponse(bracket),
         "/api/v1/seasons/season-1/matches/match-5/result": serverError
       });
@@ -1646,7 +1705,12 @@ describe("Commissioner portal routes", () => {
       expect(within(row).getByText("Semifinal · Worf vs Yar")).toBeTruthy();
       await waitFor(() => expect(countOf("/api/v1/seasons/season-1/matches/match-5/result")).toBe(1));
       expect(within(row).queryByText(/disputed the result/)).toBeNull();
-      expect(within(row).getByRole("button", { name: "Open match Worf vs Yar" })).toBeTruthy();
+
+      // The match's page, not the bracket slot's (playoff-match-1).
+      await user.click(within(row).getByRole("button", { name: "Open match Worf vs Yar" }));
+      await waitFor(() =>
+        expect(onPathChange).toHaveBeenLastCalledWith("/seasons/season-1/matches/match-5?from=commissioner")
+      );
     });
 
     it("says when nothing is disputed, and that Ask a commissioner isn't built yet", async () => {
@@ -1762,6 +1826,29 @@ describe("Commissioner portal routes", () => {
       expect(await within(center).findByRole("button", { name: "Disputes · 0" })).toBeTruthy();
       expect(screen.queryByText("Playoff status could not be loaded.")).toBeNull();
       expect(countOf(SCHEDULE)).toBe(1);
+    });
+
+    it("offers no Generate playoff bracket while the bracket is unknown, until Try again finds none", async () => {
+      const { schedule } = (await threeWeeks().json()) as { schedule: { matches: object[] } };
+      const closed = {
+        schedule: { ...schedule, matches: schedule.matches.map((match) => ({ ...match, status: "completed" })) }
+      };
+      const { answers, user } = renderDashboard({ [PLAYOFFS]: serverError, [SCHEDULE]: () => jsonResponse(closed) });
+
+      const prep = await screen.findByRole("region", { name: "Playoff closeout and prep" });
+      const center = await messageCenter();
+      expect(await within(prep).findByText("Ready for approval review")).toBeTruthy();
+      expect(await within(prep).findByRole("table", { name: "Seed preview" })).toBeTruthy();
+      expect(await within(center).findByText("Playoff status could not be loaded.")).toBeTruthy();
+      const generate = within(prep).getByRole("button", { name: "Generate playoff bracket" }) as HTMLButtonElement;
+      expect(generate.disabled).toBe(true);
+      expect(generate.title).toBe("Playoff status could not be loaded. Try again in the Message center.");
+
+      answers[PLAYOFFS] = () =>
+        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 });
+      await user.click(within(center).getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(generate.disabled).toBe(false));
+      expect(generate.title).toBe("");
     });
 
     it("shows failed standings with Try again, which loads only them", async () => {
