@@ -292,11 +292,12 @@ def _hand_ordered_draft_session(
     season_status: SeasonStatus = SeasonStatus.ACTIVE,
     reopened: bool = True,
     old_pairs: tuple[tuple[int, int, int], ...] = ((1, 2, 5), (1, 0, 4)),
+    playoff_start_date: date = date(2099, 9, 7),
 ) -> tuple[DeleteRecordingPlayoffSession, Season, User, tuple[User, ...], SeasonPlayoffBracket]:
     """A session for generating over a six-player draft whose old season matches are
     `old_pairs` of (round number, player one index, player two index)."""
     actor = _user(0, username="commissioner")
-    season = _season(actor.id, status=season_status)
+    season = _season(actor.id, status=season_status, playoff_start_date=playoff_start_date)
     manager = _participant(
         season_id=season.id,
         user_id=actor.id,
@@ -368,6 +369,7 @@ def _regenerate_hand_ordered_draft(
     *,
     reopened: bool = True,
     old_pairs: tuple[tuple[int, int, int], ...] = ((1, 2, 5), (1, 0, 4)),
+    playoff_start_date: date = date(2099, 9, 7),
 ) -> tuple[
     PlayoffBracketResult,
     DeleteRecordingPlayoffSession,
@@ -379,6 +381,7 @@ def _regenerate_hand_ordered_draft(
     db, season, actor, users, old_bracket = _hand_ordered_draft_session(
         reopened=reopened,
         old_pairs=old_pairs,
+        playoff_start_date=playoff_start_date,
     )
     result = asyncio.run(
         generate_playoff_bracket(
@@ -448,6 +451,7 @@ def test_generating_again_keeps_an_agreed_time_only_where_the_same_pairing_survi
     ) == (None, None, None)
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert audit_logs[0].metadata_json["carried_agreed_times"] == 1
+    assert audit_logs[0].metadata_json["cleared_agreed_times"] == 1
 
 
 def test_generating_again_matches_agreed_times_by_round_and_pair_whatever_the_sides() -> None:
@@ -470,6 +474,48 @@ def test_generating_again_matches_agreed_times_by_round_and_pair_whatever_the_si
         swapped_sides.agreed_match_time_at,
         swapped_sides.agreed_match_time_set_by_user_id,
     ) == (_AGREED_ON, None, users[4].id)
+
+
+@pytest.mark.parametrize(
+    ("playoff_start_date", "keeps"),
+    [
+        # Round 1's first and last day can be the agreed one, Sep 9.
+        (date(2099, 9, 9), True),
+        (date(2099, 9, 3), True),
+        (date(2099, 9, 10), False),
+        (date(2099, 9, 2), False),
+    ],
+)
+def test_generating_again_drops_an_agreed_time_outside_the_moved_round(
+    playoff_start_date: date, keeps: bool
+) -> None:
+    # 3 v 6 and 4 v 5 both meet again in round 1, with a time and with only a date (#813).
+    _, db, users, _ = _regenerate_hand_ordered_draft(
+        old_pairs=((1, 2, 5), (1, 3, 4)), playoff_start_date=playoff_start_date
+    )
+
+    agreements = {
+        match.player_one_user_id: (
+            match.agreed_match_date,
+            match.agreed_match_time_at,
+            match.agreed_match_time_set_by_user_id,
+        )
+        for match in db.added
+        if isinstance(match, SeasonMatch)
+    }
+    assert agreements == (
+        {
+            users[2].id: (_AGREED_ON, _AGREED_AT, users[2].id),
+            users[3].id: (_AGREED_ON, None, users[3].id),
+        }
+        if keeps
+        else {users[2].id: (None, None, None), users[3].id: (None, None, None)}
+    )
+    [audit] = [item for item in db.added if isinstance(item, AuditLog)]
+    assert (
+        audit.metadata_json["carried_agreed_times"],
+        audit.metadata_json["cleared_agreed_times"],
+    ) == ((2, 0) if keeps else (0, 2))
 
 
 def test_generating_is_refused_in_an_archived_season_and_keeps_its_draft_bracket() -> None:

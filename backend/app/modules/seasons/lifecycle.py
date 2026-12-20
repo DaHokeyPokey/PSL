@@ -56,6 +56,7 @@ from app.modules.vault.services import (
     move_ended_season_cards_to_profile_vaults,
 )
 
+from .schedules import _load_time_fixed_match_ids
 from .shared import (
     ARCHIVE_GRACE_PERIOD,
     ENDED_SEASON_STATUSES,
@@ -88,6 +89,7 @@ from .shared import (
     _build_detail_result,
     _business_today,
     _catch_up_current_week,
+    _clear_agreement_outside_round,
     _count_active_members,
     _date_on_or_after_week_day,
     _has_published_regular_schedule,
@@ -781,6 +783,26 @@ async def _load_published_schedule_last_round(
     return cast(int | None, result.scalars().first())
 
 
+async def _clear_agreements_outside_rounds(
+    db: SeasonDbSession,
+    *,
+    rounds: list[SeasonScheduleRound],
+) -> int:
+    """Clears the agreed times these moved rounds no longer hold (#813), and counts them. A time
+    set_agreed_match_time would refuse to change stays."""
+    if not rounds:
+        return 0
+    first_days = {round_record.id: round_record.round_start_date for round_record in rounds}
+    result = await db.execute(select(SeasonMatch).where(SeasonMatch.round_id.in_(first_days)))
+    matches = cast(list[SeasonMatch], result.scalars().all())
+    fixed = await _load_time_fixed_match_ids(db, match_ids={match.id for match in matches})
+    return sum(
+        _clear_agreement_outside_round(match, first_day=first_days[match.round_id])
+        for match in matches
+        if match.id not in fixed
+    )
+
+
 async def update_season_settings(
     db: SeasonDbSession,
     *,
@@ -1115,6 +1137,9 @@ async def update_season_settings(
             round_record.round_start_date = playoffs._round_start_date(
                 season, round_record.round_number
             )
+        cleared_agreed_times = await _clear_agreements_outside_rounds(
+            db, rounds=[*regular_rounds_to_redate, *playoff_rounds_to_redate]
+        )
         await db.execute(
             delete(SeasonAdditionalSet).where(SeasonAdditionalSet.season_id == season.id)
         )
@@ -1139,7 +1164,8 @@ async def update_season_settings(
             season_id=season.id,
             request_id=request_id,
             metadata={"changed_fields": changed_fields}
-            | ({"pack_changes": pack_changes} if pack_changes else {}),
+            | ({"pack_changes": pack_changes} if pack_changes else {})
+            | ({"cleared_agreed_times": cleared_agreed_times} if cleared_agreed_times else {}),
         )
         # A draft has no players yet; everyone in a published season hears of new pack totals.
         if pack_changes and season.status is not SeasonStatus.DRAFT:

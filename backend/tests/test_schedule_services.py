@@ -4,9 +4,11 @@ import asyncio
 import inspect
 import re
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import inspect as sa_inspect
@@ -39,6 +41,7 @@ from app.modules.seasons.schedules import (
     ScheduleByeDraft,
     ScheduleForbiddenError,
     ScheduleMatchDraft,
+    ScheduleMatchResult,
     ScheduleNotFoundError,
     ScheduleValidationError,
     create_or_replace_draft_schedule,
@@ -1452,6 +1455,8 @@ def test_set_agreed_match_time_notifies_opponent_managers_and_audits(
         if in_catch_up
         else [[actor_participant, opponent_participant, commissioner_participant], [admin]]
     )
+    # A date or time is checked against the match's round (#813).
+    round_check: list[list[object]] = [] if cleared else [[round_record]]
     db = FakeScheduleQuerySession(
         execute_results=[
             [season],
@@ -1460,6 +1465,7 @@ def test_set_agreed_match_time_notifies_opponent_managers_and_audits(
             [schedule],
             # No result yet, so the time can still change (#737).
             [],
+            *round_check,
             *managers,
             *notice,
             [round_record],
@@ -1667,6 +1673,8 @@ def test_set_agreed_match_time_is_fixed_once_a_result_is_entered(
             [match],
             [schedule],
             *result_rows,
+            # Its range check, then the answer.
+            [round_record],
             [round_record],
             [opponent, player],
         ]
@@ -1745,3 +1753,178 @@ def test_set_agreed_match_time_refuses_a_time_on_another_new_york_date() -> None
     assert raised.value.blockers == ("agreed_match_date_mismatch",)
     assert match.agreed_match_date is None
     assert db.commit_count == 0
+
+
+def _published_match(
+    *, kind: SeasonScheduleKind, first_day: date | None, as_admin: bool = False
+) -> tuple[SeasonMatch, FakeScheduleQuerySession, Callable[..., ScheduleMatchResult]]:
+    """A published round 2 match, and a save of its agreed time by a player or an admin. A
+    catch-up season sends no notices, so a save takes no more lookups."""
+    player = _user(username="player")
+    opponent = _user(username="opponent")
+    season = _season(player.id, status=SeasonStatus.ACTIVE, catch_up=True)
+    schedule = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        kind=kind,
+        status=SeasonScheduleStatus.PUBLISHED,
+        version=1,
+    )
+    round_record = SeasonScheduleRound(
+        id=uuid.uuid4(),
+        schedule_id=schedule.id,
+        round_number=2,
+        label="Playoff Round 2" if kind is SeasonScheduleKind.PLAYOFF else "Round 2",
+        round_start_date=first_day,
+    )
+    match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        round_id=round_record.id,
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_user_id=player.id,
+        player_two_user_id=opponent.id,
+    )
+    db = FakeScheduleQuerySession(execute_results=[])
+
+    def save(*, on: date | None = None, at: datetime | None = None) -> ScheduleMatchResult:
+        round_check: list[list[object]] = [] if on is None and at is None else [[round_record]]
+        db.execute_results = [
+            [season],
+            [] if as_admin else [_participant(season.id, player.id, 1)],
+            [match],
+            [schedule],
+            # No result yet.
+            [],
+            *round_check,
+            [round_record],
+            [player, opponent],
+        ]
+        return asyncio.run(
+            set_agreed_match_time(
+                db,
+                season_id=season.id,
+                match_id=match.id,
+                actor_user_id=uuid.uuid4() if as_admin else player.id,
+                actor_global_roles=(GlobalRole.ADMIN,) if as_admin else (),
+                agreed_match_date=on,
+                agreed_match_time_at=at,
+            )
+        )
+
+    return match, db, save
+
+
+_TOKYO, _LOS_ANGELES = ZoneInfo("Asia/Tokyo"), ZoneInfo("America/Los_Angeles")
+_KINDS = [SeasonScheduleKind.REGULAR_SEASON, SeasonScheduleKind.PLAYOFF]
+
+
+@pytest.mark.parametrize("kind", _KINDS)
+@pytest.mark.parametrize(
+    ("first_day", "agreed", "new_york_date"),
+    [
+        (date(2099, 6, 1), date(2099, 6, 1), date(2099, 6, 1)),
+        (date(2099, 6, 1), date(2099, 6, 7), date(2099, 6, 7)),
+        # The round runs from New York midnight to the one a week later, which it leaves out.
+        (date(2099, 6, 1), datetime(2099, 6, 1, 4, 0, tzinfo=UTC), date(2099, 6, 1)),
+        (date(2099, 6, 1), datetime(2099, 6, 8, 3, 59, tzinfo=UTC), date(2099, 6, 7)),
+        # In the round in New York, on the viewer's own calendar a day after or before it.
+        (date(2099, 6, 1), datetime(2099, 6, 8, 8, 0, tzinfo=_TOKYO), date(2099, 6, 7)),
+        (date(2099, 6, 1), datetime(2099, 5, 31, 21, 0, tzinfo=_LOS_ANGELES), date(2099, 6, 1)),
+        # The clocks go back on Sun, Nov 1, 2026, and forward on Sun, Mar 14, 2027.
+        (date(2026, 10, 26), datetime(2026, 10, 26, 4, 0, tzinfo=UTC), date(2026, 10, 26)),
+        (date(2026, 10, 26), datetime(2026, 11, 2, 4, 59, tzinfo=UTC), date(2026, 11, 1)),
+        (date(2027, 3, 8), datetime(2027, 3, 8, 5, 0, tzinfo=UTC), date(2027, 3, 8)),
+        (date(2027, 3, 8), datetime(2027, 3, 15, 3, 59, tzinfo=UTC), date(2027, 3, 14)),
+        # A round with no dates yet holds any day.
+        (None, date(2099, 12, 25), date(2099, 12, 25)),
+    ],
+)
+def test_set_agreed_match_time_accepts_every_new_york_day_of_the_round(
+    kind: SeasonScheduleKind, first_day: date | None, agreed: date, new_york_date: date
+) -> None:
+    match, db, save = _published_match(kind=kind, first_day=first_day)
+    at = agreed if isinstance(agreed, datetime) else None
+
+    save(on=None if at else agreed, at=at)
+
+    assert (match.agreed_match_date, match.agreed_match_time_at) == (new_york_date, at)
+    assert db.commit_count == 1
+
+
+@pytest.mark.parametrize("as_admin", [False, True], ids=["player", "admin"])
+@pytest.mark.parametrize("kind", _KINDS)
+@pytest.mark.parametrize(
+    ("first_day", "agreed"),
+    [
+        (date(2099, 6, 1), date(2099, 5, 31)),
+        (date(2099, 6, 1), date(2099, 6, 8)),
+        (date(2099, 6, 1), datetime(2099, 6, 1, 3, 59, tzinfo=UTC)),
+        (date(2099, 6, 1), datetime(2099, 6, 8, 4, 0, tzinfo=UTC)),
+        # On one of the round's dates for the viewer, but outside it in New York.
+        (date(2099, 6, 1), datetime(2099, 6, 1, 9, 0, tzinfo=_TOKYO)),
+        (date(2099, 6, 1), datetime(2099, 6, 7, 21, 30, tzinfo=_LOS_ANGELES)),
+        # The clocks go back on Sun, Nov 1, 2026, and forward on Sun, Mar 14, 2027.
+        (date(2026, 10, 26), datetime(2026, 11, 2, 5, 0, tzinfo=UTC)),
+        (date(2027, 3, 8), datetime(2027, 3, 8, 4, 59, tzinfo=UTC)),
+        (date(2027, 3, 8), datetime(2027, 3, 15, 4, 0, tzinfo=UTC)),
+    ],
+)
+def test_set_agreed_match_time_refuses_a_day_outside_the_round(
+    first_day: date, agreed: date, kind: SeasonScheduleKind, as_admin: bool
+) -> None:
+    match, db, save = _published_match(kind=kind, first_day=first_day, as_admin=as_admin)
+    at = agreed if isinstance(agreed, datetime) else None
+
+    with pytest.raises(ScheduleValidationError) as raised:
+        save(on=None if at else agreed, at=at)
+
+    label = "Playoff Round 2" if kind is SeasonScheduleKind.PLAYOFF else "Week 2"
+    dates = {
+        date(2099, 6, 1): "Mon, Jun 1 – Sun, Jun 7",
+        date(2026, 10, 26): "Mon, Oct 26 – Sun, Nov 1",
+        date(2027, 3, 8): "Mon, Mar 8 – Sun, Mar 14",
+    }[first_day]
+    assert raised.value.blockers == ("agreed_date_outside_round",)
+    assert (raised.value.status_code, raised.value.code, raised.value.message) == (
+        422,
+        "agreed_date_outside_round",
+        f"That day is outside {label} ({dates}, New York time). Pick another day.",
+    )
+    assert (match.agreed_match_date, match.agreed_match_time_at) == (None, None)
+    assert db.commit_count == 0
+
+
+def test_clearing_an_agreed_time_works_outside_its_round() -> None:
+    # Stored before the round's days were checked (#813).
+    match, db, save = _published_match(
+        kind=SeasonScheduleKind.REGULAR_SEASON, first_day=date(2099, 6, 1)
+    )
+    match.agreed_match_date = date(2099, 6, 8)
+    match.agreed_match_time_at = datetime(2099, 6, 8, 23, 0, tzinfo=UTC)
+
+    cleared = save().match
+
+    assert (cleared.agreed_match_date, cleared.agreed_match_time_at) == (None, None)
+    assert db.commit_count == 1
+
+
+def test_set_agreed_match_time_locks_the_season_then_the_match_before_it_reads_the_round() -> None:
+    # A settings save dates rounds under the season lock, so the round read here is final (#813).
+    _, db, save = _published_match(
+        kind=SeasonScheduleKind.REGULAR_SEASON, first_day=date(2099, 6, 1)
+    )
+
+    save(on=date(2099, 6, 2))
+
+    statements = [str(statement) for statement in db.statements]
+    locks = [sql for sql in statements if sql.endswith("FOR UPDATE")]
+    assert [sql.split(".")[0] for sql in locks] == ["SELECT seasons", "SELECT season_matches"]
+    first_round_read = next(
+        index
+        for index, sql in enumerate(statements)
+        if sql.startswith("SELECT season_schedule_rounds.")
+    )
+    assert first_round_read > statements.index(locks[-1])

@@ -43,6 +43,7 @@ from app.modules.seasons.schedules import (
 from app.modules.seasons.shared import (
     ARCHIVE_GRACE_PERIOD,
     MAX_PLAYOFF_PLAYERS,
+    _clear_agreement_outside_round,
     _notify_user,
     derive_playoff_end_date,
     format_display_date,
@@ -1049,7 +1050,8 @@ async def generate_playoff_bracket(
                 playoff_match=playoff_match,
             )
             if season_match is not None:
-                # The same rule as reseeding: only a pairing that still meets keeps its time.
+                # The same rule as reseeding: only a pairing that still meets keeps its time, and
+                # as a moved round: only while its dates hold it (#813).
                 carried = carried_times.get(
                     (
                         playoff_match.round_number,
@@ -1062,7 +1064,11 @@ async def generate_playoff_bracket(
                         season_match.agreed_match_time_at,
                         season_match.agreed_match_time_set_by_user_id,
                     ) = carried
-                    carried_count += 1
+                    if not _clear_agreement_outside_round(
+                        season_match,
+                        first_day=round_by_number[playoff_match.round_number].round_start_date,
+                    ):
+                        carried_count += 1
                 db.add(season_match)
         await db.flush()
         for playoff_match in playoff_matches:
@@ -1105,6 +1111,7 @@ async def generate_playoff_bracket(
                     "size": size,
                     "replaced_draft_bracket_id": str(existing_bracket.id),
                     "carried_agreed_times": carried_count,
+                    "cleared_agreed_times": len(carried_times) - carried_count,
                 }
             ),
         )

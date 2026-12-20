@@ -35,10 +35,13 @@ from app.modules.seasons.models import (
 )
 from app.modules.seasons.shared import (
     _business_today,
+    _date_in_round,
     _load_match_notice,
     _load_pending_invites,
     _notify_user,
     _participant_counts_as_member,
+    _round_last_day,
+    _round_name,
     format_match_date,
     format_match_time,
 )
@@ -693,6 +696,22 @@ async def _load_entered_match_ids(
         )
     )
     return {match_id for match_id, attempt in rows.all() if attempts[match_id] == attempt}
+
+
+async def _load_time_fixed_match_ids(
+    db: ScheduleDbSession,
+    *,
+    match_ids: set[uuid.UUID],
+) -> set[uuid.UUID]:
+    """Matches whose agreed time is fixed (#737): a final result, or an entry on the current
+    attempt. A withdrawal or a reset frees it again until the next entry."""
+    match_results = await _load_match_results_by_match_id(db, match_ids=match_ids)
+    entered = await _load_entered_match_ids(db, match_results=match_results.values())
+    return entered | {
+        match_id
+        for match_id, match_result in match_results.items()
+        if match_result.status is not SeasonMatchResultStatus.PENDING
+    }
 
 
 def _display_name(user: User | None) -> str:
@@ -1816,10 +1835,11 @@ async def set_agreed_match_time(
     request_id: str | None = None,
 ) -> ScheduleMatchResult:
     """Saves the agreed New York date with an optional time on it (D-155). A time alone sets
-    its date; no date and no time clears both."""
+    its date; no date and no time clears both. The date must be one of the round's (#813)."""
     try:
         actor_is_admin = _is_admin(actor_global_roles)
-        season = await _load_season(db, season_id=season_id)
+        # A settings save dates rounds under this lock, so the round read below is final (#813).
+        season = await _load_season(db, season_id=season_id, for_update=True)
         if season is None:
             raise ScheduleNotFoundError()
         await _require_member_or_admin(
@@ -1870,17 +1890,30 @@ async def set_agreed_match_time(
                 )
             agreed_match_date = time_date
         # Moving the time once a result is in would lock the page again while the entry's
-        # deadline runs (#737): any entry, or a final result, fixes it.
-        match_results = await _load_match_results_by_match_id(db, match_ids={match.id})
-        if match_results and (
-            match_results[match.id].status is not SeasonMatchResultStatus.PENDING
-            or await _load_entered_match_ids(db, match_results=match_results.values())
-        ):
+        # deadline runs (#737).
+        if await _load_time_fixed_match_ids(db, match_ids={match.id}):
             raise ScheduleValidationError(
                 ("agreed_time_fixed",),
                 code="agreed_time_fixed",
                 message="The match time can't change once a result is entered.",
             )
+        # The same days as the match time picker, for admins too (#813).
+        if agreed_match_date is not None:
+            round_record = await _load_round_by_id(db, round_id=match.round_id)
+            if round_record is None:
+                raise ScheduleNotFoundError()
+            first_day = round_record.round_start_date
+            if first_day is not None and not _date_in_round(agreed_match_date, first_day=first_day):
+                raise ScheduleValidationError(
+                    ("agreed_date_outside_round",),
+                    code="agreed_date_outside_round",
+                    message=(
+                        f"That day is outside {_round_name(round_record, schedule_kind=schedule.kind)} "
+                        f"({format_match_date(first_day)} – "
+                        f"{format_match_date(_round_last_day(first_day))}, New York time). "
+                        "Pick another day."
+                    ),
+                )
         match.agreed_match_time_at = agreed_match_time_at
         match.agreed_match_date = agreed_match_date
         match.agreed_match_time_set_by_user_id = actor_user_id
