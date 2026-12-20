@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.pool import QueuePool
 
 from app.cli import admin as admin_cli
 from app.core.clock import clock_offset, real_utc_now
@@ -3597,6 +3598,134 @@ async def _waits_on(sessionmaker: Any, holder_pid: int, task: asyncio.Task[None]
     return False
 
 
+def _pause_the_first_save(
+    monkeypatch: pytest.MonkeyPatch, *, then_fail_with: str | None = None
+) -> SimpleNamespace:
+    """Stops the first season save past its check, with its dates written but not committed."""
+    pause = SimpleNamespace(reached=asyncio.Event(), resume=asyncio.Event(), pid=None)
+
+    async def pause_then_audit(db: Any, **kwargs: Any) -> None:
+        if pause.pid is None:
+            pause.pid = await db.scalar(text("SELECT pg_backend_pid()"))
+            pause.reached.set()
+            await pause.resume.wait()
+            if then_fail_with is not None:
+                raise season_services.SeasonValidationError(code=then_fail_with, message="Stopped.")
+        await write_audit_event(db, **kwargs)
+
+    for module in (season_lifecycle, playoff_services):
+        monkeypatch.setattr(module, "write_audit_event", pause_then_audit)
+    return pause
+
+
+_RACE_TIMEOUT = 30.0
+
+
+async def _race_season_saves(
+    sessionmaker: Any, first: SimpleNamespace, second: SimpleNamespace, pause: SimpleNamespace
+) -> tuple[list[Any], bool]:
+    """Starts `second` once `first` has paused, and resumes `first` once `second` waits on it.
+    Returns what each save returned or raised, and whether `second` waited."""
+
+    async def save_first() -> None:
+        async with sessionmaker() as session:
+            await first.save(session)
+
+    async def save_second() -> None:
+        async with sessionmaker() as session:
+            # This session already holds the first season as it was before the first save.
+            _held = await session.get(Season, first.season_id) if first.season_id else None
+            await second.save(session)
+
+    tasks = [asyncio.create_task(save_first())]
+    try:
+        await asyncio.wait_for(pause.reached.wait(), timeout=_RACE_TIMEOUT)
+        tasks.append(asyncio.create_task(save_second()))
+        waited = await asyncio.wait_for(
+            _waits_on(sessionmaker, pause.pid, tasks[1]), timeout=_RACE_TIMEOUT
+        )
+        pause.resume.set()
+        results = await asyncio.wait_for(
+            asyncio.gather(*tasks, return_exceptions=True), timeout=_RACE_TIMEOUT
+        )
+    except BaseException:
+        # Ends both saves before the error leaves, so no task, session or lock outlives the race
+        # on the module's shared loop.
+        pause.resume.set()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+    return results, waited
+
+
+@pytest.mark.parametrize("failure", ["first-never-pauses", "observer-raises", "observer-stalls"])
+def test_a_failed_season_race_leaves_no_save_connection_or_lock_behind(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+) -> None:
+    sessionmaker = db_session.get_sessionmaker()
+    this_module = sys.modules[__name__]
+    pause = _pause_the_first_save(monkeypatch)
+    observe = _waits_on
+
+    async def lock_then_hang(session: AsyncSession) -> None:
+        await session.execute(season_lifecycle._SEASON_WINDOW_LOCK)
+        await asyncio.Event().wait()
+
+    async def observe_then_raise(*args: Any) -> bool:
+        assert await observe(*args)
+        raise RuntimeError("injected observer failure")
+
+    async def observe_then_stall(*args: Any) -> bool:
+        assert await observe(*args)
+        async with sessionmaker() as observer:
+            await observer.execute(text("SELECT pg_sleep(10)"))
+        return True
+
+    if failure == "observer-raises":
+        monkeypatch.setattr(this_module, "_waits_on", observe_then_raise)
+    else:
+        monkeypatch.setattr(this_module, "_RACE_TIMEOUT", 1.0)
+    if failure == "observer-stalls":
+        monkeypatch.setattr(this_module, "_waits_on", observe_then_stall)
+
+    async def race() -> None:
+        # Neither save commits, so the cases share a year.
+        first = await _create_save(sessionmaker, date(2118, 6, 1))
+        second = await _create_save(sessionmaker, date(2118, 6, 8))
+        if failure == "first-never-pauses":
+            first.save = lock_then_hang
+        await _race_season_saves(sessionmaker, first, second, pause)
+
+    async def left_behind() -> tuple[int, int, bool]:
+        tasks = asyncio.all_tasks() - {asyncio.current_task()}
+        pool = postgres_engine.pool
+        assert isinstance(pool, QueuePool)
+        checked_out = pool.checkedout()
+        lock_is_free = True
+        async with sessionmaker() as session:
+            try:
+                await asyncio.wait_for(
+                    session.execute(season_lifecycle._SEASON_WINDOW_LOCK), timeout=2
+                )
+            except TimeoutError:
+                lock_is_free = False
+        # So a failure here can't hang the next test or the schema drop.
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        return len(tasks), checked_out, lock_is_free
+
+    run = integration_loop.run_until_complete
+    with pytest.raises(RuntimeError if failure == "observer-raises" else TimeoutError):
+        run(race())
+
+    assert run(left_behind()) == (0, 0, True)
+
+
 _WINDOW_TAKEN = "season_lifecycle_conflict"
 _FIRST_FAILED = "first_save_failed"
 
@@ -3666,44 +3795,12 @@ def test_a_season_save_sees_the_dates_the_save_before_it_reserved_in_postgres(
     # Rows use unique ids and the schema is dropped at module teardown, so there is no cleanup.
     sessionmaker = db_session.get_sessionmaker()
     first_day = date(year, 6, 1)
-    first_has_written, resume = asyncio.Event(), asyncio.Event()
-    first_pids: list[int] = []
-
-    async def pause_then_audit(db: Any, **kwargs: Any) -> None:
-        if not first_pids:
-            # The first save stops past its check, with its dates written but not committed.
-            first_pids.append(await db.scalar(text("SELECT pg_backend_pid()")))
-            first_has_written.set()
-            await resume.wait()
-            if outcomes[0] is not None:
-                raise season_services.SeasonValidationError(code=outcomes[0], message="Stopped.")
-        await write_audit_event(db, **kwargs)
-
-    for module in (season_lifecycle, playoff_services):
-        monkeypatch.setattr(module, "write_audit_event", pause_then_audit)
+    pause = _pause_the_first_save(monkeypatch, then_fail_with=outcomes[0])
 
     async def race() -> None:
         one = await first(sessionmaker, first_day)
         other = await second(sessionmaker, first_day + timedelta(days=days_later))
-
-        async def save_first() -> None:
-            async with sessionmaker() as session:
-                await one.save(session)
-
-        async def save_second() -> None:
-            async with sessionmaker() as session:
-                # This session already holds the first season as it was before the first save.
-                _held = await session.get(Season, one.season_id) if one.season_id else None
-                await other.save(session)
-
-        first_task = asyncio.create_task(save_first())
-        await asyncio.wait_for(first_has_written.wait(), timeout=30)
-        second_task = asyncio.create_task(save_second())
-        waited = await _waits_on(sessionmaker, first_pids[0], second_task)
-        resume.set()
-        results = await asyncio.wait_for(
-            asyncio.gather(first_task, second_task, return_exceptions=True), timeout=30
-        )
+        results, waited = await _race_season_saves(sessionmaker, one, other, pause)
 
         async with sessionmaker() as session:
             seasons = await session.scalars(

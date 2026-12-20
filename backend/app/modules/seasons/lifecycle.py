@@ -1229,10 +1229,12 @@ async def _load_season_lifecycle_conflict(
     season_id: uuid.UUID,
     lifecycle_window: tuple[date, date],
 ) -> Season | None:
-    # Callers lock their own season row first; nothing that waits here holds a row the lock's
-    # holder needs.
+    # Saves of an existing season lock its row before this; create holds no season row yet. So
+    # nothing that waits here holds a row the lock's holder needs.
     await db.execute(_SEASON_WINDOW_LOCK)
-    # populate_existing re-reads seasons this session loaded before the lock.
+    # Relies on READ COMMITTED (PostgreSQL's default): this read's snapshot is taken after the
+    # lock. populate_existing refreshes seasons this session already loaded, but would not renew
+    # a REPEATABLE READ snapshot.
     result = await db.execute(
         select(Season)
         .where(
