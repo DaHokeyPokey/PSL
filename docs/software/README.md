@@ -233,7 +233,7 @@ Implemented frontend routes include:
 - Public/auth: `/login`, invite-token `/signup`, `/verification-required`, `/verify-email`, and `/reset-password` request/confirm flow.
 - Authenticated app: `/home`, `/profile`, `/vault`.
 - Seasons: `/seasons/:seasonId`, `/seasons/:seasonId/season-vault-deck-builder`, `/seasons/:seasonId/matches/:matchId`, `/season-invites`.
-- Commissioner: `/commissioner`, `/commissioner/create-season`, `/commissioner/upcoming-seasons`, `/commissioner/seasons/:seasonId/rules` (Season Rules), `/commissioner/seasons/:seasonId/manage` (Manage Season), `/commissioner/seasons/:seasonId`, `/commissioner/seasons/:seasonId/:section`.
+- Commissioner: `/commissioner`, `/commissioner/create-season`, `/commissioner/upcoming-seasons`, `/commissioner/seasons/:seasonId/rules` (Season Rules), `/commissioner/seasons/:seasonId/manage` (Manage Season); `/commissioner/seasons/:seasonId` and other sections redirect to `/commissioner`.
 - Admin: `/admin`, `/admin/:section`.
 
 The legacy `/seasons` route redirects to `/home`. `/seasons/:seasonId/playoff` and the retired `/seasons/:seasonId/details` redirect to the parent season route.

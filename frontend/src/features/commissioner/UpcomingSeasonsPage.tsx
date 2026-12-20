@@ -6,6 +6,7 @@ import {
   RotateCcw,
   Save,
   Search,
+  Settings,
   Shuffle,
   Trash2,
   Users,
@@ -67,7 +68,8 @@ const MAX_COPIES_OPTIONS = [
 const INITIAL_PACK_OPTIONS = range(6, 10);
 const SEASON_PACK_OPTIONS = range(0, 20);
 
-export function UpcomingSeasonsPage() {
+// onSeasonsChange: told after a cancel, which can move the dashboard's focus to another season (#724).
+export function UpcomingSeasonsPage({ onSeasonsChange }: { onSeasonsChange: () => void }) {
   const navigate = useNavigate();
   const [seasons, setSeasons] = useState<SeasonDetail[]>([]);
   const [selectedSeasonId, setSelectedSeasonId] = useState("");
@@ -441,6 +443,7 @@ export function UpcomingSeasonsPage() {
     try {
       await cancelUpcomingSeason(canceledSeasonId);
       setSeasons((current) => current.filter((season) => season.id !== canceledSeasonId));
+      onSeasonsChange();
       setSelectedSeasonId("");
       setExpandedSeasonId("");
       resetScheduleState();
@@ -640,6 +643,16 @@ export function UpcomingSeasonsPage() {
                       >
                         <Pencil aria-hidden="true" size={16} />
                         <span>Edit rules</span>
+                      </button>
+                      <button
+                        className="button psl-vault-action-button"
+                        onClick={() =>
+                          navigate(`/commissioner/seasons/${encodeURIComponent(selectedSeason.id)}/manage`)
+                        }
+                        type="button"
+                      >
+                        <Settings aria-hidden="true" size={16} />
+                        <span>Manage season</span>
                       </button>
                       <button
                         className="button psl-vault-action-button is-danger is-outlined"

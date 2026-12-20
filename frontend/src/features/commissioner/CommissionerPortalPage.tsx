@@ -4,16 +4,27 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  FileText,
   Flag,
   LayoutDashboard,
   Pencil,
   Save,
   Settings,
   Trash2,
-  X
+  X,
+  type LucideIcon
 } from "lucide-react";
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction
+} from "react";
+import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
 import {
@@ -38,6 +49,7 @@ import {
   type ScheduleMatch,
   type SchedulePlayer,
   type SeasonCatchUpStatus,
+  type SeasonDetail,
   type SeasonSchedule,
   type StandingRow
 } from "../../api/seasons";
@@ -87,8 +99,12 @@ interface DashboardMatchEditForm {
 
 export function CommissionerPortalPage() {
   const location = useLocation();
-  const navigate = useNavigate();
   const { seasonId, section } = useParams();
+  // The dashboard's last answer, shared so the sidebar can name its focus season on every page (#724). null until it
+  // loads, when that fails, and once a page changes something that can move the focus.
+  const [dashboard, setDashboard] = useState<CommissionerDashboardResponse | null>(null);
+  // The season the Manage or Rules page loaded last.
+  const [openedSeason, setOpenedSeason] = useState<SeasonDetail | null>(null);
   const rulesSeasonId = section === "rules" ? seasonId : undefined;
   const manageSeasonId = section === "manage" ? seasonId : undefined;
   const activeSection =
@@ -105,69 +121,103 @@ export function CommissionerPortalPage() {
   const isCreateSeasonActive = activeSection === "create-season";
   const isUpcomingSeasonsActive = activeSection === "upcoming-seasons";
 
+  // These two pages don't load the dashboard themselves, so the sidebar asks for it when no page has yet.
+  useEffect(() => {
+    if (dashboard !== null || (activeSection !== "create-season" && activeSection !== "upcoming-seasons")) {
+      return undefined;
+    }
+    let isMounted = true;
+    void loadCommissionerDashboard().then(
+      (response) => {
+        if (isMounted) {
+          setDashboard(response);
+        }
+      },
+      // The sidebar does without the season; the Dashboard itself says when it can't load.
+      () => undefined
+    );
+    return () => {
+      isMounted = false;
+    };
+  }, [activeSection, dashboard]);
+
+  if (seasonId !== undefined && isDashboardActive) {
+    return <Navigate replace to="/commissioner" />;
+  }
+
+  const focusSeason = dashboard?.season ?? null;
+  // On a season's own page its name comes from that page's load, or from the focus when it is the same season.
+  const sidebarSeason =
+    seasonId === undefined ? focusSeason : [openedSeason, focusSeason].find((season) => season?.id === seasonId);
+  const sidebarSeasonPath = sidebarSeason ? `/commissioner/seasons/${encodeURIComponent(sidebarSeason.id)}` : "";
+  const forgetDashboard = () => setDashboard(null);
+
   return (
     <section className="section psl-page-section psl-commissioner-page">
       <div className="psl-commissioner-workspace">
         <nav aria-label="Commissioner portal sections" className="psl-commissioner-sidebar">
-          <button
-            aria-current={isDashboardActive ? "page" : undefined}
-            aria-pressed={isDashboardActive}
-            className={`psl-commissioner-sidebar-item${isDashboardActive ? " is-active" : ""}`}
-            onClick={() => navigate("/commissioner")}
-            type="button"
-          >
-            <LayoutDashboard aria-hidden="true" size={18} />
-            <span>Dashboard</span>
-          </button>
-          <button
-            aria-current={isCreateSeasonActive ? "page" : undefined}
-            aria-pressed={isCreateSeasonActive}
-            className={`psl-commissioner-sidebar-item${isCreateSeasonActive ? " is-active" : ""}`}
-            onClick={() => navigate("/commissioner/create-season")}
-            type="button"
-          >
-            <CalendarPlus aria-hidden="true" size={18} />
-            <span>Create a Season</span>
-          </button>
-          <button
-            aria-current={isUpcomingSeasonsActive ? "page" : undefined}
-            aria-pressed={isUpcomingSeasonsActive}
-            className={`psl-commissioner-sidebar-item${isUpcomingSeasonsActive ? " is-active" : ""}`}
-            onClick={() => navigate("/commissioner/upcoming-seasons")}
-            type="button"
-          >
-            <CalendarDays aria-hidden="true" size={18} />
-            <span>Upcoming Seasons</span>
-          </button>
-          {/* One grid cell, so the reason stays under its link in the two-column phone sidebar. */}
-          <div>
-            <button
-              aria-describedby="completed-seasons-unavailable"
-              aria-pressed="false"
-              className="psl-commissioner-sidebar-item"
-              disabled
-              type="button"
-            >
+          <SidebarItem icon={LayoutDashboard} isActive={isDashboardActive} label="Dashboard" to="/commissioner" />
+          {sidebarSeason ? (
+            <div aria-labelledby="commissioner-sidebar-season" className="psl-commissioner-sidebar-group" role="group">
+              <p className="psl-commissioner-sidebar-heading" id="commissioner-sidebar-season">
+                {sidebarSeason.name}
+              </p>
+              <SidebarItem
+                icon={Settings}
+                isActive={activeSection === "manage"}
+                isSub
+                label="Manage season"
+                to={`${sidebarSeasonPath}/manage`}
+              />
+              <SidebarItem
+                icon={FileText}
+                isActive={activeSection === "rules"}
+                isSub
+                label="Season rules"
+                to={`${sidebarSeasonPath}/rules`}
+              />
+            </div>
+          ) : null}
+          <div aria-labelledby="commissioner-sidebar-seasons" className="psl-commissioner-sidebar-group" role="group">
+            <p className="psl-commissioner-sidebar-heading" id="commissioner-sidebar-seasons">
+              Seasons
+            </p>
+            <SidebarItem
+              icon={CalendarPlus}
+              isActive={isCreateSeasonActive}
+              label="Create a Season"
+              to="/commissioner/create-season"
+            />
+            <SidebarItem
+              icon={CalendarDays}
+              isActive={isUpcomingSeasonsActive}
+              label="Upcoming Seasons"
+              to="/commissioner/upcoming-seasons"
+            />
+            <button aria-pressed="false" className="psl-commissioner-sidebar-item" disabled type="button">
               <CalendarDays aria-hidden="true" size={18} />
-              <span>Completed Seasons</span>
+              <span>Completed Seasons</span>{" "}
+              <span className="psl-commissioner-sidebar-soon">Not built yet</span>
             </button>
-            <span className="psl-commissioner-sidebar-note" id="completed-seasons-unavailable">
-              No completed seasons yet
-            </span>
           </div>
         </nav>
 
         <div className="psl-commissioner-content">
           {isUpcomingSeasonsActive ? (
-            <UpcomingSeasonsPage />
+            <UpcomingSeasonsPage onSeasonsChange={forgetDashboard} />
           ) : isCreateSeasonActive ? (
-            <CreateSeasonForm />
+            <CreateSeasonForm onSeasonsChange={forgetDashboard} />
           ) : rulesSeasonId ? (
-            <SeasonRulesSection key={rulesSeasonId} seasonId={rulesSeasonId} />
+            <SeasonRulesSection key={rulesSeasonId} onSeasonLoaded={setOpenedSeason} seasonId={rulesSeasonId} />
           ) : manageSeasonId ? (
-            <ManageSeasonSection key={manageSeasonId} seasonId={manageSeasonId} />
+            <ManageSeasonSection
+              key={manageSeasonId}
+              onSeasonLoaded={setOpenedSeason}
+              onSeasonsChange={forgetDashboard}
+              seasonId={manageSeasonId}
+            />
           ) : (
-            <CommissionerDashboard />
+            <CommissionerDashboard lastDashboard={dashboard} setDashboard={setDashboard} />
           )}
         </div>
       </div>
@@ -175,10 +225,46 @@ export function CommissionerPortalPage() {
   );
 }
 
-function CommissionerDashboard() {
+function SidebarItem({
+  icon: Icon,
+  isActive,
+  isSub = false,
+  label,
+  to
+}: {
+  icon: LucideIcon;
+  isActive: boolean;
+  // One of a season's own pages, under its name.
+  isSub?: boolean;
+  label: string;
+  to: string;
+}) {
   const navigate = useNavigate();
-  const [dashboard, setDashboard] = useState<CommissionerDashboardResponse | null>(null);
+  return (
+    <button
+      aria-current={isActive ? "page" : undefined}
+      aria-pressed={isActive}
+      className={`psl-commissioner-sidebar-item${isSub ? " is-sub" : ""}${isActive ? " is-active" : ""}`}
+      onClick={() => navigate(to)}
+      type="button"
+    >
+      <Icon aria-hidden="true" size={18} />
+      <span>{label}</span>
+    </button>
+  );
+}
+
+function CommissionerDashboard({
+  lastDashboard,
+  setDashboard
+}: {
+  lastDashboard: CommissionerDashboardResponse | null;
+  setDashboard: Dispatch<SetStateAction<CommissionerDashboardResponse | null>>;
+}) {
+  const navigate = useNavigate();
   const [isLoading, setIsLoading] = useState(true);
+  // Each visit loads it again. Until then the last answer only names the sidebar's season: nothing of it loads or shows.
+  const dashboard = isLoading ? null : lastDashboard;
   const [loadError, setLoadError] = useState<string | null>(null);
   const [dashboardLoadKey, setDashboardLoadKey] = useState(0);
   const dashboardRef = useRef<HTMLElement>(null);
@@ -232,6 +318,7 @@ function CommissionerDashboard() {
       })
       .catch(() => {
         if (isMounted) {
+          setDashboard(null);
           setLoadError("Commissioner Dashboard could not be loaded.");
         }
       })
@@ -244,7 +331,7 @@ function CommissionerDashboard() {
     return () => {
       isMounted = false;
     };
-  }, [dashboardLoadKey]);
+  }, [dashboardLoadKey, setDashboard]);
 
   // After a cancel or a failed load (#723). The last season is dropped first, so nothing of it loads or shows under the
   // next one. The button pressed goes away, so the focus moves to the page's section, the same element in every state.
@@ -268,6 +355,9 @@ function CommissionerDashboard() {
   const isCurrentSeason = dashboard?.focus === "current";
   const currentSeasonId = isCurrentSeason && focusedSeason ? focusedSeason.id : "";
   const isUpcomingSeason = dashboard?.focus === "upcoming";
+  const isSeasonOver = dashboard?.focus === "latest_completed";
+  // A finished season still opens its playoff page (#724); one that hasn't started has none.
+  const playoffSeasonId = isSeasonOver && focusedSeason ? focusedSeason.id : currentSeasonId;
   // The backend cancels both current and not-yet-started seasons.
   const cancelableSeasonId =
     (isCurrentSeason || isUpcomingSeason) && focusedSeason ? focusedSeason.id : "";
@@ -364,7 +454,7 @@ function CommissionerDashboard() {
     setPlayoffBracket(null);
     setPlayoffError(null);
 
-    if (!currentSeasonId) {
+    if (!playoffSeasonId) {
       setIsPlayoffLoading(false);
       return () => {
         isMounted = false;
@@ -372,7 +462,7 @@ function CommissionerDashboard() {
     }
 
     setIsPlayoffLoading(true);
-    void loadOptionalPublishedPlayoffBracket(currentSeasonId)
+    void loadOptionalPublishedPlayoffBracket(playoffSeasonId)
       .then((response) => {
         if (isMounted) {
           setPlayoffBracket(response);
@@ -392,7 +482,7 @@ function CommissionerDashboard() {
     return () => {
       isMounted = false;
     };
-  }, [currentSeasonId, playoffReloadKey]);
+  }, [playoffSeasonId, playoffReloadKey]);
 
   const scheduleWeeks = useMemo(() => buildDashboardScheduleWeeks(schedule), [schedule]);
   // With no schedule loaded, the schedule's error is its load's, not a match edit's.
@@ -849,6 +939,8 @@ function CommissionerDashboard() {
   const activeSeason = dashboard.season;
   const openMatch = (matchId: string) =>
     navigate(`/seasons/${encodeURIComponent(activeSeason.id)}/matches/${encodeURIComponent(matchId)}?from=commissioner`);
+  const openPlayoff = (playoffId: string) =>
+    navigate(`/seasons/${encodeURIComponent(activeSeason.id)}/playoffs/${encodeURIComponent(playoffId)}`);
 
   return withNotice(
     <section
@@ -893,7 +985,7 @@ function CommissionerDashboard() {
         <DashboardMessageCenter
           disputes={findDisputedMatches()}
           error={disputesError}
-          isSeasonOver={dashboard.focus === "latest_completed"}
+          isSeasonOver={isSeasonOver}
           onOpenMatch={openMatch}
           onRetry={retryDisputes}
           playerNameOf={scheduledPlayerName}
@@ -909,6 +1001,16 @@ function CommissionerDashboard() {
             <ExternalLink aria-hidden="true" size={15} />
             <span>Open season</span>
           </button>
+          {isSeasonOver && playoffBracket ? (
+            <button
+              className="button psl-vault-action-button psl-commissioner-dashboard-open-button"
+              onClick={() => openPlayoff(playoffBracket.id)}
+              type="button"
+            >
+              <ExternalLink aria-hidden="true" size={15} />
+              <span>Open playoff page</span>
+            </button>
+          ) : null}
           <button
             className="button psl-vault-action-button psl-commissioner-dashboard-open-button"
             onClick={() => navigate(`/commissioner/seasons/${encodeURIComponent(activeSeason.id)}/rules`)}
@@ -962,9 +1064,7 @@ function CommissionerDashboard() {
           isScheduleLoading={isScheduleLoading}
           onGenerate={handleGeneratePlayoffBracket}
           onOpenMatch={openMatch}
-          onOpenPlayoff={(playoffId) =>
-            navigate(`/seasons/${encodeURIComponent(activeSeason.id)}/playoffs/${encodeURIComponent(playoffId)}`)
-          }
+          onOpenPlayoff={openPlayoff}
           onOpenRegularSeason={(playoffId) =>
             navigate(
               `/seasons/${encodeURIComponent(activeSeason.id)}/playoffs/${encodeURIComponent(playoffId)}/regular-season`
@@ -1186,6 +1286,7 @@ function DashboardSeasonsNeedingAction({
   onFinishCatchUp: (seasonId: string) => void;
   seasons: CommissionerDashboardResponse["seasonsNeedingAction"];
 }) {
+  const navigate = useNavigate();
   if (seasons.length === 0) {
     return null;
   }
@@ -1200,7 +1301,19 @@ function DashboardSeasonsNeedingAction({
             <Link to={`/commissioner/seasons/${encodeURIComponent(season.id)}/manage`}>{season.name}</Link>
             {": "}
             {season.action === "archive" ? (
-              "Archive"
+              // The Manage page archives it, after its own confirm; this only takes the focus to its Archive button.
+              <button
+                aria-label={`Archive ${season.name}`}
+                className="button is-small psl-vault-action-button"
+                onClick={() =>
+                  navigate(`/commissioner/seasons/${encodeURIComponent(season.id)}/manage`, {
+                    state: { focusArchive: true }
+                  })
+                }
+                type="button"
+              >
+                Archive
+              </button>
             ) : (
               // The Manage page has no Finish catch-up, so the list offers it here.
               <button

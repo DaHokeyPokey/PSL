@@ -37,7 +37,13 @@ interface ViewedVersion {
 }
 
 // The commissioner portal's Rules section for one season: edit, preview, save, and past versions.
-export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
+export function SeasonRulesSection({
+  onSeasonLoaded,
+  seasonId
+}: {
+  onSeasonLoaded: (season: SeasonDetail) => void;
+  seasonId: string;
+}) {
   const [season, setSeason] = useState<SeasonDetail | null>(null);
   const [savedRules, setSavedRules] = useState<SeasonRulesState | null>(null);
   const [rulesText, setRulesText] = useState("");
@@ -65,6 +71,7 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
           setSavedRules(loadedSeason);
           setRulesText(loadedSeason.rulesText ?? "");
           setVersions(loadedVersions);
+          onSeasonLoaded(loadedSeason);
         }
       })
       .catch((caught) => {
@@ -76,7 +83,7 @@ export function SeasonRulesSection({ seasonId }: { seasonId: string }) {
     return () => {
       isMounted = false;
     };
-  }, [seasonId]);
+  }, [onSeasonLoaded, seasonId]);
 
   // Saving confirms first; an error stays in the confirm step (#361).
   function handleSave() {
