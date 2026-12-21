@@ -107,6 +107,13 @@ interface DashboardMatchEditForm {
   playerTwoUserId: string;
 }
 
+type RequestDashboard = (options?: {
+  // Asked for after a change, so nothing asked for before it counts.
+  afterChange?: boolean;
+  // The Dashboard's own load: once it fails, an older one can't clear its error.
+  isOwnLoad?: boolean;
+}) => Promise<void>;
+
 export function CommissionerPortalPage() {
   const location = useLocation();
   const { seasonId, section } = useParams();
@@ -115,25 +122,37 @@ export function CommissionerPortalPage() {
   const [dashboard, setDashboard] = useState<CommissionerDashboardResponse | null>(null);
   // Advanced when the answer is dropped, so the page shown asks for it again.
   const [dashboardLoadKey, setDashboardLoadKey] = useState(0);
-  // Its requests are numbered. One asked for before the last answer or the last drop is out of date: it changes nothing,
-  // whoever asked and whether it answers or fails.
+  // Its requests are numbered. One asked for before the last answer, the last drop, a change or the Dashboard's own last
+  // failure is out of date: it changes nothing, whoever asked and whether it answers or fails.
   const lastRequestRef = useRef(0);
   const outdatedRequestRef = useRef(0);
-  const requestDashboard = useCallback(async () => {
-    lastRequestRef.current += 1;
-    const request = lastRequestRef.current;
-    try {
-      const response = await loadCommissionerDashboard();
-      if (request > outdatedRequestRef.current) {
-        outdatedRequestRef.current = request;
-        setDashboard(response);
-      }
-    } catch (caught) {
-      if (request > outdatedRequestRef.current) {
-        throw caught;
-      }
-    }
+  const retireDashboardRequests = useCallback(() => {
+    outdatedRequestRef.current = lastRequestRef.current;
   }, []);
+  const requestDashboard = useCallback<RequestDashboard>(
+    async ({ afterChange = false, isOwnLoad = false } = {}) => {
+      if (afterChange) {
+        retireDashboardRequests();
+      }
+      lastRequestRef.current += 1;
+      const request = lastRequestRef.current;
+      try {
+        const response = await loadCommissionerDashboard();
+        if (request > outdatedRequestRef.current) {
+          outdatedRequestRef.current = request;
+          setDashboard(response);
+        }
+      } catch (caught) {
+        if (request > outdatedRequestRef.current) {
+          if (isOwnLoad) {
+            outdatedRequestRef.current = request;
+          }
+          throw caught;
+        }
+      }
+    },
+    [retireDashboardRequests]
+  );
   // The season whose Manage or Rules page is open, once it loads.
   const [openedSeason, setOpenedSeason] = useState<SeasonDetail | null>(null);
   const rulesSeasonId = section === "rules" ? seasonId : undefined;
@@ -173,7 +192,7 @@ export function CommissionerPortalPage() {
     seasonId === undefined ? focusSeason : [openedSeason, focusSeason].find((season) => season?.id === seasonId);
   const sidebarSeasonPath = sidebarSeason ? `/commissioner/seasons/${encodeURIComponent(sidebarSeason.id)}` : "";
   const forgetDashboard = () => {
-    outdatedRequestRef.current = lastRequestRef.current;
+    retireDashboardRequests();
     setDashboard(null);
     setDashboardLoadKey((key) => key + 1);
   };
@@ -299,7 +318,7 @@ function CommissionerDashboard({
   loadKey: number;
   // Drops the answer and loads it again.
   onForget: () => void;
-  requestDashboard: () => Promise<void>;
+  requestDashboard: RequestDashboard;
   setDashboard: Dispatch<SetStateAction<CommissionerDashboardResponse | null>>;
 }) {
   const dashboardRef = useRef<HTMLElement>(null);
@@ -309,7 +328,7 @@ function CommissionerDashboard({
 
   useEffect(() => {
     let isMounted = true;
-    void requestDashboard()
+    void requestDashboard({ isOwnLoad: true })
       .catch(() => {
         if (isMounted) {
           setDashboard(null);
@@ -413,7 +432,7 @@ function DashboardContent({
   focusedSeason: SeasonDetail | null;
   onReload: () => void;
   // Keeps the content in place, unlike onReload.
-  requestDashboard: () => Promise<void>;
+  requestDashboard: RequestDashboard;
   setDashboard: Dispatch<SetStateAction<CommissionerDashboardResponse | null>>;
   setNotice: Dispatch<SetStateAction<string | null>>;
 }) {
@@ -463,6 +482,15 @@ function DashboardContent({
     },
     [dashboardRef]
   );
+
+  // A step can end after Back or Forward put a new page in place of this one.
+  const isMountedRef = useRef(false);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   // The league date playoff prep reads, again on focus so a tab left open past midnight moves on (#679).
   const [today, setToday] = useState(todayDateString);
@@ -750,15 +778,11 @@ function DashboardContent({
     try {
       const finishedSeason = await finishCatchUp(seasonId);
       setCatchUpSeasonId(null);
-      if (seasonId === focusedSeason?.id) {
-        // Another season can be in focus by now.
-        setDashboard((current) => (current?.season?.id === seasonId ? { ...current, season: finishedSeason } : current));
-        setNotice("Catch-up finished.");
-        return;
-      }
-      // A listed season: the focus and the list recompute, and it may now need Archive (#628).
+      // The focus season's catch-up ends on screen at once. Another season can be in focus by now.
+      setDashboard((current) => (current?.season?.id === seasonId ? { ...current, season: finishedSeason } : current));
+      // The focus and the list recompute: the next season can take the focus, and a finished one may need Archive (#628).
       try {
-        await requestDashboard();
+        await requestDashboard({ afterChange: true });
         setNotice("Catch-up finished.");
       } catch {
         setNotice("Catch-up finished. Reload the page to see the latest dashboard.");
@@ -810,6 +834,11 @@ function DashboardContent({
 
   // Runs once a publish went through: a failed refresh then ends the step with a warning, not a retry.
   async function reloadAfterPublish(success: string): Promise<string | undefined> {
+    if (!isMountedRef.current) {
+      // The page shown now loaded its schedule before the publish, so it loads everything again.
+      onReload();
+      return undefined;
+    }
     setScheduleReloadKey((key) => key + 1);
     setStandingsReloadKey((key) => key + 1);
     try {
