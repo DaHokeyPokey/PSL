@@ -8319,40 +8319,75 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
       expect(countOf(DASHBOARD)).toBe(3);
     });
 
-    it.each([
-      { next: () => dashboardOf(friday), outcome: "answers" },
-      { next: serverError, outcome: "fails" }
-    ])(
-      "drops a Dashboard load from before the focused season's catch-up finished that answers before the next one, which $outcome",
-      async ({ next }) => {
-        const finished = deferredResponse();
-        const before = deferredResponse();
-        const after = deferredResponse();
-        const catchUp = { ...friday, in_catch_up: true };
-        const { answers, countOf, user } = await renderPortal(["/commissioner/create-season", "/commissioner"], {
-          [DASHBOARD]: () => dashboardOf(catchUp),
-          "/api/v1/seasons/season-1/catch-up": noneMissing,
-          "/api/v1/seasons/season-1/catch-up/finish": () => finished.promise
-        });
-        await user.click(await screen.findByRole("button", { name: "Finish catch-up" }));
-        await confirmStep(user, "Finish catch-up");
-        answers[DASHBOARD] = () => before.promise;
-        await leaveAndComeBack(user);
-        await waitFor(() => expect(countOf(DASHBOARD)).toBe(2));
-        answers[DASHBOARD] = () => after.promise;
-        await answerLate(finished.answer, seasonEnvelope(friday));
-        await waitFor(() => expect(countOf(DASHBOARD)).toBe(3));
+    it("drops a Dashboard load from before the focused season's catch-up finished that answers before the next one", async () => {
+      const finished = deferredResponse();
+      const before = deferredResponse();
+      const after = deferredResponse();
+      const catchUp = { ...friday, in_catch_up: true };
+      const { answers, countOf, user } = await renderPortal(["/commissioner/create-season", "/commissioner"], {
+        [DASHBOARD]: () => dashboardOf(catchUp),
+        "/api/v1/seasons/season-1/catch-up": noneMissing,
+        "/api/v1/seasons/season-1/catch-up/finish": () => finished.promise
+      });
+      await user.click(await screen.findByRole("button", { name: "Finish catch-up" }));
+      await confirmStep(user, "Finish catch-up");
+      answers[DASHBOARD] = () => before.promise;
+      await leaveAndComeBack(user);
+      await waitFor(() => expect(countOf(DASHBOARD)).toBe(2));
+      answers[DASHBOARD] = () => after.promise;
+      await answerLate(finished.answer, seasonEnvelope(friday));
+      await waitFor(() => expect(countOf(DASHBOARD)).toBe(3));
 
-        await answerLate(before.answer, dashboardOf(catchUp));
+      await answerLate(before.answer, dashboardOf(catchUp));
 
-        expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
-        expect(screen.queryByRole("button", { name: "Finish catch-up" })).toBeNull();
-        await answerLate(after.answer, next());
-        expect(screen.getByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
-        expect(screen.queryByRole("button", { name: "Finish catch-up" })).toBeNull();
-        expect(screen.queryByText("Commissioner Dashboard could not be loaded.")).toBeNull();
-      }
-    );
+      expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Finish catch-up" })).toBeNull();
+      await answerLate(after.answer, dashboardOf(friday));
+      expect(screen.getByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Finish catch-up" })).toBeNull();
+    });
+
+    it("offers Try again, and no step for the finished season, when the Dashboard can't load after a catch-up finished behind it", async () => {
+      const FINISH = "/api/v1/seasons/season-1/catch-up/finish";
+      const finished = deferredResponse();
+      const before = deferredResponse();
+      // Both seasons are past their end dates and in catch-up; Friday Sealed started later, so it is the focus.
+      const bothInCatchUp = () =>
+        dashboardOf(
+          { ...friday, in_catch_up: true },
+          { seasons_needing_action: [{ id: "season-2", name: "Saturday Sealed", action: "finish_catch_up" }] }
+        );
+      const { answers, countOf, user } = await renderPortal(["/commissioner/create-season", "/commissioner"], {
+        [DASHBOARD]: bothInCatchUp,
+        "/api/v1/seasons/season-1/catch-up": noneMissing,
+        [FINISH]: () => finished.promise
+      });
+      await user.click(await screen.findByRole("button", { name: "Finish catch-up" }));
+      await confirmStep(user, "Finish catch-up");
+      answers[DASHBOARD] = () => before.promise;
+      await leaveAndComeBack(user);
+      await waitFor(() => expect(countOf(DASHBOARD)).toBe(2));
+      answers[DASHBOARD] = serverError;
+
+      await answerLate(finished.answer, seasonEnvelope({ ...friday, lifecycle_phase: "completed", status: "completed" }));
+      await answerLate(before.answer, bothInCatchUp());
+
+      expect(await screen.findByText("Commissioner Dashboard could not be loaded.")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /^Finish catch-up/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Cancel season" })).toBeNull();
+      expect(groupNames()).toEqual(["Seasons"]);
+      answers[DASHBOARD] = () =>
+        dashboardOf(
+          { ...saturday, in_catch_up: true },
+          { seasons_needing_action: [{ id: "season-1", name: "Friday Sealed", action: "archive" }] }
+        );
+      await user.click(screen.getByRole("button", { name: "Try again" }));
+      expect(await screen.findByRole("heading", { name: "Saturday Sealed" })).toBeTruthy();
+      expect(groupNames()).toEqual(["Saturday Sealed", "Seasons"]);
+      await user.click(sidebarItem("Manage season"));
+      await waitFor(() => expect(path()).toBe("/commissioner/seasons/season-2/manage"));
+      expect(countOf(FINISH)).toBe(1);
+    });
 
     it("keeps a Dashboard load error when an older load answers after it", async () => {
       const older = deferredResponse();
@@ -8389,12 +8424,15 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
       expect(await seasonGroup("Friday Sealed")).toBeTruthy();
     });
 
-    it("shows the published schedule when a publish finishes after the viewer left the Dashboard and came back", async () => {
-      const PUBLISH = "/api/v1/seasons/season-1/schedule/publish";
+    const PUBLISH = "/api/v1/seasons/season-1/schedule/publish";
+    const publishedSchedule = () => scheduleEnvelope({}, "2099-07-11", "2099-07-18");
+
+    // Publishes the draft, then goes Back and Forward while the publish's answer is held. The server commits before it
+    // answers, so the page that comes back can already load the published schedule.
+    async function publishThenLeaveAndComeBack({ isPublishedOnReturn }: { isPublishedOnReturn: boolean }) {
       const publish = deferredResponse();
-      const publishedSchedule = () => scheduleEnvelope({}, "2099-07-11", "2099-07-18");
       let isPublished = false;
-      const { countOf, user } = await renderPortal(["/commissioner/create-season", "/commissioner"], {
+      const portal = await renderPortal(["/commissioner/create-season", "/commissioner"], {
         "/api/v1/seasons/season-1/schedule": () =>
           isPublished
             ? publishedSchedule()
@@ -8405,22 +8443,65 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
         "/api/v1/seasons/season-1/standings": () => standingsResponse()
       });
       const schedule = await screen.findByLabelText("Current season schedule");
-      await user.click(await within(schedule).findByRole("button", { name: "Publish schedule" }));
-      await confirmStep(user, "Publish schedule");
-      await waitFor(() => expect(countOf(PUBLISH)).toBe(1));
-      await leaveAndComeBack(user);
+      await portal.user.click(await within(schedule).findByRole("button", { name: "Publish schedule" }));
+      await confirmStep(portal.user, "Publish schedule");
+      await waitFor(() => expect(portal.countOf(PUBLISH)).toBe(1));
+      isPublished = isPublishedOnReturn;
+      await leaveAndComeBack(portal.user);
+      return {
+        ...portal,
+        answerPublish: async () => {
+          isPublished = true;
+          await answerLate(publish.answer, publishedSchedule());
+        },
+        returned: await screen.findByLabelText("Current season schedule")
+      };
+    }
+
+    it("shows the published schedule when a publish finishes after the viewer left the Dashboard and came back", async () => {
+      const { answerPublish, countOf, returned } = await publishThenLeaveAndComeBack({ isPublishedOnReturn: false });
       // The page that came back loads the draft, still unpublished.
-      const returned = await screen.findByLabelText("Current season schedule");
       expect(await within(returned).findByRole("button", { name: "Publish schedule" })).toBeTruthy();
       expect(await screen.findByLabelText("Member invite search")).toBeTruthy();
-      isPublished = true;
 
-      await answerLate(publish.answer, publishedSchedule());
+      await answerPublish();
 
       const shown = await screen.findByLabelText("Current season schedule");
       expect(await within(shown).findByText("Week 1 of 3")).toBeTruthy();
       expect(within(shown).queryByRole("button", { name: "Publish schedule" })).toBeNull();
       expect(screen.queryByLabelText("Member invite search")).toBeNull();
+      expect(countOf(PUBLISH)).toBe(1);
+    });
+
+    it("starts no second publish from the page that came back while the first one runs", async () => {
+      const { answerPublish, countOf, returned, user } = await publishThenLeaveAndComeBack({ isPublishedOnReturn: false });
+      const publish = await within(returned).findByRole("button", { name: "Publish schedule" });
+
+      await user.click(publish);
+
+      expect(screen.queryByRole("dialog", { name: "Publish schedule" })).toBeNull();
+      expect(countOf(PUBLISH)).toBe(1);
+      await answerPublish();
+      expect(await within(screen.getByLabelText("Current season schedule")).findByText("Week 1 of 3")).toBeTruthy();
+      expect(countOf(PUBLISH)).toBe(1);
+    });
+
+    it("keeps an open match edit when a publish finishes after the page came back with the published schedule", async () => {
+      const { answerPublish, countOf, returned, user } = await publishThenLeaveAndComeBack({ isPublishedOnReturn: true });
+      expect(await within(returned).findByText("Week 1 of 3")).toBeTruthy();
+      await user.click(within(returned).getByRole("button", { name: "Next week" }));
+      await user.click(within(returned).getByRole("button", { name: "Edit match Commissioner vs Ember Mage" }));
+      await user.selectOptions(within(returned).getByLabelText("Match week"), "3");
+
+      await answerPublish();
+
+      const schedule = screen.getByLabelText("Current season schedule");
+      expect(schedule).toBe(returned);
+      expect((within(schedule).getByLabelText("Match week") as HTMLSelectElement).value).toBe("3");
+      await user.click(sidebarItem("Create a Season"));
+      await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Stay" }));
+      expect(path()).toBe("/commissioner");
+      expect((within(schedule).getByLabelText("Match week") as HTMLSelectElement).value).toBe("3");
       expect(countOf(PUBLISH)).toBe(1);
     });
 

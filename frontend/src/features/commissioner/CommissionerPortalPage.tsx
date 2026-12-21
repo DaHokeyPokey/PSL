@@ -108,11 +108,21 @@ interface DashboardMatchEditForm {
 }
 
 type RequestDashboard = (options?: {
-  // Asked for after a change, so nothing asked for before it counts.
+  // Asked for after a change, so nothing asked for before it counts. If it fails, the answer held goes too: the
+  // Dashboard shown, whichever visit it is, then says it can't load and offers Try again.
   afterChange?: boolean;
   // The Dashboard's own load: once it fails, an older one can't clear its error.
   isOwnLoad?: boolean;
 }) => Promise<void>;
+
+// Kept by the portal, since Back or Forward can replace the Dashboard whose publish is still running (#724).
+interface SchedulePublish {
+  // One is running, so no Dashboard starts another.
+  isRunning: boolean;
+  // How many went through: the Dashboard shown loads the published schedule unless it shows it already.
+  count: number;
+}
+type SchedulePublishState = [SchedulePublish, Dispatch<SetStateAction<SchedulePublish>>];
 
 export function CommissionerPortalPage() {
   const location = useLocation();
@@ -147,12 +157,16 @@ export function CommissionerPortalPage() {
           if (isOwnLoad) {
             outdatedRequestRef.current = request;
           }
+          if (afterChange) {
+            setDashboard(null);
+          }
           throw caught;
         }
       }
     },
     [retireDashboardRequests]
   );
+  const schedulePublish = useState<SchedulePublish>({ count: 0, isRunning: false });
   // The season whose Manage or Rules page is open, once it loads.
   const [openedSeason, setOpenedSeason] = useState<SeasonDetail | null>(null);
   const rulesSeasonId = section === "rules" ? seasonId : undefined;
@@ -267,6 +281,7 @@ export function CommissionerPortalPage() {
               loadKey={dashboardLoadKey}
               onForget={forgetDashboard}
               requestDashboard={requestDashboard}
+              schedulePublish={schedulePublish}
               setDashboard={setDashboard}
             />
           )}
@@ -312,6 +327,7 @@ function CommissionerDashboard({
   loadKey,
   onForget,
   requestDashboard,
+  schedulePublish,
   setDashboard
 }: {
   lastDashboard: CommissionerDashboardResponse | null;
@@ -319,6 +335,7 @@ function CommissionerDashboard({
   // Drops the answer and loads it again.
   onForget: () => void;
   requestDashboard: RequestDashboard;
+  schedulePublish: SchedulePublishState;
   setDashboard: Dispatch<SetStateAction<CommissionerDashboardResponse | null>>;
 }) {
   const dashboardRef = useRef<HTMLElement>(null);
@@ -411,6 +428,7 @@ function CommissionerDashboard({
         focusedSeason={focusedSeason}
         onReload={reloadDashboard}
         requestDashboard={requestDashboard}
+        schedulePublish={schedulePublish}
         setDashboard={setDashboard}
         setNotice={setNotice}
       />
@@ -424,6 +442,7 @@ function DashboardContent({
   focusedSeason,
   onReload,
   requestDashboard,
+  schedulePublish,
   setDashboard,
   setNotice
 }: {
@@ -433,6 +452,7 @@ function DashboardContent({
   onReload: () => void;
   // Keeps the content in place, unlike onReload.
   requestDashboard: RequestDashboard;
+  schedulePublish: SchedulePublishState;
   setDashboard: Dispatch<SetStateAction<CommissionerDashboardResponse | null>>;
   setNotice: Dispatch<SetStateAction<string | null>>;
 }) {
@@ -442,7 +462,8 @@ function DashboardContent({
   const [isScheduleLoading, setIsScheduleLoading] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [draftProblem, setDraftProblem] = useState<DraftScheduleProblem | null>(null);
-  const [isGeneratingSchedule, setIsGeneratingSchedule] = useState(false);
+  const [{ count: publishCount, isRunning: isGeneratingSchedule }, setSchedulePublish] = schedulePublish;
+  const setIsGeneratingSchedule = (isRunning: boolean) => setSchedulePublish((current) => ({ ...current, isRunning }));
   const [scheduleReloadKey, setScheduleReloadKey] = useState(0);
   // null until they load.
   const [standings, setStandings] = useState<StandingRow[] | null>(null);
@@ -483,14 +504,16 @@ function DashboardContent({
     [dashboardRef]
   );
 
-  // A step can end after Back or Forward put a new page in place of this one.
-  const isMountedRef = useRef(false);
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-    };
-  }, []);
+  // A publish went through, perhaps one this page's earlier copy started before Back or Forward: the schedule and
+  // standings load again, unless the published schedule shows already, so an open match edit stays.
+  const [seenPublishCount, setSeenPublishCount] = useState(publishCount);
+  if (seenPublishCount !== publishCount) {
+    setSeenPublishCount(publishCount);
+    if (schedule === null) {
+      setScheduleReloadKey((key) => key + 1);
+      setStandingsReloadKey((key) => key + 1);
+    }
+  }
 
   // The league date playoff prep reads, again on focus so a tab left open past midnight moves on (#679).
   const [today, setToday] = useState(todayDateString);
@@ -781,12 +804,9 @@ function DashboardContent({
       // The focus season's catch-up ends on screen at once. Another season can be in focus by now.
       setDashboard((current) => (current?.season?.id === seasonId ? { ...current, season: finishedSeason } : current));
       // The focus and the list recompute: the next season can take the focus, and a finished one may need Archive (#628).
-      try {
-        await requestDashboard({ afterChange: true });
-        setNotice("Catch-up finished.");
-      } catch {
-        setNotice("Catch-up finished. Reload the page to see the latest dashboard.");
-      }
+      // A failure shows on the Dashboard with Try again, also on one that Back or Forward put in this one's place.
+      await requestDashboard({ afterChange: true }).catch(() => undefined);
+      setNotice("Catch-up finished.");
     } catch (caught) {
       // The dialog stays open with the error, so the commissioner can retry or keep catch-up (#361).
       setCatchUpStatusError(safeSeasonError(caught, "Catch-up could not be finished."));
@@ -834,13 +854,7 @@ function DashboardContent({
 
   // Runs once a publish went through: a failed refresh then ends the step with a warning, not a retry.
   async function reloadAfterPublish(success: string): Promise<string | undefined> {
-    if (!isMountedRef.current) {
-      // The page shown now loaded its schedule before the publish, so it loads everything again.
-      onReload();
-      return undefined;
-    }
-    setScheduleReloadKey((key) => key + 1);
-    setStandingsReloadKey((key) => key + 1);
+    setSchedulePublish((current) => ({ ...current, count: current.count + 1 }));
     try {
       await requestDashboard();
       return undefined;
