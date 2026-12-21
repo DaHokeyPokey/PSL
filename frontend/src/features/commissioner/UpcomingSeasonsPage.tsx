@@ -395,6 +395,8 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
         selectedSeason.id,
         toSettingsPayload(selectedSeason, editForm)
       );
+      // A count reload still out from before the save must not undo the saved row's counts, nor report an error.
+      countReloadRef.current[updatedSeason.id] = (countReloadRef.current[updatedSeason.id] ?? 0) + 1;
       setSeasons((current) =>
         current.map((season) => (season.id === updatedSeason.id ? updatedSeason : season))
       );
@@ -974,6 +976,7 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
         }}
         onConfirm={() => void confirmSaveEdits()}
         onDiscard={discardEdits}
+        seasonName={selectedSeason?.name ?? ""}
       />
       <CancelSeasonDialog
         error={cancelSeasonError}
@@ -1039,7 +1042,8 @@ function SaveChangesDialog({
   isSaving,
   onCancel,
   onConfirm,
-  onDiscard
+  onDiscard,
+  seasonName
 }: {
   error: string | null;
   isOpen: boolean;
@@ -1047,6 +1051,7 @@ function SaveChangesDialog({
   onCancel: () => void;
   onConfirm: () => void;
   onDiscard: () => void;
+  seasonName: string;
 }) {
   if (!isOpen) {
     return null;
@@ -1075,7 +1080,8 @@ function SaveChangesDialog({
       onClose={onCancel}
       title="Save Upcoming Season changes"
     >
-      <p>Save edited optional settings for this upcoming season?</p>
+      {/* The edited season can be on another page than the season just opened. */}
+      <p>Save edited optional settings for {seasonName}?</p>
       <p>Discard resets the edit section to the current published settings.</p>
       {error ? (
         <p className="help is-danger" role="alert">
