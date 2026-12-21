@@ -29,11 +29,13 @@ import {
   cancelUpcomingSeason,
   generateDraftSchedule,
   listCommissionerUpcomingSeasons,
+  loadSeason,
   loadSeasonSchedule,
   shuffleDraftSchedule,
   updateSeasonSettings
 } from "../../api/seasons";
 import { ConfirmationDialog, focusOpenDialog } from "../../components/ConfirmationDialog";
+import { LoadError } from "../../components/LoadError";
 import { ToastNotification } from "../../components/ToastNotification";
 import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
@@ -41,6 +43,7 @@ import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFor
 import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
 import { formatLifecyclePhase, numberField, SEASON_SETTING_DEFAULTS } from "../seasons/seasonSettings";
 import { safeSeasonError } from "../seasons/seasonErrors";
+import { RowPager } from "../vault/ImportPreviewReview";
 import { SeasonInvitePanel, useSeasonInvites } from "./SeasonInvitePanel";
 
 interface UpcomingSeasonEditState {
@@ -67,6 +70,20 @@ const MAX_COPIES_OPTIONS = [
 ];
 const INITIAL_PACK_OPTIONS = range(6, 10);
 const SEASON_PACK_OPTIONS = range(0, 20);
+const SEASONS_PAGE_SIZE = 25;
+// What each publish blocker leaves to do, in the words of the server's publish refusal (#563).
+const PUBLISH_BLOCKER_NEEDS: Record<string, string> = {
+  season_name_required: "a name",
+  selected_set_required: "a set",
+  season_start_date_required: "a season start date",
+  regular_season_end_date_required: "a regular-season end date",
+  playoff_start_date_required: "a playoff start date",
+  playoff_end_date_required: "a playoff end date",
+  valid_playoff_slots_required: "2, 4, 6 or 8 playoff slots",
+  valid_pack_counts_required: "valid pack counts",
+  valid_regular_season_dates_required: "a regular-season end date after its start date",
+  valid_playoff_dates_required: "a playoff end date after its start date"
+};
 
 // onSeasonCanceled: told which season a cancel deleted, which can move the dashboard's focus to another season (#724).
 export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (seasonId: string) => void }) {
@@ -76,6 +93,10 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
   const [expandedSeasonId, setExpandedSeasonId] = useState("");
   // Set only by a successful load, so a pending or failed load is never shown as an empty list.
   const [hasLoadedSeasons, setHasLoadedSeasons] = useState(false);
+  // A failed list load stays on the page with Try again, which bumps the key to load again (#725).
+  const [seasonsLoadError, setSeasonsLoadError] = useState<string | null>(null);
+  const [seasonsLoadKey, setSeasonsLoadKey] = useState(0);
+  const [seasonPage, setSeasonPage] = useState(0);
   const [isScheduleCollapsed, setIsScheduleCollapsed] = useState(true);
   const [schedule, setSchedule] = useState<SeasonSchedule | null>(null);
   const [hasLoadedSchedule, setHasLoadedSchedule] = useState(false);
@@ -110,6 +131,8 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
   const selectedSeasonIdRef = useRef(selectedSeasonId);
   // Numbers each schedule load, so a reset or a newer load drops an older load's answer.
   const scheduleLoadRef = useRef(0);
+  // Numbers each season's count reload, so only that season's newest answer lands (#725).
+  const countReloadRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
     selectedSeasonIdRef.current = selectedSeasonId;
@@ -117,27 +140,55 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
 
   useEffect(() => {
     let isMounted = true;
-    void listCommissionerUpcomingSeasons()
-      .then((response) => {
+    void loadAllUpcomingSeasons()
+      .then((items) => {
         if (!isMounted) {
           return;
         }
-        setSeasons(response.items);
+        setSeasons(items);
         setSelectedSeasonId("");
         setExpandedSeasonId("");
         setEditForm(emptyEditForm());
-        setError(null);
         setHasLoadedSeasons(true);
       })
       .catch((caught) => {
         if (isMounted) {
-          setError(safeSeasonError(caught, "Upcoming seasons could not be loaded."));
+          setSeasonsLoadError(safeSeasonError(caught, "Upcoming seasons could not be loaded."));
         }
       });
 
     return () => {
       isMounted = false;
     };
+  }, [seasonsLoadKey]);
+
+  function retryLoadSeasons() {
+    setSeasonsLoadError(null);
+    setSeasonsLoadKey((key) => key + 1);
+  }
+
+  // A row's pending invites and seats after an invite is sent or canceled: the server's counts, not worked out here (#725).
+  const reloadSeasonCounts = useCallback((seasonId: string) => {
+    const request = (countReloadRef.current[seasonId] ?? 0) + 1;
+    countReloadRef.current[seasonId] = request;
+    const isLatest = () => countReloadRef.current[seasonId] === request;
+    loadSeason(seasonId).then(
+      (season) => {
+        if (!isLatest()) {
+          return;
+        }
+        const { activeParticipantCount, pendingInviteCount } = season;
+        // A season canceled meanwhile is gone from the list and stays gone.
+        setSeasons((current) =>
+          current.map((item) => (item.id === seasonId ? { ...item, activeParticipantCount, pendingInviteCount } : item))
+        );
+      },
+      () => {
+        if (isLatest()) {
+          setError("Pending invite and seat counts could not be refreshed.");
+        }
+      }
+    );
   }, []);
 
   const selectedSeason = useMemo(() => {
@@ -169,7 +220,13 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
     );
   }, [seasonSearchQuery, seasons]);
   const queueStats = useMemo(() => buildUpcomingQueueStats(seasons), [seasons]);
-  const invites = useSeasonInvites(selectedSeason, setNotice, setError);
+  const invites = useSeasonInvites(selectedSeason, setNotice, setError, reloadSeasonCounts);
+  // A list shorter than it was (a search, a cancel) keeps the pager on its last page.
+  const currentSeasonPage = Math.min(seasonPage, Math.max(Math.ceil(filteredSeasons.length / SEASONS_PAGE_SIZE) - 1, 0));
+  const pagedSeasons = filteredSeasons.slice(
+    currentSeasonPage * SEASONS_PAGE_SIZE,
+    (currentSeasonPage + 1) * SEASONS_PAGE_SIZE
+  );
 
   const currentEditForm = selectedSeason ? editFormFromSeason(selectedSeason) : emptyEditForm();
   const hasEditedSettings =
@@ -189,15 +246,14 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
       setError(null);
       setNotice(null);
       try {
-        const existingSchedule = await loadOptionalSchedule(seasonId, "draft");
-        // A season with a published schedule must not get a second, unpublishable draft.
-        const canGenerate =
-          existingSchedule === null && (await loadOptionalSchedule(seasonId, "published")) === null;
+        const draftSchedule = await loadOptionalSchedule(seasonId, "draft");
+        // A season with a published schedule must not get a second, unpublishable draft; it shows that one, read-only (#725).
+        const publishedSchedule = draftSchedule === null ? await loadOptionalSchedule(seasonId, "published") : null;
         if (!isLatestLoad()) {
           return;
         }
-        setCanGenerateSchedule(canGenerate);
-        setSchedule(existingSchedule);
+        setCanGenerateSchedule(draftSchedule === null && publishedSchedule === null);
+        setSchedule(draftSchedule ?? publishedSchedule);
         setSchedulePageIndex(0);
         setHasLoadedSchedule(true);
       } catch {
@@ -474,7 +530,12 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
       ) : null}
 
       <section className="psl-commissioner-panel psl-upcoming-season-panel">
-  
+        {seasonsLoadError ? (
+          <LoadError message={seasonsLoadError} onRetry={retryLoadSeasons} />
+        ) : !hasLoadedSeasons ? (
+          <p role="status">Loading upcoming seasons…</p>
+        ) : null}
+
         {hasLoadedSeasons && seasons.length === 0 ? (
           <>
             <p>No upcoming seasons.</p>
@@ -520,7 +581,10 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
                     <input
                       className="input"
                       id="upcoming-season-search"
-                      onChange={(event) => setSeasonSearchQuery(event.target.value)}
+                      onChange={(event) => {
+                        setSeasonSearchQuery(event.target.value);
+                        setSeasonPage(0);
+                      }}
                       placeholder="Name, date, phase, or set"
                       type="search"
                       value={seasonSearchQuery}
@@ -534,7 +598,7 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
             </div>
             {filteredSeasons.length === 0 ? <p>No matching upcoming seasons.</p> : null}
           <div className="psl-upcoming-season-stack">
-            {filteredSeasons.map((selectedSeason) => {
+            {pagedSeasons.map((selectedSeason) => {
               const isSeasonExpanded = expandedSeasonId === selectedSeason.id;
               return (
                 <div
@@ -576,7 +640,7 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
               <div className="psl-upcoming-collapse-cell psl-upcoming-collapse-phase">
                 <span>Status</span>
                 <strong>{formatLifecyclePhase(selectedSeason.lifecyclePhase)}</strong>
-                <small>{selectedSeason.canPublish ? "Ready to publish" : "Setup in progress"}</small>
+                <small>{publishStatus(selectedSeason)}</small>
               </div>
             </div>
 
@@ -683,6 +747,7 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
                     </div>
                   </div>
                   {isEditorOpen ? (
+                    <>
                     <div className="psl-upcoming-edit-grid">
                       <SelectField
                         label="Participant limit"
@@ -747,6 +812,23 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
                         </p>
                       </div>
                     </div>
+                    {/* Save changes confirms in the save dialog, where a refused save stays (#361, #725). */}
+                    <div className="psl-upcoming-edit-actions">
+                      <button className="button psl-vault-action-button" onClick={discardEdits} type="button">
+                        <RotateCcw aria-hidden="true" size={16} />
+                        <span>Discard</span>
+                      </button>
+                      <button
+                        className="button is-primary"
+                        disabled={!hasEditedSettings}
+                        onClick={() => setIsSaveDialogOpen(true)}
+                        type="button"
+                      >
+                        <Save aria-hidden="true" size={16} />
+                        <span>Save changes</span>
+                      </button>
+                    </div>
+                    </>
                   ) : (
                     <dl className="psl-upcoming-display-grid">
                       <ReadonlyField
@@ -817,7 +899,8 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
                         <h4 className="title is-6">Schedule</h4>
                       </div>
                     </div>
-                    {!isScheduleCollapsed ? (
+                    {/* A published schedule is read-only here. */}
+                    {!isScheduleCollapsed && schedule?.status !== "published" ? (
                       <button
                         className="button psl-vault-action-button"
                         disabled={isScheduleLoading || isScheduleMutating || schedule === null}
@@ -867,6 +950,15 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
               );
             })}
           </div>
+            {filteredSeasons.length > SEASONS_PAGE_SIZE ? (
+              <RowPager
+                noun="season"
+                onPageChange={setSeasonPage}
+                page={currentSeasonPage}
+                pageSize={SEASONS_PAGE_SIZE}
+                total={filteredSeasons.length}
+              />
+            ) : null}
           </>
         ) : null}
       </section>
@@ -904,6 +996,27 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
       {leaveWarning}
     </div>
   );
+}
+
+// Every upcoming season, page by page, so the summary and Find season cover them all; the list pages them by 25 (#725).
+async function loadAllUpcomingSeasons(): Promise<SeasonDetail[]> {
+  const seasons: SeasonDetail[] = [];
+  for (;;) {
+    const page = await listCommissionerUpcomingSeasons({ limit: 100, offset: seasons.length });
+    seasons.push(...page.items);
+    if (!page.pagination.hasMore || page.items.length === 0) {
+      return seasons;
+    }
+  }
+}
+
+// The line under a row's phase: what its publish blockers leave to do, else the Season page's word for a season
+// that hasn't started. "season_already_published" leaves nothing; the page has no Publish (#725).
+function publishStatus(season: SeasonDetail): string {
+  const needs = season.publishBlockers
+    .filter((blocker) => !blocker.startsWith("season_already_"))
+    .map((blocker) => PUBLISH_BLOCKER_NEEDS[blocker] ?? blocker.replaceAll("_", " "));
+  return needs.length > 0 ? `Needs ${new Intl.ListFormat("en-GB").format(needs)}` : "Upcoming";
 }
 
 async function loadOptionalSchedule(
@@ -1189,12 +1302,13 @@ function buildUpcomingQueueStats(seasons: SeasonDetail[]): {
       return season;
     }
     return current;
-  }, seasons[0] ?? null);
+  }, null);
 
+  // Shown only with seasons listed, so no next season means none has a start date (#725).
   return {
-    nextSeasonName: nextSeason?.name ?? "No seasons queued",
+    nextSeasonName: nextSeason?.name ?? "No season has a start date",
     nextStartLabel: nextSeason ? formatOptionalDate(nextSeason.seasonStartDate) : "Not set",
-    participantTotal: nextSeason ? participantFraction(nextSeason) : "0/0"
+    participantTotal: nextSeason ? participantFraction(nextSeason) : "—"
   };
 }
 
