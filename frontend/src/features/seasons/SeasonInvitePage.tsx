@@ -11,15 +11,18 @@ import {
 } from "../../api/seasons";
 import { formatLocalDate } from "../../app/formatTime";
 import { useAuthSessionActions } from "../../app/AuthSessionContext";
+import { LoadError } from "../../components/LoadError";
 import { useConfirmAction } from "../../components/useConfirmAction";
 import { AuthResultCard } from "../auth/AuthResultCard";
 import { isLinkRefused } from "../auth/authForm";
 import { safeSeasonError } from "./seasonErrors";
 
-// What the page shows for its link (#754): a message, the invite as the lookup found it, or an answer's outcome.
+// What the page shows for its link (#754): a message, the invite as the lookup found it, or an answer's outcome. A
+// lookup that failed for another reason than a dead link offers Try again (#843).
 type InviteView =
   | { kind: "loading" }
   | { kind: "message"; message: string }
+  | { kind: "loadError"; message: string }
   | { kind: "invite"; invite: SeasonInviteLookup | null; toldCommissioners?: boolean }
   | { kind: "accepted"; seasonId: string; seasonName: string }
   | { kind: "declined" };
@@ -62,39 +65,39 @@ export function SeasonInvitePage() {
       return;
     }
     let isCurrent = true;
-    lookupSeasonInvite(token).then(
-      (invite) => {
-        if (isCurrent) {
-          setView({ kind: "invite", invite });
-        }
-      },
-      (caught: unknown) => {
-        if (isCurrent) {
-          setView({ kind: "message", message: linkProblem(caught, "We could not load this invite.") });
-        }
+    void lookUpInvite(token).then((next) => {
+      if (isCurrent) {
+        setView(next);
       }
-    );
+    });
     return () => {
       isCurrent = false;
     };
   }, [token]);
 
-  // A refused answer shows the invite as it is now; one that can still be answered keeps the server's reason in the
-  // confirm step.
-  async function showRefusal(caught: unknown, fallback: string): Promise<void> {
-    const reason = linkProblem(caught, fallback);
-    let invite: SeasonInviteLookup | null;
-    try {
-      invite = await lookupSeasonInvite(token);
-    } catch {
-      throw new Error(reason);
+  // Try again only looks the invite up; answering again waits for a lookup that says it can be answered (#843).
+  function retryLookup() {
+    setView({ kind: "loading" });
+    void lookUpInvite(token).then(setView);
+  }
+
+  // A refused answer shows the invite as it is now, or why it can't be shown; one that can still be answered keeps the
+  // server's reason in the confirm step. Either way the step closes unless the answers stay (#843).
+  async function showRefusal(caught: unknown, fallback: string, answer: "accept" | "decline"): Promise<void> {
+    const next = await lookUpInvite(token);
+    if (next.kind !== "invite") {
+      setView(next);
+      return;
     }
-    if (invite && isAnswerable(invite)) {
-      throw new Error(reason);
+    if (next.invite && isAnswerable(next.invite)) {
+      throw new Error(linkProblem(caught, fallback));
+    }
+    // An Accept whose answer was lost may have joined the season after all.
+    if (answer === "accept" && next.invite?.status === "accepted") {
+      refreshMenuProfile();
     }
     // A full season's refusal told its commissioners (#754).
-    const toldCommissioners = caught instanceof ApiClientError && caught.code === "season_capacity_full";
-    setView({ kind: "invite", invite, toldCommissioners });
+    setView({ ...next, toldCommissioners: caught instanceof ApiClientError && caught.code === "season_capacity_full" });
   }
 
   // Accept and Decline confirm first; the outcome replaces the page (#361, #754).
@@ -108,7 +111,7 @@ export function SeasonInvitePage() {
           refreshMenuProfile();
           setView({ kind: "accepted", seasonId: accepted.seasonId, seasonName: invite.season.name });
         } catch (caught) {
-          await showRefusal(caught, "We could not accept this invite.");
+          await showRefusal(caught, "We could not accept this invite.", "accept");
         }
         return null;
       },
@@ -126,7 +129,7 @@ export function SeasonInvitePage() {
           await declineSeasonInvite(token);
           setView({ kind: "declined" });
         } catch (caught) {
-          await showRefusal(caught, "We could not decline this invite.");
+          await showRefusal(caught, "We could not decline this invite.", "decline");
         }
         return null;
       },
@@ -169,6 +172,8 @@ export function SeasonInvitePage() {
               <span>Decline invite</span>
             </button>
           </div>
+        ) : view.kind === "loadError" ? (
+          <LoadError message={view.message} onRetry={retryLookup} />
         ) : (
           <p className="has-text-grey">{view.kind === "message" ? view.message : "Loading the invite…"}</p>
         )}
@@ -185,6 +190,19 @@ function isAnswerable(invite: SeasonInviteLookup): boolean {
 // The link's token was cut short or mangled, or the server's own reason.
 function linkProblem(caught: unknown, fallback: string): string {
   return isLinkRefused(caught, "token") ? INCOMPLETE_LINK : safeSeasonError(caught, fallback);
+}
+
+// The invite as the server has it now. A dead link (no such invite, or a mangled token) says so; any other failure
+// offers Try again (#843).
+async function lookUpInvite(token: string): Promise<InviteView> {
+  try {
+    return { kind: "invite", invite: await lookupSeasonInvite(token) };
+  } catch (caught) {
+    const message = linkProblem(caught, "We could not load this invite.");
+    const isDeadLink =
+      isLinkRefused(caught, "token") || (caught instanceof ApiClientError && caught.code === "invalid_or_expired_invite");
+    return { kind: isDeadLink ? "message" : "loadError", message };
+  }
 }
 
 // The card that says why the invite can't be answered, or how an answer went, with the next step (#749 frame 4).

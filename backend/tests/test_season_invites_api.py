@@ -3,13 +3,17 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import UTC, date, datetime
+from types import SimpleNamespace
+from typing import cast
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.sql import ClauseElement
 
 from app.db.session import get_db_session
 from app.main import app
+from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.auth.dependencies import get_email_sender, require_verified_user
 from app.modules.auth.email import LocalEmailPreviewSender
 from app.modules.cards.models import ScryfallSet
@@ -373,60 +377,139 @@ def test_answering_by_email_link_marks_the_invites_notification_read() -> None:
         assert db.commit_count == 1
 
 
-@pytest.mark.parametrize("path", ["by_id", "by_token"])
-def test_a_full_season_tells_each_active_commissioner_once_when_it_refuses_an_accept(
-    path: str,
-) -> None:
+class CapacityNoticeSession(FakeSeasonSession):
+    """One accept attempt in a full season. It answers the season's active members and which users
+    already have an invite's capacity notice from `world`, which keeps the notices every attempt
+    added, as the database would (#843). Other queries come from the queue."""
+
+    def __init__(self, world: SimpleNamespace, execute_results: list[list[object]]) -> None:
+        super().__init__(execute_results=execute_results)
+        self.world = world
+
+    def add(self, value: object) -> None:
+        super().add(value)
+        if isinstance(value, Notification):
+            self.world.notices.append(value)
+
+    async def execute(self, statement: object) -> FakeExecuteResult:
+        sql = str(statement)
+        if sql.startswith("SELECT season_participants."):
+            return FakeExecuteResult(list(self.world.active_rows))
+        if sql.startswith("SELECT notifications.user_id"):
+            bound = cast(ClauseElement, statement).compile().params.values()
+            return FakeExecuteResult(
+                [
+                    notice.user_id
+                    for notice in self.world.notices
+                    if notice.type is NotificationType.INVITE_CAPACITY_FAILED
+                    and notice.resource_id in bound
+                ]
+            )
+        return await super().execute(statement)
+
+
+def _full_season_world() -> SimpleNamespace:
     commissioner = _user(username="commish")
     co_commissioner = _user(username="cocommish")
     member = _user(username="member")
-    invitee = _user(username="invitee")
     season = _open_season(commissioner, participant_limit=1)
-    active_rows: list[object] = [
-        _participant(
-            season_id=season.id, user_id=commissioner.id, role=SeasonParticipantRole.COMMISSIONER
-        ),
-        _participant(
-            season_id=season.id,
-            user_id=co_commissioner.id,
-            role=SeasonParticipantRole.COMMISSIONER,
-        ),
-        _participant(season_id=season.id, user_id=member.id),
-    ]
-    invite = _invite(season, invitee, commissioner)
-    # Invite, season lock, status re-read, published schedule, active members, then the
-    # commissioners to tell.
-    db = FakeSeasonSession(
-        execute_results=[
-            [invite],
-            [season],
-            [SeasonInviteStatus.PENDING],
-            [],
-            active_rows,
-            active_rows,
-        ]
+    return SimpleNamespace(
+        commissioner_ids={commissioner.id, co_commissioner.id},
+        member=member,
+        season=season,
+        inviter=commissioner,
+        active_rows=[
+            _participant(
+                season_id=season.id,
+                user_id=commissioner.id,
+                role=SeasonParticipantRole.COMMISSIONER,
+            ),
+            _participant(
+                season_id=season.id,
+                user_id=co_commissioner.id,
+                role=SeasonParticipantRole.COMMISSIONER,
+            ),
+            _participant(season_id=season.id, user_id=member.id),
+        ],
+        notices=[],
+    )
+
+
+def _refused_accept(
+    world: SimpleNamespace, invite: SeasonInvite, *, path: str, raw_token: str = "raw-token"
+) -> CapacityNoticeSession:
+    """One Accept of `invite` that the full season refuses: a 409 and a kept audit event."""
+    # Invite, season lock, status re-read, published schedule.
+    db = CapacityNoticeSession(
+        world, execute_results=[[invite], [world.season], [SeasonInviteStatus.PENDING], []]
     )
     accept = (
         season_services.accept_current_user_season_invite(
-            db, actor_user_id=invitee.id, invite_id=invite.id, now=ANSWERED_AT
+            db, actor_user_id=invite.invitee_user_id, invite_id=invite.id, now=ANSWERED_AT
         )
         if path == "by_id"
         else season_services.accept_season_invite(
-            db, actor_user_id=invitee.id, raw_invite_token="raw-token", now=ANSWERED_AT
+            db, actor_user_id=invite.invitee_user_id, raw_invite_token=raw_token, now=ANSWERED_AT
         )
     )
-
     with pytest.raises(season_services.SeasonInviteCapacityError):
         asyncio.run(accept)
-
-    notices = [item for item in db.added if isinstance(item, Notification)]
-    assert sorted((notice.user_id, notice.type, notice.resource_id) for notice in notices) == sorted(
-        (user_id, NotificationType.INVITE_CAPACITY_FAILED, invite.id)
-        for user_id in (commissioner.id, co_commissioner.id)
-    )
-    # Kept with the refusal's audit event although the accept is refused.
+    refusals = [item for item in db.added if isinstance(item, AuditLog)]
+    assert [(log.action, log.outcome) for log in refusals] == [
+        ("invite.accept", AuditOutcome.DENIED)
+    ]
+    # Kept although the accept is refused.
     assert (db.commit_count, db.rollback_count) == (1, 0)
+    return db
+
+
+def _capacity_notices(world: SimpleNamespace) -> list[tuple[uuid.UUID, uuid.UUID | None]]:
+    return sorted(
+        (notice.user_id, notice.resource_id)
+        for notice in world.notices
+        if notice.type is NotificationType.INVITE_CAPACITY_FAILED
+    )
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [("by_token",), ("by_id",), ("by_token", "by_token"), ("by_token", "by_id"), ("by_id", "by_token")],
+)
+def test_a_full_season_tells_each_active_commissioner_once_per_invite_however_often_it_refuses(
+    paths: tuple[str, ...],
+) -> None:
+    # A retry after a lost answer, or Profile's Accept after the email's, tells nobody twice (#843).
+    world = _full_season_world()
+    invite = _invite(world.season, _user(username="invitee"), world.inviter)
+
+    for path in paths:
+        _refused_accept(world, invite, path=path)
+
+    assert _capacity_notices(world) == sorted(
+        (user_id, invite.id) for user_id in world.commissioner_ids
+    )
+    assert world.member.id not in {notice.user_id for notice in world.notices}
     assert invite.status is SeasonInviteStatus.PENDING
+
+
+def test_a_full_season_still_tells_its_commissioners_about_another_invite() -> None:
+    world = _full_season_world()
+    first = _invite(world.season, _user(username="invitee"), world.inviter)
+    second = _invite(
+        world.season,
+        _user(username="other"),
+        world.inviter,
+        token_hash=season_shared.season_invite_token_hash("other-token"),
+    )
+
+    _refused_accept(world, first, path="by_token")
+    _refused_accept(world, second, path="by_token", raw_token="other-token")
+
+    assert _capacity_notices(world) == sorted(
+        (user_id, invite.id)
+        for user_id in world.commissioner_ids
+        for invite in (first, second)
+    )
 
 
 def _lookup(

@@ -609,7 +609,11 @@ async def accept_season_invite(
                 metadata={"invite_id": str(invite.id), "reason": "capacity_full"},
             )
             await _tell_commissioners_season_full(
-                db, season=season, invite=invite, actor_user_id=actor_user_id
+                db,
+                season=season,
+                invite=invite,
+                actor_user_id=actor_user_id,
+                active_participants=active_participants,
             )
             await db.commit()
             raise SeasonInviteCapacityError()
@@ -702,7 +706,11 @@ async def accept_current_user_season_invite(
                 metadata={"invite_id": str(invite.id), "reason": "capacity_full"},
             )
             await _tell_commissioners_season_full(
-                db, season=season, invite=invite, actor_user_id=actor_user_id
+                db,
+                season=season,
+                invite=invite,
+                actor_user_id=actor_user_id,
+                active_participants=active_participants,
             )
             await db.commit()
             raise SeasonInviteCapacityError()
@@ -787,19 +795,34 @@ async def _tell_commissioners_season_full(
     season: Season,
     invite: SeasonInvite,
     actor_user_id: uuid.UUID,
+    active_participants: list[SeasonParticipant],
 ) -> None:
-    # An accept the full season refused (#754); committed with the refusal's audit event.
-    await _notify_active_commissioners(
-        db,
-        season=season,
-        actor_user_id=actor_user_id,
-        notification_type=NotificationType.INVITE_CAPACITY_FAILED,
-        title=f"Season full: {season.name}",
-        body="An invitee tried to accept a season invite, but the season is full.",
-        resource_type="season_invite",
-        resource_id=invite.id,
-        metadata={"invite_id": str(invite.id)},
+    # An accept the full season refused (#754); committed with the refusal's audit event. Once per
+    # commissioner per invite, whatever its read state (#843): a retry, or Profile's Accept after the
+    # email's, finds the first notice. The caller holds the season lock, so a racing attempt reads
+    # this one's notices after it commits.
+    told_result = await db.execute(
+        select(Notification.user_id).where(
+            Notification.type == NotificationType.INVITE_CAPACITY_FAILED,
+            Notification.resource_id == invite.id,
+        )
     )
+    told = set(told_result.scalars().all())
+    for participant in active_participants:
+        if participant.role is not SeasonParticipantRole.COMMISSIONER or participant.user_id in told:
+            continue
+        await _notify_user(
+            db,
+            user_id=participant.user_id,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            notification_type=NotificationType.INVITE_CAPACITY_FAILED,
+            title=f"Season full: {season.name}",
+            body="An invitee tried to accept a season invite, but the season is full.",
+            resource_type="season_invite",
+            resource_id=invite.id,
+            metadata={"invite_id": str(invite.id)},
+        )
 
 async def _mark_invite_notification_read(
     db: SeasonDbSession,
