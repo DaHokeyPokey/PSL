@@ -6658,7 +6658,15 @@ describe("season routes", () => {
         "This invite expired on Jun 6, 2026. Ask Riker for a new one.",
         "Go to Home"
       ],
-      ["a cancelled invite", { status: "canceled" }, "Invite cancelled", "Riker cancelled this invite.", "Go to Home"],
+      // The one who cancelled it, a co-commissioner here, not the inviter (AID-784).
+      [
+        "a cancelled invite",
+        { canceledBy: "Worf", status: "canceled" },
+        "Invite cancelled",
+        "Worf cancelled this invite.",
+        "Go to Home"
+      ],
+      ["a cancelled invite with no canceller", { status: "canceled" }, "Invite cancelled", "This invite was cancelled.", "Go to Home"],
       [
         "a season whose joining closed",
         { season: { joining_open: false } },
@@ -6799,14 +6807,16 @@ function invitePageFetch(
 }
 
 function inviteLookupEnvelope({
+  canceledBy = null,
   season,
   status = "pending"
-}: { season?: Record<string, unknown>; status?: string } = {}): unknown {
+}: { canceledBy?: string | null; season?: Record<string, unknown>; status?: string } = {}): unknown {
   return {
     invite: {
       status,
       expires_at: "2026-06-06T16:00:00Z",
       invited_by_display_name: "Riker",
+      canceled_by_display_name: canceledBy,
       season: {
         id: "season-1",
         name: "Season 5",

@@ -240,6 +240,8 @@ class SeasonInviteLookupResult:
     status: SeasonInviteStatus
     season: Season
     inviter: User
+    # Who cancelled a cancelled invite: a commissioner, or the one who published the schedule (AID-784).
+    canceler: User | None
     set_code: str | None
     active_player_count: int
     joining_open: bool

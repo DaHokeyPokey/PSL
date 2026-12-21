@@ -5018,6 +5018,11 @@ export interface components {
         /** SeasonInviteLookupResponse */
         SeasonInviteLookupResponse: {
             /**
+             * Canceled By Display Name
+             * @description Who cancelled a cancelled invite; null for any other, or when unknown.
+             */
+            canceled_by_display_name: string | null;
+            /**
              * Expires At
              * Format: date-time
              */

@@ -265,7 +265,13 @@ function outcomeCard(view: InviteView, signOut: () => void): ReactNode {
       );
     case "canceled":
       return (
-        <AuthResultCard pageTitled icon={CircleX} message={`${invite.invitedByName} cancelled this invite.`} title="Invite cancelled" tone="warn">
+        <AuthResultCard
+          pageTitled
+          icon={CircleX}
+          message={invite.canceledByName ? `${invite.canceledByName} cancelled this invite.` : "This invite was cancelled."}
+          title="Invite cancelled"
+          tone="warn"
+        >
           {goHome}
         </AuthResultCard>
       );

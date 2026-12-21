@@ -8367,6 +8367,18 @@
       },
       "SeasonInviteLookupResponse": {
         "properties": {
+          "canceled_by_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who cancelled a cancelled invite; null for any other, or when unknown.",
+            "title": "Canceled By Display Name"
+          },
           "expires_at": {
             "format": "date-time",
             "title": "Expires At",
@@ -8387,6 +8399,7 @@
           "status",
           "expires_at",
           "invited_by_display_name",
+          "canceled_by_display_name",
           "season"
         ],
         "title": "SeasonInviteLookupResponse",

@@ -268,6 +268,8 @@ export interface SeasonInviteLookup {
   status: SeasonInviteStatus;
   expiresAt: string;
   invitedByName: string;
+  // Who cancelled a cancelled invite, when known (AID-784).
+  canceledByName: string | null;
   season: {
     id: string;
     name: string;
@@ -1372,6 +1374,7 @@ export async function lookupSeasonInvite(token: string): Promise<SeasonInviteLoo
     status: readString(invite, "status", "Invalid season invite response.") as SeasonInviteStatus,
     expiresAt: readString(invite, "expires_at", "Invalid season invite response."),
     invitedByName: readString(invite, "invited_by_display_name", "Invalid season invite response."),
+    canceledByName: readNullableString(invite, "canceled_by_display_name"),
     season: {
       id: readString(season, "id", "Invalid season invite response."),
       name: readString(season, "name", "Invalid season invite response."),

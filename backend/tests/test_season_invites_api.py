@@ -486,6 +486,8 @@ def test_invite_lookup_tells_the_invitee_the_invite_and_its_season(
             "status": status,
             "expires_at": expires_at.isoformat().replace("+00:00", "Z"),
             "invited_by_display_name": "Riker",
+            # Only a cancelled invite whose canceller loads names one; this one has none.
+            "canceled_by_display_name": None,
             "season": {
                 "id": str(season.id),
                 "name": "Season 5",
@@ -504,6 +506,32 @@ def test_invite_lookup_tells_the_invitee_the_invite_and_its_season(
     }
     # Read-only.
     assert (db.added, db.flush_count, db.commit_count) == ([], 0, 0)
+
+
+def test_invite_lookup_names_who_cancelled_the_invite_not_the_inviter() -> None:
+    # A co-commissioner, or the commissioner publishing the schedule, can cancel (#754, AID-784).
+    commissioner = _user(username="riker", display_name="Riker")
+    co_commissioner = _user(username="worf", display_name="Worf")
+    invitee = _user(username="data")
+    season = _open_season(commissioner)
+    invite = _invite(
+        season,
+        invitee,
+        commissioner,
+        status=SeasonInviteStatus.CANCELED,
+        canceled_by_user_id=co_commissioner.id,
+    )
+
+    response, _ = _lookup(
+        "raw-token",
+        viewer=invitee,
+        # Invite, season, inviter, canceller, set code, active members, published schedule.
+        execute_results=[[invite], [season], [commissioner], [co_commissioner], ["dsk"], [], []],
+    )
+
+    assert response.status_code == 200
+    body = response.json()["invite"]
+    assert (body["invited_by_display_name"], body["canceled_by_display_name"]) == ("Riker", "Worf")
 
 
 def test_invite_lookup_says_when_joining_is_closed_or_the_season_is_full() -> None:

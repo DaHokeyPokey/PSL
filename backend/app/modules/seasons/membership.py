@@ -550,6 +550,11 @@ async def lookup_season_invite(
     inviter = await _load_user(db, user_id=invite.invited_by_user_id)
     if season is None or inviter is None:
         raise InvalidSeasonInviteTokenError()
+    canceler = (
+        await _load_user(db, user_id=invite.canceled_by_user_id)
+        if invite.status is SeasonInviteStatus.CANCELED and invite.canceled_by_user_id is not None
+        else None
+    )
     set_code_result = await db.execute(
         select(ScryfallSet.code).where(ScryfallSet.id == season.selected_set_id)
     )
@@ -562,6 +567,7 @@ async def lookup_season_invite(
         status=SeasonInviteStatus.EXPIRED if expired else invite.status,
         season=season,
         inviter=inviter,
+        canceler=canceler,
         set_code=cast(str | None, set_code_result.scalars().first()),
         active_player_count=active_player_count,
         joining_open=await _season_joining_open(db, season=season, now=timestamp),

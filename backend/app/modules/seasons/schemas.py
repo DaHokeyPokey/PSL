@@ -777,6 +777,9 @@ class SeasonInviteLookupResponse(BaseModel):
     status: SeasonInviteStatus
     expires_at: datetime
     invited_by_display_name: str
+    canceled_by_display_name: str | None = Field(
+        description="Who cancelled a cancelled invite; null for any other, or when unknown."
+    )
     season: SeasonInviteLookupSeasonResponse
 
 
@@ -796,6 +799,11 @@ class SeasonInviteLookupEnvelope(BaseModel):
                 expires_at=result.invite.expires_at,
                 invited_by_display_name=_user_name(
                     result.inviter.display_name, result.inviter.username
+                ),
+                canceled_by_display_name=(
+                    _user_name(result.canceler.display_name, result.canceler.username)
+                    if result.canceler
+                    else None
                 ),
                 season=SeasonInviteLookupSeasonResponse(
                     id=season.id,
