@@ -1588,7 +1588,9 @@ describe("Commissioner portal routes", () => {
     function renderDashboard(answers: Record<string, () => Response | Promise<Response>> = {}) {
       vi.useFakeTimers({ now: new Date("2026-06-17T16:00:00Z"), toFake: ["Date"] });
       const routes: typeof answers = {
-        "/api/v1/auth/me": () => verifiedUserResponse(["season_settings.write", "season_lifecycle.write"]),
+        // Schedule write for the main table toggle and Edit match (#728).
+        "/api/v1/auth/me": () =>
+          verifiedUserResponse(["season_settings.write", "season_lifecycle.write", "schedule.write"]),
         [DASHBOARD]: () => currentDashboard(),
         [SCHEDULE]: () => threeWeeks(),
         [STANDINGS]: () => standingsResponse(),
@@ -2992,22 +2994,76 @@ describe("Commissioner portal routes", () => {
     expect(within(schedule).getByRole("button", { name: "Generate schedule" }).hasAttribute("disabled")).toBe(false);
   });
 
-  // The server refuses all three without Schedule write, so they don't show (#728); the tests above show them with it.
+  // The same answers for a user with these grants.
+  function signedInWith(
+    permissions: string[],
+    baseFetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+  ) {
+    return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes("/auth/me") ? verifiedUserResponse(permissions) : baseFetch(input, init)
+    );
+  }
+
+  function askedDraftValidation(fetchMock: ReturnType<typeof signedInWith>): boolean {
+    return fetchMock.mock.calls.some(([input]) => String(input).includes("/schedule/draft/validation"));
+  }
+
+  // The server refuses the draft's validation and all three actions without Schedule write, so the dashboard asks for
+  // none of them, and with no published schedule says there is none, whatever the draft (#728).
+  it.each([[null], [[]], [["schedule_membership_changed"]]])(
+    "shows a commissioner without Schedule write no draft actions for draft blockers %j",
+    async (blockers) => {
+      const fetchMock = signedInWith(["season_settings.write"], unpublishedScheduleFetchMock(blockers));
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+      renderAt("/commissioner");
+
+      const schedule = await screen.findByLabelText("Current season schedule");
+      expect(await within(schedule).findByText("This season has no schedule yet.")).toBeTruthy();
+      for (const button of ["Generate schedule", "Publish schedule", "Regenerate schedule"]) {
+        expect(within(schedule).queryByRole("button", { name: button })).toBeNull();
+      }
+      expect(within(schedule).queryByRole("alert")).toBeNull();
+      expect(askedDraftValidation(fetchMock)).toBe(false);
+    }
+  );
+
+  it("validates the draft for a commissioner with Schedule write", async () => {
+    const fetchMock = signedInWith(["season_settings.write", "schedule.write"], unpublishedScheduleFetchMock([]));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const schedule = await screen.findByLabelText("Current season schedule");
+    expect(await within(schedule).findByRole("button", { name: "Publish schedule" })).toBeTruthy();
+    expect(askedDraftValidation(fetchMock)).toBe(true);
+  });
+
+  // Both call Schedule write endpoints, so they show only with it (#728).
   it.each([
-    [null, "This season has no schedule yet.", "Generate schedule"],
-    [[], "The draft schedule is ready to publish.", "Publish schedule"],
-    [["schedule_membership_changed"], "The player list changed after this draft was made, so it can't be published.", "Regenerate schedule"]
-  ])("hides the button for draft blockers %j from a commissioner without Schedule write", async (blockers, message, button) => {
-    const baseFetch = unpublishedScheduleFetchMock(blockers);
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
-      String(input).includes("/auth/me") ? verifiedUserResponse(["season_settings.write"]) : baseFetch(input, init)
+    [["season_settings.write"], false],
+    [["season_settings.write", "schedule.write"], true]
+  ])("with grants %j, shows the published schedule's main table toggle and Edit match: %s", async (permissions, isShown) => {
+    const unpublished = unpublishedScheduleFetchMock(null);
+    // Published from the start, with editable weeks.
+    globalThis.fetch = signedInWith(permissions, async (input, init) =>
+      String(input).includes("/schedule?view=published")
+        ? scheduleEnvelope({}, "2099-07-11", "2099-07-18")
+        : unpublished(input, init)
     ) as unknown as typeof fetch;
 
     renderAt("/commissioner");
 
     const schedule = await screen.findByLabelText("Current season schedule");
-    expect(await within(schedule).findByText(message)).toBeTruthy();
-    expect(within(schedule).queryByRole("button", { name: button })).toBeNull();
+    expect(await within(schedule).findByText("Week 1 of 3")).toBeTruthy();
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    expect(within(schedule).getByRole("button", { name: "Open match Commissioner vs Ember Mage" })).toBeTruthy();
+    expect(within(schedule).queryByRole("checkbox", { name: "Main table Commissioner vs Ember Mage" }) !== null).toBe(
+      isShown
+    );
+    expect(within(schedule).queryByRole("button", { name: "Edit match Commissioner vs Ember Mage" }) !== null).toBe(
+      isShown
+    );
   });
 
   // A current season in week one: the backend's can_invite_users answers whether invites are still open.
@@ -8319,7 +8375,9 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
   // Friday Sealed is in focus. Each path's answer is read at every request, so a test can change it.
   async function renderPortal(history: string | string[], answers: Answers = {}) {
     const routes: Answers = {
-      "/api/v1/auth/me": () => verifiedUserResponse(["season_settings.write", "season_lifecycle.write"]),
+      // Schedule write for Publish and Edit match (#728).
+      "/api/v1/auth/me": () =>
+        verifiedUserResponse(["season_settings.write", "season_lifecycle.write", "schedule.write"]),
       [DASHBOARD]: () => dashboardOf(friday),
       [UPCOMING]: () => upcomingListResponse(),
       "/api/v1/seasons/season-1": () => seasonEnvelope(friday),
@@ -9118,8 +9176,6 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
       const publish = deferredResponse();
       let isPublished = false;
       const portal = await renderPortal(["/commissioner/create-season", "/commissioner"], {
-        // Publish needs Schedule write (#728).
-        "/api/v1/auth/me": () => verifiedUserResponse(["season_settings.write", "season_lifecycle.write", "schedule.write"]),
         "/api/v1/seasons/season-1/schedule": () =>
           isPublished
             ? publishedSchedule()

@@ -578,6 +578,8 @@ function DashboardContent({
 
   const isCurrentSeason = dashboard.focus === "current";
   const currentSeasonId = isCurrentSeason && focusedSeason ? focusedSeason.id : "";
+  // Every schedule change and the draft's validation as the server allows them (#728).
+  const canWriteSchedule = focusedSeason !== null && canWriteSeasonSchedule(focusedSeason, session);
   const isUpcomingSeason = dashboard.focus === "upcoming";
   const isSeasonOver = dashboard.focus === "latest_completed";
   // A finished season still opens its playoff page (#724); one that hasn't started has none.
@@ -633,7 +635,7 @@ function DashboardContent({
             // Without capabilities the invite panel stays hidden; the backend still decides every invite.
             .catch(() => undefined);
         }
-        const problem = await findDraftScheduleProblem(currentSeasonId, caught);
+        const problem = await findDraftScheduleProblem(currentSeasonId, caught, canWriteSchedule);
         if (!isMounted) {
           return;
         }
@@ -652,7 +654,7 @@ function DashboardContent({
     return () => {
       isMounted = false;
     };
-  }, [currentSeasonId, rememberInviteExpiries, scheduleReloadKey]);
+  }, [canWriteSchedule, currentSeasonId, rememberInviteExpiries, scheduleReloadKey]);
 
   useEffect(() => {
     let isMounted = true;
@@ -1268,7 +1270,7 @@ function DashboardContent({
       ) : null}
       {isCurrentSeason ? (
         <DashboardScheduleSection
-          canWriteSchedule={canWriteSeasonSchedule(activeSeason, session)}
+          canWriteSchedule={canWriteSchedule}
           draftProblem={draftProblem}
           editForm={editForm}
           editingMatchId={editingMatchId}
@@ -1627,7 +1629,7 @@ function DashboardScheduleSection({
   schedule,
   weeks
 }: {
-  // Generate, Publish and Regenerate show only to users the server lets use them (#728).
+  // Generate, Publish, Regenerate, the main table toggle and Edit match show only to users the server lets use them (#728).
   canWriteSchedule: boolean;
   draftProblem: DraftScheduleProblem | null;
   editForm: DashboardMatchEditForm;
@@ -1799,7 +1801,7 @@ function DashboardScheduleSection({
               {visibleWeek.matches.map((match) => {
             const matchLabel = formatScheduleMatch(match);
             const isEditing = editingMatchId === match.id;
-            const canEdit = isEditableDashboardMatch(match, today, inCatchUp);
+            const canEdit = canWriteSchedule && isEditableDashboardMatch(match, today, inCatchUp);
             const closeout = dashboardMatchCloseout(match);
 
             return (
@@ -1820,7 +1822,7 @@ function DashboardScheduleSection({
                   <td>
                     {match.isBye ? (
                       <span className="psl-commissioner-schedule-locked">Bye</span>
-                    ) : (
+                    ) : !canWriteSchedule ? null : (
                       <label className="checkbox psl-commissioner-main-table-checkbox">
                         <input
                           aria-label={`Main table ${matchLabel}`}
@@ -2426,10 +2428,15 @@ function dashboardMatchCloseout(match: ScheduleMatch): { label: string; needsAct
 
 async function findDraftScheduleProblem(
   seasonId: string,
-  loadError: unknown
+  loadError: unknown,
+  canWriteSchedule: boolean
 ): Promise<DraftScheduleProblem | null> {
   if (!(loadError instanceof ApiClientError) || loadError.code !== "schedule_not_found") {
     return null;
+  }
+  // The server refuses the draft's validation without Schedule write, so nothing is asked: nothing is published yet.
+  if (!canWriteSchedule) {
+    return "missing";
   }
   try {
     const validation = await validateDraftSchedule(seasonId);
