@@ -1958,6 +1958,10 @@ class EmptyScryfallClient:
             yield {}
 
 
+# The sync reads this card but never stores it, so the shared database keeps no card or set.
+_DIGITAL_CARD: dict[str, object] = {"set": "zdg", "name": "Digital Card", "digital": True}
+
+
 class BlockingScryfallClient(EmptyScryfallClient):
     def __init__(self) -> None:
         self.started = asyncio.Event()
@@ -1970,10 +1974,14 @@ class BlockingScryfallClient(EmptyScryfallClient):
         await self.release.wait()
         return []
 
+    async def iter_default_cards(self, download_uri: str) -> AsyncIterator[dict[str, object]]:
+        yield _DIGITAL_CARD
+
 
 class DatedScryfallClient(EmptyScryfallClient):
-    def __init__(self, bulk_updated_at: str) -> None:
+    def __init__(self, bulk_updated_at: str, *, cards: list[dict[str, object]]) -> None:
         self.bulk_updated_at = bulk_updated_at
+        self.cards = cards
         self.fetch_sets_count = 0
 
     async def fetch_default_cards_bulk(self) -> ScryfallBulkFile:
@@ -1985,6 +1993,10 @@ class DatedScryfallClient(EmptyScryfallClient):
     async def fetch_sets(self) -> list[dict[str, object]]:
         self.fetch_sets_count += 1
         return []
+
+    async def iter_default_cards(self, download_uri: str) -> AsyncIterator[dict[str, object]]:
+        for card in self.cards:
+            yield card
 
 
 class FailingScryfallClient(EmptyScryfallClient):
@@ -2149,12 +2161,22 @@ def test_postgres_sync_skips_only_a_bulk_file_a_successful_run_already_read(
                 ]
             )
 
-        after_failed_run = DatedScryfallClient(newer_file)
+        # #818: a new file with no cards fails, so it doesn't count as read either.
+        empty_run = await run_sync(DatedScryfallClient(newer_file, cards=[]))
+        async with sessionmaker() as db:
+            stored_empty_run = await db.get(ScryfallSyncRun, empty_run.id)
+            assert stored_empty_run is not None
+            assert stored_empty_run.status is ScryfallSyncRunStatus.FAILED
+            assert stored_empty_run.safe_error_summary == "Scryfall sent a card file with no cards."
+            assert stored_empty_run.finished_at is not None
+
+        after_failed_run = DatedScryfallClient(newer_file, cards=[_DIGITAL_CARD])
         first_run = await run_sync(after_failed_run)
         assert first_run.status is ScryfallSyncRunStatus.SUCCEEDED
+        assert first_run.cards_seen_count == 1
         assert after_failed_run.fetch_sets_count == 1
 
-        after_successful_run = DatedScryfallClient(newer_file)
+        after_successful_run = DatedScryfallClient(newer_file, cards=[_DIGITAL_CARD])
         second_run = await run_sync(after_successful_run)
         assert after_successful_run.fetch_sets_count == 0
 
