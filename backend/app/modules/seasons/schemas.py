@@ -54,6 +54,7 @@ from app.modules.seasons.services import (
     SeasonDraftPage,
     SeasonInviteCandidatePage,
     SeasonInviteCandidateResult,
+    SeasonInviteLookupResult,
     SeasonInviteMutationResult,
     SeasonListPage,
     SeasonParticipantResult,
@@ -69,6 +70,7 @@ from app.modules.seasons.shared import (
     MAX_WEEK_NUMBER,
     CommissionerSeasonAction,
     _business_today,
+    _user_name,
     _weekly_add_current_week,
 )
 from app.modules.seasons.standings import StandingRow
@@ -752,6 +754,65 @@ class SeasonInviteEnvelope(BaseModel):
     @classmethod
     def from_result(cls, result: SeasonInviteMutationResult) -> Self:
         return cls(invite=SeasonInviteResponse.from_result(result))
+
+
+class SeasonInviteLookupSeasonResponse(BaseModel):
+    id: uuid.UUID
+    name: str
+    set_code: str | None
+    season_start_date: date | None
+    season_end_date: date | None
+    playoff_start_date: date | None
+    playoff_end_date: date | None
+    active_player_count: int
+    participant_limit: int
+    initial_pack_count: int
+    joining_open: bool
+    is_full: bool
+
+
+class SeasonInviteLookupResponse(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    status: SeasonInviteStatus
+    expires_at: datetime
+    invited_by_display_name: str
+    season: SeasonInviteLookupSeasonResponse
+
+
+class SeasonInviteLookupEnvelope(BaseModel):
+    invite: SeasonInviteLookupResponse | None = Field(
+        description="Null when the invite is for another account, which learns nothing else about it."
+    )
+
+    @classmethod
+    def from_result(cls, result: SeasonInviteLookupResult | None) -> Self:
+        if result is None:
+            return cls(invite=None)
+        season = result.season
+        return cls(
+            invite=SeasonInviteLookupResponse(
+                status=result.status,
+                expires_at=result.invite.expires_at,
+                invited_by_display_name=_user_name(
+                    result.inviter.display_name, result.inviter.username
+                ),
+                season=SeasonInviteLookupSeasonResponse(
+                    id=season.id,
+                    name=season.name,
+                    set_code=result.set_code,
+                    season_start_date=season.season_start_date,
+                    season_end_date=season.season_end_date,
+                    playoff_start_date=season.playoff_start_date,
+                    playoff_end_date=season.playoff_end_date,
+                    active_player_count=result.active_player_count,
+                    participant_limit=season.participant_limit,
+                    initial_pack_count=season.initial_pack_count,
+                    joining_open=result.joining_open,
+                    is_full=result.is_full,
+                ),
+            )
+        )
 
 
 class NotificationResponse(BaseModel):

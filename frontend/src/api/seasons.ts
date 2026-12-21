@@ -263,6 +263,21 @@ export interface SeasonInvite {
   availableActions: string[];
 }
 
+// The invite behind an email link, for its invitee (#754). Another account gets null and nothing else.
+export interface SeasonInviteLookup {
+  status: SeasonInviteStatus;
+  expiresAt: string;
+  invitedByName: string;
+  season: {
+    id: string;
+    name: string;
+    activePlayerCount: number;
+    participantLimit: number;
+    joiningOpen: boolean;
+    isFull: boolean;
+  };
+}
+
 export interface SeasonNotification {
   id: string;
   seasonId: string | null;
@@ -1341,6 +1356,31 @@ export async function cancelSeasonInvite(
     { method: "POST" }
   );
   return normalizeInviteEnvelope(response);
+}
+
+export async function lookupSeasonInvite(token: string): Promise<SeasonInviteLookup | null> {
+  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/invites/lookup", "post">>("/seasons/invites/lookup", {
+    body: { token: token.trim() } satisfies ApiOperationRequestBody<"/api/v1/seasons/invites/lookup", "post">,
+    method: "POST"
+  });
+  const invite = readNullableRecord(requireRecord(response, "Invalid season invite response.").invite);
+  if (!invite) {
+    return null;
+  }
+  const season = requireRecord(invite.season, "Invalid season invite response.");
+  return {
+    status: readString(invite, "status", "Invalid season invite response.") as SeasonInviteStatus,
+    expiresAt: readString(invite, "expires_at", "Invalid season invite response."),
+    invitedByName: readString(invite, "invited_by_display_name", "Invalid season invite response."),
+    season: {
+      id: readString(season, "id", "Invalid season invite response."),
+      name: readString(season, "name", "Invalid season invite response."),
+      activePlayerCount: readNumber(season, "active_player_count", "Invalid season invite response."),
+      participantLimit: readNumber(season, "participant_limit", "Invalid season invite response."),
+      joiningOpen: readBoolean(season, "joining_open"),
+      isFull: readBoolean(season, "is_full")
+    }
+  };
 }
 
 export async function acceptSeasonInvite(token: string): Promise<SeasonInvite> {

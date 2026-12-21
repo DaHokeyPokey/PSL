@@ -8345,6 +8345,161 @@
         "title": "SeasonInviteEnvelope",
         "type": "object"
       },
+      "SeasonInviteLookupEnvelope": {
+        "properties": {
+          "invite": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SeasonInviteLookupResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when the invite is for another account, which learns nothing else about it."
+          }
+        },
+        "required": [
+          "invite"
+        ],
+        "title": "SeasonInviteLookupEnvelope",
+        "type": "object"
+      },
+      "SeasonInviteLookupResponse": {
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "invited_by_display_name": {
+            "title": "Invited By Display Name",
+            "type": "string"
+          },
+          "season": {
+            "$ref": "#/components/schemas/SeasonInviteLookupSeasonResponse"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SeasonInviteStatus"
+          }
+        },
+        "required": [
+          "status",
+          "expires_at",
+          "invited_by_display_name",
+          "season"
+        ],
+        "title": "SeasonInviteLookupResponse",
+        "type": "object"
+      },
+      "SeasonInviteLookupSeasonResponse": {
+        "properties": {
+          "active_player_count": {
+            "title": "Active Player Count",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "initial_pack_count": {
+            "title": "Initial Pack Count",
+            "type": "integer"
+          },
+          "is_full": {
+            "title": "Is Full",
+            "type": "boolean"
+          },
+          "joining_open": {
+            "title": "Joining Open",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "participant_limit": {
+            "title": "Participant Limit",
+            "type": "integer"
+          },
+          "playoff_end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Playoff End Date"
+          },
+          "playoff_start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Playoff Start Date"
+          },
+          "season_end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Season End Date"
+          },
+          "season_start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Season Start Date"
+          },
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "set_code",
+          "season_start_date",
+          "season_end_date",
+          "playoff_start_date",
+          "playoff_end_date",
+          "active_player_count",
+          "participant_limit",
+          "initial_pack_count",
+          "joining_open",
+          "is_full"
+        ],
+        "title": "SeasonInviteLookupSeasonResponse",
+        "type": "object"
+      },
       "SeasonInviteResponse": {
         "properties": {
           "accepted_at": {
@@ -18473,6 +18628,147 @@
           }
         },
         "summary": "Decline Season Invite",
+        "tags": [
+          "seasons"
+        ]
+      }
+    },
+    "/api/v1/seasons/invites/lookup": {
+      "post": {
+        "operationId": "lookup_season_invite_api_v1_seasons_invites_lookup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeasonInviteTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeasonInviteLookupEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          }
+        },
+        "summary": "Lookup Season Invite",
         "tags": [
           "seasons"
         ]

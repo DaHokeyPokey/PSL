@@ -15,8 +15,11 @@ from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import write_audit_event
 from app.modules.auth.email import build_season_invite_preview
 from app.modules.auth.models import GlobalRole
+from app.modules.cards.models import ScryfallSet
 from app.modules.profile import avatars
 from app.modules.seasons.models import (
+    Notification,
+    NotificationStatus,
     NotificationType,
     Season,
     SeasonInvite,
@@ -37,6 +40,7 @@ from .shared import (
     SeasonInviteCandidateResult,
     SeasonInviteCandidateStatus,
     SeasonInviteCapacityError,
+    SeasonInviteLookupResult,
     SeasonInviteMutationResult,
     SeasonInviteNotFoundError,
     SeasonInviteValidationError,
@@ -51,6 +55,7 @@ from .shared import (
     _is_admin,
     _load_active_participant,
     _load_active_participants,
+    _load_any_invite_by_raw_token,
     _load_invite,
     _load_invite_by_raw_token,
     _load_live_invites,
@@ -524,6 +529,46 @@ async def cancel_season_invite(
         await db.rollback()
         raise
 
+async def lookup_season_invite(
+    db: SeasonDbSession,
+    *,
+    actor_user_id: uuid.UUID,
+    raw_invite_token: str,
+    now: datetime | None = None,
+) -> SeasonInviteLookupResult | None:
+    """The invite behind an email link, for its invitee (#751, #754). Writes nothing.
+
+    None: the invite is another account's, which learns nothing else about it.
+    """
+    timestamp = now or utc_now()
+    invite = await _load_any_invite_by_raw_token(db, raw_invite_token=raw_invite_token)
+    if invite is None:
+        raise InvalidSeasonInviteTokenError()
+    if invite.invitee_user_id != actor_user_id:
+        return None
+    season = await _load_season(db, season_id=invite.season_id)
+    inviter = await _load_user(db, user_id=invite.invited_by_user_id)
+    if season is None or inviter is None:
+        raise InvalidSeasonInviteTokenError()
+    set_code_result = await db.execute(
+        select(ScryfallSet.code).where(ScryfallSet.id == season.selected_set_id)
+    )
+    active_player_count = _count_active_members(
+        season, await _load_active_participants(db, season_id=season.id)
+    )
+    expired = invite.status is SeasonInviteStatus.PENDING and invite.expires_at <= timestamp
+    return SeasonInviteLookupResult(
+        invite=invite,
+        status=SeasonInviteStatus.EXPIRED if expired else invite.status,
+        season=season,
+        inviter=inviter,
+        set_code=cast(str | None, set_code_result.scalars().first()),
+        active_player_count=active_player_count,
+        joining_open=await _season_joining_open(db, season=season, now=timestamp),
+        # As accept counts it.
+        is_full=active_player_count >= season.participant_limit,
+    )
+
 async def accept_season_invite(
     db: SeasonDbSession,
     *,
@@ -557,6 +602,9 @@ async def accept_season_invite(
                 request_id=request_id,
                 metadata={"invite_id": str(invite.id), "reason": "capacity_full"},
             )
+            await _tell_commissioners_season_full(
+                db, season=season, invite=invite, actor_user_id=actor_user_id
+            )
             await db.commit()
             raise SeasonInviteCapacityError()
 
@@ -588,6 +636,7 @@ async def accept_season_invite(
         invite.status = SeasonInviteStatus.ACCEPTED
         invite.accepted_at = timestamp
         await db.flush()
+        await _mark_invite_notification_read(db, invite=invite, timestamp=timestamp)
         await write_audit_event(
             db,
             action="invite.accept",
@@ -645,6 +694,9 @@ async def accept_current_user_season_invite(
                 season_id=season.id,
                 request_id=request_id,
                 metadata={"invite_id": str(invite.id), "reason": "capacity_full"},
+            )
+            await _tell_commissioners_season_full(
+                db, season=season, invite=invite, actor_user_id=actor_user_id
             )
             await db.commit()
             raise SeasonInviteCapacityError()
@@ -723,6 +775,45 @@ async def _lock_season_for_invite_answer(
         raise InvalidSeasonInviteTokenError()
     return season
 
+async def _tell_commissioners_season_full(
+    db: SeasonDbSession,
+    *,
+    season: Season,
+    invite: SeasonInvite,
+    actor_user_id: uuid.UUID,
+) -> None:
+    # An accept the full season refused (#754); committed with the refusal's audit event.
+    await _notify_active_commissioners(
+        db,
+        season=season,
+        actor_user_id=actor_user_id,
+        notification_type=NotificationType.INVITE_CAPACITY_FAILED,
+        title=f"Season full: {season.name}",
+        body="An invitee tried to accept a season invite, but the season is full.",
+        resource_type="season_invite",
+        resource_id=invite.id,
+        metadata={"invite_id": str(invite.id)},
+    )
+
+async def _mark_invite_notification_read(
+    db: SeasonDbSession,
+    *,
+    invite: SeasonInvite,
+    timestamp: datetime,
+) -> None:
+    # Answered from the email link, the invite's own notification is done too (#754).
+    result = await db.execute(
+        select(Notification).where(
+            Notification.user_id == invite.invitee_user_id,
+            Notification.type == NotificationType.SEASON_INVITE,
+            Notification.resource_id == invite.id,
+            Notification.status == NotificationStatus.UNREAD,
+        )
+    )
+    for notification in cast(list[Notification], result.scalars().all()):
+        notification.status = NotificationStatus.READ
+        notification.read_at = timestamp
+
 async def decline_season_invite(
     db: SeasonDbSession,
     *,
@@ -759,6 +850,7 @@ async def decline_season_invite(
             resource_id=invite.id,
             metadata={"invite_id": str(invite.id)},
         )
+        await _mark_invite_notification_read(db, invite=invite, timestamp=timestamp)
         await write_audit_event(
             db,
             action="invite.decline",
@@ -848,6 +940,7 @@ __all__ = [
     "decline_season_invite",
     "get_season_member_avatar_file",
     "list_season_participants",
+    "lookup_season_invite",
     "remove_season_participant",
     "search_season_invite_candidates",
     "send_season_invite",
