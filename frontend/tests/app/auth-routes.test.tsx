@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { useEffect } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
 import { headingProblems } from "../headings";
@@ -165,6 +165,51 @@ function PathRecorder({ onPathChange }: { onPathChange: (path: string) => void }
   }, [location.hash, location.pathname, location.search, onPathChange]);
 
   return null;
+}
+
+// Renders this history at its last entry and returns the browser's Back.
+function renderHistory(entries: string[]): () => void {
+  let back: () => void = () => undefined;
+  function BackRecorder() {
+    const navigate = useNavigate();
+    useEffect(() => {
+      back = () => void navigate(-1);
+    }, [navigate]);
+    return null;
+  }
+  render(
+    <MemoryDataRouter initialEntries={entries}>
+      <BackRecorder />
+      <AppRoutes />
+    </MemoryDataRouter>
+  );
+  return () => act(() => back());
+}
+
+// Answers the first /auth/me with this, and holds every later one until the test answers it.
+function holdSessionChecks(first: (() => Response) | null, sessionFetch: typeof fetch) {
+  const held: Array<(response: Response) => void> = [];
+  let checks = 0;
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) !== "/api/v1/auth/me") {
+      return sessionFetch(input, init);
+    }
+    checks += 1;
+    return checks === 1 && first ? first() : new Promise<Response>((resolve) => held.push(resolve));
+  }) as unknown as typeof fetch;
+  return held;
+}
+
+// A held answer that lands after everything since, then lets its effects settle.
+async function answerLate(answer: (response: Response) => void, response: Response) {
+  await act(async () => {
+    answer(response);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+}
+
+function badGatewayResponse(): Response {
+  return jsonResponse({ detail: "Bad Gateway" }, { status: 502 });
 }
 
 afterEach(() => {
@@ -1690,6 +1735,71 @@ describe("auth route behavior", () => {
       answerRetry(verifiedUserResponse());
       expect(await screen.findByRole("heading", { name: recovered })).toBeTruthy();
       expect(screen.queryByText("We could not load your session. Please try again.")).toBeNull();
+    });
+
+    // Each address has its own card, but one session: only the latest check's answer counts (#753 review).
+    it("keeps the session a newer Try again loaded when an older one fails late", async () => {
+      const held = holdSessionChecks(badGatewayResponse, sessionAwareFetch({ loggedIn: true }));
+      const user = userEvent.setup();
+      const goBack = renderHistory(["/profile", "/missing"]);
+
+      await expectResultPage("Couldn't load your session");
+      await user.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(held).toHaveLength(1));
+
+      goBack();
+      const retry = await screen.findByRole("button", { name: "Try again" });
+      expect(retry).toHaveProperty("disabled", false);
+      await user.click(retry);
+      await waitFor(() => expect(held).toHaveLength(2));
+      held[1]!(verifiedUserResponse());
+      expect(await screen.findByRole("heading", { name: "planeswalker" })).toBeTruthy();
+
+      await answerLate(held[0]!, badGatewayResponse());
+      expect(screen.getByRole("heading", { name: "planeswalker" })).toBeTruthy();
+      expect(screen.queryByText("We could not load your session. Please try again.")).toBeNull();
+    });
+
+    it("keeps a sign-in made while a Try again waits", async () => {
+      const held = holdSessionChecks(badGatewayResponse, sessionAwareFetch({ loggedIn: false }));
+      const user = userEvent.setup();
+      const goBack = renderHistory(["/login", "/missing"]);
+
+      await expectResultPage("Couldn't load your session");
+      await user.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(held).toHaveLength(1));
+
+      goBack();
+      await submitLogin(user);
+      expect(await screen.findByRole("button", { name: "Open user menu" })).toBeTruthy();
+
+      await answerLate(held[0]!, badGatewayResponse());
+      expect(screen.queryByText("We could not load your session. Please try again.")).toBeNull();
+      expect(screen.getByRole("button", { name: "Open user menu" })).toBeTruthy();
+    });
+
+    // A reset link opens before the first session check answers; that check is older than the reset's own.
+    it("keeps the session a password reset found when the first session check answers late", async () => {
+      const sessionFetch = sessionAwareFetch({ loggedIn: false });
+      const held = holdSessionChecks(null, (input, init) =>
+        String(input) === "/api/v1/auth/password-reset/confirm"
+          ? Promise.resolve(jsonResponse({ message: "Password reset." }))
+          : sessionFetch(input, init)
+      );
+      const user = userEvent.setup();
+      renderAt("/reset-password#token=late-check");
+
+      await user.type(await screen.findByLabelText("New password"), "Passw0rd!");
+      await user.click(screen.getByRole("button", { name: "Reset password" }));
+      await confirmStep(user, "Reset password");
+      await waitFor(() => expect(held).toHaveLength(2));
+      held[1]!(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }));
+      await expectResultPage("Password reset");
+      expect(screen.getByRole("link", { name: "Log in" })).toBeTruthy();
+
+      await answerLate(held[0]!, verifiedUserResponse());
+      expect(document.body.textContent).not.toContain("still signed in");
+      expect(screen.getByRole("link", { name: "Log in" })).toBeTruthy();
     });
 
     it.each([

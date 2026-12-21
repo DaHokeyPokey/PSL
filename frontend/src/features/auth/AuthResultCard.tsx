@@ -79,7 +79,7 @@ export function DisabledSessionCard() {
 // A session that failed to load (#753).
 export function FailedSessionCard({ message }: { message: string }) {
   const { refreshSession } = useAuthSessionActions();
-  // One retry at a time, so a late failed retry cannot replace a session that has since recovered.
+  // One retry at a time from this card; the shell keeps only the latest session check's answer.
   const [isRetrying, setIsRetrying] = useState(false);
 
   async function retrySession() {

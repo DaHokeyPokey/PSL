@@ -181,25 +181,20 @@ export function isViewerWindowPath(pathname: string): boolean {
   return matchPath({ path: "/window", end: false }, pathname) !== null;
 }
 
-// A window's title before its own content names it (#755): its guard, session and loading screens use it.
+// Each viewer window's route in AppRoutes.tsx, with its title.
+const VIEWER_WINDOW_TITLES = [
+  ["/window/seasons/:seasonId/rules", "Season rules"],
+  ["/window/seasons/:seasonId/rules/versions/:versionId", "Rules version"],
+  ["/window/seasons/:seasonId/pools/:userId", "Card pool"],
+  ["/window/seasons/:seasonId/matches/:matchId/decks/:submissionId", "Deck"],
+  ["/window/seasons/:seasonId/weekly-add", "Weekly Add"],
+  ["/window/import", "Import cards"]
+] as const;
+
+// A window's title before its own content names it (#755): its guard, session and loading screens use it. Routes match
+// as the router matches them, so an address no viewer has is titled "PSL" alone (#753).
 export function viewerWindowTitle(pathname: string): string {
-  const path = pathname.toLowerCase();
-  if (path.startsWith("/window/import")) {
-    return "Import cards";
-  }
-  if (/\/rules\/versions\//.test(path)) {
-    return "Rules version";
-  }
-  if (path.endsWith("/rules")) {
-    return "Season rules";
-  }
-  if (path.includes("/pools/")) {
-    return "Card pool";
-  }
-  if (path.includes("/decks/")) {
-    return "Deck";
-  }
-  return path.endsWith("/weekly-add") ? "Weekly Add" : "PSL";
+  return VIEWER_WINDOW_TITLES.find(([path]) => matchPath(path, pathname))?.[1] ?? "PSL";
 }
 
 // A viewer's own window: a slim PSL header with the window's title, then only the viewer.
