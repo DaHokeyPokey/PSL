@@ -25,6 +25,8 @@ export interface CardPoolCard {
   rarity: string | null;
   manaCost: string | null;
   cmc: string | null;
+  // The saved colors the color filters read, never worked out from the mana cost (#835).
+  colors: string[];
   typeLine: string | null;
   oracleText: string | null;
   imageUris: Record<string, unknown>;
@@ -469,6 +471,7 @@ function normalizeCardPoolCard(value: unknown, errorMessage: string): CardPoolCa
     rarity: readNullableString(card, "rarity"),
     manaCost: readNullableString(card, "mana_cost"),
     cmc: readNullableString(card, "cmc"),
+    colors: readArray(card, "colors").filter((color): color is string => typeof color === "string"),
     typeLine: readNullableString(card, "type_line"),
     oracleText: readNullableString(card, "oracle_text"),
     imageUris: readRecord(card, "image_uris"),

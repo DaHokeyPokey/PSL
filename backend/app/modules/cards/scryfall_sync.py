@@ -364,6 +364,15 @@ def _card_text_field(raw_card: JsonMapping, field_name: str) -> str | None:
     return _as_str(first_face.get(field_name))
 
 
+def _card_colors(raw_card: JsonMapping) -> list[str]:
+    colors = raw_card.get("colors")
+    faces = raw_card.get("card_faces")
+    # A two-faced card has its colors on each face only, so it takes its front face's (#835).
+    if colors is None and isinstance(faces, list) and faces and isinstance(faces[0], Mapping):
+        colors = faces[0].get("colors")
+    return _as_str_list(colors)
+
+
 FACE_TEXT_FIELDS = ("name", "mana_cost", "type_line", "oracle_text", "power", "toughness")
 FACE_LIST_FIELDS = ("colors", "color_identity", "keywords")
 
@@ -440,7 +449,7 @@ def _map_card_fields(
         "oracle_text": _card_text_field(raw_card, "oracle_text"),
         "power": _card_text_field(raw_card, "power"),
         "toughness": _card_text_field(raw_card, "toughness"),
-        "colors": _as_str_list(raw_card.get("colors")),
+        "colors": _card_colors(raw_card),
         "color_identity": _as_str_list(raw_card.get("color_identity")),
         "keywords": _as_str_list(raw_card.get("keywords")),
         "layout": _as_str(raw_card.get("layout")),

@@ -20,6 +20,8 @@ export interface DeckCardSummary {
   rarity: string | null;
   manaCost: string | null;
   cmc: number | null;
+  // The saved colors the color filters read, never worked out from the mana cost (#835).
+  colors: string[];
   typeLine: string | null;
   oracleText: string | null;
   imageUris: Record<string, unknown>;
@@ -682,6 +684,7 @@ function normalizeDeckCardSummary(value: unknown): DeckCardSummary {
     rarity: readNullableString(card, "rarity"),
     manaCost: readNullableString(card, "mana_cost"),
     cmc: readNullableNumeric(card, "cmc"),
+    colors: readStringArray(card, "colors", INVALID_DECK_RESPONSE),
     typeLine: readNullableString(card, "type_line"),
     oracleText: readNullableString(card, "oracle_text"),
     imageUris: readRecord(card, "image_uris")

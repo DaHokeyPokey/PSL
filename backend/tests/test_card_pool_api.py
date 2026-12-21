@@ -1135,7 +1135,8 @@ def test_list_card_pool_route_returns_participant_visible_safe_data(
     owner = _user(username="owner", email="owner@example.com")
     set_record = _set_record(icon_svg_uri="https://svgs.scryfall.io/sets/tst.svg")
     season = _season(set_record.id, actor.id)
-    card = _card_record(set_record.id)
+    # A hybrid card: its saved colors, which its mana cost doesn't spell out (#835).
+    card = _card_record(set_record.id, mana_cost="{2}{B/G}{B/G}", colors=["B", "G"])
     entry = _pool_entry(
         season_id=season.id,
         user_id=owner.id,
@@ -1180,6 +1181,7 @@ def test_list_card_pool_route_returns_participant_visible_safe_data(
         "display_name": "Player",
     }
     assert response.json()["pool"]["items"][0]["quantity"] == 4
+    assert response.json()["pool"]["items"][0]["card"]["colors"] == ["B", "G"]
     assert response.json()["pool"]["items"][0]["card"]["set"]["icon_svg_uri"] == (
         "https://svgs.scryfall.io/sets/tst.svg"
     )

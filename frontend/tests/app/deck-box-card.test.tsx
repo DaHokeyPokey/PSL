@@ -26,6 +26,7 @@ function deckCard(id: string, name: string, imageUris: Record<string, unknown>):
     rarity: "common",
     manaCost: "{U}",
     cmc: 1,
+    colors: ["U"],
     typeLine: "Instant",
     oracleText: "Draw three cards.",
     imageUris

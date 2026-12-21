@@ -2417,6 +2417,8 @@ export interface components {
             cmc: string | null;
             /** Collector Number */
             collector_number: string;
+            /** Colors */
+            colors: string[];
             /** Finishes */
             finishes: string[];
             /**
@@ -3412,6 +3414,8 @@ export interface components {
             cmc: string | null;
             /** Collector Number */
             collector_number: string;
+            /** Colors */
+            colors: string[];
             /**
              * Id
              * Format: uuid
@@ -3970,6 +3974,8 @@ export interface components {
             cmc: string | null;
             /** Collector Number */
             collector_number: string;
+            /** Colors */
+            colors: string[];
             /** Finishes */
             finishes: string[];
             /**

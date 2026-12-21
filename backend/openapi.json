@@ -978,6 +978,13 @@
             "title": "Collector Number",
             "type": "string"
           },
+          "colors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Colors",
+            "type": "array"
+          },
           "finishes": {
             "items": {
               "type": "string"
@@ -1055,6 +1062,7 @@
           "rarity",
           "mana_cost",
           "cmc",
+          "colors",
           "type_line",
           "oracle_text",
           "image_uris",
@@ -3955,6 +3963,13 @@
             "title": "Collector Number",
             "type": "string"
           },
+          "colors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Colors",
+            "type": "array"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -4025,6 +4040,7 @@
           "rarity",
           "mana_cost",
           "cmc",
+          "colors",
           "type_line",
           "oracle_text",
           "image_uris"
@@ -5452,6 +5468,13 @@
             "title": "Collector Number",
             "type": "string"
           },
+          "colors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Colors",
+            "type": "array"
+          },
           "finishes": {
             "items": {
               "type": "string"
@@ -5529,6 +5552,7 @@
           "rarity",
           "mana_cost",
           "cmc",
+          "colors",
           "type_line",
           "oracle_text",
           "image_uris",

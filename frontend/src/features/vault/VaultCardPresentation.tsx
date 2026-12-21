@@ -2167,6 +2167,7 @@ export function deckCardSummaryFromVaultCard(card: VaultCardSummary): DeckCardSu
     cmc: Number.isFinite(Number.parseInt(card.manaValue, 10))
       ? Number.parseInt(card.manaValue, 10)
       : null,
+    colors: card.colors,
     typeLine: card.typeLine || null,
     oracleText: card.oracleText,
     imageUris: card.imageUris
@@ -2177,7 +2178,7 @@ export function vaultCardFromDeckCardSummary(card: DeckCardSummary): VaultCardSu
   return {
     cardId: card.id,
     collectorNumber: card.collectorNumber,
-    colors: colorsFromManaCost(card.manaCost),
+    colors: card.colors,
     finishes: [],
     imageUris: card.imageUris,
     keywords: [],
@@ -2476,7 +2477,7 @@ export function ownedVaultCardFromProfileVaultEntry(entry: ProfileVaultEntry): O
   return {
     cardId: entry.card.id,
     collectorNumber: entry.card.collectorNumber,
-    colors: colorsFromManaCost(entry.card.manaCost),
+    colors: entry.card.colors,
     finish: entry.finish,
     finishes: [formatDisplayLabel(entry.finish)],
     imageUris: entry.card.imageUris,
@@ -2509,7 +2510,7 @@ export function ownedVaultCardFromSeasonCardPoolEntry(entry: CardPoolEntry): Own
   return {
     cardId: entry.card.id,
     collectorNumber: entry.card.collectorNumber,
-    colors: colorsFromManaCost(entry.card.manaCost),
+    colors: entry.card.colors,
     finish: entry.finish,
     finishes: [formatDisplayLabel(entry.finish)],
     imageUris: entry.card.imageUris,
@@ -2537,14 +2538,6 @@ export function ownedVaultCardFromSeasonCardPoolEntry(entry: CardPoolEntry): Own
     toughness: null,
     typeLine: entry.card.typeLine ?? ""
   };
-}
-
-export function colorsFromManaCost(manaCost: string | null): string[] {
-  if (!manaCost) {
-    return [];
-  }
-
-  return ["W", "U", "B", "R", "G"].filter((symbol) => manaCost.includes(`{${symbol}}`));
 }
 
 export function safeVaultPersistenceError(error: unknown, fallback: string): string {

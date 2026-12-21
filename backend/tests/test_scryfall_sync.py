@@ -618,6 +618,58 @@ def test_sync_preserves_face_images_for_transform_cards() -> None:
     }
 
 
+def _two_faced_card_payload() -> dict[str, object]:
+    # Scryfall gives a two-faced card its colors and mana cost on each face, not on the card.
+    payload = _card_payload(
+        name="Ojer Taq, Deepest Foundation // Temple of Civilization",
+        layout="transform",
+        image_uris=None,
+        card_faces=[
+            {"name": "Ojer Taq, Deepest Foundation", "mana_cost": "{4}{W}{W}", "colors": ["W"]},
+            {"name": "Temple of Civilization", "mana_cost": "", "colors": []},
+        ],
+    )
+    del payload["colors"], payload["mana_cost"]
+    return payload
+
+
+def test_sync_saves_a_two_faced_cards_front_face_colors_and_a_cards_own_colors_first() -> None:
+    db = FakeSession()
+    split_card = _card_payload(
+        name="Fire // Ice",
+        layout="split",
+        colors=["R", "U"],
+        card_faces=[{"name": "Fire", "colors": ["R"]}, {"name": "Ice", "colors": ["U"]}],
+    )
+
+    client = FakeScryfallClient(
+        sets=[_set_payload()], cards=[_two_faced_card_payload(), split_card]
+    )
+
+    _run_sync(db, client)
+
+    added = [item for item in db.added if isinstance(item, CardPrinting)]
+    # The front face's colors, as its mana cost already is (#835).
+    assert [(card.name, card.mana_cost, card.colors) for card in added] == [
+        ("Ojer Taq, Deepest Foundation // Temple of Civilization", "{4}{W}{W}", ["W"]),
+        ("Fire // Ice", "{1}{G}", ["R", "U"]),
+    ]
+
+
+def test_sync_corrects_a_two_faced_card_saved_as_colorless() -> None:
+    card_payload = _two_faced_card_payload()
+    set_payload = _set_payload()
+    stored_set = _stored_set(str(set_payload["id"]))
+    stored_card = _stored_card(str(card_payload["id"]), stored_set)
+    # As the sync before #835 saved it.
+    stored_card.colors = []
+    db = FakeSession(existing_sets=[stored_set], existing_cards=[stored_card])
+
+    _run_sync(db, FakeScryfallClient(sets=[set_payload], cards=[card_payload]))
+
+    assert stored_card.colors == ["W"]
+
+
 def test_sync_commits_card_batches_while_importing_stream() -> None:
     db = FakeSession()
     client = StreamingOnlyScryfallClient(

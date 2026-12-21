@@ -91,6 +91,7 @@ const SEASON_BOLT_SUMMARY = {
   rarity: "common",
   mana_cost: "{R}",
   cmc: "1",
+  colors: ["R"],
   type_line: "Instant",
   oracle_text: null,
   image_uris: {
@@ -1284,6 +1285,7 @@ describe("Season Pool ownership", () => {
       collector_number: "272",
       mana_cost: null,
       cmc: "0",
+      colors: [],
       type_line: "Basic Land — Plains",
       image_uris: { normal: "https://cards.example.test/plains-fdn-272.jpg" }
     };
@@ -1314,7 +1316,7 @@ describe("Season Pool ownership", () => {
             ...extraCards.map((card, index) => ({
               ...boltEntry,
               id: `season-entry-extra-${index + 1}`,
-              card: { ...SEASON_BOLT_SUMMARY, ...card, id: `extra-card-${index + 1}`, mana_cost: null, cmc: "0" },
+              card: { ...SEASON_BOLT_SUMMARY, ...card, id: `extra-card-${index + 1}`, mana_cost: null, cmc: "0", colors: [] },
               quantity: 1
             }))
           ],

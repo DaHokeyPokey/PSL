@@ -97,6 +97,7 @@ const SEASON = {
 const BOLT: CardPoolCard = {
   cmc: "1",
   collectorNumber: "141",
+  colors: ["R"],
   finishes: ["nonfoil"],
   id: "printing-bolt",
   imageUris: {},

@@ -50,6 +50,7 @@ function keyCard(id: string, name: string): DeckCardSummary {
     rarity: "rare",
     manaCost: "{R}",
     cmc: 1,
+    colors: ["R"],
     typeLine: "Instant",
     oracleText: null,
     imageUris: {}

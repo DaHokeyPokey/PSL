@@ -510,8 +510,9 @@ def test_ownership_check_routes_answer_a_printing_that_lost_beta_permission_and_
     world = _season_progress_world()
     _create_cancel_cleanup_sqlite_tables(world.db.session, models=(ProfileVaultEntry,))
     world.bolt.is_allowed_for_beta = False
-    # The fixture printing has no images; a real one always has the dict the response needs.
+    # The fixture printing has no images or colors; a real one always has what the response needs.
     world.bolt.image_uris = {}
+    world.bolt.colors = ["R"]
     _store_rows(
         world,
         world.bolt,

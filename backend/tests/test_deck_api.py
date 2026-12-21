@@ -922,6 +922,10 @@ def test_profile_deck_ownership_check_route_checks_the_current_users_vault(
     (group,) = body["groups"]
     assert group["name"] == "Lightning Bolt"
     assert group["representative_card"]["id"] == str(card.id)
+    # Every deck card carries its saved colors (#835).
+    assert [group["representative_card"]["colors"]] + [
+        selected["card"]["colors"] for selected in group["selected_cards"]
+    ] == [["R"]] * 4
     assert (group["total_quantity"], group["owned_quantity"], group["uncovered_quantity"]) == (3, 2, 1)
     assert group["has_ownership_warning"] is True
     assert (group["allowed_quantity"], group["excess_quantity"], group["has_copy_limit_warning"]) == (
